@@ -22,6 +22,65 @@ export function truncateLabel(text, maxWidth = 28) {
   return `${out}...`
 }
 
+/** 基于 displayWidth（CJK 双宽）的保守像素宽度估算，确保在真实浏览器系统字体下零溢出。 */
+export function measureTextPx(text, fontSize = 12, { bold = false, mono = false } = {}) {
+  const s = String(text ?? '')
+  const fs = Math.max(8, Number(fontSize) || 12)
+  const cjkFactor = bold ? 1.04 : 1.02
+  const ascFactor = mono ? 0.63 : (bold ? 0.63 : 0.59)
+  let px = 0
+  for (const ch of s) {
+    px += displayWidth(ch) >= 2 ? fs * cjkFactor : fs * ascFactor
+  }
+  return px
+}
+
+/** 按 CJK 双宽与自然断词边界自动折行，默认 maxLines=0 全量保留绝不截断成 `...`。 */
+export function wrapTextToLines(text, availPx, { fontSize = 12, bold = false, mono = false, maxLines = 0 } = {}) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (!s) return []
+  const maxPx = Math.max(32, Number(availPx) || 120)
+  if (measureTextPx(s, fontSize, { bold, mono }) <= maxPx) return [s]
+  const fs = Math.max(8, Number(fontSize) || 12)
+  const cjkW = fs * (bold ? 1.04 : 1.02)
+  const ascW = fs * (mono ? 0.63 : (bold ? 0.63 : 0.59))
+  const chPx = (ch) => (displayWidth(ch) >= 2 ? cjkW : ascW)
+  const tokens = s.match(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]|[^\s\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+[\/_\-·:：、，。；]?|\s+/g) || [s]
+  const lines = []
+  let cur = '', curPx = 0
+  const flush = () => {
+    const trimmed = cur.trim()
+    if (trimmed) lines.push(trimmed)
+    cur = ''; curPx = 0
+  }
+  for (const tok of tokens) {
+    if (/^\s+$/.test(tok)) {
+      if (!cur) continue
+      const sw = chPx(' ')
+      if (curPx + sw <= maxPx) { cur += ' '; curPx += sw } else { flush() }
+      continue
+    }
+    const tw = measureTextPx(tok, fontSize, { bold, mono })
+    if (cur && curPx + tw > maxPx) flush()
+    if (tw <= maxPx) {
+      cur += tok; curPx += tw
+    } else {
+      for (const ch of tok) {
+        const cw = chPx(ch)
+        if (cur && curPx + cw > maxPx) flush()
+        cur += ch; curPx += cw
+      }
+    }
+  }
+  flush()
+  if (maxLines > 0 && lines.length > maxLines) {
+    const head = lines.slice(0, maxLines - 1)
+    head.push(lines.slice(maxLines - 1).join(' '))
+    return head
+  }
+  return lines
+}
+
 /** 按 CJK 双宽（displayWidth）与左右内边距/徽章净空将文本适配至指定像素盒宽内，防止文本溢出或压住计数徽章。 */
 export function fitTextToBoxWidth(text, boxWidth, {
   fontSize = 12,

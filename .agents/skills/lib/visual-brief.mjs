@@ -153,24 +153,51 @@ export function resolveWalkthroughTarget({ text = '', stepIdx = 0, candidateIds 
   return ''
 }
 
-function buildPerStepWalkthrough({ norm, mergedDecisions, mergedOpen, livePendingDecisions, childSlices, modifiedFeatureIds, featureList }) {
+function buildPerStepWalkthrough({ norm, mergedDecisions, mergedOpen, livePendingDecisions, childSlices, modifiedFeatureIds, featureList, featureChanges = {} }) {
+  const fc = featureChanges && typeof featureChanges === 'object' ? featureChanges : {}
+  const fcIds = Object.keys(fc).filter((id) => ['added', 'modified', 'removed'].includes(fc[id]?.state))
   const candidates = uniqClean([
     ...modifiedFeatureIds,
     ...(norm.addedFeatures || []).map((a) => a.id),
     ...(norm.removedFeatures || []).map((r) => r.id),
+    ...fcIds,
   ])
   const allFeat = [
     ...featureList,
-    ...(norm.addedFeatures || []).map((a) => ({ id: a.id, title: a.title, domain: a.domain })),
+    ...(norm.addedFeatures || []).map((a) => ({ id: a.id, title: a.title, domain: a.domain, description: a.summary || '' })),
   ]
-  const rawSteps = [
-    ...norm.goals.map((detail) => ({ title: '目标', detail, tab: 'architecture' })),
-    ...norm.flowDeltas.map((detail) => ({ title: '流程变化', detail, tab: 'workflow' })),
-    ...mergedDecisions.map((detail) => ({ title: '已拍板决策', detail, tab: 'architecture' })),
-    ...childSlices.map((sl) => ({ title: `切片：${sl.key}`, detail: `${sl.rel}（${sl.status}）`, tab: 'architecture', preferredId: sl.key })),
-    ...mergedOpen.map((detail) => ({ title: '待确认问题', detail, tab: 'brief' })),
-    ...livePendingDecisions.map((pd) => ({ title: `待拍板（${pd.file}）`, detail: pd.text, tab: 'architecture' })),
-  ]
+  const featMap = new Map(allFeat.map((f) => [f.id, f]))
+  const addedMap = new Map((norm.addedFeatures || []).map((a) => [a.id, a]))
+  const removedMap = new Map((norm.removedFeatures || []).map((r) => [r.id, r]))
+  const seenDetails = new Set()
+  const pushStep = (arr, step) => {
+    const key = `${step.preferredId || ''}::${String(step.detail || '').trim().slice(0, 72)}`
+    if (!step.detail || seenDetails.has(key)) return
+    seenDetails.add(key)
+    arr.push(step)
+  }
+  const rawSteps = []
+  for (const detail of norm.goals) pushStep(rawSteps, { title: '目标', detail, tab: 'architecture' })
+  for (const detail of norm.flowDeltas) pushStep(rawSteps, { title: '流程变化', detail, tab: 'workflow' })
+  let modSteps = 0
+  for (const fid of candidates) {
+    if (modSteps >= 8) break
+    const cd = fc[fid] || {}
+    const st = cd.state || (addedMap.has(fid) ? 'added' : (removedMap.has(fid) ? 'removed' : 'modified'))
+    const feat = featMap.get(fid)
+    const label = feat?.title || feat?.name || fid
+    const verb = st === 'added' ? '新增模块' : (st === 'removed' ? '移除模块' : '变更模块')
+    const detail = String(
+      cd.after || (Array.isArray(cd.noteItems) && cd.noteItems[0]) || cd.note || cd.reason
+      || addedMap.get(fid)?.summary || removedMap.get(fid)?.reason || feat?.description || feat?.summary || `${label}（${fid}）`,
+    ).trim()
+    pushStep(rawSteps, { title: `${verb}：${label}`, detail, tab: 'architecture', preferredId: fid })
+    modSteps += 1
+  }
+  for (const detail of mergedDecisions) pushStep(rawSteps, { title: '已拍板决策', detail, tab: 'architecture' })
+  for (const sl of childSlices) pushStep(rawSteps, { title: `切片：${sl.key}`, detail: `${sl.rel}（${sl.status}）`, tab: 'architecture', preferredId: sl.key })
+  for (const detail of mergedOpen) pushStep(rawSteps, { title: '待确认问题', detail, tab: 'brief' })
+  for (const pd of livePendingDecisions) pushStep(rawSteps, { title: `待拍板（${pd.file}）`, detail: pd.text, tab: 'architecture' })
   return rawSteps.map((step, idx) => ({
     targetId: resolveWalkthroughTarget({
       text: `${step.title} ${step.detail}`,
@@ -334,6 +361,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     childSlices: norm.kind === 'master-prd' ? childSlices : [],
     modifiedFeatureIds,
     featureList,
+    featureChanges: docProj.mergedFeatureChanges,
   })
 
   // Pure relative parent/child/sibling brief links (zero absolute paths or homedir leaks)

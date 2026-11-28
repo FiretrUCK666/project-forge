@@ -39,6 +39,7 @@ import {
 import { GEOMETRY_VIOLATION_CODES, verifyDiagramGeometry } from '../../kit/skills/lib/visual-geometry-check.mjs'
 import { buildVisualModel, computeDiffOverlay } from '../../kit/skills/lib/visual-layout.mjs'
 import { renderVisualHtml } from '../../kit/skills/lib/visual-render.mjs'
+import { buildClientDiagramsScript } from '../../kit/skills/lib/visual-render-client-diagrams.mjs'
 import { displayWidth, fitTextToBoxWidth } from '../../kit/skills/lib/visual-router.mjs'
 import {
   buildFeatureDependencyEdges,
@@ -617,6 +618,13 @@ export function registerS3VisualCases(cases) {
       if (!briefJs.includes('[data-copy-path]') || !briefJs.includes('data-slice-id')) {
         return '蓝图整卡点击未实现或未排除交互子元素 [data-copy-path]'
       }
+      // #1265/#1266/#1267 回归护栏：HTML 容器真 GPU translate3d+overflow:visible、护眼深色低眩光、图例双态 toggle、无常态 0.76 降透明
+      if (!briefHtml.includes('.pf-studio-svg{overflow:visible}') || !briefHtml.includes('--pf-bg:#121821') || briefHtml.includes('opacity:.76')) {
+        return 'CSS 缺少 overflow:visible / 低眩光深色板，或仍残留常态 opacity:.76 降透明规则（#1265/#1267）'
+      }
+      if (!briefJs.includes('translate3d(') || !briefJs.includes('b===undefined?e.classList.toggle(c)')) {
+        return '客户端脚本缺少 HTML 容器 translate3d GPU 预览或双态 toggle 修复（#1265/#1266）'
+      }
       return true
     } finally {
       rmTree(dir)
@@ -724,54 +732,37 @@ export function registerS3VisualCases(cases) {
         briefSpec: { verdict: { status: '规划草稿', tone: 'warn', summary: '' } },
       })
       const verifiedModel = buildVisualModel({
-        featureMap: fm1241,
-        mode: 'visual-brief',
+        featureMap: fm1241, mode: 'visual-brief',
         diffOverlay: { featureChanges: { 'dev-flow': { state: 'modified', note: '单源 syncVisualBrief 与五里程碑提示' } } },
         briefSpec: { verdict: { status: '审查中', tone: 'pass', summary: '' } },
       })
       const planReason = planModel.tree.nodes.find((n) => n.id === 'down-ui')?.impactReasons?.[0] || ''
       const verifiedReason = verifiedModel.tree.nodes.find((n) => n.id === 'down-ui')?.impactReasons?.[0] || ''
-      if (!planReason.includes('计划修改') || !planReason.includes('syncVisualBrief') || !verifiedReason.includes('已修改')) {
-        return `impactReasons 未携带上游人话摘要或未按阶段切换时态：plan=${planReason} verified=${verifiedReason}`
-      }
-      // 4. #1244 蓝图工具栏双筛选行换序与主次层级（业务域在前 .pf-dom-tab + 变更四态在后 .pf-state-chip）+ Inspector 四态动态标题
+      if (!planReason.includes('计划修改') || !planReason.includes('syncVisualBrief') || !verifiedReason.includes('已修改')) return `impactReasons 时态或人话异常：${planReason} / ${verifiedReason}`
       const brief1244 = renderVisualHtml({ visualModel: verifiedModel, mode: 'visual-brief', featureMapSha256: 'b'.repeat(64) }).html
-      const domIdx = brief1244.indexOf('pf-bp-domain-row')
-      const stateIdx = brief1244.indexOf('pf-bp-state-row')
-      if (domIdx < 0 || stateIdx < 0 || domIdx > stateIdx || !brief1244.includes('pf-dom-tab') || !brief1244.includes('pf-state-chip')) {
-        return `蓝图工具栏双筛选行未按业务域优先+四态胶囊分层：domIdx=${domIdx}, stateIdx=${stateIdx}`
-      }
-      if (!brief1244.includes('本次新增说明') || !brief1244.includes('本次移除说明') || !brief1244.includes('受波及原因说明') || !brief1244.includes('本次修改与波及说明')) {
-        return 'Inspector 未按 diffState 四态动态同步变更说明标题'
-      }
-      // 5. #1262 归档 SPEC/Todo 后 selectRelevantPlanDocs + upsertVisualBrief 仍完整提取人话变更说明/目标/决策/验收标准
+      const domIdx = brief1244.indexOf('pf-bp-domain-row'), stateIdx = brief1244.indexOf('pf-bp-state-row')
+      if (domIdx < 0 || stateIdx < 0 || domIdx > stateIdx || !brief1244.includes('pf-dom-tab') || !brief1244.includes('pf-state-chip')) return `蓝图筛选行顺序异常：${domIdx}/${stateIdx}`
+      if (!brief1244.includes('本次新增说明') || !brief1244.includes('本次移除说明') || !brief1244.includes('受波及原因说明') || !brief1244.includes('本次修改与波及说明')) return 'Inspector 缺少四态动态标题'
       const archDir = tmpProject({
         'package.json': '{"name":"s3-archived-spec","version":"1.0.0"}\n',
         'src/plan.mjs': 'export const run = () => 1\n',
-        'docs/feature-map.json': JSON.stringify({
-          version: 2, repoName: 's3-archived-spec', domains: [{ id: 'core', name: '核心域' }],
-          features: [{ id: 'dev-plan', title: '规划内核', domain: 'core', modules: ['src/plan.mjs'], dependsOn: [] }],
-        }) + '\n',
-        'docs/archive/specs/261129-issue99-archived-demo-spec.md': [
-          '---', 'managed_by: project-forge', 'kind: spec', 'task_id: archived-demo', 'status: implemented', 'scope_files:', '  - src/plan.mjs', '---',
-          '# Archived Demo Spec', '## 目标', '- 保持归档后规划简报人话说明完整无损。',
-          '## 架构决策', '- 归档回退仅精准匹配当前任务 SPEC 与 Todo。',
-          '## 文件级变更清单', '| 文件 | 类型 | 说明 |', '| --- | --- | --- |',
-          '| `src/plan.mjs` | 修改 | 升级单源同步与归档态人话说明提取 |',
-          '## 验收标准', '- [x] C1: 归档后 dev-plan 抽屉仍显示人话说明',
-        ].join('\n'),
+        'docs/feature-map.json': JSON.stringify({ version: 2, repoName: 's3-archived-spec', domains: [{ id: 'core', name: '核心域' }], features: [{ id: 'dev-plan', title: '规划内核', domain: 'core', modules: ['src/plan.mjs'], dependsOn: [] }] }) + '\n',
+        'docs/archive/specs/261129-issue99-archived-demo-spec.md': ['---', 'managed_by: project-forge', 'kind: spec', 'task_id: archived-demo', 'status: implemented', 'scope_files:', '  - src/plan.mjs', '---', '# Archived Demo Spec', '## 目标', '- 保持归档后规划简报人话说明完整无损。', '## 架构决策', '- 归档回退仅精准匹配当前任务 SPEC 与 Todo。', '## 文件级变更清单', '| 文件 | 类型 | 说明 |', '| --- | --- | --- |', '| `src/plan.mjs` | 修改 | 升级单源同步与归档态人话说明提取 |', '## 验收标准', '- [x] C1: 归档后 dev-plan 抽屉仍显示人话说明'].join('\n'),
       })
       gitInit(archDir, { branch: 'main', message: 'chore: init' })
       try {
         const archBrief = upsertVisualBrief(archDir, { workRoot: archDir, briefKey: 'archived-demo', taskId: 'archived-demo', kind: 'task', title: 'Archived Demo' })
         const archHtml = readFileSync(archBrief.htmlPath, 'utf8')
-        if (!archHtml.includes('升级单源同步与归档态人话说明提取') || !archHtml.includes('保持归档后规划简报人话说明完整无损') || !archHtml.includes('归档回退仅精准匹配当前任务')) {
-          return 'SPEC 归档至 docs/archive/specs/ 后 upsertVisualBrief 丢失了模块人话改动说明、目标或决策'
-        }
+        const wkSteps = parseVisualDataJson(archHtml)?.walkthrough || []
+        if (!archHtml.includes('升级单源同步与归档态人话说明提取') || !archHtml.includes('保持归档后规划简报人话说明完整无损') || !archHtml.includes('归档回退仅精准匹配当前任务')) return '归档 SPEC 后 upsertVisualBrief 丢失人话改动说明/目标/决策'
+        if (wkSteps.length < 3 || !wkSteps.some((s) => String(s.title || '').includes('规划内核'))) return `导览未串联变更模块（#1268）：steps=${wkSteps.length}`
+        const longModel = buildVisualModel({ featureMap: { version: 2, repoName: 'long-title-demo', domains: [{ id: 'd1', name: '一个很长的中文业务域名称用于验证零截断多行折行' }], features: [{ id: 'very-long-feature-identifier-for-wrap', title: '超长中文模块标题验证自动多行折行零省略号截断', description: '这是一段很长的模块职责说明用于验证自动折行撑高卡片而不出现三点截断', domain: 'd1', modules: ['src/plan.mjs'], dependsOn: [] }] }, mode: 'architecture-map' })
+        const longNode = longModel.tree.nodes[0]
+        if (!longModel.geometryReport?.ok || longNode.h <= 114 || (longNode.titleLines || []).some((l) => l.includes('...')) || (longNode.summaryLines || []).some((l) => l.includes('...'))) return `#1269 零截断折行异常：h=${longNode.h} ok=${longModel.geometryReport?.ok}`
+        const fullDiagJs = buildClientDiagramsScript(null, null, true)
+        if (!fullDiagJs.includes('treeDiffInfo') || !fullDiagJs.includes('实体字段') || !fullDiagJs.includes('交互步骤') || !fullDiagJs.includes('提交信息') || !archHtml.includes('data-copy-label')) return '#1269 缺少单源 treeDiffInfo 或 10 类图详情段/哈希复制标签'
       } finally { rmTree(archDir) }
       return true
-    } finally {
-      rmTree(dir)
-    }
+    } finally { rmTree(dir) }
   }])
 }

@@ -310,7 +310,8 @@ export async function syncReviewToGitHub({
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary,
       criteria, criteriaStatusText, faultInjectionText, stopLoss, stopReasons,
       mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems,
-      prNum, labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
+      prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#',
+      labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
     })
     const issueCommentBody = formatReviewCriteriaTable(builtLocal.issueCommentBody)
     const results = []
@@ -411,7 +412,8 @@ export async function syncReviewToGitHub({
       round, verdict, baseSha: ledger.baseSha, headSha,
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary, criteria, criteriaStatusText,
       faultInjectionText, stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList,
-      rebuttedItems, resolvedItems, prNum, labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
+      rebuttedItems, resolvedItems, prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#',
+      labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
     })
     const prCommentBody = formatReviewCriteriaTable(built.prCommentBody)
     const issueCommentBody = formatReviewCriteriaTable(built.issueCommentBody)

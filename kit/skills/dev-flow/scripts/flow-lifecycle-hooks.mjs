@@ -25,6 +25,7 @@ import { checkTddSyncParity } from '../../lib/tdd-parity.mjs'
 import { validateFeatureMapTopology } from '../../lib/feature-map-graph.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
+import { mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
 import * as workflowPolicy from '../../lib/workflow-policy.mjs'
 
 const NON_IMPL_ROLE_RE = /(?:^|[-_.])(?:coordinator|orchestrator|dispatcher|reviewer|critic)(?:$|[-_.])/i
@@ -610,4 +611,40 @@ export function runFlowVerifyPrecheck({
     return { ...precheck, ok: true, blocked: false, reusedStoredVisual: true, visual: existingEv.visual ?? null }
   }
   return precheck
+}
+
+/**
+ * `flow submit` 更新已有 PR/MR 时的 Fail-Soft 幂等正文刷新：
+ * 先读取远端现存 PR 正文，水合最新受管节与最新改后实证，经 `mergeRefreshedPrBody` 保护手写段与自查勾选后回写；
+ * 任何不支持/降级/异常均安全返回警告，绝不阻断 `submit`。
+ */
+export async function refreshExistingPrBodyForSubmit({
+  backend, targetRepo, prNumber, implRoot, taskId, ledger, policy, evidence,
+  submitDisplay = '', visualFilesChanged = [], visualVerifiedOnHead = false, currentHead = '', changedFiles = [],
+} = {}) {
+  if (!backend || !prNumber || typeof backend.getPr !== 'function' || typeof backend.updatePrBody !== 'function') {
+    return { ok: false, skipped: true, reason: 'backend-unsupported' }
+  }
+  try {
+    const curPr = await Promise.resolve(backend.getPr(targetRepo, prNumber))
+    if (!curPr?.ok) {
+      return { ok: false, skipped: true, reason: curPr?.reason ?? curPr?.error ?? 'get-pr-failed' }
+    }
+    const freshBody = workflowPolicy.hydratePrTemplateBody({
+      repoRoot: implRoot, taskId, ledger, policy, evidence,
+      actorDisplay: submitDisplay, implementerDisplay: submitDisplay,
+      visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles,
+    })
+    const merged = mergeRefreshedPrBody(curPr.body ?? '', freshBody)
+    if (!merged.changed) {
+      return { ok: true, skipped: true, reason: merged.skippedReason ?? 'unchanged' }
+    }
+    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNumber, body: merged.body }))
+    if (upd?.skipped || upd?.delegated) {
+      return { ok: Boolean(upd?.ok), skipped: Boolean(upd?.skipped), delegated: Boolean(upd?.delegated), reason: upd?.reason ?? null }
+    }
+    return { ok: Boolean(upd?.ok), updated: Boolean(upd?.ok), ...(upd?.ok ? {} : { warning: upd?.error ?? upd?.reason ?? 'update-pr-body-failed' }) }
+  } catch (err) {
+    return { ok: false, skipped: true, warning: err instanceof Error ? err.message : String(err) }
+  }
 }

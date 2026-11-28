@@ -183,7 +183,7 @@ function buildLocalBackendMixins(kind, mainRoot, gitDir) {
   const modeLabel = kind === 'local-only' ? 'local-issues-store' : 'generic-remote-local-tracking'
 
   const localClaimTask = async ({
-    taskId, issue, issues, prNumber, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch,
+    taskId, issue, issues, prNumber, prUrl = null, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch,
     takeover = false, reason = '', previousActor = null, previousAccount = null, previousVerifiedPlatformLogin = false, previousAgent = null, labels = ['in-progress'],
   } = {}) => {
     const nums = issueListOf(issue, issues)
@@ -201,7 +201,7 @@ function buildLocalBackendMixins(kind, mainRoot, gitDir) {
     }
     const eventPath = await appendBackendEvent(mainRoot, gitDir, taskId ?? 'shared', {
       backend: kind, action: takeover ? 'takeover' : 'claim', taskId, issues: nums,
-      prNumber: prNumber ?? null, actor: agent ?? actor ?? account ?? null, account: account ?? null, agent: agent ?? actor ?? null,
+      prNumber: prNumber ?? null, ...(prUrl ? { prUrl } : {}), actor: agent ?? actor ?? account ?? null, account: account ?? null, agent: agent ?? actor ?? null,
       previousActor: previousActor ?? null, branch, ...(reason ? { reason } : {}),
     })
     return { ok: true, local: true, mode: modeLabel, results, eventPath }
@@ -459,6 +459,7 @@ export class GenericRemoteBackend {
     const eventPath = await appendBackendEvent(this.mainRoot, this.gitDir, taskId ?? 'shared', { backend: this.kind, action: 'update-pr-base', number: number ?? null, base })
     return { ok: true, number: number ?? null, base, mode: 'generic-remote-event-log', eventPath }
   }
+  async updatePrBody() { return { ok: false, skipped: true, reason: 'generic-git' } }
   async getPr() { return { ok: false, skipped: true, reason: 'generic-git' } }
   async getCommitChecks() { return { ok: true, bucket: 'none', total: 0, passed: [], pending: [], failed: [], skipped: true, reason: 'generic-git' } }
 
@@ -624,6 +625,7 @@ export class LocalOnlyBackend {
     const eventPath = await appendBackendEvent(this.mainRoot, this.gitDir, taskId ?? 'shared', { backend: this.kind, action: 'update-base', number: number ?? null, base })
     return { ok: true, number: number ?? null, base, mode: 'local-only', eventPath }
   }
+  async updatePrBody() { return { ok: false, skipped: true, reason: 'local-only' } }
 
   async getPr(repoOrOpts, number) {
     const parsed = normalizeGetPrArgs(repoOrOpts, number)

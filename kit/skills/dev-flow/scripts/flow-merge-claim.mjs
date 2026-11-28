@@ -422,7 +422,7 @@ export async function handleClaim(opts, roots) {
     const localBackend = createTaskBackend({ role: ledger.role, providerId: ledger.providerId, targetRepo, mainRoot: roots.mainRoot, gitDir: roots.gitDir })
     const actorDisplay = formatAttribution({ ...localLayers, capabilities: localBackend.capabilities })
     const localClaim = await localBackend.claimTask({
-      taskId, issues: ledger.linkedIssues, prNumber: ledger.prNumber,
+      taskId, issues: ledger.linkedIssues, prNumber: ledger.prNumber, prUrl: ledger.prUrl ?? null,
       account: localLayers.account, verifiedPlatformLogin: localLayers.verifiedPlatformLogin, agent: localLayers.agent,
       actor: localLayers.agent || localLayers.account, actorDisplay, branch: ledger.branch,
       takeover: isTakeover, reason: takeoverReason,
@@ -538,7 +538,7 @@ export async function handleClaim(opts, roots) {
     }
   }
   const claimOut = await backend.claimTask({
-    taskId, issues: ledger.linkedIssues, prNumber: ledger.prNumber,
+    taskId, issues: ledger.linkedIssues, prNumber: ledger.prNumber, prUrl: ledger.prUrl ?? null,
     account: onlineLayers.account, verifiedPlatformLogin: onlineLayers.verifiedPlatformLogin,
     agent: onlineLayers.agent, actor: actorKey, actorDisplay, branch: ledger.branch,
     takeover: isTakeover, reason: takeoverReason,

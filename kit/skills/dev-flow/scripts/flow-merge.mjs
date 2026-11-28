@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
-import { buildMergeComments, formatAttribution } from '../../lib/docs.mjs'
+import { buildMergeComments, formatAttribution, formatChangeRef } from '../../lib/docs.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { evaluateRemoteChecks } from '../../lib/gate-truth.mjs'
 import { detectInProgressGitOp, gitRun, gitStatusPorcelainZ, resolveDefaultBranch, samePath } from '../../lib/git.mjs'
@@ -199,7 +199,13 @@ export async function syncMergedIssuesAndEscalations({
         const curIss = await Promise.resolve(backend.getIssue({ ...(repo ? { repo } : {}), number: escNum })).catch(() => null)
         if (curIss?.ok && String(curIss.state ?? '').toUpperCase() === 'CLOSED') continue
       }
-      const escBody = `已在 ${ledger?.prNumber ? `PR #${ledger.prNumber}` : `分支 \`${ledger?.branch ?? '-'}\``}（合入 \`${baseBranch}\`，任务 \`${taskId}\`）合并后解决，自动关闭关联 E2E 升级工单。`
+      const escChangeRef = formatChangeRef({
+        prNumber: ledger?.prNumber,
+        prUrl: ledger?.prUrl ?? null,
+        prRefPrefix: backend?.prRefPrefix ?? '#',
+        branch: ledger?.branch ?? null,
+      }) || `分支 \`${ledger?.branch ?? '-'}\``
+      const escBody = `已在 ${escChangeRef}（合入 \`${baseBranch}\`，任务 \`${taskId}\`）合并后解决，自动关闭关联 E2E 升级工单。`
       const escCmt = judgeCommentOutcome(await backend.postComment({
         ...(repo ? { repo } : {}),
         ...(taskId ? { taskId } : {}),

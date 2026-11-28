@@ -613,7 +613,9 @@
         "scripts/dev/fixtures-issue-quality.mjs",
         "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
-        "scripts/dev/fixtures-s2-harness-multisession.mjs"
+        "scripts/dev/fixtures-s2-harness-multisession.mjs",
+        "scripts/dev/fixtures-collab-sync.mjs",
+        "scripts/dev/injections-data-collab-sync.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#八个技能分工与确定性阻断点"
@@ -670,6 +672,7 @@
         "kit/skills/dev-flow/scripts/worktree-deps.mjs",
         "kit/skills/lib/worktree-dep-pool.mjs",
         "kit/skills/lib/master-criteria-sync.mjs",
+        "kit/skills/lib/collab-render.mjs",
         "kit/skills/lib/doc-comments.mjs",
         "kit/skills/lib/empirical-artifacts.mjs",
         "kit/skills/lib/github-client.mjs",
@@ -767,7 +770,9 @@
         "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
-        "scripts/dev/fixtures-s2-harness-multisession.mjs"
+        "scripts/dev/fixtures-s2-harness-multisession.mjs",
+        "scripts/dev/fixtures-collab-sync.mjs",
+        "scripts/dev/injections-data-collab-sync.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#5-八个内置技能与日常研发流转",

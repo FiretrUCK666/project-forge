@@ -761,6 +761,7 @@ export function registerS3VisualCases(cases) {
         if (!longModel.geometryReport?.ok || longNode.h <= 114 || (longNode.titleLines || []).some((l) => l.includes('...')) || (longNode.summaryLines || []).some((l) => l.includes('...'))) return `#1269 零截断折行异常：h=${longNode.h} ok=${longModel.geometryReport?.ok}`
         const fullDiagJs = buildClientDiagramsScript(null, null, true)
         if (!fullDiagJs.includes('treeDiffInfo') || !fullDiagJs.includes('实体字段') || !fullDiagJs.includes('交互步骤') || !fullDiagJs.includes('提交信息') || !archHtml.includes('data-copy-label')) return '#1269 缺少单源 treeDiffInfo 或 10 类图详情段/哈希复制标签'
+        if (!archHtml.includes('.pf-canvas-shell.has-inspector .pf-hud-top-left{top:10px')) return '#1283 768px 媒体查询缺少 .pf-canvas-shell.has-inspector 优先级对齐'
       } finally { rmTree(archDir) }
       return true
     } finally { rmTree(dir) }

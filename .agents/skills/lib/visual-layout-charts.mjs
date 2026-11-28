@@ -57,6 +57,11 @@ export function layoutLifecycleDiagram(evidence, {
   const offSpine = states.filter((s) => !spineIndex.has(s))
   const maxStatePx = states.reduce((mx, s) => Math.max(mx, measureTextPx(s, 12, { bold: true })), 0)
   const effNodeW = Math.round(Math.max(nodeW, Math.min(280, maxStatePx + 34 + diffReserve)))
+  const maxLblPx = transitions.reduce((mx, t) => {
+    const lb = String(t?.label || '').trim()
+    return lb ? Math.max(mx, Math.ceil(measureTextPx(lb, 10)) + 26) : mx
+  }, 0)
+  const effGapX = Math.max(gapX, Math.min(128, maxLblPx))
   const linesByState = new Map(states.map((s) => [s, wrapTextToLines(s, effNodeW - 34 - diffReserve, { fontSize: 12, bold: true })]))
   const effNodeH = Math.max(nodeH, ...[...linesByState.values()].map((ls) => ls.length * 16 + 22))
   const topArcTransitions = transitions.filter((t) => spineIndex.has(t.from) && spineIndex.has(t.to) && t.from !== t.to && spineIndex.get(t.to) !== spineIndex.get(t.from) + 1)
@@ -65,7 +70,7 @@ export function layoutLifecycleDiagram(evidence, {
 
   const nodes = [], boxMap = new Map()
   spineIds.forEach((s, idx) => {
-    const x = roundCoord(pad + idx * (effNodeW + gapX))
+    const x = roundCoord(pad + idx * (effNodeW + effGapX))
     const box = { id: s, label: s, shortLabel: s, titleLines: linesByState.get(s), onSpine: true, spineIndex: idx, x, y: spineY, w: effNodeW, h: effNodeH, cx: roundCoord(x + effNodeW / 2), cy: roundCoord(spineY + effNodeH / 2) }
     nodes.push(box); boxMap.set(s, box)
   })
@@ -73,7 +78,7 @@ export function layoutLifecycleDiagram(evidence, {
   const offRowGap = 44
   offSpine.forEach((s, idx) => {
     const col = idx % maxOffCols, row = Math.floor(idx / maxOffCols)
-    const x = roundCoord(pad + col * (effNodeW + gapX))
+    const x = roundCoord(pad + col * (effNodeW + effGapX))
     const y = roundCoord(branchY + row * (effNodeH + offRowGap))
     const box = { id: s, label: s, shortLabel: s, titleLines: linesByState.get(s), onSpine: false, spineIndex: -1, x, y, w: effNodeW, h: effNodeH, cx: roundCoord(x + effNodeW / 2), cy: roundCoord(y + effNodeH / 2) }
     nodes.push(box); boxMap.set(s, box)

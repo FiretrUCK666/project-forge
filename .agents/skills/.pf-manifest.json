@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-28T21:32:49.741Z",
+  "installedAt": "2026-11-28T22:25:08.319Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -535,7 +535,7 @@
       "sha256": "7c4bb8fcb2f2d39f96bbc66bf39242accb8aff34a7438fdf3edcf6bf4612e30a"
     },
     "lib/visual-layout-charts.mjs": {
-      "sha256": "9542f9f0feeb99e79350fc66994f30c167b3c96307c02f007cffc9c62231ca7b"
+      "sha256": "916b3abf53d4b088af36725b681d9ff5d7c64a376330908d43ef76b3d867ba35"
     },
     "lib/visual-layout-diagrams.mjs": {
       "sha256": "330bbb9e9032fd6cb97704d842ee5778598352d7f65c5c4fee69572df37f6436"
@@ -544,7 +544,7 @@
       "sha256": "b099b1fcc50b0a5cbbdac554cf079b5f0cf06d2125aa16a558c6d2920341e17f"
     },
     "lib/visual-render-assets.mjs": {
-      "sha256": "f255a3f58e2a4ba0761ce7dc2854e4967b6e0db9685eaa1c0f7ffe8685babe95"
+      "sha256": "ac756f206cab18a777474c5701a11f50bb5c7df6acddbfdd57d51ef23ea0086e"
     },
     "lib/visual-render-client-camera.mjs": {
       "sha256": "57744e589ea2233cf68879d27f2241e0cef09f65b855bcb0ba4d4a89e57d2dd0"
@@ -565,7 +565,7 @@
       "sha256": "a6d687c3c9a85cf26c7ed519d5375bcd7dbc598d1b93613977b828a2441826a4"
     },
     "lib/visual-router.mjs": {
-      "sha256": "17ec8b5eb0f69ff043e323747e7c273206768b693c884443ff4820b991f9cda5"
+      "sha256": "365c654ce8c959101614530843ce47c406657e023b701f0c75b34f38cc06c2d8"
     },
     "lib/visual-semantics.mjs": {
       "sha256": "26ac8cfedd2030d19766717f12d7e241ba2bd4ea4cfe3fbf911ee05167b69b63"

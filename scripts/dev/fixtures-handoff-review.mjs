@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   HERE, SCRIPTS, SKILL_ROOT, existingKept, gitCommitFast, gitInit, gitSync, issueTokenFor, loadPreflight,
-  readDirRefs, rmTree, runAbs, runAbsAsync, runNode, seedExploredFor, survey, textsOf, tmpProject,
+  readDirRefs, rmTree, runAbsAsync, runNode, seedExploredFor, survey, textsOf, tmpProject,
 } from './fixtures-helpers.mjs'
 import { collectKitWriteProbeTargets, scanKitWriteProbeViolations } from './write-probe-audit.mjs'
 
@@ -556,14 +556,14 @@ cases.push(["写操作必须联网探通道，不许静默降级成本地记账"
     ].join("\n"), "utf8")
     gitCommitFast(dir, "docs: add ci-create todo", { files: [ciTodoRel], name: "alice", email: "alice@example.com" })
     const logCiPos = join(sb, "ci-pos.log")
-    const ciPos = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["start", "--task", "ci-pos", "--slug", "ci-pos", "--create-issue", "--title", "Real Issue", "--case", "3", "--todo", ciTodoRel, "--implementer", "alice", "--allow-plan-bootstrap", "--json"], { cwd: dir, env: childEnv(true, logCiPos), windowsHide: true })
+    const ciPos = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["start", "--task", "ci-pos", "--slug", "ci-pos", "--create-issue", "--title", "Real Issue", "--case", "3", "--todo", ciTodoRel, "--implementer", "alice", "--allow-plan-bootstrap", "--json"], { cwd: dir, env: childEnv(true, logCiPos), windowsHide: true })
     if (ciPos.status !== 0) return `start --create-issue 正向失败(${ciPos.status})：${ciPos.stderr || ciPos.stdout}`
     const ciPosJson = JSON.parse(ciPos.stdout)
     if (ciPosJson.createdIssue?.number !== 101 || !readFileSync(logCiPos, "utf8").includes("issue create")) {
       return `start --create-issue 未走 gh-cli 建单：${ciPos.stdout}`
     }
     const logCiNeg = join(sb, "ci-neg.log")
-    const ciNeg = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["start", "--task", "ci-neg", "--slug", "ci-neg", "--create-issue", "--title", "Neg Issue", "--case", "3", "--todo", ciTodoRel, "--allow-plan-bootstrap", "--json"], { cwd: dir, env: childEnv(false, logCiNeg), windowsHide: true })
+    const ciNeg = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["start", "--task", "ci-neg", "--slug", "ci-neg", "--create-issue", "--title", "Neg Issue", "--case", "3", "--todo", ciTodoRel, "--allow-plan-bootstrap", "--json"], { cwd: dir, env: childEnv(false, logCiNeg), windowsHide: true })
     if (ciNeg.status !== 4 || !ciNeg.stdout.includes("ACTION_REQUIRED_CREATE_ISSUE_DELEGATED")) {
       return `start --create-issue 反向未阻断为 exit 4：status=${ciNeg.status}, out=${ciNeg.stdout}, err=${ciNeg.stderr}`
     }
@@ -571,15 +571,15 @@ cases.push(["写操作必须联网探通道，不许静默降级成本地记账"
     // 2. review-pack.mjs record（正向 real gh-cli 双写 + 反向 offlineOrNoCreds + delegatedPayloads）
     await seedExploredFor(dir, "ci-pos")
     const logRecPos = join(sb, "rec-pos.log")
-    runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["claim", "--task", "ci-pos", "--agent", "alice"], { cwd: dir, env: childEnv(true, logRecPos), windowsHide: true })
+    await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["claim", "--task", "ci-pos", "--agent", "alice"], { cwd: dir, env: childEnv(true, logRecPos), windowsHide: true })
     const wtPos = join(dir, ".worktrees", "impl-ci-pos")
     writeFileSync(join(wtPos, "src/app.mjs"), "export const v = 3\n")
     gitSync(wtPos, ["add", "-A"])
     gitCommitFast(wtPos, "r1", { name: "alice", email: "alice@example.com" })
     writeTaskLedger(dir, { ...readTaskLedger(dir, "ci-pos"), prNumber: 88, linkedIssues: [77] })
-    const vPos1 = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["verify", "--task", "ci-pos", "--mode", "full"], { cwd: dir })
+    const vPos1 = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["verify", "--task", "ci-pos", "--mode", "full"], { cwd: dir })
     if (vPos1.status !== 0) return `ci-pos r1 verify 失败：status=${vPos1.status}, err=${vPos1.stderr}`
-    const recPos = runAbs("kit/skills/dev-review/scripts/review-pack.mjs", [
+    const recPos = await runAbsAsync("kit/skills/dev-review/scripts/review-pack.mjs", [
       "record", "--task", "ci-pos", "--round", "1", "--verdict", "pass", "--reviewer-id", "rev-x",
       "--review-token", await issueTokenFor(dir, "ci-pos", 1), "--evidence", "real fake-gh verified", "--json",
     ], { cwd: dir, env: childEnv(true, logRecPos), windowsHide: true })
@@ -589,10 +589,10 @@ cases.push(["写操作必须联网探通道，不许静默降级成本地记账"
     }
     writeFileSync(join(wtPos, "src/app.mjs"), "export const v = 4\n")
     gitCommitFast(wtPos, "r2", { files: ["src/app.mjs"], name: "alice", email: "alice@example.com" })
-    const vPos2 = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["verify", "--task", "ci-pos", "--mode", "full"], { cwd: dir })
+    const vPos2 = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["verify", "--task", "ci-pos", "--mode", "full"], { cwd: dir })
     if (vPos2.status !== 0) return `ci-pos r2 verify 失败：status=${vPos2.status}, err=${vPos2.stderr}`
     const logRecNeg = join(sb, "rec-neg.log")
-    const recNeg = runAbs("kit/skills/dev-review/scripts/review-pack.mjs", [
+    const recNeg = await runAbsAsync("kit/skills/dev-review/scripts/review-pack.mjs", [
       "record", "--task", "ci-pos", "--round", "2", "--verdict", "pass", "--reviewer-id", "rev-y",
       "--review-token", await issueTokenFor(dir, "ci-pos", 2), "--evidence", "real fake-gh negative", "--json",
     ], { cwd: dir, env: childEnv(false, logRecNeg), windowsHide: true })
@@ -614,13 +614,13 @@ cases.push(["写操作必须联网探通道，不许静默降级成本地记账"
       writeTaskLedger(dir, { ...readTaskLedger(dir, tid), prNumber: pr })
     }
     const logMqPos = join(sb, "mq-pos.log")
-    const mqPos = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["batch", "merge-queue", "--tasks", "mq-pos", "--json"], { cwd: dir, env: childEnv(true, logMqPos), windowsHide: true })
+    const mqPos = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["batch", "merge-queue", "--tasks", "mq-pos", "--json"], { cwd: dir, env: childEnv(true, logMqPos), windowsHide: true })
     const mqPosJson = mqPos.status === 0 ? JSON.parse(mqPos.stdout) : null
     if (!mqPosJson?.ok || mqPosJson?.processed?.[0]?.status !== "merged" || !readFileSync(logMqPos, "utf8").includes("pr merge 91")) {
       return `flow-batch 正向未走 gh-cli 合并：status=${mqPos.status}, out=${mqPos.stdout}, err=${mqPos.stderr}`
     }
     const logMqNeg = join(sb, "mq-neg.log")
-    const mqNeg = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["batch", "merge-queue", "--tasks", "mq-neg", "--json"], { cwd: dir, env: childEnv(false, logMqNeg), windowsHide: true })
+    const mqNeg = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["batch", "merge-queue", "--tasks", "mq-neg", "--json"], { cwd: dir, env: childEnv(false, logMqNeg), windowsHide: true })
     const mqNegJson = mqNeg.stdout ? JSON.parse(mqNeg.stdout) : null
     if (mqNeg.status === 0 || mqNegJson?.ok !== false || mqNegJson?.processed?.[0]?.status === "merged") {
       return `flow-batch 反向虚报合并成功：status=${mqNeg.status}, out=${mqNeg.stdout}`
@@ -633,7 +633,7 @@ cases.push(["写操作必须联网探通道，不许静默降级成本地记账"
     gitCommitFast(wtSy, "sy-pr commit", { files: ["sy-pr.mjs"], name: "alice", email: "alice@example.com" })
     writeTaskLedger(dir, { ...readTaskLedger(dir, "sy-pr"), prNumber: 95 })
     const logSy = join(sb, "sy.log")
-    const syRes = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["sync", "--task", "sy-pr", "--onto", "main", "--json"], { cwd: dir, env: childEnv(true, logSy), windowsHide: true })
+    const syRes = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["sync", "--task", "sy-pr", "--onto", "main", "--json"], { cwd: dir, env: childEnv(true, logSy), windowsHide: true })
     const syJson = syRes.status === 0 ? JSON.parse(syRes.stdout) : null
     if (!syJson?.prBaseUpdate?.ok || !readFileSync(logSy, "utf8").includes("pr edit 95")) {
       return `flow-sync 有 prNumber 时未自动触发 probeForWrite：status=${syRes.status}, out=${syRes.stdout}, err=${syRes.stderr}`
@@ -641,13 +641,13 @@ cases.push(["写操作必须联网探通道，不许静默降级成本地记账"
     await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["start", "--task", "sy-par", "--case", "2", "--slug", "sy-par", "--base", "old-base", "--implementer", "alice", "--no-issue", "--reason", "回归夹具测试 flow sync"], { cwd: dir })
     writeTaskLedger(dir, { ...readTaskLedger(dir, "sy-par"), parentBranch: "main", parentPrNumber: 94 })
     const logSyPar = join(sb, "sy-par.log")
-    const syParRes = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["sync", "--task", "sy-par", "--json"], { cwd: dir, env: childEnv(true, logSyPar), windowsHide: true })
+    const syParRes = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["sync", "--task", "sy-par", "--json"], { cwd: dir, env: childEnv(true, logSyPar), windowsHide: true })
     if (syParRes.status !== 0 || !readFileSync(logSyPar, "utf8").includes("pr view 94")) {
       return `flow-sync 有 parentPrNumber 时未自动触发 probeForWrite：status=${syParRes.status}, log=${existsSync(logSyPar) ? readFileSync(logSyPar, "utf8") : "none"}`
     }
     await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["start", "--task", "sy-none", "--case", "2", "--slug", "sy-none", "--base", "old-base", "--implementer", "alice", "--no-issue", "--reason", "回归夹具测试 flow sync"], { cwd: dir })
     const logSyNone = join(sb, "sy-none.log")
-    const syNoneRes = runAbs("kit/skills/dev-flow/scripts/flow.mjs", ["sync", "--task", "sy-none", "--onto", "main", "--json"], { cwd: dir, env: childEnv(true, logSyNone), windowsHide: true })
+    const syNoneRes = await runAbsAsync("kit/skills/dev-flow/scripts/flow.mjs", ["sync", "--task", "sy-none", "--onto", "main", "--json"], { cwd: dir, env: childEnv(true, logSyNone), windowsHide: true })
     if (syNoneRes.status !== 0 || existsSync(logSyNone)) {
       return `flow-sync 无 PR/父 PR 且无 --probe-auth 时不应探测网络：status=${syNoneRes.status}, logged=${existsSync(logSyNone)}`
     }
@@ -656,13 +656,13 @@ cases.push(["写操作必须联网探通道，不许静默降级成本地记账"
     writeFileSync(join(dir, "src/leak.mjs"), `const tok = '${"ghp_" + "x".repeat(36)}'\n`)
     gitCommitFast(dir, "add finding", { files: ["src/leak.mjs"], name: "alice", email: "alice@example.com" })
     const logGovPos = join(sb, "gov-pos.log")
-    const govPos = runAbs("kit/skills/dev-govern/scripts/govern-audit.mjs", ["issues", dir, "--apply-issues", "--json"], { cwd: dir, env: childEnv(true, logGovPos), windowsHide: true })
+    const govPos = await runAbsAsync("kit/skills/dev-govern/scripts/govern-audit.mjs", ["issues", dir, "--apply-issues", "--json"], { cwd: dir, env: childEnv(true, logGovPos), windowsHide: true })
     const govPosJson = govPos.status === 0 ? JSON.parse(govPos.stdout) : null
     if (!govPosJson?.applyResult?.applied?.length || !readFileSync(logGovPos, "utf8").includes("issue create")) {
       return `govern-audit issues 正向未走 gh-cli 建单：status=${govPos.status}, out=${govPos.stdout}, err=${govPos.stderr}`
     }
     const logGovNeg = join(sb, "gov-neg.log")
-    const govNeg = runAbs("kit/skills/dev-govern/scripts/govern-audit.mjs", ["issues", dir, "--apply-issues", "--json"], { cwd: dir, env: childEnv(false, logGovNeg), windowsHide: true })
+    const govNeg = await runAbsAsync("kit/skills/dev-govern/scripts/govern-audit.mjs", ["issues", dir, "--apply-issues", "--json"], { cwd: dir, env: childEnv(false, logGovNeg), windowsHide: true })
     if (govNeg.status === 0 || !/gh.*CLI|GitHub token/i.test(govNeg.stderr)) {
       return `govern-audit issues 反向未返回 gh CLI / GitHub token 错误：status=${govNeg.status}, err=${govNeg.stderr}`
     }

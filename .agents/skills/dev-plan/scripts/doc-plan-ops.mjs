@@ -19,7 +19,7 @@ import { applyPreInitToDocContent, clarifyDoc } from '../../lib/doc-plan-clarify
 import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { canonicalPath, ensureWorktreesIgnored, gitRun, isDefaultBranch, posixPath, readTextSafe, writeAtomic } from '../../lib/git.mjs'
-import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
+import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { readTaskLedger, recordPlanningProvenance, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import { parseIssueNumbers } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
@@ -344,8 +344,12 @@ export async function initDoc({
       if (sym.ok && sym.stdout.trim()) curBranch = sym.stdout.trim()
     }
     if (curBranch && await isDefaultBranch(mainRoot, curBranch)) {
-      const cnt = await gitRun(mainRoot, ['rev-list', '--count', '-n', '1', 'HEAD'])
-      if (cnt.ok && Number(cnt.stdout.trim()) > 0) {
+      let hasCommits = Boolean(curHead?.oid)
+      if (!hasCommits && !curHead) {
+        const cnt = await gitRun(mainRoot, ['rev-list', '--count', '-n', '1', 'HEAD'])
+        hasCommits = cnt.ok && Number(cnt.stdout.trim()) > 0
+      }
+      if (hasCommits) {
         effWorktree = true
         if (!effTaskId) effTaskId = sanitizeTaskId(safeSlug)
       }
@@ -361,7 +365,10 @@ export async function initDoc({
     planningBranch = planningBranch || `feat/${effTaskId}`
     const wtAbs = join(mainRoot, planningWorktreeRel)
     if (!existsSync(wtAbs)) {
-      const hasBr = await gitRun(mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${planningBranch}`])
+      const fastBr = gitDir ? resolveRefShaFast(gitDir, `refs/heads/${planningBranch}`) : null
+      const hasBr = fastBr
+        ? { ok: true }
+        : await gitRun(mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${planningBranch}`])
       const addArgs = hasBr.ok
         ? ['worktree', 'add', wtAbs, planningBranch]
         : ['worktree', 'add', '-b', planningBranch, wtAbs, 'HEAD']

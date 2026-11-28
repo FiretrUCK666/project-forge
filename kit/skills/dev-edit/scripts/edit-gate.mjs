@@ -18,7 +18,7 @@ import {
   LIKELY_DEFAULT_BRANCHES, gitDiffNameStatusZ, gitRun, gitRunBuffer, gitStatusPorcelainZ, isDefaultBranch, isMacOsJunkPath, isMainModule,
   posixPath, readTextSafe, resolveDefaultBranch, resolveRepoRoots,
 } from '../../lib/git.mjs'
-import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import { readGitObjectFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { readBlobBatch } from '../../lib/git-fast-objects.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
@@ -61,37 +61,40 @@ async function resolveCompareBaseSha(workRoot, isGit, defaultBranch, taskLedger,
 
   if (explicitBase) {
     const cleanBase = String(explicitBase).trim()
-    const verify = await gitRun(workRoot, ['rev-parse', '--verify', '--quiet', `${cleanBase}^{commit}`])
-    if (verify.ok && verify.stdout.trim()) {
-      const targetSha = verify.stdout.trim()
-      const mb = await gitRun(workRoot, ['--no-optional-locks', 'merge-base', targetSha, 'HEAD'])
-      const mbSha = mb.ok ? mb.stdout.trim() : ''
+    const commonDir = fastGitDir ? (resolveCommonGitDir(fastGitDir, { treatAsGitDir: true }) ?? fastGitDir) : null
+    let targetSha = null
+    if (commonDir && !/[~^:@]/.test(cleanBase)) {
+      targetSha = /^[0-9a-f]{40,64}$/i.test(cleanBase) && readGitObjectFast(commonDir, cleanBase)?.type === 'commit'
+        ? cleanBase
+        : (resolveRefShaFast(commonDir, cleanBase.startsWith('refs/') ? cleanBase : `refs/heads/${cleanBase}`)
+          ?? resolveRefShaFast(commonDir, `refs/remotes/${cleanBase}`) ?? null)
+    }
+    if (!targetSha) targetSha = (await gitRun(workRoot, ['rev-parse', '--verify', '--quiet', `${cleanBase}^{commit}`])).stdout?.trim() || null
+    if (targetSha) {
+      const mbSha = (await gitRun(workRoot, ['--no-optional-locks', 'merge-base', targetSha, 'HEAD'])).stdout?.trim() || ''
       if (mbSha && mbSha !== headSha) return { hasBranchBase: true, baseRef: mbSha }
       if (targetSha !== headSha) return { hasBranchBase: true, baseRef: targetSha }
     }
   }
 
   const bases = [...new Set([
-    defaultBranch,
-    ...(defaultBranch ? [`origin/${defaultBranch}`] : []),
-    ...LIKELY_DEFAULT_BRANCHES,
-    ...LIKELY_DEFAULT_BRANCHES.map((b) => `origin/${b}`),
+    defaultBranch, ...(defaultBranch ? [`origin/${defaultBranch}`] : []),
+    ...LIKELY_DEFAULT_BRANCHES, ...LIKELY_DEFAULT_BRANCHES.map((b) => `origin/${b}`),
   ].filter(Boolean))]
   for (const baseRef of bases) {
     const fastSha = baseRef.startsWith('origin/')
       ? resolveRefShaFast(fastGitDir, `refs/remotes/${baseRef}`)
       : (resolveRefShaFast(fastGitDir, `refs/heads/${baseRef}`) ?? resolveRefShaFast(fastGitDir, `refs/remotes/origin/${baseRef}`))
-    const verify = fastSha ? { ok: true } : await gitRun(workRoot, ['rev-parse', '--verify', '--quiet', baseRef])
-    if (!verify.ok) continue
-    const mb = await gitRun(workRoot, ['--no-optional-locks', 'merge-base', baseRef, 'HEAD'])
-    const mbSha = mb.ok ? mb.stdout.trim() : ''
-    if (mbSha && mbSha !== headSha) {
-      return { hasBranchBase: true, baseRef: mbSha }
-    }
+    if (!fastSha && !(await gitRun(workRoot, ['rev-parse', '--verify', '--quiet', baseRef])).ok) continue
+    const mbSha = (await gitRun(workRoot, ['--no-optional-locks', 'merge-base', baseRef, 'HEAD'])).stdout?.trim() || ''
+    if (mbSha && mbSha !== headSha) return { hasBranchBase: true, baseRef: mbSha }
   }
   if (taskLedger?.baseSha && taskLedger.baseSha !== headSha) {
-    const verifyBase = await gitRun(workRoot, ['rev-parse', '--verify', '--quiet', `${taskLedger.baseSha}^{commit}`])
-    if (verifyBase.ok) return { hasBranchBase: true, baseRef: taskLedger.baseSha }
+    const commonDir = fastGitDir ? (resolveCommonGitDir(fastGitDir, { treatAsGitDir: true }) ?? fastGitDir) : null
+    const fastCommitOk = Boolean(commonDir && /^[0-9a-f]{40}$/i.test(taskLedger.baseSha) && readGitObjectFast(commonDir, taskLedger.baseSha)?.type === 'commit')
+    if (fastCommitOk || (await gitRun(workRoot, ['rev-parse', '--verify', '--quiet', `${taskLedger.baseSha}^{commit}`])).ok) {
+      return { hasBranchBase: true, baseRef: taskLedger.baseSha }
+    }
   }
   if (await isDetachedHead(workRoot, fastHead)) {
     const parentRes = await gitRun(workRoot, ['rev-parse', '--verify', '--quiet', 'HEAD~1'])

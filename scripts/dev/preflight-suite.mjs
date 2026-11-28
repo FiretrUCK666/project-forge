@@ -25,7 +25,7 @@ import { evaluateSubcommandParity } from './subcommand-parity.mjs'
 import { evaluateExitCodeParity } from './exit-code-parity.mjs'
 import { blockedExitOf } from '../../kit/skills/lib/exit-codes.mjs'
 import { validateDocTocAnchors } from './preflight-contracts.mjs'
-import { collectKitWriteProbeTargets, scanKitWriteProbeViolations } from './write-probe-audit.mjs'
+import { collectKitWriteProbeTargets, scanConcurrencyViolations, scanKitWriteProbeViolations } from './write-probe-audit.mjs'
 import { runKernelParityChecks } from './preflight-kernel-parity.mjs'
 import { findChangelogVoice, findNewChangelogVoice, readChangelogVoiceBaseline } from '../../kit/skills/lib/no-changelog-voice.mjs'
 import { countTextLines } from '../../kit/skills/lib/static-gates.mjs'
@@ -779,6 +779,9 @@ export async function runSuiteChecks(ctx) {
   checkExitCodeParity(ctx)
   await yieldEventLoop()
   checkKitWriteProbes(ctx)
+  const concViolations = scanConcurrencyViolations(ctx.ROOT)
+  for (const v of concViolations) ctx.fail(`并发门禁[${v.rule}]：${v.file}:${v.line} ${v.message}`)
+  if (concViolations.length === 0) ctx.note('并发门禁：0 处无锁共享写、0 处陈旧账本展开、0 处裸 PID 临时文件、0 处重复 exclude 写入')
   runKernelParityChecks(ctx)
   await yieldEventLoop()
   checkHygiene(ctx)

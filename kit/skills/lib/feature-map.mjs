@@ -16,6 +16,7 @@ import {
   computeFeatureMapFingerprint,
   hasFeatureMapV2Signals,
   isValidFeaturePath,
+  matchTestsForSourceFile,
   normRelPath,
   sanitizeDomainEntry,
   sanitizeFlowEntry,
@@ -28,7 +29,7 @@ import {
 } from './feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe, writeJsonAtomic } from './git.mjs'
 import { splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
-import { TEST_FILE_RE, isTestOrFixtureFile } from './static-gates.mjs'
+import { TEST_FILE_RE, isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
 import {
   VALID_RISK_LEVELS,
   computeFeatureFingerprint,
@@ -79,12 +80,49 @@ export {
   buildFallbackDomains,
   computeFeatureMapCanonicalSha256,
   computeFeatureMapFingerprint,
+  matchTestsForSourceFile,
   sanitizeDomainEntry,
   sanitizeFlowEntry,
   sliceFeatureMapContext,
   slugifyFeatureId,
   validateFeatureMapTopology,
   verifyArchitectureMapHeader,
+}
+const NON_SOURCE_ARTIFACT_RE = /^(?:dist|build|coverage|\.github|\.agents|\.worktrees|node_modules)\/|(?:^|\/)\.[^/]+\/|(?:^|\/)__snapshots__\/|\.(?:stories|story)\.[^/]+$|\.(?:mdx|snap|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|map|lock)$/i
+
+export function isNonFeatureArtifactPath(relPath) {
+  const p = normRelPath(relPath)
+  return !p || NON_SOURCE_ARTIFACT_RE.test(p) || isTestOrFixtureFile(p)
+}
+
+export function isCommandScopedToFeature(cmd, { modules = [], testRefs = [], packages = [] } = {}) {
+  if (!validateExecutableCommandShape(cmd, { allowNone: false }).ok) return false
+  const text = String(cmd).trim()
+  const normMods = uniqPaths(modules)
+  const normRefs = new Set(uniqPaths(testRefs))
+  if (normMods.length === 0) return true
+  const dirFlagM = /(?:--prefix|--dir|--cwd|-C)\s+['"]?([^\s'"]+)['"]?/.exec(text)
+  if (dirFlagM) {
+    const scopeDir = normRelPath(dirFlagM[1])
+    if (scopeDir && scopeDir !== '.') return normMods.some((m) => m === scopeDir || m.startsWith(`${scopeDir}/`))
+  }
+  const pkgDirs = (Array.isArray(packages) ? packages : []).map((p) => normRelPath(p?.dirRel)).filter(Boolean)
+  const tokens = text.split(/[\s"'`;|&()]+/).map((t) => normRelPath(t)).filter((t) => t && !t.startsWith('-'))
+  const explicitTestTargets = []
+  const explicitPkgTargets = []
+  for (const tok of tokens) {
+    if (TEST_FILE_RE.test(tok)) { explicitTestTargets.push(tok); continue }
+    const hitPkg = pkgDirs.find((d) => tok === d || tok.startsWith(`${d}/`))
+    if (hitPkg) explicitPkgTargets.push(hitPkg)
+  }
+  if (explicitPkgTargets.length > 0 && !explicitPkgTargets.some((d) => normMods.some((m) => m === d || m.startsWith(`${d}/`)))) return false
+  if (explicitTestTargets.length > 0) {
+    return explicitTestTargets.some((t) => normRefs.has(t) || normMods.some((m) => {
+      const mDir = posix.dirname(m); const tDir = posix.dirname(t)
+      return (mDir !== '.' && (tDir === mDir || tDir.startsWith(`${mDir}/`) || mDir.startsWith(`${tDir}/`))) || matchTestsForSourceFile(m, [t]).length > 0
+    }))
+  }
+  return true
 }
 export const FEATURE_MAP_REL = 'docs/feature-map.json'
 export const FEATURE_MAP_VERSION = 1
@@ -364,122 +402,6 @@ export function mergeFeatureMapIncremental(existing, discovered) {
     ...(hasV2 ? { flows: mergedFlows } : {}),
   }
   return { featureMap: sanitizeFeatureMap(rawMerged), addedFeatures, updatedFeatures }
-}
-
-const ECO_BY_EXT = new Map([
-  ...['js', 'mjs', 'cjs', 'mts', 'cts', 'ts', 'tsx', 'jsx', 'vue', 'svelte', 'astro'].map((e) => [e, 'jsts']),
-  ['py', 'python'],
-  ['go', 'go'],
-  ['rs', 'rust'],
-  ...['java', 'kt', 'kts', 'scala', 'groovy'].map((e) => [e, 'jvm']),
-  ...['cs', 'fs', 'vb'].map((e) => [e, 'dotnet']),
-  ['rb', 'ruby'],
-  ['php', 'php'],
-  ['swift', 'swift'],
-  ['dart', 'dart'],
-  ...['c', 'cc', 'cpp', 'cxx', 'h', 'hpp'].map((e) => [e, 'cpp']),
-  ...['sh', 'bash', 'zsh', 'ps1'].map((e) => [e, 'shell']),
-])
-
-function ecosystemOfPath(relPath) {
-  const ext = posixPath(relPath).split('.').pop()?.toLowerCase() ?? ''
-  return ECO_BY_EXT.get(ext) ?? null
-}
-
-function testBaseStemOf(relPath) {
-  const base = basename(posixPath(relPath))
-  const noExt = base.replace(/\.[^.]+$/, '')
-  return noExt
-    .replace(/\.(?:test|spec)$/i, '')
-    .replace(/(?:_test|_unittest|_spec)$/i, '')
-    .replace(/(?:Tests?|IT)$/, '')
-    .replace(/^test_/i, '')
-    .toLowerCase()
-}
-
-const NON_SOURCE_ARTIFACT_RE = /^(?:dist|build|coverage|\.github|\.agents|\.worktrees|node_modules)\/|(?:^|\/)\.[^/]+\/|(?:^|\/)__snapshots__\/|\.(?:stories|story)\.[^/]+$|\.(?:mdx|snap|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|map|lock)$/i
-
-export function isNonFeatureArtifactPath(relPath) {
-  const p = normRelPath(relPath)
-  if (!p) return true
-  if (NON_SOURCE_ARTIFACT_RE.test(p)) return true
-  return isTestOrFixtureFile(p)
-}
-
-/** 按同生态边界与文件名/路径词边界匹配源码对应的测试文件。 */
-export function matchTestsForSourceFile(srcPath, testFiles = []) {
-  const srcNorm = normRelPath(srcPath)
-  if (!srcNorm) return []
-  const srcEco = ecosystemOfPath(srcNorm)
-  const rawStem = basename(srcNorm).replace(/\.[^.]+$/, '').toLowerCase()
-  if (!rawStem) return []
-  const escaped = rawStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const wordRe = new RegExp(`(?:^|[._-])${escaped}(?:$|[._-])`, 'i')
-
-  return (Array.isArray(testFiles) ? testFiles : []).filter((rawTest) => {
-    const tNorm = normRelPath(rawTest)
-    if (!tNorm) return false
-    const testEco = ecosystemOfPath(tNorm)
-    if (srcEco && testEco && srcEco !== testEco) return false
-    const tStem = testBaseStemOf(tNorm)
-    if (!tStem) return false
-    if (rawStem.length <= 2) return tStem === rawStem
-    return tStem === rawStem || wordRe.test(tStem)
-  })
-}
-
-function isRunnableVerifyCommand(cmd) {
-  return validateExecutableCommandShape(cmd, { allowNone: false }).ok
-}
-
-/**
- * 校验候选验证命令的作用域是否真实覆盖目标模块：
- * 仅在显式目录/工作区包匹配、命中关联测试文件或属于全仓验证命令时放行，禁止无作用域窄测试盲回退。
- */
-export function isCommandScopedToFeature(cmd, { modules = [], testRefs = [], packages = [] } = {}) {
-  if (!isRunnableVerifyCommand(cmd)) return false
-  const text = String(cmd).trim()
-  const normMods = uniqPaths(modules)
-  const normRefs = new Set(uniqPaths(testRefs))
-  if (normMods.length === 0) return true
-
-  // 1. 显式子目录/包前缀参数（--prefix / --dir / --cwd / -C）必须覆盖目标模块
-  const dirFlagM = /(?:--prefix|--dir|--cwd|-C)\s+['"]?([^\s'"]+)['"]?/.exec(text)
-  if (dirFlagM) {
-    const scopeDir = normRelPath(dirFlagM[1])
-    if (scopeDir && scopeDir !== '.') {
-      return normMods.some((m) => m === scopeDir || m.startsWith(`${scopeDir}/`))
-    }
-  }
-
-  // 2. 显式指向特定测试文件或窄测试目录时，必须与目标模块或 testRefs 匹配
-  const pkgDirs = (Array.isArray(packages) ? packages : []).map((p) => normRelPath(p?.dirRel)).filter(Boolean)
-  const tokens = text.split(/[\s"'`;|&()]+/).map((t) => normRelPath(t)).filter((t) => t && !t.startsWith('-'))
-  const explicitTestTargets = []
-  const explicitPkgTargets = []
-  for (const tok of tokens) {
-    if (TEST_FILE_RE.test(tok)) {
-      explicitTestTargets.push(tok)
-      continue
-    }
-    const hitPkg = pkgDirs.find((d) => tok === d || tok.startsWith(`${d}/`))
-    if (hitPkg) explicitPkgTargets.push(hitPkg)
-  }
-  if (explicitPkgTargets.length > 0) {
-    if (!explicitPkgTargets.some((d) => normMods.some((m) => m === d || m.startsWith(`${d}/`)))) return false
-  }
-  if (explicitTestTargets.length > 0) {
-    return explicitTestTargets.some((t) => (
-      normRefs.has(t)
-      || normMods.some((m) => {
-        const mDir = posix.dirname(m)
-        const tDir = posix.dirname(t)
-        return (mDir !== '.' && (tDir === mDir || tDir.startsWith(`${mDir}/`) || mDir.startsWith(`${tDir}/`)))
-          || matchTestsForSourceFile(m, [t]).length > 0
-      })
-    ))
-  }
-  return true
 }
 
 /** 从 repo-map 产出增量预填 `docs/feature-map.json`（默认只读，传 `{ write: true }` 才落盘）。 */

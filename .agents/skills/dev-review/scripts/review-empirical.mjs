@@ -14,7 +14,9 @@ import {
   determineWorkflowPolicy, buildE2eObservation, hasRepoCiWorkflow, hasValidE2eObservationOnHead,
   readVerificationEvidence, resolveScopedVerificationGate, runLowRiskDocStaticCheck, validateE2eEvidenceText,
 } from '../../lib/workflow-policy.mjs'
-import { evaluateStoredVisualEvidence, mergeArtifactRecords, stageAndSyncTaskArtifacts } from '../../lib/empirical-artifacts.mjs'
+import {
+  evaluateStoredVisualEvidence, isHostArtifactSmokeVerified, mergeArtifactRecords, stageAndSyncTaskArtifacts,
+} from '../../lib/empirical-artifacts.mjs'
 import { EXIT } from './review-diff.mjs'
 import {
   buildModeTargetFlags, buildUnblockCommands, checkDirtyFaultResidueBeforeSync,
@@ -409,7 +411,13 @@ export async function handleCheckEmpirical(ctx) {
     })
   }
 
-  if (commandsToRun.length === 0 && !requirements.isEmptyDiff && !requirements.isLowRiskPureDoc && !requirements.isPureDocsNoneRepo) {
+  const artifactVerifiedNoCmd = commandsToRun.length === 0
+    && !requirements.isEmptyDiff
+    && !requirements.isLowRiskPureDoc
+    && !requirements.isPureDocsNoneRepo
+    && isHostArtifactSmokeVerified({ artifactRecords: artifactVisual.records, e2eEvidence: e2eEvidenceInput })
+
+  if (commandsToRun.length === 0 && !requirements.isEmptyDiff && !requirements.isLowRiskPureDoc && !requirements.isPureDocsNoneRepo && !artifactVerifiedNoCmd) {
     const msg = 'BLOCKED_EMPIRICAL_CMD_REQUIRED: 未配置 Dev Profile 测试命令且触及非低风险变更，必须通过 --cmd "<C* 证伪命令>" 实跑验证。'
     return emitGateBlock({
       opts,
@@ -425,12 +433,16 @@ export async function handleCheckEmpirical(ctx) {
   }
 
   const smokeCmdList = (behavioralGate?.smokeVerifyCommands ?? []).map(sanitizeCmdTemplate).filter(Boolean)
-  const smokeExecuted = commandsToRun.length > 0 && (smokeCmdList.length === 0 || smokeCmdList.some((sc) => commandsToRun.includes(sc)) || explicitCmds.length > 0)
+  const smokeExecuted = artifactVerifiedNoCmd
+    || (commandsToRun.length > 0 && (smokeCmdList.length === 0 || smokeCmdList.some((sc) => commandsToRun.includes(sc)) || explicitCmds.length > 0))
 
   let cmdResults = []
   let statusLabel = 'passed'
   let lowRiskNoRuntimeChecks = false
-  if (commandsToRun.length === 0) {
+  if (artifactVerifiedNoCmd) {
+    statusLabel = 'artifact-verified'
+    lowRiskNoRuntimeChecks = false
+  } else if (commandsToRun.length === 0) {
     if (!requirements.isEmptyDiff && (requirements.staticDocCheckRequired || requirements.isPureDocsNoneRepo) && Array.isArray(requirements.changedFiles) && requirements.changedFiles.length > 0 && reviewRoot) {
       const staticCheck = runLowRiskDocStaticCheck(reviewRoot, requirements.changedFiles, { diffText: diff?.text ?? null })
       if (!staticCheck.ok) {
@@ -481,7 +493,7 @@ export async function handleCheckEmpirical(ctx) {
         summary: e2eEvidenceInput,
         headSha,
         source: 'review-check-empirical',
-        cmd: commandsToRun.join(' && ') || null,
+        cmd: commandsToRun.join(' && ') || (artifactVerifiedNoCmd ? 'host-artifact-verified' : null),
         executed: commandsToRun.length > 0 || Boolean(e2eEvidenceInput),
         succeeded: true,
         errorOnly: false,
@@ -519,7 +531,7 @@ export async function handleCheckEmpirical(ctx) {
     ...(artifacts.length > 0 ? { artifacts } : {}),
     empiricalVerified: {
       status: statusLabel, lowRiskNoRuntimeChecks, fingerprint: currentFingerprint, headSha, round, diffScope,
-      commands: cmdResults, executed: commandsToRun.length > 0 || lowRiskNoRuntimeChecks, succeeded: true, errorOnly: false,
+      commands: cmdResults, executed: commandsToRun.length > 0 || lowRiskNoRuntimeChecks || artifactVerifiedNoCmd, succeeded: true, errorOnly: false,
       smokeExecuted, e2eObservation, visualChecked, ...(effectiveVisual.required ? { visual: effectiveVisual } : {}), verifiedAt,
     },
     faultInjectedAndFailed: keepFault ? (prev?.faultInjectedAndFailed ?? null) : null,

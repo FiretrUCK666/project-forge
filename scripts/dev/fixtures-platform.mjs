@@ -4,7 +4,7 @@
 
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SKILL_ROOT, gitInit, gitSync, rmTree, runAbsAsync, runNode, survey, tmpProject } from './fixtures-helpers.mjs'
+import { SKILL_ROOT, gitInit, gitInitBare, gitSync, rmTree, runAbsAsync, runNode, survey, tmpProject } from './fixtures-helpers.mjs'
 
 export function registerPlatformCases(cases) {
 cases.push(['无远端探测不写 known_hosts、SSH Host 别名、generic-git 放行 merge 与多远端拓扑', async () => {
@@ -719,7 +719,7 @@ cases.push(['C5/C6：纯 Node Mock Forge 5 方言鉴权头、429 退避、GitLab
   const workDir = tmpProject({ 'README.md': '# mr-sha\n' })
   try {
     // 准备真实裸仓与 refs/merge-requests/7/head 引用
-    gitSync(bareDir, ['init', '--bare'])
+    gitInitBare(bareDir)
     gitInit(workDir, { branch: 'main', name: 'dev', email: 'dev@example.com', origin: bareDir.replace(/\\/g, '/') })
     gitSync(workDir, ['push', '-u', 'origin', 'main'])
     const realSha = gitSync(workDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()

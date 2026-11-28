@@ -21,7 +21,7 @@ import { handleMerge } from '../../kit/skills/dev-flow/scripts/flow-merge.mjs'
 import { handlePromote } from '../../kit/skills/dev-flow/scripts/flow-sandbox.mjs'
 import { handleRecord } from '../../kit/skills/dev-review/scripts/review-ledger.mjs'
 import { triageTask } from '../../kit/skills/dev-plan/scripts/doc-audit.mjs'
-import { gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
+import { gitCommitFast, gitInit, gitInitBare, gitSync, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 const DOC_PLAN = 'kit/skills/dev-plan/scripts/doc-plan.mjs'
 
@@ -442,7 +442,7 @@ export function registerHeterogeneousDualLoopCases(cases) {
 
     // Profile 7: generic-git 非 GitHub 远端（本地 bare remote）
     const bareDir = tmpProject({})
-    gitSync(bareDir, ['init', '--bare'])
+    gitInitBare(bareDir)
     const genDir = tmpProject({
       ...makeSkillStubs(),
       'AGENTS.md': makeBaseProfileAgents('generic-git-demo'),

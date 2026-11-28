@@ -12,10 +12,11 @@ import { readPlanCritiqueEntrySync } from './critique-rounds.mjs'
 import { buildIntakeDecisionComments } from './doc-comments.mjs'
 import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { resolveApprovalBasis } from './plan-exit-gate.mjs'
-import { posixPath, readJsonSafe, readTextSafe, sha256Text, withFileLock, writeJsonAtomic } from './git.mjs'
+import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLock, writeJsonAtomic } from './git.mjs'
 import { parseBodyRelations, parsePfStateTags } from './github-parse.mjs'
 import { listTaskLedgers, sanitizeTaskId } from './ledger.mjs'
 import { listLocalIssues, resolveEffectiveCommonGitDir } from './local-issues.mjs'
+import { indexMarkdownSections } from './markdown-scan.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
 import { parseDevProfile, resolveAuthoritativeTddPath } from './profile.mjs'
 
@@ -44,8 +45,7 @@ const GENERIC_VAGUE_TITLES = new Set([
 /** 解析本地分诊持久化目录：`<effectiveGitDir>/project-forge-flow/intake`。 */
 export function resolveIntakeDir(repoRoot = process.cwd(), gitDir = null) {
   const common = resolveEffectiveCommonGitDir(repoRoot, gitDir)
-  if (common) return join(common, 'project-forge-flow', 'intake')
-  return join(repoRoot || process.cwd(), '.worktrees', '.state', 'intake')
+  return common ? join(resolveFlowStateRoot(common, repoRoot), 'intake') : join(repoRoot || process.cwd(), '.worktrees', '.state', 'intake')
 }
 
 function intakeRecordPath(repoRoot, targetType, targetNumber, gitDir = null) {
@@ -309,38 +309,13 @@ function similarityScore(textA, textB) {
   return Math.max(jaccard, overlap * 0.8)
 }
 
-function extractMarkdownSectionWithHeading(text, headingRe) {
-  if (!text) return { heading: null, body: '' }
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
-  let capturing = false
-  let level = 0
-  let heading = null
-  const out = []
-  for (const line of lines) {
-    const hm = /^(#{1,6})\s+(.+)$/.exec(line)
-    if (hm) {
-      const curLevel = hm[1].length
-      if (capturing && curLevel <= level) break
-      if (!capturing && headingRe.test(hm[2])) {
-        capturing = true
-        level = curLevel
-        heading = hm[2].trim()
-        out.push(line)
-        continue
-      }
-    }
-    if (capturing) out.push(line)
-  }
-  return { heading, body: out.join('\n').trim() }
-}
-
-function collectSectionBullets(sectionText) {
-  if (!sectionText) return []
-  return sectionText
-    .split('\n')
-    .filter((l) => /^\s*(?:[-*]|\d+\.)\s+/.test(l))
-    .map((l) => l.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').trim())
-    .filter(Boolean)
+function findPolicySectionBullets(text, headingRe) {
+  if (!text) return { heading: null, bullets: [] }
+  const sec = indexMarkdownSections(text).find((s) => headingRe.test(s.title))
+  if (!sec) return { heading: null, bullets: [] }
+  const lines = text.replace(/\r\n/g, '\n').split('\n').slice(sec.startLine, sec.endLine)
+  const bullets = lines.filter((l) => /^\s*(?:[-*]|\d+\.)\s+/.test(l)).map((l) => l.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').trim()).filter(Boolean)
+  return { heading: sec.title, bullets }
 }
 
 function matchProhibitionBullet(bullet, combinedText, lowCombined) {
@@ -398,15 +373,15 @@ function evaluateNonGoalsAndRedlines(repoRoot, combinedText, featureRef) {
   const lowCombined = combinedText.toLowerCase()
   let hasAnyPolicySection = false
   for (const src of sources) {
-    const nonGoalsSec = extractMarkdownSectionWithHeading(src.text, /非目标|Non-Goals?|Out\s+of\s+Scope|不做/i)
-    const redlineSec = extractMarkdownSectionWithHeading(src.text, /红线|关键不变量|核心不变量|Invariants?|Guardrails?|Constraints?/i)
+    const nonGoalsSec = findPolicySectionBullets(src.text, /非目标|Non-Goals?|Out\s+of\s+Scope|不做/i)
+    const redlineSec = findPolicySectionBullets(src.text, /红线|关键不变量|核心不变量|Invariants?|Guardrails?|Constraints?/i)
     for (const [kindLabel, sec] of [['非目标', nonGoalsSec], ['红线/不变量', redlineSec]]) {
-      if (!sec.body) continue
+      if (!sec.heading) continue
       hasAnyPolicySection = true
-      for (const bullet of collectSectionBullets(sec.body)) {
+      for (const bullet of sec.bullets) {
         if (matchProhibitionBullet(bullet, combinedText, lowCombined)) {
           hits.push(`命中文档${kindLabel}约束（「${bullet.slice(0, 60)}」）`)
-          docRefs.push(sec.heading ? `${src.rel}#${sec.heading}` : src.rel)
+          docRefs.push(`${src.rel}#${sec.heading}`)
           break
         }
       }
@@ -589,41 +564,16 @@ function evaluateComplexityValue({ title = '', body = '', touchedFiles = [], hig
 
   const isVagueTitle = cleanTitle.length < 6 || GENERIC_VAGUE_TITLES.has(titleLow)
   const isSparseBody = cleanBody.length < 25
+  const makeDim = (status, detail, outcome) => ({ dimension: { id: 'complexity-value', name: '复杂度与价值比评估', status, detail }, outcome })
   if (touchedFiles.length === 0 && isSparseBody && (isVagueTitle || cleanBody.length === 0)) {
-    return {
-      dimension: {
-        id: 'complexity-value',
-        name: '复杂度与价值比评估',
-        status: 'needs-info',
-        detail: '标题/描述信息严重不足且无变更文件范围，缺少问题背景、复现路径或明确验收目标',
-      },
-      outcome: 'needs-info',
-    }
+    return makeDim('needs-info', '标题/描述信息严重不足且无变更文件范围，缺少问题背景、复现路径或明确验收目标', 'needs-info')
   }
-
   const isSpeculativeDefer = /(?:rewrite\s+(?:in|with)\s+(?:rust|go|python|java)|重写整个(?:项目|架构|仓库)|nice\s+to\s+have|future\s+roadmap|someday|低优先级排期|暂缓排期)/i.test(combined)
     || (touchedFiles.length >= 25 && highRiskHits.length >= 4 && !exempt)
   if (isSpeculativeDefer) {
-    return {
-      dimension: {
-        id: 'complexity-value',
-        name: '复杂度与价值比评估',
-        status: 'defer',
-        detail: '改动跨度大或属于远期规划/低紧迫度事项，建议先拆小范围或排入后续里程碑',
-      },
-      outcome: 'defer',
-    }
+    return makeDim('defer', '改动跨度大或属于远期规划/低紧迫度事项，建议先拆小范围或排入后续里程碑', 'defer')
   }
-
-  return {
-    dimension: {
-      id: 'complexity-value',
-      name: '复杂度与价值比评估',
-      status: 'ok',
-      detail: '信息完整度与复杂度/收益比在可接收范围内',
-    },
-    outcome: 'ok',
-  }
+  return makeDim('ok', '信息完整度与复杂度/收益比在可接收范围内', 'ok')
 }
 
 function buildRollbackHint({ targetType, targetNumber, decision, labels }) {
@@ -719,76 +669,27 @@ export function evaluateIntakeTriage(repoRoot, input = {}) {
   const reasonWithNote = basisNote ? `${reason}（${basisNote}）` : reason
   const rollbackHint = buildRollbackHint({ targetType, targetNumber, decision, labels })
   const rendered = buildIntakeDecisionComments({
-    targetType,
-    targetNumber,
-    prUrl: input.prUrl ?? input.url ?? null,
-    prRefPrefix: input.prRefPrefix ?? '#',
-    decision,
-    reason: reasonWithNote,
-    summary: reasonWithNote,
-    rationale,
-    humanExplanation: rationale || reasonWithNote,
-    duplicateOf,
-    dimensions,
-    labels,
-    featureRef,
-    tddRefs,
-    duplicates: dim2.duplicates,
-    rollbackHint,
-    applied: Boolean(input.applied),
-    closed: Boolean(input.applied && shouldClose),
-    account: input.account ?? null,
-    verifiedPlatformLogin: Boolean(input.verifiedPlatformLogin),
-    agent: input.agent ?? null,
-    supportsMention: Boolean(input.supportsMention),
-    capabilities: input.capabilities ?? null,
-    actor: input.actor ?? null,
-    actorDisplay: input.actorDisplay ?? null,
+    targetType, targetNumber, prUrl: input.prUrl ?? input.url ?? null, prRefPrefix: input.prRefPrefix ?? '#',
+    decision, reason: reasonWithNote, summary: reasonWithNote, rationale, humanExplanation: rationale || reasonWithNote,
+    duplicateOf, dimensions, labels, featureRef, tddRefs, duplicates: dim2.duplicates, rollbackHint,
+    applied: Boolean(input.applied), closed: Boolean(input.applied && shouldClose),
+    account: input.account ?? null, verifiedPlatformLogin: Boolean(input.verifiedPlatformLogin),
+    agent: input.agent ?? null, supportsMention: Boolean(input.supportsMention),
+    capabilities: input.capabilities ?? null, actor: input.actor ?? null, actorDisplay: input.actorDisplay ?? null,
   })
 
   const contextBasis = String(input.contextBasis ?? '').trim() || computeIntakeContextBasis({
-    targetType,
-    targetNumber,
-    state: input.state ?? '',
-    title,
-    body,
-    labels: input.labels ?? [],
-    commentsDigest: input.commentsDigest ?? '',
-    comments: input.comments ?? null,
-    headSha: input.headSha ?? '',
+    targetType, targetNumber, state: input.state ?? '', title, body, labels: input.labels ?? [],
+    commentsDigest: input.commentsDigest ?? '', comments: input.comments ?? null, headSha: input.headSha ?? '',
   })
 
   return {
-    ok: true,
-    targetType,
-    targetNumber,
-    title,
-    contextBasis,
-    decision,
-    ruleDecision,
-    decisionSource,
-    exempt: exemption.exempt,
-    exemptReason: exemption.reason,
-    matchedDoc: exemption.matchedDoc,
-    matchedTaskId: exemption.matchedTaskId,
-    shouldClose,
-    labels,
-    reason: reasonWithNote,
-    supplemented,
-    rationale: rationale || null,
-    duplicateOf: duplicateOf || null,
-    featureRef,
-    tddRefs,
-    duplicates: dim2.duplicates,
-    touchedFiles: dim3.touchedFiles,
-    highRiskHits: dim3.highRiskHits,
-    activeConflicts: dim3.activeConflicts,
-    dimensions,
-    rollbackHint,
-    commentBody: rendered.commentBody,
-    stateTag: rendered.stateTag,
-    statePayload: rendered.statePayload,
-    delegatedPayload: rendered.delegatedPayload,
-    summaryLine: rendered.summaryLine,
+    ok: true, targetType, targetNumber, title, contextBasis, decision, ruleDecision, decisionSource,
+    exempt: exemption.exempt, exemptReason: exemption.reason, matchedDoc: exemption.matchedDoc, matchedTaskId: exemption.matchedTaskId,
+    shouldClose, labels, reason: reasonWithNote, supplemented, rationale: rationale || null, duplicateOf: duplicateOf || null,
+    featureRef, tddRefs, duplicates: dim2.duplicates, touchedFiles: dim3.touchedFiles, highRiskHits: dim3.highRiskHits,
+    activeConflicts: dim3.activeConflicts, dimensions, rollbackHint,
+    commentBody: rendered.commentBody, stateTag: rendered.stateTag, statePayload: rendered.statePayload,
+    delegatedPayload: rendered.delegatedPayload, summaryLine: rendered.summaryLine,
   }
 }

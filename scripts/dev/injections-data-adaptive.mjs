@@ -183,5 +183,6 @@ export const INJECTIONS_ADAPTIVE = [
     to: `// ${FORBIDDEN_E2E_DRIVER}\nexport const LOW_RISK_TEXT_EXT_RE = /\\.(?:md|mdx|txt|rst)$/i`,
     expect: '通用 E2E 契约',
     runner: 'preflight',
+    phase: 'suite',
   },
 ]

@@ -26,6 +26,7 @@ export const INJECTIONS_CORE = [
     from: '  return { id: m[1].trim(), customized: true }',
     to: '  return { id: m[1].trim(), customized: false }',
     expect: 'customized',
+    domain: 'contracts',
   },
   {
     id: 'I4',
@@ -42,6 +43,7 @@ export const INJECTIONS_CORE = [
     from: '  if (docsTriggers.some(Boolean)) {',
     to: '  if (false) {',
     expect: 'docs-set',
+    domain: 'review',
   },
   {
     id: 'I6',
@@ -51,6 +53,7 @@ export const INJECTIONS_CORE = [
     to: 'Repo → remote → docs → automation',
     expect: 'S3 落盘顺序',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I7',
@@ -68,6 +71,7 @@ export const INJECTIONS_CORE = [
     to: '逐条标准状态、故障注入记录、实证（触发停损时附止损记录；详见独立审查评论）。',
     expect: '审查栏',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I9',
@@ -77,6 +81,7 @@ export const INJECTIONS_CORE = [
     to: '  5. **先删本地分支**：`git branch -d <分支>`（不是 `-D`）；\n  6. **再卸 worktree**：`git worktree remove <路径>`；',
     expect: '合并收尾',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I9b',
@@ -86,6 +91,7 @@ export const INJECTIONS_CORE = [
     to: '  1. 合并 PR（不勾选自动删分支）；\n  2. **把要写的东西写完，并纳入这次 PR**：Todo 完成记录与勾选归档进 `docs/archive/todo/`、`docs/specs/` 标 `implemented`、随同分支提交；',
     expect: '合并收尾',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I9c',
@@ -95,6 +101,7 @@ export const INJECTIONS_CORE = [
     to: "export const FINISH_SITES = [\n  'templates/agents-project.md',\n  'AGENTS.md',\n]",
     expect: '判据源头',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I9d',
@@ -104,6 +111,7 @@ export const INJECTIONS_CORE = [
     to: '：远端还在不在、有没有下游堆叠 PR',
     expect: '教人敲的命令不一致',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I9e',
@@ -113,6 +121,7 @@ export const INJECTIONS_CORE = [
     to: '',
     expect: '没有交代',
     runner: 'preflight',
+    phase: 'contracts',
     alsoDropIn: ['templates/agents-project.md', 'AGENTS.md'],
   },
   {
@@ -123,6 +132,7 @@ export const INJECTIONS_CORE = [
     to: '',
     expect: 'templates/agents-project.md 的合并收尾没有交代',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I9f',
@@ -131,6 +141,7 @@ export const INJECTIONS_CORE = [
     from: '      if (current !== null) { bodies.push(current); current = null }\n      continue\n    }\n    // 顶格的标题或新条目也是边界',
     to: '      continue\n    }\n    // 顶格的标题或新条目也是边界',
     expect: '步正文',
+    domain: 'review-contracts',
   },
   {
     id: 'I10',
@@ -140,6 +151,7 @@ export const INJECTIONS_CORE = [
     to: '- [ ] 1. <第一条可判定的标准>\n- [ ] 2. <第二条>',
     expect: '验收标准编号',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I10b',
@@ -149,6 +161,7 @@ export const INJECTIONS_CORE = [
     to: '**合并之后补。**',
     expect: '「完成后的记录」里没有要求「在合并之前写完」',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I11',
@@ -158,6 +171,7 @@ export const INJECTIONS_CORE = [
     to: "    text: '还没有版本库',",
     expect: '缺口覆盖',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I12',
@@ -167,6 +181,7 @@ export const INJECTIONS_CORE = [
     to: "    text: '还没有版本库',\n    review: 'git.no-such-finding',",
     expect: '缺口覆盖',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I13',
@@ -192,6 +207,7 @@ export const INJECTIONS_CORE = [
     to: "  return [...headings].filter((h) => h.replace(/`/g, '') === wanted)",
     expect: '指路落空',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I16',
@@ -201,6 +217,7 @@ export const INJECTIONS_CORE = [
     to: 'return { ...coverageOf(gapDeclarations(source), reviewIds(reviewSource), null), counts }',
     expect: '缺口覆盖',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I17',
@@ -210,6 +227,7 @@ export const INJECTIONS_CORE = [
     to: 'export const GAP_RULES_RENAMED = [',
     expect: '缺口覆盖',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I18',
@@ -219,6 +237,7 @@ export const INJECTIONS_CORE = [
     to: `// 详见第` + `四` + `节。\nexport `,
     expect: '节号指针',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I19',
@@ -228,6 +247,7 @@ export const INJECTIONS_CORE = [
     to: 'name: dev-flow-drifted',
     expect: '内置套件一致性失败',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I20',
@@ -237,6 +257,7 @@ export const INJECTIONS_CORE = [
     to: 'name: dev-flow\n# ' + 'Git' + 'Lab',
     expect: '别的托管平台不进产物层',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I21',
@@ -285,6 +306,7 @@ export const INJECTIONS_CORE = [
     from: '  const managedOversize = managedBytes > _AGENTS_MANAGED_MAX_BYTES',
     to: '  const managedOversize = false',
     expect: '24576',
+    domain: 'claims',
   },
   {
     id: 'I25',
@@ -301,6 +323,7 @@ export const INJECTIONS_CORE = [
     from: '      if (!/^passed\\b/i.test(critiqueVal)) {',
     to: '      if (false && !/^passed\\b/i.test(critiqueVal)) {',
     expect: '未 critique-pass 的 SPEC 竟被 approve 放行',
+    domain: 'docs',
   },
   {
     id: 'I27',
@@ -309,6 +332,7 @@ export const INJECTIONS_CORE = [
     from: '    detectGateWeakening(implRoot, effectiveBase, ledger.baseBranch, { headSha: currentHead, nameStatusEntries: sharedDiffEntries }),',
     to: '    Promise.resolve([]),',
     expect: '门禁弱化改动未被 merge 拦截',
+    domain: 'flow',
   },
   {
     id: 'I28',
@@ -324,6 +348,11 @@ export const INJECTIONS_CORE = [
     file: 'scripts/backup.mjs',
     from: '  if (!force && latest && latest.treeSha256 && treeSha256 && latest.treeSha256 === treeSha256) {',
     to: '  if (false && !force && latest && latest.treeSha256 && treeSha256 && latest.treeSha256 === treeSha256) {',
+    alsoPatches: [{
+      file: 'scripts/backup.mjs',
+      from: '    if (!force && curLatest && curLatest.treeSha256 && treeSha256 && curLatest.treeSha256 === treeSha256) {',
+      to: '    if (false && !force && curLatest && curLatest.treeSha256 && treeSha256 && curLatest.treeSha256 === treeSha256) {',
+    }],
     expect: '相同工作区二次快照未触发 unchanged-since-latest 去重',
   },
   {
@@ -405,6 +434,7 @@ export const INJECTIONS_CORE = [
     from: 'if (!validIds.has(rawAnchor) && !validIds.has(decoded)) {\n      errors.push(`目录项「${label}」的锚点 #${rawAnchor} 找不到对应真实标题`)',
     to: 'if (false && !validIds.has(rawAnchor) && !validIds.has(decoded)) {\n      errors.push(`目录项「${label}」的锚点 #${rawAnchor} 找不到对应真实标题`)',
     expect: 'validateDocTocAnchors 未拦截失效目录锚点',
+    domain: 'docs',
   },
   {
     id: 'I40',
@@ -414,6 +444,7 @@ export const INJECTIONS_CORE = [
     to: '<text x="0" y="404" font-family="ui-monospace, \'SFMono-Regular\', Menlo, Consolas, \'PingFang SC\', \'Hiragino Sans GB\', \'Microsoft YaHei\', sans-serif" font-size="11" font-weight="600" fill="#3D4260">Node 18+ · 零第三方依赖 · 任意 Git 远端与纯本地</text>',
     expect: '禁止微小字号',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I41',
@@ -422,6 +453,7 @@ export const INJECTIONS_CORE = [
     from: '  if (normalizedChanged.length === 0 || !Array.isArray(rules) || rules.length === 0) return []',
     to: '  if (true || normalizedChanged.length === 0 || !Array.isArray(rules) || rules.length === 0) return []',
     expect: 'evaluateCoupledSync 单边修改未命中 docs/api.md',
+    domain: 'docs',
   },
   {
     id: 'I42',
@@ -431,6 +463,7 @@ export const INJECTIONS_CORE = [
     to: 'kind: spec',
     expect: '缺少 YAML Frontmatter',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I43',
@@ -439,6 +472,7 @@ export const INJECTIONS_CORE = [
     from: 'if (HARD_SLEEP_RULES.some((re) => re.test(codeLines[i]))) {',
     to: 'if (false && HARD_SLEEP_RULES.some((re) => re.test(codeLines[i]))) {',
     expect: 'tests.hard-sleep',
+    domain: 'govern',
   },
   {
     id: 'I44',
@@ -464,6 +498,7 @@ export const INJECTIONS_CORE = [
     from: "    const allRevMatch = Boolean(revHead)\n      && ledger?.reviewPassedHead === currentHead\n      && (!ledger?.lastReview || ledger.lastReview.headSha === currentHead)\n      && (!lastRound || lastRound.headSha === currentHead)\n      && evidence.headSha === revHead",
     to: '    const allRevMatch = true',
     expect: 'reviewPassedHead 校验失效',
+    domain: 'flow',
   },
   {
     id: 'I47',
@@ -472,6 +507,7 @@ export const INJECTIONS_CORE = [
     from: '      if (w > maxWidth) {',
     to: '      if (false && w > maxWidth) {',
     expect: 'Mermaid 超宽/HTML 门禁未拦截',
+    domain: 'docs',
   },
   {
     id: 'I48',
@@ -493,6 +529,7 @@ export const INJECTIONS_CORE = [
       },
     ],
     expect: '他人重复 claim 未阻断',
+    domain: 'flow',
   },
   {
     id: 'I49',
@@ -502,6 +539,7 @@ export const INJECTIONS_CORE = [
     to: '  check:\n    needs: gates',
     expect: '汇总 job `check` 缺少 `if: always()`',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I50',
@@ -511,5 +549,6 @@ export const INJECTIONS_CORE = [
     from: "        verdict: REMOTE_CHECK_VERDICT.FAILED,\n        blocking: true,",
     to: "        verdict: REMOTE_CHECK_VERDICT.FAILED,\n        blocking: false,",
     expect: '远端 CI 失败未阻断合并：',
+    domain: 'flow',
   },
 ]

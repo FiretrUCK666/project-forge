@@ -27,9 +27,10 @@
 <!-- project-forge: begin 行事总纲 -->
 ## 行事总纲与决策准则
 
-- **四条准则与高维认知**：1. 治本不治标（锚定业务目标并先质疑前提）；2. 写原则不写死；3. 融入结构（先做 Deletion Test，能删/合并单源绝不叠平行抽象）；4. 保持清朗（清废弃路径与已证伪死路）。
-- **信任倒金字塔**：`确定性静态与类型门禁（类型/Schema/arch-rules） > 真实启动与端到端实证（测试/smoke-verify/UI 渲染截图/CLI 实测） > 静态读代码与独立审查 > 文档约定`；同类纠偏复发满 2 次沉入结构重构或静态检查并清死代码。
-- **改前改后与验收**：先给最优解；改前查复用、并发雷达并判 `two-way`/`one-way` 门型；无子代理宿主显式按 `hostCapability: serial-fallback` 分片串行降级；改后凭实证汇报，不让用户代劳验收；只锁客观输出边界（产物、接口与断言），不锁私有过程。
+- **四条准则与高维认知**：1. 治本不治标（锚定业务目标先质疑前提）；2. 写原则不写死；3. 融入结构（先做 Deletion Test，能删/合单源不叠抽象）；4. 保持清朗（清废弃路径与已证伪死路）。
+- **先例与反证研究**：非平凡架构/选型先查开源先例与官方标准；调研凭一手信源与**反证优先**（先找反例与边界，涉公开接口/持久化数据明示兼容、迁移与恢复），并行防拖死并标明未决/冲突，单向门交独立内审/审查核验。
+- **信任倒金字塔**：`确定性静态/类型门禁（类型/Schema/arch-rules） > 真实启动与端到端实证（测试/smoke-verify/UI 截图/CLI） > 静态读代码与独立审查 > 文档约定`；同类纠偏复发满 2 次沉入重构或静态门禁并清死代码。
+- **改前改后与验收**：先给最优解；改前查复用、并发雷达并判 `two-way`/`one-way`；无子代理宿主按 `hostCapability: serial-fallback` 分片降级；改后凭实证汇报；只锁客观输出边界（产物/接口/断言），不锁私有过程。
 <!-- project-forge: end 行事总纲 -->
 <!-- project-forge: begin 项目定位 -->
 ## 项目定位
@@ -62,9 +63,9 @@ do-not-edit: docs/archive/, docs/release-notes/
 <!-- project-forge: begin 上下文阅读护栏 -->
 ## 上下文阅读护栏
 
-- **按序按需定位**：`AGENTS.md` -> `docs/TDD.md`（若存在）-> `<subdir>/AGENTS.md` -> 用 `doc-locate.mjs` / `repo-map.mjs` 定位切片，再跑 `flow.mjs inspect` 查状态。
-- **演进跳读**：`docs/TDD.md`（若存在）新会话先看目录再按节跳读；`docs/feature-map.json`（若存在，v1/v2 拓扑）按变更切片查询，并派生离线 `docs/architecture-map.html`（可选，`no-architecture-html` 可豁免）；Case 3/4 规划自动维护仓外 Living Visual Brief（`doc-plan.mjs brief`）。
-- **默认不读**：`docs/archive/`、`node_modules/`、`dist/`、`build/`、`.worktrees/`、锁文件全文与构建缓存（`do-not-edit` 仅禁手改历史归档，允许 `finalize`/`archive` 归档）。
+- **按序按需定位**：`AGENTS.md` -> `docs/TDD.md`（若存在）-> `<subdir>/AGENTS.md` -> 用 `doc-locate.mjs`/`repo-map.mjs` 定位切片，再 `flow.mjs inspect`。
+- **演进跳读**：`docs/TDD.md`（若存在）按节跳读；`docs/feature-map.json`（若存在）按切片查询并派生 `docs/architecture-map.html`（`no-architecture-html` 可豁免）；Case 3/4 维护仓外 Living Visual Brief（`doc-plan.mjs brief`）。
+- **默认不读**：`docs/archive/`、`node_modules/`、`dist/`、`build/`、`.worktrees/`、锁文件全文与构建缓存（`do-not-edit` 仅禁手改归档，允许 `finalize`/`archive`）。
 <!-- project-forge: end 上下文阅读护栏 -->
 
 <!-- project-forge: begin 探索策略 -->
@@ -139,8 +140,8 @@ node scripts/dev/verify-injections.mjs --jobs 4
 ## 工程修改守则与硬性规范
 
 - **严控范围与依赖**：改前读邻近实现并清旧逻辑；禁擅增第三方依赖，确需引入先说明并获确认。
-- **测试正反双向与分层控频**：修缺陷先写失败测试（Red-Green）；新判定/解析配正反双向用例。编码期跑 `--tier quick --target <path>`，合前跑 `full-test`/`merge-gate`；禁零断言、纯 Mock 自证、单测 `>=1s` sleep 与弱化门禁；单测超 800 行按模块拆分。
-- **禁坏味注释与文档同步**：只写现状——**禁履历/死代码注释**及无故压制（`HACK`/`WORKAROUND`/`TEMP`/`@ts-ignore`/`eslint-disable`/`# type: ignore`/`# noqa`/`#[allow(`）；改导出、CLI、边界或契约同步 `docs/TDD.md`（若存在）、`README.md`、`AGENTS.md`。
+- **测试正反双向与分层控频**：修缺陷先写失败测试（Red-Green）；新判定/解析配正反用例。编码跑 `--tier quick --target <path>`，合前跑 `full-test`/`merge-gate`；禁零断言、纯 Mock 自证、`>=1s` sleep 与弱化门禁；单测超 800 行拆分。
+- **禁坏味注释与文档同步**：只写现状——**禁履历/死代码注释**及无故压制（`HACK`/`WORKAROUND`/`TEMP`/`@ts-ignore`/`eslint-disable`/`# type: ignore`/`# noqa`/`#[allow(`）；改导出/CLI/边界同步 `docs/TDD.md`（若存在）、`README.md`、`AGENTS.md`。
 - 本项目历史提交用的是「类型: 说明」的约定式格式——沿用它，不要混用第二套格式，不用内部编号充当说明
 - **多语文档成对同步**：本仓库有 `README.md`、`README.en.md`，改任一版本必须同步另一份并保持双向链接有效。
 <!-- project-forge: end 修改守则 -->

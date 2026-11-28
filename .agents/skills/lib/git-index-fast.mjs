@@ -63,12 +63,13 @@ export function resolveCommonGitDir(repoRootOrGitDir, { treatAsGitDir = false } 
   return gitDir
 }
 
-function parseDircIndexBuffer(buf, { checkUnmergedOnly = false } = {}) {
+function parseDircIndexBuffer(buf, { checkUnmergedOnly = false, includeBlobShas = false } = {}) {
   if (!buf || buf.length < 32 || buf.toString('ascii', 0, 4) !== 'DIRC') return null
   const ver = buf.readUInt32BE(4)
   if (ver !== 2 && ver !== 3) return null
   const count = buf.readUInt32BE(8)
-  const paths = checkUnmergedOnly ? null : new Set()
+  const paths = (checkUnmergedOnly || includeBlobShas) ? null : new Set()
+  const entries = includeBlobShas ? new Map() : null
   let off = 12
   for (let i = 0; i < count; i += 1) {
     if (off + 62 >= buf.length) return null
@@ -81,7 +82,11 @@ function parseDircIndexBuffer(buf, { checkUnmergedOnly = false } = {}) {
     }
     const nul = buf.indexOf(0, nameOff)
     if (nul < 0) return null
-    if (paths) paths.add(buf.toString('utf8', nameOff, nul))
+    if (paths || entries) {
+      const name = buf.toString('utf8', nameOff, nul)
+      if (paths) paths.add(name)
+      if (entries) entries.set(name, buf.subarray(off + 40, off + 60).toString('hex'))
+    }
     const len = nul - off + 1
     off += (len + 7) & ~7
   }
@@ -92,11 +97,11 @@ function parseDircIndexBuffer(buf, { checkUnmergedOnly = false } = {}) {
     off += 8 + buf.readUInt32BE(off + 4)
   }
   if (off !== buf.length - 20) return null
-  return checkUnmergedOnly ? { unmerged: false } : { paths }
+  if (checkUnmergedOnly) return { unmerged: false }
+  return includeBlobShas ? { entries } : { paths }
 }
 
-/** 零子进程解析 Git index v2/v3 全部已跟踪路径集合（reftable/v4/sha256/异常返回 null）。 */
-export function readGitIndexPathsFast(repoRootOrGitDir, { isGitDir = false, isSha256 = false } = {}) {
+function readGitIndexParsedFast(repoRootOrGitDir, { isGitDir = false, isSha256 = false, includeBlobShas = false } = {}) {
   if (!repoRootOrGitDir || isSha256) return null
   const wtGitDir = isGitDir ? resolve(String(repoRootOrGitDir)) : resolveGitDirFast(repoRootOrGitDir)
   if (!wtGitDir) return null
@@ -105,10 +110,20 @@ export function readGitIndexPathsFast(repoRootOrGitDir, { isGitDir = false, isSh
   const cfgTxt = readTextSafe(join(commonDir, 'config')) ?? ''
   if (/^\s*objectformat\s*=\s*sha256\b/im.test(cfgTxt)) return null
   const idxPath = join(wtGitDir, 'index')
-  if (!existsSync(idxPath)) return isGitDir ? null : new Set()
+  if (!existsSync(idxPath)) return isGitDir ? null : (includeBlobShas ? { entries: new Map() } : { paths: new Set() })
   let buf
   try { buf = readFileSync(idxPath) } catch { return null }
-  return parseDircIndexBuffer(buf, { checkUnmergedOnly: false })?.paths ?? null
+  return parseDircIndexBuffer(buf, { checkUnmergedOnly: false, includeBlobShas })
+}
+
+/** 零子进程解析 Git index v2/v3 全部已跟踪路径集合（reftable/v4/sha256/异常返回 null）。 */
+export function readGitIndexPathsFast(repoRootOrGitDir, opts = {}) {
+  return readGitIndexParsedFast(repoRootOrGitDir, { ...opts, includeBlobShas: false })?.paths ?? null
+}
+
+/** 零子进程解析 Git index v2/v3 已跟踪路径与 20B SHA-1 blob 哈希映射（reftable/v4/sha256/unmerged/异常返回 null）。 */
+export function readGitIndexEntriesFast(repoRootOrGitDir, opts = {}) {
+  return readGitIndexParsedFast(repoRootOrGitDir, { ...opts, includeBlobShas: true })?.entries ?? null
 }
 
 /** 零子进程检查相对路径是否在 Git index v2/v3 中已跟踪（reftable/v4/异常返回 null 交由 CLI 回退）。 */

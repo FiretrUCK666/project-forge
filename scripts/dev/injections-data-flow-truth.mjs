@@ -87,6 +87,7 @@ export const INJECTIONS_FLOW_TRUTH = [
     file: 'kit/skills/lib/exit-codes.mjs',
     alsoDropIn: ['.agents/skills/lib/exit-codes.mjs'],
     runner: 'preflight',
+    phase: 'suite',
     from: 'const HUMAN_CODES = Object.freeze([',
     to: "const HUMAN_CODES = Object.freeze([\n  'BLOCKED_NOT_VERIFIED',",
     expect: '退出码档位',

@@ -8,21 +8,15 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
-import { existsSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
-import { readJsonSafe, readTextSafe, writeJsonAtomic } from '../../lib/git.mjs'
-import { resolveGitDirFast } from '../../lib/git-fast.mjs'
+import { readJsonSafe, resolveFlowStateRoot, updateJsonLockedSync } from '../../lib/git.mjs'
+import { resolveCommonGitDir } from '../../lib/git-fast.mjs'
 
 function resolveCycleStatePath(repoRoot) {
   const root = resolve(String(repoRoot || process.cwd()))
-  const gd = resolveGitDirFast(root)
-  if (gd && existsSync(gd)) {
-    const cdFile = join(gd, 'commondir')
-    const common = existsSync(cdFile) ? (readTextSafe(cdFile) ?? '').trim() : ''
-    const gitCommonDir = common ? (isAbsolute(common) ? resolve(common) : resolve(gd, common)) : gd
-    return join(gitCommonDir, 'project-forge-flow', 'iterate-cycle.json')
-  }
+  const gitCommonDir = resolveCommonGitDir(root)
+  if (gitCommonDir) return join(resolveFlowStateRoot(gitCommonDir, root), 'iterate-cycle.json')
   return join(root, '.worktrees', '.state', 'iterate-cycle.json')
 }
 
@@ -33,7 +27,7 @@ export function loadCycleState(repoRoot) {
 export function saveCycleState(repoRoot, state) {
   const path = resolveCycleStatePath(repoRoot)
   const payload = { schemaVersion: 1, updatedAt: new Date().toISOString(), ...(state && typeof state === 'object' ? state : {}) }
-  writeJsonAtomic(path, payload)
+  updateJsonLockedSync(path, () => payload)
   return payload
 }
 

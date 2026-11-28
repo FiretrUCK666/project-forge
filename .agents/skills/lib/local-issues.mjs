@@ -8,32 +8,23 @@
 
 import { EXIT } from './exit-codes.mjs'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { buildClaimComments, formatAttribution } from './doc-comments.mjs'
-import { readTextSafe, withFileLock, writeJsonAtomic } from './git.mjs'
-import { resolveGitDirFast } from './git-fast.mjs'
+import { resolveFlowStateRoot, withFileLock, writeJsonAtomic } from './git.mjs'
+import { resolveCommonGitDir } from './git-fast.mjs'
 import { computeWriteBackFingerprint, parseBodyRelations, parsePfStateTags } from './github-parse.mjs'
 
 /** 解析跨主仓与全部 worktree 共享的 effectiveGitDir。 */
 export function resolveEffectiveCommonGitDir(mainRoot, gitDir = null) {
-  const candidate = gitDir || (mainRoot ? resolveGitDirFast(mainRoot) : null)
-  if (candidate) {
-    const cdTxt = readTextSafe(join(candidate, 'commondir'))
-    return cdTxt ? resolve(candidate, cdTxt.trim()) : candidate
-  }
-  if (mainRoot && existsSync(join(mainRoot, '.git'))) {
-    const dotGit = join(mainRoot, '.git')
-    const cdTxt = readTextSafe(join(dotGit, 'commondir'))
-    return cdTxt ? resolve(dotGit, cdTxt.trim()) : dotGit
-  }
-  return null
+  if (gitDir) return resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir
+  return mainRoot ? resolveCommonGitDir(mainRoot) : null
 }
 
 /** 解析本地工单存储根目录：`<effectiveGitDir>/project-forge-flow/issues`。 */
 export function resolveLocalIssuesDir(mainRoot = process.cwd(), gitDir = null) {
   const commonGitDir = resolveEffectiveCommonGitDir(mainRoot, gitDir)
-  if (commonGitDir) return join(commonGitDir, 'project-forge-flow', 'issues')
+  if (commonGitDir) return join(resolveFlowStateRoot(commonGitDir, mainRoot), 'issues')
   return join(mainRoot || process.cwd(), '.worktrees', '.state', 'issues')
 }
 
@@ -594,20 +585,27 @@ export async function closeLocalMilestone({ mainRoot = process.cwd(), gitDir = n
 /** 原子为本地工单绑定里程碑（按编号或标题匹配）。 */
 export async function assignLocalMilestone({ mainRoot = process.cwd(), gitDir = null, number, milestone } = {}) {
   const issueNum = Number(number)
-  const paths = issuePaths(mainRoot, gitDir)
-  const store = readOrInitMilestones(paths.milestonesPath)
-  const rawMs = milestone?.number ?? milestone
-  const msNum = Number(rawMs)
-  const hitMs = Number.isInteger(msNum) && msNum > 0
-    ? store.items.find((m) => m.number === msNum)
-    : store.items.find((m) => m.title.toLowerCase() === String(rawMs ?? '').trim().toLowerCase())
-  if (!hitMs) return { ok: false, error: `local milestone not found: ${milestone}` }
-  if (!Number.isInteger(issueNum) || issueNum <= 0) return { ok: true, local: true, milestone: hitMs }
-  const res = await mutateLocalIssue(mainRoot, gitDir, issueNum, (item) => {
+  const paths = issuePaths(mainRoot, gitDir, Number.isInteger(issueNum) && issueNum > 0 ? issueNum : null)
+  return withFileLock(paths.lockPath, () => {
+    const store = readOrInitMilestones(paths.milestonesPath)
+    const rawMs = milestone?.number ?? milestone
+    const msNum = Number(rawMs)
+    const hitMs = Number.isInteger(msNum) && msNum > 0
+      ? store.items.find((m) => m.number === msNum)
+      : store.items.find((m) => m.title.toLowerCase() === String(rawMs ?? '').trim().toLowerCase())
+    if (!hitMs) return { ok: false, error: `local milestone not found: ${milestone}` }
+    if (!Number.isInteger(issueNum) || issueNum <= 0) return { ok: true, local: true, milestone: hitMs }
+    const item = readStrictLocalIssueItem(paths.itemPath, issueNum, `本地工单 #${issueNum}`)
+    if (!item) return { ok: false, status: 404, error: `local-issue-not-found: #${issueNum}` }
+    const idx = readOrInitIndex(paths.rootDir, paths.indexPath, paths.itemsDir)
     item.milestone = { number: hitMs.number, title: hitMs.title, state: hitMs.state }
+    item.updatedAt = new Date().toISOString()
+    idx.items[String(issueNum)] = summarizeItem(item)
+    mkdirSync(dirname(paths.itemPath), { recursive: true })
+    writeJsonAtomic(paths.itemPath, item)
+    writeJsonAtomic(paths.indexPath, idx)
     return { ok: true, local: true, number: issueNum, milestone: item.milestone }
   })
-  return res
 }
 
 /** 解析本地 PR 状态与分诊持久目录：`<effectiveGitDir>/project-forge-flow/prs`。 */

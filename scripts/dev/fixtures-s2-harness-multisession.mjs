@@ -388,7 +388,7 @@ export function registerS2HarnessMultisessionCases(cases) {
       }
       const emptyNonGit = tmpProject({})
       const unbornRepo = tmpProject({ 'a.txt': 'hi\n' })
-      gitSync(unbornRepo, ['init', '-b', 'main'])
+      gitInit(unbornRepo, { branch: 'main', commit: false })
       try {
         const rNonGit = projectConcurrencyRadar(emptyNonGit)
         const rUnborn = projectConcurrencyRadar(unbornRepo)

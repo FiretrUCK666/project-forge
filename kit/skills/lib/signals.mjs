@@ -6,12 +6,13 @@
  * 读旧无指纹历史条目时实时补全虚拟指纹，兼容既有账本。
  */
 
-import { appendFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join } from 'node:path'
 
 import { CODE_EXT_RE } from './git-core.mjs'
 import { canonicalPath, posixPath, readTextSafe, sha256Text, withFileLock } from './git.mjs'
+import { readHeadFast, resolveGitDirFast } from './git-fast.mjs'
 import { isTestOrFixtureFile } from './static-gates.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
 
@@ -145,18 +146,8 @@ export function resolveGovernStateDir(mainRoot, gitDir = null, isGit = Boolean(g
 function resolveWorktreeBranchFast(rootDir) {
   if (!rootDir) return null
   try {
-    const dotGit = join(rootDir, '.git')
-    if (!existsSync(dotGit)) return null
-    let gitDir = dotGit
-    if (statSync(dotGit).isFile()) {
-      const ptr = readTextSafe(dotGit) ?? ''
-      const m = /^gitdir:\s*(.+)$/im.exec(ptr)
-      if (!m) return null
-      gitDir = resolve(dirname(dotGit), m[1].trim())
-    }
-    const head = (readTextSafe(join(gitDir, 'HEAD')) ?? '').trim()
-    const refM = /^ref:\s*refs\/heads\/(.+)$/.exec(head)
-    return refM ? refM[1].trim() : null
+    const gitDir = resolveGitDirFast(rootDir)
+    return gitDir ? (readHeadFast(gitDir)?.branch ?? null) : null
   } catch {
     return null
   }

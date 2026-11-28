@@ -6,16 +6,16 @@
  */
 
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 
 import { ARCHITECTURE_MAP_REL } from './architecture-map.mjs'
 import { FEATURE_MAP_REL } from './feature-map.mjs'
 import {
   canonicalPath, gitRun, gitStatusPorcelainZ, posixPath, readJsonSafe,
-  readTextSafe, sha256File, sha256Text, writeJsonAtomic,
+  sha256File, sha256Text, updateJsonLockedSync,
 } from './git.mjs'
 import {
-  readHeadFast, resolveDefaultBranchFast, resolveGitDirFast, resolveRefShaFast,
+  readHeadFast, resolveCommonGitDir, resolveDefaultBranchFast, resolveGitDirFast, resolveRefShaFast,
 } from './git-fast.mjs'
 import { isCleanWorktreeFast } from './git-status-fast.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
@@ -28,11 +28,8 @@ const ALLOWED_CHECKS = new Set(['structuralHygiene', 'archRules', 'architectureM
 
 function resolveCommonDirSync(workTreeRoot, gitCommonDir = null) {
   if (gitCommonDir) return canonicalPath(gitCommonDir)
-  if (!workTreeRoot) return null
-  const wtGitDir = resolveGitDirFast(workTreeRoot)
-  if (!wtGitDir) return null
-  const cdTxt = readTextSafe(join(wtGitDir, 'commondir'))
-  return canonicalPath(cdTxt ? resolve(wtGitDir, cdTxt.trim()) : wtGitDir)
+  const found = workTreeRoot ? resolveCommonGitDir(workTreeRoot) : null
+  return found ? canonicalPath(found) : null
 }
 
 function fileShaOrAbsent(absPath) {
@@ -264,7 +261,6 @@ export function readGateReceipt({ gitCommonDir, taskId = null, key } = {}) {
 }
 
 function mergeWriteAtPath(filePath, key, filteredChecks) {
-  const existing = readReceiptFromPath(filePath, key)
   const cleanKey = {
     valid: true,
     repoRoot: key.repoRoot,
@@ -274,13 +270,15 @@ function mergeWriteAtPath(filePath, key, filteredChecks) {
     diffFingerprint: key.diffFingerprint,
     profileHash: key.profileHash,
   }
-  const next = {
-    version: 1,
-    key: cleanKey,
-    checks: { ...(existing?.checks ?? {}), ...filteredChecks },
-    updatedAt: new Date().toISOString(),
-  }
-  writeJsonAtomic(filePath, next)
+  updateJsonLockedSync(filePath, (doc) => {
+    const existing = (doc && typeof doc === 'object' && keysMatch(doc.key, key)) ? doc : null
+    return {
+      version: 1,
+      key: cleanKey,
+      checks: { ...(existing?.checks ?? {}), ...filteredChecks },
+      updatedAt: new Date().toISOString(),
+    }
+  })
   return filePath
 }
 

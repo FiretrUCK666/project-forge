@@ -62,6 +62,10 @@ const SINGLE_SOURCE_DEFS = Object.freeze([
   { name: 'resolveCommonGitDir', re: /\bfunction\s+resolveCommonGitDir\s*\(/, canonical: 'kit/skills/lib/git-index-fast.mjs' },
   { name: 'displayWidth', re: /\bfunction\s+displayWidth\s*\(/, canonical: 'kit/skills/lib/markdown-scan.mjs' },
   { name: 'compileScopePattern', re: /\bfunction\s+compileScopePattern\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
+  { name: 'ensureGitInfoExcludeLines', re: /\bfunction\s+ensureGitInfoExcludeLines\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
+  { name: 'resolveFlowStateRoot', re: /\bfunction\s+resolveFlowStateRoot\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
+  { name: 'applyTargetPlaceholder', re: /\bfunction\s+applyTargetPlaceholder\s*\(/, canonical: 'kit/skills/lib/profile.mjs' },
+  { name: 'readAgentsPrincipleLines', re: /\bfunction\s+readAgentsPrincipleLines\s*\(/, canonical: 'kit/skills/lib/profile.mjs' },
 ])
 
 const RETIRED_DEAD_EXPORTS = Object.freeze([

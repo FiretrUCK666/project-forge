@@ -562,14 +562,14 @@ async function main() {
   const isMacLegacyNode = process.platform === 'darwin' && !supportsSafeDetachedSpawn()
   const hasExplicitJobs = Number.isFinite(jobsArg) && jobsArg >= 1
   const defaultCap = isMacLegacyNode ? 2 : 8
-  const lanes = only || bailOn
+  const lanes = only || bailOn || fixtureFiles.length > 0
     ? 1
     : resolveWorkerConcurrency({
         requestedJobs: hasExplicitJobs ? jobsArg : null,
         cap: hasExplicitJobs ? Infinity : defaultCap,
       })
 
-  if (lanes > 1 && !only && !bailOn) {
+  if (lanes > 1 && !only && !bailOn && fixtureFiles.length === 0) {
     const fullRegistry = await loadDomainRegistry(DISCOVERED_FILES)
     const allCases = []
     for (const [, registerFn] of fullRegistry) registerFn(allCases)

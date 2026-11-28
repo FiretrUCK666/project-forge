@@ -438,11 +438,11 @@ function isSharedStateTargetExpr(expr) {
 function isStaleLedgerUpdater(updaterMasked) {
   const s = String(updaterMasked ?? '').trim()
   if (!s || !s.includes('=>')) return false
-  if (/^\(\s*\)\s*=>/.test(s)) {
-    const body = s.replace(/^\(\s*\)\s*=>\s*/, '').trim()
+  if (/^(?:async\s+)?\(\s*\)\s*=>/.test(s)) {
+    const body = s.replace(/^(?:async\s+)?\(\s*\)\s*=>\s*/, '').trim()
     if (/^\(?\s*\{\s*\.\.\.\s*[A-Za-z_$][\w$]*/.test(body) || /^[A-Za-z_$][\w$]*$/.test(body)) return true
   }
-  const paramM = /^(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>\s*([\s\S]+)$/.exec(s)
+  const paramM = /^(?:async\s+)?(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>\s*([\s\S]+)$/.exec(s)
   if (!paramM) return false
   const p = paramM[1] || paramM[2]
   const body = paramM[3].trim()

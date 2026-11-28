@@ -108,7 +108,7 @@ async function readGitIndexBlobShas(repoRoot) {
   }
   const [lsRes, diffRes] = await Promise.all([
     gitRunBuffer(repoRoot, ['--no-optional-locks', 'ls-files', '-s', '-z']),
-    gitRunBuffer(repoRoot, ['--no-optional-locks', 'diff-files', '--name-only', '-z']),
+    gitRunBuffer(repoRoot, ['--no-optional-locks', 'diff', '--no-ext-diff', '--name-only', '-z']),
   ])
   return parseGitIndexBlobShas(lsRes.ok ? lsRes.stdout : null, diffRes.ok ? diffRes.stdout : null)
 }
@@ -206,7 +206,7 @@ function readGitIndexBlobShasSync(repoRoot) {
     if (fastMap) return { shaMap: fastMap, dirtySet: new Set() }
   }
   const lsRes = gitExecSyncSafe(repoRoot, ['--no-optional-locks', 'ls-files', '-s', '-z'], true)
-  const diffRes = gitExecSyncSafe(repoRoot, ['--no-optional-locks', 'diff-files', '--name-only', '-z'], true)
+  const diffRes = gitExecSyncSafe(repoRoot, ['--no-optional-locks', 'diff', '--no-ext-diff', '--name-only', '-z'], true)
   return parseGitIndexBlobShas(lsRes.ok ? lsRes.stdout : null, diffRes.ok ? diffRes.stdout : null)
 }
 

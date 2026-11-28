@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-28T21:18:10.831Z",
+  "installedAt": "2026-11-28T21:56:38.990Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -457,7 +457,7 @@
       "sha256": "8f9f760c9d6a2a741a1f7b8c11da0d0217ac4820e4abf1ef9443fb7c6fce7fba"
     },
     "lib/static-analyzer.mjs": {
-      "sha256": "e7bb68fcffa0215123a487b7e1efbdd7189faaf0c3579ee4e5329c5704e82dcd"
+      "sha256": "bfcab78c4158349b9a93a9dcc17fa8c59ede3058581689791608021471534d93"
     },
     "lib/static-evidence-erd.mjs": {
       "sha256": "2d4856434ae35d352418fad242ce1d8588f4ee84181874a339285ce5e525e202"

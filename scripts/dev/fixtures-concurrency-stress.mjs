@@ -3,11 +3,12 @@
  */
 
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { analyzeRepoStaticSync } from '../../kit/skills/lib/static-analyzer.mjs'
+import { analyzeRepoStatic, analyzeRepoStaticSync } from '../../kit/skills/lib/static-analyzer.mjs'
 import { readGitIndexEntriesFast, resolveGitDirFast } from '../../kit/skills/lib/git-fast.mjs'
 import { resolveRepoRoots, withMergeLock } from '../../kit/skills/lib/git.mjs'
 import { buildHandoff } from '../../kit/skills/lib/handoff-package.mjs'
@@ -219,6 +220,11 @@ export function registerConcurrencyStressCases(cases) {
         text: "export async function bad(r, id, ledger) {\n  await updateTaskLedger(r, id, (cur) => ({ ...(cur ?? ledger), ...ledger }))\n}\n",
       },
       {
+        file: 'kit/skills/dev-flow/scripts/fake-stale-async.mjs',
+        rule: 'stale-ledger-spread',
+        text: "export async function bad(r, id, ledger) {\n  await updateTaskLedger(r, id, async (cur) => ({ ...(cur ?? ledger), ...ledger }))\n}\n",
+      },
+      {
         file: 'kit/skills/lib/fake-pid.mjs',
         rule: 'naked-pid-temp',
         text: "export function bad(p) {\n  const tmp = `${p}.tmp-${process.pid}`\n  return tmp\n}\n",
@@ -280,6 +286,40 @@ export function registerConcurrencyStressCases(cases) {
       }
       const statRes = analyzeRepoStaticSync(dir, { includeGitChurn: false })
       if (!Array.isArray(statRes?.nodes) || statRes.nodes.length < 2) return `analyzeRepoStaticSync 结果异常：${JSON.stringify(statRes?.nodes?.length)}`
+      // 跨平台 racy/stat 陈旧回归：清空 .git/index stat 字节（ctime/mtime/dev/ino/uid/gid/size）后仅改单文件，必须精确 hits=N-1, misses=1
+      const run1 = await analyzeRepoStatic(dir, { includeGitChurn: false })
+      const totalNodes = run1.nodes.length
+      const idxPath = join(dir, '.git', 'index')
+      const idxBuf = Buffer.from(readFileSync(idxPath))
+      const entryCount = idxBuf.readUInt32BE(8)
+      let off = 12
+      for (let i = 0; i < entryCount; i += 1) {
+        idxBuf.fill(0, off, off + 24)
+        idxBuf.fill(0, off + 28, off + 40)
+        const nul = idxBuf.indexOf(0, off + 62)
+        off += ((nul - off + 1) + 7) & ~7
+      }
+      const body = idxBuf.subarray(0, idxBuf.length - 20)
+      writeFileSync(idxPath, Buffer.concat([body, createHash('sha1').update(body).digest()]))
+      writeFileSync(join(dir, 'src/a.mjs'), 'export const a = 42\nexport const extra = 1\n', 'utf8')
+      const run2 = await analyzeRepoStatic(dir, { includeGitChurn: false })
+      if (run2.cacheStats.hits !== totalNodes - 1 || run2.cacheStats.misses !== 1) {
+        return `清空 index stat 后改单文件触发误全量失效 (async)：${JSON.stringify(run2.cacheStats)}`
+      }
+      writeFileSync(join(dir, 'src/a.mjs'), 'export const a = 43\nexport const extra = 2\n', 'utf8')
+      const run2Sync = analyzeRepoStaticSync(dir, { includeGitChurn: false })
+      if (run2Sync.cacheStats.hits !== totalNodes - 1 || run2Sync.cacheStats.misses !== 1) {
+        return `清空 index stat 后改单文件触发误全量失效 (sync)：${JSON.stringify(run2Sync.cacheStats)}`
+      }
+      // 独立调用 fixtures.mjs --fixture-files（不带 --only）必须只运行目标文件，不得退化为 688 全量池
+      const ffRes = await runAbsAsync('scripts/dev/fixtures.mjs', ['--fixture-files', 'fixtures-repo-alignment.mjs'])
+      if (ffRes.status !== 0 || /隔离子进程动态并发/.test(ffRes.stdout) || !/行为断言：\d+ 项通过，0 项失败/.test(ffRes.stdout)) {
+        return `独立 --fixture-files 绕过过滤或失败：status=${ffRes.status} out=${ffRes.stdout} err=${ffRes.stderr}`
+      }
+      const mCnt = /行为断言：(\d+) 项通过/.exec(ffRes.stdout)
+      if (!mCnt || Number(mCnt[1]) >= 20) {
+        return `独立 --fixture-files 疑似跑了全量池：count=${mCnt?.[1]} out=${ffRes.stdout}`
+      }
       // 反面：sha256 或 reftable 必须安全返回 null
       if (readGitIndexEntriesFast(dir, { isSha256: true }) !== null) return 'isSha256=true 时未返回 null 回退'
       mkdirSync(join(dir, '.git', 'reftable'), { recursive: true })

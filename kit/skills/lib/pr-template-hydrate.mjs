@@ -104,6 +104,50 @@ export const PR_SECTION_TITLES = Object.freeze({
   selfCheck: '自查',
 })
 
+/** PR/MR 正文「最新审查与实证状态」托管节标题单源（不污染 7 项模板对拍常量）。 */
+export const LATEST_REVIEW_STATUS_HEADING = '最新审查与实证状态'
+
+/** 渲染 `## 最新审查与实证状态` 托管节（供 `flow submit` 返工刷新与 `review-sync` 审查后同步共用）。 */
+export function buildLatestReviewStatusSection({
+  phase = '',
+  round = 1,
+  verdict = null,
+  headSha = '',
+  reviewerDisplay = '',
+  summary = '',
+  reworkSummary = '',
+  verifiedCmd = '',
+  artifacts = [],
+  visual = null,
+} = {}) {
+  const r = Number.isInteger(Number(round)) && Number(round) > 0 ? Number(round) : 1
+  const shortHead = String(headSha ?? '').slice(0, 7)
+  let stateText = `Round ${r} 待审`
+  if (phase === 'review-pass' || verdict === 'pass') stateText = `Round ${r} 审核通过（PASS）`
+  else if (phase === 'review-changes' || verdict === 'changes') stateText = `Round ${r} 退回修改（CHANGES_REQUESTED）`
+  else if (phase === 'rework-submit') stateText = `Round ${r} 返工待审`
+  else if (phase === 'head-update') stateText = `Round ${r} 提交更新待审`
+  const cleanReviewer = String(reviewerDisplay ?? '').trim()
+  const cleanSummary = String(summary ?? '').trim()
+  const cleanRework = String(reworkSummary ?? '').trim()
+  const cleanCmd = String(verifiedCmd ?? '').trim()
+  const lines = [
+    `## ${LATEST_REVIEW_STATUS_HEADING}`,
+    '',
+    `- **当前状态**：${stateText}`,
+    ...(shortHead ? [`- **最新 HEAD**：\`${shortHead}\``] : []),
+    ...(cleanReviewer ? [`- **最新审查人**：${cleanReviewer}`] : []),
+    ...(cleanSummary ? [`- **审查结论**：${cleanSummary}`] : []),
+    ...(cleanRework ? [`- **返工说明**：${cleanRework}`] : []),
+    ...(cleanCmd ? [`- **最新验证命令**：\`${cleanCmd}\``] : []),
+  ]
+  const artList = Array.isArray(artifacts) ? artifacts : []
+  if (artList.length > 0 || visual?.required) {
+    lines.push(...formatArtifactEvidenceLines({ records: artList, visual }))
+  }
+  return `${lines.join('\n')}\n`
+}
+
 /**
  * 标题来源：人工改名（`caller`）还是从文档与 Issue 派生（`derived`）。
  *
@@ -342,6 +386,10 @@ export function hydratePrTemplateBody({
   currentHead = '',
   changedFiles = [],
   rawBody = '',
+  includeLatestStatus = false,
+  latestStatusPhase = '',
+  round = 1,
+  reworkSummary = '',
 } = {}) {
   if (rawBody) assertNoAsciiControlChars(String(rawBody), 'PR rawBody')
   const shortHead = String(currentHead ?? '').slice(0, 7) || 'unknown'
@@ -428,6 +476,19 @@ export function hydratePrTemplateBody({
     : '- 独立审查 `fail` 为空且 CI 绿灯后由审查者合入（审查结论以独立评论记录；若含弱化门禁须人工确认）'
 
   const verifyPassed = Boolean(ledger?.lastVerifyExitCode === 0 && (!currentHead || ledger?.verifiedHead === currentHead))
+  const latestSection = (includeLatestStatus || ledger?.lastReview)
+    ? buildLatestReviewStatusSection({
+        phase: latestStatusPhase || (ledger?.lastReview?.verdict === 'pass' ? 'review-pass' : (ledger?.lastReview?.verdict === 'changes' ? 'review-changes' : '')),
+        round: latestStatusPhase ? round : (ledger?.lastReview?.round ?? round),
+        verdict: latestStatusPhase ? null : (ledger?.lastReview?.verdict ?? null),
+        headSha: currentHead || ledger?.lastReview?.headSha || '',
+        summary: latestStatusPhase ? '' : (ledger?.lastReview?.summary ?? ''),
+        reworkSummary,
+        verifiedCmd: ledger?.verifiedCmd ?? '',
+        artifacts: Array.isArray(evidence?.artifacts) ? evidence.artifacts : [],
+        visual: buildVisualEvidenceView({ evidence, ledger, visualFilesChanged, visualVerifiedOnHead }),
+      }).trimEnd()
+    : ''
   const tplPath = resolvePrTemplatePath(repoRoot)
   const tplRaw = tplPath ? readTextSafe(tplPath) : null
   if (!tplRaw) {
@@ -438,6 +499,7 @@ export function hydratePrTemplateBody({
       '', `## ${PR_SECTION_TITLES.issues}`, '', fixesLine,
       '', `## ${PR_SECTION_TITLES.impact}`, '', riskLines,
       '', `## ${PR_SECTION_TITLES.verify}`, '', verifyText,
+      ...(latestSection ? ['', latestSection] : []),
       '', pfTag,
     ].join('\n')
     assertWellFormedMarkdownBody(fallbackRendered, 'PR 模板兜底正文')
@@ -486,7 +548,13 @@ export function hydratePrTemplateBody({
     policy,
     ledger,
   })
-  const rendered = `${body.replace(/\n{3,}/g, '\n\n').trimEnd()}\n\n${pfTag}\n`
+  const bodyWithLatest = latestSection
+    ? (() => {
+        const rep = replaceSectionIfPresent(body, [LATEST_REVIEW_STATUS_HEADING], latestSection.split('\n').slice(2).join('\n'))
+        return rep.matched ? rep.text : `${body.trimEnd()}\n\n${latestSection}`
+      })()
+    : body
+  const rendered = `${bodyWithLatest.replace(/\n{3,}/g, '\n\n').trimEnd()}\n\n${pfTag}\n`
   assertNoAsciiControlChars(rendered, 'PR 模板渲染正文')
   assertWellFormedMarkdownBody(rendered, 'PR 模板渲染正文')
   return rendered
@@ -518,6 +586,7 @@ const MANAGED_SECTION_RULES = [
   ['why', ['改动理由', '为什么', /^(?:motivation|why|background|context|rationale)$/i]],
   ['impact', ['影响面、风险与回滚方式', '影响面与风险', '风险与影响范围', /^(?:impact,?\s*risk\s*(?:&|and)\s*rollback|impact|risks?|breaking\s+changes?)$/i]],
   ['verify', ['验证证据', '怎么验证的', '验证方式', '测试验证', /^(?:testing|test\s+plan|verification|how\s+has\s+this\s+been\s+tested\??)$/i]],
+  ['latestReview', [LATEST_REVIEW_STATUS_HEADING, /^(?:latest\s+review(?:\s*(?:&|and)\s*empirical)?\s*status)$/i]],
   ['selfCheck', ['自查', /^(?:checklist|self[- ]?check)$/i]],
 ]
 
@@ -667,4 +736,31 @@ export function mergeRefreshedPrBody(existingBody, freshBody) {
   }
   assertWellFormedMarkdownBody(mergedBody, 'PR 刷新正文')
   return { body: mergedBody, changed: true, skippedReason: null }
+}
+
+/**
+ * 外部/他人 PR 正文只读归属守卫（单源供 `review-sync.mjs` 与 `flow-lifecycle-hooks.mjs` 共用）：
+ * 命中外部 PR 标记、非己方 fork 远端或 `pr.author !== currentLogin` 时严格拒绝修改对方正文。
+ */
+export function canRefreshPrBodyByOwnership({ ledger = null, pr = null, currentLogin = null, targetRepo = null } = {}) {
+  const taskId = String(ledger?.taskId ?? '').trim()
+  if (ledger?.externalPr || ledger?.isExternalPr === true
+    || String(ledger?.kind ?? '').trim().toLowerCase() === 'external-pr'
+    || /^review-pr-/i.test(taskId)) {
+    return { allowed: false, reason: 'external-pr-read-only' }
+  }
+  const headRepo = String(ledger?.headRepo ?? '').trim().toLowerCase()
+  const cleanTarget = String(targetRepo ?? '').trim().toLowerCase()
+  if (headRepo && cleanTarget && headRepo !== cleanTarget && String(ledger?.role ?? '').trim().toLowerCase() !== 'contributor-fork') {
+    return { allowed: false, reason: 'external-fork-pr-read-only' }
+  }
+  const rawAuthor = typeof pr?.author === 'string'
+    ? pr.author
+    : (pr?.author?.login ?? pr?.author?.username ?? pr?.user?.login ?? pr?.user?.username ?? '')
+  const prAuthor = String(rawAuthor ?? '').trim()
+  const actorLogin = String(currentLogin ?? ledger?.account ?? '').trim()
+  if (prAuthor && actorLogin && prAuthor.toLowerCase() !== actorLogin.toLowerCase()) {
+    return { allowed: false, reason: 'pr-author-mismatch' }
+  }
+  return { allowed: true, reason: null }
 }

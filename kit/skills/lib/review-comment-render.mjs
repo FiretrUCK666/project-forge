@@ -6,8 +6,14 @@
  */
 
 import { formatChangeRef, renderLosslessCriteriaTable, sanitizeLosslessCell } from './collab-render.mjs'
+import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 
 const INTERNAL_CLI_RE = /(?:node\s+["']?\.agents\/|\b(?:flow|review-pack|doc-plan|edit-gate|verify-tools|govern-audit|iterate)\.mjs\b)/i
+const INTERNAL_CLI_INLINE_RE = /`?node\s+["']?\.agents\/[^`\n]+`?/gi
+
+function sanitizeFreeformNote(raw) {
+  return String(raw ?? '').replace(/\r\n/g, '\n').replace(INTERNAL_CLI_INLINE_RE, '对应工作流命令').trim()
+}
 
 export function cleanMdCell(s) {
   return sanitizeLosslessCell(s).replace(/\s+/g, ' ').trim()
@@ -67,6 +73,7 @@ export function renderReviewSection({
   faultInjectionText = '', stopLoss = false, stopReasons = [], mustFixList = [],
   shouldFixList = [], preExistingList = [], rebuttedItems = [], resolvedItems = [],
   prNum = null, prUrl = null, prRefPrefix = '#', labelName = '', staleLabel = '', role = null, nextSteps = [],
+  artifacts = [], visual = null, securityScanSummary = '', reviewNotes = '',
 } = {}) {
   const shortBase = baseSha ? String(baseSha).slice(0, 7) : ''
   const shortHead = String(headSha ?? '').slice(0, 7) || 'HEAD'
@@ -80,6 +87,8 @@ export function renderReviewSection({
   const cleanImplementer = String(implementerDisplay ?? '').trim()
   const cleanEmpirical = String(empiricalSummary ?? '').trim()
   const cleanSummary = String(summary ?? '').trim()
+  const cleanSecurityScan = sanitizeFreeformNote(securityScanSummary)
+  const cleanReviewNotes = sanitizeFreeformNote(reviewNotes)
   const changeRef = formatChangeRef({ prNumber: prNum, prUrl, prRefPrefix })
 
   const heading = isIssue
@@ -99,6 +108,7 @@ export function renderReviewSection({
     ...(isFull ? [`- **故障注入记录**：${faultInjectionText}`] : []),
     ...(stopLoss ? [`- **止损记录**：${stopLossText}`] : []),
     ...(cleanEmpirical ? [`- **实证核验**：${cleanEmpirical}`] : []),
+    ...(cleanSecurityScan ? [`- **安全与供应链扫描**：${cleanSecurityScan}`] : []),
   ]
 
   if (isFull && Array.isArray(criteria) && criteria.length > 0) {
@@ -148,6 +158,14 @@ export function renderReviewSection({
     }
     if (preExistingList.length > 0) {
       lines.push('', '#### Pre-existing（存量观察）', '', ...preExistingList.map((p, idx) => `${idx + 1}. ${p}`))
+    }
+    const artList = Array.isArray(artifacts) ? artifacts : []
+    if (artList.length > 0 || visual?.required) {
+      const artLines = formatArtifactEvidenceLines({ records: artList, visual })
+      if (artLines.length > 0) lines.push('', '#### 实证附件与对比', ...artLines)
+    }
+    if (cleanReviewNotes) {
+      lines.push('', '#### 审查补充说明', '', cleanReviewNotes)
     }
   } else if (changeRef) {
     const extraCount = shouldFixList.length > 0 || preExistingList.length > 0

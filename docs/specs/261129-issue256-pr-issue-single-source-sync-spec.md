@@ -199,6 +199,7 @@ flowchart LR
 ## 澄清与补充记录
 
 - 已确认（2026-11-29，来源 `#1219` / `#1220` / `#1221`）：逐项闭合 Round 1 Critique 全部 6 项 Major（M1 补齐 3 处既有 `PR #N` 夹具与冻结 C2 两态表格格式、M2 补齐 `claimTask` `prUrl` 全链路透传与全部遗漏 `PR #` 位点、M3 修正 `platform.mjs:264`/`git-fast.mjs:50` 归属并冻结三态 `role` 推导及 linked worktree 归一与自愈、M4 补齐全部 99 处受触及锚点、M5 冻结 `mergeRefreshedPrBody` 与 `isOneWayBoundaryFile` 边界契约、M6 完整纳入 `#1219` 通用实证附件阶段语义与大图/双列对比展区）。
+- 已补充（2026-11-29，来源 `#1242` / `#1243`）：审查评论单源接入 `formatArtifactEvidenceLines` 实证附件与对比、供应链安全扫描摘要与自由人话补充说明；返工提审支持返工说明与最新实证附件；PR/MR 正文受管刷新纳入 `## 最新审查与实证状态` 并在 `review-sync` 与 `flow submit` 统一经 `canRefreshPrBodyByOwnership` 严格守卫外部/他人 PR 正文零修改与历史评论零修改。
 
 ## 实现说明
 

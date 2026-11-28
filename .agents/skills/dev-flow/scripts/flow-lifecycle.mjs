@@ -736,8 +736,9 @@ export async function handleSubmit(opts, roots) {
   const isRework = reworkState.isRework
   if (hasExistingPr) {
     const recentRebuts = (ledger.rebuts ?? []).slice(-3).map((r) => `${r.findingId}: ${r.reason}`).join('；')
-    const { prCommentBody, issueCommentBodyFor } = buildSubmitComments({ isRework, isHeadUpdate: !isRework && hasExistingPr, round: nextRound, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: ledger.prNumber, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], recentRebuts })
-    const bodyRefresh = await refreshExistingPrBodyForSubmit({ backend, targetRepo, prNumber: ledger.prNumber, implRoot, taskId, ledger, policy, evidence: submitEvidence, submitDisplay, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual })
+    const reworkSummary = String(opts.note ?? opts.comment ?? '').trim()
+    const { prCommentBody, issueCommentBodyFor } = buildSubmitComments({ isRework, isHeadUpdate: !isRework && hasExistingPr, round: nextRound, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: ledger.prNumber, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], recentRebuts, reworkSummary, artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null })
+    const bodyRefresh = await refreshExistingPrBodyForSubmit({ backend, targetRepo, prNumber: ledger.prNumber, implRoot, taskId, ledger, policy, evidence: submitEvidence, submitDisplay, currentLogin: submitLayers.account ?? null, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual, isRework, round: nextRound, reworkSummary })
     prResult = { reusedPr: ledger.prNumber, head: shortHead, bodyRefresh }
     const reuseAction = isRework ? 'rework-submitted' : 'submitted-existing-pr'
     commentResults.push({ target: `PR #${ledger.prNumber}`, res: await backend.postComment({ repo: targetRepo, number: ledger.prNumber, isPr: true, body: prCommentBody, statePayload: { taskId, action: reuseAction, round: nextRound, ...submitStateIdentity, headSha: currentHead } }) })

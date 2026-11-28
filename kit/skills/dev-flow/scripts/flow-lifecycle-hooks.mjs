@@ -25,7 +25,7 @@ import { checkTddSyncParity } from '../../lib/tdd-parity.mjs'
 import { validateFeatureMapTopology } from '../../lib/feature-map-graph.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
-import { mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
+import { canRefreshPrBodyByOwnership, mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
 import * as workflowPolicy from '../../lib/workflow-policy.mjs'
 
 const NON_IMPL_ROLE_RE = /(?:^|[-_.])(?:coordinator|orchestrator|dispatcher|reviewer|critic)(?:$|[-_.])/i
@@ -620,20 +620,26 @@ export function runFlowVerifyPrecheck({
  */
 export async function refreshExistingPrBodyForSubmit({
   backend, targetRepo, prNumber, implRoot, taskId, ledger, policy, evidence,
-  submitDisplay = '', visualFilesChanged = [], visualVerifiedOnHead = false, currentHead = '', changedFiles = [],
+  submitDisplay = '', currentLogin = null, visualFilesChanged = [], visualVerifiedOnHead = false, currentHead = '', changedFiles = [],
+  isRework = false, round = 1, reworkSummary = '',
 } = {}) {
   if (!backend || !prNumber || typeof backend.getPr !== 'function' || typeof backend.updatePrBody !== 'function') {
     return { ok: false, skipped: true, reason: 'backend-unsupported' }
   }
+  const preOwner = canRefreshPrBodyByOwnership({ ledger, currentLogin, targetRepo })
+  if (!preOwner.allowed) return { ok: true, skipped: true, reason: preOwner.reason }
   try {
     const curPr = await Promise.resolve(backend.getPr(targetRepo, prNumber))
     if (!curPr?.ok) {
       return { ok: false, skipped: true, reason: curPr?.reason ?? curPr?.error ?? 'get-pr-failed' }
     }
+    const owner = canRefreshPrBodyByOwnership({ ledger, pr: curPr, currentLogin, targetRepo })
+    if (!owner.allowed) return { ok: true, skipped: true, reason: owner.reason }
     const freshBody = workflowPolicy.hydratePrTemplateBody({
       repoRoot: implRoot, taskId, ledger, policy, evidence,
       actorDisplay: submitDisplay, implementerDisplay: submitDisplay,
       visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles,
+      includeLatestStatus: true, latestStatusPhase: isRework ? 'rework-submit' : 'head-update', round, reworkSummary,
     })
     const merged = mergeRefreshedPrBody(curPr.body ?? '', freshBody)
     if (!merged.changed) {

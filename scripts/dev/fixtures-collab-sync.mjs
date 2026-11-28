@@ -56,6 +56,7 @@ import { refreshExistingPrBodyForSubmit } from '../../kit/skills/dev-flow/script
 import { ackInboundExternalPr } from '../../kit/skills/dev-flow/scripts/flow-start-helpers.mjs'
 import { auditDoc } from '../../kit/skills/dev-plan/scripts/doc-audit.mjs'
 import { initDoc } from '../../kit/skills/dev-plan/scripts/doc-plan-ops.mjs'
+import { syncReviewToGitHub } from '../../kit/skills/dev-review/scripts/review-sync.mjs'
 import { gitInit, rmTree, tmpProject } from './fixtures-helpers.mjs'
 import { startMockRemoteServer } from './mock-remote-server.mjs'
 
@@ -427,48 +428,16 @@ export function registerCollabSyncCases(cases) {
 
   cases.push(['C5：mergeRefreshedPrBody 围栏感知幂等刷新、保护手写段与自查勾选、纯手写零覆盖与 submit 自动刷新', async () => {
     const existingManaged = [
-      '人工导语说明。',
-      '',
-      '## 变更摘要',
-      '',
-      '- 旧摘要',
-      '',
-      '## 架构补充说明',
-      '',
-      '人工手写设计权衡，包含代码块：',
-      '```md',
-      '## 验证证据',
-      '代码块内的假标题绝不能被切分',
-      '```',
-      '',
-      '## 验证证据',
-      '',
-      '- 旧证据 HEAD `1111111`',
-      '',
-      '## 自查',
-      '',
-      '- [x] 已完成人工部署核对',
-      '- [ ] 全部门禁测试通过',
-      '- [x] 人工新增自定义检查项',
-      '',
-      '<!-- pf-state:{"taskId":"t5","headSha":"1111111"} -->',
+      '人工导语说明。\n\n## 变更摘要\n\n- 旧摘要\n\n## 架构补充说明\n\n人工手写设计权衡，包含代码块：',
+      '```md\n## 验证证据\n代码块内的假标题绝不能被切分\n```',
+      '\n## 验证证据\n\n- 旧证据 HEAD `1111111`\n\n## 自查\n\n- [x] 已完成人工部署核对\n- [ ] 全部门禁测试通过\n- [x] 人工新增自定义检查项',
+      '\n<!-- pf-state:{"taskId":"t5","headSha":"1111111"} -->',
     ].join('\n')
 
     const freshBody = [
-      '## 变更摘要',
-      '',
-      '- 新摘要（Round 2 返工）',
-      '',
-      '## 验证证据',
-      '',
-      '- 新证据 HEAD `2222222`',
-      '',
-      '## 自查',
-      '',
-      '- [ ] 已完成人工部署核对',
-      '- [x] 全部门禁测试通过（已实证：full-test 退出码 0 @ `2222222`）',
-      '',
-      '<!-- pf-state:{"taskId":"t5","headSha":"2222222"} -->',
+      '## 变更摘要\n\n- 新摘要（Round 2 返工）\n\n## 验证证据\n\n- 新证据 HEAD `2222222`',
+      '\n## 自查\n\n- [ ] 已完成人工部署核对\n- [x] 全部门禁测试通过（已实证：full-test 退出码 0 @ `2222222`）',
+      '\n<!-- pf-state:{"taskId":"t5","headSha":"2222222"} -->',
     ].join('\n')
 
     const merged = mergeRefreshedPrBody(existingManaged, freshBody)
@@ -655,46 +624,13 @@ export function registerCollabSyncCases(cases) {
       mkdirSync(join(dir, 'docs', 'specs'), { recursive: true })
       const okSpec = join(dir, 'docs', 'specs', '261129-issue256-clean-spec.md')
       writeFileSync(okSpec, [
-        '---',
-        'kind: spec',
-        'title: 清洁规范',
-        'status: draft',
-        'issue: 256',
-        'owner: planner-1',
+        '---\nkind: spec\ntitle: 清洁规范\nstatus: draft\nissue: 256\nowner: planner-1',
         'plan_critique: "passed (reviewer=critic-1, round=2, sha=07ed7f6c718b, summary=全文件 <= 788L 且 > 18 项校验通过，无 <占位> 误报)"',
-        'owner_changed_reason: "交接原因：行数 <= 800 且 > 0"',
-        '---',
-        '',
-        '# 清洁规范',
-        '',
-        '## 一、背景与边界声明',
-        '',
-        '- 边界约束：单文件 <= 788L 且覆盖 > 18 个用例，同时要求 fileCount < 10 且 count >= 2。',
-        '- 复用现成模块：无外部依赖。',
-        '',
-        '## 二、设计方案与契约变更',
-        '',
-        '- 设计正文清晰完整，无任何未填占位符。',
-        '',
-        '## 三、备选方案与否决理由',
-        '',
-        '- 备选方案说明与否决理由。',
-        '',
-        '## 四、改动清单与影响面',
-        '',
-        '- 改动范围明确。',
-        '',
-        '## 五、冻结的验收标准',
-        '',
-        '- [ ] C1: 运行 `node -e "process.exit(0)"` 退出码 0。',
-        '',
-        '## 六、高风险点、门型与回滚路径',
-        '',
-        '- 门型：two-way，回滚方式明确。',
-        '',
-        '## 七、上线与兼容策略',
-        '',
-        '- 向后兼容。',
+        'owner_changed_reason: "交接原因：行数 <= 800 且 > 0"\n---\n\n# 清洁规范',
+        '\n## 一、背景与边界声明\n\n- 边界约束：单文件 <= 788L 且覆盖 > 18 个用例，同时要求 fileCount < 10 且 count >= 2。\n- 复用现成模块：无外部依赖。',
+        '\n## 二、设计方案与契约变更\n\n- 设计正文清晰完整，无任何未填占位符。\n\n## 三、备选方案与否决理由\n\n- 备选方案说明与否决理由。',
+        '\n## 四、改动清单与影响面\n\n- 改动范围明确。\n\n## 五、冻结的验收标准\n\n- [ ] C1: 运行 `node -e "process.exit(0)"` 退出码 0。',
+        '\n## 六、高风险点、门型与回滚路径\n\n- 门型：two-way，回滚方式明确。\n\n## 七、上线与兼容策略\n\n- 向后兼容。',
       ].join('\n'))
       const okRes = auditDoc({ repoRoot: dir, file: 'docs/specs/261129-issue256-clean-spec.md' })
       const angleErrs = okRes.errors.filter((e) => e.code === 'UNRESOLVED_ANGLE_PLACEHOLDER')
@@ -716,6 +652,112 @@ export function registerCollabSyncCases(cases) {
       const badBodyRes = auditDoc({ repoRoot: dir, file: 'docs/specs/261129-issue256-badbody-spec.md' })
       if (!badBodyRes.errors.some((e) => e.code === 'UNRESOLVED_ANGLE_PLACEHOLDER')) {
         return `正文真实尖括号占位未被拦截：${JSON.stringify(badBodyRes.errors)}`
+      }
+    } finally { rmTree(dir) }
+    return true
+  }])
+
+  cases.push(['C9 扩展：审查评论内联实证/安全扫描/人话补充、返工实证提交、PR 最新状态轮转与外部他人 PR 正文零篡改', async () => {
+    const pairArts = [
+      { relPath: 'shots/old.png', stage: 'before', bytes: 120, sha256Prefix: '111111111111', uploaded: { providerId: 'gitlab', url: '/up/old.png', markdown: '![old.png](/up/old.png)' } },
+      { relPath: 'shots/new.png', stage: 'after', bytes: 140, sha256Prefix: '222222222222', uploaded: { providerId: 'gitlab', url: '/up/new.png', markdown: '![new.png](/up/new.png)' } },
+    ]
+    const ghArts = [{ relPath: 'shots/new.png', stage: 'after', bytes: 140, sha256Prefix: '222222222222' }]
+
+    // 1) 返工 submit 评论带返工说明与最新实证附件（GitLab 双图 + GitHub 元数据回退）
+    const rewGl = buildSubmitComments({
+      isRework: true, round: 2, shortHead: 'bbbbbbb', branch: 'feat/r2', verifiedCmd: 'node t.mjs',
+      prNumber: 33, prRefPrefix: '!', linkedIssues: [11], reworkSummary: '已修复空指针并更新深色对比图', artifacts: pairArts,
+    })
+    if (!rewGl.prCommentBody.includes('- **返工说明**：已修复空指针并更新深色对比图')
+      || !rewGl.prCommentBody.includes('| 改前实证 | 改后实证 |')
+      || !rewGl.issueCommentBodyFor(11).includes('![new.png](/up/new.png)')) {
+      return `返工 submit 评论缺少返工说明或双列实证对比：\n${rewGl.prCommentBody}`
+    }
+
+    // 2) Round 1 退回 -> Round 2 返工 submit -> Round 2 审核通过 全周期 PR 正文受管刷新且保留手写节
+    const dir = tmpProject({})
+    try {
+      gitInit(dir)
+      await gitRun(dir, ['remote', 'add', 'origin', 'https://github.com/acme/demo.git'])
+      let prBody = '## 变更摘要\n\n- 初始摘要\n\n## 人工架构备忘\n\n人类手写设计说明绝不可被覆盖。\n\n## 自查\n\n- [x] 人工已核对部署手册\n\n<!-- pf-state:{"taskId":"t-cyc"} -->\n'
+      const posted = []
+      let bodyPatchCount = 0
+      const mkClient = (prAuthor = 'alice') => ({
+        tier: 'gh-cli',
+        async postComment(p) { posted.push(p); return { ok: true, id: posted.length } },
+        async addLabels() { return { ok: true } },
+        async removeLabel() { return { ok: true } },
+        async listLabels() { return { ok: true, labels: [] } },
+        async getIssue() { return { ok: true, body: '- [ ] C1: 验收条款一' } },
+        async getPr() { return { ok: true, number: 55, author: prAuthor, body: prBody } },
+        async updatePrBody({ body }) { bodyPatchCount += 1; prBody = body; return { ok: true, body } },
+      })
+
+      // Round 1 退回（同作者 alice，含安全扫描 + 实证对比 + 审查补充说明）
+      const ownCli = mkClient('alice')
+      const r1 = await syncReviewToGitHub({
+        mainRoot: dir, workTreeRoot: dir,
+        ledger: { taskId: 't-cyc', role: 'maintainer', providerId: 'github', account: 'alice', prNumber: 55, linkedIssues: [66], baseSha: '0000000', verifiedCmd: 'node t.mjs', untrustedScan: { clean: true, warnings: [] } },
+        round: 1, verdict: 'changes', headSha: '1111111', reviewerId: 'rev-1', implementerId: 'impl-1',
+        empiricalSummary: '复现失败', summary: '需补空值保护', stopLoss: false, stopReasons: [],
+        mustFixList: [{ id: 'M1', fingerprint: 'fp1', criterion: 'C1', file: 'a.mjs', line: 3, summary: 'C1 空值崩溃' }],
+        shouldFixList: [],
+        opts: { _ghClient: ownCli, _ghProbe: { env: { providerId: 'github', trackB: { tier: 'gh-cli', login: 'alice' } }, client: ownCli }, artifacts: pairArts, note: '整体结构清晰，补齐边界守卫后即可放行。' },
+      })
+      const r1PrCmt = posted.find((c) => c.number === 55)?.body ?? ''
+      const r1IssCmt = posted.find((c) => c.number === 66)?.body ?? ''
+      if (!r1.synced || !r1PrCmt.includes('- **安全与供应链扫描**：已通过静态供应链与安全扫描')
+        || !r1PrCmt.includes('#### 实证附件与对比') || !r1PrCmt.includes('| 改前实证 | 改后实证 |')
+        || !r1PrCmt.includes('#### 审查补充说明\n\n整体结构清晰') || !r1IssCmt.includes('#### 审查补充说明')
+        || !prBody.includes('## 最新审查与实证状态') || !prBody.includes('Round 1 退回修改（CHANGES_REQUESTED）')
+        || !prBody.includes('人类手写设计说明绝不可被覆盖。') || !prBody.includes('- [x] 人工已核对部署手册')) {
+        return `Round 1 审查双写或 PR 状态刷新失败：\nCMT:\n${r1PrCmt}\nPR:\n${prBody}`
+      }
+
+      // Round 2 返工 submit 刷新 PR 正文
+      const subRefresh = await refreshExistingPrBodyForSubmit({
+        backend: ownCli, targetRepo: 'acme/demo', prNumber: 55, implRoot: null, taskId: 't-cyc',
+        ledger: { taskId: 't-cyc', account: 'alice', branch: 'feat/r2', baseBranch: 'main', lastVerifyExitCode: 0, verifiedHead: '2222222', verifiedCmd: 'node t.mjs' },
+        policy: { riskTier: 'medium', highRiskHits: [], oneWayBoundaryHits: [] },
+        evidence: { gates: { full: { cmd: 'node t.mjs', exitCode: 0, durationMs: 5 } }, artifacts: ghArts },
+        currentLogin: 'alice', currentHead: '2222222', changedFiles: ['a.mjs'], isRework: true, round: 2, reworkSummary: '已补空值保护',
+      })
+      if (!subRefresh.ok || !subRefresh.updated || !prBody.includes('Round 2 返工待审') || !prBody.includes('仅本地元数据（改后') || !prBody.includes('人类手写设计说明绝不可被覆盖。')) {
+        return `Round 2 返工 submit 未刷新最新状态或破坏手写节：\n${prBody}`
+      }
+
+      // Round 2 审核通过刷新 PR 正文
+      const r2 = await syncReviewToGitHub({
+        mainRoot: dir, workTreeRoot: dir,
+        ledger: { taskId: 't-cyc', role: 'maintainer', providerId: 'github', account: 'alice', prNumber: 55, linkedIssues: [66], baseSha: '0000000', verifiedCmd: 'node t.mjs' },
+        round: 2, verdict: 'pass', headSha: '2222222', reviewerId: 'rev-2', implementerId: 'impl-1',
+        empiricalSummary: '全绿通过', summary: '全部阻塞项已闭合', stopLoss: false, stopReasons: [], mustFixList: [], shouldFixList: [],
+        opts: { _ghClient: ownCli, _ghProbe: { env: { providerId: 'github', trackB: { tier: 'gh-cli', login: 'alice' } }, client: ownCli }, artifacts: ghArts },
+      })
+      if (!r2.synced || !prBody.includes('Round 2 审核通过（PASS）') || !prBody.includes('人类手写设计说明绝不可被覆盖。')) {
+        return `Round 2 审核通过未刷新 PR 正文最新状态：\n${prBody}`
+      }
+
+      // 3) 安全归属反面用例（#1243）：外部贡献者/他人 PR 正文即便含受管标题，updatePrBody 调用次数严格为 0，仅追加评论！
+      const beforeExtPatches = bodyPatchCount
+      prBody = '## 验证证据\n\n外部贡献者自己写的验证内容。\n'
+      const extCli = mkClient('external-bob')
+      const extRev = await syncReviewToGitHub({
+        mainRoot: dir, workTreeRoot: dir,
+        ledger: { taskId: 'review-pr-99', role: 'maintainer', providerId: 'github', externalPr: 99, prNumber: 99, linkedIssues: [], baseSha: '0000000', untrustedScan: { warnings: [{ ruleId: 'workflow-touch' }] } },
+        round: 1, verdict: 'changes', headSha: '3333333', reviewerId: 'rev-ext', implementerId: 'external-bob',
+        empiricalSummary: '仅静态扫描', summary: '请移除工作流改动', stopLoss: false, stopReasons: [], mustFixList: [], shouldFixList: [],
+        opts: { _ghClient: extCli, _ghProbe: { env: { providerId: 'github', trackB: { tier: 'gh-cli', login: 'maintainer-alice' } }, client: extCli }, note: '感谢贡献，麻烦将 CI 修改拆分。' },
+      })
+      const extSub = await refreshExistingPrBodyForSubmit({
+        backend: extCli, targetRepo: 'acme/demo', prNumber: 99, implRoot: null, taskId: 'other-pr',
+        ledger: { taskId: 'other-pr', account: 'maintainer-alice' }, policy: { riskTier: 'low' }, currentLogin: 'maintainer-alice',
+      })
+      const extCmt = posted.find((c) => c.number === 99)?.body ?? ''
+      if (bodyPatchCount !== beforeExtPatches || !extRev.prBodyRefresh?.skipped || !extSub.skipped
+        || !extCmt.includes('安全与供应链扫描') || !extCmt.includes('感谢贡献，麻烦将 CI 修改拆分。')) {
+        return `外部/他人 PR 正文归属守卫失效：patches=${bodyPatchCount - beforeExtPatches}, rev=${JSON.stringify(extRev.prBodyRefresh)}, sub=${JSON.stringify(extSub)}`
       }
     } finally { rmTree(dir) }
     return true

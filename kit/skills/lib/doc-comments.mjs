@@ -5,6 +5,7 @@
  */
 
 import { formatChangeRef } from './collab-render.mjs'
+import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 import { buildReviewComments, cleanMdCell, renderReviewSection } from './review-comment-render.mjs'
 
 export { buildReviewComments, formatChangeRef, renderReviewSection }
@@ -151,8 +152,13 @@ export function buildClaimComments({
 export function buildSubmitComments({
   isRework = false, isHeadUpdate = false, round = 1, shortHead = 'HEAD', actorDisplay = '', branch,
   verifiedCmd, prNumber = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], recentRebuts = '',
+  reworkSummary = '', artifacts = [], visual = null,
 } = {}) {
   const cleanActor = String(actorDisplay ?? '').trim()
+  const cleanReworkSummary = sanitizeExternalCommentText(reworkSummary)
+  const artList = Array.isArray(artifacts) ? artifacts : []
+  const artLines = artList.length > 0 ? formatArtifactEvidenceLines({ records: artList, visual }) : []
+  const artBlock = artLines.length > 0 ? ['', '#### 最新实证附件与对比', ...artLines] : []
   const issuesText = linkedIssues.map((n) => `#${n}`).join(', ')
   const cleanPrUrl = String(prUrl ?? '').trim()
   const validPrNum = Number.isInteger(Number(prNumber)) && Number(prNumber) > 0 ? Number(prNumber) : null
@@ -166,8 +172,10 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       `- **分支**：${branchText}（HEAD \`${shortHead}\` · ${prBodyRef}）`,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+      ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+      ...artBlock,
       `- **下一步**：请新建独立审查上下文复核 Round ${round}（更新同一 PR）。`,
     ].join('\n')
     const issueCommentBodyFor = () => [
@@ -176,7 +184,9 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       `- **分支 / PR**：${branchText} · ${prBodyRef}`,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+      ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
+      ...artBlock,
       `- **下一步**：等待 Round ${round} 独立审查复核。`,
     ].join('\n')
     return { prCommentBody, issueCommentBodyFor }

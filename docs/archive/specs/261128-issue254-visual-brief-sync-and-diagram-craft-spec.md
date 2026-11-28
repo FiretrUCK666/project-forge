@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-28
 updated: 2026-11-29
 issue: 254
-pr: null
+pr: 255
 branch: feat/visual-brief-sync-and-diagram-craft
 owner: planner-s3-visual
 plan_mode: interactive
@@ -29,7 +29,7 @@ depends_on: []
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块视觉内核、跨平台画布交互引擎、多技能生命周期联动与高风险路径 `kit/`；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-28` / `2026-11-29` |
-| 分支 / Issue / PR | `feat/visual-brief-sync-and-diagram-craft` / #254 / 未关联 |
+| 分支 / Issue / PR | `feat/visual-brief-sync-and-diagram-craft` / #254 / #255 |
 | 负责人 / 内审状态 | planner-s3-visual / `rejected`（Round 1 全部 5 项 Major M1–M5 与 4 项 Should-Fix S1–S4 已逐条闭环修订，待 Round 2 新独立复核人审验） |
 | 规划态 | `interactive`（基于 `main @ 81238c3` 全量源码勘察、用户真实截屏反馈与 Round 1 Critique 修订定案，无待拍板事项） |
 | 关联 PRD / Todo | 独立 Slice 3 SPEC / `docs/archive/todo/261128-issue254-visual-brief-sync-and-diagram-craft-todo.md` |

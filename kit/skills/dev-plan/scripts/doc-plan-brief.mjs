@@ -22,7 +22,7 @@ import {
   sanitizeBriefKey,
   upsertVisualBrief,
 } from '../../lib/visual-brief.mjs'
-import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief-sync.mjs'
+import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
 import { triageTask } from './doc-audit.mjs'
 import { shouldAutoTriggerBrief } from './triage-rules.mjs'
 
@@ -99,19 +99,20 @@ export async function handleNoteSubcommand({ opts, cli, repoRoot, mainRoot }) {
   })
   let visualBrief = null
   if (shouldTriggerBrief) {
-    try {
-      const briefRes = upsertVisualBrief(mainRoot, {
-        workRoot: repoRoot,
-        briefKey: noteRes.topicState?.briefKey ?? noteRes.topicId,
-        kind: 'topic',
-        topicId: noteRes.topicId,
-        title: noteRes.preInit?.topic ?? noteRes.topicId,
-        nonGoals: noteRes.preInit?.nonGoals ?? [],
-        decisions: noteRes.preInit?.decisions ?? [],
-        openQuestions: noteRes.preInit?.openQuestions ?? [],
-      })
-      visualBrief = briefRes.summary
-    } catch { /* non-fatal on non-writable root */ }
+    const briefRes = await syncVisualBrief({
+      mainRoot,
+      workRoot: repoRoot,
+      stage: 'note',
+      briefKey: noteRes.topicState?.briefKey ?? noteRes.topicId,
+      kind: 'topic',
+      topicId: noteRes.topicId,
+      title: noteRes.preInit?.topic ?? noteRes.topicId,
+      nonGoals: noteRes.preInit?.nonGoals ?? [],
+      decisions: noteRes.preInit?.decisions ?? [],
+      openQuestions: noteRes.preInit?.openQuestions ?? [],
+      createIfMissing: true,
+    })
+    if (briefRes?.ok && briefRes.summary) visualBrief = briefRes.summary
   }
 
   const out = visualBrief ? { ok: true, ...noteRes, visualBrief } : { ok: true, ...noteRes }

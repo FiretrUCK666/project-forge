@@ -449,11 +449,12 @@ export async function handleVerify(opts, roots) {
   const verifyDrift = await computeMainDriftIntersection({ mainRoot: roots.mainRoot, workRoot: implRoot, baseBranch: ledger.baseBranch, baseSha: ledger.baseSha, changedFiles })
   if (verifyDrift.warning && !opts.json) process.stderr.write(`[提醒] ${verifyDrift.warning.message}\n`)
   await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: allOk ? `verify.${mode}.pass` : `verify.${mode}.fail`, severity: allOk ? 'info' : 'high', source: 'flow-verify', file: docStaticRes?.errors?.[0]?.file ?? pickSignalBlameFile(changedFiles, ''), taskId, message: `verify (${mode}) exit=${finalExit}: ${redactDiagnosticText(cmd, 240)}`, meta: { riskTier: policy.riskTier, target: rawTarget } })
+  const vbHook = (allOk && !isQuickTargetIter) ? await runLifecycleVisualBriefHook({ stage: 'verify', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts }) : null
   emitVerifyOutcomeOutput({
     opts, roots, taskId, mode, rawTarget, cmd, targetTip, allOk, finalExit, ledger, policy,
     evRec, e2eFailureReport, docStaticRes, visualFilesChanged, empiricalVisualCheckRequired, runRes, currentHead,
+    visualBrief: vbHook?.visualBrief ?? null, showUserNotice: vbHook?.showUserNotice ?? null,
   })
-  if (allOk && !isQuickTargetIter) await runLifecycleVisualBriefHook({ stage: 'verify', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
   return { exitCode: allOk ? 0 : (finalExit || 1) }
 }
 

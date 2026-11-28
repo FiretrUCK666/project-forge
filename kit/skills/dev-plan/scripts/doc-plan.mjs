@@ -395,6 +395,7 @@ async function main(argv) {
       }
       const res = auditDoc({ repoRoot, file: target })
       let auditNextSteps = []
+      let auditBrief = null
       if (res.ok) {
         const docText = readTextSafe(resolve(repoRoot, res.file)) ?? ''
         const fm = parseDocFrontmatter(docText)
@@ -403,6 +404,10 @@ async function main(argv) {
         const statusLow = String(fm.data?.status ?? '').toLowerCase()
         const isTerminalDoc = ['done', 'archived', 'superseded', 'dropped', 'implemented'].includes(statusLow)
           || posixPath(res.file).startsWith('docs/archive/')
+        if (!isTerminalDoc) {
+          const vb = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'audit', file: res.file, taskId: opts.task ?? fm.data?.task_id ?? null })
+          if (vb?.ok && vb.summary) auditBrief = vb.summary
+        }
         const docAbs = resolve(repoRoot, res.file)
         const { entry: auditCritiqueEntry } = readPlanCritiqueEntrySync({
           repoRoot, mainRoot, gitDir: roots.gitDir, taskId: opts.task ?? fm.data?.task_id ?? null, fmData: fm.data, relDoc: res.file,
@@ -439,7 +444,8 @@ async function main(argv) {
           ]
         }
       }
-      if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, auditNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
+      const auditPayload = auditBrief ? { ...res, visualBrief: auditBrief } : res
+      if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(auditPayload, auditNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`文档审计（${res.file}，type=${res.docType}）：${res.ok ? '通过' : `失败（${res.errors.length} 项错误）`}\n`)
         for (const e of res.errors) process.stdout.write(`- [${e.code}] L${e.line}: ${e.message}\n  修法: ${e.fixHint}\n`)

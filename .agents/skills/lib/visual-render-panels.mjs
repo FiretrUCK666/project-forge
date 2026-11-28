@@ -223,7 +223,8 @@ export function renderBlueprintLandingHtml(model, verdict) {
   const cardNodes = [...roots, ...impactedNodes]
 
   const activeTabCount = Array.isArray(model?.activeTabs) ? model.activeTabs.length : 2
-  const headline = bd.verdict || verdict?.summary || '当前规划方案与全局架构拓扑保持同步。'
+  const headline = bd.specSummaryLine || bd.verdict || verdict?.summary || '当前规划方案与全局架构拓扑保持同步。'
+  const flowDeltaLine = Array.isArray(bd.flowDeltas) && bd.flowDeltas.length > 0 ? `流转变化：${bd.flowDeltas.slice(0, 2).join('；')}` : ''
   const eyebrow = (model?.scopeChips || []).slice(0, 5).join(' · ') || 'Living Visual Brief'
 
   const filterBtns = [
@@ -251,6 +252,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
     + `<div class="pf-eyebrow-row"><span class="pf-eyebrow">${escapeHtml(eyebrow)}</span>${critiquePillHtml}</div>`
     + `<h2 class="pf-h1">${escapeHtml(model?.briefTitle || model?.title || model?.repoName || '变更蓝图')}</h2>`
     + `<p class="pf-subtitle">${escapeHtml(headline)}</p>`
+    + (flowDeltaLine ? `<p class="pf-chg-note">${escapeHtml(flowDeltaLine)}</p>` : '')
     + `<div class="pf-hero-actions"><button id="btn-jump-diff-tree" class="pf-btn-primary" type="button">在架构图中高亮改动 -&gt;</button>${cardNodes.length > 0 ? '<button id="btn-jump-bp-work" class="pf-btn-sec" type="button" data-jump-bp-work="1">定位变更切片工作区</button>' : ''}</div>`
     + `</div><div class="pf-stat-grid">`
     + `<div class="pf-stat"><div class="pf-stat-v">${roots.length}</div><div class="pf-stat-l">直接变更模块</div></div>`
@@ -364,13 +366,7 @@ export function renderInspectorShellHtml() {
 }
 
 export function renderCommandPaletteHtml() {
-  return [
-    '<div id="pf-cmdk" class="pf-dialog" role="dialog" aria-modal="true" aria-label="搜索模块与快捷操作" hidden>',
-    '<div class="pf-dialog-card pf-cmdk-card">',
-    '<div class="pf-cmdk-top"><input id="pf-search" class="pf-search" type="search" placeholder="搜索模块、域、源码路径..." aria-label="搜索模块、域或路径" /><button id="cmdk-close" class="pf-btn-sec pf-btn-sm" type="button">Esc</button></div>',
-    '<div id="pf-cmdk-catalog" class="pf-catalog"></div>',
-    '</div></div>',
-  ].join('')
+  return '<div id="pf-cmdk" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card pf-cmdk-card"><div class="pf-cmdk-top"><input id="pf-search" class="pf-search" type="search" placeholder="搜索模块、域、路径..." /><button id="cmdk-close" class="pf-btn-sec pf-btn-sm" type="button">Esc</button></div><div id="pf-cmdk-catalog" class="pf-catalog"></div></div></div>'
 }
 
 function renderPrototypeCard(proto, idx, activeIdx) {
@@ -422,9 +418,5 @@ export function renderPrototypeSwitcher(prototypes = []) {
 }
 
 export function renderDialogsHtml() {
-  return [
-    '<div id="prompt-dialog" class="pf-dialog" role="dialog" aria-modal="true" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3>向 AI 提问</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">关闭</button></div><div id="qa-intent-row" class="pf-intent-row"></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="补充追问或修改上下文..."></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>请全选下方内容复制：</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">复制提问内容</button></div></div></div>',
-    '<button id="pf-selection-float" class="pf-btn-primary pf-selection-float" type="button" hidden>提问选中内容</button>',
-    '<div id="pf-toast" class="pf-toast" hidden></div>',
-  ].join('\n')
+  return '<div id="prompt-dialog" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3>向 AI 提问</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">关闭</button></div><div id="qa-intent-row" class="pf-intent-row"></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="补充追问..."></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>全选复制：</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">复制提问</button></div></div></div><button id="pf-selection-float" class="pf-btn-primary pf-selection-float" type="button" hidden>提问选中内容</button><div id="pf-toast" class="pf-toast" hidden></div>'
 }

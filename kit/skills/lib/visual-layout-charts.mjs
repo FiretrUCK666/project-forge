@@ -176,8 +176,13 @@ export function layoutDataflowDiagram(evidence, {
     })
   })
 
-  const edgeInputs = keptEdges.filter((e) => boxMap.has(e.from) && boxMap.has(e.to) && e.from !== e.to).map((e, idx) => ({ id: `df:${e.from}->${e.to}:${idx}`, fromId: e.from, toId: e.to, label: String(e.label || '') }))
+  const edgeInputs = keptEdges.filter((e) => boxMap.has(e.from) && boxMap.has(e.to) && e.from !== e.to).map((e, idx) => ({ id: `df:${e.from}->${e.to}:${idx}`, fromId: e.from, toId: e.to, label: String(e.label || e.artifact || '') }))
   const { edges } = routeEdgesOrthogonal(edgeInputs, boxMap, nodes, { clearance: 14, pad: 14 })
+  for (const e of edges) {
+    if (!e.label || !Array.isArray(e.points) || e.points.length < 2) continue
+    const mid = e.points[Math.floor(e.points.length / 2)] || e.points[0]
+    e.labelX = roundCoord(mid?.x ?? 0); e.labelY = roundCoord((mid?.y ?? 0) - 8)
+  }
   const dims = expandLayoutBounds(nodes, edges, groups, pad, 460)
   return {
     id: 'dataflow', kind: 'dataflow', width: dims.width, height: dims.height, nodes, edges, groups,

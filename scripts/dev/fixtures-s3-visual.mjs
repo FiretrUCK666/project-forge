@@ -396,14 +396,25 @@ export function registerS3VisualCases(cases) {
   cases.push(['[S3Visual-C7] 证据驱动边语义、>18 边提前短路退让、LABEL_OVERLAP_BOX 检出与 500 节点 / 1000 边 < 1000 ms', async () => {
     if (EDGE_LABEL_DENSE_THRESHOLD !== 18) return `EDGE_LABEL_DENSE_THRESHOLD 应为 18，实得 ${EDGE_LABEL_DENSE_THRESHOLD}`
 
-    // 1. 高密度图 (>18 边) 提前短路退让
-    const denseEdges = Array.from({ length: 24 }, (_, i) => ({
+    // 1a. 中等密度图 (24 边 <= 18*8) 贪心非重叠放置常驻边胶囊
+    const medEdges = Array.from({ length: 24 }, (_, i) => ({
       id: `e-${i}`, fromId: `n-${i}`, toId: `n-${i + 1}`, label: `step ${i}`,
+      points: [{ x: 100, y: 100 + i * 28 }, { x: 300, y: 100 + i * 28 }],
+    }))
+    const medRes = placeEdgeLabels(medEdges, [])
+    const medPlaced = medEdges.filter((e) => e.labelBox && !e.labelDeferred)
+    if (medRes.edgeLabelsDeferred || medPlaced.length === 0) {
+      return `edges.length=24 应贪心放置非重叠常驻胶囊：${JSON.stringify({ deferred: medRes.edgeLabelsDeferred, placed: medPlaced.length })}`
+    }
+
+    // 1b. 超高密度图 (>18*8=144 边) 提前短路退让
+    const denseEdges = Array.from({ length: 160 }, (_, i) => ({
+      id: `d-${i}`, fromId: `n-${i}`, toId: `n-${i + 1}`, label: `step ${i}`,
       points: [{ x: 100, y: 100 + i * 20 }, { x: 300, y: 100 + i * 20 }],
     }))
     const denseRes = placeEdgeLabels(denseEdges, [])
     if (!denseRes.edgeLabelsDeferred) {
-      return `edges.length=24 > 18 未触发提前短路退让：${JSON.stringify(denseRes)}`
+      return `edges.length=160 > 144 未触发提前短路退让：${JSON.stringify(denseRes)}`
     }
 
     // 2. LABEL_OVERLAP_BOX 门禁正反校验
@@ -556,8 +567,20 @@ export function registerS3VisualCases(cases) {
       if (js.includes('0.88:1.14') || js.includes('0.88 : 1.14')) {
         return '画布滚轮仍残留旧版 0.88 / 1.14 离散跳格缩放'
       }
-      for (const token of ['deltaMode', 'Math.exp', 'prefers-reduced-motion', 'blur', 'wheelMode', 'pf-help-dialog']) {
-        if (!js.includes(token)) return `客户端脚本缺少 Figma 相机或懒生成帮助关键锚点：${token}`
+      if (rendered.html.includes('feDropShadow')) {
+        return 'HTML 仍残留高耗 SVG feDropShadow 高斯模糊滤镜（MF1）'
+      }
+      if (!rendered.html.includes('.pf-dialog-card.pf-cmdk-card{display:flex')) {
+        return '缺少高优先级 .pf-dialog-card.pf-cmdk-card flex 滚动修复（#1208）'
+      }
+      if (!rendered.html.includes('.pf-canvas-shell.has-inspector .pf-hud-dock')) {
+        return '缺少 has-inspector 底栏避让规则（MF3）'
+      }
+      for (const token of ['deltaMode', 'Math.exp', 'prefers-reduced-motion', 'blur', 'wheelMode', 'pf-help-dialog', 'schedVb', 'rLg', 'svg-edge-pill']) {
+        if (!js.includes(token)) return `客户端脚本缺少关键锚点：${token}`
+      }
+      if (js.includes('TH[(TH.indexOf(thP)+1)%3]')) {
+        return '主题按钮仍使用 3 态轮询导致首击无变化（#1207-1）'
       }
       // 常青 0 脏态
       const cleanArch = await renderArchitectureMapAsync(dir, { write: false })
@@ -577,6 +600,65 @@ export function registerS3VisualCases(cases) {
       if (!briefJs.includes('[data-copy-path]') || !briefJs.includes('data-slice-id')) {
         return '蓝图整卡点击未实现或未排除交互子元素 [data-copy-path]'
       }
+      return true
+    } finally {
+      rmTree(dir)
+    }
+  }])
+
+  cases.push(['[S3Visual-C10] MF4 flow verify --json 与 doc-plan audit/note 单源同步 + 中等密度图贪心精选常驻边胶囊', async () => {
+    // 1. 中等密度 25 边架构图贪心非重叠放置常驻边胶囊（不再 1 个都不显示）
+    const medFeats = Array.from({ length: 12 }, (_, i) => ({
+      id: `svc-${i}`,
+      name: `Service ${i}`,
+      domain: i < 6 ? 'dom-a' : 'dom-b',
+      modules: [`src/${i < 6 ? 'a' : 'b'}/svc-${i}.mjs`],
+      dependsOn: i >= 2 ? [`svc-${i - 1}`, `svc-${i - 2}`] : (i === 1 ? ['svc-0'] : []),
+    }))
+    const medFlows = [{
+      id: 'f1',
+      title: 'Main',
+      steps: medFeats.map((f, idx) => ({ feature: f.id, actor: 'sys', action: `步骤${idx + 1}交接` })),
+    }]
+    const medModel = buildVisualModel({
+      featureMap: { version: 2, repoName: 'med-25', domains: [{ id: 'dom-a', name: 'A' }, { id: 'dom-b', name: 'B' }], features: medFeats, flows: medFlows },
+    })
+    const placedPills = (medModel.tree.edges || []).filter((e) => e.labelBox && !e.labelDeferred)
+    if (placedPills.length === 0 || !medModel.geometryReport?.ok) {
+      return `中等密度图未放置非重叠常驻边胶囊或几何违例：placed=${placedPills.length}, ok=${medModel.geometryReport?.ok}`
+    }
+
+    // 2. doc-plan note + audit --json 单源刷新 visualBrief
+    const dir = tmpProject({
+      'package.json': '{"name":"s3-mf4","version":"1.0.0"}\n',
+      'src/app.mjs': 'export const ok = 1\n',
+      'docs/feature-map.json': JSON.stringify(makeSampleFeatureMap(), null, 2) + '\n',
+    })
+    gitInit(dir, { branch: 'main', message: 'chore: init' })
+    try {
+      const note1 = await runAbsAsync(DOC_PLAN, ['note', '--topic', 'mf4-topic', '--decision', '决策一', '--json'], { cwd: dir })
+      const note2 = await runAbsAsync(DOC_PLAN, ['note', '--topic', 'mf4-topic', '--decision', '决策二', '--json'], { cwd: dir })
+      if (note1.status !== 0 || note2.status !== 0) return `doc-plan note 失败：${note2.stderr}`
+      const jNote2 = JSON.parse(note2.stdout || '{}')
+      if (!jNote2.visualBrief?.htmlUri) return `doc-plan note 多轮未通过 syncVisualBrief 生成简报：${note2.stdout}`
+
+      const initTodo = await runAbsAsync(DOC_PLAN, [
+        'init', '--kind', 'todo', '--slug', 'mf4-audit', '--title', 'MF4 Audit',
+        '--agent', 'planner-mf4',
+        '--scope', 'src/app.mjs', '--criteria', '运行 node src/app.mjs 退出码 0',
+        '--in-place', '--json',
+      ], { cwd: dir })
+      if (initTodo.status !== 0) return `init todo 失败：${initTodo.stderr}`
+      const todoRel = JSON.parse(initTodo.stdout || '{}').file
+      const todoAbs = join(dir, todoRel)
+      const cleanedTodo = readFileSync(todoAbs, 'utf8')
+        .replace(/<!-- section: (?:risk|rollback|coordination|breakpoint) optional -->[\s\S]*?<!-- \/section -->\s*/g, '')
+        .replace(/<[^>]+>/g, '确认项')
+      writeFileSync(todoAbs, cleanedTodo, 'utf8')
+      const aud = await runAbsAsync(DOC_PLAN, ['audit', '--file', todoRel, '--json'], { cwd: dir })
+      if (aud.status !== 0) return `audit todo 失败：${aud.stdout || aud.stderr}`
+      const jAud = JSON.parse(aud.stdout || '{}')
+      if (!jAud.visualBrief?.htmlUri) return `doc-plan audit --json 未透出单源 visualBrief：${aud.stdout}`
       return true
     } finally {
       rmTree(dir)

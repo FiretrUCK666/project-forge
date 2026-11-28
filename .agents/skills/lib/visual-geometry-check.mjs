@@ -315,7 +315,7 @@ export function verifyDiagramGeometry(diagramLayout, {
       fontSize = 12
     } else if (diagramKind === 'tree') {
       const rightReserve = Number(n.fileCount) > 1 ? Math.max(28, String(Number(n.fileCount)).length * 7 + 16) : 0
-      availW = n.w - 20 - rightReserve
+      availW = n.w - 36 - rightReserve
       fontSize = 12
     } else if (diagramKind === 'architecture') {
       availW = n.w - 28 - 22

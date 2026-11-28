@@ -216,6 +216,22 @@ export function buildFeatureDependencyEdges(features = [], analysis = null) {
   return { edges, extraDependents, callDetailsByEdge: pairDetails }
 }
 
+function deriveImportActionPhrase(callDetails) {
+  const first = callDetails[0]
+  const raw = String(first?.to || first?.specifier || '').trim()
+  const base = raw.split('/').pop()?.replace(/\.[^.]+$/, '') || ''
+  if (!base) return callDetails.length === 1 ? '静态导入' : `导入 ${callDetails.length} 处`
+  let verb = '调用'
+  if (/template|render|svg|panel|asset|ui|view/i.test(base)) verb = '渲染'
+  else if (/protocol|schema|contract|profile|config|rule/i.test(base)) verb = '约束'
+  else if (/backup|store|ledger|cache|state|db|repo/i.test(base)) verb = '读写'
+  else if (/verify|gate|audit|check|lint|preflight|guard/i.test(base)) verb = '校验'
+  else if (/platform|probe|git|exec|client|http|api/i.test(base)) verb = '探测'
+  else if (/sync|flow|plan|brief|lifecycle|router|layout/i.test(base)) verb = '协同'
+  const shortStem = base.length > 10 ? base.split('-').slice(-1)[0] || base.slice(0, 10) : base
+  return callDetails.length > 1 ? `${verb} ${shortStem}(${callDetails.length})` : `${verb} ${shortStem}`
+}
+
 /** 仅从真实流程步骤或静态导入证据提取 `<= 12` 宽度短关系词与真实 `callDetails[]`（绝不编造）。 */
 export function extractEdgeSemantics(edge, { flows = [], callDetailsByEdge = null } = {}) {
   const fromId = String(edge?.fromId || '')
@@ -223,6 +239,7 @@ export function extractEdgeSemantics(edge, { flows = [], callDetailsByEdge = nul
   const key = `${fromId}->${toId}`
   const callDetails = (callDetailsByEdge instanceof Map ? callDetailsByEdge.get(key) : null) || []
   let rawLabel = String(edge?.label || '').trim()
+  let fromFlow = false
 
   if (!rawLabel && Array.isArray(flows)) {
     for (const fl of flows) {
@@ -230,7 +247,7 @@ export function extractEdgeSemantics(edge, { flows = [], callDetailsByEdge = nul
       for (let i = 0; i < steps.length - 1; i += 1) {
         if (steps[i]?.feature === fromId && steps[i + 1]?.feature === toId) {
           const act = String(steps[i + 1]?.action || steps[i]?.action || '').trim()
-          if (act) { rawLabel = act; break }
+          if (act) { rawLabel = act; fromFlow = true; break }
         }
       }
       if (rawLabel) break
@@ -238,11 +255,11 @@ export function extractEdgeSemantics(edge, { flows = [], callDetailsByEdge = nul
   }
 
   if (!rawLabel && callDetails.length > 0) {
-    rawLabel = callDetails.length === 1 ? '静态导入' : `导入 ${callDetails.length} 处`
+    rawLabel = deriveImportActionPhrase(callDetails)
   }
 
   const label = rawLabel ? truncateLabel(rawLabel, 12) : ''
-  return { label, callDetails: callDetails.slice(0, 8) }
+  return { label, fromFlow, callDetails: callDetails.slice(0, 8) }
 }
 
 function boxesOverlap(a, b, pad = 2) {
@@ -259,24 +276,27 @@ function longestSegmentMidpoint(points) {
     const len = Math.abs(b.x - a.x) + Math.abs(b.y - a.y)
     if (len > bestLen) {
       bestLen = len
-      bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, len }
     }
   }
   return bestMid
 }
 
 /**
- * 证据边语义胶囊避障定位器：
- * 在任何避障偏移搜索之前以 `edges.length > denseThreshold`（默认 18）提前短路退让，
- * 确保 500 节点 / 1000 边大仓零多余搜索；稀疏图做最多 5 次偏移避障并严守零遮挡。
+ * 证据边语义胶囊避障定位器（贪心非重叠精选常驻 + 焦点动态补显 + 超大规模短路退让）：
+ * - 超大规模（> denseThreshold * 8，默认 > 144 边）直接提前短路退让，确保 500 节点 / 1000 边 < 1000 ms；
+ * - 中小规模（含 50 边中仓）按「变更边 > 跨域边 > 业务流/显式标签 > 长线段」优先级贪心放置最多 28 个零重叠胶囊；
+ * - 放不下的带标签边保留 fallback labelX/labelY 并置 labelDeferred=true，悬停/聚焦时由客户端动态浮现。
  */
 export function placeEdgeLabels(edges = [], obstacles = [], {
   denseThreshold = EDGE_LABEL_DENSE_THRESHOLD,
+  maxPlaced = 28,
   canvasW = Infinity,
   canvasH = Infinity,
 } = {}) {
   const list = Array.isArray(edges) ? edges : []
-  if (list.length > denseThreshold) {
+  const hardLimit = Math.max(Number(denseThreshold) || EDGE_LABEL_DENSE_THRESHOLD, (Number(denseThreshold) || EDGE_LABEL_DENSE_THRESHOLD) * 8)
+  if (list.length > hardLimit) {
     for (const e of list) {
       if (e && typeof e === 'object') {
         e.labelDeferred = Boolean(e.label)
@@ -289,13 +309,30 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
   const obsBoxes = (Array.isArray(obstacles) ? obstacles : []).filter(
     (b) => b && !b.isContainer && Number.isFinite(b.x) && Number.isFinite(b.y) && b.w > 0 && b.h > 0,
   )
+  const domByNode = new Map(obsBoxes.map((b) => [b.id, b.domain || '']))
   const placedBoxes = []
-  const OFFSETS = [[0, 0], [0, -14], [0, 14], [-22, 0], [22, 0], [0, -24]]
+  const OFFSETS = [[0, 0], [0, -14], [0, 14], [-24, 0], [24, 0], [0, -24]]
 
-  for (const e of list) {
+  const ranked = list
+    .map((e, idx) => {
+      const mid = e?.label ? longestSegmentMidpoint(e.points) : null
+      const diffBoost = e?.edgeState && e.edgeState !== 'context' ? 4 : 0
+      const crossBoost = (domByNode.get(e?.fromId) && domByNode.get(e?.toId) && domByNode.get(e.fromId) !== domByNode.get(e.toId)) ? 2 : 0
+      const flowBoost = e?.fromFlow ? 1 : 0
+      return { e, idx, mid, prio: diffBoost + crossBoost + flowBoost, segLen: mid?.len || 0 }
+    })
+    .sort((a, b) => (b.prio - a.prio) || (b.segLen - a.segLen) || (a.idx - b.idx))
+
+  for (const { e, mid } of ranked) {
     if (!e || !e.label) continue
-    const mid = longestSegmentMidpoint(e.points)
     if (!mid) { e.labelDeferred = true; continue }
+    if (placedBoxes.length >= maxPlaced) {
+      e.labelX = roundCoord(mid.x)
+      e.labelY = roundCoord(mid.y)
+      e.labelDeferred = true
+      delete e.labelBox
+      continue
+    }
     const pw = Math.max(40, Math.min(116, Math.round(displayWidth(e.label) * 6.8 + 16)))
     const ph = 18
     let chosen = null
@@ -319,6 +356,8 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
       e.labelDeferred = false
       placedBoxes.push(chosen)
     } else {
+      e.labelX = roundCoord(mid.x)
+      e.labelY = roundCoord(mid.y)
       e.labelDeferred = true
       delete e.labelBox
     }

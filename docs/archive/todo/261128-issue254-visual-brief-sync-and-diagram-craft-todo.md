@@ -5,7 +5,7 @@ status: done
 created: 2026-11-28
 updated: 2026-11-29
 issue: 254
-pr: null
+pr: 255
 branch: feat/visual-brief-sync-and-diagram-craft
 owner: planner-s3-visual
 plan_mode: interactive
@@ -29,7 +29,7 @@ related_spec: ../specs/261128-issue254-visual-brief-sync-and-diagram-craft-spec.
 | 任务编号 | `visual-brief-sync-and-diagram-craft` |
 | 负责人 / 审批 | planner-s3-visual / `false` |
 | 规划态 | `interactive`（本切片已完成 Round 1 Critique 全部 M1–M5 与 S1–S4 闭环修订，待 Round 2 新独立复核与 `approve` 后移交独立实施代理） |
-| 关联 Issue / PR / SPEC | #254 / 未关联 / `docs/archive/specs/261128-issue254-visual-brief-sync-and-diagram-craft-spec.md` |
+| 关联 Issue / PR / SPEC | #254 / #255 / `docs/archive/specs/261128-issue254-visual-brief-sync-and-diagram-craft-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与 `feat/visual-brief-sync-and-diagram-craft` 最新提交，并通读关联 SPEC 第二、四、六节（三单源拆分边界、90 KB / 180 KB 体积契约、`flow-lifecycle.mjs` 净增 `<= 6L` 约束、全部 54 条既有注入锚点与 `fixtures-studio-ux.mjs` 硬约束锁定）。
 

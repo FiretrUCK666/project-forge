@@ -70,12 +70,7 @@ function renderSvgHostsHtml(activeTabs, tree, couplingMap, isBrief) {
 function renderRoleLegendHtml(roleLegend = []) {
   const list = Array.isArray(roleLegend) ? roleLegend.filter((r) => r && Number(r.count) >= 1) : []
   if (list.length === 0) return ''
-  const chips = list.map((r) => (
-    `<button type="button" class="pf-role-chip" data-role-filter="${escapeXml(r.id)}" title="${escapeHtml(r.label)}">`
-    + `<svg class="pf-ico" viewBox="0 0 16 16" style="color:var(--r-${escapeXml(r.palette || 'slate')}-fg)"><use href="#pf-ico-${escapeXml(r.icon || r.id)}"/></svg>`
-    + `<span>${escapeHtml(r.label)}</span><strong>${Number(r.count)}</strong></button>`
-  )).join('')
-  return `<div id="pf-role-legend" class="pf-role-legend" role="region" aria-label="角色图例"><button type="button" class="pf-btn-icon" id="btn-legend-fold" data-act="toggle-legend" title="图例 (L)">图例</button><div class="pf-role-list">${chips}</div></div>`
+  return `<div id="pf-role-legend" class="pf-role-legend is-folded"><button type="button" class="pf-btn-icon" id="btn-legend-fold" data-act="toggle-legend" title="图例 (L)">图例 (${list.length})</button><div class="pf-role-list"></div></div>`
 }
 
 function renderCanvasDockHtml(hasActiveDiff) {
@@ -90,9 +85,9 @@ function renderCanvasDockHtml(hasActiveDiff) {
     + (hasActiveDiff ? btn('', 'id="btn-only-diff" data-act="toggle-only-diff"', '<span class="pf-dock-lbl">只看改动</span>') : '')
     + btn('', 'id="btn-reset-layout" data-act="reset-layout" hidden', `${ico('<path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 3v3h3"/>')}<span class="pf-dock-lbl">重置布局</span>`)
     + '<span class="pf-hud-sep"></span>'
-    + btn('', 'data-act="zoom-out"', ico('<path d="M3.5 8h9"/>'))
+    + btn('', 'data-act="zoom-out"', '-')
     + '<span class="pf-zoom-val" id="zoom-readout">100%</span>'
-    + btn('', 'data-act="zoom-in"', ico('<path d="M8 3.5v9M3.5 8h9"/>'))
+    + btn('', 'data-act="zoom-in"', '+')
     + btn('', 'data-act="zoom-fit"', `${ico('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>')}<span class="pf-dock-lbl">适配全图</span>`)
     + '<span class="pf-hud-sep"></span>'
     + btn('', 'data-act="export-svg"', 'SVG')
@@ -134,8 +129,8 @@ export function renderVisualHtml({ visualModel, featureMapSha256 = '', mode = 'a
     showProtoTab ? '<button class="pf-tab" type="button" data-tab-target="prototypes">方案原型</button>' : '',
   ].filter(Boolean)
   const topTabsHtml = topTabsList.length > 1
-    ? `<nav class="pf-tabs" role="tablist" aria-label="主工作区视图">${topTabsList.join('')}</nav>`
-    : `<nav class="pf-tabs" role="tablist" aria-label="主工作区视图" hidden>${topTabsList.join('')}</nav>`
+    ? `<nav class="pf-tabs" role="tablist">${topTabsList.join('')}</nav>`
+    : `<nav class="pf-tabs" hidden>${topTabsList.join('')}</nav>`
 
   const themeSvg = '<svg class="pf-ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>'
   const defaultFollowup = isBrief ? '变更蓝图' : '全景架构'
@@ -156,20 +151,32 @@ export function renderVisualHtml({ visualModel, featureMapSha256 = '', mode = 'a
   const compactJs = (src) => String(src || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//')).join('\n')
   const allTabIds = activeTabs.map((t) => t.id)
   const lazyTabIds = allTabIds.filter((id) => isBrief || !LAZY_TAB_RENDER || id !== 'architecture')
-  const clientJs = `(()=>{\n${compactJs(buildClientDiagramsScript(lazyTabIds, allTabIds, hasDiff))}\n${compactJs(buildClientCoreScript({ isBrief, hasDiff, hasWalkthrough, cameraJs: buildClientCameraScript() }))}\n})();`
+  const clientJs = `(()=>{\n${compactJs(buildClientDiagramsScript(lazyTabIds, allTabIds, hasDiff))}\n${compactJs(buildClientCoreScript({ isBrief, hasDiff, hasWalkthrough, activeTabs: allTabIds, cameraJs: buildClientCameraScript() }))}\n})();`
 
-  const activeRoles = (tree.roleLegend || []).map((r) => r.id)
+  const roleSet = new Set((tree.roleLegend || []).map((r) => r.id))
+  const diags = model.diagrams || {}
+  if (allTabIds.includes('tree')) { roleSet.add('entry'); if ((diags.tree?.nodes || []).some((n) => n.isFile)) roleSet.add('core') }
+  if (allTabIds.includes('erd')) roleSet.add('data')
+  if (allTabIds.includes('class')) { roleSet.add('core'); if ((diags.class?.nodes || []).some((n) => n.kind === 'interface')) roleSet.add('service') }
+  if (allTabIds.includes('sequence')) roleSet.add('entry')
+  if (allTabIds.includes('lifecycle')) { roleSet.add('service'); if ((diags.lifecycle?.nodes || []).some((n) => !n.onSpine)) roleSet.add('gate') }
+  if (allTabIds.includes('workflow') || allTabIds.includes('dataflow')) roleSet.add('service')
+  if (allTabIds.includes('timeline')) { roleSet.add('service'); if ((diags.timeline?.nodes || []).some((n) => n.kind === 'tag')) roleSet.add('external') }
+  const hasWaterfall = allTabIds.includes('waterfall')
+  if (hasWaterfall) { roleSet.add('service'); roleSet.add('data'); roleSet.add('external') }
+  const activeRoles = [...roleSet]
+  const defsRoleLegend = activeRoles.map((id) => (tree.roleLegend || []).find((r) => r.id === id) || { id, icon: id, count: 1 })
   const html = [
     headerLine + '\n',
     '<!DOCTYPE html><html lang="zh-CN" data-theme="auto"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />',
-    `<title>${title}</title><style>${buildStylesCss({ isBrief, showProto: showProtoTab, hasDiff, activeRoles })}</style></head>`,
+    `<title>${title}</title><style>${buildStylesCss({ isBrief, showProto: showProtoTab, hasDiff, hasWaterfall, activeRoles })}</style></head>`,
     `<body data-mode-canvas="${isBrief ? '0' : '1'}"><div class="pf-shell">`,
     isBrief || parentBriefHref ? `<div id="pf-parent-bar" class="pf-parent-bar"${parentBarHidden}><a id="pf-parent-link" class="pf-parent-link" href="${parentHrefAttr}">&lt;- 返回总控 PRD</a>${siblingRailHtml}</div>` : '',
     `<header class="pf-topbar"><div class="pf-brand"><span class="pf-mark" aria-hidden="true"></span><h1 class="pf-title" title="${title}">${title}</h1><span class="pf-verdict-pill" data-tone="${escapeHtml(verdict.tone || 'pass')}">${verdictLabel}</span></div>${topTabsHtml}<div class="pf-controls"><button id="btn-cmdk" class="pf-btn-sec" type="button">搜索 ⌘K</button>${hasWalkthrough ? '<button id="btn-walk-start" class="pf-btn-icon" type="button" title="导览">导览</button>' : ''}<button id="btn-help" class="pf-btn-icon" type="button" data-act="toggle-help" title="帮助 (?)">?</button><button id="btn-theme" class="pf-btn-icon" type="button" title="主题" aria-label="主题">${themeSvg}</button><button id="btn-followup-ctx" class="pf-btn-primary" type="button" data-followup-panel="${defaultFollowup}">向 AI 提问</button></div></header>`,
     '<div id="walk-bar" class="walk-bar" hidden><div class="walk-bar-inner"><span id="walk-step-badge" class="walk-badge">1 / 1</span><span id="walk-step-label" class="walk-bar-text"></span><div class="walk-actions"><button id="walk-prev" class="pf-btn-sec pf-btn-sm" type="button">上一步</button><button id="walk-next" class="pf-btn-primary pf-btn-sm" type="button">下一步</button><span class="pf-hud-sep"></span><button id="walk-close" class="pf-btn-ghost pf-btn-sm" type="button">退出</button></div></div></div>',
     '<main class="pf-workspace">',
     isBrief ? `<section id="panel-brief" class="pf-panel" data-tab-panel="brief">${renderBlueprintLandingHtml(model, verdict)}</section>` : '',
-    `<section id="panel-canvas" class="pf-panel" data-tab-panel="architecture"${isBrief ? ' hidden' : ''}><div class="pf-canvas-shell">${buildSharedSvgDefsHtml(Boolean(model.hasActiveDiff) || (tree?.edges || []).some((e) => e.edgeState && e.edgeState !== 'context'), tree.roleLegend || [])}<div class="pf-hud-lens" role="tablist">${renderDiagramLensTabs(activeTabs)}</div><div id="pf-canvas-stage" class="pf-canvas-stage">${renderSvgHostsHtml(activeTabs, tree, couplingMap, isBrief)}</div>${renderRoleLegendHtml(tree.roleLegend)}<div class="pf-hud-status" id="route-status-text">拖动平移 · 双击聚焦 · 按 R 探测路径</div>${renderCanvasDockHtml(Boolean(model.hasActiveDiff))}${renderInspectorShellHtml()}</div></section>`,
+    `<section id="panel-canvas" class="pf-panel" data-tab-panel="architecture"${isBrief ? ' hidden' : ''}><div class="pf-canvas-shell">${buildSharedSvgDefsHtml(Boolean(model.hasActiveDiff) || (tree?.edges || []).some((e) => e.edgeState && e.edgeState !== 'context'), defsRoleLegend)}<div class="pf-hud-lens" role="tablist">${renderDiagramLensTabs(activeTabs)}</div><div id="pf-canvas-stage" class="pf-canvas-stage">${renderSvgHostsHtml(activeTabs, tree, couplingMap, isBrief)}</div>${renderRoleLegendHtml(tree.roleLegend)}<div class="pf-hud-status" id="route-status-text">拖动平移 · 双击聚焦 · 按 R 探测路径</div>${renderCanvasDockHtml(Boolean(model.hasActiveDiff))}${renderInspectorShellHtml()}</div></section>`,
     showProtoTab ? `<section id="panel-prototypes" class="pf-panel" data-tab-panel="prototypes" hidden><div class="pf-panel-head"><h2 class="pf-panel-title">方案原型对比</h2>${renderPrototypeSwitcher(prototypes)}</div><div id="pf-proto-grid" class="pf-proto-grid">${renderPrototypeSlot(prototypes)}</div></section>` : '',
     `</main></div>${renderCommandPaletteHtml()}${renderDialogsHtml()}`,
     `<script id="pf-visual-data" type="application/json">${escapeJsonForScript(payload)}</script>`,

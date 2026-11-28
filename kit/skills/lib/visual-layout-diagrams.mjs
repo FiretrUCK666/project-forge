@@ -18,9 +18,9 @@ export const MAX_ERD_NODES = 48
 export const MAX_CLASS_NODES = 60
 
 const treeRightReserve = (fileCount) => (Number(fileCount) > 1 ? Math.max(28, String(Number(fileCount)).length * 7 + 16) : 0)
-const measureTreeNodeWidth = (label, fileCount = 0, minW = 136, maxW = 220) => {
+const measureTreeNodeWidth = (label, fileCount = 0, minW = 148, maxW = 236) => {
   const reserve = treeRightReserve(fileCount)
-  return Math.max(minW, Math.min(maxW, 24 + reserve + displayWidth(truncateLabel(label, 24)) * 7.5))
+  return Math.max(minW, Math.min(maxW, 40 + reserve + displayWidth(truncateLabel(label, 24)) * 7.5))
 }
 
 function countRawTreeNodes(raw) {
@@ -75,7 +75,7 @@ export function layoutTreeDiagram(evidence, {
     const fileCount = Number(raw.fileCount) || (isLeaf ? 1 : 0)
     const w = measureTreeNodeWidth(label, fileCount)
     return {
-      id, parentId, label, shortLabel: fitTextToBoxWidth(label, w, { fontSize: 12, padX: 20, rightReserve: treeRightReserve(fileCount) }), path: String(raw.path ?? ''),
+      id, parentId, label, shortLabel: fitTextToBoxWidth(label, w, { fontSize: 12, padX: 20, leftReserve: 16, rightReserve: treeRightReserve(fileCount) }), path: String(raw.path ?? ''),
       isFile: Boolean(raw.isFile), fileCount,
       depth, w, h: isLeaf ? leafH : nodeH,
       children, isStackedLeaf: false, x: 0, y: 0,
@@ -317,15 +317,19 @@ export function layoutClassDiagram(evidence, {
   }
 
   const styleMap = {
-    extends: { lineStyle: 'solid', marker: 'hollow-triangle' },
-    implements: { lineStyle: 'dashed', marker: 'hollow-triangle' },
-    embeds: { lineStyle: 'dotted', marker: 'hollow-diamond' },
+    extends: { lineStyle: 'solid', marker: 'hollow-triangle', label: '继承' },
+    implements: { lineStyle: 'dashed', marker: 'hollow-triangle', label: '实现' },
+    embeds: { lineStyle: 'dotted', marker: 'hollow-diamond', label: '组合' },
   }
   const edgeInputs = keptEdges.filter((e) => boxMap.has(e.from) && boxMap.has(e.to) && e.from !== e.to).map((e, idx) => {
     const kind = String(e.kind || 'extends'), st = styleMap[kind] || styleMap.extends
-    return { id: `cls:${e.from}->${e.to}:${kind}:${idx}`, fromId: e.from, toId: e.to, kind, lineStyle: st.lineStyle, marker: st.marker, outSide: 'top', inSide: 'bottom' }
+    return { id: `cls:${e.from}->${e.to}:${kind}:${idx}`, fromId: e.from, toId: e.to, kind, label: st.label, lineStyle: st.lineStyle, marker: st.marker, outSide: 'top', inSide: 'bottom' }
   })
   const { edges } = routeEdgesOrthogonal(edgeInputs, boxMap, nodes, { clearance: 14, pad: 16 })
+  for (const e of edges) {
+    const mid = e.points[Math.floor(e.points.length / 2)] || e.points[0]
+    e.labelX = roundCoord(mid?.x ?? 0); e.labelY = roundCoord((mid?.y ?? 0) - 8)
+  }
   const dims = expandLayoutBounds(nodes, edges, [], pad)
   return {
     id: 'class', kind: 'class', width: dims.width, height: dims.height, nodes, edges, groups: [],

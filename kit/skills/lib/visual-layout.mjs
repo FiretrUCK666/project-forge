@@ -405,6 +405,7 @@ export function layoutDomainTree(featureMap, overlay, opts = {}) {
       const baseEdge = { id: `${src.id}->${feat.id}`, fromId: src.id, toId: feat.id, edgeState, isVirtual: Boolean(src.isVirtual || feat.isVirtual), impacted: edgeState !== 'context' }
       const sem = extractEdgeSemantics(baseEdge, { flows: rawFlows, callDetailsByEdge: staticAgg.callDetailsByEdge })
       if (sem.label) baseEdge.label = sem.label
+      if (sem.fromFlow) baseEdge.fromFlow = true
       if (sem.callDetails.length > 0) baseEdge.callDetails = sem.callDetails
       rawEdges.push(baseEdge)
     }
@@ -476,14 +477,30 @@ export function layoutFlowDag(featureMap, overlay, _opts = {}) {
     curY += laneH + 16
   })
 
+  const stepActionByPair = new Map()
+  for (const fl of flowSummaries) {
+    for (let i = 0; i < (fl.steps || []).length - 1; i += 1) {
+      const a = fl.steps[i], b = fl.steps[i + 1]
+      if (a?.feature && b?.feature && (b.action || a.action)) {
+        const k = `${a.feature}->${b.feature}`
+        if (!stepActionByPair.has(k)) stepActionByPair.set(k, truncateLabel(b.action || a.action, 12))
+      }
+    }
+  }
   const rawFlowEdges = []
   for (const [fromId, toId] of edgePairs) {
     const src = flowNodeMap.get(fromId), dst = flowNodeMap.get(toId)
     if (!src || !dst) continue
     const edgeState = resolveEdgeState(src, dst)
-    rawFlowEdges.push({ id: `flow:${fromId}->${toId}`, fromId, toId, edgeState, isVirtual: Boolean(src.isVirtual || dst.isVirtual), impacted: edgeState !== 'context' })
+    const label = stepActionByPair.get(`${fromId}->${toId}`) || ''
+    rawFlowEdges.push({ id: `flow:${fromId}->${toId}`, fromId, toId, ...(label ? { label } : {}), edgeState, isVirtual: Boolean(src.isVirtual || dst.isVirtual), impacted: edgeState !== 'context' })
   }
   const { edges: flowEdges } = routeEdgesOrthogonal(rawFlowEdges, flowNodeMap, flowNodes, { clearance: 10, pad: 14, bendPenalty: 18, radius: 10 })
+  for (const e of flowEdges) {
+    if (!e.label || !Array.isArray(e.points) || e.points.length < 2) continue
+    const mid = e.points[Math.floor(e.points.length / 2)] || e.points[0]
+    e.labelX = roundCoord(mid?.x ?? 0); e.labelY = roundCoord((mid?.y ?? 0) - 8)
+  }
   const ext = coverEdgeExtent(flowEdges, baseW, Math.max(320, curY + pad), 20)
   return { width: ext.width, height: ext.height, lanes, stages, nodes: flowNodes, edges: flowEdges, flows: flowSummaries }
 }

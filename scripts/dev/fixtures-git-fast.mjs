@@ -98,7 +98,11 @@ function writeDircV2Index(idxPath, entriesMap) {
     eb.writeUInt32BE(f.ctimeNs >>> 0, 4)
     eb.writeUInt32BE(f.mtimeS >>> 0, 8)
     eb.writeUInt32BE(f.mtimeNs >>> 0, 12)
+    eb.writeUInt32BE((f.dev ?? 0) >>> 0, 16)
+    eb.writeUInt32BE((f.ino ?? 0) >>> 0, 20)
     eb.writeUInt32BE((f.mode || 0o100644) >>> 0, 24)
+    eb.writeUInt32BE((f.uid ?? 0) >>> 0, 28)
+    eb.writeUInt32BE((f.gid ?? 0) >>> 0, 32)
     eb.writeUInt32BE(f.size >>> 0, 36)
     f.rawSha.copy(eb, 40)
     eb.writeUInt16BE(Math.min(pathBuf.length, 0xfff), 60)
@@ -115,6 +119,10 @@ function statToTimes(st) {
     ctimeNs: Math.floor((st.ctimeMs % 1000) * 1e6),
     mtimeS: Math.floor(st.mtimeMs / 1000),
     mtimeNs: Math.floor((st.mtimeMs % 1000) * 1e6),
+    dev: Number(st.dev ?? 0) >>> 0,
+    ino: Number(st.ino ?? 0) >>> 0,
+    uid: Number(st.uid ?? 0) >>> 0,
+    gid: Number(st.gid ?? 0) >>> 0,
     size: st.size,
   }
 }
@@ -191,7 +199,11 @@ function readIndexFullMap(idxPath) {
       ctimeNs: buf.readUInt32BE(off + 4),
       mtimeS: buf.readUInt32BE(off + 8),
       mtimeNs: buf.readUInt32BE(off + 12),
+      dev: buf.readUInt32BE(off + 16),
+      ino: buf.readUInt32BE(off + 20),
       mode,
+      uid: buf.readUInt32BE(off + 28),
+      gid: buf.readUInt32BE(off + 32),
       size: buf.readUInt32BE(off + 36),
       rawSha: Buffer.from(buf.subarray(off + 40, off + 60)),
     })

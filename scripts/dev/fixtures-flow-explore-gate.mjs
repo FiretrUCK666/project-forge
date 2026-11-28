@@ -64,9 +64,7 @@ export function registerFlowExploreGateCases(cases) {
       '.agents/skills/dev-flow/SKILL.md': '---\nname: dev-flow\n---\n',
       'AGENTS.md': '# unborn\n\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: none\n```\n',
     })
-    gitSync(emptyCommitDir, ['init', '-q', '-b', 'main'])
-    gitSync(emptyCommitDir, ['config', 'user.name', 'alice'])
-    gitSync(emptyCommitDir, ['config', 'user.email', 'alice@example.com'])
+    gitInit(emptyCommitDir, { branch: 'main', name: 'alice', email: 'alice@example.com', commit: false })
 
     try {
       // 1) Tier 2 + remote + --issue

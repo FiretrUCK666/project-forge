@@ -139,7 +139,18 @@ export async function handleSandboxStart({
         existing.issueBinding = { mode: 'reused', source: 'args', issues: [...existing.linkedIssues], at: now }
       }
     }
-    await updateTaskLedger(roots.mainRoot, existing.taskId, (cur) => ({ ...(cur ?? existing), ...existing }), { createIfMissing: true })
+    const { ledger: updatedReuse } = await updateTaskLedger(roots.mainRoot, existing.taskId, (cur) => {
+      const next = { ...cur }
+      registerImplementer(next, { actor: effectiveActor, writeScope, phase: 'sandbox' })
+      if (linkedIssues.length > 0) {
+        next.linkedIssues = [...new Set([...(cur.linkedIssues ?? []), ...linkedIssues])]
+        if (next.issueBinding?.mode !== 'reused') {
+          next.issueBinding = { mode: 'reused', source: 'args', issues: [...next.linkedIssues], at: now }
+        }
+      }
+      return next
+    }, { createIfMissing: true, defaults: existing })
+    Object.assign(existing, updatedReuse)
     const reuseSteps = [
       { skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --inner` },
       { skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${taskId}` },
@@ -261,7 +272,7 @@ export async function handleSandboxStart({
     ...hydrated.prPatch,
   })
   recordMountedDepsInLedger(ledger, sandboxRel, depMount)
-  await updateTaskLedger(roots.mainRoot, ledger.taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
 
   const nextSteps = [
     { skill: 'dev-flow', text: `1. 在 ${sandboxRel} 高频试错并运行内环快检：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --inner` },
@@ -438,7 +449,12 @@ export async function handlePromote(opts, roots) {
     ledger.status = 'sandbox-needs-spec'
     ledger.pocStatus = 'needs-tdd'
     ledger.linkedIssues = preservedIssues
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+      ...cur,
+      status: 'sandbox-needs-spec',
+      pocStatus: 'needs-tdd',
+      linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...preservedIssues])],
+    }), { createIfMissing: true, defaults: ledger })
     const tddNext = [{ skill: 'dev-plan', text: 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "docs/TDD.md"' }]
     const detail = staleInTdd.length > 0
       ? `删除/破坏了 docs/TDD.md 已登记架构模块（${staleInTdd.join(', ')}）`
@@ -505,7 +521,13 @@ export async function handlePromote(opts, roots) {
     ledger.pocStatus = 'needs-spec'
     ledger.promotedPolicy = policy
     ledger.linkedIssues = preservedIssues
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+      ...cur,
+      status: 'sandbox-needs-spec',
+      pocStatus: 'needs-spec',
+      promotedPolicy: policy,
+      linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...preservedIssues])],
+    }), { createIfMissing: true, defaults: ledger })
     const specSlug = ledger.slug ?? taskId
     const nextCmd = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${specSlug} --title "${specSlug}" --agent <id>`
     const nextSteps = [{ skill: 'dev-plan', text: nextCmd }]
@@ -637,7 +659,19 @@ export async function handlePromote(opts, roots) {
       })
     }
   }
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur,
+    sandboxMode: false, promotedFromSandbox: true, promotedAt: now, pocStatus: 'in-place-promoted',
+    caseType: resolvedCase, status: 'started', verifiedHead: null, lastVerifyExitCode: null,
+    linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...ledger.linkedIssues])],
+    issueBinding: ledger.issueBinding,
+    ...(specRel ? { specFile: specRel } : {}),
+    ...(todoRel ? { todoFile: todoRel } : {}),
+    ...(!cur.claimedAt ? { claimedAt: now, claimedBy: primaryImplementer } : {}),
+    ...(!cur.implementerId || cur.implementerId === 'local-agent' ? { implementerId: primaryImplementer } : {}),
+    ...(!Array.isArray(cur.implementers) || cur.implementers.length === 0 ? { implementers: ledger.implementers } : {}),
+    ...(ledger.explored ? { explored: ledger.explored } : {}),
+  }), { createIfMissing: true, defaults: ledger })
 
   const boundIssFlag = ledger.linkedIssues?.[0] ? ` --issue ${ledger.linkedIssues[0]}` : ''
   const nextSteps = resolvedCase === 3 && !ledger.todoFile

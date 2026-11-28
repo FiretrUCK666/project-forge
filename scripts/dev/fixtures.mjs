@@ -124,6 +124,7 @@ function parseCliFlags(argv) {
   let bailOn = ''
   let only = ''
   let domain = ''
+  let fixtureFiles = []
   let shard = ''
   let worker = false
   let jobsArg
@@ -139,6 +140,8 @@ function parseCliFlags(argv) {
     if (arg.startsWith('--only=')) { only = arg.slice('--only='.length); continue }
     if (arg === '--domain' && i + 1 < argv.length) { domain = argv[++i]; continue }
     if (arg.startsWith('--domain=')) { domain = arg.slice('--domain='.length); continue }
+    if (arg === '--fixture-files' && i + 1 < argv.length) { fixtureFiles = argv[++i].split(',').map((s) => s.trim()).filter(Boolean); continue }
+    if (arg.startsWith('--fixture-files=')) { fixtureFiles = arg.slice('--fixture-files='.length).split(',').map((s) => s.trim()).filter(Boolean); continue }
     if (arg === '--shard' && i + 1 < argv.length) { shard = argv[++i]; continue }
     if (arg.startsWith('--shard=')) { shard = arg.slice('--shard='.length); continue }
     if (arg === '--worker') { worker = true; continue }
@@ -147,7 +150,7 @@ function parseCliFlags(argv) {
     if (arg === '--jobs' && i + 1 < argv.length) { jobsArg = Number(argv[++i]); continue }
     if (arg.startsWith('--jobs=')) { jobsArg = Number(arg.slice('--jobs='.length)); continue }
   }
-  return { prefer, bailOn, only, domain, shard, worker, profile, noLazy, jobsArg }
+  return { prefer, bailOn, only, domain, fixtureFiles, shard, worker, profile, noLazy, jobsArg }
 }
 
 /** 用例命中的判据：标题或函数体里出现关键字即算命中。 */
@@ -403,7 +406,7 @@ async function loadDomainEntry(domain, noLazy = false) {
 }
 
 async function main() {
-  const { prefer, bailOn, only, domain, shard, worker, profile, noLazy, jobsArg } = parseCliFlags(process.argv.slice(2))
+  const { prefer, bailOn, only, domain, fixtureFiles, shard, worker, profile, noLazy, jobsArg } = parseCliFlags(process.argv.slice(2))
 
   if (worker) {
     applyLowPriority(process.pid)
@@ -559,14 +562,14 @@ async function main() {
   const isMacLegacyNode = process.platform === 'darwin' && !supportsSafeDetachedSpawn()
   const hasExplicitJobs = Number.isFinite(jobsArg) && jobsArg >= 1
   const defaultCap = isMacLegacyNode ? 2 : 8
-  const lanes = only || bailOn
+  const lanes = only || bailOn || fixtureFiles.length > 0
     ? 1
     : resolveWorkerConcurrency({
         requestedJobs: hasExplicitJobs ? jobsArg : null,
         cap: hasExplicitJobs ? Infinity : defaultCap,
       })
 
-  if (lanes > 1 && !only && !bailOn) {
+  if (lanes > 1 && !only && !bailOn && fixtureFiles.length === 0) {
     const fullRegistry = await loadDomainRegistry(DISCOVERED_FILES)
     const allCases = []
     for (const [, registerFn] of fullRegistry) registerFn(allCases)
@@ -603,7 +606,21 @@ async function main() {
   }
 
   let selected
-  if (only && !noLazy) {
+  if (fixtureFiles.length > 0 && !noLazy) {
+    const validFiles = fixtureFiles.filter((f) => DISCOVERED_SET.has(f))
+    const partialRegistry = validFiles.length > 0 ? await loadDomainRegistry(validFiles) : []
+    const partialCases = []
+    for (const [, registerFn] of partialRegistry) registerFn(partialCases)
+    const partialMatched = only ? partialCases.filter((fn) => caseMatches(fn, only)) : partialCases
+    if (partialMatched.length > 0) {
+      selected = partialMatched
+    } else {
+      const fullRegistry = await loadDomainRegistry(DISCOVERED_FILES)
+      const fullCases = []
+      for (const [, registerFn] of fullRegistry) registerFn(fullCases)
+      selected = selectOnlyCases(fullCases, only)
+    }
+  } else if (only && !noLazy) {
     const pre = resolveOnlyCandidateFiles(only)
     const partialRegistry = pre.files.length > 0 ? await loadDomainRegistry(pre.files) : []
     const partialCases = []

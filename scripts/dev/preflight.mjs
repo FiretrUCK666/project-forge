@@ -189,6 +189,22 @@ async function main() {
     return checkPackage(listPath)
   }
 
+  const validPhases = new Set(['contracts', 'suite', 'e2e'])
+  const onlyPhaseEq = argv.find((a) => a.startsWith('--only-phase='))
+  const onlyPhaseIdx = argv.indexOf('--only-phase')
+  const rawOnlyPhase = onlyPhaseEq
+    ? onlyPhaseEq.slice('--only-phase='.length)
+    : (onlyPhaseIdx >= 0 ? argv[onlyPhaseIdx + 1] : null)
+  let selectedPhases = null
+  if (rawOnlyPhase !== null) {
+    const parsed = String(rawOnlyPhase ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+    if (parsed.length === 0 || parsed.some((p) => !validPhases.has(p))) {
+      process.stderr.write(`用法：--only-phase 仅支持 contracts,suite,e2e 的子集，收到：${rawOnlyPhase}\n`)
+      return 2
+    }
+    selectedPhases = new Set(parsed)
+  }
+
   const changedSet = changedOnly ? collectChangedRelPaths(ROOT) : null
   if (changedOnly && changedSet.size === 0) {
     process.stdout.write('\n自检通过（--changed）：工作区无改动，0 项失败。\n')
@@ -210,15 +226,19 @@ async function main() {
     note,
   }
 
-  const needsE2e = !changedSet || [...changedSet].some((p) => (
+  const runContracts = !selectedPhases || selectedPhases.has('contracts')
+  const runSuite = !selectedPhases || selectedPhases.has('suite')
+  const needsE2e = (!selectedPhases || selectedPhases.has('e2e')) && (!changedSet || [...changedSet].some((p) => (
     p === 'SKILL.md' || p === 'AGENTS.md' || /^templates\//.test(p)
     || /^scripts\/(?:[^/]+\.mjs|lib\/)/.test(p) || /^kit\//.test(p)
-  ))
+  )))
 
   await Promise.all([
-    runContractChecks(ctx),
-    runSuiteChecks(ctx),
-    needsE2e ? runE2eChecks(ctx) : Promise.resolve(note('增量模式（--changed）：未触及产品引擎与模板，跳过全量 E2E 冒烟')),
+    runContracts ? runContractChecks(ctx) : Promise.resolve(),
+    runSuite ? runSuiteChecks(ctx) : Promise.resolve(),
+    needsE2e
+      ? runE2eChecks(ctx)
+      : Promise.resolve(selectedPhases ? undefined : note('增量模式（--changed）：未触及产品引擎与模板，跳过全量 E2E 冒烟')),
   ])
 
   for (const n of notes) process.stdout.write(`  ${n}\n`)

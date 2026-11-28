@@ -16,9 +16,9 @@ import {
   verifyPlanningProvenance,
 } from './doc-approval.mjs'
 import {
-  canonicalPath, gitRun, posixPath, readJsonSafe, readTextSafe, resolveRepoRoots, samePath, withFileLock, withFileLockSync, writeJsonAtomic,
+  canonicalPath, gitRun, posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, resolveRepoRoots, samePath, withFileLock, withFileLockSync, writeJsonAtomic,
 } from './git.mjs'
-import { hasDotGitInAncestors, readHeadFast, resolveGitDirFast } from './git-fast.mjs'
+import { hasDotGitInAncestors, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import { parseIssueNumbers, parsePrNumber } from './github-parse.mjs'
 
 export { readPlanningProvenanceIndex, verifyPlanningProvenance }
@@ -112,26 +112,31 @@ export function issueReviewToken(round, { reviewerId = null, headSha = null } = 
  * @returns {{ token: string, entry: object, issued: boolean }}
  */
 export function ensureReviewToken(mainRoot, ledger, round, { reviewerId = null, headSha = null } = {}) {
-  const list = Array.isArray(ledger?.reviewTokens) ? ledger.reviewTokens : []
   const wantReviewer = reviewerId ? String(reviewerId).trim().toLowerCase() : null
   const wantHead = headSha ? String(headSha).trim() : null
-  const existing = list.find((t) => {
-    if (!t || Number(t.round) !== Number(round) || t.consumedAt || t.revokedAt) return false
-    if (t.headSha && wantHead && t.headSha !== wantHead) return false
-    if (t.reviewerId && wantReviewer && String(t.reviewerId).trim().toLowerCase() !== wantReviewer) return false
-    return true
-  })
-  if (existing) {
-    let changed = false
-    if (wantHead && !existing.headSha) { existing.headSha = wantHead; changed = true }
-    if (reviewerId && !existing.reviewerId) { existing.reviewerId = String(reviewerId).trim(); changed = true }
-    if (changed) writeTaskLedger(mainRoot, ledger)
-    return { token: existing.token, entry: existing, issued: false }
-  }
-  const entry = issueReviewToken(round, { reviewerId, headSha })
-  ledger.reviewTokens = [...list, entry]
-  writeTaskLedger(mainRoot, ledger)
-  return { token: entry.token, entry, issued: true }
+  let result = null
+  const { ledger: saved } = updateTaskLedgerSync(mainRoot, ledger.taskId, (cur) => {
+    const list = Array.isArray(cur?.reviewTokens) ? cur.reviewTokens : []
+    const existing = list.find((t) => {
+      if (!t || Number(t.round) !== Number(round) || t.consumedAt || t.revokedAt) return false
+      if (t.headSha && wantHead && t.headSha !== wantHead) return false
+      if (t.reviewerId && wantReviewer && String(t.reviewerId).trim().toLowerCase() !== wantReviewer) return false
+      return true
+    })
+    if (existing) {
+      let changed = false
+      if (wantHead && !existing.headSha) { existing.headSha = wantHead; changed = true }
+      if (reviewerId && !existing.reviewerId) { existing.reviewerId = String(reviewerId).trim(); changed = true }
+      result = { token: existing.token, entry: existing, issued: false }
+      return changed ? { reviewTokens: list } : undefined
+    }
+    const entry = issueReviewToken(round, { reviewerId, headSha })
+    const nextTokens = [...list, entry]
+    result = { token: entry.token, entry, issued: true }
+    return { reviewTokens: nextTokens }
+  }, { createIfMissing: true, defaults: ledger })
+  if (ledger && typeof ledger === 'object') ledger.reviewTokens = saved.reviewTokens
+  return result
 }
 
 /**
@@ -512,13 +517,23 @@ function writeTaskLedgerUnlocked(mainRoot, ledger) {
 }
 
 function resolveLedgerLockDir(mainRoot) {
-  const dotGit = join(mainRoot, '.git')
-  try {
-    if (existsSync(dotGit) && statSync(dotGit).isDirectory()) {
-      return join(dotGit, 'project-forge-flow', 'locks')
-    }
-  } catch { /* fallback below */ }
+  const commonDir = resolveCommonGitDir(mainRoot)
+  if (commonDir) return join(resolveFlowStateRoot(commonDir, mainRoot), 'locks')
   return join(mainRoot, '.worktrees', '.state', 'locks')
+}
+
+function finalizeLedgerPatchUnlocked(mainRoot, id, base, nextRaw) {
+  if (nextRaw === undefined) return { ledger: base, path: taskLedgerPath(mainRoot, id) }
+  const next = { ...(nextRaw ?? {}) }
+  if (base.status === 'merged' && next.status !== undefined && !['merged', 'cleaned'].includes(String(next.status).toLowerCase())) {
+    next.status = 'merged'
+    if (base.prState === 'MERGED' && String(next.prState ?? '').toUpperCase() === 'UNKNOWN') {
+      next.prState = 'MERGED'
+    }
+  }
+  const merged = createDefaultLedger({ ...base, ...next, taskId: id })
+  const path = writeTaskLedgerUnlocked(mainRoot, merged)
+  return { ledger: readTaskLedger(mainRoot, id) ?? merged, path }
 }
 
 /** 加锁同步兼容写封装：内部经与 `updateTaskLedger` 相同的互斥锁落盘，供尚未迁移的同步调用方平滑过渡。 */
@@ -526,6 +541,21 @@ export function writeTaskLedger(mainRoot, ledger) {
   const id = sanitizeTaskId(ledger.taskId)
   const lockPath = join(resolveLedgerLockDir(mainRoot), `ledger-${id}.lock`)
   return withFileLockSync(lockPath, () => writeTaskLedgerUnlocked(mainRoot, { ...ledger, taskId: id }))
+}
+
+/** 同步原子读取、局部转换并写回任务账本（锁内局部 patch，保留 `merged` 终态单调性）。 */
+export function updateTaskLedgerSync(mainRoot, taskId, updater, { createIfMissing = false, defaults = {} } = {}) {
+  const id = sanitizeTaskId(taskId)
+  const lockPath = join(resolveLedgerLockDir(mainRoot), `ledger-${id}.lock`)
+  return withFileLockSync(lockPath, () => {
+    const existing = readTaskLedger(mainRoot, id)
+    if (!existing && !createIfMissing) {
+      throw new Error(`找不到任务账本：${id}（请先运行 flow.mjs start --task ${id}）`)
+    }
+    const base = existing ? createDefaultLedger(existing) : createDefaultLedger({ ...defaults, taskId: id })
+    const nextRaw = typeof updater === 'function' ? updater(structuredClone(base)) : { ...base, ...updater }
+    return finalizeLedgerPatchUnlocked(mainRoot, id, base, nextRaw)
+  })
 }
 
 /** 原子读取、转换并写回任务账本（防止直接裸写丢失契约默认值，且经文件锁防并发竞态）。 */
@@ -539,30 +569,15 @@ export async function updateTaskLedger(mainRoot, taskId, updater, { createIfMiss
     }
     const base = existing ? createDefaultLedger(existing) : createDefaultLedger({ ...defaults, taskId: id })
     const nextRaw = typeof updater === 'function' ? await updater(structuredClone(base)) : { ...base, ...updater }
-    const next = { ...(nextRaw ?? {}) }
-    if (base.status === 'merged' && next.status !== undefined && !['merged', 'cleaned'].includes(String(next.status).toLowerCase())) {
-      next.status = 'merged'
-      if (base.prState === 'MERGED' && String(next.prState ?? '').toUpperCase() === 'UNKNOWN') {
-        next.prState = 'MERGED'
-      }
-    }
-    const merged = createDefaultLedger({ ...base, ...next, taskId: id })
-    const path = writeTaskLedgerUnlocked(mainRoot, merged)
-    return { ledger: readTaskLedger(mainRoot, id) ?? merged, path }
+    return finalizeLedgerPatchUnlocked(mainRoot, id, base, nextRaw)
   })
 }
 
 /** 从工作树或主仓路径解析账本所在的主仓根路径（避免误读 worktree 下的空账本目录）。 */
 export async function resolveLedgerRoot(repoRoot, explicitLedgerRoot = null) {
   if (explicitLedgerRoot) return explicitLedgerRoot
-  const wtGitDir = resolveGitDirFast(repoRoot)
-  if (wtGitDir) {
-    const cdTxt = readTextSafe(join(wtGitDir, 'commondir'))
-    if (cdTxt) {
-      const commonDir = resolve(wtGitDir, cdTxt.trim())
-      if (basename(commonDir) === '.git') return dirname(commonDir)
-    }
-  }
+  const commonDir = resolveCommonGitDir(repoRoot)
+  if (commonDir && basename(commonDir) === '.git') return dirname(commonDir)
   if (hasDotGitInAncestors(repoRoot)) {
     const roots = await resolveRepoRoots(repoRoot).catch(() => null)
     if (roots?.mainRoot) return roots.mainRoot

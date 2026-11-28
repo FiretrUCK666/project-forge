@@ -654,3 +654,47 @@ export async function refreshExistingPrBodyForSubmit({
     return { ok: false, skipped: true, warning: err instanceof Error ? err.message : String(err) }
   }
 }
+
+/** `--artifact` 可重复，归一化为去空、去重的字符串数组。 */
+export function normalizeArtifactList(raw) {
+  const list = Array.isArray(raw) ? raw : (raw === undefined || raw === null ? [] : [raw])
+  return [...new Set(list.map((v) => String(v).trim()).filter(Boolean))]
+}
+
+/** 构造 `flow verify` 锁内账本局部更新补丁（消除锁外整对象展开 TOCTOU）。 */
+export function buildVerifyLedgerPatch(cur, ledger, { allOk, currentHead, hasVisualCheckFlag, e2eEvidenceInput, governFailed = false }) {
+  const patch = {
+    ...cur,
+    verifiedHead: governFailed ? null : ledger.verifiedHead,
+    verifiedCmd: ledger.verifiedCmd,
+    verifiedMode: ledger.verifiedMode,
+    verifiedTarget: ledger.verifiedTarget,
+    verifiedDirtyHash: ledger.verifiedDirtyHash,
+    lastVerifyExitCode: ledger.lastVerifyExitCode,
+    visualFilesChanged: ledger.visualFilesChanged,
+    empiricalVisualCheckRequired: ledger.empiricalVisualCheckRequired,
+    status: governFailed ? 'verify-failed' : ledger.status,
+  }
+  if (allOk && hasVisualCheckFlag) {
+    patch.visualVerifiedHead = currentHead
+    const prior = typeof cur?.visualCheckEvidence === 'string' ? cur.visualCheckEvidence.trim() : ''
+    patch.visualCheckEvidence = e2eEvidenceInput || prior || null
+  }
+  return patch
+}
+
+/** 统一处理 `flow verify` 前置预检阻断时的账本回写与 JSON 输出。 */
+export async function handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit, updateTaskLedger }) {
+  ledger.lastVerifyExitCode = finalExit
+  ledger.verifiedHead = null
+  ledger.status = 'verify-failed'
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur, lastVerifyExitCode: finalExit, verifiedHead: null, status: 'verify-failed',
+  }), { createIfMissing: true, defaults: ledger })
+  if (opts.json) {
+    const reason = evRec.precheck?.reason ?? evRec.precheck?.message ?? null
+    const errors = Array.isArray(evRec.precheck?.errors) ? evRec.precheck.errors : []
+    process.stdout.write(`${JSON.stringify({ ok: false, taskId, mode, code: evRec.precheck?.code ?? 'BLOCKED_VERIFY_PRECHECK', exitCode: finalExit, reason, errors }, null, 2)}\n`)
+  }
+  return { exitCode: finalExit || EXIT.FACT }
+}

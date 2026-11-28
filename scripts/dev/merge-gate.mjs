@@ -30,8 +30,9 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { flushAndExit, parseStandardCli } from '../../kit/skills/lib/cli.mjs'
@@ -50,7 +51,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
  */
 function isHeavyOrStatefulStep(cmd) {
   const s = String(cmd ?? '')
-  return /(?:fixtures\.mjs|verify-injections\.mjs|e2e-zip-harness\.mjs|blind-run-harness\.mjs|bench\.mjs|git\s+archive\b|tar\s+-|>)/.test(s)
+  return /(?:fixtures\.mjs|verify-injections\.mjs|blind-run-harness\.mjs|bench\.mjs)/.test(s)
 }
 
 function runStepAsync(step, cwd, extraEnv = {}) {
@@ -168,77 +169,98 @@ async function main(argv) {
   // - `runner.temp` 有本地等价物（系统临时目录），代入它，这一步在本地才跑得出同样的结果；
   // - `matrix.*` / `needs.*` 没有等价物，抹成空串，让步骤落到自己那条「平台没给值」的分支。
   const pipelineEnv = derived.evidenceEnv ?? { CI: 'true' }
-  const localTemp = tmpdir().replace(/\\/g, '/')
-  const substitutePlatformContext = (cmd) => String(cmd)
-    .replace(/\$\{\{\s*runner\.temp\s*\}\}/g, localTemp)
-    .replace(/\$\{\{[^}]+?\}\}/g, '')
-  const preparedSteps = derived.steps.map((step, idx) => ({
-    idx,
-    step: { ...step, cmd: substitutePlatformContext(step.cmd) },
-  }))
-  const readonlyEntries = preparedSteps.filter((x) => !isHeavyOrStatefulStep(x.step.cmd))
-  const heavyEntries = preparedSteps.filter((x) => isHeavyOrStatefulStep(x.step.cmd))
-  const resultsByIdx = new Array(preparedSteps.length)
-
-  if (readonlyEntries.length > 0) {
-    const requestedJobs = cli.opts?.jobs ?? cli.flags?.jobs ?? null
-    const roConcurrency = resolveWorkerConcurrency({
-      requestedJobs,
-      cap: requestedJobs !== null ? readonlyEntries.length : 4,
-    })
-    const roResults = await runPoolBounded(
-      readonlyEntries.map((entry) => () => runStepAsync(entry.step, repoRoot, pipelineEnv)),
-      roConcurrency,
-    )
-    for (let i = 0; i < readonlyEntries.length; i += 1) {
-      resultsByIdx[readonlyEntries[i].idx] = roResults[i]
+  const stepTempDirs = []
+  const substitutePlatformContext = (cmd) => {
+    const raw = String(cmd ?? '')
+    let stepTemp = null
+    const getTemp = () => {
+      if (!stepTemp) {
+        stepTemp = mkdtempSync(join(tmpdir(), 'pf-mg-'))
+        stepTempDirs.push(stepTemp)
+      }
+      return stepTemp.replace(/\\/g, '/')
+    }
+    return raw
+      .replace(/\$\{\{\s*runner\.temp\s*\}\}/g, () => getTemp())
+      .replace(/\$\{\{[^}]+?\}\}/g, '')
+  }
+  const cleanupStepTemps = () => {
+    for (const d of stepTempDirs) {
+      try { rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch { /* ignore */ }
     }
   }
-  const executed = []
-  let roFailed = false
-  for (let i = 0; i < preparedSteps.length; i += 1) {
-    let res = resultsByIdx[i]
-    if (!res) {
-      if (roFailed) break
-      res = runStep(preparedSteps[i].step, repoRoot, pipelineEnv)
-      resultsByIdx[i] = res
+  let preparedSteps
+  const resultsByIdx = new Array(derived.steps.length)
+  try {
+    preparedSteps = derived.steps.map((step, idx) => ({
+      idx,
+      step: { ...step, cmd: substitutePlatformContext(step.cmd) },
+    }))
+    const readonlyEntries = preparedSteps.filter((x) => !isHeavyOrStatefulStep(x.step.cmd))
+    const heavyEntries = preparedSteps.filter((x) => isHeavyOrStatefulStep(x.step.cmd))
+
+    if (readonlyEntries.length > 0) {
+      const requestedJobs = cli.opts?.jobs ?? cli.flags?.jobs ?? null
+      const roConcurrency = resolveWorkerConcurrency({
+        requestedJobs,
+        cap: requestedJobs !== null ? readonlyEntries.length : 4,
+      })
+      const roResults = await runPoolBounded(
+        readonlyEntries.map((entry) => () => runStepAsync(entry.step, repoRoot, pipelineEnv)),
+        roConcurrency,
+      )
+      for (let i = 0; i < readonlyEntries.length; i += 1) {
+        resultsByIdx[readonlyEntries[i].idx] = roResults[i]
+      }
     }
-    executed.push(res)
-    const ok = res.status === 0 ? 'ok' : 'FAIL'
-    if (!cli.json) process.stdout.write(`[${ok}] ${res.file}:${res.startLine} ${res.cmd.split('\n')[0].slice(0, 90)}\n`)
-    if (res.status !== 0) {
-      roFailed = true
-      if (heavyEntries.some((h) => h.idx === i)) break
+    const executed = []
+    let roFailed = false
+    for (let i = 0; i < preparedSteps.length; i += 1) {
+      let res = resultsByIdx[i]
+      if (!res) {
+        if (roFailed) break
+        res = runStep(preparedSteps[i].step, repoRoot, pipelineEnv)
+        resultsByIdx[i] = res
+      }
+      executed.push(res)
+      const ok = res.status === 0 ? 'ok' : 'FAIL'
+      if (!cli.json) process.stdout.write(`[${ok}] ${res.file}:${res.startLine} ${res.cmd.split('\n')[0].slice(0, 90)}\n`)
+      if (res.status !== 0) {
+        roFailed = true
+        if (heavyEntries.some((h) => h.idx === i)) break
+      }
     }
-  }
 
-  const firstFail = executed.find((e) => e.status !== 0)
-  const allRan = executed.length === derived.steps.length
-  const verdict = firstFail ? GATE_VERDICT.FAILED : (allRan ? GATE_VERDICT.PASSED : GATE_VERDICT.UNVERIFIED)
-  const payload = {
-    ...derived,
-    verdict,
-    executed,
-    blocking: verdict === GATE_VERDICT.FAILED,
-    reasons: [
-      ...derived.reasons,
-      firstFail ? `第 ${executed.indexOf(firstFail) + 1} 步失败（exit=${firstFail.status}）：${firstFail.cmd.split('\n')[0]}` : null,
-      allRan ? `全部 ${executed.length} 步已实跑` : `只跑了 ${executed.length}/${derived.steps.length} 步`,
-    ].filter(Boolean),
-  }
+    const firstFail = executed.find((e) => e.status !== 0)
+    const allRan = executed.length === derived.steps.length
+    const verdict = firstFail ? GATE_VERDICT.FAILED : (allRan ? GATE_VERDICT.PASSED : GATE_VERDICT.UNVERIFIED)
+    const payload = {
+      ...derived,
+      verdict,
+      executed,
+      blocking: verdict === GATE_VERDICT.FAILED,
+      reasons: [
+        ...derived.reasons,
+        firstFail ? `第 ${executed.indexOf(firstFail) + 1} 步失败（exit=${firstFail.status}）：${firstFail.cmd.split('\n')[0]}` : null,
+        allRan ? `全部 ${executed.length} 步已实跑` : `只跑了 ${executed.length}/${derived.steps.length} 步`,
+      ].filter(Boolean),
+    }
 
-  if (cli.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-  else {
-    process.stdout.write(`\n合入门禁结论：${verdict}（${executed.length}/${derived.steps.length} 步）\n`)
-    for (const r of payload.reasons) process.stdout.write(`  - ${r}\n`)
-  }
+    if (cli.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    else {
+      process.stdout.write(`\n合入门禁结论：${verdict}（${executed.length}/${derived.steps.length} 步）\n`)
+      for (const r of payload.reasons) process.stdout.write(`  - ${r}\n`)
+    }
 
-  if (verdict === GATE_VERDICT.FAILED) {
-    const e = firstFail
-    if (e.stderrTail) process.stderr.write(`${e.stderrTail}\n`)
-    return EXIT.FACT
+    if (verdict === GATE_VERDICT.FAILED) {
+      const e = firstFail
+      if (e.stderrTail) process.stderr.write(`${e.stderrTail}\n`)
+      return EXIT.FACT
+    }
+    return EXIT.OK
+  } finally {
+    cleanupStepTemps()
   }
-  return EXIT.OK
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {

@@ -113,6 +113,7 @@ export function gitSync(cwd, args, opts = {}) {
 let emptyGitTplDir
 let seedGitRepoDir
 let seedBareGitDir
+let seedEquippedDir
 function getEmptyGitTemplateDir() {
   if (!emptyGitTplDir) {
     emptyGitTplDir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-gtpl-')))
@@ -138,6 +139,34 @@ export function gitInitBare(dir) {
     seedBareGitDir = bare
   }
   cpSync(seedBareGitDir, dir, { recursive: true })
+}
+
+let equipModPromise
+async function loadEquipSync() {
+  if (!equipModPromise) equipModPromise = import('../equip.mjs')
+  return equipModPromise
+}
+
+/** 进程级单次装备种子目录（严禁符号链接/junction，确保隔离真实副本）。 */
+export async function getSeedEquippedDir() {
+  if (!seedEquippedDir) {
+    const { equip } = await loadEquipSync()
+    const seed = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-eqseed-')))
+    writeFileSync(join(seed, 'README.md'), '# seed\n', 'utf8')
+    equip(seed, { noBackup: true })
+    seedEquippedDir = seed
+  }
+  return seedEquippedDir
+}
+
+/** 将预装备的 `.agents/` 以真实 `cpSync` 拷贝至目标测试仓（可按需剔除指定技能，切勿用于 `checkEquip` 校验）。 */
+export async function seedEquippedSkills(targetDir, { excludeSkills = [] } = {}) {
+  const seed = await getSeedEquippedDir()
+  cpSync(join(seed, '.agents'), join(targetDir, '.agents'), { recursive: true })
+  for (const skill of excludeSkills) {
+    const skillDir = join(targetDir, '.agents', 'skills', skill)
+    if (existsSync(skillDir)) rmTree(skillDir)
+  }
 }
 
 export function gitCommitFast(dir, message, opts = {}) {

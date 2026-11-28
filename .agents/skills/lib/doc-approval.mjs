@@ -9,14 +9,14 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { withFileLockSync } from './exec.mjs'
 import { EXIT } from './exit-codes.mjs'
-import { posixPath, readJsonSafe, readTextSafe, sha256Text, writeJsonAtomic } from './git-core.mjs'
-import { resolveGitDirFast } from './git-fast.mjs'
+import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, writeJsonAtomic } from './git-core.mjs'
+import { readGitTreeBlobTextFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 
 /** 历史负责人集合的字段名。自审判定按「历史 ∪ 当前」比对，不只看当前字段。 */
 export const PREVIOUS_OWNERS_KEY = 'previous_owners'
@@ -130,28 +130,14 @@ export function buildPlanningProvenanceEntry({
 }
 
 function resolveProvenanceStorePath(mainRoot) {
-  const fastGitDir = resolveGitDirFast(mainRoot)
-  if (fastGitDir) {
-    const cdTxt = readTextSafe(join(fastGitDir, 'commondir'))
-    const commonDir = cdTxt?.trim() ? resolve(fastGitDir, cdTxt.trim()) : fastGitDir
-    return join(commonDir, 'project-forge-flow', 'planning-provenance.json')
-  }
-  const dotGit = join(mainRoot, '.git')
-  try {
-    if (existsSync(dotGit) && statSync(dotGit).isDirectory()) {
-      return join(dotGit, 'project-forge-flow', 'planning-provenance.json')
-    }
-  } catch { /* fallback below */ }
+  const commonDir = resolveCommonGitDir(mainRoot)
+  if (commonDir) return join(resolveFlowStateRoot(commonDir, mainRoot), 'planning-provenance.json')
   return join(mainRoot, '.worktrees', '.state', 'planning-provenance.json')
 }
 
 function resolveProvenanceLockDir(mainRoot) {
-  const dotGit = join(mainRoot, '.git')
-  try {
-    if (existsSync(dotGit) && statSync(dotGit).isDirectory()) {
-      return join(dotGit, 'project-forge-flow', 'locks')
-    }
-  } catch { /* fallback below */ }
+  const commonDir = resolveCommonGitDir(mainRoot)
+  if (commonDir) return join(resolveFlowStateRoot(commonDir, mainRoot), 'locks')
   return join(mainRoot, '.worktrees', '.state', 'locks')
 }
 
@@ -235,6 +221,20 @@ export function recordPlanningProvenanceCore(mainRoot, {
 }
 
 function readGitHeadFrontmatterSync(docRoot, normRel) {
+  const wtGitDir = resolveGitDirFast(docRoot)
+  const commonDir = wtGitDir ? (resolveCommonGitDir(wtGitDir, { treatAsGitDir: true }) ?? wtGitDir) : null
+  if (wtGitDir && commonDir) {
+    const head = readHeadFast(wtGitDir, commonDir)
+    if (head && !head.oid) return null
+    if (head?.oid) {
+      const fast = readGitTreeBlobTextFast(commonDir, head.oid, normRel)
+      if (fast !== null) {
+        if (!fast.exists || !fast.text) return null
+        const parsed = parseDocFrontmatter(fast.text)
+        return parsed.hasFrontmatter ? parsed.data : null
+      }
+    }
+  }
   const res = spawnSync('git', ['show', `HEAD:${normRel}`], { cwd: docRoot, encoding: 'utf8', windowsHide: true })
   if (res.status !== 0 || !res.stdout) return null
   const parsed = parseDocFrontmatter(res.stdout)

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 import { EXIT } from './exit-codes.mjs'
 import { evaluateReleaseReason } from './evidence-substance.mjs'
-import { gitRun, gitStatusPorcelainZ, inspectBranchMergeState, readTextSafe, resolveDefaultBranch, withFileLock } from './git.mjs'
+import { gitRun, gitStatusPorcelainZ, inspectBranchMergeState, readTextSafe, resolveDefaultBranch, withFileLock, withMergeLock } from './git.mjs'
 import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from './git-fast.mjs'
 import { parsePfStateTags } from './github-client.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
@@ -361,7 +361,7 @@ export async function syncLocalDefaultBranchAfterMerge({
   return { synced: f.ok, baseBranch: base, via: 'fetch-refspec', error: f.ok ? null : (f.stderr || f.stdout || '').trim() }
 }
 
-async function tryLocalBareFastForwardMerge({ mainRoot, remote, targetBranch, base, ledger, humanApproved }) {
+async function tryLocalBareFastForwardMerge({ mainRoot, gitDir = null, remote, targetBranch, base, ledger, humanApproved, mergeLockHeld = false }) {
   if (!targetBranch || !ledger?.reviewPassed) return null
   const agentsText = readTextSafe(join(mainRoot, 'AGENTS.md')) ?? ''
   const decisions = readDecisionMap(agentsText)
@@ -377,30 +377,39 @@ async function tryLocalBareFastForwardMerge({ mainRoot, remote, targetBranch, ba
   const bareRes = await gitRun(localBarePath, ['rev-parse', '--is-bare-repository'])
   if (!bareRes.ok || bareRes.stdout.trim() !== 'true') return null
 
-  const baseRefRes = await gitRun(mainRoot, ['rev-parse', '--verify', `refs/remotes/${remote}/${base}`])
-  if (!baseRefRes.ok || !baseRefRes.stdout.trim()) return null
-  const baseSha = baseRefRes.stdout.trim()
+  return withMergeLock(gitDir, mainRoot, async () => {
+    const fastGitDir = gitDir ?? resolveGitDirFast(mainRoot)
+    const fastBase = fastGitDir ? resolveRefShaFast(fastGitDir, `refs/remotes/${remote}/${base}`) : null
+    const baseRefRes = fastBase ? { ok: true, stdout: fastBase } : await gitRun(mainRoot, ['rev-parse', '--verify', `refs/remotes/${remote}/${base}`])
+    if (!baseRefRes.ok || !baseRefRes.stdout.trim()) return null
+    const baseSha = baseRefRes.stdout.trim()
 
-  const remoteBranchRes = await gitRun(mainRoot, ['rev-parse', '--verify', `refs/remotes/${remote}/${targetBranch}`])
-  const localBranchRes = remoteBranchRes.ok ? remoteBranchRes : await gitRun(mainRoot, ['rev-parse', '--verify', `refs/heads/${targetBranch}`])
-  if (!localBranchRes.ok || !localBranchRes.stdout.trim()) return null
-  const targetSha = localBranchRes.stdout.trim()
-  if (ledger.reviewPassedHead && ledger.reviewPassedHead !== targetSha) return null
+    const fastRemTarget = fastGitDir ? resolveRefShaFast(fastGitDir, `refs/remotes/${remote}/${targetBranch}`) : null
+    const fastLocTarget = !fastRemTarget && fastGitDir ? resolveRefShaFast(fastGitDir, `refs/heads/${targetBranch}`) : null
+    let targetSha = fastRemTarget || fastLocTarget || null
+    if (!targetSha) {
+      const remoteBranchRes = await gitRun(mainRoot, ['rev-parse', '--verify', `refs/remotes/${remote}/${targetBranch}`])
+      const localBranchRes = remoteBranchRes.ok ? remoteBranchRes : await gitRun(mainRoot, ['rev-parse', '--verify', `refs/heads/${targetBranch}`])
+      if (!localBranchRes.ok || !localBranchRes.stdout.trim()) return null
+      targetSha = localBranchRes.stdout.trim()
+    }
+    if (ledger.reviewPassedHead && ledger.reviewPassedHead !== targetSha) return null
 
-  const ancRes = await gitRun(mainRoot, ['merge-base', '--is-ancestor', baseSha, targetSha])
-  if (!ancRes.ok) return null
+    const ancRes = await gitRun(mainRoot, ['merge-base', '--is-ancestor', baseSha, targetSha])
+    if (!ancRes.ok) return null
 
-  const pushRes = await gitRun(mainRoot, ['push', remote, `${targetSha}:refs/heads/${base}`], { env: { PF_ALLOW_DIRECT_PUSH: '1' } })
-  if (!pushRes.ok) return null
-  await gitRun(mainRoot, ['fetch', '--prune', '--quiet', remote])
+    const pushRes = await gitRun(mainRoot, ['push', remote, `${targetSha}:refs/heads/${base}`], { env: { PF_ALLOW_DIRECT_PUSH: '1' } })
+    if (!pushRes.ok) return null
+    await gitRun(mainRoot, ['fetch', '--prune', '--quiet', remote])
 
-  await syncLocalDefaultBranchAfterMerge({ mainRoot, remote, baseBranch: base, fetch: false })
+    await syncLocalDefaultBranchAfterMerge({ mainRoot, gitDir, remote, baseBranch: base, fetch: false })
 
-  return {
-    ok: true, merged: true, fetched: true, localBareFastForward: true,
-    mergeState: 'fast-forward', humanApproved: Boolean(humanApproved),
-    state: 'MERGED', branch: targetBranch, into: base, mergedSha: targetSha,
-  }
+    return {
+      ok: true, merged: true, fetched: true, localBareFastForward: true,
+      mergeState: 'fast-forward', humanApproved: Boolean(humanApproved),
+      state: 'MERGED', branch: targetBranch, into: base, mergedSha: targetSha,
+    }
+  }, { alreadyHeld: Boolean(mergeLockHeld) })
 }
 
 export class GenericRemoteBackend {
@@ -504,7 +513,7 @@ export class GenericRemoteBackend {
    * （`inspectBranchMergeState`），别的三处也用它。判定前先取回远端——本地引用是上次
    * 取回时的快照，不取回就判会把「远端已合但我还没看到」误报成未合并。
    */
-  async mergePr({ humanApproved = false, reason = '', ledger, branch, baseBranch } = {}) {
+  async mergePr({ humanApproved = false, reason = '', ledger, branch, baseBranch, mergeLockHeld = false } = {}) {
     const targetBranch = branch ?? ledger?.branch ?? null
     const base = baseBranch ?? ledger?.baseBranch ?? await resolveDefaultBranch(this.mainRoot, { strict: true })
     if (!base) {
@@ -571,7 +580,7 @@ export class GenericRemoteBackend {
     const mergedStates = new Set(['merged', 'squash_or_rebase_merged', 'no_own_commits'])
     if (!mergedStates.has(state.state)) {
       const ffMerged = await tryLocalBareFastForwardMerge({
-        mainRoot: this.mainRoot, remote, targetBranch, base, ledger, humanApproved,
+        mainRoot: this.mainRoot, gitDir: this.gitDir, remote, targetBranch, base, ledger, humanApproved, mergeLockHeld,
       })
       if (ffMerged) return ffMerged
       return {
@@ -663,55 +672,57 @@ export class LocalOnlyBackend {
 
   async mergePr({
     ledger, mainRoot: mrArg, baseBranch: bbArg, profile = null, evidence = null,
-    policy = null, changedFiles = [], runVerify = true, trialMerger = null,
+    policy = null, changedFiles = [], runVerify = true, trialMerger = null, mergeLockHeld = false,
   } = {}) {
     const root = mrArg ?? this.mainRoot
-    const targetBase = bbArg ?? ledger?.baseBranch ?? this.baseBranch ?? await resolveDefaultBranch(root, { strict: true })
-    if (!targetBase) {
-      return {
-        ok: false,
-        blocked: true,
-        code: 'BLOCKED_MISSING_DEFAULT_BRANCH',
-        exitCode: EXIT.FACT,
-        message: 'BLOCKED_MISSING_DEFAULT_BRANCH: 仓库缺少可用的默认基线分支（严禁擅自创建 main），请先确认或创建基线分支后再合并。',
+    return withMergeLock(this.gitDir, root, async () => {
+      const targetBase = bbArg ?? ledger?.baseBranch ?? this.baseBranch ?? await resolveDefaultBranch(root, { strict: true })
+      if (!targetBase) {
+        return {
+          ok: false,
+          blocked: true,
+          code: 'BLOCKED_MISSING_DEFAULT_BRANCH',
+          exitCode: EXIT.FACT,
+          message: 'BLOCKED_MISSING_DEFAULT_BRANCH: 仓库缺少可用的默认基线分支（严禁擅自创建 main），请先确认或创建基线分支后再合并。',
+        }
       }
-    }
-    if (typeof trialMerger === 'function') {
-      const res = await trialMerger({ mainRoot: root, ledger, baseBranch: targetBase, profile, evidence, policy, changedFiles, runVerify })
-      if (res?.ok && ledger?.taskId) {
-        await appendBackendEvent(this.mainRoot, this.gitDir, ledger.taskId, { backend: this.kind, action: 'merged', branch: ledger.branch ?? null, into: targetBase })
+      if (typeof trialMerger === 'function') {
+        const res = await trialMerger({ mainRoot: root, ledger, baseBranch: targetBase, profile, evidence, policy, changedFiles, runVerify, mergeLockHeld: true })
+        if (res?.ok && ledger?.taskId) {
+          await appendBackendEvent(this.mainRoot, this.gitDir, ledger.taskId, { backend: this.kind, action: 'merged', branch: ledger.branch ?? null, into: targetBase })
+        }
+        return res
       }
-      return res
-    }
-    if (!ledger?.branch) return { ok: true, localMerge: true, merged: true, into: targetBase }
-    const mainSt = await gitStatusPorcelainZ(root)
-    if (!mainSt.ok || mainSt.entries.length > 0) {
-      return { ok: false, blocked: true, code: 'BLOCKED_DIRTY_MAIN', exitCode: EXIT.FACT, message: 'BLOCKED_DIRTY_MAIN: 主工作区存在未提交改动，无法并入基线分支，请清理后再 merge。' }
-    }
-    const fastGitDir = this.gitDir ?? resolveGitDirFast(root)
-    const fastBrSha = resolveRefShaFast(fastGitDir, `refs/heads/${ledger.branch}`)
-    const brRes = fastBrSha ? { ok: true, stdout: fastBrSha } : await gitRun(root, ['rev-parse', '--verify', `refs/heads/${ledger.branch}`])
-    if (!brRes.ok) return { ok: false, blocked: true, code: 'BRANCH_NOT_FOUND', exitCode: EXIT.ACTION, message: brRes.stderr }
-    const branchSha = brRes.stdout.trim()
-    const baseRef = `refs/heads/${targetBase}`
-    const fastBaseSha = resolveRefShaFast(fastGitDir, baseRef)
-    const baseRes = fastBaseSha ? { ok: true, stdout: fastBaseSha } : await gitRun(root, ['rev-parse', '--verify', '--quiet', baseRef])
-    if (!baseRes.ok) {
-      return {
-        ok: false,
-        blocked: true,
-        code: 'BLOCKED_MISSING_DEFAULT_BRANCH',
-        exitCode: EXIT.FACT,
-        message: `BLOCKED_MISSING_DEFAULT_BRANCH: 基线分支 ${targetBase} 不存在（禁止擅自 update-ref 造旁支），请先检查默认分支。`,
+      if (!ledger?.branch) return { ok: true, localMerge: true, merged: true, into: targetBase }
+      const mainSt = await gitStatusPorcelainZ(root)
+      if (!mainSt.ok || mainSt.entries.length > 0) {
+        return { ok: false, blocked: true, code: 'BLOCKED_DIRTY_MAIN', exitCode: EXIT.FACT, message: 'BLOCKED_DIRTY_MAIN: 主工作区存在未提交改动，无法并入基线分支，请清理后再 merge。' }
       }
-    }
-    const fastHeadBr = readHeadFast(fastGitDir)?.branch ?? null
-    const curMainRes = fastHeadBr ? { ok: true, stdout: fastHeadBr } : await gitRun(root, ['symbolic-ref', '--short', 'HEAD'])
-    const curMain = curMainRes.ok ? curMainRes.stdout.trim() : ''
-    if (curMain === targetBase) {
-      const ff = await gitRun(root, ['merge', '--ff-only', branchSha])
-      if (ff.ok) return { ok: true, localMerge: true, merged: true, into: targetBase, mergedSha: branchSha }
-    }
-    return { ok: false, blocked: true, code: 'BLOCKED_TRIAL_MERGER_REQUIRED', exitCode: EXIT.FACT, message: '非快进本地合并必须经 runTrialMerge 在临时 --detach worktree 试合复测。' }
+      const fastGitDir = this.gitDir ?? resolveGitDirFast(root)
+      const fastBrSha = resolveRefShaFast(fastGitDir, `refs/heads/${ledger.branch}`)
+      const brRes = fastBrSha ? { ok: true, stdout: fastBrSha } : await gitRun(root, ['rev-parse', '--verify', `refs/heads/${ledger.branch}`])
+      if (!brRes.ok) return { ok: false, blocked: true, code: 'BRANCH_NOT_FOUND', exitCode: EXIT.ACTION, message: brRes.stderr }
+      const branchSha = brRes.stdout.trim()
+      const baseRef = `refs/heads/${targetBase}`
+      const fastBaseSha = resolveRefShaFast(fastGitDir, baseRef)
+      const baseRes = fastBaseSha ? { ok: true, stdout: fastBaseSha } : await gitRun(root, ['rev-parse', '--verify', '--quiet', baseRef])
+      if (!baseRes.ok) {
+        return {
+          ok: false,
+          blocked: true,
+          code: 'BLOCKED_MISSING_DEFAULT_BRANCH',
+          exitCode: EXIT.FACT,
+          message: `BLOCKED_MISSING_DEFAULT_BRANCH: 基线分支 ${targetBase} 不存在（禁止擅自 update-ref 造旁支），请先检查默认分支。`,
+        }
+      }
+      const fastHeadBr = readHeadFast(fastGitDir)?.branch ?? null
+      const curMainRes = fastHeadBr ? { ok: true, stdout: fastHeadBr } : await gitRun(root, ['symbolic-ref', '--short', 'HEAD'])
+      const curMain = curMainRes.ok ? curMainRes.stdout.trim() : ''
+      if (curMain === targetBase) {
+        const ff = await gitRun(root, ['merge', '--ff-only', branchSha])
+        if (ff.ok) return { ok: true, localMerge: true, merged: true, into: targetBase, mergedSha: branchSha }
+      }
+      return { ok: false, blocked: true, code: 'BLOCKED_TRIAL_MERGER_REQUIRED', exitCode: EXIT.FACT, message: '非快进本地合并必须经 runTrialMerge 在临时 --detach worktree 试合复测。' }
+    }, { alreadyHeld: Boolean(mergeLockHeld) })
   }
 }

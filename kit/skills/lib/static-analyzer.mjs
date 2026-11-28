@@ -13,9 +13,9 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { findSccs } from './doc-graph.mjs'
 import {
   BROAD_CODE_EXT_RE, COMMON_SKIP_DIRS, gitLsFilesTextAndCode, gitRun, gitRunBuffer,
-  isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe, writeAtomic,
+  isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe, withFileLockSync, writeAtomic,
 } from './git.mjs'
-import { readGitIndexPathsFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
+import { readGitIndexEntriesFast, readGitIndexPathsFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import { isCleanWorktreeFast } from './git-status-fast.mjs'
 import { buildDirFileIndex, expandImportCandidates, extractImportsForArch, resolveGoModules, resolveLocalImportTarget } from './import-graph.mjs'
 import { extractSymbols, isSymbolCandidatePath } from './symbol-index.mjs'
@@ -102,9 +102,13 @@ function parseGitIndexBlobShas(lsBuf, diffBuf) {
 }
 
 async function readGitIndexBlobShas(repoRoot) {
+  if (isCleanWorktreeFast(repoRoot)?.clean) {
+    const fastMap = readGitIndexEntriesFast(repoRoot)
+    if (fastMap) return { shaMap: fastMap, dirtySet: new Set() }
+  }
   const [lsRes, diffRes] = await Promise.all([
     gitRunBuffer(repoRoot, ['--no-optional-locks', 'ls-files', '-s', '-z']),
-    gitRunBuffer(repoRoot, ['--no-optional-locks', 'diff-files', '--name-only', '-z']),
+    gitRunBuffer(repoRoot, ['--no-optional-locks', 'diff', '--no-ext-diff', '--name-only', '-z']),
   ])
   return parseGitIndexBlobShas(lsRes.ok ? lsRes.stdout : null, diffRes.ok ? diffRes.stdout : null)
 }
@@ -197,8 +201,12 @@ function listFilesSync(root, { isGit = true, maxFiles = 50000 } = {}) {
 }
 
 function readGitIndexBlobShasSync(repoRoot) {
+  if (isCleanWorktreeFast(repoRoot)?.clean) {
+    const fastMap = readGitIndexEntriesFast(repoRoot)
+    if (fastMap) return { shaMap: fastMap, dirtySet: new Set() }
+  }
   const lsRes = gitExecSyncSafe(repoRoot, ['--no-optional-locks', 'ls-files', '-s', '-z'], true)
-  const diffRes = gitExecSyncSafe(repoRoot, ['--no-optional-locks', 'diff-files', '--name-only', '-z'], true)
+  const diffRes = gitExecSyncSafe(repoRoot, ['--no-optional-locks', 'diff', '--no-ext-diff', '--name-only', '-z'], true)
   return parseGitIndexBlobShas(lsRes.ok ? lsRes.stdout : null, diffRes.ok ? diffRes.stdout : null)
 }
 
@@ -381,13 +389,17 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
   const shouldWriteCache = useCache && (misses > 0 || cacheState.recovered || !cacheState.existed || prevKeysCount !== nextKeysCount)
   if (shouldWriteCache && (nextKeysCount > 0 || cacheState.recovered)) {
     try {
-      const serialized = serializeBoundedCache(nextCacheFiles, MAX_ANALYSIS_CACHE_BYTES)
-      cacheTruncated = serialized.truncated
-      cacheBytes = serialized.bytes
-      if (serialized.payload !== null) {
-        mkdirSync(dirname(cachePath), { recursive: true })
-        writeAtomic(cachePath, serialized.payload)
-      }
+      withFileLockSync(`${cachePath}.lock`, () => {
+        const latest = cacheState.recovered ? {} : loadAnalysisCache(cachePath).files
+        const merged = { ...latest, ...nextCacheFiles }
+        const serialized = serializeBoundedCache(merged, MAX_ANALYSIS_CACHE_BYTES)
+        cacheTruncated = serialized.truncated
+        cacheBytes = serialized.bytes
+        if (serialized.payload !== null) {
+          mkdirSync(dirname(cachePath), { recursive: true })
+          writeAtomic(cachePath, serialized.payload)
+        }
+      })
     } catch { /* 仓外缓存写入异常时保持分析结果可读 */ }
   } else if (useCache && existsSync(cachePath)) {
     try { cacheBytes = statSync(cachePath).size } catch { cacheBytes = 0 }

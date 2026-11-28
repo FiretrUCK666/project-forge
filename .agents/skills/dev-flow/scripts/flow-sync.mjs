@@ -116,7 +116,11 @@ export async function handleSync(opts = {}, roots) {
         const remount = mountSharedDeps(roots.mainRoot, implRoot)
         ledger.depsMode = remount.mode
         recordMountedDepsInLedger(ledger, ledger.worktreePath, remount)
-        await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+        await updateTaskLedger(roots.mainRoot, taskId, (cur) => {
+          const next = { ...cur, depsMode: remount.mode }
+          recordMountedDepsInLedger(next, ledger.worktreePath, remount)
+          return next
+        }, { createIfMissing: true, defaults: ledger })
       }
       const payload = {
         ok: false,
@@ -197,7 +201,20 @@ export async function handleSync(opts = {}, roots) {
     ledger.parentBranch = null
     ledger.parentPrNumber = null
   }
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur,
+    depsMode: ledger.depsMode,
+    ...(ledger.mountedDepsByWorktree ? { mountedDepsByWorktree: ledger.mountedDepsByWorktree, mountedDeps: ledger.mountedDeps } : {}),
+    ...(ledger.reviewWorktreeHead ? { reviewWorktreeHead: ledger.reviewWorktreeHead } : {}),
+    syncCount: (Number(cur.syncCount) || 0) + 1,
+    roundBaseSha, lastSync: ledger.lastSync,
+    baseBranch: targetBaseBranch, baseSha: newBaseSha,
+    queueConflict: false, queueConflictReason: null, queueConflictAt: null,
+    ...(cur.status === 'rework' ? { status: ledger.status } : {}),
+    ...(cur.finalized && !alreadyBasedOnTarget ? { finalizedHead: newHeadSha } : {}),
+    ...(newHeadSha !== prevHeadSha ? { verifiedHead: null, reviewPassed: false, reviewPassedHead: null } : {}),
+    ...(parentMerged ? { parentTaskId: null, parentBranch: null, parentPrNumber: null } : {}),
+  }), { createIfMissing: true, defaults: ledger })
 
   const out = {
     ok: true,

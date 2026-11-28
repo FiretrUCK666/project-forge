@@ -113,8 +113,8 @@ export const INJECTIONS_W4_HARNESS = [
     what: 'C4 verify-state: reclaimVerifySlotCache 跳过删除槽位缓存 cur.slots[sk] 导致残留脏缓存',
     file: 'kit/skills/lib/verify-state.mjs',
     alsoDropIn: ['.agents/skills/lib/verify-state.mjs'],
-    from: "  delete cur.slots[sk]\n  writeJsonAtomic(p, cur)",
-    to: "  void sk\n  writeJsonAtomic(p, cur)",
+    from: "    delete cur.slots[sk]\n    reclaimed = true\n    return cur",
+    to: "    void sk\n    reclaimed = true\n    return cur",
     expect: '[C4] verify-state per-slot',
   },
 ]

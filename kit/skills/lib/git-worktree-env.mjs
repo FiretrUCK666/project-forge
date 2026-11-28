@@ -4,11 +4,11 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 git.mjs 重导出以保持向后兼容。
  */
 
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
-import { computeWorktreeEnv, withFileLock } from './exec.mjs'
-import { canonicalPath, gitRun, readTextSafe, samePath, writeAtomic } from './git-core.mjs'
+import { computeWorktreeEnv } from './exec.mjs'
+import { canonicalPath, ensureGitInfoExcludeLines, gitRun, readTextSafe, samePath } from './git-core.mjs'
 import { hasDotGitInAncestors, resolveGitDirFast } from './git-index-fast.mjs'
 import { hasNoGlobalExcludesFast } from './git-status-fast.mjs'
 
@@ -162,27 +162,18 @@ function hasWorktreesRuleInFile(filePath) {
   return Boolean(txt && txt.split('\n').some((l) => /^\/?\.worktrees\/?$/.test(l.trim())))
 }
 
-/** 确保 .worktrees/ 已被 Git 忽略（优先零进程本地核对，写 `.git/info/exclude` 加文件锁）。 */
+/** 确保 .worktrees/ 已被 Git 忽略（优先零进程本地核对，经单源 `ensureGitInfoExcludeLines` 持锁写入）。 */
 export async function ensureWorktreesIgnored(mainRoot, gitDir) {
   const actualGitDir = gitDir ?? join(mainRoot, '.git')
   const excludeFile = join(actualGitDir, 'info', 'exclude')
   if (hasWorktreesRuleInFile(join(mainRoot, '.gitignore')) || hasWorktreesRuleInFile(excludeFile)) return { ok: true, method: 'existing' }
   if (!hasNoGlobalExcludesFast(actualGitDir) && (await gitRun(mainRoot, ['check-ignore', '-q', '.worktrees'])).ok) return { ok: true, method: 'existing' }
-  const lockPath = join(actualGitDir, 'project-forge-flow', 'locks', 'info-exclude.lock')
   try {
-    return await withFileLock(lockPath, () => {
-      mkdirSync(dirname(excludeFile), { recursive: true })
-      const cur = readTextSafe(excludeFile) ?? ''
-      const hasRule = cur.split('\n').some((l) => {
-        const t = l.trim()
-        return t === '.worktrees' || t === '.worktrees/' || t === '/.worktrees' || t === '/.worktrees/'
-      })
-      if (!hasRule) {
-        const next = cur.length > 0 && !cur.endsWith('\n') ? `${cur}\n.worktrees/\n` : `${cur}.worktrees/\n`
-        writeAtomic(excludeFile, next)
-      }
-      return { ok: true, method: 'git-info-exclude' }
+    ensureGitInfoExcludeLines(actualGitDir, ['.worktrees/'], {
+      mainRoot,
+      matchExisting: (existing) => existing.some((l) => /^\/?\.worktrees\/?$/.test(l.trim())),
     })
+    return { ok: true, method: 'git-info-exclude' }
   } catch {
     return { ok: false, method: 'unignored' }
   }

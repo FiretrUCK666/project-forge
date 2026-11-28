@@ -6,11 +6,11 @@ import { createHash } from 'node:crypto'
 import {
   existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { execSafe } from './exec.mjs'
+import { execSafe, withFileLock, withFileLockSync } from './exec.mjs'
 
 export const LIKELY_DEFAULT_BRANCHES = Object.freeze([
   'main', 'master', 'trunk', 'develop', 'default', 'development',
@@ -223,6 +223,105 @@ export function writeAtomic(filePath, content) {
 /** 原子写入格式化 JSON 文件。 */
 export function writeJsonAtomic(filePath, data) {
   writeAtomic(filePath, `${JSON.stringify(data, null, 2)}\n`)
+}
+
+function cloneDefaultValue(defaultValue) {
+  if (typeof defaultValue === 'function') return defaultValue()
+  if (defaultValue === undefined) return undefined
+  return structuredClone(defaultValue)
+}
+
+/** 仓外 flow 状态根路径：`{gitCommonDir}/project-forge-flow/`（非 Git 回退 tmpdir 哈希目录）。 */
+export function resolveFlowStateRoot(gitCommonDir, mainRoot = process.cwd()) {
+  if (gitCommonDir) return join(gitCommonDir, 'project-forge-flow')
+  const hash = sha256Text(canonicalPath(mainRoot)).slice(0, 12)
+  return join(tmpdir(), 'project-forge-flow', hash)
+}
+
+/** 持文件锁执行同步 JSON 读-改-写；mutator 返回 undefined 时只读短路不落盘。 */
+export function updateJsonLockedSync(filePath, mutator, { lockPath, defaultValue, maxBytes, timeoutMs, staleMs } = {}) {
+  const abs = resolve(filePath)
+  const effLock = lockPath || `${abs}.lock`
+  const lockOpts = {
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(staleMs !== undefined ? { staleMs } : {}),
+  }
+  return withFileLockSync(effLock, () => {
+    const raw = readJsonSafe(abs, maxBytes)
+    const cur = raw !== undefined ? raw : cloneDefaultValue(defaultValue)
+    const next = mutator(cur)
+    if (next === undefined) return cur
+    writeJsonAtomic(abs, next)
+    return next
+  }, lockOpts)
+}
+
+/** 持文件锁执行异步 JSON 读-改-写；mutator 返回 undefined 时只读短路不落盘。 */
+export async function updateJsonLocked(filePath, mutator, { lockPath, defaultValue, maxBytes, timeoutMs, staleMs } = {}) {
+  const abs = resolve(filePath)
+  const effLock = lockPath || `${abs}.lock`
+  const lockOpts = {
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(staleMs !== undefined ? { staleMs } : {}),
+  }
+  return withFileLock(effLock, async () => {
+    const raw = readJsonSafe(abs, maxBytes)
+    const cur = raw !== undefined ? raw : cloneDefaultValue(defaultValue)
+    const next = await mutator(cur)
+    if (next === undefined) return cur
+    writeJsonAtomic(abs, next)
+    return next
+  }, lockOpts)
+}
+
+/** 持文件锁去重追加行并原子落盘；无新增行时不写盘。 */
+export function appendUniqueLinesLockedSync(filePath, lines, { lockPath, matchExisting, timeoutMs, staleMs } = {}) {
+  const abs = resolve(filePath)
+  const effLock = lockPath || `${abs}.lock`
+  const lockOpts = {
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(staleMs !== undefined ? { staleMs } : {}),
+  }
+  return withFileLockSync(effLock, () => {
+    mkdirSync(dirname(abs), { recursive: true })
+    const cur = readTextSafe(abs) ?? ''
+    const existingLines = cur.length > 0 ? cur.split('\n') : []
+    const existingTrimmed = new Set(existingLines.map((l) => l.trim()).filter(Boolean))
+    const added = []
+    const addedSet = new Set()
+    for (const rawLine of Array.isArray(lines) ? lines : []) {
+      const cand = String(rawLine ?? '').trim()
+      if (!cand || addedSet.has(cand)) continue
+      const exists = typeof matchExisting === 'function'
+        ? Boolean(matchExisting(existingLines, cand))
+        : existingTrimmed.has(cand)
+      if (!exists) {
+        added.push(cand)
+        addedSet.add(cand)
+      }
+    }
+    if (added.length > 0) {
+      const prefix = cur.length > 0 && !cur.endsWith('\n') ? `${cur}\n` : cur
+      writeAtomic(abs, `${prefix}${added.join('\n')}\n`)
+    }
+    return { added, total: existingTrimmed.size + added.length }
+  }, lockOpts)
+}
+
+/** 唯一 `.git/info/exclude` 加锁写入入口（仓外共享 `info-exclude.lock`）。 */
+export function ensureGitInfoExcludeLines(commonGitDir, lines, { mainRoot = process.cwd(), matchExisting } = {}) {
+  if (!commonGitDir) return { ok: false, added: [], total: 0 }
+  const excludeFile = join(commonGitDir, 'info', 'exclude')
+  const lockPath = join(resolveFlowStateRoot(commonGitDir, mainRoot), 'locks', 'info-exclude.lock')
+  const res = appendUniqueLinesLockedSync(excludeFile, lines, { lockPath, matchExisting })
+  return { ok: true, ...res }
+}
+
+/** 统一仓外合并互斥锁（`{flowStateRoot}/locks/merge.lock`）；嵌套持锁方显式传 `alreadyHeld: true` 防自死锁。 */
+export async function withMergeLock(gitCommonDir, mainRoot, fn, { alreadyHeld = false, timeoutMs = 60000, staleMs = 120000 } = {}) {
+  if (alreadyHeld) return fn()
+  const lockPath = join(resolveFlowStateRoot(gitCommonDir, mainRoot), 'locks', 'merge.lock')
+  return withFileLock(lockPath, fn, { timeoutMs, staleMs })
 }
 
 /** 计算文本 SHA256（hex）。 */

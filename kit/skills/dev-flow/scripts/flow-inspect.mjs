@@ -478,7 +478,25 @@ export async function handleStart(opts, roots) {
     await calibrateLedgerBaseBranch(roots.mainRoot, existing, state.defaultBranch)
     if (!isPlanning) inheritExploredCredentials({ mainRoot: roots.mainRoot, docRoot: existingWorkRoot, ledger: existing })
     backfillCriteriaFingerprint(existingWorkRoot, existing)
-    await updateTaskLedger(roots.mainRoot, existing.taskId, (cur) => ({ ...(cur ?? existing), ...existing }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, existing.taskId, (cur) => ({
+      ...cur,
+      todoFile: existing.todoFile, specFile: existing.specFile, prdFile: existing.prdFile, planBootstrap: existing.planBootstrap,
+      linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...(existing.linkedIssues ?? [])])],
+      prNumber: existing.prNumber, prContext: existing.prContext, prContextUnavailable: existing.prContextUnavailable,
+      prBaseSha: existing.prBaseSha, prHeadSha: existing.prHeadSha, status: existing.status, planning: existing.planning,
+      issueBinding: existing.issueBinding, role: existing.role, providerId: existing.providerId,
+      baseSha: existing.baseSha, baseBranch: existing.baseBranch,
+      issueContext: existing.issueContext, issueContextUnavailable: existing.issueContextUnavailable, issueContextAck: existing.issueContextAck,
+      ...(existing.milestone ? { milestone: existing.milestone } : {}),
+      ...(existing.explored ? { explored: existing.explored } : {}),
+      ...(existing.criteriaFingerprint ? { criteriaFingerprint: existing.criteriaFingerprint, criteriaFrozenFrom: existing.criteriaFrozenFrom } : {}),
+      ...(existing.implementerId ? { implementerId: existing.implementerId } : {}),
+      ...(existing.agent ? { agent: existing.agent } : {}),
+      ...(existing.claimedBy ? { claimedBy: existing.claimedBy, claimedAt: existing.claimedAt } : {}),
+      ...(existing.previousImplementers ? { previousImplementers: [...new Set([...(cur.previousImplementers ?? []), ...existing.previousImplementers])] } : {}),
+      ...(existing.depsMode ? { depsMode: existing.depsMode } : {}),
+      ...(existing.mountedDepsByWorktree ? { mountedDepsByWorktree: existing.mountedDepsByWorktree, mountedDeps: existing.mountedDeps } : {}),
+    }), { createIfMissing: true, defaults: existing })
     const reuseNextSteps = buildStartReuseNextSteps(existing, taskId)
     if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ ...existing, ...(createdIssue ? { createdIssue } : {}) }, reuseNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
@@ -539,7 +557,7 @@ export async function handleStart(opts, roots) {
       status: 'review-ready', untrustedScanPassed: false, untrustedApproved: false, humanApprovedExec: false,
       inboundAck,
     })
-    await updateTaskLedger(roots.mainRoot, ledger.taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
     const extNextSteps = [{ skill: 'dev-review', text: `node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${effectiveExternalPr} --untrusted-scan` }]
     if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(ledger, extNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
@@ -659,7 +677,7 @@ export async function handleStart(opts, roots) {
     if (!isPlanning) inheritExploredCredentials({ mainRoot: roots.mainRoot, docRoot: roots.mainRoot, ledger })
     backfillCriteriaFingerprint(roots.mainRoot, ledger)
     if (linkedIssues.length > 0) await syncTaskDocsSafe(roots.mainRoot, ledger, { mainRoot: roots.mainRoot, gitDir: roots.gitDir, _ghClient: opts._ghClient, _ghProbe: opts._ghProbe, skipPlanBackfill: Boolean(opts.knownIssueStates && !opts._ghClient && !opts._ghProbe) })
-    await updateTaskLedger(roots.mainRoot, ledger.taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
     markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
     const nextTier1 = isPlanning
       ? [
@@ -736,7 +754,7 @@ export async function handleStart(opts, roots) {
   if (!isPlanning) inheritExploredCredentials({ mainRoot: roots.mainRoot, docRoot: implAbs, ledger })
   backfillCriteriaFingerprint(implAbs, ledger)
   if (ledger.linkedIssues.length > 0) await syncTaskDocsSafe(implAbs, ledger, { mainRoot: roots.mainRoot, gitDir: roots.gitDir, _ghClient: opts._ghClient, _ghProbe: opts._ghProbe, skipPlanBackfill: Boolean(opts.knownIssueStates && !opts._ghClient && !opts._ghProbe) })
-  await updateTaskLedger(roots.mainRoot, ledger.taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
   markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
 
   const nextTier2 = isPlanning

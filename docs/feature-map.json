@@ -154,7 +154,9 @@
         "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
         "scripts/dev/injections-data-issue-quality.mjs",
-        "scripts/dev/fixtures-iterate-hotspots.mjs"
+        "scripts/dev/fixtures-iterate-hotspots.mjs",
+        "scripts/dev/fixtures-concurrency-stress.mjs",
+        "scripts/dev/injections-data-s5-concurrency.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#3-外部项目治理与跨代升级s1-s4",
@@ -360,7 +362,9 @@
         "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
         "scripts/dev/injections-data-issue-quality.mjs",
-        "scripts/dev/fixtures-iterate-hotspots.mjs"
+        "scripts/dev/fixtures-iterate-hotspots.mjs",
+        "scripts/dev/fixtures-concurrency-stress.mjs",
+        "scripts/dev/injections-data-s5-concurrency.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#模块与目录职责",
@@ -1035,7 +1039,9 @@
         "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
         "scripts/dev/injections-data-issue-quality.mjs",
-        "scripts/dev/fixtures-iterate-hotspots.mjs"
+        "scripts/dev/fixtures-iterate-hotspots.mjs",
+        "scripts/dev/fixtures-concurrency-stress.mjs",
+        "scripts/dev/injections-data-s5-concurrency.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#支柱三先最小运行复现poc-first与整类根治tier-1--tier-2",

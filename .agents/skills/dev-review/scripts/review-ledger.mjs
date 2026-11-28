@@ -23,7 +23,10 @@ import {
 } from '../../lib/signals.mjs'
 import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
 import { EXIT, resolveReviewTargetSha } from './review-diff.mjs'
-import { readReceipt, resolveEmpiricalReceiptPath, resolveReviewObservationInputs } from './review-empirical-state.mjs'
+import {
+  formatEmpiricalReceiptEvidence, isMatchingHeadEmpiricalReceipt, matchesItemIdSet,
+  readReceipt, resolveEmpiricalReceiptPath, resolveRecordNextSteps, resolveReviewObservationInputs,
+} from './review-empirical-state.mjs'
 import {
   buildReviewStopLossPacket, checkDistinctRoundReviewer, checkHistoricalStopLoss,
   checkIncrementalScopeLock, checkSameHeadRereview, collectExcludedReviewers,
@@ -32,63 +35,6 @@ import {
   normalizeAdvisoryList, normalizeMustFixObj, parseDispositions, parseMustFixItem, sameBlockerItem,
 } from './review-locks.mjs'
 import { collectNormalReviewEscalations, syncReviewToGitHub } from './review-sync.mjs'
-
-function matchesItemIdSet(pm, idSet) {
-  if (!pm || idSet.size === 0) return false
-  return idSet.has(String(pm.id ?? '').toLowerCase())
-    || idSet.has(String(pm.fingerprint ?? '').toLowerCase())
-    || (pm.criterion && idSet.has(String(pm.criterion).toLowerCase()))
-}
-
-function isMatchingHeadEmpiricalReceipt(receipt, { headSha, round }) {
-  const rec = receipt?.empiricalVerified
-  if (!rec || typeof rec !== 'object') return false
-  if (rec.executed === false || rec.errorOnly === true || rec.succeeded === false) return false
-  if (headSha && rec.headSha !== headSha) return false
-  if (receipt.mode === 'task' && rec.round !== undefined && Number(rec.round) !== Number(round)) return false
-  return true
-}
-
-function formatEmpiricalReceiptEvidence(recEmp, headSha = '') {
-  if (!recEmp || typeof recEmp !== 'object') return { cmdSummary: '', obsSummary: '', text: '' }
-  const cmds = Array.isArray(recEmp.commands) ? recEmp.commands : []
-  const cmdSummary = cmds
-    .map((c) => `${c.cmd || 'cmd'}(exit=${c.exitCode ?? 0}${c.durationMs !== undefined ? `,${c.durationMs}ms` : ''})`)
-    .filter(Boolean)
-    .slice(0, 3)
-    .join('；')
-  const obsSummary = String(recEmp.e2eObservation?.summary ?? '').trim()
-  if (cmdSummary) return { cmdSummary, obsSummary, text: `回执实跑：${cmdSummary}` }
-  if (obsSummary) return { cmdSummary: '', obsSummary, text: `回执观察：${obsSummary}` }
-  if (recEmp.lowRiskNoRuntimeChecks) {
-    const st = recEmp.status || 'low-risk-no-runtime-checks'
-    return { cmdSummary: '', obsSummary: '', text: `回执静态核验：${st} (${String(headSha ?? '').slice(0, 7) || 'HEAD'})` }
-  }
-  return { cmdSummary: '', obsSummary: '', text: '' }
-}
-
-function resolveRecordNextSteps({ taskId, verdict, round, role, providerId = null, mainRoot, excludedReviewers = [] }) {
-  const skills = resolveAvailableSkills(mainRoot)
-  if (verdict === 'pass') {
-    if (role === 'contributor-fork') {
-      return ['Review PASSED (contributor-fork): wait for upstream maintainer merge; do NOT delete your fork branch before PR is merged.']
-    }
-    if (role === 'generic-git' || providerId === 'generic-git') {
-      return [`Review PASSED (generic-git / awaiting-remote-mr): push branch and create/merge remote MR manually, then confirm with flow.mjs merge --task ${taskId}.`]
-    }
-    if (skills.has('dev-flow')) {
-      return [`node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId}`]
-    }
-    return ['Review PASSED: merge via GitHub PR or `git merge --no-ff` after verifying merge authority rules.']
-  }
-  const excl = excludedReviewers.length > 0 ? ` (Round ${round + 1} must spawn fresh reviewer excluding: ${excludedReviewers.join(', ')})` : ''
-  if (skills.has('dev-flow')) {
-    return [
-      `Implementer: fix Must-Fix on SAME branch (rework -> verify -> submit), then run Round ${round + 1}${excl}.`,
-    ]
-  }
-  return [`Implementer: fix Must-Fix on SAME branch, verify & commit, then run Round ${round + 1}${excl}.`]
-}
 
 export async function handleRecord(opts, roots) {
   const { mainRoot, workTreeRoot } = roots
@@ -525,52 +471,48 @@ export async function handleRecord(opts, roots) {
 
   const prOptNum = opts.pr !== undefined ? parsePrNumber(opts.pr, { strict: true }) : null
   const issueOptNums = opts.issue !== undefined ? parseIssueNumbers(opts.issue, { strict: true }) : []
-  const updated = {
-    ...baseLedger,
-    taskId,
-    ...(prOptNum ? { prNumber: prOptNum } : {}),
-    ...(issueOptNums.length > 0 ? {
-      linkedIssues: [...new Set([...(baseLedger.linkedIssues ?? []), ...issueOptNums])],
-    } : {}),
-    implementerId: implementerId || baseLedger.implementerId,
-    reviewerId,
-    ...(reviewEmpirical ? { reviewEmpirical } : {}),
-    rounds: filteredRounds,
-    dispositionStats,
-    ...(stopLossPacket ? { stopLossPacket } : {}),
-    lastReview: {
-      round,
-      verdict,
-      headSha,
-      reviewerId,
-      stopLossTriggered: stopLoss,
-      stopLossReasons: stopReasons,
+  const rawToken = String(opts['review-token'] ?? '').trim()
+  const consumedTok = (!optionalLowRiskRecord && rawToken)
+    ? (baseLedger.reviewTokens ?? []).find((t) => t?.token === rawToken) ?? null
+    : null
+  const inlineEvidence = e2eText || artifactText
+  const { ledger: updated, path: tPath } = await updateTaskLedger(mainRoot, taskId, (cur) => {
+    const curRounds = (Array.isArray(cur.rounds) ? cur.rounds : []).filter((r) => r.round !== round)
+    if (prevRound && (rebuttedItems.length > 0 || resolvedItems.length > 0)) {
+      const prevIdx = curRounds.findIndex((r) => Number(r?.round) === Number(prevRound.round))
+      if (prevIdx >= 0 && Array.isArray(curRounds[prevIdx].mustFix)) {
+        const rebutSet = new Set(rebuttedItems); const resSet = new Set(resolvedItems)
+        curRounds[prevIdx] = {
+          ...curRounds[prevIdx],
+          mustFix: curRounds[prevIdx].mustFix.map((m) => (rebutSet.has(m?.id) ? { ...m, status: 'rebutted', rebuttedInRound: round } : (resSet.has(m?.id) ? { ...m, status: 'resolved', resolvedInRound: round } : m))),
+        }
+      }
+    }
+    curRounds.push(roundEntry); curRounds.sort((a, b) => a.round - b.round)
+    const curTokens = Array.isArray(cur.reviewTokens) ? [...cur.reviewTokens] : []
+    if (consumedTok) {
+      const idx = curTokens.findIndex((t) => t?.token === consumedTok.token)
+      if (idx >= 0) curTokens[idx] = { ...curTokens[idx], ...consumedTok }
+      else curTokens.push(consumedTok)
+    }
+    const patch = {
+      ...cur, taskId, ...(prOptNum ? { prNumber: prOptNum } : {}),
+      ...(issueOptNums.length > 0 ? { linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...issueOptNums])] } : {}),
+      ...(histLock.unlockedNow ? { humanApprovedStopLoss: true, humanApprovedReason: histLock.reason } : {}),
+      implementerId: implementerId || cur.implementerId, reviewerId,
+      ...(consumedTok ? { reviewTokens: curTokens } : {}), ...(reviewEmpirical ? { reviewEmpirical } : {}),
+      rounds: curRounds, dispositionStats: computeDispositionStats(curRounds),
       ...(stopLossPacket ? { stopLossPacket } : {}),
-    },
-  }
-
-  if (verdict === 'pass' && !stopLoss) {
-    updated.reviewPassed = true
-    updated.reviewPassedHead = headSha
-  } else {
-    updated.reviewPassed = false
-    updated.reviewPassedHead = null
-  }
-
-  if (visualChecked) {
-    updated.visualVerifiedHead = headSha
-    // 这个字段只接受入参原文、真实附件记录或既有真实记录；三者都没有就不写。
-    //
-    // 它不得由任何开关或阻塞说明派生。阻塞说明是「我这儿渲染不出来」的诚实报阻，
-    // 不是「我看到了什么」；把它拼成证据字段，等于把一次报阻洗成一次核验。
-    // 阻塞原因落到 `visualBlockedReason`，与证据字段并列而不是顶替它。
-    const inlineEvidence = e2eText || artifactText
-    const priorEvidence = typeof updated.visualCheckEvidence === 'string' ? updated.visualCheckEvidence.trim() : ''
-    updated.visualCheckEvidence = inlineEvidence || priorEvidence || null
-    updated.visualBlockedReason = blockedReasonText || (updated.visualBlockedReason ?? null)
-  }
-
-  const { path: tPath } = await updateTaskLedger(mainRoot, taskId, () => updated)
+      lastReview: { round, verdict, headSha, reviewerId, stopLossTriggered: stopLoss, stopLossReasons: stopReasons, ...(stopLossPacket ? { stopLossPacket } : {}) },
+      reviewPassed: verdict === 'pass' && !stopLoss, reviewPassedHead: (verdict === 'pass' && !stopLoss) ? headSha : null,
+    }
+    if (visualChecked) {
+      patch.visualVerifiedHead = headSha
+      patch.visualCheckEvidence = inlineEvidence || (typeof cur.visualCheckEvidence === 'string' ? cur.visualCheckEvidence.trim() : '') || null
+      patch.visualBlockedReason = blockedReasonText || (cur.visualBlockedReason ?? null)
+    }
+    return patch
+  }, { createIfMissing: true, defaults: baseLedger })
   if (stopLossPacket) stopLossPacket.ledgerPath = posixPath(tPath)
   await appendGovernSignal({
     mainRoot, gitDir: roots.gitDir, isGit: roots.isGit, workRoot: targetRoot, category: 'review',
@@ -755,18 +697,17 @@ export async function handleOverride(opts, roots) {
   }
 
   const headSha = await resolveReviewTargetSha(mainRoot, workTreeRoot, ledger, opts.head ?? 'HEAD')
-  const updated = {
-    ...createDefaultLedger(ledger),
+  const humanApprovedAt = new Date().toISOString()
+  const humanApprovedBy = String(opts['reviewer-id'] ?? opts.agent ?? 'human-maintainer').trim()
+  const { ledger: updated, path: tPath } = await updateTaskLedger(mainRoot, taskId, (cur) => ({
+    ...cur,
     humanApprovedStopLoss: true,
     humanApprovedReason: reason,
-    humanApprovedAt: new Date().toISOString(),
+    humanApprovedAt,
     humanApprovedHead: headSha,
-    humanApprovedBy: String(opts['reviewer-id'] ?? opts.agent ?? 'human-maintainer').trim(),
-    lastReview: ledger.lastReview
-      ? { ...ledger.lastReview, stopLossOverridden: true }
-      : ledger.lastReview,
-  }
-  const { path: tPath } = await updateTaskLedger(mainRoot, taskId, () => updated)
+    humanApprovedBy,
+    lastReview: cur.lastReview ? { ...cur.lastReview, stopLossOverridden: true } : cur.lastReview,
+  }))
   const skills = resolveAvailableSkills(mainRoot)
   const nextSteps = updated.role === 'contributor-fork'
     ? ['Stop-loss human override recorded (contributor-fork): wait for upstream maintainer merge.']
@@ -776,21 +717,11 @@ export async function handleOverride(opts, roots) {
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({
-      status: 'STOP_LOSS_OVERRIDDEN',
-      taskId,
-      headSha,
-      humanApprovedStopLoss: true,
-      humanApprovedReason: reason,
-      ledgerPath: posixPath(tPath),
-      nextSteps,
+      status: 'STOP_LOSS_OVERRIDDEN', taskId, headSha, humanApprovedStopLoss: true, humanApprovedReason: reason,
+      ledgerPath: posixPath(tPath), nextSteps,
     }, null, 2)}\n`)
   } else {
-    process.stdout.write([
-      'STOP_LOSS_OVERRIDDEN',
-      `Task     : ${taskId} | HEAD ${headSha}`,
-      `Reason   : ${reason}`,
-      `Ledger   : ${posixPath(tPath)}`,
-    ].join('\n') + '\n')
+    process.stdout.write(['STOP_LOSS_OVERRIDDEN', `Task     : ${taskId} | HEAD ${headSha}`, `Reason   : ${reason}`, `Ledger   : ${posixPath(tPath)}`].join('\n') + '\n')
     printNextStep(nextSteps, { repoRoot: mainRoot })
   }
   return EXIT.OK

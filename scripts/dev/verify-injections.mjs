@@ -8,7 +8,7 @@
  * 用法：node scripts/dev/verify-injections.mjs [--only I12] [--jobs 6]
  */
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -18,6 +18,7 @@ import { flushAndExit } from '../../kit/skills/lib/cli.mjs'
 import { killProcessTree, supportsSafeDetachedSpawn } from '../../kit/skills/lib/exec.mjs'
 import { applyLowPriority, resolveWorkerConcurrency } from '../../kit/skills/lib/proc-budget.mjs'
 import { isMainModule } from '../lib/text.mjs'
+import { resolveOnlyCandidateFiles } from './fixtures.mjs'
 import { INJECTIONS } from './injections-data.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -88,8 +89,48 @@ function runNodeAsync(scriptPath, args, cwd, label = '') {
   })
 }
 
-async function runFixturesIn(root, expect = '', injId = '') {
+const CANDIDATE_FILES_CACHE = new Map()
+let BASE_TREE_REL_SET = null
+
+function getCandidateFilesForExpect(expect) {
+  if (!expect) return []
+  if (!CANDIDATE_FILES_CACHE.has(expect)) {
+    CANDIDATE_FILES_CACHE.set(expect, resolveOnlyCandidateFiles(expect).files)
+  }
+  return CANDIDATE_FILES_CACHE.get(expect)
+}
+
+function collectRelEntries(rootDir, curDir = rootDir, out = new Set()) {
+  if (!existsSync(curDir)) return out
+  for (const ent of readdirSync(curDir, { withFileTypes: true })) {
+    const abs = join(curDir, ent.name)
+    const rel = relative(rootDir, abs).split('\\').join('/')
+    out.add(rel)
+    if (ent.isDirectory()) collectRelEntries(rootDir, abs, out)
+  }
+  return out
+}
+
+function pruneResidualSlotEntries(slotRoot, baseRelSet) {
+  if (!baseRelSet || !existsSync(slotRoot)) return
+  const walkPrune = (dir) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const abs = join(dir, ent.name)
+      const rel = relative(slotRoot, abs).split('\\').join('/')
+      if (!baseRelSet.has(rel)) {
+        try { rmSync(abs, { recursive: true, force: true, maxRetries: 5, retryDelay: 30 }) } catch { /* ignore */ }
+        continue
+      }
+      if (ent.isDirectory()) walkPrune(abs)
+    }
+  }
+  try { walkPrune(slotRoot) } catch { /* ignore */ }
+}
+
+async function runFixturesIn(root, expect = '', injId = '', { domain = '', fixtureFiles = [] } = {}) {
   const args = []
+  if (domain) args.push('--domain', domain)
+  else if (fixtureFiles.length > 0) args.push('--fixture-files', fixtureFiles.join(','))
   if (expect) args.push('--only', expect, '--bail-on', expect)
   const { out, err, timedOut, step } = await runNodeAsync(
     join(root, 'scripts', 'dev', 'fixtures.mjs'),
@@ -106,12 +147,13 @@ async function runFixturesIn(root, expect = '', injId = '') {
   }
 }
 
-async function runPreflightIn(root, injId = '') {
+async function runPreflightIn(root, injId = '', { phase = '' } = {}) {
+  const args = phase ? ['--only-phase', phase] : []
   const { out, err, timedOut, step } = await runNodeAsync(
     join(root, 'scripts', 'dev', 'preflight.mjs'),
-    [],
+    args,
     root,
-    `${injId || 'inj'}:preflight`,
+    `${injId || 'inj'}:preflight${phase ? `:${phase}` : ''}`,
   )
   return {
     timedOut,
@@ -130,6 +172,7 @@ async function runBothIn(root, injOrExpect, injId = '') {
     : { expect: injOrExpect, id: injId }
   const expect = inj.expect
   const id = inj.id || injId
+  const fixtureFiles = getCandidateFilesForExpect(expect)
   if (!expect) {
     const pre = await runPreflightIn(root, id)
     if (pre.timedOut) return pre
@@ -138,13 +181,21 @@ async function runBothIn(root, injOrExpect, injId = '') {
     return { failed: [...pre.failed, ...fix.failed] }
   }
   if (inj.runner === 'preflight') {
+    if (inj.phase) {
+      const fastPre = await runPreflightIn(root, id, { phase: inj.phase })
+      if (fastPre.timedOut || fastPre.failed.some((line) => line.includes(expect))) return fastPre
+    }
     const pre = await runPreflightIn(root, id)
     if (pre.timedOut || pre.failed.some((line) => line.includes(expect))) return pre
-    const fix = await runFixturesIn(root, expect, id)
+    const fix = await runFixturesIn(root, expect, id, { fixtureFiles })
     if (fix.timedOut) return fix
     return { failed: [...pre.failed, ...fix.failed] }
   }
-  const fix = await runFixturesIn(root, expect, id)
+  if (inj.domain) {
+    const domFix = await runFixturesIn(root, expect, id, { domain: inj.domain })
+    if (domFix.timedOut || domFix.failed.some((line) => line.includes(expect))) return domFix
+  }
+  const fix = await runFixturesIn(root, expect, id, { fixtureFiles })
   if (fix.timedOut) return fix
   if (fix.failed.some((line) => line.includes(expect))) return fix
   const pre = await runPreflightIn(root, id)
@@ -199,6 +250,7 @@ async function runInjectionInSlot(inj, root) {
         copyFileSync(src, dst)
       }
     }
+    pruneResidualSlotEntries(root, BASE_TREE_REL_SET)
   }
 }
 
@@ -224,6 +276,7 @@ async function runWithSlotPool(items, limit) {
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   cloneTree(ROOT, STAGING)
+  BASE_TREE_REL_SET = collectRelEntries(STAGING)
   process.on('exit', () => removeTree(SANDBOX))
 
   const onlyEq = process.argv.find((a) => a.startsWith('--only='))

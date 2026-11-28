@@ -661,7 +661,9 @@ function tryAcquireLockOnce(absLock, token, staleMs) {
     }
     return true
   } catch (err) {
-    if (err?.code !== 'EEXIST') throw err
+    const code = err?.code
+    if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') return false
+    if (code !== 'EEXIST') throw err
     let parsed = null
     let mtimeMs = 0
     try {

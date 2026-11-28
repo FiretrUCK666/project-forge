@@ -11,17 +11,19 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import {
-  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync,
-  statSync, unlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync,
+  statSync, unlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
-import { tempPathFor, writeAtomic } from './lib/fs-atomic.mjs'
+import { writeAtomic } from './lib/fs-atomic.mjs'
 import { COMMON_SKIP_DIRS, isMacOsMetadata } from './lib/protocol.mjs'
 import { assertSafeRelPath, packTar, truncateUtf8Bytes, unpackTar } from './lib/tar.mjs'
 import { flushAndExit, isMainModule, posixPath, readJsonSafe } from './lib/text.mjs'
+import { withFileLockSync } from '../kit/skills/lib/exec.mjs'
+import { resolveCommonGitDir } from '../kit/skills/lib/git-index-fast.mjs'
 import { recordStepStateSafe } from '../kit/skills/lib/session-state.mjs'
 import { readZip, writeZip } from './zip.mjs'
 
@@ -34,43 +36,12 @@ export const BACKUP_SKIP_DIRS = COMMON_SKIP_DIRS
 
 const IN_MEM_CACHE_LIMIT_BYTES = 24 * 1024 * 1024
 
-function writeAtomicBinary(filePath, buf) {
-  const tmp = tempPathFor(filePath)
-  writeFileSync(tmp, buf)
-  try {
-    renameSync(tmp, filePath)
-  } catch (err) {
-    try { unlinkSync(tmp) } catch { /* ignore */ }
-    throw err
-  }
-}
-
 /** 解析目标目录对应的 Git common directory（兼容常规仓库与 worktree `.git` 文件）。 */
 export function findGitCommonDir(startDir) {
   let cur = resolve(startDir)
   while (true) {
-    const dotGit = join(cur, '.git')
-    if (existsSync(dotGit)) {
-      try {
-        const st = statSync(dotGit)
-        if (st.isDirectory()) return dotGit
-        if (st.isFile()) {
-          const text = readFileSync(dotGit, 'utf8')
-          const m = /^gitdir:\s*(.+)$/im.exec(text)
-          if (!m) return undefined
-          const rawDir = m[1].trim()
-          const gitDir = isAbsolute(rawDir) ? rawDir : resolve(cur, rawDir)
-          const commondirFile = join(gitDir, 'commondir')
-          if (existsSync(commondirFile)) {
-            const relCommon = readFileSync(commondirFile, 'utf8').trim()
-            return isAbsolute(relCommon) ? resolve(relCommon) : resolve(gitDir, relCommon)
-          }
-          return gitDir
-        }
-      } catch {
-        return undefined
-      }
-    }
+    const found = resolveCommonGitDir(cur)
+    if (found) return found
     const parent = dirname(cur)
     if (parent === cur) return undefined
     cur = parent
@@ -319,48 +290,70 @@ export function createBackup(targetDir, {
   let archiveBuf = format === 'zip'
     ? writeZip(packedEntries, { level: 6 })
     : gzipSync(packTar(packedEntries), { level: 6 })
-  writeAtomicBinary(archivePath, archiveBuf)
+  writeAtomic(archivePath, archiveBuf)
   archiveBuf = null
 
-  index.backups.push({
-    id,
-    label,
-    format,
-    createdAt: new Date().toISOString(),
-    archive: archiveName,
-    fileCount: entries.length,
-    totalBytes,
-    treeSha256,
-    ...(skippedLarge.length > 0 ? { skippedLarge } : {}),
-  })
-
-  const pruned = []
-  const keepLimit = Number.isInteger(maxKeep) && maxKeep > 0 ? maxKeep : DEFAULT_MAX_KEEP
-  while (index.backups.length > keepLimit) {
-    let pinnedIdx = -1
-    for (let i = index.backups.length - 1; i >= 0; i -= 1) {
-      if (index.backups[i]?.label === 'pre-forge') {
-        pinnedIdx = i
-        break
+  const lockPath = join(backupDir, 'backup.lock')
+  const lockOutcome = withFileLockSync(lockPath, () => {
+    const curIndex = readIndex(indexPath, root)
+    const curLatest = curIndex.backups.length > 0 ? curIndex.backups[curIndex.backups.length - 1] : undefined
+    if (!force && curLatest && curLatest.treeSha256 && treeSha256 && curLatest.treeSha256 === treeSha256) {
+      const latestArchivePath = join(backupDir, curLatest.archive)
+      if (existsSync(latestArchivePath)) {
+        try { unlinkSync(archivePath) } catch { /* ignore */ }
+        return {
+          created: false,
+          skippedReason: 'unchanged-since-latest',
+          id: curLatest.id,
+          backupDir,
+          archivePath: latestArchivePath,
+        }
       }
     }
-    let evictIdx = -1
-    for (let i = 0; i < index.backups.length - 1; i += 1) {
-      if (i === pinnedIdx) continue
-      evictIdx = i
-      break
-    }
-    if (evictIdx === -1) break
-    const [oldest] = index.backups.splice(evictIdx, 1)
-    if (!oldest) break
-    pruned.push(oldest.id)
-    const oldArchive = join(backupDir, oldest.archive)
-    if (existsSync(oldArchive)) {
-      try { unlinkSync(oldArchive) } catch { /* ignore */ }
-    }
-  }
 
-  writeAtomic(indexPath, `${JSON.stringify(index, null, 2)}\n`)
+    curIndex.backups.push({
+      id,
+      label,
+      format,
+      createdAt: new Date().toISOString(),
+      archive: archiveName,
+      fileCount: entries.length,
+      totalBytes,
+      treeSha256,
+      ...(skippedLarge.length > 0 ? { skippedLarge } : {}),
+    })
+
+    const pruned = []
+    const keepLimit = Number.isInteger(maxKeep) && maxKeep > 0 ? maxKeep : DEFAULT_MAX_KEEP
+    while (curIndex.backups.length > keepLimit) {
+      let pinnedIdx = -1
+      for (let i = curIndex.backups.length - 1; i >= 0; i -= 1) {
+        if (curIndex.backups[i]?.label === 'pre-forge') {
+          pinnedIdx = i
+          break
+        }
+      }
+      let evictIdx = -1
+      for (let i = 0; i < curIndex.backups.length - 1; i += 1) {
+        if (i === pinnedIdx) continue
+        evictIdx = i
+        break
+      }
+      if (evictIdx === -1) break
+      const [oldest] = curIndex.backups.splice(evictIdx, 1)
+      if (!oldest) break
+      pruned.push(oldest.id)
+      const oldArchive = join(backupDir, oldest.archive)
+      if (existsSync(oldArchive)) {
+        try { unlinkSync(oldArchive) } catch { /* ignore */ }
+      }
+    }
+
+    writeAtomic(indexPath, `${JSON.stringify(curIndex, null, 2)}\n`)
+    return { created: true, pruned }
+  })
+  if (!lockOutcome.created) return lockOutcome
+  const pruned = lockOutcome.pruned
   if (!dryRun) recordStepStateSafe(root, { step: 'S2', ok: true, summary: `backup:${id}` })
 
   return {
@@ -474,7 +467,7 @@ export function restoreBackup(targetDir, {
     for (const file of archivedFiles) {
       const dest = join(root, file.relPath)
       mkdirSync(dirname(dest), { recursive: true })
-      writeAtomicBinary(dest, file.data)
+      writeAtomic(dest, file.data)
       file.data = null
       if (process.platform !== 'win32' && typeof file.mode === 'number') {
         try { chmodSync(dest, file.mode) } catch { /* ignore */ }

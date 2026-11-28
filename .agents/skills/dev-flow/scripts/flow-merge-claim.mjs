@@ -314,7 +314,14 @@ export async function handleRelease(opts, roots) {
   ledger.claimedAt = null
   ledger.claimedBy = null
   await releaseGitClaimLease(roots.mainRoot, taskId, { remoteUrls, role: ledger.role, opts })
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur,
+    status: 'released',
+    releasedAt: ledger.releasedAt,
+    releaseReason: ledger.releaseReason,
+    claimedAt: null,
+    claimedBy: null,
+  }), { createIfMissing: true, defaults: ledger })
 
   const releaseNext = [
     { skill: 'dev-flow', text: `如需由其他人接手：node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${taskId} --agent <agent>` },
@@ -449,7 +456,18 @@ export async function handleClaim(opts, roots) {
       ledger.takeoverReason = takeoverReason
       ledger.takenOverAt = ledger.claimedAt
     }
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+      ...cur,
+      ...(extraIssues.length > 0 ? { linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...extraIssues])] } : {}),
+      ...(claimPr ? { prNumber: claimPr } : {}),
+      ...(nextLocalActor ? { previousImplementers: rememberPreviousImplementer(cur, nextLocalActor) } : {}),
+      ...(localLayers.account ? { account: localLayers.account, verifiedPlatformLogin: localLayers.verifiedPlatformLogin } : {}),
+      ...(localLayers.agent ? { agent: localLayers.agent, implementerId: localLayers.agent } : (!cur.implementerId && localLayers.account ? { implementerId: localLayers.account } : {})),
+      status: 'claimed',
+      claimedAt: ledger.claimedAt,
+      claimedBy: ledger.claimedBy,
+      ...(isTakeover ? { takeoverReason, takenOverAt: ledger.claimedAt } : {}),
+    }), { createIfMissing: true, defaults: ledger })
     const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)
     const localClaimNext = buildClaimNextSteps(ledger, taskId)
     if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, mode: 'local-ledger-only', status: ledger.status, takeover: isTakeover, contextBrief }, localClaimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
@@ -556,7 +574,18 @@ export async function handleClaim(opts, roots) {
     ledger.takeoverReason = takeoverReason
     ledger.takenOverAt = ledger.claimedAt
   }
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur,
+    ...(extraIssues.length > 0 ? { linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...extraIssues])] } : {}),
+    ...(claimPr ? { prNumber: claimPr } : {}),
+    ...(ledger.previousImplementers ? { previousImplementers: [...new Set([...(cur.previousImplementers ?? []), ...ledger.previousImplementers])] } : {}),
+    ...(onlineLayers.account ? { account: onlineLayers.account, verifiedPlatformLogin: onlineLayers.verifiedPlatformLogin } : {}),
+    ...(onlineLayers.agent ? { agent: onlineLayers.agent, implementerId: onlineLayers.agent } : (!cur.implementerId && onlineLayers.account ? { implementerId: onlineLayers.account } : {})),
+    status: 'claimed',
+    claimedAt: ledger.claimedAt,
+    claimedBy: ledger.claimedBy,
+    ...(isTakeover ? { takeoverReason, takenOverAt: ledger.claimedAt } : {}),
+  }), { createIfMissing: true, defaults: ledger })
   const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)
   const claimNext = buildClaimNextSteps(ledger, taskId)
   if (opts.json) {

@@ -13,7 +13,7 @@ import { resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import {
   posixPath, readJsonSafe, readTextSafe, sha256Text, withFileLock, withFileLockSync, writeJsonAtomic,
 } from './git.mjs'
-import { readTaskLedger, sanitizeTaskId, updateTaskLedger, writeTaskLedger } from './ledger.mjs'
+import { readTaskLedger, sanitizeTaskId, updateTaskLedger, updateTaskLedgerSync } from './ledger.mjs'
 
 function makeStoreError(code, exitCode, message) {
   return Object.assign(new Error(message), { code, exitCode })
@@ -130,10 +130,9 @@ export function persistPlanCritiqueEntrySync({ repoRoot, mainRoot = repoRoot, gi
   if (effMainRoot && effTaskId) {
     const existing = readTaskLedger(effMainRoot, effTaskId)
     if (existing) {
-      writeTaskLedger(effMainRoot, {
-        ...existing,
-        planCritique: { ...(existing.planCritique ?? {}), [relDoc]: entry },
-      })
+      updateTaskLedgerSync(effMainRoot, effTaskId, (cur) => ({
+        planCritique: { ...(cur.planCritique ?? {}), [relDoc]: entry },
+      }))
       const readBack = readTaskLedger(effMainRoot, effTaskId)
       const verified = readBack?.planCritique?.[relDoc]
       if (!verified || verified.updatedAt !== entry.updatedAt) {

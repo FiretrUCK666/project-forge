@@ -137,7 +137,7 @@ export function registerR6cGatesCases(cases) {
     })
     const nonGit = tmpProject({ 'src/app.mjs': 'export const x = 1\n' })
     const unborn = tmpProject({ 'src/app.mjs': 'export const x = 1\n' })
-    gitSync(unborn, ['init', '-b', 'main'])
+    gitInit(unborn, { branch: 'main', commit: false })
     gitInit(dir, { branch: 'main' })
     const wtDir = join(tmpProject({}), 'wt-feat')
     rmTree(wtDir)

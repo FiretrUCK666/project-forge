@@ -368,6 +368,25 @@ export const TIER_PROFILE_KEYS = Object.freeze({
   gate: 'merge-gate',
 })
 
+export const TARGET_PLACEHOLDER_RE = /\{target\}/
+const TARGET_PLACEHOLDER_GLOBAL_RE = /\{target\}/g
+const TARGET_PLACEHOLDER_STRIP_RE = /\s*(?:--[A-Za-z0-9_-]+(?:=|\s+)|-[A-Za-z]\s+)?\{target\}\s*/g
+
+/** 单源 `{target}` 占位符求值/剥离：有 target 时安全替换，缺 target 且 stripIfMissing 时剥离前导参数，否则返回 null。 */
+export function applyTargetPlaceholder(cmd, target, { stripIfMissing = false } = {}) {
+  const raw = String(cmd ?? '')
+  if (!TARGET_PLACEHOLDER_RE.test(raw)) return raw
+  const cleanTarget = target !== undefined && target !== null ? String(target).trim() : ''
+  if (cleanTarget) {
+    const safe = /\s/.test(cleanTarget) ? `"${cleanTarget}"` : cleanTarget
+    return raw.replace(TARGET_PLACEHOLDER_GLOBAL_RE, safe)
+  }
+  if (stripIfMissing) {
+    return raw.replace(TARGET_PLACEHOLDER_STRIP_RE, ' ').replace(/\s+/g, ' ').trim()
+  }
+  return null
+}
+
 /** 层级名 → Dev Profile 里的属性名（`merge-gate` → `mergeGate`）。 */
 export function tierProfileProp(tier) {
   const key = TIER_PROFILE_KEYS[tier]
@@ -648,6 +667,17 @@ const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\/(?:prd|specs|todo|archive|releas
  *   Layer 2 (frontmatter) : 非瞬态 `.md` 头部 `evergreen: true` / `lifecycle: evergreen` / `authority: true`；
  *   Layer 3 (graph-link)  : 入口文档（`AGENTS.md` / `README*.md`）及其可达图谱链接与 `docs/feature-map.json`。
  */
+export const DAY1_PREMISE_INSTRUCTION = '高维原则：动手前先质疑前提并做 Deletion Test（能删/合并单源绝不叠加平行抽象，直指业务根因）。'
+
+/** 单源动态读取主仓 AGENTS.md「行事总纲」核心原则（主会话冷启动与子代理交接包共享，缺省回退单源常量）。 */
+export function readAgentsPrincipleLines(mainRoot) {
+  const raw = mainRoot ? readTextSafe(join(mainRoot, 'AGENTS.md')) : null
+  const block = raw?.match(/<!--\s*project-forge:\s*begin\s+行事总纲\s*-->([\s\S]*?)<!--\s*project-forge:\s*end\s+行事总纲\s*-->/)?.[1]
+  if (!block) return [`- ${DAY1_PREMISE_INSTRUCTION}`]
+  const picked = block.split('\n').map((l) => l.trim()).filter((l) => /^-\s*\*\*(?:四条准则与高维认知|先例与反证研究)\*\*/.test(l))
+  return picked.length > 0 ? picked : [`- ${DAY1_PREMISE_INSTRUCTION}`]
+}
+
 export function discoverEvergreenDocs(repoRoot, options = {}) {
   const root = String(repoRoot ?? '')
   if (!root || !existsSync(root)) {

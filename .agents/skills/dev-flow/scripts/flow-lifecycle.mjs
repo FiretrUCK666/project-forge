@@ -20,11 +20,11 @@ import { deriveReworkState, nextReviewRound, resolveTaskContext, updateTaskLedge
 import {
   detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveIdentityLayers,
 } from '../../lib/platform.mjs'
-import { isProfileExplicitNone, parseAgentsProfile, resolveTierCommand, TIER_PROFILE_KEYS } from '../../lib/profile.mjs'
+import { applyTargetPlaceholder, isProfileExplicitNone, parseAgentsProfile, resolveTierCommand, TARGET_PLACEHOLDER_RE, TIER_PROFILE_KEYS } from '../../lib/profile.mjs'
 import { detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile } from '../../lib/static-gates.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { assertNoDuplicatePrForTask, checkUntrustedPrGate } from '../../lib/task-graph.mjs'
-import { stageAndSyncTaskArtifacts } from '../../lib/empirical-artifacts.mjs'
+import { isHostArtifactSmokeVerified, normalizeArtifactRecords, stageAndSyncTaskArtifacts, validateArtifactsAndVisual } from '../../lib/empirical-artifacts.mjs'
 import {
   buildSubmitNextSteps, determineWorkflowPolicy, hasRepoCiWorkflow, hydratePrTemplateBody,
   readVerificationEvidence, redactDiagnosticText, resolveEffectiveBaseSha, resolveReadablePrTitleWithSource,
@@ -34,8 +34,8 @@ import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
 import {
-  assertSubmitOwnership, checkCase2StructuralDriftOnVerify, checkLifecyclePreconditions,
-  checkTaskSlotBoundaryOrEmit, refreshExistingPrBodyForSubmit, runFlowVerifyPrecheck, runLifecycleGovernHook, runPreVerifyEditGateHook,
+  assertSubmitOwnership, buildVerifyLedgerPatch, checkCase2StructuralDriftOnVerify, checkLifecyclePreconditions,
+  checkTaskSlotBoundaryOrEmit, handleVerifyPrecheckBlock, normalizeArtifactList, refreshExistingPrBodyForSubmit, runFlowVerifyPrecheck, runLifecycleGovernHook, runPreVerifyEditGateHook,
 } from './flow-lifecycle-hooks.mjs'
 import {
   applySubmitPostActions,
@@ -55,28 +55,6 @@ import {
 } from './flow-lifecycle-helpers.mjs'
 
 export { handleFinalize, handleRework }
-
-/**
- * `--artifact` 可重复，值可能是路径也可能是说明；统一成去空、去重的字符串数组。
- * 空数组和「没传」语义不同，所以不把两者压成一个值。
- */
-function normalizeArtifactList(raw) {
-  const list = Array.isArray(raw) ? raw : (raw === undefined || raw === null ? [] : [raw])
-  return [...new Set(list.map((v) => String(v).trim()).filter(Boolean))]
-}
-
-async function handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit }) {
-  ledger.lastVerifyExitCode = finalExit
-  ledger.verifiedHead = null
-  ledger.status = 'verify-failed'
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
-  if (opts.json) {
-    const reason = evRec.precheck?.reason ?? evRec.precheck?.message ?? null
-    const errors = Array.isArray(evRec.precheck?.errors) ? evRec.precheck.errors : []
-    process.stdout.write(`${JSON.stringify({ ok: false, taskId, mode, code: evRec.precheck?.code ?? 'BLOCKED_VERIFY_PRECHECK', exitCode: finalExit, reason, errors }, null, 2)}\n`)
-  }
-  return { exitCode: finalExit || EXIT.FACT }
-}
 
 export async function handleVerify(opts, roots) {
   const ctx = await resolveTaskContext(roots, opts)
@@ -199,7 +177,7 @@ export async function handleVerify(opts, roots) {
     if (preRunPrecheck?.blocked) {
       const preMsg = `${preRunPrecheck.code ?? 'BLOCKED_VERIFY_PRECHECK'}: ${preRunPrecheck.reason ?? preRunPrecheck.message ?? '实证前置校验未通过'}`
       process.stderr.write(`${preMsg}\n`)
-      return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: preRunPrecheck }, finalExit: preRunPrecheck.exitCode ?? EXIT.FACT })
+      return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: preRunPrecheck }, finalExit: preRunPrecheck.exitCode ?? EXIT.FACT, updateTaskLedger })
     }
     const docStaticRes = policy.staticDocCheckRequired ? runLowRiskDocStaticCheck(implRoot, changedFiles, { diffText }) : null
     const docOk = !docStaticRes || docStaticRes.ok
@@ -214,7 +192,7 @@ export async function handleVerify(opts, roots) {
       precheckResult: preRunPrecheck,
     })
     if (evRec.precheck?.blocked) {
-      return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit: evRec.overallExit || EXIT.FACT })
+      return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit: evRec.overallExit || EXIT.FACT, updateTaskLedger })
     }
     const allOk = docOk && evRec.overallExit === 0
     if (allOk && roots.gitDir && artifactsInput.length > 0) {
@@ -243,12 +221,12 @@ export async function handleVerify(opts, roots) {
     if (!governRes.ok) {
       ledger.verifiedHead = null
       ledger.status = 'verify-failed'
-      await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+      await updateTaskLedger(roots.mainRoot, taskId, (cur) => buildVerifyLedgerPatch(cur, ledger, { allOk, currentHead, hasVisualCheckFlag, e2eEvidenceInput, governFailed: true }), { createIfMissing: true, defaults: ledger })
       if (opts.json) process.stdout.write(`${JSON.stringify(governRes, null, 2)}\n`)
       process.stderr.write(`${governRes.message}\n`)
       return { exitCode: governRes.exitCode ?? EXIT.FACT }
     }
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => buildVerifyLedgerPatch(cur, ledger, { allOk, currentHead, hasVisualCheckFlag, e2eEvidenceInput }), { createIfMissing: true, defaults: ledger })
     await emitFlowSignal(roots, { category: allOk ? 'tests' : 'docs', module: 'workflow', pattern: allOk ? `verify.${mode}.pass` : `verify.${mode}.doc-static-fail`, severity: docOk ? 'info' : 'medium', source: 'flow-verify', file: docStaticRes?.errors?.[0]?.file ?? '', taskId, message: allOk ? `verify (${mode}) explicit-none pass` : `verify (${mode}) explicit-none failed` })
     if (!docOk) {
       const msg = `BLOCKED_STATIC_DOC_CHECK_FAILED: 无 CI 低风险静态必检未通过：${docStaticRes.errors.map((e) => e.message).slice(0, 3).join('；')}`
@@ -281,6 +259,20 @@ export async function handleVerify(opts, roots) {
     }
   }
 
+  let hostArtifactVerified = false
+  if (!cmd && !reusedSmokeGate && mode === 'smoke' && !isExplicitNone && artifactsInput.length > 0) {
+    preRunSnap = preRunSnap ?? await computeVerifyPolicy()
+    const artNorm = normalizeArtifactRecords({ repoRoot: implRoot, artifacts: artifactsInput })
+    const artVis = validateArtifactsAndVisual({
+      repoRoot: implRoot, artifacts: artifactsInput, visualFilesChanged: preRunSnap.policy.visualFilesChanged,
+      visualCheckedRaw: visualCheckedRawInput, observationSummary: e2eEvidenceInput, visualBlockedReason: visualBlockedReasonInput,
+    })
+    if (artNorm.ok && artVis.ok && isHostArtifactSmokeVerified({ artifactRecords: artNorm.records, e2eEvidence: e2eEvidenceInput })) {
+      hostArtifactVerified = true
+      cmd = 'host-artifact-verified'
+    }
+  }
+
   if (!cmd && !reusedSmokeGate) {
     if (mode === 'smoke' && !isExplicitNone) {
       const { policy } = preRunSnap ?? await computeVerifyPolicy()
@@ -309,17 +301,16 @@ export async function handleVerify(opts, roots) {
   let targetTip = null
   if (reusedSmokeGate) {
     cmd = reusedSmokeGate.cmd ?? (cmd || 'smoke (reused-on-head)')
-  } else if (cmd.includes('{target}')) {
-    if (rawTarget) {
-      const safeTarget = /\s/.test(rawTarget) ? `"${rawTarget}"` : rawTarget
-      cmd = cmd.replace(/\{target\}/g, safeTarget)
-    } else if (mode === 'quick') {
-      cmd = cmd.replace(/\s*(?:--[A-Za-z0-9_-]+(?:=|\s+)|-[A-Za-z]\s+)?\{target\}\s*/g, ' ').replace(/\s+/g, ' ').trim()
-      targetTip = '提示：quick 分层未传入 --target <path>，已省略 {target} 执行；单测迭代建议传 --target <path> 缩窄范围。'
-    } else {
+  } else if (TARGET_PLACEHOLDER_RE.test(cmd)) {
+    const applied = applyTargetPlaceholder(cmd, rawTarget, { stripIfMissing: mode === 'quick' })
+    if (applied === null) {
       await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: `verify.${mode}.missing-target`, severity: 'low', source: 'flow-verify', message: `missing --target for ${mode}`, taskId })
       process.stderr.write(`MISSING_TARGET_ARG: 验证命令 "${cmd}" 含 {target} 占位符，请追加 --target <file> 指定单测文件或用例。\n`)
       return { exitCode: EXIT.ACTION }
+    }
+    cmd = applied
+    if (!rawTarget && mode === 'quick') {
+      targetTip = '提示：quick 分层未传入 --target <path>，已省略 {target} 执行；单测迭代建议传 --target <path> 缩窄范围。'
     }
   }
 
@@ -349,14 +340,14 @@ export async function handleVerify(opts, roots) {
   if (preRunPrecheck?.blocked) {
     const preMsg = `${preRunPrecheck.code ?? 'BLOCKED_VERIFY_PRECHECK'}: ${preRunPrecheck.reason ?? preRunPrecheck.message ?? '实证前置校验未通过'}`
     process.stderr.write(`${preMsg}\n`)
-    return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: preRunPrecheck }, finalExit: preRunPrecheck.exitCode ?? EXIT.FACT })
+    return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: preRunPrecheck }, finalExit: preRunPrecheck.exitCode ?? EXIT.FACT, updateTaskLedger })
   }
   const tRunStart = Date.now()
-  const runRes = reusedSmokeGate
+  const runRes = (reusedSmokeGate || hostArtifactVerified)
     ? { ok: true, code: 0, stdout: '', stderr: '' }
     : await execShellCommand(cmd, implRoot, { timeout: timeoutMs, env: envForCmd(cmd) })
-  const runDurationMs = reusedSmokeGate ? (reusedSmokeGate.durationMs ?? 0) : (Date.now() - tRunStart)
-  const { currentHead, dirty, stStdout, changedFiles, policy, diffText } = reusedSmokeGate
+  const runDurationMs = reusedSmokeGate ? (reusedSmokeGate.durationMs ?? 0) : (hostArtifactVerified ? 0 : (Date.now() - tRunStart))
+  const { currentHead, dirty, stStdout, changedFiles, policy, diffText } = (reusedSmokeGate || hostArtifactVerified)
     ? prePolicySnap
     : await computeVerifyPolicy()
   let smokeCmdUsed = mode === 'smoke' ? cmd : null
@@ -400,7 +391,7 @@ export async function handleVerify(opts, roots) {
   const finalExit = !execOk && runRes.ok && smokeRunRes && !smokeRunRes.ok ? (smokeRunRes.code || 1) : evRec.overallExit
   // 前置预检拦下时，实证已经写不进去，剩下的 ledger 收尾与输出都按「未通过」走。
   if (evRec.precheck?.blocked) {
-    return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit })
+    return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit, updateTaskLedger })
   }
   let e2eFailureReport = null
   if ((mode === 'smoke' || smokeExecuted) && smokeRunRes && !smokeRunRes.ok) {
@@ -440,12 +431,12 @@ export async function handleVerify(opts, roots) {
   if (!governRes.ok) {
     ledger.verifiedHead = null
     ledger.status = 'verify-failed'
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => buildVerifyLedgerPatch(cur, ledger, { allOk, currentHead, hasVisualCheckFlag, e2eEvidenceInput, governFailed: true }), { createIfMissing: true, defaults: ledger })
     if (opts.json) process.stdout.write(`${JSON.stringify(governRes, null, 2)}\n`)
     process.stderr.write(`${governRes.message}\n`)
     return { exitCode: governRes.exitCode ?? EXIT.FACT }
   }
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => buildVerifyLedgerPatch(cur, ledger, { allOk, currentHead, hasVisualCheckFlag, e2eEvidenceInput }), { createIfMissing: true, defaults: ledger })
   const verifyDrift = await computeMainDriftIntersection({ mainRoot: roots.mainRoot, workRoot: implRoot, baseBranch: ledger.baseBranch, baseSha: ledger.baseSha, changedFiles })
   if (verifyDrift.warning && !opts.json) process.stderr.write(`[提醒] ${verifyDrift.warning.message}\n`)
   await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: allOk ? `verify.${mode}.pass` : `verify.${mode}.fail`, severity: allOk ? 'info' : 'high', source: 'flow-verify', file: docStaticRes?.errors?.[0]?.file ?? pickSignalBlameFile(changedFiles, ''), taskId, message: `verify (${mode}) exit=${finalExit}: ${redactDiagnosticText(cmd, 240)}`, meta: { riskTier: policy.riskTier, target: rawTarget } })
@@ -610,7 +601,10 @@ export async function handleSubmit(opts, roots) {
     }
     ledger.lastSubmittedHead = currentHead
     ledger.status = 'local-ready'
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+      ...cur, visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
+      lastSubmittedHead: currentHead, status: 'local-ready',
+    }), { createIfMissing: true, defaults: ledger })
     const submitNext = buildSubmitNextSteps({ taskId, role: ledger.role, policy, nextRound, hasDevReview })
     if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, reviewSlotSync }, submitNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
@@ -664,7 +658,10 @@ export async function handleSubmit(opts, roots) {
     ledger.status = ledger.role === 'contributor-fork' ? 'awaiting-upstream-merge' : 'submitted'
     ledger.deferredPush = deferredPush
     ledger.deferredPushReason = deferredPushReason
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+      ...cur, visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
+      lastSubmittedHead: currentHead, status: ledger.status, deferredPush, deferredPushReason,
+    }), { createIfMissing: true, defaults: ledger })
     const submitNext = buildSubmitNextSteps({ taskId, role: ledger.role, policy, nextRound, hasDevReview })
     if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, providerId: ledger.providerId, status: ledger.status, deferredPush, deferredPushReason, head: currentHead, pushRemote, reviewSlotSync }, submitNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
@@ -771,7 +768,15 @@ export async function handleSubmit(opts, roots) {
 
   ledger.lastSubmittedHead = currentHead
   ledger.status = ledger.role === 'contributor-fork' ? 'awaiting-upstream-merge' : 'submitted'
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur,
+    visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
+    ...(ledger.prNumber ? { prNumber: ledger.prNumber } : {}),
+    ...(ledger.prUrl !== undefined ? { prUrl: ledger.prUrl } : {}),
+    ...(ledger.prState ? { prState: ledger.prState } : {}),
+    ...(ledger.prTitleSource ? { prTitleSource: ledger.prTitleSource } : {}),
+    lastSubmittedHead: currentHead, status: ledger.status,
+  }), { createIfMissing: true, defaults: ledger })
   const submitNext = buildSubmitNextSteps({ taskId, role: ledger.role, policy, nextRound, hasDevReview })
   if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, status: ledger.status, head: currentHead, prResult, commentResults, reviewSlotSync }, submitNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   else {

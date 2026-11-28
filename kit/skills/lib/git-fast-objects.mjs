@@ -232,6 +232,45 @@ export function readGitBlobTextFast(gitCommonDir, sha) {
   return obj.bodyBuf.toString('utf8').replace(/\r\n/g, '\n')
 }
 
+/** 零子进程沿 commit -> tree 读取 `commitSha:relPath` 的 UTF-8 文本；确认不存在返回 `{ exists: false }`，无法解析返回 `null`。 */
+export function readGitTreeBlobTextFast(gitCommonDir, commitSha, relPath) {
+  if (!gitCommonDir || !commitSha || !relPath) return null
+  const commit = readGitObjectFast(gitCommonDir, commitSha)
+  if (!commit || commit.type !== 'commit') return null
+  const treeM = /^tree ([0-9a-f]{40})$/m.exec(commit.bodyBuf.toString('utf8'))
+  if (!treeM) return null
+  const parts = posixPath(relPath).replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+  if (parts.length === 0) return { exists: false, text: null }
+  let curTreeSha = treeM[1]
+  for (let idx = 0; idx < parts.length; idx += 1) {
+    const treeObj = readGitObjectFast(gitCommonDir, curTreeSha)
+    if (!treeObj || treeObj.type !== 'tree') return null
+    const buf = treeObj.bodyBuf
+    let off = 0
+    let hit = null
+    while (off < buf.length) {
+      const sp = buf.indexOf(0x20, off)
+      if (sp <= off) return null
+      const mode = buf.subarray(off, sp).toString('ascii')
+      const nul = buf.indexOf(0, sp + 1)
+      if (nul < 0 || nul + 21 > buf.length) return null
+      const name = buf.subarray(sp + 1, nul).toString('utf8')
+      const shaHex = buf.subarray(nul + 1, nul + 21).toString('hex')
+      off = nul + 21
+      if (name === parts[idx]) { hit = { mode, shaHex }; break }
+    }
+    if (!hit) return { exists: false, text: null }
+    if (idx === parts.length - 1) {
+      if (hit.mode === '40000' || hit.mode === '040000') return { exists: false, text: null }
+      const txt = readGitBlobTextFast(gitCommonDir, hit.shaHex)
+      return txt === null ? null : { exists: true, text: txt }
+    }
+    if (hit.mode !== '40000' && hit.mode !== '040000') return { exists: false, text: null }
+    curTreeSha = hit.shaHex
+  }
+  return { exists: false, text: null }
+}
+
 /** 零子进程检查仓库是否存在任意 tag（reftable 或异常返回 null 交由 CLI 回退）。 */
 export function hasAnyTagFast(gitCommonDir) {
   if (!gitCommonDir || existsSync(join(gitCommonDir, 'reftable'))) return null

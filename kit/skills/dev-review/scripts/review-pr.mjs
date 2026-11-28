@@ -4,7 +4,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块与 ../../lib/）。
  */
 
-import { writeTaskLedger } from '../../lib/ledger.mjs'
+import { updateTaskLedgerSync } from '../../lib/ledger.mjs'
 import { gitRun } from '../../lib/git.mjs'
 import { readGitConfigFast } from '../../lib/git-fast.mjs'
 import { NON_API_CLIENT_TIERS } from '../../lib/github-client.mjs'
@@ -261,7 +261,15 @@ export async function resolvePrForReviewPack({ mainRoot, roots, prNo, task, opts
       if (pr.state) task.prState = pr.state
       task.prContext = nextPrContext
       task.prContextUnavailable = null
-      writeTaskLedger(mainRoot, task)
+      updateTaskLedgerSync(mainRoot, task.taskId, (cur) => ({
+        ...(cur ?? {}),
+        prBaseSha: baseRefOid,
+        prHeadSha: headRefOid,
+        ...(pr.url ? { prUrl: pr.url } : {}),
+        ...(pr.state ? { prState: pr.state } : {}),
+        prContext: nextPrContext,
+        prContextUnavailable: null,
+      }), { createIfMissing: true, defaults: task })
     }
   }
 

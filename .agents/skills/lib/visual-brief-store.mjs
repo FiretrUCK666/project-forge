@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseDocFilename } from './doc-frontmatter.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { stripHomedirLeaks } from './git-core.mjs'
-import { posixPath, readJsonSafe, readTextSafe, sha256Text, writeJsonAtomic } from './git.mjs'
+import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLockSync, writeJsonAtomic } from './git.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 import { listTaskLedgers } from './ledger.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
@@ -32,7 +32,19 @@ const TERMINAL_DOC_STATUSES = new Set(['implemented', 'done', 'archived', 'super
 export function resolveBriefsDir(mainRoot) {
   const root = resolve(String(mainRoot || process.cwd()))
   const gitCommonDir = resolveCommonGitDir(root)
-  return gitCommonDir ? join(gitCommonDir, 'project-forge-flow', 'briefs') : join(root, '.worktrees', '.state', 'briefs')
+  return gitCommonDir ? join(resolveFlowStateRoot(gitCommonDir, root), 'briefs') : join(root, '.worktrees', '.state', 'briefs')
+}
+
+export function resolveBriefLockPath(mainRoot, briefKey = null) {
+  const root = resolve(String(mainRoot || process.cwd()))
+  const gitCommonDir = resolveCommonGitDir(root)
+  const locksDir = gitCommonDir ? join(resolveFlowStateRoot(gitCommonDir, root), 'locks') : join(root, '.worktrees', '.state', 'locks')
+  return join(locksDir, briefKey ? `brief-${sanitizeBriefKey(briefKey)}.lock` : 'briefs.lock')
+}
+
+export function withBriefLockSync(mainRoot, briefKey, fn, { alreadyHeld = false } = {}) {
+  if (alreadyHeld) return fn()
+  return withFileLockSync(resolveBriefLockPath(mainRoot, briefKey), fn)
 }
 
 export function sanitizeBriefKey(raw) {
@@ -301,82 +313,88 @@ export function buildRenderablePrototypes(mainRoot, briefKey, sidecarPrototypes 
   return out
 }
 
-export function moveBriefFiles({ mainRoot, fromKey, targetKey }) {
-  const dstPaths = resolveBriefPaths(mainRoot, targetKey)
-  if (fromKey && fromKey !== targetKey) {
-    const srcPaths = resolveBriefPaths(mainRoot, fromKey)
-    if (existsSync(srcPaths.prototypesDir)) {
-      mkdirSync(dstPaths.prototypesDir, { recursive: true })
-      for (const ent of readdirSync(srcPaths.prototypesDir, { withFileTypes: true })) {
-        if (ent.isFile()) copyFileSync(join(srcPaths.prototypesDir, ent.name), join(dstPaths.prototypesDir, ent.name))
+export function moveBriefFiles({ mainRoot, fromKey, targetKey, lockHeld = false }) {
+  return withBriefLockSync(mainRoot, null, () => {
+    const dstPaths = resolveBriefPaths(mainRoot, targetKey)
+    if (fromKey && fromKey !== targetKey) {
+      const srcPaths = resolveBriefPaths(mainRoot, fromKey)
+      if (existsSync(srcPaths.prototypesDir)) {
+        mkdirSync(dstPaths.prototypesDir, { recursive: true })
+        for (const ent of readdirSync(srcPaths.prototypesDir, { withFileTypes: true })) {
+          if (ent.isFile()) copyFileSync(join(srcPaths.prototypesDir, ent.name), join(dstPaths.prototypesDir, ent.name))
+        }
       }
+      rmSync(srcPaths.jsonPath, { force: true })
+      rmSync(srcPaths.htmlPath, { force: true })
+      rmSync(srcPaths.prototypesDir, { recursive: true, force: true })
     }
-    rmSync(srcPaths.jsonPath, { force: true })
-    rmSync(srcPaths.htmlPath, { force: true })
-    rmSync(srcPaths.prototypesDir, { recursive: true, force: true })
-  }
-  mkdirSync(dstPaths.dir, { recursive: true })
-  return dstPaths
+    mkdirSync(dstPaths.dir, { recursive: true })
+    return dstPaths
+  }, { alreadyHeld: lockHeld })
 }
 
-export function writeBriefSidecar(mainRoot, briefKey, sidecar) {
-  const paths = resolveBriefPaths(mainRoot, briefKey)
-  mkdirSync(paths.dir, { recursive: true })
-  writeJsonAtomic(paths.jsonPath, sidecar)
-  return paths
+export function writeBriefSidecar(mainRoot, briefKey, sidecar, { lockHeld = false } = {}) {
+  return withBriefLockSync(mainRoot, briefKey, () => {
+    const paths = resolveBriefPaths(mainRoot, briefKey)
+    mkdirSync(paths.dir, { recursive: true })
+    writeJsonAtomic(paths.jsonPath, sidecar)
+    return paths
+  }, { alreadyHeld: lockHeld })
 }
 
 /** 清理已终态归档或过期的仓外 Brief（供 `flow cleanup` / `flow abort` 调用）。 */
 export function pruneStaleBriefs(mainRoot, { maxAgeDays = 30, taskId = null } = {}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
-  const all = listBriefSidecars(effMain)
-  if (all.length === 0) return { pruned: [], kept: 0 }
-  const ledgers = listTaskLedgers(effMain, { includeTerminal: true, includePendingCleanup: true })
-  const ledgerByTask = new Map(ledgers.map((l) => [l.taskId, l]))
-  const allDocs = indexPlanDocs({ repoRoot: effMain, mainRoot: effMain, includeArchive: true, includeWorktrees: false, managedOnly: true })
-  const session = readSessionState(effMain)
-  const cutoffMs = Date.now() - Math.max(1, Number(maxAgeDays) || 30) * 24 * 3600 * 1000
-  const explicitTaskKey = taskId ? sanitizeBriefKey(taskId) : null
+  return withBriefLockSync(effMain, null, () => {
+    const all = listBriefSidecars(effMain)
+    if (all.length === 0) return { pruned: [], kept: 0 }
+    const ledgers = listTaskLedgers(effMain, { includeTerminal: true, includePendingCleanup: true })
+    const ledgerByTask = new Map(ledgers.map((l) => [l.taskId, l]))
+    const allDocs = indexPlanDocs({ repoRoot: effMain, mainRoot: effMain, includeArchive: true, includeWorktrees: false, managedOnly: true })
+    const session = readSessionState(effMain)
+    const cutoffMs = Date.now() - Math.max(1, Number(maxAgeDays) || 30) * 24 * 3600 * 1000
+    const explicitTaskKey = taskId ? sanitizeBriefKey(taskId) : null
 
-  const pruned = []
-  let kept = 0
-  for (const sc of all) {
-    let shouldPrune = false
-    if (explicitTaskKey && sc.kind !== 'master-prd' && (sc.taskId === taskId || sc.briefKey === explicitTaskKey || sc.parentBriefKey === explicitTaskKey)) {
-      shouldPrune = true
-    } else if (sc.kind === 'task' && sc.taskId) {
-      const led = ledgerByTask.get(sc.taskId)
-      const updatedMs = sc.updatedAt ? Date.parse(sc.updatedAt) : NaN
-      if (led && TERMINAL_TASK_STATUSES.has(String(led.status ?? '').toLowerCase())) shouldPrune = true
-      else if (!led && Number.isFinite(updatedMs) && updatedMs < cutoffMs) shouldPrune = true
-    } else if (sc.kind === 'master-prd' && sc.masterPrdRel) {
-      const prdDoc = allDocs.find((d) => d.kind === 'prd' && deriveMasterPrdBriefKey(d.rel) === sc.briefKey)
-      if (prdDoc && (prdDoc.archived || TERMINAL_DOC_STATUSES.has(prdDoc.status))) {
-        const hasActiveChild = ledgers.some((l) =>
-          l && !TERMINAL_TASK_STATUSES.has(String(l.status ?? '').toLowerCase())
-          && l.prdFile && deriveMasterPrdBriefKey(l.prdFile) === sc.briefKey)
-        if (!hasActiveChild) shouldPrune = true
-      }
-    } else if (sc.kind === 'topic') {
-      const tEntry = sc.topicId ? session?.topics?.[sc.topicId] : null
-      const updatedMs = sc.updatedAt ? Date.parse(sc.updatedAt) : NaN
-      const consumedLed = tEntry?.consumedByTaskId ? ledgerByTask.get(tEntry.consumedByTaskId) : null
-      const consumedByTarget = Boolean(taskId && tEntry?.consumedByTaskId === taskId)
-      const consumedByTerminal = Boolean(consumedLed && TERMINAL_TASK_STATUSES.has(String(consumedLed.status ?? '').toLowerCase()))
-      if (consumedByTarget || consumedByTerminal || tEntry?.consumedByTaskId || (Number.isFinite(updatedMs) && updatedMs < cutoffMs)) {
+    const pruned = []
+    let kept = 0
+    for (const sc of all) {
+      let shouldPrune = false
+      if (explicitTaskKey && sc.kind !== 'master-prd' && (sc.taskId === taskId || sc.briefKey === explicitTaskKey || sc.parentBriefKey === explicitTaskKey)) {
         shouldPrune = true
+      } else if (sc.kind === 'task' && sc.taskId) {
+        const led = ledgerByTask.get(sc.taskId)
+        const updatedMs = sc.updatedAt ? Date.parse(sc.updatedAt) : NaN
+        if (led && TERMINAL_TASK_STATUSES.has(String(led.status ?? '').toLowerCase())) shouldPrune = true
+        else if (!led && Number.isFinite(updatedMs) && updatedMs < cutoffMs) shouldPrune = true
+      } else if (sc.kind === 'master-prd' && sc.masterPrdRel) {
+        const prdDoc = allDocs.find((d) => d.kind === 'prd' && deriveMasterPrdBriefKey(d.rel) === sc.briefKey)
+        if (prdDoc && (prdDoc.archived || TERMINAL_DOC_STATUSES.has(prdDoc.status))) {
+          const hasActiveChild = ledgers.some((l) =>
+            l && !TERMINAL_TASK_STATUSES.has(String(l.status ?? '').toLowerCase())
+            && l.prdFile && deriveMasterPrdBriefKey(l.prdFile) === sc.briefKey)
+          if (!hasActiveChild) shouldPrune = true
+        }
+      } else if (sc.kind === 'topic') {
+        const tEntry = sc.topicId ? session?.topics?.[sc.topicId] : null
+        const updatedMs = sc.updatedAt ? Date.parse(sc.updatedAt) : NaN
+        const consumedLed = tEntry?.consumedByTaskId ? ledgerByTask.get(tEntry.consumedByTaskId) : null
+        const consumedByTarget = Boolean(taskId && tEntry?.consumedByTaskId === taskId)
+        const consumedByTerminal = Boolean(consumedLed && TERMINAL_TASK_STATUSES.has(String(consumedLed.status ?? '').toLowerCase()))
+        if (consumedByTarget || consumedByTerminal || tEntry?.consumedByTaskId || (Number.isFinite(updatedMs) && updatedMs < cutoffMs)) {
+          shouldPrune = true
+        }
+      }
+
+      if (shouldPrune) {
+        const p = resolveBriefPaths(effMain, sc.briefKey)
+        rmSync(p.jsonPath, { force: true })
+        rmSync(p.htmlPath, { force: true })
+        rmSync(p.prototypesDir, { recursive: true, force: true })
+        pruned.push(sc.briefKey)
+      } else {
+        kept += 1
       }
     }
-
-    if (shouldPrune) {
-      const p = resolveBriefPaths(effMain, sc.briefKey)
-      rmSync(p.jsonPath, { force: true })
-      rmSync(p.htmlPath, { force: true })
-      rmSync(p.prototypesDir, { recursive: true, force: true })
-      pruned.push(sc.briefKey)
-    } else {
-      kept += 1
-    }
-  }
-  return { pruned, kept }
+    return { pruned, kept }
+  })
 }

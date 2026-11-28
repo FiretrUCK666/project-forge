@@ -12,7 +12,7 @@ import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs
 import { buildMergeComments, formatAttribution, formatChangeRef } from '../../lib/docs.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { evaluateRemoteChecks } from '../../lib/gate-truth.mjs'
-import { detectInProgressGitOp, gitRun, gitStatusPorcelainZ, resolveDefaultBranch, samePath } from '../../lib/git.mjs'
+import { detectInProgressGitOp, gitRun, gitStatusPorcelainZ, resolveDefaultBranch, samePath, withMergeLock } from '../../lib/git.mjs'
 import { enforceSlotBoundary, resolveHostMode } from '../../lib/harness-context.mjs'
 import { readGitConfigFast, readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { collectImplementerHistory, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
@@ -561,6 +561,12 @@ function isConfirmedMergeResult(res) {
 }
 
 export async function handleMerge(opts, roots) {
+  return withMergeLock(roots.gitDir, roots.mainRoot, () => runHandleMergeLocked(opts, roots), {
+    alreadyHeld: Boolean(opts.mergeLockHeld),
+  })
+}
+
+async function runHandleMergeLocked(opts, roots) {
   const ctx = await resolveTaskContext(roots, opts)
   const { taskId, ledger } = ctx
 
@@ -657,8 +663,8 @@ export async function handleMerge(opts, roots) {
   } else if (ledger.branch || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || backend?.kind === 'generic-git' || backend?.kind === 'local-only') {
     const isGenericRemote = ledger.role === 'generic-git' || backend?.kind === 'generic-git'
     mergeRes = isGenericRemote
-      ? await backend.mergePr({ humanApproved: Boolean(opts['human-approved']), reason: opts.reason ?? '', ledger, branch: ledger.branch, baseBranch })
-      : await backend.mergePr({ ledger, mainRoot: roots.mainRoot, baseBranch, profile, evidence, policy, changedFiles: changed, runVerify: true, trialMerger: runTrialMerge })
+      ? await backend.mergePr({ humanApproved: Boolean(opts['human-approved']), reason: opts.reason ?? '', ledger, branch: ledger.branch, baseBranch, mergeLockHeld: true })
+      : await backend.mergePr({ ledger, mainRoot: roots.mainRoot, baseBranch, profile, evidence, policy, changedFiles: changed, runVerify: true, trialMerger: runTrialMerge, mergeLockHeld: true })
     if (mergeRes.blocked) {
       if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, ...mergeRes }, null, 2)}\n`)
       process.stderr.write(`${mergeRes.message}\n`)
@@ -699,7 +705,16 @@ export async function handleMerge(opts, roots) {
   }
   await runLifecycleGovernHook({ stage: 'merge', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
   await releaseGitClaimLease(roots.mainRoot, taskId, { remoteUrls, role: ledger.role, opts }).catch(() => null)
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur,
+    status: 'merged',
+    ...(mergeRes?.state === 'MERGED' || mergeRes?.merged === true ? { prState: 'MERGED' } : {}),
+    ...(ledger.humanApprovedStopLoss ? { humanApprovedStopLoss: true } : {}),
+    ...(ledger.humanApprovedReason ? { humanApprovedReason: ledger.humanApprovedReason } : {}),
+    mergedAt: ledger.mergedAt,
+    mergeComments,
+    ...(syncFailures.length > 0 ? { syncFailures: [...(Array.isArray(cur?.syncFailures) ? cur.syncFailures : []), ...syncFailures] } : {}),
+  }), { createIfMissing: true, defaults: ledger })
   markTriageConsumed(roots.mainRoot, { taskId, slug: ledger?.slug ?? null, terminal: true })
   const verifiedRemoteMerged = Boolean(
     mergeRes?.trialMerged

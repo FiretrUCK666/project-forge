@@ -6,7 +6,7 @@
  */
 
 import { existsSync, statSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { resolveExecutable } from '../../lib/exec.mjs'
@@ -18,15 +18,15 @@ import {
 import {
   LIKELY_DEFAULT_BRANCHES, gitLsFilesTextAndCode, gitRun, posixPath, readTextSafe, resolveDefaultBranch,
 } from '../../lib/git.mjs'
-import { resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import {
+  buildDirFileIndex, extractImportsForArch, resolveGoModules, resolveLocalImportTarget,
+} from '../../lib/import-graph.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
 import { CODE_EXT_RE, TEST_FILE_RE, isTestOrFixtureFile } from '../../lib/static-gates.mjs'
 import { extractSymbols } from '../../lib/symbol-index.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
-
-const IMPORT_SPEC_RE = /(?:^\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/gm
-const PY_FROM_RE = /^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z0-9_.]+)\s+import\b/gm
 
 function defaultBaseCandidates(def) {
   return [...new Set([
@@ -102,36 +102,11 @@ export function validatePackCliArgs(cli, subcommands) {
   if (hasStaged && (hasTask || hasPr || hasBase)) throw new Error('--staged 与 --task/--pr/--base 互斥，不能同时指定')
 }
 
-function resolveRelativeImport(repoRoot, fromRel, spec, fileSet) {
-  if (!spec.startsWith('./') && !spec.startsWith('../')) return null
-  const baseDir = dirname(join(repoRoot, fromRel))
-  const rawAbs = resolve(baseDir, spec)
-  const relFromRoot = relative(resolve(repoRoot), rawAbs)
-  if (!relFromRoot || relFromRoot.startsWith('..') || isAbsolute(relFromRoot)) return null
-  const relBase = posixPath(relFromRoot).replace(/^\/+/, '')
-  const cands = [
-    relBase,
-    `${relBase}.mjs`, `${relBase}.js`, `${relBase}.ts`, `${relBase}.tsx`, `${relBase}.cjs`, `${relBase}.py`,
-    `${relBase}/index.mjs`, `${relBase}/index.js`, `${relBase}/index.ts`,
-  ]
-  return cands.find((c) => fileSet.has(c)) ?? null
-}
-
-function extractImportsForFile(repoRoot, rel, text, fileSet) {
+function extractLocalDeps(rel, text, fileSet, { goModules, dirIndex }) {
   const targets = new Set()
-  for (const m of text.matchAll(IMPORT_SPEC_RE)) {
-    const resolved = resolveRelativeImport(repoRoot, rel, m[1].trim(), fileSet)
-    if (resolved) targets.add(resolved)
-  }
-  if (rel.endsWith('.py')) {
-    for (const m of text.matchAll(PY_FROM_RE)) {
-      const mod = m[1].replace(/^\.+/, '').replace(/\./g, '/')
-      if (!mod) continue
-      const dir = posixPath(dirname(rel))
-      const cands = [`${mod}.py`, `${dir}/${mod}.py`, `src/${mod}.py`]
-      const hit = cands.find((c) => fileSet.has(c))
-      if (hit) targets.add(hit)
-    }
+  for (const imp of extractImportsForArch(rel, text, goModules)) {
+    const resolved = resolveLocalImportTarget(imp.candidates, fileSet, { dirIndex })
+    if (resolved && resolved !== rel) targets.add(resolved)
   }
   return [...targets]
 }
@@ -152,13 +127,15 @@ export async function buildModuleNeighbors(repoRoot, changedFiles = []) {
   const scan = await gitLsFilesTextAndCode(repoRoot, { isGit: true })
   const codeFiles = scan.files.filter((f) => f.isText && CODE_EXT_RE.test(f.rel) && !isToolOwnedPath(f.rel))
   const fileSet = new Set(codeFiles.map((f) => f.rel))
+  const goModules = resolveGoModules(repoRoot)
+  const dirIndex = buildDirFileIndex(fileSet)
   const outgoingMap = new Map()
   const incomingMap = new Map()
 
   for (const rel of changedCode.slice(0, 20)) {
     const txt = readTextSafe(join(repoRoot, rel), 256 * 1024)
     if (!txt) continue
-    for (const dep of extractImportsForFile(repoRoot, rel, txt, fileSet)) {
+    for (const dep of extractLocalDeps(rel, txt, fileSet, { goModules, dirIndex })) {
       if (changedSet.has(dep) || outgoingMap.has(dep)) continue
       outgoingMap.set(dep, { file: dep, relation: 'imports', via: rel, symbols: readPublicSymbols(repoRoot, dep) })
     }
@@ -168,7 +145,7 @@ export async function buildModuleNeighbors(repoRoot, changedFiles = []) {
     if (changedSet.has(f.rel) || isTestOrFixtureFile(f.rel) || incomingMap.size >= 12) continue
     const txt = readTextSafe(f.full, 128 * 1024)
     if (!txt) continue
-    const deps = extractImportsForFile(repoRoot, f.rel, txt, fileSet)
+    const deps = extractLocalDeps(f.rel, txt, fileSet, { goModules, dirIndex })
     const hit = deps.find((d) => changedSet.has(d))
     if (hit && !incomingMap.has(f.rel)) {
       incomingMap.set(f.rel, { file: f.rel, relation: 'imported-by', via: hit, symbols: readPublicSymbols(repoRoot, f.rel) })
@@ -260,13 +237,27 @@ export async function assembleReviewContext({ reviewRoot, mainRoot, gitDir, diff
   let resolvedBaseSha = null
   let effectiveHeadSha = headSha
   if (matchedToolsRaw.length > 0) {
+    const revGitDir = resolveGitDirFast(reviewRoot)
     if (!effectiveHeadSha) {
-      const hr = await gitRun(reviewRoot, ['--no-optional-locks', 'rev-parse', 'HEAD'])
-      effectiveHeadSha = hr.ok ? hr.stdout.trim() : null
+      effectiveHeadSha = (revGitDir ? readHeadFast(revGitDir, gitDir)?.oid : null) ?? null
+      if (!effectiveHeadSha) {
+        const hr = await gitRun(reviewRoot, ['--no-optional-locks', 'rev-parse', 'HEAD'])
+        effectiveHeadSha = hr.ok ? hr.stdout.trim() : null
+      }
     }
     if (baseRef) {
-      const br = await gitRun(reviewRoot, ['--no-optional-locks', 'rev-parse', '--verify', baseRef])
-      if (br.ok) resolvedBaseSha = br.stdout.trim()
+      const refDir = gitDir || revGitDir
+      if (refDir && !/[~^:@]/.test(baseRef)) {
+        resolvedBaseSha = /^[0-9a-f]{40,64}$/i.test(baseRef)
+          ? baseRef
+          : (resolveRefShaFast(refDir, baseRef.startsWith('refs/') ? baseRef : `refs/heads/${baseRef}`)
+            ?? resolveRefShaFast(refDir, `refs/remotes/${baseRef}`)
+            ?? null)
+      }
+      if (!resolvedBaseSha) {
+        const br = await gitRun(reviewRoot, ['--no-optional-locks', 'rev-parse', '--verify', baseRef])
+        if (br.ok) resolvedBaseSha = br.stdout.trim()
+      }
     }
   }
   const changedFilesSet = new Set(changedFiles)

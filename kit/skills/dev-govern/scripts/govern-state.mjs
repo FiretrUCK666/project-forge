@@ -13,7 +13,7 @@ import { printNextStep, resolveAvailableSkills } from '../../lib/cli.mjs'
 import {
   LIKELY_DEFAULT_BRANCHES, ensureWorktreesIgnored, gitDiffNameStatusZ,
   gitRun, gitStatusPorcelainZ, isMacOsJunkPath, posixPath, readJsonSafe,
-  resolveDefaultBranch, writeAtomic, writeJsonAtomic,
+  resolveDefaultBranch, updateJsonLockedSync,
 } from '../../lib/git.mjs'
 import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { detectGitModeMarkers } from '../../lib/platform.mjs'
@@ -52,7 +52,7 @@ export async function saveBaseline(mainRoot, gitDir, isGit, findings, headSha) {
     schemaVersion: 1, savedAt: new Date().toISOString(), headSha: headSha ?? null, count: findings.length,
     findings: findings.map((f) => ({ id: f.id, category: f.category, severity: f.severity, file: f.file ?? '', fingerprint: findingFingerprint(f) })),
   }
-  writeJsonAtomic(path, payload)
+  updateJsonLockedSync(path, () => payload)
   return { path: posixPath(path), count: findings.length, savedAt: payload.savedAt }
 }
 
@@ -181,26 +181,34 @@ export function countBySeverity(findings) {
 
 export async function updateLoopState(mainRoot, gitDir, isGit, findings, writeState) {
   const statePath = loopStatePath(mainRoot)
-  const prev = readJsonSafe(statePath) ?? { rounds: [] }
-  const nextRound = (Array.isArray(prev.rounds) ? prev.rounds.length : 0) + 1
   const counts = countBySeverity(findings)
-  const snapshot = {
-    round: nextRound,
-    timestamp: new Date().toISOString(),
-    totalFindings: findings.length,
-    counts,
-    topIds: findings.slice(0, 10).map((f) => f.id),
-  }
-  const state = {
-    updatedAt: snapshot.timestamp,
-    currentRound: nextRound,
-    rounds: [...(Array.isArray(prev.rounds) ? prev.rounds : []), snapshot],
+  const topIds = findings.slice(0, 10).map((f) => f.id)
+  const buildState = (prev) => {
+    const prevRounds = Array.isArray(prev?.rounds) ? prev.rounds : []
+    const nextRound = prevRounds.length + 1
+    const snapshot = {
+      round: nextRound,
+      timestamp: new Date().toISOString(),
+      totalFindings: findings.length,
+      counts,
+      topIds,
+    }
+    return {
+      snapshot,
+      state: { updatedAt: snapshot.timestamp, currentRound: nextRound, rounds: [...prevRounds, snapshot] },
+    }
   }
   if (writeState) {
     if (isGit) await ensureWorktreesIgnored(mainRoot, gitDir)
-    writeAtomic(statePath, `${JSON.stringify(state, null, 2)}\n`)
+    let out = null
+    updateJsonLockedSync(statePath, (prev) => {
+      out = buildState(prev)
+      return out.state
+    }, { defaultValue: { rounds: [] } })
+    return { statePath: posixPath(statePath), state: out.state, snapshot: out.snapshot }
   }
-  return { statePath: posixPath(statePath), state, snapshot }
+  const out = buildState(readJsonSafe(statePath) ?? { rounds: [] })
+  return { statePath: posixPath(statePath), state: out.state, snapshot: out.snapshot }
 }
 
 function normalizePatternFromFindingId(id) {
@@ -642,8 +650,7 @@ export function governStatePath(mainRoot) {
   return join(mainRoot, '.worktrees', '.state', 'govern-state.json')
 }
 
-export function loadGovernState(mainRoot) {
-  const raw = readJsonSafe(governStatePath(mainRoot))
+function normalizeGovernState(raw) {
   return {
     schemaVersion: 1,
     lastAudit: raw?.lastAudit ?? null,
@@ -654,47 +661,55 @@ export function loadGovernState(mainRoot) {
   }
 }
 
-async function saveGovernState(mainRoot, gitDir, isGit, state) {
+export function loadGovernState(mainRoot) {
+  return normalizeGovernState(readJsonSafe(governStatePath(mainRoot)))
+}
+
+async function updateGovernState(mainRoot, gitDir, isGit, mutator) {
   if (isGit) await ensureWorktreesIgnored(mainRoot, gitDir)
   const path = governStatePath(mainRoot)
-  writeJsonAtomic(path, { ...state, updatedAt: new Date().toISOString() })
-  return posixPath(path)
+  const state = updateJsonLockedSync(path, (raw) => {
+    const cur = normalizeGovernState(raw)
+    mutator(cur)
+    return { ...cur, updatedAt: new Date().toISOString() }
+  })
+  return { statePath: posixPath(path), state }
 }
 
 export async function recordGovernAuditCheckpoint(mainRoot, gitDir, isGit, entry = {}) {
-  const state = loadGovernState(mainRoot)
-  state.lastAudit = {
-    at: new Date().toISOString(),
-    headSha: entry.headSha ?? null,
-    changed: Boolean(entry.changed),
-    taskId: entry.taskId ?? null,
-    counts: entry.counts ?? {},
-    findingsCount: Number(entry.findingsCount ?? 0),
-  }
-  const statePath = await saveGovernState(mainRoot, gitDir, isGit, state)
+  const { statePath, state } = await updateGovernState(mainRoot, gitDir, isGit, (cur) => {
+    cur.lastAudit = {
+      at: new Date().toISOString(),
+      headSha: entry.headSha ?? null,
+      changed: Boolean(entry.changed),
+      taskId: entry.taskId ?? null,
+      counts: entry.counts ?? {},
+      findingsCount: Number(entry.findingsCount ?? 0),
+    }
+  })
   return { statePath, lastAudit: state.lastAudit }
 }
 
 export async function recordGovernRetroCheckpoint(mainRoot, gitDir, isGit, entry = {}) {
-  const state = loadGovernState(mainRoot)
-  state.lastRetro = {
-    at: new Date().toISOString(),
-    taskId: entry.taskId ?? null,
-    auto: Boolean(entry.auto),
-    signalCount: Number(entry.signalCount ?? 0),
-    tier1Count: Number(entry.tier1Count ?? 0),
-    tier2Count: Number(entry.tier2Count ?? 0),
-    tier3Count: Number(entry.tier3Count ?? 0),
-  }
-  if (entry.tier1Escalations && typeof entry.tier1Escalations === 'object') {
-    state.tier1Escalations = { ...state.tier1Escalations, ...entry.tier1Escalations }
-  }
-  if (Array.isArray(entry.tier3Fallbacks)) {
-    const byFp = new Map(state.tier3Fallbacks.map((x) => [x.fingerprint || x.text, x]))
-    for (const item of entry.tier3Fallbacks) byFp.set(item.fingerprint || item.text, item)
-    state.tier3Fallbacks = [...byFp.values()].slice(-50)
-  }
-  const statePath = await saveGovernState(mainRoot, gitDir, isGit, state)
+  const { statePath, state } = await updateGovernState(mainRoot, gitDir, isGit, (cur) => {
+    cur.lastRetro = {
+      at: new Date().toISOString(),
+      taskId: entry.taskId ?? null,
+      auto: Boolean(entry.auto),
+      signalCount: Number(entry.signalCount ?? 0),
+      tier1Count: Number(entry.tier1Count ?? 0),
+      tier2Count: Number(entry.tier2Count ?? 0),
+      tier3Count: Number(entry.tier3Count ?? 0),
+    }
+    if (entry.tier1Escalations && typeof entry.tier1Escalations === 'object') {
+      cur.tier1Escalations = { ...cur.tier1Escalations, ...entry.tier1Escalations }
+    }
+    if (Array.isArray(entry.tier3Fallbacks)) {
+      const byFp = new Map(cur.tier3Fallbacks.map((x) => [x.fingerprint || x.text, x]))
+      for (const item of entry.tier3Fallbacks) byFp.set(item.fingerprint || item.text, item)
+      cur.tier3Fallbacks = [...byFp.values()].slice(-50)
+    }
+  })
   return { statePath, lastRetro: state.lastRetro, tier1Escalations: state.tier1Escalations }
 }
 
@@ -706,10 +721,10 @@ export async function recordGovernSkip({ mainRoot, gitDir, isGit, taskId = null,
   if (!cleanReason) return { ok: false, error: '--skip-govern requires non-empty --reason "<text>"' }
   const reasonCheck = evaluateReleaseReason(cleanReason, { subject: '跳过治理巡检的理由' })
   if (!reasonCheck.ok) return { ok: false, error: `BLOCKED_SHALLOW_OVERRIDE_REASON: ${reasonCheck.reason}` }
-  const state = loadGovernState(mainRoot)
   const record = { at: new Date().toISOString(), taskId, stage, reason: cleanReason, by }
-  state.skips = [...state.skips, record].slice(-100)
-  const statePath = await saveGovernState(mainRoot, gitDir, isGit, state)
+  const { statePath } = await updateGovernState(mainRoot, gitDir, isGit, (cur) => {
+    cur.skips = [...cur.skips, record].slice(-100)
+  })
   const sig = await appendGovernSignal({
     mainRoot, gitDir, isGit, category: 'hygiene', module: 'dev-govern',
     pattern: 'govern.skipped', ruleId: `govern.skip.${stage}`, defectClass: 'suppression-bypass',

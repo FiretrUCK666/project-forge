@@ -7,10 +7,10 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { execShellCommand, gitRun, gitStatusPorcelainZ, readTextSafe, resolveDefaultBranch } from '../../lib/git.mjs'
-import { isAncestorLinearFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import { execShellCommand, gitRun, gitStatusPorcelainZ, readTextSafe, resolveDefaultBranch, withMergeLock } from '../../lib/git.mjs'
+import { isAncestorLinearFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { sanitizeTaskId } from '../../lib/ledger.mjs'
-import { isProfileExplicitNone, resolveTierCommand } from '../../lib/profile.mjs'
+import { applyTargetPlaceholder, isProfileExplicitNone, resolveTierCommand } from '../../lib/profile.mjs'
 import { runLowRiskDocStaticCheck } from '../../lib/workflow-policy.mjs'
 import { mountSharedDeps, unmountSharedDeps } from './worktree-deps.mjs'
 
@@ -25,17 +25,7 @@ function pickTrialVerifyCommand({ policy, profile, evidence, ledger }) {
     if (g && g.exitCode === 0 && g.cmd && g.cmd !== 'none (explicitly disabled)') cmd = g.cmd
   }
   if (!cmd) return null
-  if (cmd.includes('{target}')) {
-    if (ledger?.verifiedTarget) {
-      const safe = /\s/.test(ledger.verifiedTarget) ? `"${ledger.verifiedTarget}"` : ledger.verifiedTarget
-      cmd = cmd.replace(/\{target\}/g, safe)
-    } else if (tier === 'quick') {
-      cmd = cmd.replace(/\s*(?:--[A-Za-z0-9_-]+(?:=|\s+)|-[A-Za-z]\s+)?\{target\}\s*/g, ' ').replace(/\s+/g, ' ').trim()
-    } else {
-      return null
-    }
-  }
-  return cmd
+  return applyTargetPlaceholder(cmd, ledger?.verifiedTarget, { stripIfMissing: tier === 'quick' })
 }
 
 async function cleanupTrialWorktree(mainRoot, tmpAbs, tmpRel, { prune = false } = {}) {
@@ -70,6 +60,7 @@ async function cleanupTrialWorktree(mainRoot, tmpAbs, tmpRel, { prune = false } 
  */
 export async function runTrialMerge({
   mainRoot,
+  gitDir = null,
   ledger,
   baseBranch = null,
   profile = null,
@@ -77,8 +68,11 @@ export async function runTrialMerge({
   policy = null,
   changedFiles = [],
   runVerify = true,
+  mergeLockHeld = false,
 } = {}) {
-  const targetBase = baseBranch ?? ledger?.baseBranch ?? await resolveDefaultBranch(mainRoot, { strict: true })
+  const gitCommonDir = gitDir ?? resolveCommonGitDir(mainRoot)
+  return withMergeLock(gitCommonDir, mainRoot, async () => {
+    const targetBase = baseBranch ?? ledger?.baseBranch ?? await resolveDefaultBranch(mainRoot, { strict: true })
   if (!targetBase) {
     return {
       ok: false,
@@ -279,13 +273,14 @@ export async function runTrialMerge({
     if (!casRes.ok) throw new Error(`试合通过但 CAS 更新 ${baseRefName} 失败：${casRes.stderr}`)
   }
 
-  return {
-    ok: true,
-    localMerge: true,
-    trialMerged: true,
-    branch,
-    into: targetBase,
-    oldBaseSha,
-    mergedSha,
-  }
+    return {
+      ok: true,
+      localMerge: true,
+      trialMerged: true,
+      branch,
+      into: targetBase,
+      oldBaseSha,
+      mergedSha,
+    }
+  }, { alreadyHeld: Boolean(mergeLockHeld) })
 }

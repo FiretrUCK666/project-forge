@@ -4,6 +4,7 @@ import { sha256Text } from './git-core.mjs'
 import { escapeHtml, escapeJsonForScript, escapeXml } from './visual-layout.mjs'
 import { buildStylesCss } from './visual-render-assets.mjs'
 import { buildClientCoreScript } from './visual-render-client.mjs'
+import { buildClientCameraScript } from './visual-render-client-camera.mjs'
 import { buildClientDiagramsScript } from './visual-render-client-diagrams.mjs'
 import {
   MAX_PROTOTYPE_SRCDOC_BYTES,
@@ -66,23 +67,31 @@ function renderSvgHostsHtml(activeTabs, tree, couplingMap, isBrief) {
   }).join('')
 }
 
+function renderRoleLegendHtml(roleLegend = []) {
+  const list = Array.isArray(roleLegend) ? roleLegend.filter((r) => r && Number(r.count) >= 1) : []
+  if (list.length === 0) return ''
+  return `<div id="pf-role-legend" class="pf-role-legend is-folded"><button type="button" class="pf-btn-icon" id="btn-legend-fold" data-act="toggle-legend" title="图例 (L)">图例 (${list.length})</button><div class="pf-role-list"></div></div>`
+}
+
 function renderCanvasDockHtml(hasActiveDiff) {
-  const svgIco = (d) => `<svg class="pf-ico" viewBox="0 0 16 16">${d}</svg>`
-  return '<div class="pf-hud-dock" role="toolbar" aria-label="画布工具栏">'
-    + `<button type="button" class="pf-btn-icon is-active" id="btn-reach-mode" data-act="toggle-reach" title="多跳波及追踪">${svgIco('<circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/>')}<span class="pf-dock-lbl">追踪波及</span></button>`
-    + `<button type="button" class="pf-btn-icon" id="btn-route-mode" data-act="toggle-route" title="双节点路径探测 (R)">${svgIco('<circle cx="3.5" cy="12.5" r="2"/><circle cx="12.5" cy="3.5" r="2"/><path d="M5.5 12.5h2.5a2 2 0 0 0 2-2V5.5a2 2 0 0 1 2-2"/>')}<span class="pf-dock-lbl">路径探测</span></button>`
-    + `<button type="button" class="pf-btn-icon" id="btn-edge-mode" data-act="toggle-edges" title="切换连线密度：标准 / 仅聚焦">${svgIco('<path d="M2.5 4h11M2.5 8h7M2.5 12h11"/>')}<span class="pf-dock-lbl" id="edge-mode-lbl">连线：标准</span></button>`
-    + `<button type="button" class="pf-btn-icon" id="btn-zoom-selected" data-act="zoom-node" title="居中放大当前选中节点" disabled>${svgIco('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M7 5v4M5 7h4"/>')}<span class="pf-dock-lbl">放大选中</span></button>`
-    + (hasActiveDiff ? `<button type="button" class="pf-btn-icon" id="btn-only-diff" data-act="toggle-only-diff" title="仅突出变更与受波及模块"><span class="pf-dock-lbl">只看改动</span></button>` : '')
-    + `<button type="button" class="pf-btn-icon" id="btn-reset-layout" data-act="reset-layout" title="恢复拖拽前的默认布局" hidden>${svgIco('<path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 3v3h3"/>')}<span class="pf-dock-lbl">重置布局</span></button>`
+  const ico = (d) => `<svg class="pf-ico" viewBox="0 0 16 16">${d}</svg>`
+  const btn = (cls, attrs, body) => `<button type="button" class="pf-btn-icon${cls}" ${attrs}>${body}</button>`
+  return '<div class="pf-hud-dock" role="toolbar">'
+    + btn(' is-active', 'id="btn-reach-mode" data-act="toggle-reach"', `${ico('<circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/>')}<span class="pf-dock-lbl">追踪波及</span>`)
+    + btn('', 'id="btn-route-mode" data-act="toggle-route"', `${ico('<circle cx="3.5" cy="12.5" r="2"/><circle cx="12.5" cy="3.5" r="2"/><path d="M5.5 12.5h2.5a2 2 0 0 0 2-2V5.5a2 2 0 0 1 2-2"/>')}<span class="pf-dock-lbl">路径探测</span>`)
+    + btn('', 'id="btn-edge-mode" data-act="toggle-edges"', `${ico('<path d="M2.5 4h11M2.5 8h7M2.5 12h11"/>')}<span class="pf-dock-lbl" id="edge-mode-lbl">连线：标准</span>`)
+    + btn('', 'id="btn-wheel-mode" data-act="toggle-wheel-mode"', '<span class="pf-dock-lbl" id="wheel-mode-lbl">滚轮：自动</span>')
+    + btn('', 'id="btn-zoom-selected" data-act="zoom-node" disabled', `${ico('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M7 5v4M5 7h4"/>')}<span class="pf-dock-lbl">放大选中</span>`)
+    + (hasActiveDiff ? btn('', 'id="btn-only-diff" data-act="toggle-only-diff"', '<span class="pf-dock-lbl">只看改动</span>') : '')
+    + btn('', 'id="btn-reset-layout" data-act="reset-layout" hidden', `${ico('<path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 3v3h3"/>')}<span class="pf-dock-lbl">重置布局</span>`)
     + '<span class="pf-hud-sep"></span>'
-    + `<button type="button" class="pf-btn-icon" data-act="zoom-out" title="缩小">${svgIco('<path d="M3.5 8h9"/>')}</button>`
+    + btn('', 'data-act="zoom-out"', '-')
     + '<span class="pf-zoom-val" id="zoom-readout">100%</span>'
-    + `<button type="button" class="pf-btn-icon" data-act="zoom-in" title="放大">${svgIco('<path d="M8 3.5v9M3.5 8h9"/>')}</button>`
-    + `<button type="button" class="pf-btn-icon" data-act="zoom-fit" title="适配全图 (0)">${svgIco('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>')}<span class="pf-dock-lbl">适配全图</span></button>`
+    + btn('', 'data-act="zoom-in"', '+')
+    + btn('', 'data-act="zoom-fit"', `${ico('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>')}<span class="pf-dock-lbl">适配全图</span>`)
     + '<span class="pf-hud-sep"></span>'
-    + '<button type="button" class="pf-btn-icon" data-act="export-svg" title="导出纯矢量 SVG">SVG</button>'
-    + '<button type="button" class="pf-btn-icon" data-act="export-png" title="导出 2x 高清 PNG">PNG</button>'
+    + btn('', 'data-act="export-svg"', 'SVG')
+    + btn('', 'data-act="export-png"', 'PNG')
     + '</div>'
 }
 
@@ -120,8 +129,8 @@ export function renderVisualHtml({ visualModel, featureMapSha256 = '', mode = 'a
     showProtoTab ? '<button class="pf-tab" type="button" data-tab-target="prototypes">方案原型</button>' : '',
   ].filter(Boolean)
   const topTabsHtml = topTabsList.length > 1
-    ? `<nav class="pf-tabs" role="tablist" aria-label="主工作区视图">${topTabsList.join('')}</nav>`
-    : `<nav class="pf-tabs" role="tablist" aria-label="主工作区视图" hidden>${topTabsList.join('')}</nav>`
+    ? `<nav class="pf-tabs" role="tablist">${topTabsList.join('')}</nav>`
+    : `<nav class="pf-tabs" hidden>${topTabsList.join('')}</nav>`
 
   const themeSvg = '<svg class="pf-ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>'
   const defaultFollowup = isBrief ? '变更蓝图' : '全景架构'
@@ -142,25 +151,37 @@ export function renderVisualHtml({ visualModel, featureMapSha256 = '', mode = 'a
   const compactJs = (src) => String(src || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//')).join('\n')
   const allTabIds = activeTabs.map((t) => t.id)
   const lazyTabIds = allTabIds.filter((id) => isBrief || !LAZY_TAB_RENDER || id !== 'architecture')
-  const clientJs = `(()=>{\n${compactJs(buildClientDiagramsScript(lazyTabIds, allTabIds))}\n${compactJs(buildClientCoreScript({ isBrief, hasDiff }))}\n})();`
+  const clientJs = `(()=>{\n${compactJs(buildClientDiagramsScript(lazyTabIds, allTabIds, hasDiff))}\n${compactJs(buildClientCoreScript({ isBrief, hasDiff, hasWalkthrough, activeTabs: allTabIds, cameraJs: buildClientCameraScript() }))}\n})();`
 
+  const roleSet = new Set((tree.roleLegend || []).map((r) => r.id))
+  const diags = model.diagrams || {}
+  if (allTabIds.includes('tree')) { roleSet.add('entry'); if ((diags.tree?.nodes || []).some((n) => n.isFile)) roleSet.add('core') }
+  if (allTabIds.includes('erd')) roleSet.add('data')
+  if (allTabIds.includes('class')) { roleSet.add('core'); if ((diags.class?.nodes || []).some((n) => n.kind === 'interface')) roleSet.add('service') }
+  if (allTabIds.includes('sequence')) roleSet.add('entry')
+  if (allTabIds.includes('lifecycle')) { roleSet.add('service'); if ((diags.lifecycle?.nodes || []).some((n) => !n.onSpine)) roleSet.add('gate') }
+  if (allTabIds.includes('workflow') || allTabIds.includes('dataflow')) roleSet.add('service')
+  if (allTabIds.includes('timeline')) { roleSet.add('service'); if ((diags.timeline?.nodes || []).some((n) => n.kind === 'tag')) roleSet.add('external') }
+  const hasWaterfall = allTabIds.includes('waterfall')
+  if (hasWaterfall) { roleSet.add('service'); roleSet.add('data'); roleSet.add('external') }
+  const activeRoles = [...roleSet]
+  const defsRoleLegend = activeRoles.map((id) => (tree.roleLegend || []).find((r) => r.id === id) || { id, icon: id, count: 1 })
   const html = [
-    headerLine,
+    headerLine + '\n',
     '<!DOCTYPE html><html lang="zh-CN" data-theme="auto"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />',
-    `<title>${title}</title><style>${buildStylesCss({ isBrief, showProto: showProtoTab, hasDiff })}</style></head>`,
+    `<title>${title}</title><style>${buildStylesCss({ isBrief, showProto: showProtoTab, hasDiff, hasWaterfall, activeRoles })}</style></head>`,
     `<body data-mode-canvas="${isBrief ? '0' : '1'}"><div class="pf-shell">`,
     isBrief || parentBriefHref ? `<div id="pf-parent-bar" class="pf-parent-bar"${parentBarHidden}><a id="pf-parent-link" class="pf-parent-link" href="${parentHrefAttr}">&lt;- 返回总控 PRD</a>${siblingRailHtml}</div>` : '',
-    `<header class="pf-topbar"><div class="pf-brand"><span class="pf-mark" aria-hidden="true"></span><h1 class="pf-title" title="${title}">${title}</h1><span class="pf-verdict-pill" data-tone="${escapeHtml(verdict.tone || 'pass')}">${verdictLabel}</span></div>${topTabsHtml}<div class="pf-controls"><button id="btn-cmdk" class="pf-btn-sec" type="button">搜索 ⌘K</button>${hasWalkthrough ? '<button id="btn-walk-start" class="pf-btn-icon" type="button" title="分步导览">导览</button>' : ''}<button id="btn-theme" class="pf-btn-icon" type="button" title="切换浅深色主题" aria-label="切换浅深色主题">${themeSvg}</button><button id="btn-followup-ctx" class="pf-btn-primary" type="button" data-followup-panel="${defaultFollowup}">向 AI 提问</button></div></header>`,
+    `<header class="pf-topbar"><div class="pf-brand"><span class="pf-mark" aria-hidden="true"></span><h1 class="pf-title" title="${title}">${title}</h1><span class="pf-verdict-pill" data-tone="${escapeHtml(verdict.tone || 'pass')}">${verdictLabel}</span></div>${topTabsHtml}<div class="pf-controls"><button id="btn-cmdk" class="pf-btn-sec" type="button">搜索 ⌘K</button>${hasWalkthrough ? '<button id="btn-walk-start" class="pf-btn-icon" type="button" title="导览">导览</button>' : ''}<button id="btn-help" class="pf-btn-icon" type="button" data-act="toggle-help" title="帮助 (?)">?</button><button id="btn-theme" class="pf-btn-icon" type="button" title="主题" aria-label="主题">${themeSvg}</button><button id="btn-followup-ctx" class="pf-btn-primary" type="button" data-followup-panel="${defaultFollowup}">向 AI 提问</button></div></header>`,
     '<div id="walk-bar" class="walk-bar" hidden><div class="walk-bar-inner"><span id="walk-step-badge" class="walk-badge">1 / 1</span><span id="walk-step-label" class="walk-bar-text"></span><div class="walk-actions"><button id="walk-prev" class="pf-btn-sec pf-btn-sm" type="button">上一步</button><button id="walk-next" class="pf-btn-primary pf-btn-sm" type="button">下一步</button><span class="pf-hud-sep"></span><button id="walk-close" class="pf-btn-ghost pf-btn-sm" type="button">退出</button></div></div></div>',
     '<main class="pf-workspace">',
     isBrief ? `<section id="panel-brief" class="pf-panel" data-tab-panel="brief">${renderBlueprintLandingHtml(model, verdict)}</section>` : '',
-    `<section id="panel-canvas" class="pf-panel" data-tab-panel="architecture"${isBrief ? ' hidden' : ''}><div class="pf-canvas-shell">${buildSharedSvgDefsHtml(Boolean(model.hasActiveDiff) || (tree?.edges || []).some((e) => e.edgeState && e.edgeState !== 'context'))}<div class="pf-hud-lens" role="tablist" aria-label="图表视角">${renderDiagramLensTabs(activeTabs)}</div><div id="pf-canvas-stage" class="pf-canvas-stage">${renderSvgHostsHtml(activeTabs, tree, couplingMap, isBrief)}</div><div class="pf-hud-status" id="route-status-text">拖动画布平移 · 拖动卡片调位 · 双击居中放大 · 按 R 探测路径</div>${renderCanvasDockHtml(Boolean(model.hasActiveDiff))}${renderInspectorShellHtml()}</div></section>`,
+    `<section id="panel-canvas" class="pf-panel" data-tab-panel="architecture"${isBrief ? ' hidden' : ''}><div class="pf-canvas-shell">${buildSharedSvgDefsHtml(Boolean(model.hasActiveDiff) || (tree?.edges || []).some((e) => e.edgeState && e.edgeState !== 'context'), defsRoleLegend, allTabIds.includes('class'))}<div class="pf-hud-top-left"><div class="pf-hud-lens" role="tablist">${renderDiagramLensTabs(activeTabs)}</div><div class="pf-hud-status" id="route-status-text">拖动平移 · 双击聚焦 · 按 R 探测</div></div><div id="pf-canvas-stage" class="pf-canvas-stage">${renderSvgHostsHtml(activeTabs, tree, couplingMap, isBrief)}</div><div class="pf-hud-bottom">${renderRoleLegendHtml(tree.roleLegend)}${renderCanvasDockHtml(Boolean(model.hasActiveDiff))}</div>${renderInspectorShellHtml()}</div></section>`,
     showProtoTab ? `<section id="panel-prototypes" class="pf-panel" data-tab-panel="prototypes" hidden><div class="pf-panel-head"><h2 class="pf-panel-title">方案原型对比</h2>${renderPrototypeSwitcher(prototypes)}</div><div id="pf-proto-grid" class="pf-proto-grid">${renderPrototypeSlot(prototypes)}</div></section>` : '',
     `</main></div>${renderCommandPaletteHtml()}${renderDialogsHtml()}`,
     `<script id="pf-visual-data" type="application/json">${escapeJsonForScript(payload)}</script>`,
-    `<script>\n${clientJs}\n</script></body></html>`,
-    '',
-  ].filter((x) => x !== '').join('\n')
+    `<script>${clientJs}</script></body></html>`,
+  ].filter((x) => x !== '').join('')
 
   return {
     html,

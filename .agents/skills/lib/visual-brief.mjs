@@ -38,9 +38,13 @@ import {
   normRemovedFeaturesList,
   pruneStaleBriefs,
   readBriefSidecar,
+  removePrototypeAttachment,
   resolveBriefPaths,
   resolveBriefsDir,
+  resolveBriefTargetKey,
   resolveConfirmedState,
+  resolveEffectiveWorkRoot,
+  resolveSliceBriefKey,
   SAFE_BRIEF_KEY_RE,
   sanitizeBriefKey,
   stagePrototypeAttachment,
@@ -64,15 +68,56 @@ export {
   normalizeSidecar,
   pruneStaleBriefs,
   readBriefSidecar,
+  removePrototypeAttachment,
   resolveBriefPaths,
   resolveBriefsDir,
+  resolveBriefTargetKey,
   resolveConfirmedState,
+  resolveEffectiveWorkRoot,
+  resolveSliceBriefKey,
   SAFE_BRIEF_KEY_RE,
   sanitizeBriefKey,
   stagePrototypeAttachment,
 }
 
 const TERMINAL_TASK_STATUSES = new Set(['cleaned', 'aborted'])
+
+/** 融合主文档生命周期（spec > prd > todo）、账本状态与人类 confirmedState，消除已批准/实施中 SPEC 错标草稿。 */
+export function resolveBriefVerdictMeta({ relevantDocs = [], ledger = null, confirmedState = 'draft' } = {}) {
+  if (confirmedState === 'stale') return { status: '待重审', tone: 'warn' }
+  const docs = Array.isArray(relevantDocs) ? relevantDocs : []
+  const primary = docs.find((d) => d?.kind === 'spec') || docs.find((d) => d?.kind === 'prd') || docs.find((d) => d?.kind === 'todo') || docs[0] || null
+  const docSt = String(primary?.status ?? primary?.data?.status ?? '').trim().toLowerCase()
+  const ledSt = String(ledger?.status ?? '').trim().toLowerCase()
+  if (['implemented', 'done', 'merged'].includes(docSt) || ['merged', 'cleaned'].includes(ledSt)) {
+    return { status: '已完成', tone: 'pass' }
+  }
+  if (['in_review', 'submitted', 'local-ready'].includes(docSt) || ['in_review', 'submitted', 'local-ready', 'awaiting-upstream-merge'].includes(ledSt)) {
+    return { status: '审查中', tone: 'pass' }
+  }
+  if (['implementing', 'started', 'verified', 'finalized'].includes(docSt) || ['implementing', 'started', 'verified', 'finalized'].includes(ledSt)) {
+    return { status: '实施中', tone: 'pass' }
+  }
+  if (docSt === 'approved' || (primary && isPlanDocApproved(primary))) {
+    return { status: '已批准', tone: 'pass' }
+  }
+  if (confirmedState === 'confirmed') return { status: '已确认', tone: 'pass' }
+  return { status: '草稿', tone: 'warn' }
+}
+
+function parseExplicitSliceWave(slice, masterPrdText = '') {
+  const fmWave = Number(slice?.data?.wave)
+  if (Number.isInteger(fmWave) && fmWave >= 1) return fmWave
+  const titleText = `${slice?.title || ''} ${slice?.rel || ''}`
+  const tm = /(?:wave\s*|第\s*|W)(\d+)/i.exec(titleText)
+  if (tm && Number(tm[1]) >= 1) return Number(tm[1])
+  if (masterPrdText && slice?.key) {
+    const keyRe = new RegExp(`(?:Wave\\s*|W|第\\s*)(\\d+)[^\\n]*${String(slice.key).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}`, 'i')
+    const pm = keyRe.exec(masterPrdText)
+    if (pm && Number(pm[1]) >= 1) return Number(pm[1])
+  }
+  return 1
+}
 
 function loadFeatureMapWithPrecedence(mainRoot, workRoot) {
   const effWork = workRoot ? resolve(workRoot) : null
@@ -109,24 +154,51 @@ export function resolveWalkthroughTarget({ text = '', stepIdx = 0, candidateIds 
   return ''
 }
 
-function buildPerStepWalkthrough({ norm, mergedDecisions, mergedOpen, livePendingDecisions, childSlices, modifiedFeatureIds, featureList }) {
+function buildPerStepWalkthrough({ norm, mergedDecisions, mergedOpen, livePendingDecisions, childSlices, modifiedFeatureIds, featureList, featureChanges = {} }) {
+  const fc = featureChanges && typeof featureChanges === 'object' ? featureChanges : {}
+  const fcIds = Object.keys(fc).filter((id) => ['added', 'modified', 'removed'].includes(fc[id]?.state))
   const candidates = uniqClean([
     ...modifiedFeatureIds,
     ...(norm.addedFeatures || []).map((a) => a.id),
     ...(norm.removedFeatures || []).map((r) => r.id),
+    ...fcIds,
   ])
   const allFeat = [
     ...featureList,
-    ...(norm.addedFeatures || []).map((a) => ({ id: a.id, title: a.title, domain: a.domain })),
+    ...(norm.addedFeatures || []).map((a) => ({ id: a.id, title: a.title, domain: a.domain, description: a.summary || '' })),
   ]
-  const rawSteps = [
-    ...norm.goals.map((detail) => ({ title: '目标', detail, tab: 'architecture' })),
-    ...norm.flowDeltas.map((detail) => ({ title: '流程变化', detail, tab: 'workflow' })),
-    ...mergedDecisions.map((detail) => ({ title: '已拍板决策', detail, tab: 'architecture' })),
-    ...childSlices.map((sl) => ({ title: `切片：${sl.key}`, detail: `${sl.rel}（${sl.status}）`, tab: 'architecture', preferredId: sl.key })),
-    ...mergedOpen.map((detail) => ({ title: '待确认问题', detail, tab: 'brief' })),
-    ...livePendingDecisions.map((pd) => ({ title: `待拍板（${pd.file}）`, detail: pd.text, tab: 'architecture' })),
-  ]
+  const featMap = new Map(allFeat.map((f) => [f.id, f]))
+  const addedMap = new Map((norm.addedFeatures || []).map((a) => [a.id, a]))
+  const removedMap = new Map((norm.removedFeatures || []).map((r) => [r.id, r]))
+  const seenDetails = new Set()
+  const pushStep = (arr, step) => {
+    const key = `${step.preferredId || ''}::${String(step.detail || '').trim().slice(0, 72)}`
+    if (!step.detail || seenDetails.has(key)) return
+    seenDetails.add(key)
+    arr.push(step)
+  }
+  const rawSteps = []
+  for (const detail of norm.goals) pushStep(rawSteps, { title: '目标', detail, tab: 'architecture' })
+  for (const detail of norm.flowDeltas) pushStep(rawSteps, { title: '流程变化', detail, tab: 'workflow' })
+  let modSteps = 0
+  for (const fid of candidates) {
+    if (modSteps >= 8) break
+    const cd = fc[fid] || {}
+    const st = cd.state || (addedMap.has(fid) ? 'added' : (removedMap.has(fid) ? 'removed' : 'modified'))
+    const feat = featMap.get(fid)
+    const label = feat?.title || feat?.name || fid
+    const verb = st === 'added' ? '新增模块' : (st === 'removed' ? '移除模块' : '变更模块')
+    const detail = String(
+      cd.after || (Array.isArray(cd.noteItems) && cd.noteItems[0]) || cd.note || cd.reason
+      || addedMap.get(fid)?.summary || removedMap.get(fid)?.reason || feat?.description || feat?.summary || `${label}（${fid}）`,
+    ).trim()
+    pushStep(rawSteps, { title: `${verb}：${label}`, detail, tab: 'architecture', preferredId: fid })
+    modSteps += 1
+  }
+  for (const detail of mergedDecisions) pushStep(rawSteps, { title: '已拍板决策', detail, tab: 'architecture' })
+  for (const sl of childSlices) pushStep(rawSteps, { title: `切片：${sl.key}`, detail: `${sl.rel}（${sl.status}）`, tab: 'architecture', preferredId: sl.key })
+  for (const detail of mergedOpen) pushStep(rawSteps, { title: '待确认问题', detail, tab: 'brief' })
+  for (const pd of livePendingDecisions) pushStep(rawSteps, { title: `待拍板（${pd.file}）`, detail: pd.text, tab: 'architecture' })
   return rawSteps.map((step, idx) => ({
     targetId: resolveWalkthroughTarget({
       text: `${step.title} ${step.detail}`,
@@ -173,6 +245,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
 
   const masterRel = matchingMasterPrd?.rel ?? norm.masterPrdRel ?? null
   const masterBase = masterRel ? basename(posixPath(masterRel)) : null
+  const masterPrdText = matchingMasterPrd?.text || ''
   const rawChildSlices = masterRel
     ? sliceGraph.slices
         .filter((s) => s.kind === 'spec' && s.masterRel && (
@@ -183,6 +256,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
           key: s.key,
           title: String(s.data?.title || s.key).trim(),
           rel: s.rel,
+          data: s.data || {},
           status: s.status,
           done: s.done,
           dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
@@ -197,15 +271,18 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     visiting.add(key)
     const sl = sliceByKey.get(key)
     let depth = 1
+    let hasDep = false
     for (const dep of sl?.dependsOn || []) {
-      if (sliceByKey.has(dep)) depth = Math.max(depth, computeWave(dep, visiting) + 1)
+      if (sliceByKey.has(dep)) { hasDep = true; depth = Math.max(depth, computeWave(dep, visiting) + 1) }
     }
+    if (!hasDep && sl) depth = Math.max(depth, parseExplicitSliceWave(sl, masterPrdText))
     visiting.delete(key)
     waveMemo.set(key, depth)
     return depth
   }
+  const allSidecars = listBriefSidecars(effMain)
   const childSlices = rawChildSlices
-    .map((s) => ({ ...s, wave: computeWave(s.key) }))
+    .map((s) => ({ ...s, briefKey: resolveSliceBriefKey(effMain, s, allSidecars), wave: computeWave(s.key) }))
     .sort((a, b) => (a.wave - b.wave) || a.key.localeCompare(b.key))
 
   const relevantDocs = selectRelevantPlanDocs({ allDocs, norm, masterRel, effWork })
@@ -213,6 +290,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     relevantDocs,
     featureMap,
     manualFeatureChanges: norm.featureChanges,
+    prDiff,
   })
 
   const mergedGoals = uniqClean([...norm.goals, ...docProj.goals])
@@ -252,7 +330,14 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   const featureList = Array.isArray(featureMap?.features) ? featureMap.features : []
   const domainAffected = norm.affectedDomains.length > 0 ? featureList.filter((f) => norm.affectedDomains.includes(f?.domain)).map((f) => f.id) : []
   const modifiedFeatureIds = uniqClean([...norm.affectedFeatures, ...domainAffected, ...docProj.autoModifiedFeatureIds])
-  const verdictStatus = confirmedState === 'confirmed' ? '已确认' : (confirmedState === 'stale' ? '待重审' : '草稿')
+  const matchedLedger = ledgers.find((l) => l && (
+    (norm.taskId && sanitizeBriefKey(l.taskId) === sanitizeBriefKey(norm.taskId))
+    || (l.briefKey && sanitizeBriefKey(l.briefKey) === norm.briefKey)
+    || sanitizeBriefKey(l.taskId) === norm.briefKey
+  )) ?? null
+  const verdictMeta = resolveBriefVerdictMeta({ relevantDocs, ledger: matchedLedger, confirmedState })
+  const verdictStatus = verdictMeta.status
+  const verdictTone = verdictMeta.tone
 
   const latestCritique = liveCritiqueRounds.length > 0
     ? liveCritiqueRounds.reduce((best, cur) => ((cur.lastRound || 0) >= (best.lastRound || 0) ? cur : best), liveCritiqueRounds[0])
@@ -277,6 +362,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     childSlices: norm.kind === 'master-prd' ? childSlices : [],
     modifiedFeatureIds,
     featureList,
+    featureChanges: docProj.mergedFeatureChanges,
   })
 
   // Pure relative parent/child/sibling brief links (zero absolute paths or homedir leaks)
@@ -288,7 +374,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     : null
   const childBriefLinks = norm.kind === 'master-prd'
     ? childSlices.map((sl) => {
-        const cKey = sanitizeBriefKey(sl.key)
+        const cKey = sanitizeBriefKey(sl.briefKey || sl.key)
         return {
           key: cKey,
           title: sl.title || sl.key,
@@ -303,7 +389,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     : []
   const siblingBriefLinks = norm.kind !== 'master-prd' && childSlices.length > 0
     ? childSlices.map((sl) => {
-        const cKey = sanitizeBriefKey(sl.key)
+        const cKey = sanitizeBriefKey(sl.briefKey || sl.key)
         const isCurrent = cKey === norm.briefKey || (norm.taskId && sanitizeBriefKey(norm.taskId) === cKey)
         return {
           key: cKey,
@@ -329,6 +415,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   })
   const resolvedAnalysis = evBundle.analysis
   const resolvedEvidence = evBundle.evidence
+  const treeRepoName = String(featureMap?.repoName || featureMap?.project || basename(effMain || effWork)).trim() || '项目仓库'
 
   const visualModel = buildVisualModel({
     featureMap,
@@ -345,9 +432,11 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     mode: 'visual-brief',
     title: `${norm.title} — 实时规划简报`,
     briefSpec: {
-      repoName: norm.title,
+      repoName: treeRepoName,
+      treeRepoName,
+      briefTitle: norm.title,
       title: `${norm.title} — 实时规划简报`,
-      verdict: { status: verdictStatus, tone: confirmedState === 'confirmed' ? 'pass' : 'warn', summary: verdictSummary },
+      verdict: { status: verdictStatus, tone: verdictTone, summary: verdictSummary },
       scopeChips: [
         `简报:${norm.briefKey}`, `类型:${norm.kind}`, `状态:${verdictStatus}`, `拓扑:${featureMapSource}`,
         ...(norm.parentBriefKey ? [`父简报:${norm.parentBriefKey}`] : []),
@@ -437,12 +526,16 @@ export function buildBriefSummaryObject(mainRoot, sidecar, extra = {}) {
   const fp = extra.briefFingerprint || computeBriefFingerprint(sidecar)
   const confirmedState = extra.confirmedState || resolveConfirmedState(sidecar, fp)
   const selected = (sidecar.prototypes ?? []).find((p) => p.selected) ?? null
+  const oc = extra.visualModel?.overlayCounts || null
+  const verdictStatus = extra.visualModel?.verdict?.status || null
   return {
     briefKey: sidecar.briefKey, kind: sidecar.kind,
     ...(sidecar.parentBriefKey ? { parentBriefKey: sidecar.parentBriefKey } : {}),
-    title: sidecar.title, confirmedState, confirmedAt: sidecar.confirmedAt ?? null, briefFingerprint: fp,
+    title: sidecar.title, confirmedState, ...(verdictStatus ? { verdictStatus } : {}), confirmedAt: sidecar.confirmedAt ?? null, briefFingerprint: fp,
     htmlPath: paths.htmlPath, htmlUri: formatClickableFileUri(paths.htmlPath), jsonPath: paths.jsonPath,
     prototypeCount: (sidecar.prototypes ?? []).length, selectedPrototypeId: selected?.id ?? null,
+    ...(oc ? { changedCount: (oc.added || 0) + (oc.modified || 0) + (oc.removed || 0), impactedCount: oc.impacted || 0 } : {}),
+    ...(Array.isArray(extra.visualModel?.activeTabs) ? { activeTabCount: extra.visualModel.activeTabs.length } : {}),
     updatedAt: sidecar.updatedAt ?? null,
     ...(extra.featureMapSource ? { featureMapSource: extra.featureMapSource } : {}),
   }
@@ -452,7 +545,7 @@ export function upsertVisualBrief(mainRoot, {
   workRoot = mainRoot, briefKey, kind, parentBriefKey, prDiffBase, prDiff = null, title, topicId, taskId, masterPrdRel,
   verdict, goals, nonGoals, affectedDomains, affectedFeatures, featureChanges, addedFeatures, removedFeatures,
   affectedFlows, flowDeltas,
-  decisions, openQuestions, prototypesToAdd = [], selectPrototypeId = null, sourceSkill = '', prototypeNote = '', confirm = false,
+  decisions, openQuestions, prototypesToAdd = [], removePrototypeIds = [], selectPrototypeId = null, sourceSkill = '', prototypeNote = '', confirm = false,
 } = {}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
   const key = sanitizeBriefKey(briefKey || taskId || topicId || (masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null) || 'default')
@@ -508,6 +601,11 @@ export function upsertVisualBrief(mainRoot, {
       const idx = next.prototypes.findIndex((p) => p.id === staged.id)
       if (idx >= 0) next.prototypes[idx] = { ...staged, selected: next.prototypes[idx].selected }
       else next.prototypes.push(staged)
+    }
+
+    for (const rmId of Array.isArray(removePrototypeIds) ? removePrototypeIds : (removePrototypeIds ? [removePrototypeIds] : [])) {
+      const { remaining } = removePrototypeAttachment({ mainRoot: effMain, briefKey: key, sidecar: next, prototypeId: rmId })
+      next.prototypes = remaining
     }
 
     if (selectPrototypeId) {
@@ -604,31 +702,28 @@ export function migrateVisualBriefOnInit({
   return persistAndMoveBrief({ mainRoot: effMain, workRoot, fromKey: sourceKey, targetKey, sidecar: merged, moveFromSource: true })
 }
 
-/** 根据文档变更（clarify / critique-pass / critique-reject / approve）刷新关联 Brief；记录新决策时自然推进指纹触发 stale。 */
-export function refreshVisualBriefForDoc({ mainRoot, workRoot = mainRoot, file = null, taskId = null, addedDecision = '' } = {}) {
+/** 根据文档变更（clarify / critique-pass / critique-reject / approve）刷新关联 Brief；复用 5 级 key 解析与 workRoot 穿透。 */
+export function refreshVisualBriefForDoc({ mainRoot, workRoot = mainRoot, file = null, taskId = null, ledger = null, prDiff = null, addedDecision = '' } = {}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
-  const effWork = resolve(String(workRoot || effMain))
-  let targetKey = null
-  let fmData = {}
-  if (file) {
-    const raw = readTextSafe(resolve(effWork, file)) ?? readTextSafe(resolve(effMain, file)) ?? ''
-    fmData = parseDocFrontmatter(raw)?.data ?? {}
-  }
-  const candTask = taskId || fmData?.task_id || null
-  if (candTask && readBriefSidecar(effMain, candTask)) targetKey = sanitizeBriefKey(candTask)
-  else if (file && String(fmData?.kind ?? '').toLowerCase() === 'prd') {
-    const prdKey = deriveMasterPrdBriefKey(file)
-    if (prdKey && readBriefSidecar(effMain, prdKey)) targetKey = prdKey
-  } else if (file) {
-    const fn = parseDocFilename(file)
-    if (fn?.slug && readBriefSidecar(effMain, fn.slug)) targetKey = sanitizeBriefKey(fn.slug)
-  }
+  const effWork = resolveEffectiveWorkRoot({ mainRoot: effMain, workRoot, ledger })
+  const targetKey = resolveBriefTargetKey({ mainRoot: effMain, workRoot: effWork, taskId, file, ledger })
   if (!targetKey) return null
-  if (addedDecision) return upsertVisualBrief(effMain, { workRoot: effWork, briefKey: targetKey, decisions: [addedDecision] })
-  const sidecar = readBriefSidecar(effMain, targetKey)
-  if (!sidecar) return null
-  const rendered = renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar })
-  return { ok: true, briefKey: targetKey, summary: buildBriefSummaryObject(effMain, sidecar, rendered) }
+  let res
+  if (addedDecision) {
+    res = upsertVisualBrief(effMain, { workRoot: effWork, briefKey: targetKey, decisions: [addedDecision], prDiff })
+  } else {
+    const sidecar = readBriefSidecar(effMain, targetKey)
+    if (!sidecar) return null
+    const rendered = renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar, prDiff })
+    res = { ok: true, briefKey: targetKey, sidecar, summary: buildBriefSummaryObject(effMain, sidecar, rendered) }
+  }
+  const sc = res.sidecar || readBriefSidecar(effMain, targetKey)
+  const parentKey = sc?.parentBriefKey || (sc?.masterPrdRel ? deriveMasterPrdBriefKey(sc.masterPrdRel) : null)
+  if (parentKey && parentKey !== targetKey) {
+    const parentSc = readBriefSidecar(effMain, parentKey)
+    if (parentSc) { try { renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar: parentSc }) } catch { /* non-fatal */ } }
+  }
+  return res
 }
 
 /** 仅在 `doc-locate --topic` / `repo-map --topic` 显式传入 `--topic` 时刷新仓外 Brief（零仓内写入）。 */

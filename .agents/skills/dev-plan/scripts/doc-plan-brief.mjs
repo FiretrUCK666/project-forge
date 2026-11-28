@@ -22,6 +22,7 @@ import {
   sanitizeBriefKey,
   upsertVisualBrief,
 } from '../../lib/visual-brief.mjs'
+import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
 import { triageTask } from './doc-audit.mjs'
 import { shouldAutoTriggerBrief } from './triage-rules.mjs'
 
@@ -98,19 +99,20 @@ export async function handleNoteSubcommand({ opts, cli, repoRoot, mainRoot }) {
   })
   let visualBrief = null
   if (shouldTriggerBrief) {
-    try {
-      const briefRes = upsertVisualBrief(mainRoot, {
-        workRoot: repoRoot,
-        briefKey: noteRes.topicState?.briefKey ?? noteRes.topicId,
-        kind: 'topic',
-        topicId: noteRes.topicId,
-        title: noteRes.preInit?.topic ?? noteRes.topicId,
-        nonGoals: noteRes.preInit?.nonGoals ?? [],
-        decisions: noteRes.preInit?.decisions ?? [],
-        openQuestions: noteRes.preInit?.openQuestions ?? [],
-      })
-      visualBrief = briefRes.summary
-    } catch { /* non-fatal on non-writable root */ }
+    const briefRes = await syncVisualBrief({
+      mainRoot,
+      workRoot: repoRoot,
+      stage: 'note',
+      briefKey: noteRes.topicState?.briefKey ?? noteRes.topicId,
+      kind: 'topic',
+      topicId: noteRes.topicId,
+      title: noteRes.preInit?.topic ?? noteRes.topicId,
+      nonGoals: noteRes.preInit?.nonGoals ?? [],
+      decisions: noteRes.preInit?.decisions ?? [],
+      openQuestions: noteRes.preInit?.openQuestions ?? [],
+      createIfMissing: true,
+    })
+    if (briefRes?.ok && briefRes.summary) visualBrief = briefRes.summary
   }
 
   const out = visualBrief ? { ok: true, ...noteRes, visualBrief } : { ok: true, ...noteRes }
@@ -222,6 +224,7 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
         openQuestions: noteRes?.preInit?.openQuestions ?? [],
       })
       result.visualBrief = briefRes.summary
+      result.showUserNotice = formatShowUserNotice({ stage: 'triage', brief: briefRes.summary, title: summary.slice(0, 120) })
     } catch { /* non-fatal on non-writable root */ }
   }
 
@@ -256,7 +259,9 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
     for (const w of result.coupledSyncWarnings ?? []) {
       process.stdout.write(`  * 联动提醒: 触及 ${w.touchedTriggers.join(', ')} -> 检查同步 ${w.expectedCompanions.join(', ')}\n`)
     }
-    if (result.visualBrief) {
+    if (result.showUserNotice) {
+      emitShowUserNotice(result.showUserNotice, { json: false })
+    } else if (result.visualBrief) {
       process.stdout.write(`- Living Visual Brief (${result.visualBrief.confirmedState}): ${result.visualBrief.htmlUri}\n`)
     }
     const radarLines = formatConcurrencyRadarLines(result.concurrencyRadar)
@@ -329,6 +334,7 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
   const { affectedFeatures, featureChanges, addedFeatures, removedFeatures } = parseBriefFeatureSpecs(rawAffected, rawAdded, rawRemoved)
   const flowDeltas = opts['flow-delta'] ?? []
   const prototypesToAdd = opts.prototype ?? []
+  const removePrototypeIds = opts['remove-prototype'] ?? []
   const selectPrototypeId = opts['select-prototype'] ?? null
   const sourceSkill = opts['source-skill'] ?? ''
   const prDiffBase = opts['pr-diff-base'] ? String(opts['pr-diff-base']).trim() : null
@@ -340,7 +346,7 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
   const hasMutation = Boolean(
     title || verdict || confirm || selectPrototypeId || sourceSkill || prDiffBase || parentBriefKey
     || rawAffected.length > 0 || rawAdded.length > 0 || rawRemoved.length > 0
-    || flowDeltas.length > 0 || prototypesToAdd.length > 0
+    || flowDeltas.length > 0 || prototypesToAdd.length > 0 || removePrototypeIds.length > 0
     || opts.decision || (opts.exclude?.length ?? 0) > 0 || (opts.open?.length ?? 0) > 0,
   )
 
@@ -400,6 +406,7 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
     nonGoals: opts.exclude ?? [],
     openQuestions: opts.open ?? [],
     prototypesToAdd,
+    removePrototypeIds,
     selectPrototypeId,
     sourceSkill,
     confirm,

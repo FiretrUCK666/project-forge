@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { parseDocFilename } from './doc-frontmatter.mjs'
+import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { stripHomedirLeaks } from './git-core.mjs'
 import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLockSync, writeJsonAtomic } from './git.mjs'
@@ -71,6 +71,126 @@ export function resolveBriefPaths(mainRoot, briefKey) {
   const key = sanitizeBriefKey(briefKey)
   const dir = resolveBriefsDir(mainRoot)
   return { dir, briefKey: key, jsonPath: join(dir, `${key}.json`), htmlPath: join(dir, `${key}.html`), prototypesDir: join(dir, `${key}-prototypes`) }
+}
+
+/** 工作区根目录解析：显式非 mainRoot 的 workRoot 优先，其次穿透 ledger.worktreePath，最后回退 mainRoot。 */
+export function resolveEffectiveWorkRoot({ mainRoot, workRoot = null, ledger = null } = {}) {
+  const effMain = resolve(String(mainRoot || process.cwd()))
+  if (workRoot) {
+    const absWork = resolve(String(workRoot))
+    if (absWork !== effMain && existsSync(absWork)) return absWork
+  }
+  if (ledger?.worktreePath) {
+    const wtAbs = resolve(effMain, String(ledger.worktreePath))
+    if (existsSync(wtAbs)) return wtAbs
+  }
+  return workRoot ? resolve(String(workRoot)) : effMain
+}
+
+function extractReadableSlugFromDocPath(file) {
+  if (!file) return null
+  const raw = posixPath(String(file).trim())
+  if (!raw) return null
+  const fn = parseDocFilename(raw)
+  const rawSlug = fn?.slug || basename(raw, '.md').replace(/^\d{6,8}-/, '').replace(/-(?:prd|spec|todo)$/i, '')
+  const cleaned = String(rawSlug || '').replace(/^issue\d+-/i, '').trim()
+  return cleaned ? sanitizeBriefKey(cleaned) : null
+}
+
+/**
+ * 5 级确定性目标 Brief Key 解析：
+ * 1) 显式 briefKey 或 ledger.briefKey；2) taskId / fm.task_id / ledger.taskId；
+ * 3) 文档文件名剥离日期、issueN- 与后缀后的可读 slug；4) PRD / masterPrdRel；5) 扫描 sidecars 反查。
+ */
+export function resolveBriefTargetKey({
+  mainRoot, workRoot = mainRoot, briefKey = null, taskId = null, file = null, ledger = null, masterPrdRel = null,
+} = {}) {
+  const effMain = resolve(String(mainRoot || process.cwd()))
+  const effWork = resolveEffectiveWorkRoot({ mainRoot: effMain, workRoot, ledger })
+  const hasKey = (cand) => {
+    if (!cand) return null
+    const k = sanitizeBriefKey(cand)
+    return readBriefSidecar(effMain, k) ? k : null
+  }
+
+  let fmData = {}
+  if (file) {
+    const raw = readTextSafe(resolve(effWork, file)) ?? readTextSafe(resolve(effMain, file)) ?? ''
+    fmData = parseDocFrontmatter(raw)?.data ?? {}
+  }
+
+  // Level 1: 显式 briefKey / ledger.briefKey
+  const lv1 = hasKey(briefKey) || hasKey(ledger?.briefKey)
+  if (lv1) return lv1
+
+  // Level 2: taskId / fm.task_id / ledger.taskId
+  const candTask = taskId || fmData?.task_id || ledger?.taskId || null
+  const lv2 = hasKey(candTask)
+  if (lv2) return lv2
+
+  // Level 3: 文档文件名剥离 issueN- 与 -(prd|spec|todo) 后的可读 slug
+  const fileSlug = extractReadableSlugFromDocPath(file)
+  const lv3 = hasKey(fileSlug)
+  if (lv3) return lv3
+
+  // Level 4: PRD 文档或 masterPrdRel
+  const isPrdDoc = String(fmData?.kind ?? '').toLowerCase() === 'prd' || (file && /(?:^|\/)prd\//.test(posixPath(file)))
+  const prdCand = isPrdDoc ? file : (masterPrdRel || ledger?.prdFile || null)
+  if (prdCand) {
+    const lv4 = hasKey(deriveMasterPrdBriefKey(prdCand))
+    if (lv4) return lv4
+  }
+
+  // Level 5: 扫描已有 sidecars 精确反查 taskId / masterPrdRel
+  const normRel = file ? posixPath(file) : (masterPrdRel ? posixPath(masterPrdRel) : null)
+  const normTask = candTask ? sanitizeBriefKey(candTask) : null
+  for (const sc of listBriefSidecars(effMain)) {
+    if (normTask && sc.taskId && sanitizeBriefKey(sc.taskId) === normTask) return sc.briefKey
+    if (normRel && sc.masterPrdRel && posixPath(sc.masterPrdRel) === normRel) return sc.briefKey
+  }
+  return null
+}
+
+/** 为兄弟/子切片解析与实际仓外简报文件一致的可读 key（消除裸 issue-N.html 404，不改 sliceKeyOf 依赖图键语义）。 */
+export function resolveSliceBriefKey(mainRoot, slice, sidecars = null) {
+  const effMain = resolve(String(mainRoot || process.cwd()))
+  const allSc = Array.isArray(sidecars) ? sidecars : listBriefSidecars(effMain)
+  const rawTaskId = String(slice?.data?.task_id || slice?.taskId || '').trim()
+  const readableSlug = extractReadableSlugFromDocPath(slice?.rel)
+  const rawKey = String(slice?.key || '').trim()
+
+  const candidates = [rawTaskId, readableSlug, rawKey].filter(Boolean).map(sanitizeBriefKey)
+  for (const c of candidates) {
+    const hit = allSc.find((sc) => sc.briefKey === c || (sc.taskId && sanitizeBriefKey(sc.taskId) === c))
+    if (hit) return hit.briefKey
+  }
+  if (rawTaskId && !/^issue-?\d+$/i.test(rawTaskId)) return sanitizeBriefKey(rawTaskId)
+  if (readableSlug && !/^issue-?\d+$/i.test(readableSlug)) return readableSlug
+  return sanitizeBriefKey(rawKey || 'slice')
+}
+
+/** 从指定简报安全移除原型附件（防路径穿越），未命中抛 PROTOTYPE_ID_NOT_FOUND。 */
+export function removePrototypeAttachment({ mainRoot, briefKey, sidecar, prototypeId }) {
+  const rawId = String(prototypeId ?? '').trim()
+  const want = sanitizeBriefKey(rawId)
+  const list = Array.isArray(sidecar?.prototypes) ? sidecar.prototypes : []
+  const hit = list.find((p) => p.id === want || p.id === rawId || p.title.toLowerCase() === rawId.toLowerCase())
+  if (!hit) {
+    throw Object.assign(
+      new Error(`PROTOTYPE_ID_NOT_FOUND: 未找到原型 "${rawId}"（可用：${list.map((p) => p.id).join(', ') || '无'}）`),
+      { code: 'PROTOTYPE_ID_NOT_FOUND', exitCode: EXIT.USAGE },
+    )
+  }
+  if (hit.stagedFile) {
+    const { prototypesDir } = resolveBriefPaths(mainRoot, briefKey)
+    const dirAbs = resolve(prototypesDir)
+    const safeBase = basename(String(hit.stagedFile))
+    const stagedAbs = resolve(dirAbs, safeBase)
+    if (stagedAbs.startsWith(dirAbs) && existsSync(stagedAbs)) {
+      rmSync(stagedAbs, { force: true })
+    }
+  }
+  return { removed: hit, remaining: list.filter((p) => p.id !== hit.id) }
 }
 
 export function formatClickableFileUri(absPath) {

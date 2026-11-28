@@ -577,6 +577,7 @@ export async function syncReviewSlotForSubmit(roots, ledger, taskId, currentHead
 export function emitVerifyOutcomeOutput({
   opts, roots, taskId, mode, rawTarget, cmd, targetTip, allOk, finalExit, ledger, policy,
   evRec, e2eFailureReport, docStaticRes, visualFilesChanged, empiricalVisualCheckRequired, runRes, currentHead,
+  visualBrief = null, showUserNotice = null,
 }) {
   if (docStaticRes && !docStaticRes.ok) {
     process.stderr.write(`BLOCKED_STATIC_DOC_CHECK_FAILED: 无 CI 低风险静态必检未通过：${docStaticRes.errors.map((e) => e.message).slice(0, 3).join('；')}\n`)
@@ -605,6 +606,8 @@ export function emitVerifyOutcomeOutput({
       smokeVerifiedOnHead: evRec.smokeVerifiedOnHead, e2eObservation: evRec.e2eObservation,
       ...(e2eFailureReport ? { diagnostic: e2eFailureReport.diagnostic, escalatedIssue: e2eFailureReport.escalation } : {}),
       docStatic: docStaticRes, visualFilesChanged, empiricalVisualCheckRequired,
+      ...(visualBrief ? { visualBrief } : {}),
+      ...(showUserNotice ? { showUserNotice } : {}),
       visualVerifiedHead: ledger.visualVerifiedHead, visualCheckEvidence: ledger.visualCheckEvidence,
       stdout: runRes.stdout, stderr: runRes.stderr,
     }, verifyNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)

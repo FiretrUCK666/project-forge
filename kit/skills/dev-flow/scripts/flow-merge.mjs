@@ -34,7 +34,7 @@ import { syncVerifyCacheOnMerge } from '../../lib/verify-state.mjs'
 import { buildCleanupChecklist, handleAbort, handleCleanup, handleStatus, printCleanupChecklistText } from './flow-cleanup.mjs'
 import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { collectTaskRuntimeSnapshot } from './flow-lifecycle-helpers.mjs'
-import { runLifecycleGovernHook } from './flow-lifecycle-hooks.mjs'
+import { runLifecycleGovernHook, runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
 import {
   analyzeIssueClaimState, assertClaimOrMergeProvenance, collectMasterIssueCriteriaState,
   evaluateMasterIssueCloseGuard, handleClaim, handleRelease, releaseGitClaimLease,
@@ -704,6 +704,7 @@ async function runHandleMergeLocked(opts, roots) {
     ledger.syncFailures = [...(Array.isArray(ledger.syncFailures) ? ledger.syncFailures : []), ...syncFailures]
   }
   await runLifecycleGovernHook({ stage: 'merge', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
+  await runLifecycleVisualBriefHook({ stage: 'merge', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
   await releaseGitClaimLease(roots.mainRoot, taskId, { remoteUrls, role: ledger.role, opts }).catch(() => null)
   await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
     ...cur,

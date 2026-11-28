@@ -26,6 +26,7 @@ import { validateFeatureMapTopology } from '../../lib/feature-map-graph.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
 import { canRefreshPrBodyByOwnership, mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
+import { emitShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
 import * as workflowPolicy from '../../lib/workflow-policy.mjs'
 
 const NON_IMPL_ROLE_RE = /(?:^|[-_.])(?:coordinator|orchestrator|dispatcher|reviewer|critic)(?:$|[-_.])/i
@@ -611,6 +612,28 @@ export function runFlowVerifyPrecheck({
     return { ...precheck, ok: true, blocked: false, reusedStoredVisual: true, visual: existingEv.visual ?? null }
   }
   return precheck
+}
+
+/** 统一生命周期 Living Visual Brief 同步与 `[SHOW USER]` 输出封装（护 `flow-lifecycle.mjs` 净增 <= 6L）。 */
+export async function runLifecycleVisualBriefHook({ stage, mainRoot, implRoot, taskId, ledger, opts = {} } = {}) {
+  try {
+    const file = ledger?.specFile || ledger?.todoFile || ledger?.prdFile || null
+    const res = await syncVisualBrief({
+      mainRoot,
+      workRoot: implRoot || mainRoot,
+      stage,
+      file,
+      taskId: taskId || ledger?.taskId || null,
+      briefKey: ledger?.briefKey || null,
+      ledger,
+      masterPrdRel: ledger?.prdFile || null,
+    })
+    if (!res?.ok || !res.summary) return { visualBrief: null, showUserNotice: null }
+    if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: Boolean(opts.json) })
+    return { visualBrief: res.summary, showUserNotice: res.showUserNotice ?? null }
+  } catch {
+    return { visualBrief: null, showUserNotice: null }
+  }
 }
 
 /**

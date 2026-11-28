@@ -223,7 +223,8 @@ export function renderBlueprintLandingHtml(model, verdict) {
   const cardNodes = [...roots, ...impactedNodes]
 
   const activeTabCount = Array.isArray(model?.activeTabs) ? model.activeTabs.length : 2
-  const headline = bd.verdict || verdict?.summary || '当前规划方案与全局架构拓扑保持同步。'
+  const headline = bd.specSummaryLine || bd.verdict || verdict?.summary || '当前规划方案与全局架构拓扑保持同步。'
+  const flowDeltaLine = Array.isArray(bd.flowDeltas) && bd.flowDeltas.length > 0 ? `流转变化：${bd.flowDeltas.slice(0, 2).join('；')}` : ''
   const eyebrow = (model?.scopeChips || []).slice(0, 5).join(' · ') || 'Living Visual Brief'
 
   const filterBtns = [
@@ -231,7 +232,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
     ['modified', '修改', counts.modified || 0, 'var(--dm)'],
     ['removed', '拟移除', counts.removed || 0, 'var(--dr)'],
     ['impacted', '受波及', counts.impacted || 0, 'var(--di)'],
-  ].map(([st, lbl, num, col]) => `<button type="button" class="pf-seg-btn" data-diff-filter="${st}" title="筛选「${lbl}」"><span class="pf-dot" style="--dc:${col}"></span><span>${lbl}</span><strong>${num}</strong></button>`).join('')
+  ].map(([st, lbl, num, col]) => `<button type="button" class="pf-seg-btn pf-state-chip${num === 0 ? ' is-zero' : ''}" data-diff-filter="${st}" title="筛选「${lbl}」"><span class="pf-dot" style="--dc:${col}"></span><span>${lbl}</span><strong>${num}</strong></button>`).join('')
 
   const critiqueRounds = Array.isArray(bd.critiqueRounds) ? bd.critiqueRounds : []
   const topCritique = critiqueRounds.length > 0
@@ -249,8 +250,9 @@ export function renderBlueprintLandingHtml(model, verdict) {
 
   const heroHtml = `<section class="pf-hero-strip"><div>`
     + `<div class="pf-eyebrow-row"><span class="pf-eyebrow">${escapeHtml(eyebrow)}</span>${critiquePillHtml}</div>`
-    + `<h2 class="pf-h1">${escapeHtml(model?.repoName || model?.title || '变更蓝图')}</h2>`
+    + `<h2 class="pf-h1">${escapeHtml(model?.briefTitle || model?.title || model?.repoName || '变更蓝图')}</h2>`
     + `<p class="pf-subtitle">${escapeHtml(headline)}</p>`
+    + (flowDeltaLine ? `<p class="pf-chg-note">${escapeHtml(flowDeltaLine)}</p>` : '')
     + `<div class="pf-hero-actions"><button id="btn-jump-diff-tree" class="pf-btn-primary" type="button">在架构图中高亮改动 -&gt;</button>${cardNodes.length > 0 ? '<button id="btn-jump-bp-work" class="pf-btn-sec" type="button" data-jump-bp-work="1">定位变更切片工作区</button>' : ''}</div>`
     + `</div><div class="pf-stat-grid">`
     + `<div class="pf-stat"><div class="pf-stat-v">${roots.length}</div><div class="pf-stat-l">直接变更模块</div></div>`
@@ -287,8 +289,8 @@ export function renderBlueprintLandingHtml(model, verdict) {
   for (const n of cardNodes) {
     if (n.domain && !domMap.has(n.domain)) domMap.set(n.domain, n.domainTitle || n.domain)
   }
-  const domBtns = `<button type="button" class="pf-btn-sec is-active" data-domain-filter="all">全部域</button>`
-    + [...domMap.entries()].map(([id, lbl]) => `<button type="button" class="pf-btn-sec" data-domain-filter="${escapeXml(id)}">${escapeHtml(lbl)}</button>`).join('')
+  const domBtns = `<button type="button" class="pf-dom-tab is-active" data-domain-filter="all">全部域</button>`
+    + [...domMap.entries()].map(([id, lbl]) => `<button type="button" class="pf-dom-tab" data-domain-filter="${escapeXml(id)}">${escapeHtml(lbl)}</button>`).join('')
 
   const initialVisibleCount = roots.length + Math.min(impactedNodes.length, IMPACTED_FOLD_LIMIT)
   const impactedExtraCount = Math.max(0, impactedNodes.length - IMPACTED_FOLD_LIMIT)
@@ -312,7 +314,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
     ? '<section class="pf-bp-workspace" id="pf-bp-workspace" aria-label="分域变更切片工作区">'
       + '<div class="pf-bp-toolbar" id="pf-bp-toolbar">'
       + `<div class="pf-bp-bar-top"><h2 class="pf-sec-h2">分域变更切片工作区</h2><div class="pf-bp-search-wrap"><input id="pf-bp-search" class="pf-bp-search" type="search" placeholder="快搜模块 ID、标题、改动要点、文件路径或 C*..." aria-label="实时筛选变更模块" /><span id="pf-bp-match-count" class="pf-bp-count" data-total-cards="${cardNodes.length}">显示 ${initialVisibleCount} / 共 ${cardNodes.length} 个模块</span><button type="button" id="pf-bp-reset" class="pf-btn-ghost pf-btn-sm" hidden>重置筛选</button></div></div>`
-      + `<div class="pf-bp-bar-filters"><div class="pf-filters" role="group" aria-label="按变更状态筛选">${filterBtns}</div><div class="pf-filters" role="group" aria-label="按域筛选">${domBtns}</div></div>`
+      + `<div class="pf-bp-bar-filters"><div class="pf-bp-filter-row pf-bp-domain-row" role="group" aria-label="按域筛选"><span class="pf-filter-lbl">业务域</span><div class="pf-dom-tabs">${domBtns}</div></div><div class="pf-bp-filter-row pf-bp-state-row" role="group" aria-label="按变更状态筛选"><span class="pf-filter-lbl">按状态</span><div class="pf-state-pills">${filterBtns}</div></div></div>`
       + '</div>'
       + directSectionHtml
       + impactedSectionHtml
@@ -345,13 +347,14 @@ export function renderBlueprintLandingHtml(model, verdict) {
   const criteriaHtml = criteriaList.length > 0
     ? (() => {
         const doneCount = criteriaList.filter((c) => c.checked).length
+        const pct = criteriaList.length > 0 ? Math.round((doneCount / criteriaList.length) * 100) : 0
         const openAttr = criteriaList.length <= 5 ? ' open' : ''
         const rows = criteriaList.map((c) => {
           const stCls = c.checked ? 'pf-crit-st is-done' : 'pf-crit-st'
           const stLbl = c.checked ? '已完成' : '待实现'
           return `<li class="pf-crit-row"><span class="pf-tag-crit">${escapeHtml(c.id)}</span><span class="${stCls}">${stLbl}</span><span class="pf-crit-txt">${escapeHtml(c.text)}</span></li>`
         }).join('')
-        return `<section class="pf-brief-sec pf-criteria-sec"><details class="pf-criteria-fold"${openAttr}><summary class="pf-criteria-sum"><span>冻结验收标准清单</span><span class="mono-id">已完成 ${doneCount} / 共 ${criteriaList.length} 条</span></summary><ul class="pf-criteria-list">${rows}</ul></details></section>`
+        return `<section class="pf-brief-sec pf-criteria-sec"><details class="pf-criteria-fold"${openAttr}><summary class="pf-criteria-sum"><span>冻结验收标准清单</span><span class="pf-crit-meta"><span class="pf-crit-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="mono-id">已完成 ${doneCount} / 共 ${criteriaList.length} 条</span></span></summary><ul class="pf-criteria-list">${rows}</ul></details></section>`
       })()
     : ''
 
@@ -363,13 +366,7 @@ export function renderInspectorShellHtml() {
 }
 
 export function renderCommandPaletteHtml() {
-  return [
-    '<div id="pf-cmdk" class="pf-dialog" role="dialog" aria-modal="true" aria-label="搜索模块与快捷操作" hidden>',
-    '<div class="pf-dialog-card pf-cmdk-card">',
-    '<div class="pf-cmdk-top"><input id="pf-search" class="pf-search" type="search" placeholder="搜索模块、域、源码路径..." aria-label="搜索模块、域或路径" /><button id="cmdk-close" class="pf-btn-sec pf-btn-sm" type="button">Esc</button></div>',
-    '<div id="pf-cmdk-catalog" class="pf-catalog"></div>',
-    '</div></div>',
-  ].join('')
+  return '<div id="pf-cmdk" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card pf-cmdk-card"><div class="pf-cmdk-top"><input id="pf-search" class="pf-search" type="search" placeholder="搜索模块、域、路径..." /><button id="cmdk-close" class="pf-btn-sec pf-btn-sm" type="button">Esc</button></div><div id="pf-cmdk-catalog" class="pf-catalog"></div></div></div>'
 }
 
 function renderPrototypeCard(proto, idx, activeIdx) {
@@ -421,9 +418,5 @@ export function renderPrototypeSwitcher(prototypes = []) {
 }
 
 export function renderDialogsHtml() {
-  return [
-    '<div id="prompt-dialog" class="pf-dialog" role="dialog" aria-modal="true" aria-labelledby="prompt-dialog-title" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3 id="prompt-dialog-title">向 AI 提问</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">关闭</button></div><div id="qa-intent-row" class="pf-intent-row"><button type="button" class="pf-intent-chip is-active" data-qa-intent="boundary">解释边界</button><button type="button" class="pf-intent-chip" data-qa-intent="impact">查波及面</button><button type="button" class="pf-intent-chip" data-qa-intent="test">补测试</button><button type="button" class="pf-intent-chip" data-qa-intent="split">拆分方案</button></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="可在此补充追问或修改上下文..."></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>当前环境不支持自动复制，请全选下方内容复制：</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">复制提问内容</button></div></div></div>',
-    '<button id="pf-selection-float" class="pf-btn-primary pf-selection-float" type="button" hidden>提问选中内容</button>',
-    '<div id="pf-toast" class="pf-toast" hidden></div>',
-  ].join('\n')
+  return '<div id="prompt-dialog" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3>向 AI 提问</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">关闭</button></div><div id="qa-intent-row" class="pf-intent-row"></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="补充追问..."></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>全选复制：</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">复制提问</button></div></div></div><button id="pf-selection-float" class="pf-btn-primary pf-selection-float" type="button" hidden>提问选中内容</button><div id="pf-toast" class="pf-toast" hidden></div>'
 }

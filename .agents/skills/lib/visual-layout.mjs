@@ -3,7 +3,8 @@ import { buildFallbackDomains } from './feature-map-graph.mjs'
 import { verifyMultiDiagramGeometry } from './visual-geometry-check.mjs'
 import { layoutDataflowDiagram, layoutLifecycleDiagram, layoutTimelineDiagram, layoutWaterfallDiagram } from './visual-layout-charts.mjs'
 import { layoutClassDiagram, layoutErdDiagram, layoutSequenceDiagram, layoutTreeDiagram } from './visual-layout-diagrams.mjs'
-import { kahnTopoSort, roundCoord, routeEdgesOrthogonal, roundedOrthogonalPath, truncateLabel } from './visual-router.mjs'
+import { fitTextToBoxWidth, kahnTopoSort, measureTextPx, roundCoord, routeEdgesOrthogonal, roundedOrthogonalPath, truncateLabel, wrapTextToLines } from './visual-router.mjs'
+import { buildFeatureDependencyEdges, buildRoleLegend, classifyFeatureRole, extractEdgeSemantics, placeEdgeLabels } from './visual-semantics.mjs'
 
 export { roundedOrthogonalPath, truncateLabel }
 export const DIFF_STATES = Object.freeze(['added', 'modified', 'removed', 'impacted', 'context'])
@@ -125,6 +126,7 @@ function normalizeFeatures(featureMap) {
       id, title: String(f.title || f.name || id).trim(),
       description: String(f.description || f.summary || businessFlows[0] || '').trim(),
       businessFlows, domain: String(f.domain || '').trim(),
+      ...(f.role ? { role: String(f.role).trim() } : {}),
       risk: String(f.risk || 'medium').trim().toLowerCase(), status: String(f.status || 'active').trim().toLowerCase(),
       entrypoints: normRelArray(f.entrypoints), modules: normRelArray(f.modules || f.files),
       tests: normRelArray(Array.isArray(f.tests) && f.tests.length > 0 ? f.tests : f.testRefs),
@@ -146,7 +148,7 @@ function resolveDomains(featureMap, features) {
     const id = String(d.id || 'core').trim()
     if (!id || domainMap.has(id)) continue
     const layer = d.layer !== undefined && d.layer !== null && d.layer !== '' && Number.isFinite(Number(d.layer)) ? Number(d.layer) : null
-    domainMap.set(id, { id, title: String(d.title || d.name || id).trim(), description: String(d.description || '').trim(), risk: String(d.risk || 'medium').trim().toLowerCase(), owner: String(d.owner || '').trim(), layer, featureIds: normArray(d.features) })
+    domainMap.set(id, { id, title: String(d.title || d.name || id).trim(), description: String(d.description || '').trim(), ...(d.role ? { role: String(d.role).trim() } : {}), risk: String(d.risk || 'medium').trim().toLowerCase(), owner: String(d.owner || '').trim(), layer, featureIds: normArray(d.features) })
   }
   const assigned = new Set()
   for (const f of features) {
@@ -207,7 +209,7 @@ function makeVirtualFeature(raw, defaultDomain, isRemoved = false) {
   }
 }
 
-export function computeDiffOverlay(featureMap, diffOverlay = {}) {
+export function computeDiffOverlay(featureMap, diffOverlay = {}, { analysis = null, verdictStatus = '' } = {}) {
   const features = normalizeFeatures(featureMap), featureById = new Map(features.map((f) => [f.id, f]))
   const states = new Map(), changeDetails = new Map()
   const directStates = diffOverlay?.featureStates && typeof diffOverlay.featureStates === 'object' ? diffOverlay.featureStates : {}
@@ -273,11 +275,28 @@ export function computeDiffOverlay(featureMap, diffOverlay = {}) {
   }
 
   const dependents = new Map()
-  for (const f of features) for (const dep of f.dependsOn) { if (!dependents.has(dep)) dependents.set(dep, []); dependents.get(dep).push(f.id) }
+  const addDependent = (dep, featId) => {
+    if (!dep || !featId || dep === featId) return
+    if (!dependents.has(dep)) dependents.set(dep, [])
+    const arr = dependents.get(dep)
+    if (!arr.includes(featId)) arr.push(featId)
+  }
+  for (const f of features) for (const dep of f.dependsOn) addDependent(dep, f.id)
+  if (analysis && Array.isArray(analysis.edges) && analysis.edges.length > 0) {
+    const staticDeps = buildFeatureDependencyEdges(features, analysis)
+    for (const [importedId, importerSet] of staticDeps.extraDependents.entries()) {
+      for (const importerId of importerSet) addDependent(importedId, importerId)
+    }
+  }
+  const isPostImpl = /(?:实施中|进行中|已完成|已实施|已落实|已实证|实证通过|提审|审查|已合入|已合并|已验证|in_progress|implementing|completed|implemented|verified|submitted|in_review|merged|done)/i.test(String(verdictStatus || ''))
   const impactReasons = new Map()
   for (const seed of features.filter((f) => ['added', 'modified', 'removed'].includes(states.get(f.id)))) {
     const st = states.get(seed.id)
-    const reasonText = st === 'removed' ? `上游「${seed.title}」拟移除` : (st === 'added' ? `依赖新增「${seed.title}」` : `上游「${seed.title}」计划修改`)
+    const verb = st === 'removed' ? (isPostImpl ? '已移除' : '拟移除') : (st === 'added' ? (isPostImpl ? '已新增' : '计划新增') : (isPostImpl ? '已修改' : '计划修改'))
+    const cd = changeDetails.get(seed.id) || {}
+    const rawSum = String(cd.after || (Array.isArray(cd.noteItems) && cd.noteItems[0]) || cd.note || cd.reason || '').replace(/^\[[^\]]+\]\s*/, '').trim()
+    const shortSum = rawSum ? clipAtSemanticBoundary(rawSum, 42).preview : ''
+    const reasonText = shortSum ? `受上游「${seed.title}」${verb}波及：${shortSum}` : `受上游「${seed.title}」${verb}波及`
     const queue = [seed.id], seen = new Set(queue)
     while (queue.length > 0) {
       const cur = queue.shift()
@@ -312,14 +331,23 @@ function coverEdgeExtent(edges, width, height, margin = 20) {
   return { width: maxX, height: maxY }
 }
 
-export function layoutDomainTree(featureMap, overlay, _opts = {}) {
+export function layoutDomainTree(featureMap, overlay, opts = {}) {
+  const analysis = opts?.analysis || null
   const features = Array.isArray(overlay?.features) ? overlay.features : normalizeFeatures(featureMap)
   const domains = resolveDomains(featureMap, features), featureById = new Map(features.map((f) => [f.id, f]))
   const stateMap = overlay?.states instanceof Map ? overlay.states : new Map()
   const detailMap = overlay?.changeDetails instanceof Map ? overlay.changeDetails : new Map()
   const reasonMap = overlay?.impactReasons instanceof Map ? overlay.impactReasons : new Map()
+  const roleMetaById = new Map()
 
-  const cardW = 284, cardH = 114, cardGapX = 32, cardGapY = 20, domPadX = 28, domPadBottom = 26, domGapX = 64, domGapY = 82, canvasPad = 40
+  const cardW = 284, domPadX = 28, domPadBottom = 26, canvasPad = 40
+  const edgeCount = features.reduce((sum, f) => sum + (f.dependsOn || []).filter((d) => d !== f.id && featureById.has(d)).length, 0)
+  const edgeDensity = edgeCount / Math.max(1, features.length)
+  const dt = Math.max(0, Math.min(1, (edgeDensity - 0.8) / 2.2))
+  const cardGapX = Math.round(52 + 40 * dt)
+  const cardGapY = Math.round(38 + 22 * dt)
+  const domGapX = Math.round(80 + 28 * dt)
+  const domGapY = Math.round(92 + 24 * dt)
   const domCols = domains.length <= 1 ? 1 : domains.length <= 4 ? 2 : 3
   const domainBoxes = [], featureBoxes = [], featureBoxMap = new Map()
 
@@ -327,8 +355,30 @@ export function layoutDomainTree(featureMap, overlay, _opts = {}) {
     const items = dom.featureIds.map((fid) => featureById.get(fid)).filter(Boolean)
     const innerCols = items.length <= 1 ? 1 : (items.length >= 6 ? 3 : 2)
     const innerRows = Math.max(1, Math.ceil(items.length / innerCols))
-    const domHeaderH = dom.description ? 66 : 52
-    return { dom, items, innerCols, innerRows, domHeaderH, w: domPadX * 2 + innerCols * cardW + Math.max(0, innerCols - 1) * cardGapX, h: domHeaderH + innerRows * cardH + Math.max(0, innerRows - 1) * cardGapY + domPadBottom }
+    const cardPlans = items.map((feat) => {
+      const diffState = stateMap.get(feat.id) || 'context'
+      const isDiff = diffState !== 'context'
+      const idLines = wrapTextToLines(feat.id, cardW - 30 - (isDiff ? 66 : 14), { fontSize: 10.5, mono: true })
+      const titleLines = wrapTextToLines(feat.title, cardW - 28, { fontSize: 13, bold: true })
+      const rawSummary = String(feat.description || feat.businessFlows[0] || '').trim()
+      const summaryLines = rawSummary ? wrapTextToLines(rawSummary, cardW - 28, { fontSize: 10.5 }) : []
+      const idBlockH = Math.max(1, idLines.length) * 14
+      const titleTop = 18 + idBlockH + 8
+      const sumTop = titleTop + Math.max(1, titleLines.length) * 18 + 6
+      const neededH = Math.max(114, sumTop + Math.max(1, summaryLines.length) * 15 + 10)
+      return { feat, diffState, idLines, titleLines, rawSummary, summaryLines, titleTop, sumTop, neededH }
+    })
+    const innerRowHeights = Array.from({ length: innerRows }, (_, r) => {
+      const rowSlice = cardPlans.slice(r * innerCols, (r + 1) * innerCols)
+      return Math.max(114, ...rowSlice.map((p) => p.neededH))
+    })
+    const rawW = domPadX * 2 + innerCols * cardW + Math.max(0, innerCols - 1) * cardGapX
+    const metaReserve = Math.max(58, measureTextPx(`${items.length} 模块`, 11, { mono: true }) + 22)
+    const domTitleLines = wrapTextToLines(dom.title, rawW - 44 - metaReserve, { fontSize: 13, bold: true })
+    const headStripH = domTitleLines.length > 1 ? (22 + domTitleLines.length * 18) : 36
+    const domHeaderH = headStripH + 18
+    const innerTotalH = innerRowHeights.reduce((a, b) => a + b, 0) + Math.max(0, innerRows - 1) * cardGapY
+    return { dom, items, cardPlans, innerCols, innerRows, innerRowHeights, domTitleLines, headStripH, domHeaderH, w: rawW, h: domHeaderH + innerTotalH + domPadBottom }
   })
 
   const colWidths = Array.from({ length: domCols }, () => 0), rowHeights = []
@@ -348,9 +398,11 @@ export function layoutDomainTree(featureMap, overlay, _opts = {}) {
 
   preppedDomains.forEach((pd, idx) => {
     const col = idx % domCols, row = Math.floor(idx / domCols), x = colOffsets[col], y = rowOffsets[row], w = colWidths[col], h = rowHeights[row] || pd.h
+    const metaReserve = Math.max(58, measureTextPx(`${pd.items.length} 模块`, 11, { mono: true }) + 22)
+    const finalDomTitleLines = wrapTextToLines(pd.dom.title, w - 44 - metaReserve, { fontSize: 13, bold: true })
     domainBoxes.push({
-      id: pd.dom.id, title: pd.dom.title, shortTitle: truncateLabel(pd.dom.title, 34),
-      description: pd.dom.description, shortDescription: pd.dom.description ? truncateLabel(pd.dom.description, 44) : '',
+      id: pd.dom.id, title: pd.dom.title, shortTitle: pd.dom.title, titleLines: finalDomTitleLines, headH: pd.headStripH,
+      description: pd.dom.description, shortDescription: pd.dom.description || '',
       domHeaderH: pd.domHeaderH, risk: pd.dom.risk, layer: pd.dom.effectiveLayer, palette: pd.dom.palette,
       x, y, w, h, row, col, innerCols: pd.innerCols, innerRows: pd.innerRows,
       corridorMidY: y + h + domGapY / 2, topCorridorY: row === 0 ? Math.max(14, canvasPad / 2) : (rowOffsets[row - 1] + rowHeights[row - 1] + domGapY / 2),
@@ -358,15 +410,27 @@ export function layoutDomainTree(featureMap, overlay, _opts = {}) {
       featureCount: pd.items.length,
     })
     const startX = x + Math.round((w - (pd.innerCols * cardW + Math.max(0, pd.innerCols - 1) * cardGapX)) / 2)
-    pd.items.forEach((feat, fIdx) => {
+    const rowYOffsets = []
+    let rAccY = y + pd.domHeaderH
+    for (let r = 0; r < pd.innerRows; r++) { rowYOffsets[r] = rAccY; rAccY += pd.innerRowHeights[r] + cardGapY }
+    pd.cardPlans.forEach((plan, fIdx) => {
+      const { feat, diffState, idLines, titleLines, rawSummary, summaryLines } = plan
       const fCol = fIdx % pd.innerCols, fRow = Math.floor(fIdx / pd.innerCols)
-      const fx = startX + fCol * (cardW + cardGapX), fy = y + pd.domHeaderH + fRow * (cardH + cardGapY)
+      const fx = startX + fCol * (cardW + cardGapX), fy = rowYOffsets[fRow], fh = pd.innerRowHeights[fRow]
       const primaryAnchor = feat.entrypoints[0] || feat.modules[0] || feat.tests[0] || ''
+      const roleInfo = classifyFeatureRole(feat, pd.dom, analysis)
+      if (!roleMetaById.has(roleInfo.id)) roleMetaById.set(roleInfo.id, roleInfo)
       const box = {
-        ...feat, shortTitle: truncateLabel(feat.title, 34), shortSummary: truncateLabel(feat.description || feat.businessFlows[0] || '', 30),
-        shortAnchor: truncateLabel(toRelPath(primaryAnchor) || feat.id, 36), domainTitle: pd.dom.title,
-        x: fx, y: fy, w: cardW, h: cardH, cx: fx + cardW / 2, cy: fy + cardH / 2, gridRow: fRow, gridCol: fCol,
-        diffState: stateMap.get(feat.id) || 'context', isVirtual: Boolean(feat.isVirtual),
+        ...feat,
+        role: roleInfo.id,
+        idLines,
+        shortTitle: feat.title,
+        titleLines,
+        shortSummary: rawSummary,
+        summaryLines,
+        shortAnchor: toRelPath(primaryAnchor) || feat.id, domainTitle: pd.dom.title,
+        x: fx, y: fy, w: cardW, h: fh, cx: fx + cardW / 2, cy: fy + fh / 2, gridRow: fRow, gridCol: fCol,
+        diffState, isVirtual: Boolean(feat.isVirtual),
         changeDetail: detailMap.get(feat.id) || null, impactReasons: reasonMap.get(feat.id) || [], primaryAnchor, palette: pd.dom.palette,
       }
       featureBoxes.push(box); featureBoxMap.set(feat.id, box)
@@ -374,20 +438,31 @@ export function layoutDomainTree(featureMap, overlay, _opts = {}) {
   })
 
   const rawEdges = []
+  const staticAgg = analysis ? buildFeatureDependencyEdges(features, analysis) : { callDetailsByEdge: new Map() }
+  const rawFlows = Array.isArray(featureMap?.flows) ? featureMap.flows : []
   for (const feat of featureBoxes) {
     for (const depId of feat.dependsOn) {
       const src = featureBoxMap.get(depId)
       if (!src || src.id === feat.id) continue
       const edgeState = resolveEdgeState(src, feat)
-      rawEdges.push({ id: `${src.id}->${feat.id}`, fromId: src.id, toId: feat.id, edgeState, isVirtual: Boolean(src.isVirtual || feat.isVirtual), impacted: edgeState !== 'context' })
+      const baseEdge = { id: `${src.id}->${feat.id}`, fromId: src.id, toId: feat.id, edgeState, isVirtual: Boolean(src.isVirtual || feat.isVirtual), impacted: edgeState !== 'context' }
+      const sem = extractEdgeSemantics(baseEdge, { flows: rawFlows, callDetailsByEdge: staticAgg.callDetailsByEdge, srcFeature: src, dstFeature: feat })
+      if (sem.label) baseEdge.label = sem.label
+      if (sem.rawLabel && sem.rawLabel !== sem.label) baseEdge.rawLabel = sem.rawLabel
+      if (sem.fromFlow) baseEdge.fromFlow = true
+      if (sem.callDetails.length > 0) baseEdge.callDetails = sem.callDetails
+      rawEdges.push(baseEdge)
     }
   }
-  const { edges } = routeEdgesOrthogonal(rawEdges, featureBoxMap, featureBoxes, { clearance: 10, pad: 14, bendPenalty: 18, radius: 10 })
+  const { edges } = routeEdgesOrthogonal(rawEdges, featureBoxMap, featureBoxes, { clearance: 14, pad: 14, bendPenalty: 18, radius: 10 })
   const ext = coverEdgeExtent(edges, baseW, baseH, 20)
-  return { width: ext.width, height: ext.height, bottomGutterY, domains: domainBoxes, nodes: featureBoxes, edges }
+  const domHeadObs = domainBoxes.map((d) => ({ x: d.x, y: d.y, w: d.w, h: Math.max(36, Number(d.headH) || 36) }))
+  const { edgeLabelsDeferred } = placeEdgeLabels(edges, [...featureBoxes, ...domHeadObs], { canvasW: ext.width, canvasH: ext.height })
+  const roleLegend = buildRoleLegend(featureBoxes, roleMetaById)
+  return { width: ext.width, height: ext.height, bottomGutterY, domains: domainBoxes, nodes: featureBoxes, edges, roleLegend, edgeLabelsDeferred }
 }
 
-export function layoutFlowDag(featureMap, overlay, _opts = {}) {
+export function layoutFlowDag(featureMap, overlay, { analysis = null } = {}) {
   const features = Array.isArray(overlay?.features) ? overlay.features : normalizeFeatures(featureMap)
   const domains = resolveDomains(featureMap, features)
   const stateMap = overlay?.states instanceof Map ? overlay.states : new Map()
@@ -418,7 +493,9 @@ export function layoutFlowDag(featureMap, overlay, _opts = {}) {
   const { rank: ranks } = kahnTopoSort(features.map((f) => f.id), edgePairs, (a, b) => a.localeCompare(b))
   const maxRank = Math.max(0, ...Array.from(ranks.values()))
 
-  const labelColW = 168, nodeW = 236, nodeH = 96, colGap = 64, nodeGapY = 20, lanePadY = 22, pad = 28, stageHeadH = 38
+  const flowDensity = edgePairs.length / Math.max(1, features.length)
+  const ft = Math.max(0, Math.min(1, (flowDensity - 0.8) / 2.2))
+  const labelColW = 168, nodeW = 264, colGap = Math.round(68 + 36 * ft), nodeGapY = Math.round(28 + 20 * ft), lanePadY = Math.round(24 + 10 * ft), pad = 28, stageHeadH = 38
   const laneBuckets = new Map(laneSpecs.map((l) => [l.id, []])), fallbackLaneId = laneSpecs[0].id
   for (const f of features) {
     const preferredActor = f.actors[0] || stepActorByFeature.get(f.id) || ''
@@ -434,29 +511,66 @@ export function layoutFlowDag(featureMap, overlay, _opts = {}) {
     if (items.length === 0) return
     const byRank = new Map()
     for (const item of items) { const r = ranks.get(item.id) || 0; if (!byRank.has(r)) byRank.set(r, []); byRank.get(r).push(item) }
-    const maxStack = Math.max(1, ...Array.from(byRank.values()).map((arr) => arr.length))
-    const laneH = lanePadY * 2 + maxStack * nodeH + Math.max(0, maxStack - 1) * nodeGapY, palette = lane.palette || pickDomainPalette(lane.id)
-    lanes.push({ id: lane.id, title: lane.title, shortTitle: truncateLabel(lane.title, 18), x: pad, y: curY, w: baseW - pad * 2, h: laneH, labelW: labelColW, palette })
+    const plannedByRank = new Map()
+    let maxColH = 0
     for (const [r, group] of byRank.entries()) {
-      group.forEach((feat, stackIdx) => {
-        const nx = pad + labelColW + 24 + r * (nodeW + colGap), ny = curY + lanePadY + stackIdx * (nodeH + nodeGapY)
-        const node = { id: feat.id, title: feat.title, shortTitle: truncateLabel(feat.title, 24), description: feat.description || '', shortSummary: truncateLabel(feat.description || feat.businessFlows[0] || '', 30), domain: feat.domain, modules: feat.modules, tests: feat.tests, laneId: lane.id, rank: r, x: nx, y: ny, w: nodeW, h: nodeH, cx: nx + nodeW / 2, cy: ny + nodeH / 2, diffState: stateMap.get(feat.id) || 'context', isVirtual: Boolean(feat.isVirtual), changeDetail: detailMap.get(feat.id) || null, palette }
-        flowNodes.push(node); flowNodeMap.set(feat.id, node)
+      let colH = 0
+      const plans = group.map((feat) => {
+        const diffState = stateMap.get(feat.id) || 'context'
+        const isDiff = diffState !== 'context'
+        const idLines = wrapTextToLines(feat.id, nodeW - 26 - (isDiff ? 60 : 12), { fontSize: 10.5, mono: true })
+        const titleLines = wrapTextToLines(feat.title, nodeW - 24, { fontSize: 13, bold: true })
+        const rawSum = String(feat.description || feat.businessFlows[0] || '').trim()
+        const summaryLines = rawSum ? wrapTextToLines(rawSum, nodeW - 24, { fontSize: 10.5 }) : []
+        const idBlockH = Math.max(1, idLines.length) * 14
+        const nh = Math.max(92, 18 + idBlockH + 8 + Math.max(1, titleLines.length) * 18 + (summaryLines.length ? 6 + summaryLines.length * 15 : 0) + 12)
+        return { feat, diffState, idLines, titleLines, rawSum, summaryLines, nh }
       })
+      for (let i = 0; i < plans.length; i += 1) colH += plans[i].nh + (i > 0 ? nodeGapY : 0)
+      if (colH > maxColH) maxColH = colH
+      plannedByRank.set(r, plans)
+    }
+    const laneTitleLines = wrapTextToLines(lane.title, labelColW - 28, { fontSize: 13, bold: true })
+    const minLaneH = Math.max(96, 46 + laneTitleLines.length * 18 + 16)
+    const laneH = Math.max(minLaneH, lanePadY * 2 + maxColH), palette = lane.palette || pickDomainPalette(lane.id)
+    lanes.push({ id: lane.id, title: lane.title, shortTitle: lane.title, titleLines: laneTitleLines, x: pad, y: curY, w: baseW - pad * 2, h: laneH, labelW: labelColW, palette })
+    for (const [r, plans] of plannedByRank.entries()) {
+      let ny = curY + lanePadY
+      for (const p of plans) {
+        const { feat, diffState, idLines, titleLines, rawSum, summaryLines, nh } = p
+        const nx = pad + labelColW + 24 + r * (nodeW + colGap)
+        const node = { id: feat.id, title: feat.title, shortTitle: feat.title, idLines, titleLines, description: feat.description || '', shortSummary: rawSum, summaryLines, domain: feat.domain, modules: feat.modules, tests: feat.tests, laneId: lane.id, rank: r, x: nx, y: ny, w: nodeW, h: nh, cx: nx + nodeW / 2, cy: ny + nh / 2, diffState, isVirtual: Boolean(feat.isVirtual), changeDetail: detailMap.get(feat.id) || null, palette }
+        flowNodes.push(node); flowNodeMap.set(feat.id, node)
+        ny += nh + nodeGapY
+      }
     }
     curY += laneH + 16
   })
 
+  const staticAgg = analysis ? buildFeatureDependencyEdges(features, analysis) : { callDetailsByEdge: new Map() }
+  const roleById = new Map(features.map((f) => [f.id, classifyFeatureRole(f, null, analysis).id]))
   const rawFlowEdges = []
   for (const [fromId, toId] of edgePairs) {
     const src = flowNodeMap.get(fromId), dst = flowNodeMap.get(toId)
     if (!src || !dst) continue
     const edgeState = resolveEdgeState(src, dst)
-    rawFlowEdges.push({ id: `flow:${fromId}->${toId}`, fromId, toId, edgeState, isVirtual: Boolean(src.isVirtual || dst.isVirtual), impacted: edgeState !== 'context' })
+    const baseEdge = { id: `flow:${fromId}->${toId}`, fromId, toId, edgeState, isVirtual: Boolean(src.isVirtual || dst.isVirtual), impacted: edgeState !== 'context' }
+    const sem = extractEdgeSemantics(baseEdge, {
+      flows: rawFlows,
+      callDetailsByEdge: staticAgg.callDetailsByEdge,
+      srcFeature: { ...src, role: roleById.get(fromId) || 'core' },
+      dstFeature: { ...dst, role: roleById.get(toId) || 'core' },
+    })
+    if (sem.label) baseEdge.label = sem.label
+    if (sem.rawLabel && sem.rawLabel !== sem.label) baseEdge.rawLabel = sem.rawLabel
+    if (sem.fromFlow) baseEdge.fromFlow = true
+    if (sem.callDetails.length > 0) baseEdge.callDetails = sem.callDetails
+    rawFlowEdges.push(baseEdge)
   }
-  const { edges: flowEdges } = routeEdgesOrthogonal(rawFlowEdges, flowNodeMap, flowNodes, { clearance: 10, pad: 14, bendPenalty: 18, radius: 10 })
+  const { edges: flowEdges } = routeEdgesOrthogonal(rawFlowEdges, flowNodeMap, flowNodes, { clearance: 14, pad: 14, bendPenalty: 18, radius: 10 })
   const ext = coverEdgeExtent(flowEdges, baseW, Math.max(320, curY + pad), 20)
-  return { width: ext.width, height: ext.height, lanes, stages, nodes: flowNodes, edges: flowEdges, flows: flowSummaries }
+  const { edgeLabelsDeferred } = placeEdgeLabels(flowEdges, flowNodes, { canvasW: ext.width, canvasH: ext.height })
+  return { width: ext.width, height: ext.height, lanes, stages, nodes: flowNodes, edges: flowEdges, flows: flowSummaries, edgeLabelsDeferred }
 }
 
 const DIAGRAM_LAYOUTERS = Object.freeze({
@@ -557,15 +671,49 @@ function synthesizeFeatureMapFromEvidence(featureMap, evidence) {
   return { ...base, domains, features, flows }
 }
 
-function buildMultiDiagrams(tree, flow, evidence) {
+function prepareTreeEvidence(rawEv, treeRepoName = '') {
+  const rootRaw = rawEv?.root
+  if (!rootRaw || typeof rootRaw !== 'object') return rawEv
+  const flat = []
+  const walk = (raw, depth, parentId) => {
+    const id = String(raw.path || raw.name || `n-${flat.length + 1}`).trim() || `n-${flat.length + 1}`
+    const name = (depth === 0 && treeRepoName) ? treeRepoName : String(raw.name || raw.path || id).trim()
+    const kids = Array.isArray(raw.children) ? raw.children : []
+    flat.push({ id, parentId, name, path: String(raw.path ?? ''), isFile: Boolean(raw.isFile), fileCount: Number(raw.fileCount) || (kids.length === 0 ? 1 : 0), depth })
+    for (const c of kids) walk(c, depth + 1, id)
+  }
+  walk(rootRaw, 0, null)
+  if (flat.length <= 48) {
+    return { ...rawEv, root: { ...rootRaw, name: (treeRepoName || rootRaw.name) } }
+  }
+  const dirsOnly = flat.filter((n) => n.depth <= 2 && !n.isFile).slice(0, 48)
+  const kept = dirsOnly.length >= 2 ? dirsOnly : flat.slice(0, 48)
+  const byId = new Map(kept.map((n) => [n.id, { name: n.name, path: n.path, isFile: n.isFile, fileCount: n.fileCount, children: [] }]))
+  let root = null
+  for (const n of kept) {
+    const cur = byId.get(n.id)
+    if (!n.parentId || !byId.has(n.parentId)) { if (!root) root = cur }
+    else byId.get(n.parentId).children.push(cur)
+  }
+  return { ...rawEv, root: root || byId.values().next().value || rootRaw }
+}
+
+function buildMultiDiagrams(tree, flow, evidence, { treeRepoName = '', hasDiff = false } = {}) {
   const diagrams = {
-    architecture: { id: 'architecture', kind: 'architecture', width: tree.width, height: tree.height, domains: tree.domains, nodes: tree.nodes, edges: tree.edges },
+    architecture: { id: 'architecture', kind: 'architecture', width: tree.width, height: tree.height, domains: tree.domains, nodes: tree.nodes, edges: tree.edges, roleLegend: tree.roleLegend || [], edgeLabelsDeferred: Boolean(tree.edgeLabelsDeferred) },
     workflow: { id: 'workflow', kind: 'workflow', width: flow.width, height: flow.height, lanes: flow.lanes, stages: flow.stages, nodes: flow.nodes, edges: flow.edges, flows: flow.flows },
   }
   const evDiagrams = evidence?.diagrams && typeof evidence.diagrams === 'object' ? evidence.diagrams : null
   if (evDiagrams) {
     for (const [kind, layouter] of Object.entries(DIAGRAM_LAYOUTERS)) {
-      if (evDiagrams[kind]) diagrams[kind] = layouter(evDiagrams[kind])
+      if (!evDiagrams[kind]) continue
+      if (kind === 'tree') {
+        diagrams[kind] = layouter(prepareTreeEvidence(evDiagrams[kind], treeRepoName), { hasDiff })
+      } else if (kind === 'timeline' && Array.isArray(evDiagrams[kind].events) && evDiagrams[kind].events.length > 24) {
+        diagrams[kind] = layouter({ ...evDiagrams[kind], events: evDiagrams[kind].events.slice(-24) }, { hasDiff })
+      } else {
+        diagrams[kind] = layouter(evDiagrams[kind], { hasDiff })
+      }
     }
   }
   const activeTabs = Array.isArray(evidence?.activeTabs)
@@ -580,10 +728,14 @@ function buildMultiDiagrams(tree, flow, evidence) {
 
 export function buildVisualModel({ featureMap = {}, diffOverlay = {}, mode = 'architecture-map', title = '', briefSpec = null, evidence = null, analysis = null } = {}) {
   const effectiveFeatureMap = synthesizeFeatureMapFromEvidence(featureMap, evidence)
-  const overlay = computeDiffOverlay(effectiveFeatureMap, diffOverlay), tree = layoutDomainTree(effectiveFeatureMap, overlay), flow = layoutFlowDag(effectiveFeatureMap, overlay)
-  const { diagrams, activeTabs, geometryReport } = buildMultiDiagrams(tree, flow, evidence)
-  const repoName = String(featureMap?.repoName || featureMap?.project || briefSpec?.repoName || '项目仓库').trim()
+  const overlay = computeDiffOverlay(effectiveFeatureMap, diffOverlay, { analysis, verdictStatus: briefSpec?.verdict?.status || '' })
+  const tree = layoutDomainTree(effectiveFeatureMap, overlay, { analysis, evidence })
+  const flow = layoutFlowDag(effectiveFeatureMap, overlay, { analysis })
+  const treeRepoName = String(briefSpec?.treeRepoName || featureMap?.repoName || featureMap?.project || briefSpec?.repoName || '项目仓库').trim()
+  const { diagrams, activeTabs, geometryReport } = buildMultiDiagrams(tree, flow, evidence, { treeRepoName, hasDiff: overlay.hasActiveDiff })
+  const repoName = treeRepoName
   const resolvedMode = mode === 'visual-brief' ? 'visual-brief' : 'architecture-map'
+  const briefTitle = resolvedMode === 'visual-brief' ? String(briefSpec?.briefTitle || briefSpec?.title || title || `${repoName} — 实时规划简报`).trim() : ''
   const resolvedTitle = String(title || briefSpec?.title || (resolvedMode === 'visual-brief' ? `${repoName} — 实时规划简报` : `${repoName} — 架构全景图`)).trim()
   const verdict = briefSpec?.verdict || { status: overlay.hasActiveDiff ? '有变更' : '已同步', tone: overlay.hasActiveDiff ? 'warn' : 'pass', summary: overlay.hasActiveDiff ? `新增 ${overlay.counts.added}、修改 ${overlay.counts.modified}、拟移除 ${overlay.counts.removed}、受波及 ${overlay.counts.impacted} 个模块。` : `共 ${tree.domains.length} 个域、${tree.nodes.length} 个模块，全部已同步。` }
   const scopeChips = normArray(briefSpec?.scopeChips).length > 0 ? normArray(briefSpec.scopeChips) : [`schema:${featureMap?.version >= 2 ? 'v2' : 'v1-compat'}`, `域:${tree.domains.length}`, `模块:${tree.nodes.length}`, `依赖:${tree.edges.length}`]
@@ -592,7 +744,7 @@ export function buildVisualModel({ featureMap = {}, diffOverlay = {}, mode = 'ar
     ? briefSpec.walkthrough.map((step, idx) => ({ index: idx, targetId: String(step.targetId || tree.nodes[idx]?.id || '').trim(), title: String(step.title || `步骤 ${idx + 1}`).trim(), detail: String(step.detail || '').trim() }))
     : tree.nodes.map((n, idx) => ({ index: idx, targetId: n.id, title: n.title, detail: n.description || `${n.domainTitle || n.domain}（${n.modules.length} 个模块，${n.tests.length} 个测试）` }))
   return {
-    schemaVersion: 2, mode: resolvedMode, repoName, title: resolvedTitle, verdict, scopeChips, metrics,
+    schemaVersion: 2, mode: resolvedMode, repoName, treeRepoName, ...(briefTitle ? { briefTitle } : {}), title: resolvedTitle, verdict, scopeChips, metrics,
     overlayCounts: overlay.counts, hasActiveDiff: overlay.hasActiveDiff, tree, flow, walkthrough,
     diagrams, activeTabs, geometryReport,
     analysisSummary: analysis ? { nodeCount: analysis.nodes?.length ?? 0, edgeCount: analysis.edges?.length ?? 0, cycleCount: analysis.cycles?.length ?? 0 } : null,

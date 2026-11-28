@@ -34,7 +34,7 @@ import {
   promotePlanningInLedgerOnFinalize,
   validatePlanningReadyForFinalize,
 } from './flow-lifecycle-helpers.mjs'
-import { checkLifecyclePreconditions, checkTaskSlotBoundaryOrEmit, runLifecycleGovernHook } from './flow-lifecycle-hooks.mjs'
+import { checkLifecyclePreconditions, checkTaskSlotBoundaryOrEmit, runLifecycleGovernHook, runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
 import { guardSandboxPreSubmitOrFinalize } from './flow-sandbox.mjs'
 
 /**
@@ -277,12 +277,13 @@ export async function handleFinalize(opts, roots) {
     if (planningCheck.shouldPromotePlanning) promotePlanningInLedgerOnFinalize(next, opts)
     return next
   }, { createIfMissing: true, defaults: ledger })
+  const briefHook = await runLifecycleVisualBriefHook({ stage: 'finalize', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
 
   const out = {
     taskId, finalized: true, finalizedHead: currentHead,
     prdFile: ledger.prdFile, archivedPrdFile: ledger.archivedPrdFile, archivedMasterPrd: archivedGroup.archivedMasterPrd ?? null,
     specFile: ledger.specFile, todoFile: ledger.todoFile,
-    archivedDocs: archivedGroup.moved, coupledSyncWarnings, ...(preCheck.warnings.length ? { lifecycleWarnings: preCheck.warnings } : {}), ...parity,
+    archivedDocs: archivedGroup.moved, coupledSyncWarnings, ...(preCheck.warnings.length ? { lifecycleWarnings: preCheck.warnings } : {}), ...(briefHook.visualBrief ? { visualBrief: briefHook.visualBrief } : {}), ...(briefHook.showUserNotice ? { showUserNotice: briefHook.showUserNotice } : {}), ...parity,
   }
   const finalizeNext = [
     '1. 若 finalize 移动或更新了文档，先在工作区提交变更：git add -A && git commit -m "..."',

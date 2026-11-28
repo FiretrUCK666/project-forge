@@ -18,6 +18,7 @@ import {
   resolveOrBindStartIssue, resolveStartIdentity, runStartPlanGate, validateStartIssueFlags,
 } from './flow-start-helpers.mjs'
 import { fetchGitClaimRefs } from './flow-merge-claim.mjs'
+import { runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
 import { workTypePrefix } from '../../lib/escalation.mjs'
 import {
   canonicalPath, detectCommitStyle, detectInProgressGitOp, ensureWorktreesIgnored,
@@ -756,6 +757,7 @@ export async function handleStart(opts, roots) {
   if (ledger.linkedIssues.length > 0) await syncTaskDocsSafe(implAbs, ledger, { mainRoot: roots.mainRoot, gitDir: roots.gitDir, _ghClient: opts._ghClient, _ghProbe: opts._ghProbe, skipPlanBackfill: Boolean(opts.knownIssueStates && !opts._ghClient && !opts._ghProbe) })
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
   markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
+  await runLifecycleVisualBriefHook({ stage: 'start', mainRoot: roots.mainRoot, implRoot: implAbs, taskId, ledger, opts })
 
   const nextTier2 = isPlanning
     ? [

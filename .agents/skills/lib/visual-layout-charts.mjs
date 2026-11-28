@@ -3,12 +3,13 @@
 import {
   expandLayoutBounds,
   kahnTopoSort,
+  measureTextPx,
   normalizeOrthogonalPoints,
   roundCoord,
   routeEdgesOrthogonal,
   roundedOrthogonalPath,
   spreadSidePorts,
-  truncateLabel,
+  wrapTextToLines,
 } from './visual-router.mjs'
 
 export const QUIET_GAP_RATIO = 4
@@ -40,8 +41,9 @@ function findLongestAcyclicSpine(states, transitions) {
 
 /** Lifecycle 状态生命周期布局：提取最长无环主路径为水平主干脊柱，回退/跨跳走顶部跳弧，分支状态落底行。 */
 export function layoutLifecycleDiagram(evidence, {
-  nodeW = 144, nodeH = 54, gapX = 56, branchGapY = 82, arcStep = 26, pad = 40,
+  nodeW = 144, nodeH = 54, gapX = 56, branchGapY = 82, arcStep = 26, pad = 40, hasDiff = false,
 } = {}) {
+  const diffReserve = hasDiff ? 56 : 0
   const transitions = Array.isArray(evidence?.transitions) ? evidence.transitions : []
   const stateSet = new Set(Array.isArray(evidence?.states) ? evidence.states : [])
   for (const t of transitions) { if (t?.from) stateSet.add(t.from); if (t?.to) stateSet.add(t.to) }
@@ -53,23 +55,32 @@ export function layoutLifecycleDiagram(evidence, {
   const spineIds = findLongestAcyclicSpine(states, transitions)
   const spineIndex = new Map(spineIds.map((s, i) => [s, i]))
   const offSpine = states.filter((s) => !spineIndex.has(s))
+  const maxStatePx = states.reduce((mx, s) => Math.max(mx, measureTextPx(s, 12, { bold: true })), 0)
+  const effNodeW = Math.round(Math.max(nodeW, Math.min(280, maxStatePx + 34 + diffReserve)))
+  const maxLblPx = transitions.reduce((mx, t) => {
+    const lb = String(t?.label || '').trim()
+    return lb ? Math.max(mx, Math.ceil(measureTextPx(lb, 10)) + 26) : mx
+  }, 0)
+  const effGapX = Math.max(gapX, Math.min(128, maxLblPx))
+  const linesByState = new Map(states.map((s) => [s, wrapTextToLines(s, effNodeW - 34 - diffReserve, { fontSize: 12, bold: true })]))
+  const effNodeH = Math.max(nodeH, ...[...linesByState.values()].map((ls) => ls.length * 16 + 22))
   const topArcTransitions = transitions.filter((t) => spineIndex.has(t.from) && spineIndex.has(t.to) && t.from !== t.to && spineIndex.get(t.to) !== spineIndex.get(t.from) + 1)
   const spineY = roundCoord(pad + Math.max(1, topArcTransitions.length) * arcStep + 26)
-  const branchY = roundCoord(spineY + nodeH + branchGapY)
+  const branchY = roundCoord(spineY + effNodeH + branchGapY)
 
   const nodes = [], boxMap = new Map()
   spineIds.forEach((s, idx) => {
-    const x = roundCoord(pad + idx * (nodeW + gapX))
-    const box = { id: s, label: s, shortLabel: truncateLabel(s, 16), onSpine: true, spineIndex: idx, x, y: spineY, w: nodeW, h: nodeH, cx: roundCoord(x + nodeW / 2), cy: roundCoord(spineY + nodeH / 2) }
+    const x = roundCoord(pad + idx * (effNodeW + effGapX))
+    const box = { id: s, label: s, shortLabel: s, titleLines: linesByState.get(s), onSpine: true, spineIndex: idx, x, y: spineY, w: effNodeW, h: effNodeH, cx: roundCoord(x + effNodeW / 2), cy: roundCoord(spineY + effNodeH / 2) }
     nodes.push(box); boxMap.set(s, box)
   })
   const maxOffCols = Math.max(4, Math.min(6, spineIds.length || 5))
   const offRowGap = 44
   offSpine.forEach((s, idx) => {
     const col = idx % maxOffCols, row = Math.floor(idx / maxOffCols)
-    const x = roundCoord(pad + col * (nodeW + gapX))
-    const y = roundCoord(branchY + row * (nodeH + offRowGap))
-    const box = { id: s, label: s, shortLabel: truncateLabel(s, 16), onSpine: false, spineIndex: -1, x, y, w: nodeW, h: nodeH, cx: roundCoord(x + nodeW / 2), cy: roundCoord(y + nodeH / 2) }
+    const x = roundCoord(pad + col * (effNodeW + effGapX))
+    const y = roundCoord(branchY + row * (effNodeH + offRowGap))
+    const box = { id: s, label: s, shortLabel: s, titleLines: linesByState.get(s), onSpine: false, spineIndex: -1, x, y, w: effNodeW, h: effNodeH, cx: roundCoord(x + effNodeW / 2), cy: roundCoord(y + effNodeH / 2) }
     nodes.push(box); boxMap.set(s, box)
   })
 
@@ -90,7 +101,7 @@ export function layoutLifecycleDiagram(evidence, {
   transitions.forEach((t, idx) => {
     const src = boxMap.get(t.from), dst = boxMap.get(t.to)
     if (!src || !dst || src.id === dst.id) return
-    const label = truncateLabel(String(t.label || t.event || `${t.from}->${t.to}`), 20)
+    const label = String(t.label || t.event || `${t.from}->${t.to}`).trim()
     if (src.onSpine && dst.onSpine && dst.spineIndex === src.spineIndex + 1) {
       const pts = normalizeOrthogonalPoints([{ x: roundCoord(src.x + src.w), y: src.cy }, { x: dst.x, y: dst.cy }])
       edges.push({ id: `lc:${src.id}->${dst.id}:${idx}`, fromId: src.id, toId: dst.id, label, isTopArc: false, isRollback: false, points: pts, pathD: roundedOrthogonalPath(pts, 8), labelX: roundCoord((src.x + src.w + dst.x) / 2), labelY: roundCoord(src.cy - 10) })
@@ -117,8 +128,9 @@ export function layoutLifecycleDiagram(evidence, {
 
 /** Dataflow 阶段管道流布局：按 needs 拓扑分层生成分阶段通道列与避障路由边。 */
 export function layoutDataflowDiagram(evidence, {
-  nodeW = 196, nodeH = 56, colGap = 72, rowGap = 24, colPadX = 18, colHeadH = 38, colPadBottom = 18, pad = 36, maxNodes = MAX_DATAFLOW_NODES,
+  nodeW = 196, nodeH = 56, colGap = 72, rowGap = 24, colPadX = 18, colHeadH = 38, colPadBottom = 18, pad = 36, maxNodes = MAX_DATAFLOW_NODES, hasDiff = false,
 } = {}) {
+  const diffReserve = hasDiff ? 56 : 0
   const rawStages = Array.isArray(evidence?.stages) ? evidence.stages : []
   const rawEdges = Array.isArray(evidence?.edges) ? evidence.edges : []
   const stageMap = new Map()
@@ -161,22 +173,41 @@ export function layoutDataflowDiagram(evidence, {
     byCol.get(r).push(stageMap.get(id))
   }
   const cols = [...byCol.keys()].sort((a, b) => a - b)
-  const maxStack = Math.max(1, ...cols.map((c) => byCol.get(c).length))
-  const colW = nodeW + colPadX * 2, colH = colHeadH + maxStack * nodeH + Math.max(0, maxStack - 1) * rowGap + colPadBottom
+  const colPlans = cols.map((c) => {
+    const sorted = byCol.get(c).sort((a, b) => a.id.localeCompare(b.id))
+    const maxPx = sorted.reduce((mx, item) => Math.max(mx, measureTextPx(item.label, 12, { bold: true })), 0)
+    const w = Math.round(Math.max(nodeW, Math.min(320, maxPx + 34 + diffReserve)))
+    const items = sorted.map((item) => {
+      const titleLines = wrapTextToLines(item.label, w - 34 - diffReserve, { fontSize: 12, bold: true })
+      return { item, titleLines, h: Math.max(nodeH, titleLines.length * 16 + 24) }
+    })
+    const stackH = items.reduce((sum, it, i) => sum + it.h + (i > 0 ? rowGap : 0), 0)
+    return { c, w, colW: w + colPadX * 2, items, totalH: colHeadH + stackH + colPadBottom }
+  })
+  const colH = Math.max(120, ...colPlans.map((p) => p.totalH))
 
   const groups = [], nodes = [], boxMap = new Map()
-  cols.forEach((c, idx) => {
-    const gx = roundCoord(pad + idx * (colW + colGap)), gy = pad
-    groups.push({ id: `stage-col-${idx}`, title: `阶段 ${idx + 1}`, isContainer: true, x: gx, y: gy, w: colW, h: colH })
-    byCol.get(c).sort((a, b) => a.id.localeCompare(b.id)).forEach((item, rIdx) => {
-      const nx = roundCoord(gx + colPadX), ny = roundCoord(gy + colHeadH + rIdx * (nodeH + rowGap))
-      const node = { ...item, shortLabel: truncateLabel(item.label, 22), stageIndex: idx, x: nx, y: ny, w: nodeW, h: nodeH, cx: roundCoord(nx + nodeW / 2), cy: roundCoord(ny + nodeH / 2) }
+  let curX = pad
+  colPlans.forEach((plan, idx) => {
+    const gx = roundCoord(curX), gy = pad
+    groups.push({ id: `stage-col-${idx}`, title: `阶段 ${idx + 1}`, isContainer: true, x: gx, y: gy, w: plan.colW, h: colH })
+    let ny = gy + colHeadH
+    plan.items.forEach(({ item, titleLines, h }) => {
+      const nx = roundCoord(gx + colPadX)
+      const node = { ...item, shortLabel: item.label, titleLines, stageIndex: idx, x: nx, y: roundCoord(ny), w: plan.w, h, cx: roundCoord(nx + plan.w / 2), cy: roundCoord(ny + h / 2) }
       nodes.push(node); boxMap.set(node.id, node)
+      ny += h + rowGap
     })
+    curX += plan.colW + colGap
   })
 
-  const edgeInputs = keptEdges.filter((e) => boxMap.has(e.from) && boxMap.has(e.to) && e.from !== e.to).map((e, idx) => ({ id: `df:${e.from}->${e.to}:${idx}`, fromId: e.from, toId: e.to, label: String(e.label || '') }))
+  const edgeInputs = keptEdges.filter((e) => boxMap.has(e.from) && boxMap.has(e.to) && e.from !== e.to).map((e, idx) => ({ id: `df:${e.from}->${e.to}:${idx}`, fromId: e.from, toId: e.to, label: String(e.label || e.artifact || '') }))
   const { edges } = routeEdgesOrthogonal(edgeInputs, boxMap, nodes, { clearance: 14, pad: 14 })
+  for (const e of edges) {
+    if (!e.label || !Array.isArray(e.points) || e.points.length < 2) continue
+    const mid = e.points[Math.floor(e.points.length / 2)] || e.points[0]
+    e.labelX = roundCoord(mid?.x ?? 0); e.labelY = roundCoord((mid?.y ?? 0) - 8)
+  }
   const dims = expandLayoutBounds(nodes, edges, groups, pad, 460)
   return {
     id: 'dataflow', kind: 'dataflow', width: dims.width, height: dims.height, nodes, edges, groups,
@@ -193,7 +224,7 @@ function medianPositive(values) {
 
 /** Timeline 演进时间线布局：当相邻间隔超过中位间隔 4x 时自动压缩并插入视觉断口标记。 */
 export function layoutTimelineDiagram(evidence, {
-  cardW = 168, cardH = 62, minStepX = 112, maxStepX = 210, compressedGapX = 136, stemH = 26, pad = 44,
+  cardW = 248, cardH = 66, minStepX = 148, maxStepX = 248, compressedGapX = 160, stemH = 26, pad = 44,
 } = {}) {
   const rawEvents = Array.isArray(evidence?.events) ? evidence.events : []
   if (rawEvents.length === 0) {
@@ -204,14 +235,17 @@ export function layoutTimelineDiagram(evidence, {
     const ts = ev?.date ? Date.parse(String(ev.date)) : NaN
     const rawLbl = String(ev?.label || ev?.id || `event ${idx + 1}`).trim()
     const cleanLbl = rawLbl.replace(/^Merge pull request #(\d+) from [^/]+\/(?:feat\/|fix\/|chore\/|docs\/)?(.+)$/i, 'PR #$1 $2')
-    return { id: String(ev?.id || `ev-${idx + 1}`), kind: String(ev?.kind || 'event'), date: String(ev?.date || ''), ts: Number.isFinite(ts) ? ts : null, sha: String(ev?.sha || ''), label: cleanLbl }
+    const titleLines = wrapTextToLines(cleanLbl, cardW - 22, { fontSize: 12, bold: true })
+    const nh = Math.max(cardH, 34 + titleLines.length * 16 + 10)
+    return { id: String(ev?.id || `ev-${idx + 1}`), kind: String(ev?.kind || 'event'), date: String(ev?.date || ''), ts: Number.isFinite(ts) ? ts : null, sha: String(ev?.sha || ''), label: cleanLbl, titleLines, nh }
   }).sort((a, b) => ((a.ts !== null && b.ts !== null && a.ts !== b.ts) ? a.ts - b.ts : (a.date.localeCompare(b.date) || a.id.localeCompare(b.id))))
 
   const rawDeltas = []
   for (let i = 1; i < events.length; i += 1) rawDeltas.push(events[i].ts !== null && events[i - 1].ts !== null ? Math.max(0, events[i].ts - events[i - 1].ts) : 0)
   const medDelta = medianPositive(rawDeltas)
 
-  const axisY = roundCoord(pad + cardH + stemH + 16), quietBreaks = [], anchorXs = [roundCoord(pad + cardW / 2)]
+  const maxTopH = Math.max(cardH, ...events.filter((_, i) => i % 2 === 0).map((e) => e.nh))
+  const axisY = roundCoord(pad + maxTopH + stemH + 16), quietBreaks = [], anchorXs = [roundCoord(pad + cardW / 2)]
   for (let i = 1; i < events.length; i += 1) {
     const delta = rawDeltas[i - 1], prevX = anchorXs[i - 1]
     const isQuietGap = medDelta > 0 && delta > medDelta * QUIET_GAP_RATIO
@@ -239,10 +273,11 @@ export function layoutTimelineDiagram(evidence, {
       for (const qb of quietBreaks) if (qb.index >= idx - 1) qb.x = roundCoord((anchorXs[qb.index] + anchorXs[qb.index + 1]) / 2)
       ax = anchorXs[idx]
     }
-    const x = roundCoord(ax - cardW / 2), y = side === 'top' ? roundCoord(axisY - stemH - cardH) : roundCoord(axisY + stemH)
+    const nh = ev.nh
+    const x = roundCoord(ax - cardW / 2), y = side === 'top' ? roundCoord(axisY - stemH - nh) : roundCoord(axisY + stemH)
     lastRightBySide[side] = x + cardW
-    nodes.push({ id: ev.id, kind: ev.kind, date: ev.date, sha: ev.sha, label: ev.label, shortLabel: truncateLabel(ev.label, 20), side, anchorX: ax, anchorY: axisY, x, y, w: cardW, h: cardH, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + cardH / 2) })
-    const stemPts = normalizeOrthogonalPoints([{ x: ax, y: side === 'top' ? roundCoord(y + cardH) : y }, { x: ax, y: axisY }])
+    nodes.push({ id: ev.id, kind: ev.kind, date: ev.date, sha: ev.sha, label: ev.label, shortLabel: ev.label, titleLines: ev.titleLines, side, anchorX: ax, anchorY: axisY, x, y, w: cardW, h: nh, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + nh / 2) })
+    const stemPts = normalizeOrthogonalPoints([{ x: ax, y: side === 'top' ? roundCoord(y + nh) : y }, { x: ax, y: axisY }])
     edges.push({ id: `tl-stem:${ev.id}`, fromId: ev.id, toId: `axis:${ev.id}`, points: stemPts, pathD: roundedOrthogonalPath(stemPts, 4) })
   })
 
@@ -267,16 +302,23 @@ export function layoutWaterfallDiagram(evidence, {
     return { id: 'waterfall', kind: 'waterfall', width: 420, height: 220, nodes: [], edges: [], ticks: [], totalMs: 0, groups: [], meta: { spanCount: 0 } }
   }
 
-  const totalMs = Math.max(1, ...valid.map((s) => s.endMs)), trackX = pad + labelColW + 16
-  const nodes = valid.map((sp, idx) => {
-    const y = roundCoord(pad + headH + idx * (rowH + rowGap))
+  const maxLblPx = valid.reduce((mx, s) => Math.max(mx, measureTextPx(s.label, 12, { bold: true }) + s.depth * 12), 0)
+  const effLabelColW = Math.round(Math.max(labelColW, Math.min(340, maxLblPx + 16)))
+  const totalMs = Math.max(1, ...valid.map((s) => s.endMs)), trackX = pad + effLabelColW + 16
+  let curY = pad + headH
+  const nodes = valid.map((sp) => {
+    const labelW = roundCoord(Math.max(60, effLabelColW - sp.depth * 12))
+    const titleLines = wrapTextToLines(sp.label, labelW - 8, { fontSize: 12, bold: true })
+    const nh = Math.max(rowH, titleLines.length * 16 + 14)
+    const y = roundCoord(curY)
+    curY += nh + rowGap
     const barX = roundCoord(Math.min(trackX + trackW - 4, trackX + (sp.startMs / totalMs) * trackW))
     const barW = roundCoord(Math.min(trackX + trackW - barX, Math.max(4, (sp.durationMs / totalMs) * trackW)))
     return {
-      id: sp.id, label: sp.label, shortLabel: truncateLabel(sp.label, 20),
+      id: sp.id, label: sp.label, shortLabel: sp.label, titleLines,
       startMs: sp.startMs, durationMs: sp.durationMs, endMs: sp.endMs, depth: sp.depth,
-      labelX: roundCoord(pad + sp.depth * 12), labelW: roundCoord(Math.max(60, labelColW - sp.depth * 12)),
-      barX, barW, x: barX, y, w: barW, h: rowH, cx: roundCoord(barX + barW / 2), cy: roundCoord(y + rowH / 2),
+      labelX: roundCoord(pad + sp.depth * 12), labelW,
+      barX, barW, x: barX, y, w: barW, h: nh, cx: roundCoord(barX + barW / 2), cy: roundCoord(y + nh / 2),
     }
   })
   const ticks = Array.from({ length: 5 }, (_, i) => {
@@ -285,8 +327,8 @@ export function layoutWaterfallDiagram(evidence, {
   })
   return {
     id: 'waterfall', kind: 'waterfall',
-    width: roundCoord(trackX + trackW + pad),
-    height: roundCoord(pad + headH + valid.length * rowH + Math.max(0, valid.length - 1) * rowGap + pad),
+    width: roundCoord(trackX + trackW + pad + 48),
+    height: roundCoord(curY - rowGap + pad),
     nodes, edges: [], ticks, totalMs, groups: [], meta: { spanCount: nodes.length },
   }
 }

@@ -22,6 +22,81 @@ export function truncateLabel(text, maxWidth = 28) {
   return `${out}...`
 }
 
+/** 基于 displayWidth（CJK 双宽）的保守像素宽度估算，确保在真实浏览器系统字体下零溢出。 */
+export function measureTextPx(text, fontSize = 12, { bold = false, mono = false } = {}) {
+  const s = String(text ?? '')
+  const fs = Math.max(8, Number(fontSize) || 12)
+  const cjkFactor = bold ? 1.04 : 1.02
+  const ascFactor = mono ? 0.63 : (bold ? 0.63 : 0.59)
+  let px = 0
+  for (const ch of s) {
+    px += displayWidth(ch) >= 2 ? fs * cjkFactor : fs * ascFactor
+  }
+  return px
+}
+
+/** 按 CJK 双宽与自然断词边界自动折行，默认 maxLines=0 全量保留绝不截断成 `...`。 */
+export function wrapTextToLines(text, availPx, { fontSize = 12, bold = false, mono = false, maxLines = 0 } = {}) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (!s) return []
+  const maxPx = Math.max(32, Number(availPx) || 120)
+  if (measureTextPx(s, fontSize, { bold, mono }) <= maxPx) return [s]
+  const fs = Math.max(8, Number(fontSize) || 12)
+  const cjkW = fs * (bold ? 1.04 : 1.02)
+  const ascW = fs * (mono ? 0.63 : (bold ? 0.63 : 0.59))
+  const chPx = (ch) => (displayWidth(ch) >= 2 ? cjkW : ascW)
+  const tokens = s.match(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]|[^\s\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+[\/_\-·:：、，。；]?|\s+/g) || [s]
+  const lines = []
+  let cur = '', curPx = 0
+  const flush = () => {
+    const trimmed = cur.trim()
+    if (trimmed) lines.push(trimmed)
+    cur = ''; curPx = 0
+  }
+  for (const tok of tokens) {
+    if (/^\s+$/.test(tok)) {
+      if (!cur) continue
+      const sw = chPx(' ')
+      if (curPx + sw <= maxPx) { cur += ' '; curPx += sw } else { flush() }
+      continue
+    }
+    const tw = measureTextPx(tok, fontSize, { bold, mono })
+    if (cur && curPx + tw > maxPx) flush()
+    if (tw <= maxPx) {
+      cur += tok; curPx += tw
+    } else {
+      for (const ch of tok) {
+        const cw = chPx(ch)
+        if (cur && curPx + cw > maxPx) flush()
+        cur += ch; curPx += cw
+      }
+    }
+  }
+  flush()
+  if (maxLines > 0 && lines.length > maxLines) {
+    const head = lines.slice(0, maxLines - 1)
+    head.push(lines.slice(maxLines - 1).join(' '))
+    return head
+  }
+  return lines
+}
+
+/** 按 CJK 双宽（displayWidth）与左右内边距/徽章净空将文本适配至指定像素盒宽内，防止文本溢出或压住计数徽章。 */
+export function fitTextToBoxWidth(text, boxWidth, {
+  fontSize = 12,
+  padX = 20,
+  leftReserve = 0,
+  rightReserve = 0,
+  minUnits = 4,
+} = {}) {
+  const s = String(text ?? '').trim()
+  if (!s) return ''
+  const availPx = Math.max(24, Number(boxWidth || 0) - Number(padX || 0) - Number(leftReserve || 0) - Number(rightReserve || 0))
+  const unitPx = Math.max(5, Number(fontSize || 12) * 0.62)
+  const maxUnits = Math.max(Number(minUnits) || 4, Math.floor(availPx / unitPx))
+  return truncateLabel(s, maxUnits)
+}
+
 export function kahnTopoSort(ids, edgePairs, tieBreakCmp = (a, b) => a.localeCompare(b)) {
   const uniqueIds = [...new Set(ids)], idSet = new Set(uniqueIds)
   const rank = new Map(uniqueIds.map((id) => [id, 0]))
@@ -210,30 +285,98 @@ export function bundleSharedTrunk(edges, boxMap, { clearance = 14, pad = 16 } = 
 }
 
 const isPointInsideBox = (pt, b, eps = 0.5) => pt.x > b.x + eps && pt.x < b.x + b.w - eps && pt.y > b.y + eps && pt.y < b.y + b.h - eps
+const sameBox = (a, b) => Boolean(a && b && ((a.id && b.id && a.id === b.id) || (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5)))
 
-function isSegmentBlockedByObstacles(x1, y1, x2, y2, boxes, eps = 0.5) {
-  const minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minY = Math.min(y1, y2), maxY = Math.max(y1, y2)
-  for (const b of boxes) {
-    if (Math.abs(y1 - y2) < 0.01) {
-      if (y1 > b.y + eps && y1 < b.y + b.h - eps && maxX > b.x + eps && minX < b.x + b.w - eps) return true
-    } else if (Math.abs(x1 - x2) < 0.01) {
-      if (x1 > b.x + eps && x1 < b.x + b.w - eps && maxY > b.y + eps && minY < b.y + b.h - eps) return true
+function buildObstacleIndex(obstacles) {
+  const boxes = []
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const b of obstacles || []) {
+    if (!b || b.isContainer || !Number.isFinite(b.x) || !Number.isFinite(b.y) || !(b.w > 0) || !(b.h > 0)) continue
+    const x2 = b.x + b.w, y2 = b.y + b.h
+    boxes.push({ id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, x2, y2 })
+    if (b.x < minX) minX = b.x
+    if (x2 > maxX) maxX = x2
+    if (b.y < minY) minY = b.y
+    if (y2 > maxY) maxY = y2
+  }
+  const byX = [...boxes].sort((a, b) => a.x - b.x)
+  const prefixMaxX2 = new Float64Array(byX.length)
+  let runX = -Infinity
+  for (let i = 0; i < byX.length; i += 1) { if (byX[i].x2 > runX) runX = byX[i].x2; prefixMaxX2[i] = runX }
+
+  const byY = [...boxes].sort((a, b) => a.y - b.y)
+  const prefixMaxY2 = new Float64Array(byY.length)
+  let runY = -Infinity
+  for (let i = 0; i < byY.length; i += 1) { if (byY[i].y2 > runY) runY = byY[i].y2; prefixMaxY2[i] = runY }
+
+  return { boxes, byX, prefixMaxX2, byY, prefixMaxY2, baseBounds: boxes.length > 0 ? { minX, maxX, minY, maxY } : null }
+}
+
+function upperBoundProp(arr, prop, limit) {
+  let lo = 0, hi = arr.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (arr[mid][prop] < limit) lo = mid + 1
+    else hi = mid
+  }
+  return lo - 1
+}
+
+function isPointInObstacles(pt, idx, skipA = null, skipB = null, eps = 0.5) {
+  const { byX, prefixMaxX2 } = idx
+  for (let i = upperBoundProp(byX, 'x', pt.x - eps); i >= 0; i -= 1) {
+    if (prefixMaxX2[i] <= pt.x + eps) break
+    const b = byX[i]
+    if (b.x2 > pt.x + eps && pt.y > b.y + eps && pt.y < b.y2 - eps && !sameBox(b, skipA) && !sameBox(b, skipB)) return true
+  }
+  return false
+}
+
+function isSegmentBlockedByObstacles(x1, y1, x2, y2, idx, skipA = null, skipB = null, eps = 0.5) {
+  if (Math.abs(y1 - y2) < 0.01) {
+    const minX = x1 < x2 ? x1 : x2, maxX = x1 < x2 ? x2 : x1
+    const { byY, prefixMaxY2 } = idx
+    for (let i = upperBoundProp(byY, 'y', y1 - eps); i >= 0; i -= 1) {
+      if (prefixMaxY2[i] <= y1 + eps) break
+      const b = byY[i]
+      if (b.y2 > y1 + eps && maxX > b.x + eps && minX < b.x2 - eps && !sameBox(b, skipA) && !sameBox(b, skipB)) return true
+    }
+    return false
+  }
+  if (Math.abs(x1 - x2) < 0.01) {
+    const minY = y1 < y2 ? y1 : y2, maxY = y1 < y2 ? y2 : y1
+    const { byX, prefixMaxX2 } = idx
+    for (let i = upperBoundProp(byX, 'x', x1 - eps); i >= 0; i -= 1) {
+      if (prefixMaxX2[i] <= x1 + eps) break
+      const b = byX[i]
+      if (b.x2 > x1 + eps && maxY > b.y + eps && minY < b.y2 - eps && !sameBox(b, skipA) && !sameBox(b, skipB)) return true
     }
   }
   return false
 }
 
-const sameBox = (a, b) => Boolean(a && b && ((a.id && b.id && a.id === b.id) || (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5)))
-
-function computeEscapePoint(port, clearance, otherBoxes) {
+function computeEscapePoint(port, clearance, idx, skipA = null, skipB = null) {
   const side = port.side || ''
   if (!side) return { x: roundCoord(port.x), y: roundCoord(port.y) }
   let dist = clearance
-  for (const b of otherBoxes) {
-    if (side === 'right' && port.y > b.y + 0.5 && port.y < b.y + b.h - 0.5 && b.x >= port.x - 0.5) dist = Math.min(dist, Math.max(4, (b.x - port.x) / 2))
-    else if (side === 'left' && port.y > b.y + 0.5 && port.y < b.y + b.h - 0.5 && b.x + b.w <= port.x + 0.5) dist = Math.min(dist, Math.max(4, (port.x - (b.x + b.w)) / 2))
-    else if (side === 'bottom' && port.x > b.x + 0.5 && port.x < b.x + b.w - 0.5 && b.y >= port.y - 0.5) dist = Math.min(dist, Math.max(4, (b.y - port.y) / 2))
-    else if (side === 'top' && port.x > b.x + 0.5 && port.x < b.x + b.w - 0.5 && b.y + b.h <= port.y + 0.5) dist = Math.min(dist, Math.max(4, (port.y - (b.y + b.h)) / 2))
+  if (side === 'right' || side === 'left') {
+    const { byY, prefixMaxY2 } = idx
+    for (let i = upperBoundProp(byY, 'y', port.y - 0.5); i >= 0; i -= 1) {
+      if (prefixMaxY2[i] <= port.y + 0.5) break
+      const b = byY[i]
+      if (b.y2 <= port.y + 0.5 || sameBox(b, skipA) || sameBox(b, skipB)) continue
+      if (side === 'right' && b.x >= port.x - 0.5) dist = Math.min(dist, Math.max(4, (b.x - port.x) / 2))
+      else if (side === 'left' && b.x2 <= port.x + 0.5) dist = Math.min(dist, Math.max(4, (port.x - b.x2) / 2))
+    }
+  } else if (side === 'bottom' || side === 'top') {
+    const { byX, prefixMaxX2 } = idx
+    for (let i = upperBoundProp(byX, 'x', port.x - 0.5); i >= 0; i -= 1) {
+      if (prefixMaxX2[i] <= port.x + 0.5) break
+      const b = byX[i]
+      if (b.x2 <= port.x + 0.5 || sameBox(b, skipA) || sameBox(b, skipB)) continue
+      if (side === 'bottom' && b.y >= port.y - 0.5) dist = Math.min(dist, Math.max(4, (b.y - port.y) / 2))
+      else if (side === 'top' && b.y2 <= port.y + 0.5) dist = Math.min(dist, Math.max(4, (port.y - b.y2) / 2))
+    }
   }
   if (side === 'right') return { x: roundCoord(port.x + dist), y: roundCoord(port.y) }
   if (side === 'left') return { x: roundCoord(port.x - dist), y: roundCoord(port.y) }
@@ -298,10 +441,71 @@ function measurePath(pts) {
   return { bends: Math.max(0, pts.length - 2), length: roundCoord(length) }
 }
 
-function buildFallbackEnvelopeRoute(srcPort, dstPort, allBoxes, clearance, radius) {
-  const ys = [srcPort.y, dstPort.y, ...allBoxes.flatMap((b) => [b.y, b.y + b.h])]
-  const topY = Math.max(8, roundCoord(Math.min(...ys) - clearance)), botY = roundCoord(Math.max(...ys) + clearance)
-  const railY = Math.abs(srcPort.y - topY) + Math.abs(dstPort.y - topY) <= Math.abs(srcPort.y - botY) + Math.abs(dstPort.y - botY) ? topY : botY
+function escapeToPerimeter(pt, box, idx, bounds) {
+  const { minX, maxX, minY, maxY } = bounds
+  const rays = [
+    { side: 'top', pts: [pt, { x: pt.x, y: minY }], len: Math.abs(pt.y - minY) },
+    { side: 'bottom', pts: [pt, { x: pt.x, y: maxY }], len: Math.abs(maxY - pt.y) },
+    { side: 'left', pts: [pt, { x: minX, y: pt.y }], len: Math.abs(pt.x - minX) },
+    { side: 'right', pts: [pt, { x: maxX, y: pt.y }], len: Math.abs(maxX - pt.x) },
+  ].sort((a, b) => a.len - b.len)
+  for (const r of rays) {
+    if (!isSegmentBlockedByObstacles(r.pts[0].x, r.pts[0].y, r.pts[1].x, r.pts[1].y, idx)) return r
+  }
+  if (!box) return null
+  const cands = []
+  for (const gy of [roundCoord(box.y - 6), roundCoord(box.y + box.h + 6)]) {
+    if (isSegmentBlockedByObstacles(pt.x, pt.y, pt.x, gy, idx)) continue
+    const dy = Math.abs(pt.y - gy)
+    if (!isSegmentBlockedByObstacles(pt.x, gy, minX, gy, idx)) cands.push({ side: 'left', pts: [pt, { x: pt.x, y: gy }, { x: minX, y: gy }], len: dy + Math.abs(pt.x - minX) })
+    if (!isSegmentBlockedByObstacles(pt.x, gy, maxX, gy, idx)) cands.push({ side: 'right', pts: [pt, { x: pt.x, y: gy }, { x: maxX, y: gy }], len: dy + Math.abs(maxX - pt.x) })
+  }
+  for (const gx of [roundCoord(box.x - 6), roundCoord(box.x + box.w + 6)]) {
+    if (isSegmentBlockedByObstacles(pt.x, pt.y, gx, pt.y, idx)) continue
+    const dx = Math.abs(pt.x - gx)
+    if (!isSegmentBlockedByObstacles(gx, pt.y, gx, minY, idx)) cands.push({ side: 'top', pts: [pt, { x: gx, y: pt.y }, { x: gx, y: minY }], len: dx + Math.abs(pt.y - minY) })
+    if (!isSegmentBlockedByObstacles(gx, pt.y, gx, maxY, idx)) cands.push({ side: 'bottom', pts: [pt, { x: gx, y: pt.y }, { x: gx, y: maxY }], len: dx + Math.abs(maxY - pt.y) })
+  }
+  cands.sort((a, b) => a.len - b.len)
+  return cands[0] || null
+}
+
+function connectOnPerimeter(pS, sideS, pD, sideD, { minX, maxX, minY, maxY }) {
+  if (sideS === sideD) return []
+  const order = ['top', 'right', 'bottom', 'left']
+  const cornerAfter = { top: { x: maxX, y: minY }, right: { x: maxX, y: maxY }, bottom: { x: minX, y: maxY }, left: { x: minX, y: minY } }
+  const cornerBefore = { top: { x: minX, y: minY }, right: { x: maxX, y: minY }, bottom: { x: maxX, y: maxY }, left: { x: minX, y: maxY } }
+  const cw = [], ccw = []
+  let i = order.indexOf(sideS)
+  while (order[i] !== sideD) { cw.push(cornerAfter[order[i]]); i = (i + 1) % 4 }
+  i = order.indexOf(sideS)
+  while (order[i] !== sideD) { ccw.push(cornerBefore[order[i]]); i = (i + 3) % 4 }
+  return measurePath([pS, ...cw, pD]).length <= measurePath([pS, ...ccw, pD]).length ? cw : ccw
+}
+
+function buildFallbackEnvelopeRoute(srcPort, dstPort, idx, clearance, radius, { sEsc = null, dEsc = null, srcBox = null, dstBox = null } = {}) {
+  const bb = idx.baseBounds
+  let loX = bb ? bb.minX : Infinity, hiX = bb ? bb.maxX : -Infinity, loY = bb ? bb.minY : Infinity, hiY = bb ? bb.maxY : -Infinity
+  const acc = (p) => { if (!p) return; if (p.x < loX) loX = p.x; if (p.x > hiX) hiX = p.x; if (p.y < loY) loY = p.y; if (p.y > hiY) hiY = p.y }
+  acc(srcPort); acc(dstPort); acc(sEsc); acc(dEsc)
+  const bounds = {
+    minX: Math.max(8, roundCoord(loX - clearance)),
+    maxX: roundCoord(hiX + clearance),
+    minY: Math.max(8, roundCoord(loY - clearance)),
+    maxY: roundCoord(hiY + clearance),
+  }
+  if (sEsc && dEsc) {
+    const escS = escapeToPerimeter(sEsc, srcBox, idx, bounds)
+    const escD = escapeToPerimeter(dEsc, dstBox, idx, bounds)
+    if (escS && escD) {
+      const pS = escS.pts[escS.pts.length - 1], pD = escD.pts[escD.pts.length - 1]
+      const corners = connectOnPerimeter(pS, escS.side, pD, escD.side, bounds)
+      const pts = normalizeOrthogonalPoints([srcPort, ...escS.pts, ...corners, ...[...escD.pts].reverse(), dstPort])
+      const { bends, length } = measurePath(pts)
+      return { points: pts, pathD: roundedOrthogonalPath(pts, radius), routedFallback: true, bends, length }
+    }
+  }
+  const railY = Math.abs(srcPort.y - bounds.minY) + Math.abs(dstPort.y - bounds.minY) <= Math.abs(srcPort.y - bounds.maxY) + Math.abs(dstPort.y - bounds.maxY) ? bounds.minY : bounds.maxY
   const pts = normalizeOrthogonalPoints([srcPort, { x: srcPort.x, y: railY }, { x: dstPort.x, y: railY }, dstPort])
   const { bends, length } = measurePath(pts)
   return { points: pts, pathD: roundedOrthogonalPath(pts, radius), routedFallback: true, bends, length }
@@ -315,32 +519,61 @@ export function routeOrthogonalObstacleGrid(srcPort, dstPort, obstacles = [], {
   dstBox = null,
   trunk = null,
   radius = 10,
+  _obstacleIndex = null,
 } = {}) {
   const sPort = { x: roundCoord(srcPort.x), y: roundCoord(srcPort.y), side: srcPort.side || '' }
   const dPort = { x: roundCoord(dstPort.x), y: roundCoord(dstPort.y), side: dstPort.side || '' }
-  const allBoxes = (obstacles || []).filter((b) => b && !b.isContainer && Number.isFinite(b.x) && Number.isFinite(b.y) && b.w > 0 && b.h > 0)
-  const otherBoxes = allBoxes.filter((b) => !sameBox(b, srcBox) && !sameBox(b, dstBox))
+  const allBoxes = _obstacleIndex || buildObstacleIndex(obstacles)
+  const boxes = allBoxes.boxes
 
-  if (otherBoxes.some((b) => isPointInsideBox(sPort, b) || isPointInsideBox(dPort, b))) {
+  if (isPointInObstacles(sPort, allBoxes, srcBox, dstBox) || isPointInObstacles(dPort, allBoxes, srcBox, dstBox)) {
     return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius)
   }
-  const sEsc = computeEscapePoint(sPort, clearance, otherBoxes)
-  const dEsc = computeEscapePoint(dPort, clearance, otherBoxes)
-  if (allBoxes.some((b) => isPointInsideBox(sEsc, b) || isPointInsideBox(dEsc, b))
-    || isSegmentBlockedByObstacles(sPort.x, sPort.y, sEsc.x, sEsc.y, otherBoxes)
-    || isSegmentBlockedByObstacles(dEsc.x, dEsc.y, dPort.x, dPort.y, otherBoxes)) {
+  const sEsc = computeEscapePoint(sPort, clearance, allBoxes, srcBox, dstBox)
+  const dEsc = computeEscapePoint(dPort, clearance, allBoxes, srcBox, dstBox)
+  if (isPointInObstacles(sEsc, allBoxes) || isPointInObstacles(dEsc, allBoxes)
+    || isSegmentBlockedByObstacles(sPort.x, sPort.y, sEsc.x, sEsc.y, allBoxes, srcBox, dstBox)
+    || isSegmentBlockedByObstacles(dEsc.x, dEsc.y, dPort.x, dPort.y, allBoxes, srcBox, dstBox)) {
     return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius)
   }
 
-  const allX = [sPort.x, dPort.x, sEsc.x, dEsc.x, ...allBoxes.flatMap((b) => [b.x, b.x + b.w])]
-  const allY = [sPort.y, dPort.y, sEsc.y, dEsc.y, ...allBoxes.flatMap((b) => [b.y, b.y + b.h])]
-  const mandX = [sPort.x, dPort.x, sEsc.x, dEsc.x, (sEsc.x + dEsc.x) / 2, Math.max(8, Math.min(...allX) - clearance), Math.max(...allX) + clearance]
-  const mandY = [sPort.y, dPort.y, sEsc.y, dEsc.y, (sEsc.y + dEsc.y) / 2, Math.max(8, Math.min(...allY) - clearance), Math.max(...allY) + clearance]
+  // 快速无障正交直连（Z/L 形最多 3 拐点）：大幅降低 500 节点 / 1000 边大仓 Dijkstra 开销，被遮挡时完整回退至障碍网格路由
+  const fastCands = [
+    [sPort, sEsc, { x: sEsc.x, y: dEsc.y }, dEsc, dPort],
+    [sPort, sEsc, { x: dEsc.x, y: sEsc.y }, dEsc, dPort],
+    [sPort, sEsc, { x: roundCoord((sEsc.x + dEsc.x) / 2), y: sEsc.y }, { x: roundCoord((sEsc.x + dEsc.x) / 2), y: dEsc.y }, dEsc, dPort],
+    [sPort, sEsc, { x: sEsc.x, y: roundCoord((sEsc.y + dEsc.y) / 2) }, { x: dEsc.x, y: roundCoord((sEsc.y + dEsc.y) / 2) }, dEsc, dPort],
+  ]
+  for (const rawCand of fastCands) {
+    const pts = normalizeOrthogonalPoints(rawCand)
+    let clear = true
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const skip = i === 0 || i === pts.length - 2
+      if (isSegmentBlockedByObstacles(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, allBoxes, skip ? srcBox : null, skip ? dstBox : null)) { clear = false; break }
+    }
+    if (clear) {
+      const { bends, length } = measurePath(pts)
+      return { points: pts, pathD: roundedOrthogonalPath(pts, radius), routedFallback: false, bends, length }
+    }
+  }
+
+  // 超大规模图（>100 节点）直接走包络通道避开 O(E * N * G^2) 爆炸，中小规模完整跑障碍网格 Dijkstra
+  if (boxes.length > 100) {
+    return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius, { sEsc, dEsc, srcBox, dstBox })
+  }
+
+  const bb = allBoxes.baseBounds
+  const loX = Math.min(sPort.x, dPort.x, sEsc.x, dEsc.x, bb ? bb.minX : Infinity)
+  const hiX = Math.max(sPort.x, dPort.x, sEsc.x, dEsc.x, bb ? bb.maxX : -Infinity)
+  const loY = Math.min(sPort.y, dPort.y, sEsc.y, dEsc.y, bb ? bb.minY : Infinity)
+  const hiY = Math.max(sPort.y, dPort.y, sEsc.y, dEsc.y, bb ? bb.maxY : -Infinity)
+  const mandX = [sPort.x, dPort.x, sEsc.x, dEsc.x, (sEsc.x + dEsc.x) / 2, Math.max(8, loX - clearance), hiX + clearance]
+  const mandY = [sPort.y, dPort.y, sEsc.y, dEsc.y, (sEsc.y + dEsc.y) / 2, Math.max(8, loY - clearance), hiY + clearance]
   if (trunk && Number.isFinite(trunk.coord)) (trunk.axis === 'x' ? mandX : mandY).push(trunk.coord)
   const optX = [], optY = []
-  for (const b of allBoxes) {
-    optX.push(Math.max(8, b.x - clearance), b.x + b.w + clearance)
-    optY.push(Math.max(8, b.y - clearance), b.y + b.h + clearance)
+  for (const b of boxes) {
+    optX.push(Math.max(8, b.x - clearance), b.x2 + clearance)
+    optY.push(Math.max(8, b.y - clearance), b.y2 + clearance)
   }
 
   const xs = compressAxisCoords(mandX, optX, maxGridAxis), ys = compressAxisCoords(mandY, optY, maxGridAxis)
@@ -380,7 +613,7 @@ export function routeOrthogonalObstacleGrid(srcPort, dstPort, obstacles = [], {
       if (nextCost < dist[ns]) { dist[ns] = nextCost; prev[ns] = cur.state; heap.push({ state: ns, cost: nextCost }) }
     }
   }
-  if (goalState < 0) return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius)
+  if (goalState < 0) return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius, { sEsc, dEsc, srcBox, dstBox })
 
   const gridPts = []
   for (let walk = goalState; walk >= 0; walk = prev[walk]) {
@@ -397,6 +630,7 @@ export function routeEdgesOrthogonal(edges, boxMap, obstacles, {
   clearance = 12, pad = 14, bendPenalty = 18, maxGridAxis = 64, radius = 10,
 } = {}) {
   const bundled = bundleSharedTrunk(edges, boxMap, { clearance, pad })
+  const obstacleIndex = buildObstacleIndex(obstacles)
   const routed = []
   for (let idx = 0; idx < (edges || []).length; idx += 1) {
     const edge = edges[idx], id = String(edge?.id || `${edge?.fromId}->${edge?.toId}#${idx}`)
@@ -405,7 +639,7 @@ export function routeEdgesOrthogonal(edges, boxMap, obstacles, {
     const res = routeOrthogonalObstacleGrid(assign.srcPort, assign.dstPort, obstacles, {
       clearance, bendPenalty, maxGridAxis,
       srcBox: getBoxFromMap(boxMap, edge.fromId), dstBox: getBoxFromMap(boxMap, edge.toId),
-      trunk: assign.trunk, radius,
+      trunk: assign.trunk, radius, _obstacleIndex: obstacleIndex,
     })
     routed.push({ ...edge, id, srcPort: assign.srcPort, dstPort: assign.dstPort, trunk: assign.trunk, points: res.points, pathD: res.pathD, routedFallback: res.routedFallback, bends: res.bends })
   }

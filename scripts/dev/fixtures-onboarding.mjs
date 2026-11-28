@@ -503,10 +503,10 @@ export function registerOnboardingCases(cases) {
   }])
 
   const runRoleMatrixForMode = async (mode) => {
+    const cleanups = []
     const hasReviewKit = mode === 'full-kit'
-    const results = await Promise.all(['local-only', 'maintainer', 'contributor-fork', 'generic-git', 'inbound-external-pr'].map(async (role) => {
-      const cleanups = []
-      try {
+    try {
+      for (const role of ['local-only', 'maintainer', 'contributor-fork', 'generic-git', 'inbound-external-pr']) {
         const { dir, bares, prHead } = setupMatrixRepo(mode, role, { caseType: 2 })
         cleanups.push(dir, ...bares)
         await seedEquippedSkills(dir, { excludeSkills: hasReviewKit ? [] : ['dev-review'] })
@@ -540,7 +540,7 @@ export function registerOnboardingCases(cases) {
             const vBlocked = await runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
             if (vBlocked.status !== 3) return `full-kit 外部 PR 未扫描 verify 应退出 3：${vBlocked.status}`
           }
-          return true
+          continue
         }
 
         // local-only / maintainer / contributor-fork / generic-git
@@ -606,7 +606,7 @@ export function registerOnboardingCases(cases) {
           if (nxFork.phase !== 'awaiting-upstream-merge') return `${mode} contributor-fork 应进入 awaiting-upstream-merge，实际=${nxFork.phase}`
           const mBlockedFork = await handleMerge({ task: taskId, _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
           if (mBlockedFork.exitCode === 0) return `${mode} contributor-fork 禁止自合却退出 0`
-          return true
+          continue
         }
 
         if (role === 'generic-git') {
@@ -618,10 +618,9 @@ export function registerOnboardingCases(cases) {
           const mOk = await handleMerge({ task: taskId, ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}) }, roots)
           if (mOk.exitCode !== 0) return `${mode} ${role} merge 失败：${mOk.exitCode}`
         }
-        return true
-      } finally { cleanups.forEach(rmTree) }
-    }))
-    return results.find((r) => r !== true) ?? true
+      }
+      return true
+    } finally { cleanups.forEach(rmTree) }
   }
 
   cases.push(['C5/C6a：无 dev-review 高风险 6 类触发源合并门禁（缺确认退出 4，齐备放行）', async () => {
@@ -635,7 +634,7 @@ export function registerOnboardingCases(cases) {
         ['oneWay', { file: 'package.json', content: JSON.stringify({ name: 'mx-hr', version: '1.0.1', scripts: { test: 'node test/ok.test.mjs' } }) + '\n' }, 2],
         ['doNotEdit', { file: 'docs/frozen/lock.md', content: '# changed\n' }, 2],
       ]
-      const hrResults = await Promise.all(hrTriggers.map(async ([label, change, caseType]) => {
+      for (const [label, change, caseType] of hrTriggers) {
         const { dir, bares } = setupMatrixRepo('norev', 'local-only', { caseType })
         cleanups.push(dir, ...bares)
         await seedEquippedSkills(dir, { excludeSkills: ['dev-review'] })
@@ -676,7 +675,7 @@ export function registerOnboardingCases(cases) {
         const ver = await handleVerify({ task: taskId, mode: 'gate', ...(label === 'visual' ? visualBlocked : {}) }, roots)
         if (label === 'doNotEdit') {
           if (ver.exitCode !== 3) return `doNotEdit 在 verify 阶段未硬阻断：exit=${ver.exitCode}`
-          return true
+          continue
         }
         if (ver.exitCode !== 0) return `verify(${label}) 失败：${ver.exitCode}`
         const sub = await handleSubmit({ task: taskId, agent: 'alice' }, roots)
@@ -686,16 +685,15 @@ export function registerOnboardingCases(cases) {
         const mNoApprove = await handleMerge({ task: taskId }, roots)
         if (label === 'visual') {
           if (mNoApprove.exitCode !== 0) return `no-dev-review visual 已与 high 解耦（独立视觉轴），已过视觉实证不应误触发退出码 4：exit=${mNoApprove.exitCode}`
-          return true
+          continue
         }
         if (mNoApprove.exitCode !== 4) return `no-dev-review ${label} 无 --human-approved 未返回退出码 4：exit=${mNoApprove.exitCode}`
         const mNoReason = await handleMerge({ task: taskId, 'human-approved': true }, roots)
         if (mNoReason.exitCode !== 4) return `no-dev-review ${label} 缺 --reason 未返回退出码 4：exit=${mNoReason.exitCode}`
         const mOk = await handleMerge({ task: taskId, 'human-approved': true, reason: 'human verified risk' }, roots)
         if (mOk.exitCode !== 0) return `no-dev-review ${label} 附 --human-approved --reason 未放行：exit=${mOk.exitCode}`
-        return true
-      }))
-      return hrResults.find((r) => r !== true) ?? true
+      }
+      return true
     } finally { cleanups.forEach(rmTree) }
   }, 71000])
 
@@ -739,7 +737,7 @@ export function registerOnboardingCases(cases) {
         { test: 'node test/ok.test.mjs', check: 'node test/ok.test.mjs' }, ['node', 'test/ok.test.mjs']),
     ]
 
-    const shapeResults = await Promise.all(shapes.map(async (shape) => {
+    for (const shape of shapes) {
       const dir = tmpProject(shape.files)
       gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@acme-fixture.dev' })
       try {
@@ -776,11 +774,8 @@ export function registerOnboardingCases(cases) {
         }
         const localFlow = await runLocal(dir, '.agents/skills/dev-flow/scripts/flow.mjs', ['inspect', '--json'])
         if (localFlow.status !== 0) return `${shape.name} 独立 dev-flow 执行失败：${localFlow.stderr}`
-        return true
       } finally { rmTree(dir) }
-    }))
-    const shapeFail = shapeResults.find((r) => r !== true)
-    if (shapeFail) return shapeFail
+    }
     if (!existsSync(join(SKILL_ROOT, '.agents', 'skills'))) return 'SKILL_ROOT 校验异常'
     return true
   }])

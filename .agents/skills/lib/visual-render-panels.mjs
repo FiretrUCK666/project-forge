@@ -232,7 +232,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
     ['modified', '修改', counts.modified || 0, 'var(--dm)'],
     ['removed', '拟移除', counts.removed || 0, 'var(--dr)'],
     ['impacted', '受波及', counts.impacted || 0, 'var(--di)'],
-  ].map(([st, lbl, num, col]) => `<button type="button" class="pf-seg-btn" data-diff-filter="${st}" title="筛选「${lbl}」"><span class="pf-dot" style="--dc:${col}"></span><span>${lbl}</span><strong>${num}</strong></button>`).join('')
+  ].map(([st, lbl, num, col]) => `<button type="button" class="pf-seg-btn pf-state-chip${num === 0 ? ' is-zero' : ''}" data-diff-filter="${st}" title="筛选「${lbl}」"><span class="pf-dot" style="--dc:${col}"></span><span>${lbl}</span><strong>${num}</strong></button>`).join('')
 
   const critiqueRounds = Array.isArray(bd.critiqueRounds) ? bd.critiqueRounds : []
   const topCritique = critiqueRounds.length > 0
@@ -289,8 +289,8 @@ export function renderBlueprintLandingHtml(model, verdict) {
   for (const n of cardNodes) {
     if (n.domain && !domMap.has(n.domain)) domMap.set(n.domain, n.domainTitle || n.domain)
   }
-  const domBtns = `<button type="button" class="pf-btn-sec is-active" data-domain-filter="all">全部域</button>`
-    + [...domMap.entries()].map(([id, lbl]) => `<button type="button" class="pf-btn-sec" data-domain-filter="${escapeXml(id)}">${escapeHtml(lbl)}</button>`).join('')
+  const domBtns = `<button type="button" class="pf-dom-tab is-active" data-domain-filter="all">全部域</button>`
+    + [...domMap.entries()].map(([id, lbl]) => `<button type="button" class="pf-dom-tab" data-domain-filter="${escapeXml(id)}">${escapeHtml(lbl)}</button>`).join('')
 
   const initialVisibleCount = roots.length + Math.min(impactedNodes.length, IMPACTED_FOLD_LIMIT)
   const impactedExtraCount = Math.max(0, impactedNodes.length - IMPACTED_FOLD_LIMIT)
@@ -314,7 +314,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
     ? '<section class="pf-bp-workspace" id="pf-bp-workspace" aria-label="分域变更切片工作区">'
       + '<div class="pf-bp-toolbar" id="pf-bp-toolbar">'
       + `<div class="pf-bp-bar-top"><h2 class="pf-sec-h2">分域变更切片工作区</h2><div class="pf-bp-search-wrap"><input id="pf-bp-search" class="pf-bp-search" type="search" placeholder="快搜模块 ID、标题、改动要点、文件路径或 C*..." aria-label="实时筛选变更模块" /><span id="pf-bp-match-count" class="pf-bp-count" data-total-cards="${cardNodes.length}">显示 ${initialVisibleCount} / 共 ${cardNodes.length} 个模块</span><button type="button" id="pf-bp-reset" class="pf-btn-ghost pf-btn-sm" hidden>重置筛选</button></div></div>`
-      + `<div class="pf-bp-bar-filters"><div class="pf-filters" role="group" aria-label="按变更状态筛选">${filterBtns}</div><div class="pf-filters" role="group" aria-label="按域筛选">${domBtns}</div></div>`
+      + `<div class="pf-bp-bar-filters"><div class="pf-bp-filter-row pf-bp-domain-row" role="group" aria-label="按域筛选"><span class="pf-filter-lbl">业务域</span><div class="pf-dom-tabs">${domBtns}</div></div><div class="pf-bp-filter-row pf-bp-state-row" role="group" aria-label="按变更状态筛选"><span class="pf-filter-lbl">按状态</span><div class="pf-state-pills">${filterBtns}</div></div></div>`
       + '</div>'
       + directSectionHtml
       + impactedSectionHtml

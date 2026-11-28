@@ -106,15 +106,16 @@ export function computeNodeCouplingMap(treeNodes = [], treeEdges = [], analysis 
   return out
 }
 
-export function buildSharedSvgDefsHtml(hasActiveDiff = true, roleLegend = []) {
+export function buildSharedSvgDefsHtml(hasActiveDiff = true, roleLegend = [], hasClass = true) {
   const mk = (id, cls) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 2L8 5L1 8z" class="${cls}"/></marker>`
-  const tri = '<marker id="pf-arr-tri" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 2L10 6L1 10z" fill="var(--pf-svg-node-fill)" stroke="var(--eg)" stroke-width="1.3"/></marker>'
-  const dia = '<marker id="pf-arr-dia" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 6L6 2L11 6L6 10z" fill="var(--pf-svg-node-fill)" stroke="var(--eg)" stroke-width="1.3"/></marker>'
+  const clsMk = hasClass
+    ? '<marker id="pf-arr-tri" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 2L10 6L1 10z" fill="var(--pf-svg-node-fill)" stroke="var(--eg)" stroke-width="1.3"/></marker><marker id="pf-arr-dia" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 6L6 2L11 6L6 10z" fill="var(--pf-svg-node-fill)" stroke="var(--eg)" stroke-width="1.3"/></marker>'
+    : ''
   const diffMks = hasActiveDiff
     ? mk('pf-arr-added', 'svg-arrow-added') + mk('pf-arr-modified', 'svg-arrow-modified') + mk('pf-arr-removed', 'svg-arrow-removed') + mk('pf-arr-impacted', 'svg-arrow-impacted')
     : ''
   const roleSyms = renderActiveRoleSymbols(roleLegend)
-  return `<svg id="pf-svg-defs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${mk('pf-arr-muted', 'svg-arrow-muted')}${mk('pf-arr-accent', 'svg-arrow-accent')}${mk('pf-arr-route', 'svg-arrow-route')}${diffMks}${tri}${dia}${roleSyms}</defs></svg>`
+  return `<svg id="pf-svg-defs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${mk('pf-arr-muted', 'svg-arrow-muted')}${mk('pf-arr-accent', 'svg-arrow-accent')}${mk('pf-arr-route', 'svg-arrow-route')}${diffMks}${clsMk}${roleSyms}</defs></svg>`
 }
 
 function formatNodeMetaLine(node, coupling) {
@@ -169,7 +170,7 @@ export function renderArchitectureSvg(tree, { couplingMap = new Map() } = {}) {
     const pathEl = `<path class="${cls}" data-from-id="${escapeXml(e.fromId)}" data-to-id="${escapeXml(e.toId)}" d="${escapeXml(roundArchPathD(e.pathD))}" marker-end="${mk}"/>`
     if (!deferLabels && e.label && e.labelBox && !e.labelDeferred) {
       const lb = e.labelBox
-      return pathEl + `<g class="svg-edge-lbl" data-from-id="${escapeXml(e.fromId)}" data-to-id="${escapeXml(e.toId)}"><rect x="${rInt(lb.x)}" y="${rInt(lb.y)}" width="${rInt(lb.w)}" height="${rInt(lb.h)}" rx="9" class="svg-edge-pill"/><text x="${rInt(lb.x + lb.w / 2)}" y="${rInt(lb.y + lb.h / 2 + 3.5)}" text-anchor="middle" class="svg-edge-pill-txt">${escapeXml(e.label)}</text></g>`
+      return pathEl + `<g class="svg-edge-lbl" data-from-id="${escapeXml(e.fromId)}" data-to-id="${escapeXml(e.toId)}"><title>${escapeXml(e.rawLabel || e.label)}</title><rect x="${rInt(lb.x)}" y="${rInt(lb.y)}" width="${rInt(lb.w)}" height="${rInt(lb.h)}" rx="5" class="svg-edge-pill"/><text x="${rInt(lb.x + lb.w / 2)}" y="${rInt(lb.y + lb.h / 2 + 3.5)}" text-anchor="middle" class="svg-edge-pill-txt">${escapeXml(e.label)}</text></g>`
     }
     return pathEl
   }).join('')
@@ -377,7 +378,7 @@ export function buildIndexedVisualPayload(model, {
         if (cpl.inCycle) item.inCycle = true
         if (cpl.cycleMembers?.length) item.cycleMembers = cpl.cycleMembers
         if (cpl.churnCommits) item.churnCommits = cpl.churnCommits
-        if (n.description) item.description = n.description
+        if (n.description && n.description !== n.title) item.description = n.description
         if (item.diffState !== 'context' && n.changeDetail && typeof n.changeDetail === 'object') {
           const cd = {}
           if (n.changeDetail.before) cd.before = n.changeDetail.before

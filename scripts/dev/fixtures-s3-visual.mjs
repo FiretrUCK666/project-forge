@@ -573,10 +573,10 @@ export function registerS3VisualCases(cases) {
       if (!rendered.html.includes('.pf-dialog-card.pf-cmdk-card{display:flex')) {
         return '缺少高优先级 .pf-dialog-card.pf-cmdk-card flex 滚动修复（#1208）'
       }
-      if (!rendered.html.includes('.pf-canvas-shell.has-inspector .pf-hud-dock')) {
-        return '缺少 has-inspector 底栏避让规则（MF3）'
+      if (!rendered.html.includes('.pf-canvas-shell.has-inspector .pf-hud-bottom')) {
+        return '缺少 has-inspector 底部 Flex 容器避让规则（MF3/#1239）'
       }
-      for (const token of ['deltaMode', 'Math.exp', 'prefers-reduced-motion', 'blur', 'wheelMode', 'pf-help-dialog', 'schedVb', 'rLg', 'svg-edge-pill']) {
+      for (const token of ['deltaMode', 'Math.exp', 'prefers-reduced-motion', 'blur', 'wheelMode', 'pf-help-dialog', 'schedVb', 'rLg', 'svg-edge-pill', 'edgeRcByTab']) {
         if (!js.includes(token)) return `客户端脚本缺少关键锚点：${token}`
       }
       if (js.includes('TH[(TH.indexOf(thP)+1)%3]')) {
@@ -659,6 +659,74 @@ export function registerS3VisualCases(cases) {
       if (aud.status !== 0) return `audit todo 失败：${aud.stdout || aud.stderr}`
       const jAud = JSON.parse(aud.stdout || '{}')
       if (!jAud.visualBrief?.htmlUri) return `doc-plan audit --json 未透出单源 visualBrief：${aud.stdout}`
+
+      // 3. #1241 自动推导 added/removed 四态、人话变更说明（绝不退化裸文件列表）与生命周期时态同步
+      const proj1241 = extractPlanDocProjection({
+        relevantDocs: [{
+          rel: 'docs/specs/261129-auto-state-spec.md',
+          data: { scope_files: ['src/new/added.mjs (new)', 'src/old/legacy.mjs (removed)', 'src/flow/run.mjs'] },
+          text: [
+            '# Auto State Spec',
+            '## 背景',
+            '- **要改什么**：统一单源同步通道并清除旧路径。',
+            '## 验收标准',
+            '- [ ] C1: 升级 `dev-flow` 工作流主入口，支持人话变更说明自动提取',
+          ].join('\n'),
+        }],
+        featureMap: {
+          version: 2,
+          features: [
+            { id: 'new-mod', title: '新增模块', modules: ['src/new/added.mjs'], dependsOn: [] },
+            { id: 'old-mod', title: '废弃模块', modules: ['src/old/legacy.mjs'], dependsOn: [] },
+            { id: 'dev-flow', title: '研发工作流', modules: ['src/flow/run.mjs'], dependsOn: ['new-mod'] },
+            { id: 'down-ui', title: '下游视图', modules: ['src/ui/app.mjs'], dependsOn: ['dev-flow'] },
+          ],
+        },
+        prDiff: { hunks: { files: [{ file: 'src/flow/run.mjs', addedCount: 12, removedCount: 3 }] } },
+      })
+      if (proj1241.mergedFeatureChanges['new-mod']?.state !== 'added' || proj1241.mergedFeatureChanges['old-mod']?.state !== 'removed') {
+        return `全新增/全移除模块未自动推导 added/removed 四态：${JSON.stringify(proj1241.mergedFeatureChanges)}`
+      }
+      const flowNote = proj1241.mergedFeatureChanges['dev-flow']?.note || ''
+      if (!flowNote || /^涉及 \d+ 个变更文件/.test(flowNote)) {
+        return `模块改动说明退化为裸文件名列表：${flowNote}`
+      }
+      const fm1241 = {
+        version: 2,
+        repoName: 'tense-demo',
+        domains: [{ id: 'core', name: 'Core' }],
+        features: [
+          { id: 'dev-flow', title: '研发工作流', domain: 'core', modules: ['src/flow/run.mjs'], dependsOn: [] },
+          { id: 'down-ui', title: '下游视图', domain: 'core', modules: ['src/ui/app.mjs'], dependsOn: ['dev-flow'] },
+        ],
+      }
+      const planModel = buildVisualModel({
+        featureMap: fm1241,
+        mode: 'visual-brief',
+        diffOverlay: { featureChanges: { 'dev-flow': { state: 'modified', note: '单源 syncVisualBrief 与五里程碑提示' } } },
+        briefSpec: { verdict: { status: '规划草稿', tone: 'warn', summary: '' } },
+      })
+      const verifiedModel = buildVisualModel({
+        featureMap: fm1241,
+        mode: 'visual-brief',
+        diffOverlay: { featureChanges: { 'dev-flow': { state: 'modified', note: '单源 syncVisualBrief 与五里程碑提示' } } },
+        briefSpec: { verdict: { status: '审查中', tone: 'pass', summary: '' } },
+      })
+      const planReason = planModel.tree.nodes.find((n) => n.id === 'down-ui')?.impactReasons?.[0] || ''
+      const verifiedReason = verifiedModel.tree.nodes.find((n) => n.id === 'down-ui')?.impactReasons?.[0] || ''
+      if (!planReason.includes('计划修改') || !planReason.includes('syncVisualBrief') || !verifiedReason.includes('已修改')) {
+        return `impactReasons 未携带上游人话摘要或未按阶段切换时态：plan=${planReason} verified=${verifiedReason}`
+      }
+      // 4. #1244 蓝图工具栏双筛选行换序与主次层级（业务域在前 .pf-dom-tab + 变更四态在后 .pf-state-chip）+ Inspector 四态动态标题
+      const brief1244 = renderVisualHtml({ visualModel: verifiedModel, mode: 'visual-brief', featureMapSha256: 'b'.repeat(64) }).html
+      const domIdx = brief1244.indexOf('pf-bp-domain-row')
+      const stateIdx = brief1244.indexOf('pf-bp-state-row')
+      if (domIdx < 0 || stateIdx < 0 || domIdx > stateIdx || !brief1244.includes('pf-dom-tab') || !brief1244.includes('pf-state-chip')) {
+        return `蓝图工具栏双筛选行未按业务域优先+四态胶囊分层：domIdx=${domIdx}, stateIdx=${stateIdx}`
+      }
+      if (!brief1244.includes('本次新增说明') || !brief1244.includes('本次移除说明') || !brief1244.includes('受波及原因说明') || !brief1244.includes('本次修改与波及说明')) {
+        return 'Inspector 未按 diffState 四态动态同步变更说明标题'
+      }
       return true
     } finally {
       rmTree(dir)

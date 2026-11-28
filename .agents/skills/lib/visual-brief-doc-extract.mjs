@@ -13,7 +13,9 @@ import { deriveMasterPrdBriefKey, sanitizeBriefKey, uniqClean } from './visual-b
 import { clipAtSemanticBoundary } from './visual-layout.mjs'
 
 const NEW_MARKER_RE = /\s*(?:\(new\)|（新增）)\s*$/i
+const REMOVED_MARKER_RE = /\s*(?:\(removed\)|\(deleted\)|（移除）|（删除）|（拟移除）)\s*$/i
 const MD_BOLD_RE = /\*\*([^*]+)\*\*/g
+const GENERIC_STEM_SET = new Set(['index', 'main', 'lib', 'core', 'util', 'utils', 'helper', 'helpers', 'scripts', 'src', 'test', 'tests', 'mjs', 'js', 'ts', 'tsx', 'jsx', 'json', 'md'])
 
 function cleanMdInline(raw, maxLen = 0) {
   const s = String(raw ?? '')
@@ -30,9 +32,10 @@ function normScopeEntry(raw) {
   const txt = String(raw ?? '').trim().replace(/^`|`$/g, '').trim()
   if (!txt) return null
   const isNew = NEW_MARKER_RE.test(txt)
-  const rel = posixPath(txt.replace(NEW_MARKER_RE, '').trim()).replace(/^\.\//, '').replace(/^\/+/, '')
+  const isRemoved = REMOVED_MARKER_RE.test(txt)
+  const rel = posixPath(txt.replace(NEW_MARKER_RE, '').replace(REMOVED_MARKER_RE, '').trim()).replace(/^\.\//, '').replace(/^\/+/, '')
   if (!rel || /^(?:none|null|无)$/i.test(rel)) return null
-  return { rel, isNew }
+  return { rel, isNew, isRemoved }
 }
 
 function parseScopeFilesFromFrontmatter(fmData) {
@@ -90,10 +93,20 @@ function extractFileNotesFromTables(mdText) {
     const fileTokens = [...rawFileCell.matchAll(/`([^`]+)`/g)].map((m) => m[1])
     const candidates = fileTokens.length > 0 ? fileTokens : rawFileCell.split(/[、,，\s]+/)
     const isNewRow = /(?:新增|add)/i.test(kindCell)
+    const isRemovedRow = /(?:移除|删除|废弃|下线|rem|del)/i.test(kindCell)
     for (const cand of candidates) {
       const parsed = normScopeEntry(cand)
-      if (!parsed || !parsed.rel.includes('.')) continue
-      if (!notes.has(parsed.rel)) notes.set(parsed.rel, { kind: kindCell || '修改', what: summaryCell, isNew: parsed.isNew || isNewRow })
+      if (!parsed) continue
+      const isDirKey = parsed.rel.endsWith('/') || !parsed.rel.includes('.')
+      if (!isDirKey && !parsed.rel.includes('.')) continue
+      if (!notes.has(parsed.rel)) {
+        notes.set(parsed.rel, {
+          kind: kindCell || (isRemovedRow ? '移除' : (isNewRow ? '新增' : '修改')),
+          what: summaryCell,
+          isNew: parsed.isNew || isNewRow,
+          isRemoved: parsed.isRemoved || isRemovedRow,
+        })
+      }
     }
   }
   return notes
@@ -321,31 +334,112 @@ function criteriaOrderNum(id) {
   return m ? Number(m[1]) : 9999
 }
 
-function synthesizeModuleChangeNote({ fid, entries, fileNotes, criteria }) {
+function lookupFileNote(rel, fileNotes, baseCount) {
+  if (fileNotes.has(rel)) return fileNotes.get(rel)
+  for (const [k, info] of fileNotes.entries()) {
+    const dirK = k.endsWith('/') ? k : (!k.includes('.') ? `${k}/` : '')
+    if (dirK && rel.startsWith(dirK)) return info
+  }
+  const bn = basename(rel)
+  if (bn && (baseCount.get(bn) || 0) === 1) {
+    for (const [k, info] of fileNotes.entries()) {
+      if (basename(k) === bn) return info
+    }
+  }
+  return null
+}
+
+function collectMatchTokens(fid, featureMeta, rels) {
+  const toks = new Set()
+  const add = (raw) => {
+    const s = String(raw || '').trim().toLowerCase()
+    if (s.length >= 3 && !GENERIC_STEM_SET.has(s)) toks.add(s)
+  }
+  add(fid)
+  for (const seg of String(fid || '').split(/[-_./]+/)) if (seg.length >= 4) add(seg)
+  const title = String(featureMeta?.title || featureMeta?.name || '').trim()
+  if (title.length >= 2) toks.add(title.toLowerCase())
+  for (const seg of title.split(/[\s、，,：:（()）/·]+/)) if (seg.length >= 3) add(seg)
+  for (const r of rels) {
+    add(r)
+    const bn = basename(r)
+    add(bn)
+    const stem = bn.replace(/\.[^.]+$/, '')
+    add(stem)
+    for (const part of stem.split(/[-_.]+/)) if (part.length >= 4) add(part)
+  }
+  return [...toks]
+}
+
+function deriveModuleDiffState({ entries, fileNotes, baseCount, prStatusByFile }) {
+  if (!entries.length) return 'modified'
+  let addedCnt = 0
+  let removedCnt = 0
+  for (const e of entries) {
+    const fn = lookupFileNote(e.rel, fileNotes, baseCount)
+    const st = prStatusByFile.get(e.rel) || ''
+    const isRem = Boolean(e.isRemoved || fn?.isRemoved || /(?:移除|删除|废弃|下线)/i.test(fn?.kind || '') || st === 'D')
+    const isAdd = !isRem && Boolean(e.isNew || fn?.isNew || /(?:新增)/i.test(fn?.kind || '') || st === 'A')
+    if (isRem) removedCnt += 1
+    else if (isAdd) addedCnt += 1
+  }
+  if (removedCnt === entries.length) return 'removed'
+  if (addedCnt === entries.length) return 'added'
+  return 'modified'
+}
+
+function synthesizeModuleChangeNote({
+  fid,
+  featureMeta,
+  entries,
+  fileNotes,
+  baseCount,
+  criteria,
+  docHighlights,
+  specSummaryLine,
+  goals,
+  prHunkStats,
+  derivedState,
+}) {
   const rels = entries.map((e) => e.rel)
   const noteParts = []
+  const seenNote = new Set()
   for (const e of entries) {
-    const fn = fileNotes.get(e.rel)
+    const fn = lookupFileNote(e.rel, fileNotes, baseCount)
     if (fn?.what) {
-      const prefix = e.isNew || fn.kind === '新增' ? '[新增] ' : ''
-      noteParts.push(`${prefix}${basename(e.rel)}: ${cleanMdInline(fn.what, 0)}`)
+      const prefix = (e.isRemoved || fn.isRemoved) ? '[移除] ' : ((e.isNew || fn.isNew || fn.kind === '新增') ? '[新增] ' : '')
+      const line = `${prefix}${basename(e.rel)}: ${cleanMdInline(fn.what, 0)}`
+      if (!seenNote.has(line)) { seenNote.add(line); noteParts.push(line) }
     }
   }
 
-  const matchedCriteria = criteria.filter((c) => {
-    const txt = String(c.text || '').toLowerCase()
-    if (txt.includes(fid.toLowerCase())) return true
-    return rels.some((r) => txt.includes(r.toLowerCase()) || txt.includes(basename(r).toLowerCase()))
-  })
+  const tokens = collectMatchTokens(fid, featureMeta, rels)
+  const matchesTokens = (text) => {
+    const low = String(text || '').toLowerCase()
+    return tokens.some((tok) => low.includes(tok))
+  }
+  const matchedCriteria = criteria.filter((c) => matchesTokens(c.text))
+  const matchedDocBullets = docHighlights.filter((b) => matchesTokens(b)).slice(0, 3)
 
   let noteItems = []
   if (noteParts.length > 0) {
     noteItems = noteParts
   } else if (matchedCriteria.length > 0) {
-    noteItems = matchedCriteria.map((c) => `${c.id}: ${cleanMdInline(c.text, 0)}`)
+    noteItems = matchedCriteria.slice(0, 4).map((c) => `${c.id}: ${cleanMdInline(c.text, 0)}`)
+  } else if (matchedDocBullets.length > 0) {
+    noteItems = matchedDocBullets
   } else if (rels.length > 0) {
-    const preview = rels.slice(0, 6).map((r) => basename(r)).join(', ')
-    noteItems = [`涉及 ${rels.length} 个变更文件：${preview}${rels.length > 6 ? ' 等' : ''}`]
+    const featTitle = String(featureMeta?.title || featureMeta?.name || fid).trim()
+    const verb = derivedState === 'added' ? '新增' : (derivedState === 'removed' ? '移除' : '调整')
+    let addSum = 0
+    let delSum = 0
+    for (const r of rels) {
+      const hs = prHunkStats.get(r)
+      if (hs) { addSum += hs.added; delSum += hs.removed }
+    }
+    const statTag = (addSum || delSum) ? `（+${addSum}/-${delSum} 行）` : ''
+    const ctx = cleanMdInline(specSummaryLine || goals[0] || '', 90)
+    noteItems = [ctx ? `围绕「${ctx}」${verb}「${featTitle}」实现与边界校验${statTag}` : `${verb}「${featTitle}」核心实现与边界校验${statTag}`]
   }
 
   return {
@@ -366,6 +460,7 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
   const goals = []
   const nonGoals = []
   const decisions = []
+  const docHighlights = []
   const criteriaById = new Map()
   let specSummaryLine = ''
   const addScope = (se) => {
@@ -379,7 +474,7 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
     const tblNotes = extractFileNotesFromTables(d.text)
     for (const [rel, info] of tblNotes.entries()) {
       if (!fileNotes.has(rel)) fileNotes.set(rel, info)
-      addScope({ rel, isNew: Boolean(info.isNew) })
+      if (rel.includes('.') && !rel.endsWith('/')) addScope({ rel, isNew: Boolean(info.isNew), isRemoved: Boolean(info.isRemoved) })
     }
     for (const imp of extractImpactLinePaths(d.text)) addScope(imp)
     const fields = extractStructuredFieldsFromDoc(d.text)
@@ -387,6 +482,10 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
     nonGoals.push(...fields.nonGoals)
     decisions.push(...fields.decisions)
     if (!specSummaryLine && fields.specSummaryLine) specSummaryLine = fields.specSummaryLine
+    for (const sec of splitMarkdownSections(d.text)) {
+      if (/^(?:验收|风险|回滚|完成后|附录)/.test(sec.heading)) continue
+      docHighlights.push(...extractBulletsFromLines(sec.lines, 8))
+    }
 
     for (const c of extractCriteria(d.text)) {
       if (!criteriaById.has(c.id)) {
@@ -394,10 +493,31 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
       }
     }
   }
+  const prStatusByFile = new Map()
+  const prHunkStats = new Map()
+  for (const [k, v] of Object.entries(prDiff?.fileStatuses || {})) {
+    const p = normScopeEntry(k)
+    if (p) prStatusByFile.set(p.rel, String(v || '').toUpperCase())
+  }
+  for (const hf of Array.isArray(prDiff?.hunks?.files) ? prDiff.hunks.files : []) {
+    const p = normScopeEntry(hf?.file)
+    if (!p) continue
+    prHunkStats.set(p.rel, { added: Number(hf.addedCount) || 0, removed: Number(hf.removedCount) || 0 })
+    if (hf.status && !prStatusByFile.has(p.rel)) prStatusByFile.set(p.rel, String(hf.status).toUpperCase())
+  }
   for (const mf of Array.isArray(prDiff?.materialFiles) ? prDiff.materialFiles : []) {
     const parsed = normScopeEntry(mf)
     if (parsed) addScope(parsed)
   }
+
+  const baseCount = new Map()
+  for (const k of fileNotes.keys()) {
+    const bn = basename(k)
+    if (bn) baseCount.set(bn, (baseCount.get(bn) || 0) + 1)
+  }
+  const featureMetaById = new Map((Array.isArray(featureMap?.features) ? featureMap.features : []).map((f) => [f.id, f]))
+  const cleanHighlights = uniqClean(docHighlights)
+  const cleanGoals = uniqClean(goals).slice(0, 6)
 
   const criteria = [...criteriaById.values()].sort((a, b) => criteriaOrderNum(a.id) - criteriaOrderNum(b.id))
   const mappedByFeature = mapScopeFilesToFeatures(scopeEntries, featureMap)
@@ -408,18 +528,32 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
     mergedFeatureChanges[fid] = { ...val }
   }
   for (const [fid, entries] of mappedByFeature.entries()) {
-    const synth = synthesizeModuleChangeNote({ fid, entries, fileNotes, criteria })
+    const derivedState = deriveModuleDiffState({ entries, fileNotes, baseCount, prStatusByFile })
+    const synth = synthesizeModuleChangeNote({
+      fid,
+      featureMeta: featureMetaById.get(fid) || null,
+      entries,
+      fileNotes,
+      baseCount,
+      criteria,
+      docHighlights: cleanHighlights,
+      specSummaryLine,
+      goals: cleanGoals,
+      prHunkStats,
+      derivedState,
+    })
     const prev = mergedFeatureChanges[fid]
     if (prev) {
       mergedFeatureChanges[fid] = {
         ...prev,
+        ...(prev.state ? {} : { state: derivedState }),
         ...(prev.note || (prev.before && prev.after) ? {} : { note: synth.note, noteItems: synth.noteItems }),
         scopeFiles: prev.scopeFiles?.length ? prev.scopeFiles : synth.scopeFiles,
         criteriaRefs: prev.criteriaRefs?.length ? prev.criteriaRefs : synth.criteriaRefs,
       }
     } else {
       mergedFeatureChanges[fid] = {
-        state: 'modified',
+        state: derivedState,
         note: synth.note,
         noteItems: synth.noteItems,
         scopeFiles: synth.scopeFiles,
@@ -432,7 +566,7 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
     scopeFiles: scopeEntries.map((e) => e.rel),
     autoModifiedFeatureIds,
     mergedFeatureChanges,
-    goals: uniqClean(goals).slice(0, 6),
+    goals: cleanGoals,
     nonGoals: uniqClean(nonGoals).slice(0, 6),
     decisions: uniqClean(decisions).slice(0, 8),
     criteria,

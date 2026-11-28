@@ -4,7 +4,7 @@ import { verifyMultiDiagramGeometry } from './visual-geometry-check.mjs'
 import { layoutDataflowDiagram, layoutLifecycleDiagram, layoutTimelineDiagram, layoutWaterfallDiagram } from './visual-layout-charts.mjs'
 import { layoutClassDiagram, layoutErdDiagram, layoutSequenceDiagram, layoutTreeDiagram } from './visual-layout-diagrams.mjs'
 import { fitTextToBoxWidth, kahnTopoSort, roundCoord, routeEdgesOrthogonal, roundedOrthogonalPath, truncateLabel } from './visual-router.mjs'
-import { buildFeatureDependencyEdges, buildRoleLegend, classifyFeatureRole, extractEdgeSemantics, placeEdgeLabels } from './visual-semantics.mjs'
+import { buildFeatureDependencyEdges, buildRoleLegend, classifyFeatureRole, compactEdgeActionLabel, extractEdgeSemantics, placeEdgeLabels } from './visual-semantics.mjs'
 
 export { roundedOrthogonalPath, truncateLabel }
 export const DIFF_STATES = Object.freeze(['added', 'modified', 'removed', 'impacted', 'context'])
@@ -209,7 +209,7 @@ function makeVirtualFeature(raw, defaultDomain, isRemoved = false) {
   }
 }
 
-export function computeDiffOverlay(featureMap, diffOverlay = {}, { analysis = null } = {}) {
+export function computeDiffOverlay(featureMap, diffOverlay = {}, { analysis = null, verdictStatus = '' } = {}) {
   const features = normalizeFeatures(featureMap), featureById = new Map(features.map((f) => [f.id, f]))
   const states = new Map(), changeDetails = new Map()
   const directStates = diffOverlay?.featureStates && typeof diffOverlay.featureStates === 'object' ? diffOverlay.featureStates : {}
@@ -288,10 +288,15 @@ export function computeDiffOverlay(featureMap, diffOverlay = {}, { analysis = nu
       for (const importerId of importerSet) addDependent(importedId, importerId)
     }
   }
+  const isPostImpl = /(?:已实证|实证通过|提审|审查|已合入|已合并|已验证|verified|submitted|in_review|merged|done)/i.test(String(verdictStatus || ''))
   const impactReasons = new Map()
   for (const seed of features.filter((f) => ['added', 'modified', 'removed'].includes(states.get(f.id)))) {
     const st = states.get(seed.id)
-    const reasonText = st === 'removed' ? `上游「${seed.title}」拟移除` : (st === 'added' ? `依赖新增「${seed.title}」` : `上游「${seed.title}」计划修改`)
+    const verb = st === 'removed' ? (isPostImpl ? '已移除' : '拟移除') : (st === 'added' ? (isPostImpl ? '已新增' : '计划新增') : (isPostImpl ? '已修改' : '计划修改'))
+    const cd = changeDetails.get(seed.id) || {}
+    const rawSum = String(cd.after || (Array.isArray(cd.noteItems) && cd.noteItems[0]) || cd.note || cd.reason || '').replace(/^\[[^\]]+\]\s*/, '').trim()
+    const shortSum = rawSum ? clipAtSemanticBoundary(rawSum, 42).preview : ''
+    const reasonText = shortSum ? `受上游「${seed.title}」${verb}波及：${shortSum}` : `受上游「${seed.title}」${verb}波及`
     const queue = [seed.id], seen = new Set(queue)
     while (queue.length > 0) {
       const cur = queue.shift()
@@ -335,7 +340,7 @@ export function layoutDomainTree(featureMap, overlay, opts = {}) {
   const reasonMap = overlay?.impactReasons instanceof Map ? overlay.impactReasons : new Map()
   const roleMetaById = new Map()
 
-  const cardW = 284, cardH = 114, cardGapX = 32, cardGapY = 20, domPadX = 28, domPadBottom = 26, domGapX = 64, domGapY = 82, canvasPad = 40
+  const cardW = 284, cardH = 114, cardGapX = 44, cardGapY = 30, domPadX = 28, domPadBottom = 26, domGapX = 72, domGapY = 88, canvasPad = 40
   const domCols = domains.length <= 1 ? 1 : domains.length <= 4 ? 2 : 3
   const domainBoxes = [], featureBoxes = [], featureBoxMap = new Map()
 
@@ -403,8 +408,9 @@ export function layoutDomainTree(featureMap, overlay, opts = {}) {
       if (!src || src.id === feat.id) continue
       const edgeState = resolveEdgeState(src, feat)
       const baseEdge = { id: `${src.id}->${feat.id}`, fromId: src.id, toId: feat.id, edgeState, isVirtual: Boolean(src.isVirtual || feat.isVirtual), impacted: edgeState !== 'context' }
-      const sem = extractEdgeSemantics(baseEdge, { flows: rawFlows, callDetailsByEdge: staticAgg.callDetailsByEdge })
+      const sem = extractEdgeSemantics(baseEdge, { flows: rawFlows, callDetailsByEdge: staticAgg.callDetailsByEdge, srcFeature: src, dstFeature: feat })
       if (sem.label) baseEdge.label = sem.label
+      if (sem.rawLabel && sem.rawLabel !== sem.label) baseEdge.rawLabel = sem.rawLabel
       if (sem.fromFlow) baseEdge.fromFlow = true
       if (sem.callDetails.length > 0) baseEdge.callDetails = sem.callDetails
       rawEdges.push(baseEdge)
@@ -492,7 +498,8 @@ export function layoutFlowDag(featureMap, overlay, _opts = {}) {
     const src = flowNodeMap.get(fromId), dst = flowNodeMap.get(toId)
     if (!src || !dst) continue
     const edgeState = resolveEdgeState(src, dst)
-    const label = stepActionByPair.get(`${fromId}->${toId}`) || ''
+    const rawAct = stepActionByPair.get(`${fromId}->${toId}`) || ''
+    const label = rawAct ? compactEdgeActionLabel(rawAct, 18) : ''
     rawFlowEdges.push({ id: `flow:${fromId}->${toId}`, fromId, toId, ...(label ? { label } : {}), edgeState, isVirtual: Boolean(src.isVirtual || dst.isVirtual), impacted: edgeState !== 'context' })
   }
   const { edges: flowEdges } = routeEdgesOrthogonal(rawFlowEdges, flowNodeMap, flowNodes, { clearance: 10, pad: 14, bendPenalty: 18, radius: 10 })
@@ -660,7 +667,7 @@ function buildMultiDiagrams(tree, flow, evidence, { treeRepoName = '' } = {}) {
 
 export function buildVisualModel({ featureMap = {}, diffOverlay = {}, mode = 'architecture-map', title = '', briefSpec = null, evidence = null, analysis = null } = {}) {
   const effectiveFeatureMap = synthesizeFeatureMapFromEvidence(featureMap, evidence)
-  const overlay = computeDiffOverlay(effectiveFeatureMap, diffOverlay, { analysis })
+  const overlay = computeDiffOverlay(effectiveFeatureMap, diffOverlay, { analysis, verdictStatus: briefSpec?.verdict?.status || '' })
   const tree = layoutDomainTree(effectiveFeatureMap, overlay, { analysis, evidence })
   const flow = layoutFlowDag(effectiveFeatureMap, overlay)
   const treeRepoName = String(briefSpec?.treeRepoName || featureMap?.repoName || featureMap?.project || briefSpec?.repoName || '项目仓库').trim()

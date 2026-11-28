@@ -216,6 +216,17 @@ export function buildFeatureDependencyEdges(features = [], analysis = null) {
   return { edges, extraDependents, callDetailsByEdge: pairDetails }
 }
 
+const GENERIC_STEM_RE = /^(?:lib|core|util|utils|helper|helpers|base|index|codes|defaults|scripts|src|dev)$/i
+
+function pickCleanStem(rawName) {
+  const parts = String(rawName || '').split(/[-_./]+/).filter(Boolean)
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    if (parts[i].length >= 3 && parts[i].length <= 8 && !GENERIC_STEM_RE.test(parts[i])) return parts[i]
+  }
+  const fallback = parts[0] || String(rawName || '')
+  return fallback.length > 8 ? fallback.slice(0, 8) : fallback
+}
+
 function deriveImportActionPhrase(callDetails) {
   const first = callDetails[0]
   const raw = String(first?.to || first?.specifier || '').trim()
@@ -228,12 +239,41 @@ function deriveImportActionPhrase(callDetails) {
   else if (/verify|gate|audit|check|lint|preflight|guard/i.test(base)) verb = '校验'
   else if (/platform|probe|git|exec|client|http|api/i.test(base)) verb = '探测'
   else if (/sync|flow|plan|brief|lifecycle|router|layout/i.test(base)) verb = '协同'
-  const shortStem = base.length > 10 ? base.split('-').slice(-1)[0] || base.slice(0, 10) : base
+  const shortStem = pickCleanStem(base)
   return callDetails.length > 1 ? `${verb} ${shortStem}(${callDetails.length})` : `${verb} ${shortStem}`
 }
 
-/** 仅从真实流程步骤或静态导入证据提取 `<= 12` 宽度短关系词与真实 `callDetails[]`（绝不编造）。 */
-export function extractEdgeSemantics(edge, { flows = [], callDetailsByEdge = null } = {}) {
+/** 按自然子句边界将边语义压缩至 maxWidth（默认 18），消除难看的半截省略号（完整原文保留于 <title>）。 */
+export function compactEdgeActionLabel(raw, maxWidth = 18) {
+  const full = String(raw || '').replace(/\s+/g, ' ').trim()
+  if (!full) return ''
+  if (displayWidth(full) <= maxWidth) return full
+  const clause = full.split(/[、，,；;（(]|(?<=[\u4e00-\u9fa5])(?:并|及|与|且|或)(?=[\u4e00-\u9fa5])/)[0].trim()
+  if (clause && displayWidth(clause) <= maxWidth) return clause
+  const stripped = (clause || full).replace(/^(?:执行|运行|通过|启动|加载|创建|同步|核对|识别|合并|审计|在[^内]+内|将[^的]+的)/, '').trim()
+  if (stripped && displayWidth(stripped) <= maxWidth) return stripped
+  let acc = 0
+  let out = ''
+  for (const ch of (stripped || clause || full)) {
+    const w = displayWidth(ch)
+    if (acc + w > maxWidth) break
+    out += ch
+    acc += w
+  }
+  return out.trim()
+}
+
+/** 按真实中英文字符像素宽度估算边胶囊宽（ASCII 6.4px / CJK 10.8px + 左右留白 18px，上限 176px）。 */
+export function estimateEdgePillWidth(text) {
+  let px = 0
+  for (const ch of String(text || '')) {
+    px += displayWidth(ch) >= 2 ? 10.8 : 6.4
+  }
+  return Math.max(42, Math.min(176, Math.ceil(px) + 18))
+}
+
+/** 从真实流程步骤、静态导入或声明依赖角色提取短关系词与真实 `callDetails[]`（绝不编造不存在的调用）。 */
+export function extractEdgeSemantics(edge, { flows = [], callDetailsByEdge = null, srcFeature = null, dstFeature = null } = {}) {
   const fromId = String(edge?.fromId || '')
   const toId = String(edge?.toId || '')
   const key = `${fromId}->${toId}`
@@ -258,39 +298,57 @@ export function extractEdgeSemantics(edge, { flows = [], callDetailsByEdge = nul
     rawLabel = deriveImportActionPhrase(callDetails)
   }
 
-  const label = rawLabel ? truncateLabel(rawLabel, 12) : ''
-  return { label, fromFlow, callDetails: callDetails.slice(0, 8) }
+  if (!rawLabel && (srcFeature || dstFeature)) {
+    const dstRole = dstFeature?.role || ''
+    if (dstRole === 'gate') rawLabel = '前置校验'
+    else if (dstRole === 'data') rawLabel = '数据存取'
+    else if (dstRole === 'entry') rawLabel = '入口协同'
+    else if (dstRole === 'cli') rawLabel = '调用命令'
+    else if (dstRole === 'external') rawLabel = '外部集成'
+    else rawLabel = `依赖 ${pickCleanStem(dstFeature?.id || toId)}`
+  }
+
+  const label = rawLabel ? compactEdgeActionLabel(rawLabel, 18) : ''
+  return { label, rawLabel, fromFlow, callDetails: callDetails.slice(0, 8) }
 }
 
 function boxesOverlap(a, b, pad = 2) {
   return (a.x < b.x + b.w + pad) && (a.x + a.w + pad > b.x) && (a.y < b.y + b.h + pad) && (a.y + a.h + pad > b.y)
 }
 
-function longestSegmentMidpoint(points) {
-  if (!Array.isArray(points) || points.length < 2) return null
-  let bestLen = -1
-  let bestMid = null
+function collectSegmentAnchors(points) {
+  if (!Array.isArray(points) || points.length < 2) return { anchors: [], primary: null, maxLen: 0 }
+  const segs = []
   for (let i = 0; i < points.length - 1; i += 1) {
     const a = points[i], b = points[i + 1]
     if (!a || !b || !Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue
-    const len = Math.abs(b.x - a.x) + Math.abs(b.y - a.y)
-    if (len > bestLen) {
-      bestLen = len
-      bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, len }
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len = Math.abs(dx) + Math.abs(dy)
+    if (len < 12) continue
+    segs.push({ a, b, dx, dy, len })
+  }
+  segs.sort((x, y) => y.len - x.len)
+  const anchors = []
+  for (const s of segs.slice(0, 4)) {
+    const ratios = s.len >= 180 ? [0.5, 0.32, 0.68, 0.2, 0.8] : (s.len >= 60 ? [0.5, 0.35, 0.65] : [0.5])
+    for (const r of ratios) {
+      anchors.push({ x: s.a.x + s.dx * r, y: s.a.y + s.dy * r, horiz: Math.abs(s.dx) >= Math.abs(s.dy) })
     }
   }
-  return bestMid
+  const primary = anchors[0] || null
+  return { anchors, primary, maxLen: segs[0]?.len || 0 }
 }
 
 /**
- * 证据边语义胶囊避障定位器（贪心非重叠精选常驻 + 焦点动态补显 + 超大规模短路退让）：
+ * 证据边语义胶囊避障定位器（多线段多候选点贪心非重叠精选常驻 + 焦点动态补显 + 超大规模短路退让）：
  * - 超大规模（> denseThreshold * 8，默认 > 144 边）直接提前短路退让，确保 500 节点 / 1000 边 < 1000 ms；
- * - 中小规模（含 50 边中仓）按「变更边 > 跨域边 > 业务流/显式标签 > 长线段」优先级贪心放置最多 28 个零重叠胶囊；
- * - 放不下的带标签边保留 fallback labelX/labelY 并置 labelDeferred=true，悬停/聚焦时由客户端动态浮现。
+ * - 中小规模在所有足够长正交线段上多点避障试探，贪心放置最多 48 个零重叠胶囊；
+ * - 极少数极端拥挤边保留 fallback labelX/labelY 并置 labelDeferred=true，悬停/聚焦时动态浮现。
  */
 export function placeEdgeLabels(edges = [], obstacles = [], {
   denseThreshold = EDGE_LABEL_DENSE_THRESHOLD,
-  maxPlaced = 28,
+  maxPlaced = 48,
   canvasW = Infinity,
   canvasH = Infinity,
 } = {}) {
@@ -311,20 +369,22 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
   )
   const domByNode = new Map(obsBoxes.map((b) => [b.id, b.domain || '']))
   const placedBoxes = []
-  const OFFSETS = [[0, 0], [0, -14], [0, 14], [-24, 0], [24, 0], [0, -24]]
+  const H_OFFSETS = [[0, 0], [0, -13], [0, 13], [-16, 0], [16, 0]]
+  const V_OFFSETS = [[0, 0], [-18, 0], [18, 0], [0, -13], [0, 13]]
 
   const ranked = list
     .map((e, idx) => {
-      const mid = e?.label ? longestSegmentMidpoint(e.points) : null
+      const segInfo = e?.label ? collectSegmentAnchors(e.points) : { anchors: [], primary: null, maxLen: 0 }
       const diffBoost = e?.edgeState && e.edgeState !== 'context' ? 4 : 0
       const crossBoost = (domByNode.get(e?.fromId) && domByNode.get(e?.toId) && domByNode.get(e.fromId) !== domByNode.get(e.toId)) ? 2 : 0
       const flowBoost = e?.fromFlow ? 1 : 0
-      return { e, idx, mid, prio: diffBoost + crossBoost + flowBoost, segLen: mid?.len || 0 }
+      return { e, idx, segInfo, prio: diffBoost + crossBoost + flowBoost, segLen: segInfo.maxLen }
     })
     .sort((a, b) => (b.prio - a.prio) || (b.segLen - a.segLen) || (a.idx - b.idx))
 
-  for (const { e, mid } of ranked) {
+  for (const { e, segInfo } of ranked) {
     if (!e || !e.label) continue
+    const mid = segInfo.primary
     if (!mid) { e.labelDeferred = true; continue }
     if (placedBoxes.length >= maxPlaced) {
       e.labelX = roundCoord(mid.x)
@@ -333,21 +393,25 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
       delete e.labelBox
       continue
     }
-    const pw = Math.max(40, Math.min(116, Math.round(displayWidth(e.label) * 6.8 + 16)))
+    const pw = estimateEdgePillWidth(e.label)
     const ph = 18
     let chosen = null
-    for (const [ox, oy] of OFFSETS) {
-      const cand = {
-        x: roundCoord(mid.x + ox - pw / 2),
-        y: roundCoord(mid.y + oy - ph / 2),
-        w: pw,
-        h: ph,
+    for (const anc of segInfo.anchors) {
+      const offs = anc.horiz ? H_OFFSETS : V_OFFSETS
+      for (const [ox, oy] of offs) {
+        const cand = {
+          x: roundCoord(anc.x + ox - pw / 2),
+          y: roundCoord(anc.y + oy - ph / 2),
+          w: pw,
+          h: ph,
+        }
+        if (cand.x < 4 || cand.y < 4 || cand.x + cand.w > canvasW - 4 || cand.y + cand.h > canvasH - 4) continue
+        if (obsBoxes.some((b) => boxesOverlap(cand, b, 2))) continue
+        if (placedBoxes.some((b) => boxesOverlap(cand, b, 2))) continue
+        chosen = cand
+        break
       }
-      if (cand.x < 4 || cand.y < 4 || cand.x + cand.w > canvasW - 4 || cand.y + cand.h > canvasH - 4) continue
-      if (obsBoxes.some((b) => boxesOverlap(cand, b, 2))) continue
-      if (placedBoxes.some((b) => boxesOverlap(cand, b, 2))) continue
-      chosen = cand
-      break
+      if (chosen) break
     }
     if (chosen) {
       e.labelBox = chosen

@@ -276,8 +276,9 @@ export function verifyDiagramGeometry(diagramLayout, {
   let labelOverlaps = 0
   let textOverflows = 0
 
-  // 校验常驻边语义胶囊与非容器节点零重叠（仅非退让且带 labelBox 的边）
+  // 校验常驻边语义胶囊与非容器节点、以及其他边胶囊零重叠（仅非退让且带 labelBox 的边）
   if (!edgeLabelsDeferred) {
+    const activeLabels = []
     for (const edge of rawEdges) {
       if (!edge || edge.labelDeferred || !isBoxValid(edge.labelBox)) continue
       const lb = edge.labelBox
@@ -300,6 +301,22 @@ export function verifyDiagramGeometry(diagramLayout, {
           break
         }
       }
+      for (const prev of activeLabels) {
+        const pArea = computeOverlapArea(lb, prev.lb, epsilon)
+        if (pArea > 0) {
+          labelOverlaps += 1
+          violations.push({
+            code: GEOMETRY_VIOLATION_CODES.LABEL_OVERLAP_BOX,
+            diagramId,
+            edgeId: String(edge.id || `${edge.fromId}->${edge.toId}`),
+            boxId: prev.id,
+            area: pArea,
+            message: `Edge label "${edge.label || edge.id}" overlaps edge label "${prev.label}" (area=${pArea})`,
+          })
+          break
+        }
+      }
+      activeLabels.push({ id: String(edge.id || `${edge.fromId}->${edge.toId}`), label: String(edge.label || edge.id || ''), lb })
     }
   }
 

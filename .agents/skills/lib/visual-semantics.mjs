@@ -316,7 +316,18 @@ function boxesOverlap(a, b, pad = 2) {
   return (a.x < b.x + b.w + pad) && (a.x + a.w + pad > b.x) && (a.y < b.y + b.h + pad) && (a.y + a.h + pad > b.y)
 }
 
-function collectSegmentAnchors(points) {
+function minClearanceToBoxes(x, y, obsBoxes) {
+  let best = Infinity
+  for (const b of obsBoxes) {
+    const dx = x < b.x ? (b.x - x) : (x > b.x + b.w ? x - (b.x + b.w) : 0)
+    const dy = y < b.y ? (b.y - y) : (y > b.y + b.h ? y - (b.y + b.h) : 0)
+    const d = Math.hypot(dx, dy)
+    if (d < best) best = d
+  }
+  return best
+}
+
+function collectSegmentAnchors(points, obsBoxes = []) {
   if (!Array.isArray(points) || points.length < 2) return { anchors: [], primary: null, maxLen: 0 }
   const segs = []
   for (let i = 0; i < points.length - 1; i += 1) {
@@ -325,17 +336,21 @@ function collectSegmentAnchors(points) {
     const dx = b.x - a.x
     const dy = b.y - a.y
     const len = Math.abs(dx) + Math.abs(dy)
-    if (len < 12) continue
+    if (len < 16) continue
     segs.push({ a, b, dx, dy, len })
   }
   segs.sort((x, y) => y.len - x.len)
   const anchors = []
-  for (const s of segs.slice(0, 4)) {
+  for (const s of segs.slice(0, 5)) {
     const ratios = s.len >= 180 ? [0.5, 0.32, 0.68, 0.2, 0.8] : (s.len >= 60 ? [0.5, 0.35, 0.65] : [0.5])
     for (const r of ratios) {
-      anchors.push({ x: s.a.x + s.dx * r, y: s.a.y + s.dy * r, horiz: Math.abs(s.dx) >= Math.abs(s.dy) })
+      const ax = s.a.x + s.dx * r
+      const ay = s.a.y + s.dy * r
+      const clr = obsBoxes.length > 0 ? minClearanceToBoxes(ax, ay, obsBoxes) : 100
+      anchors.push({ x: ax, y: ay, horiz: Math.abs(s.dx) >= Math.abs(s.dy), score: Math.min(clr, 90) * 2 + Math.min(s.len, 240) * 0.25 })
     }
   }
+  anchors.sort((a, b) => b.score - a.score)
   const primary = anchors[0] || null
   return { anchors, primary, maxLen: segs[0]?.len || 0 }
 }
@@ -372,9 +387,28 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
   const H_OFFSETS = [[0, 0], [0, -13], [0, 13], [-16, 0], [16, 0]]
   const V_OFFSETS = [[0, 0], [-18, 0], [18, 0], [0, -13], [0, 13]]
 
+  const edgeSegs = []
+  list.forEach((e, idx) => {
+    const pts = Array.isArray(e?.points) ? e.points : []
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const a = pts[i], b = pts[i + 1]
+      if (!a || !b || !Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue
+      edgeSegs.push({ idx, x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) })
+    }
+  })
+  const countOtherEdgeHits = (box, selfIdx) => {
+    const pad = 2
+    let hits = 0
+    for (const s of edgeSegs) {
+      if (s.idx === selfIdx) continue
+      if (s.x2 >= box.x - pad && s.x1 <= box.x + box.w + pad && s.y2 >= box.y - pad && s.y1 <= box.y + box.h + pad) hits += 1
+    }
+    return hits
+  }
+
   const ranked = list
     .map((e, idx) => {
-      const segInfo = e?.label ? collectSegmentAnchors(e.points) : { anchors: [], primary: null, maxLen: 0 }
+      const segInfo = e?.label ? collectSegmentAnchors(e.points, obsBoxes) : { anchors: [], primary: null, maxLen: 0 }
       const diffBoost = e?.edgeState && e.edgeState !== 'context' ? 4 : 0
       const crossBoost = (domByNode.get(e?.fromId) && domByNode.get(e?.toId) && domByNode.get(e.fromId) !== domByNode.get(e.toId)) ? 2 : 0
       const flowBoost = e?.fromFlow ? 1 : 0
@@ -382,7 +416,7 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
     })
     .sort((a, b) => (b.prio - a.prio) || (b.segLen - a.segLen) || (a.idx - b.idx))
 
-  for (const { e, segInfo } of ranked) {
+  for (const { e, idx, segInfo } of ranked) {
     if (!e || !e.label) continue
     const mid = segInfo.primary
     if (!mid) { e.labelDeferred = true; continue }
@@ -396,6 +430,7 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
     const pw = estimateEdgePillWidth(e.label)
     const ph = 18
     let chosen = null
+    let bestHits = Infinity
     for (const anc of segInfo.anchors) {
       const offs = anc.horiz ? H_OFFSETS : V_OFFSETS
       for (const [ox, oy] of offs) {
@@ -405,13 +440,17 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
           w: pw,
           h: ph,
         }
-        if (cand.x < 4 || cand.y < 4 || cand.x + cand.w > canvasW - 4 || cand.y + cand.h > canvasH - 4) continue
-        if (obsBoxes.some((b) => boxesOverlap(cand, b, 2))) continue
-        if (placedBoxes.some((b) => boxesOverlap(cand, b, 2))) continue
-        chosen = cand
-        break
+        if (cand.x < 6 || cand.y < 6 || cand.x + cand.w > canvasW - 6 || cand.y + cand.h > canvasH - 6) continue
+        if (obsBoxes.some((b) => boxesOverlap(cand, b, 6))) continue
+        if (placedBoxes.some((b) => boxesOverlap(cand, b, 6))) continue
+        const hits = countOtherEdgeHits(cand, idx)
+        if (hits < bestHits) {
+          bestHits = hits
+          chosen = cand
+          if (hits === 0) break
+        }
       }
-      if (chosen) break
+      if (bestHits === 0) break
     }
     if (chosen) {
       e.labelBox = chosen

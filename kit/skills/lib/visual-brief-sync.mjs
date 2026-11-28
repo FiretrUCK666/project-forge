@@ -7,7 +7,7 @@
 import { basename, resolve } from 'node:path'
 
 import { computePrDiffContext } from './diff-materiality.mjs'
-import { posixPath } from './git.mjs'
+import { gitRun, posixPath } from './git.mjs'
 import {
   deriveMasterPrdBriefKey,
   formatClickableFileUri,
@@ -158,6 +158,10 @@ export async function syncVisualBrief({
       const baseRef = prDiffBase || existing?.prDiffBase || ledger?.baseBranch || 'main'
       try {
         prDiff = await computePrDiffContext(effWork, { baseRef })
+        if (prDiff && !prDiff.degraded) {
+          const lg = await gitRun(effWork, ['log', '--format=%s', '-n', '5', `${baseRef}..HEAD`])
+          if (lg.ok && lg.stdout.trim()) prDiff.commitSubjects = lg.stdout.trim().split(/\r?\n/).filter(Boolean)
+        }
       } catch {
         prDiff = null
       }

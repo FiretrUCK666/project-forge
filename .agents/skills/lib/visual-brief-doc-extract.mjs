@@ -187,10 +187,12 @@ function extractStructuredFieldsFromDoc(docText) {
 
   for (const sec of sections) {
     const h = sec.heading
-    if (/(?:产品目标|核心目标)/.test(h)) {
+    if (/(?:产品目标|核心目标|^(?:\d+(?:\.\d+)?\.?\s*)?目标(?:\s|$|与))/.test(h)) {
       goals.push(...extractBulletsFromLines(sec.lines, 5))
     } else if (/(?:明确不做|Non-Goals|不在本次范围|非目标)/i.test(h)) {
       nonGoals.push(...extractBulletsFromLines(sec.lines, 5))
+    } else if (/(?:架构决策|关键决策|设计决策|已拍板决策)/.test(h)) {
+      decisions.push(...extractBulletsFromLines(sec.lines, 6))
     } else if (/备选方案与否决理由/.test(h)) {
       for (const rawLine of sec.lines) {
         const line = rawLine.trim()
@@ -231,14 +233,9 @@ function docMatchesTask(doc, norm) {
  * - `kind === 'topic'`：仅按 taskId / briefKey 精确命中。
  */
 export function selectRelevantPlanDocs({ allDocs = [], norm, masterRel = null, effWork = '' }) {
-  const wantArchived = Boolean(
-    (masterRel && posixPath(masterRel).startsWith('docs/archive/'))
-    || (norm.masterPrdRel && posixPath(norm.masterPrdRel).startsWith('docs/archive/')),
-  )
   const dedup = new Map()
   for (const d of allDocs) {
     if (!d) continue
-    if (!wantArchived && d.archived) continue
     const rel = posixPath(d.rel || '')
     if (!rel) continue
     const existing = dedup.get(rel)
@@ -246,24 +243,45 @@ export function selectRelevantPlanDocs({ allDocs = [], norm, masterRel = null, e
       dedup.set(rel, d)
     }
   }
-  const activeDocs = [...dedup.values()]
+  const allUnique = [...dedup.values()]
+  const activeDocs = allUnique.filter((d) => !d.archived)
+  const archivedDocs = allUnique.filter((d) => d.archived)
 
   if (norm.kind === 'master-prd') {
     const masterNorm = masterRel ? posixPath(masterRel) : null
     const masterBase = masterNorm ? basename(masterNorm) : null
-    return activeDocs.filter((d) =>
+    const isMatch = (d) => (
       (masterNorm && posixPath(d.rel) === masterNorm)
       || (d.kind === 'prd' && deriveMasterPrdBriefKey(d.rel) === norm.briefKey)
-      || (masterBase && d.kind === 'spec' && typeof d.data?.related_prd === 'string' && d.data.related_prd.includes(masterBase)))
+      || (masterBase && d.kind === 'spec' && typeof d.data?.related_prd === 'string' && d.data.related_prd.includes(masterBase))
+    )
+    const out = []
+    const seenBase = new Set()
+    for (const d of [...activeDocs.filter(isMatch), ...archivedDocs.filter(isMatch)]) {
+      const bk = `${d.kind}:${basename(posixPath(d.rel))}`
+      if (seenBase.has(bk)) continue
+      seenBase.add(bk)
+      out.push(d)
+    }
+    return out
   }
 
   if (norm.kind === 'task') {
-    const matched = activeDocs.filter((d) => d.kind !== 'prd' && docMatchesTask(d, norm))
-    const specs = matched.filter((d) => d.kind === 'spec')
-    return specs.length > 0 ? specs : matched
+    const pickKind = (kind) => {
+      const act = activeDocs.filter((d) => d.kind === kind && docMatchesTask(d, norm))
+      if (act.length > 0) return act
+      return archivedDocs.filter((d) => d.kind === kind && docMatchesTask(d, norm))
+    }
+    const specs = pickKind('spec')
+    const todos = pickKind('todo')
+    const merged = [...specs, ...todos]
+    if (merged.length > 0) return merged
+    const fallbackAct = activeDocs.filter((d) => d.kind !== 'prd' && docMatchesTask(d, norm))
+    return fallbackAct.length > 0 ? fallbackAct : archivedDocs.filter((d) => d.kind !== 'prd' && docMatchesTask(d, norm))
   }
 
-  return activeDocs.filter((d) => docMatchesTask(d, norm))
+  const topicAct = activeDocs.filter((d) => docMatchesTask(d, norm))
+  return topicAct.length > 0 ? topicAct : archivedDocs.filter((d) => docMatchesTask(d, norm))
 }
 
 function ownedPathsOfFeature(f) {
@@ -399,6 +417,7 @@ function synthesizeModuleChangeNote({
   specSummaryLine,
   goals,
   prHunkStats,
+  prCommitSubjects = [],
   derivedState,
 }) {
   const rels = entries.map((e) => e.rel)
@@ -429,17 +448,26 @@ function synthesizeModuleChangeNote({
   } else if (matchedDocBullets.length > 0) {
     noteItems = matchedDocBullets
   } else if (rels.length > 0) {
-    const featTitle = String(featureMeta?.title || featureMeta?.name || fid).trim()
-    const verb = derivedState === 'added' ? '新增' : (derivedState === 'removed' ? '移除' : '调整')
     let addSum = 0
     let delSum = 0
+    const perFileFactual = []
     for (const r of rels) {
       const hs = prHunkStats.get(r)
-      if (hs) { addSum += hs.added; delSum += hs.removed }
+      if (hs) {
+        addSum += hs.added
+        delSum += hs.removed
+        const symPart = hs.symbols?.length ? `（涉及 ${hs.symbols.slice(0, 3).join('、')}）` : ''
+        perFileFactual.push(`${basename(r)}: +${hs.added}/-${hs.removed} 行${symPart}`)
+      }
     }
     const statTag = (addSum || delSum) ? `（+${addSum}/-${delSum} 行）` : ''
-    const ctx = cleanMdInline(specSummaryLine || goals[0] || '', 90)
-    noteItems = [ctx ? `围绕「${ctx}」${verb}「${featTitle}」实现与边界校验${statTag}` : `${verb}「${featTitle}」核心实现与边界校验${statTag}`]
+    const ctx = cleanMdInline(specSummaryLine || goals[0] || '', 0)
+    if (ctx) {
+      noteItems = [`${ctx}${statTag}`]
+    } else if (perFileFactual.length > 0) {
+      const commitHead = Array.isArray(prCommitSubjects) && prCommitSubjects.length > 0 ? cleanMdInline(prCommitSubjects[0], 0) : ''
+      noteItems = commitHead ? [`提交摘要：${commitHead}`, ...perFileFactual.slice(0, 4)] : perFileFactual.slice(0, 4)
+    }
   }
 
   return {
@@ -495,6 +523,7 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
   }
   const prStatusByFile = new Map()
   const prHunkStats = new Map()
+  const prCommitSubjects = Array.isArray(prDiff?.commitSubjects) ? prDiff.commitSubjects.map((s) => String(s || '').trim()).filter(Boolean) : []
   for (const [k, v] of Object.entries(prDiff?.fileStatuses || {})) {
     const p = normScopeEntry(k)
     if (p) prStatusByFile.set(p.rel, String(v || '').toUpperCase())
@@ -502,7 +531,13 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
   for (const hf of Array.isArray(prDiff?.hunks?.files) ? prDiff.hunks.files : []) {
     const p = normScopeEntry(hf?.file)
     if (!p) continue
-    prHunkStats.set(p.rel, { added: Number(hf.addedCount) || 0, removed: Number(hf.removedCount) || 0 })
+    const syms = []
+    for (const ln of Array.isArray(hf.lines) ? hf.lines : []) {
+      const m = /^[+-]\s*(?:export\s+)?(?:async\s+)?(?:function|class|const)\s+([A-Za-z_][A-Za-z0-9_]{2,})/.exec(String(ln || ''))
+      if (m && !syms.includes(m[1])) syms.push(m[1])
+      if (syms.length >= 4) break
+    }
+    prHunkStats.set(p.rel, { added: Number(hf.addedCount) || 0, removed: Number(hf.removedCount) || 0, symbols: syms })
     if (hf.status && !prStatusByFile.has(p.rel)) prStatusByFile.set(p.rel, String(hf.status).toUpperCase())
   }
   for (const mf of Array.isArray(prDiff?.materialFiles) ? prDiff.materialFiles : []) {
@@ -540,6 +575,7 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
       specSummaryLine,
       goals: cleanGoals,
       prHunkStats,
+      prCommitSubjects,
       derivedState,
     })
     const prev = mergedFeatureChanges[fid]

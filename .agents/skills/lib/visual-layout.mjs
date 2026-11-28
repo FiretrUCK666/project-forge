@@ -4,7 +4,7 @@ import { verifyMultiDiagramGeometry } from './visual-geometry-check.mjs'
 import { layoutDataflowDiagram, layoutLifecycleDiagram, layoutTimelineDiagram, layoutWaterfallDiagram } from './visual-layout-charts.mjs'
 import { layoutClassDiagram, layoutErdDiagram, layoutSequenceDiagram, layoutTreeDiagram } from './visual-layout-diagrams.mjs'
 import { fitTextToBoxWidth, kahnTopoSort, roundCoord, routeEdgesOrthogonal, roundedOrthogonalPath, truncateLabel } from './visual-router.mjs'
-import { buildFeatureDependencyEdges, buildRoleLegend, classifyFeatureRole, compactEdgeActionLabel, extractEdgeSemantics, placeEdgeLabels } from './visual-semantics.mjs'
+import { buildFeatureDependencyEdges, buildRoleLegend, classifyFeatureRole, extractEdgeSemantics, placeEdgeLabels } from './visual-semantics.mjs'
 
 export { roundedOrthogonalPath, truncateLabel }
 export const DIFF_STATES = Object.freeze(['added', 'modified', 'removed', 'impacted', 'context'])
@@ -288,7 +288,7 @@ export function computeDiffOverlay(featureMap, diffOverlay = {}, { analysis = nu
       for (const importerId of importerSet) addDependent(importedId, importerId)
     }
   }
-  const isPostImpl = /(?:已实证|实证通过|提审|审查|已合入|已合并|已验证|verified|submitted|in_review|merged|done)/i.test(String(verdictStatus || ''))
+  const isPostImpl = /(?:实施中|进行中|已完成|已实施|已落实|已实证|实证通过|提审|审查|已合入|已合并|已验证|in_progress|implementing|completed|implemented|verified|submitted|in_review|merged|done)/i.test(String(verdictStatus || ''))
   const impactReasons = new Map()
   for (const seed of features.filter((f) => ['added', 'modified', 'removed'].includes(states.get(f.id)))) {
     const st = states.get(seed.id)
@@ -340,7 +340,14 @@ export function layoutDomainTree(featureMap, overlay, opts = {}) {
   const reasonMap = overlay?.impactReasons instanceof Map ? overlay.impactReasons : new Map()
   const roleMetaById = new Map()
 
-  const cardW = 284, cardH = 114, cardGapX = 44, cardGapY = 30, domPadX = 28, domPadBottom = 26, domGapX = 72, domGapY = 88, canvasPad = 40
+  const cardW = 284, cardH = 114, domPadX = 28, domPadBottom = 26, canvasPad = 40
+  const edgeCount = features.reduce((sum, f) => sum + (f.dependsOn || []).filter((d) => d !== f.id && featureById.has(d)).length, 0)
+  const edgeDensity = edgeCount / Math.max(1, features.length)
+  const dt = Math.max(0, Math.min(1, (edgeDensity - 0.8) / 2.2))
+  const cardGapX = Math.round(52 + 40 * dt)
+  const cardGapY = Math.round(38 + 22 * dt)
+  const domGapX = Math.round(80 + 28 * dt)
+  const domGapY = Math.round(92 + 24 * dt)
   const domCols = domains.length <= 1 ? 1 : domains.length <= 4 ? 2 : 3
   const domainBoxes = [], featureBoxes = [], featureBoxMap = new Map()
 
@@ -416,14 +423,14 @@ export function layoutDomainTree(featureMap, overlay, opts = {}) {
       rawEdges.push(baseEdge)
     }
   }
-  const { edges } = routeEdgesOrthogonal(rawEdges, featureBoxMap, featureBoxes, { clearance: 10, pad: 14, bendPenalty: 18, radius: 10 })
+  const { edges } = routeEdgesOrthogonal(rawEdges, featureBoxMap, featureBoxes, { clearance: 14, pad: 14, bendPenalty: 18, radius: 10 })
   const ext = coverEdgeExtent(edges, baseW, baseH, 20)
   const { edgeLabelsDeferred } = placeEdgeLabels(edges, featureBoxes, { canvasW: ext.width, canvasH: ext.height })
   const roleLegend = buildRoleLegend(featureBoxes, roleMetaById)
   return { width: ext.width, height: ext.height, bottomGutterY, domains: domainBoxes, nodes: featureBoxes, edges, roleLegend, edgeLabelsDeferred }
 }
 
-export function layoutFlowDag(featureMap, overlay, _opts = {}) {
+export function layoutFlowDag(featureMap, overlay, { analysis = null } = {}) {
   const features = Array.isArray(overlay?.features) ? overlay.features : normalizeFeatures(featureMap)
   const domains = resolveDomains(featureMap, features)
   const stateMap = overlay?.states instanceof Map ? overlay.states : new Map()
@@ -454,7 +461,9 @@ export function layoutFlowDag(featureMap, overlay, _opts = {}) {
   const { rank: ranks } = kahnTopoSort(features.map((f) => f.id), edgePairs, (a, b) => a.localeCompare(b))
   const maxRank = Math.max(0, ...Array.from(ranks.values()))
 
-  const labelColW = 168, nodeW = 236, nodeH = 96, colGap = 64, nodeGapY = 20, lanePadY = 22, pad = 28, stageHeadH = 38
+  const flowDensity = edgePairs.length / Math.max(1, features.length)
+  const ft = Math.max(0, Math.min(1, (flowDensity - 0.8) / 2.2))
+  const labelColW = 168, nodeW = 236, nodeH = 96, colGap = Math.round(68 + 36 * ft), nodeGapY = Math.round(28 + 20 * ft), lanePadY = Math.round(24 + 10 * ft), pad = 28, stageHeadH = 38
   const laneBuckets = new Map(laneSpecs.map((l) => [l.id, []])), fallbackLaneId = laneSpecs[0].id
   for (const f of features) {
     const preferredActor = f.actors[0] || stepActorByFeature.get(f.id) || ''
@@ -483,33 +492,30 @@ export function layoutFlowDag(featureMap, overlay, _opts = {}) {
     curY += laneH + 16
   })
 
-  const stepActionByPair = new Map()
-  for (const fl of flowSummaries) {
-    for (let i = 0; i < (fl.steps || []).length - 1; i += 1) {
-      const a = fl.steps[i], b = fl.steps[i + 1]
-      if (a?.feature && b?.feature && (b.action || a.action)) {
-        const k = `${a.feature}->${b.feature}`
-        if (!stepActionByPair.has(k)) stepActionByPair.set(k, truncateLabel(b.action || a.action, 12))
-      }
-    }
-  }
+  const staticAgg = analysis ? buildFeatureDependencyEdges(features, analysis) : { callDetailsByEdge: new Map() }
+  const roleById = new Map(features.map((f) => [f.id, classifyFeatureRole(f, null, analysis).id]))
   const rawFlowEdges = []
   for (const [fromId, toId] of edgePairs) {
     const src = flowNodeMap.get(fromId), dst = flowNodeMap.get(toId)
     if (!src || !dst) continue
     const edgeState = resolveEdgeState(src, dst)
-    const rawAct = stepActionByPair.get(`${fromId}->${toId}`) || ''
-    const label = rawAct ? compactEdgeActionLabel(rawAct, 18) : ''
-    rawFlowEdges.push({ id: `flow:${fromId}->${toId}`, fromId, toId, ...(label ? { label } : {}), edgeState, isVirtual: Boolean(src.isVirtual || dst.isVirtual), impacted: edgeState !== 'context' })
+    const baseEdge = { id: `flow:${fromId}->${toId}`, fromId, toId, edgeState, isVirtual: Boolean(src.isVirtual || dst.isVirtual), impacted: edgeState !== 'context' }
+    const sem = extractEdgeSemantics(baseEdge, {
+      flows: rawFlows,
+      callDetailsByEdge: staticAgg.callDetailsByEdge,
+      srcFeature: { ...src, role: roleById.get(fromId) || 'core' },
+      dstFeature: { ...dst, role: roleById.get(toId) || 'core' },
+    })
+    if (sem.label) baseEdge.label = sem.label
+    if (sem.rawLabel && sem.rawLabel !== sem.label) baseEdge.rawLabel = sem.rawLabel
+    if (sem.fromFlow) baseEdge.fromFlow = true
+    if (sem.callDetails.length > 0) baseEdge.callDetails = sem.callDetails
+    rawFlowEdges.push(baseEdge)
   }
-  const { edges: flowEdges } = routeEdgesOrthogonal(rawFlowEdges, flowNodeMap, flowNodes, { clearance: 10, pad: 14, bendPenalty: 18, radius: 10 })
-  for (const e of flowEdges) {
-    if (!e.label || !Array.isArray(e.points) || e.points.length < 2) continue
-    const mid = e.points[Math.floor(e.points.length / 2)] || e.points[0]
-    e.labelX = roundCoord(mid?.x ?? 0); e.labelY = roundCoord((mid?.y ?? 0) - 8)
-  }
+  const { edges: flowEdges } = routeEdgesOrthogonal(rawFlowEdges, flowNodeMap, flowNodes, { clearance: 14, pad: 14, bendPenalty: 18, radius: 10 })
   const ext = coverEdgeExtent(flowEdges, baseW, Math.max(320, curY + pad), 20)
-  return { width: ext.width, height: ext.height, lanes, stages, nodes: flowNodes, edges: flowEdges, flows: flowSummaries }
+  const { edgeLabelsDeferred } = placeEdgeLabels(flowEdges, flowNodes, { canvasW: ext.width, canvasH: ext.height })
+  return { width: ext.width, height: ext.height, lanes, stages, nodes: flowNodes, edges: flowEdges, flows: flowSummaries, edgeLabelsDeferred }
 }
 
 const DIAGRAM_LAYOUTERS = Object.freeze({
@@ -669,7 +675,7 @@ export function buildVisualModel({ featureMap = {}, diffOverlay = {}, mode = 'ar
   const effectiveFeatureMap = synthesizeFeatureMapFromEvidence(featureMap, evidence)
   const overlay = computeDiffOverlay(effectiveFeatureMap, diffOverlay, { analysis, verdictStatus: briefSpec?.verdict?.status || '' })
   const tree = layoutDomainTree(effectiveFeatureMap, overlay, { analysis, evidence })
-  const flow = layoutFlowDag(effectiveFeatureMap, overlay)
+  const flow = layoutFlowDag(effectiveFeatureMap, overlay, { analysis })
   const treeRepoName = String(briefSpec?.treeRepoName || featureMap?.repoName || featureMap?.project || briefSpec?.repoName || '项目仓库').trim()
   const { diagrams, activeTabs, geometryReport } = buildMultiDiagrams(tree, flow, evidence, { treeRepoName })
   const repoName = treeRepoName

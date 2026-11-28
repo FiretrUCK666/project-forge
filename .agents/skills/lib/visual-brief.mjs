@@ -386,7 +386,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   })
   const resolvedAnalysis = evBundle.analysis
   const resolvedEvidence = evBundle.evidence
-  const treeRepoName = String(featureMap?.repoName || featureMap?.project || basename(effWork)).trim() || '项目仓库'
+  const treeRepoName = String(featureMap?.repoName || featureMap?.project || basename(effMain || effWork)).trim() || '项目仓库'
 
   const visualModel = buildVisualModel({
     featureMap,

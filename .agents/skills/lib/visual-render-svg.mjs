@@ -140,7 +140,7 @@ export function renderArchitectureSvg(tree, { couplingMap = new Map() } = {}) {
   const hasDiff = (tree?.nodes || []).some((n) => n?.diffState && n.diffState !== 'context')
   const roleIconMap = new Map((tree?.roleLegend || []).map((r) => [r.id, r.icon || r.id]))
   const parts = [
-    `<svg id="svg-architecture" class="pf-studio-svg${hasDiff ? ' has-diff' : ''}" viewBox="${vb}" data-base-vb="${vb}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="架构全景图">`,
+    `<svg id="svg-architecture" class="pf-studio-svg${hasDiff ? ' has-diff' : ''}" viewBox="${vb}" data-base-vb="${vb}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="架构全景图"><g class="svg-world">`,
   ]
 
   // Domain zones (L1 surface + header strip + clean hairline border)
@@ -170,7 +170,7 @@ export function renderArchitectureSvg(tree, { couplingMap = new Map() } = {}) {
     const pathEl = `<path class="${cls}" data-from-id="${escapeXml(e.fromId)}" data-to-id="${escapeXml(e.toId)}" d="${escapeXml(roundArchPathD(e.pathD))}" marker-end="${mk}"/>`
     if (!deferLabels && e.label && e.labelBox && !e.labelDeferred) {
       const lb = e.labelBox
-      return pathEl + `<g class="svg-edge-lbl" data-from-id="${escapeXml(e.fromId)}" data-to-id="${escapeXml(e.toId)}"><title>${escapeXml(e.rawLabel || e.label)}</title><rect x="${rInt(lb.x)}" y="${rInt(lb.y)}" width="${rInt(lb.w)}" height="${rInt(lb.h)}" rx="5" class="svg-edge-pill"/><text x="${rInt(lb.x + lb.w / 2)}" y="${rInt(lb.y + lb.h / 2 + 3.5)}" text-anchor="middle" class="svg-edge-pill-txt">${escapeXml(e.label)}</text></g>`
+      return pathEl + `<g class="svg-edge-lbl" data-from-id="${escapeXml(e.fromId)}" data-to-id="${escapeXml(e.toId)}"><title>${escapeXml(e.rawLabel || e.label)}</title><rect x="${rInt(lb.x)}" y="${rInt(lb.y)}" width="${rInt(lb.w)}" height="${rInt(lb.h)}" rx="4" class="svg-edge-pill"/><text x="${rInt(lb.x + lb.w / 2)}" y="${rInt(lb.y + lb.h / 2 + 3.5)}" text-anchor="middle" class="svg-edge-pill-txt">${escapeXml(e.label)}</text></g>`
     }
     return pathEl
   }).join('')
@@ -201,7 +201,7 @@ export function renderArchitectureSvg(tree, { couplingMap = new Map() } = {}) {
       + `<text x="${n.x + 14}" y="${n.y + 84}" class="svg-node-meta">${escapeXml(metaDisp)}</text>`
       + '</g>'
   }).join('')
-  parts.push(`<g class="svg-nodes-layer">${nodeSvg}</g></svg>`)
+  parts.push(`<g class="svg-nodes-layer">${nodeSvg}</g></g></svg>`)
   return parts.join('')
 }
 
@@ -218,7 +218,14 @@ function compactDiagramData(kind, d) {
       stages: (d.stages || []).map((s) => ({ t: s.title, x: rInt(s.x), y: rInt(s.y), w: rInt(s.w) })),
       lanes: (d.lanes || []).map((l) => ({ id: l.id, t: l.shortTitle || l.title, x: rInt(l.x), y: rInt(l.y), w: rInt(l.w), h: rInt(l.h), lw: rInt(l.labelW) })),
       nodes: (d.nodes || []).map((n) => ({ id: n.id, t: n.shortTitle || n.title, ...(n.shortSummary ? { s: truncateLabel(n.shortSummary, 18) } : {}), x: rInt(n.x), y: rInt(n.y), w: rInt(n.w), h: rInt(n.h), ...(n.diffState && n.diffState !== 'context' ? { ds: n.diffState } : {}) })),
-      edges: (d.edges || []).map((e) => ({ f: e.fromId, t: e.toId, d: roundPathD(e.pathD), ...(e.label ? { l: e.label, lx: rInt(e.labelX), ly: rInt(e.labelY) } : {}), ...(e.edgeState && e.edgeState !== 'context' ? { es: e.edgeState } : {}) })),
+      edges: (d.edges || []).map((e) => {
+        const hasPlaced = !d.edgeLabelsDeferred && e.label && e.labelBox && !e.labelDeferred
+        return {
+          f: e.fromId, t: e.toId, d: roundPathD(e.pathD),
+          ...(hasPlaced ? { l: e.label, lx: rInt(e.labelBox.x + e.labelBox.w / 2), ly: rInt(e.labelBox.y + e.labelBox.h / 2) } : {}),
+          ...(e.edgeState && e.edgeState !== 'context' ? { es: e.edgeState } : {}),
+        }
+      }),
     }
   }
   if (kind === 'tree') {

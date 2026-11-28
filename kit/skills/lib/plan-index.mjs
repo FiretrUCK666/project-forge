@@ -214,7 +214,7 @@ export function indexPlanDocs(rootOrOpts, extraOpts = {}) {
 
   for (const r of roots) {
     const scanDirs = [...PLAN_DIR_KINDS]
-    if (includeArchive && r.source === 'main') {
+    if (includeArchive && (r.source === 'main' || r.source === 'cwd' || r.source === 'task-worktree')) {
       if (recursive) {
         scanDirs.push(['docs/archive', 'archived', true])
       } else {

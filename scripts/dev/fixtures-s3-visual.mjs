@@ -442,6 +442,23 @@ export function registerS3VisualCases(cases) {
     if (badLabelGeo.ok || !badLabelGeo.violations.some((v) => v.code === 'LABEL_OVERLAP_BOX')) {
       return `未检出人工注入的 LABEL_OVERLAP_BOX：${JSON.stringify(badLabelGeo)}`
     }
+    const badPairLabelGeo = verifyDiagramGeometry({
+      id: 'architecture',
+      kind: 'architecture',
+      width: 600,
+      height: 300,
+      nodes: [
+        { id: 'a', x: 20, y: 20, w: 120, h: 50, shortTitle: 'A' },
+        { id: 'b', x: 400, y: 20, w: 120, h: 50, shortTitle: 'B' },
+      ],
+      edges: [
+        { id: 'e1', fromId: 'a', toId: 'b', points: [{ x: 140, y: 45 }, { x: 400, y: 45 }], label: 'calls', labelBox: { x: 220, y: 120, w: 60, h: 18 } },
+        { id: 'e2', fromId: 'b', toId: 'a', points: [{ x: 400, y: 55 }, { x: 140, y: 55 }], label: 'reads', labelBox: { x: 240, y: 126, w: 60, h: 18 } },
+      ],
+    })
+    if (badPairLabelGeo.ok || !badPairLabelGeo.violations.some((v) => v.code === 'LABEL_OVERLAP_BOX')) {
+      return `未检出人工注入的边胶囊互叠 LABEL_OVERLAP_BOX：${JSON.stringify(badPairLabelGeo)}`
+    }
 
     // 3. 500 节点 / 1000 边大仓性能 < 1000 ms
     const bigFeatures = Array.from({ length: 500 }, (_, i) => ({
@@ -727,6 +744,31 @@ export function registerS3VisualCases(cases) {
       if (!brief1244.includes('本次新增说明') || !brief1244.includes('本次移除说明') || !brief1244.includes('受波及原因说明') || !brief1244.includes('本次修改与波及说明')) {
         return 'Inspector 未按 diffState 四态动态同步变更说明标题'
       }
+      // 5. #1262 归档 SPEC/Todo 后 selectRelevantPlanDocs + upsertVisualBrief 仍完整提取人话变更说明/目标/决策/验收标准
+      const archDir = tmpProject({
+        'package.json': '{"name":"s3-archived-spec","version":"1.0.0"}\n',
+        'src/plan.mjs': 'export const run = () => 1\n',
+        'docs/feature-map.json': JSON.stringify({
+          version: 2, repoName: 's3-archived-spec', domains: [{ id: 'core', name: '核心域' }],
+          features: [{ id: 'dev-plan', title: '规划内核', domain: 'core', modules: ['src/plan.mjs'], dependsOn: [] }],
+        }) + '\n',
+        'docs/archive/specs/261129-issue99-archived-demo-spec.md': [
+          '---', 'managed_by: project-forge', 'kind: spec', 'task_id: archived-demo', 'status: implemented', 'scope_files:', '  - src/plan.mjs', '---',
+          '# Archived Demo Spec', '## 目标', '- 保持归档后规划简报人话说明完整无损。',
+          '## 架构决策', '- 归档回退仅精准匹配当前任务 SPEC 与 Todo。',
+          '## 文件级变更清单', '| 文件 | 类型 | 说明 |', '| --- | --- | --- |',
+          '| `src/plan.mjs` | 修改 | 升级单源同步与归档态人话说明提取 |',
+          '## 验收标准', '- [x] C1: 归档后 dev-plan 抽屉仍显示人话说明',
+        ].join('\n'),
+      })
+      gitInit(archDir, { branch: 'main', message: 'chore: init' })
+      try {
+        const archBrief = upsertVisualBrief(archDir, { workRoot: archDir, briefKey: 'archived-demo', taskId: 'archived-demo', kind: 'task', title: 'Archived Demo' })
+        const archHtml = readFileSync(archBrief.htmlPath, 'utf8')
+        if (!archHtml.includes('升级单源同步与归档态人话说明提取') || !archHtml.includes('保持归档后规划简报人话说明完整无损') || !archHtml.includes('归档回退仅精准匹配当前任务')) {
+          return 'SPEC 归档至 docs/archive/specs/ 后 upsertVisualBrief 丢失了模块人话改动说明、目标或决策'
+        }
+      } finally { rmTree(archDir) }
       return true
     } finally {
       rmTree(dir)

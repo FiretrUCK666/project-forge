@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-28T19:20:34.496Z",
+  "installedAt": "2026-11-28T20:17:58.896Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -394,7 +394,7 @@
       "sha256": "8034af34b6b88b6230cab9606d667ff7037c2221c4e5b9c27a2ea0a56a35bfa8"
     },
     "lib/plan-index.mjs": {
-      "sha256": "437877c28ef47256128e1f2fac6cd32620d3fc60b4542980ea39c0cd57893ba2"
+      "sha256": "df016414f644586f950a1e4c449419336fac00e6854a91b033203c35ff5e8a9c"
     },
     "lib/plan-next.mjs": {
       "sha256": "e8f891e4f5e7d84d8018ed746428c2aa408d49c43e4fa940391a17dd97c3ed92"
@@ -517,19 +517,19 @@
       "sha256": "083205728af2e5a67fab786236df3a364b5dc04244c415fc33d4e23550951d55"
     },
     "lib/visual-brief-doc-extract.mjs": {
-      "sha256": "a98b9e0b66283b728290cadf0f27709b79a288384ff1c9c1792a19c1f4dba716"
+      "sha256": "53769fec1627bc6156618a8f022cb15139915fcdd965b53e87909d29269a2306"
     },
     "lib/visual-brief-store.mjs": {
       "sha256": "a03517c0aea0dbe8977d6b88d228d183874c7e02939083322baf2988f4d1490e"
     },
     "lib/visual-brief-sync.mjs": {
-      "sha256": "4ecefa110f9da6f8aa4627f0ffb1aa9b6c7c8dfd74b5a26c05798fc561970ade"
+      "sha256": "16daf06dbf6ff6e669a01123f4dd782a13babc79f457116740c5aafe95dc7568"
     },
     "lib/visual-brief.mjs": {
-      "sha256": "41725d4b4d272ccaf0c7597473278d7ebbbb4ba3e67957c9905c8f4db9f7a4f7"
+      "sha256": "59330d6028031b53389dac3137f63b17b2d89a95f89d0dad43019a8895563580"
     },
     "lib/visual-geometry-check.mjs": {
-      "sha256": "16fdc3dde1bbac1a2c86c05f887b8efcce0179805da469e77c89ebd93f500a9a"
+      "sha256": "40eb7196dd47cccd0c7de08b94fab2692507efabf45a24865bcc624ea2867b2b"
     },
     "lib/visual-layout-charts.mjs": {
       "sha256": "4abfaa2539e030e44ba914eeee1a5c99fa9b1079ae4b538b2753d630bc25bcd3"
@@ -538,25 +538,25 @@
       "sha256": "3dad7d8f9485fb89f6f7fd00cd40fb94a0f08c41d3332c7050f157b3856549b1"
     },
     "lib/visual-layout.mjs": {
-      "sha256": "b1af66f637654b00a5499fa19c8e29c4ea98ad9fa63c3f685574346b8c823528"
+      "sha256": "3cd9fa4a6a039332fb536b778ec6731b7d2c75892f4000977b9d7b8dd72c2130"
     },
     "lib/visual-render-assets.mjs": {
-      "sha256": "281d8b62967ce0a90c2deb6d9eba6157ea5bea8a1eecd2fb208183c881c445c2"
+      "sha256": "3fdfbabde6f8bb409aef1950a0d2d1044ca5f1d8ebc1a031e4bab3d190bb87dc"
     },
     "lib/visual-render-client-camera.mjs": {
-      "sha256": "c7ffbbe7b1c250b492d9b295de68c69b7e8d4e33171526bae8fa3a41e7d58aed"
+      "sha256": "28afc8c15f3415696e4800fcee2bde25217af802c2572efe4273df8bafc1070e"
     },
     "lib/visual-render-client-diagrams.mjs": {
-      "sha256": "cc638cd7855312e83162eb9b3da6efe1cf031b196dd33d099e6d969275416a36"
+      "sha256": "a5e709cd4cd003a874214ee086040d77500080c90ec47a81fe8d488bcefc4582"
     },
     "lib/visual-render-client.mjs": {
-      "sha256": "65cda0e517e4d2e263fe7117dc27c2bea4cda2529a6ed58508bc0e479bdc665e"
+      "sha256": "18818d8b6809b8b68c771a18f71cde8092e2dbdc5a42231f8dd3337735a17af8"
     },
     "lib/visual-render-panels.mjs": {
       "sha256": "ddef409da83d6da643223da3dc649f890d05e465ba7afa4dde5102e45b023280"
     },
     "lib/visual-render-svg.mjs": {
-      "sha256": "fcdf6c3323cc9eca1669298a70d200078f49157481ed0995b356b5d6b80d7035"
+      "sha256": "375887f0ff2665684957a616c0fb87ad910348289132e34024e63fdaf21a5e1c"
     },
     "lib/visual-render.mjs": {
       "sha256": "a6d687c3c9a85cf26c7ed519d5375bcd7dbc598d1b93613977b828a2441826a4"
@@ -565,7 +565,7 @@
       "sha256": "74476016fe44eb273cff6c8c91c72eddd82a5234fc1398c24f790b828623ecf0"
     },
     "lib/visual-semantics.mjs": {
-      "sha256": "95566da1f95e8c98927fe36fa1154d8dddb8250ccba546d2480e16560c77f2c9"
+      "sha256": "26ac8cfedd2030d19766717f12d7e241ba2bd4ea4cfe3fbf911ee05167b69b63"
     },
     "lib/workflow-helpers.mjs": {
       "sha256": "3a13249912a9d650ae3ce2a6f6e85bf891514b146f1fbfb2e9c0b05d12fc50a2"

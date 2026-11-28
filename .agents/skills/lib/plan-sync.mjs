@@ -9,10 +9,11 @@ import path from 'node:path'
 import { formatStructuredCritique } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
-import { gitRun, readJsonSafe, readTextSafe, sha256Text, writeJsonAtomic } from './git.mjs'
+import { gitRun, readJsonSafe, readTextSafe, sha256Text, updateJsonLockedSync } from './git.mjs'
 import { readGitConfigFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from './ledger.mjs'
 import { getLocalIssue } from './local-issues.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import { collectMasterIssueCriteriaState, renderCriteriaProgressTable } from './master-criteria-sync.mjs'
 import {
   detectDeclaredRepo, hasLocalOnlyMarker, parseRemoteUrls, probeForWrite, resolveRemoteTarget,
@@ -53,22 +54,17 @@ export function syncIssueCriteriaCheckboxes(existingBody = '', { criteria = [], 
     if (id) criteriaMap.set(id, Boolean(item.checked))
   }
 
-  const lines = String(existingBody ?? '').replace(/\r\n/g, '\n').split('\n')
+  const scanned = scanLines(String(existingBody ?? '').replace(/\r\n/g, '\n'))
   const out = []
   const checkedIds = []
   const uncheckedIds = []
   let changed = false
-  let inFence = false
   let inSummary = false
   let inCriteriaSection = false
 
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      inFence = !inFence
-      out.push(line)
-      continue
-    }
-    if (inFence) {
+  for (const info of scanned) {
+    const line = info.line
+    if (info.inFence) {
       out.push(line)
       continue
     }
@@ -135,13 +131,11 @@ const STRICT_NUMBERED_CRITERIA_LINE_RE = /^[-*]\s+\[([ xX])\]\s+(?:\*\*)?(C\d+)(
 export function extractCriteriaFromBodyText(txt, sourceLabel, { seen = new Set(), allowUnnumbered = true } = {}) {
   const extracted = []
   if (!txt) return extracted
-  let inFence = false
   let nextAuto = 1
   const pattern = allowUnnumbered ? BODY_CRITERIA_LINE_RE : STRICT_NUMBERED_CRITERIA_LINE_RE
-  for (const rawLine of String(txt).replace(/\r\n/g, '\n').split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(rawLine)) { inFence = !inFence; continue }
-    if (inFence) continue
-    const m = pattern.exec(rawLine.trim())
+  for (const info of scanLines(String(txt).replace(/\r\n/g, '\n'))) {
+    if (info.inFence) continue
+    const m = pattern.exec(info.line.trim())
     if (!m) continue
     let id = m[2] ? m[2].toUpperCase() : null
     if (!id) {
@@ -411,10 +405,12 @@ async function recordPlanSyncKey(mainRoot, gitDir, taskId, syncKey) {
       return
     }
   }
-  const { file, keys } = await readFallbackSyncKeys(gitDir)
-  if (!keys.includes(syncKey)) {
-    await writeJsonAtomic(file, { keys: [...keys, syncKey] })
-  }
+  const file = path.join(gitDir, 'project-forge-flow', 'events', 'plan-sync-keys.json')
+  updateJsonLockedSync(file, (prev) => {
+    const keys = Array.isArray(prev?.keys) ? prev.keys : []
+    if (keys.includes(syncKey)) return undefined
+    return { keys: [...keys, syncKey] }
+  }, { defaultValue: { keys: [] } })
 }
 
 async function recordSyncFailuresToLedger(mainRoot, taskId, failures) {

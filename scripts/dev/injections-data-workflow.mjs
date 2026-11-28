@@ -11,6 +11,7 @@ export const INJECTIONS_WORKFLOW = [
     to: "  'ruby', 'php', 'dotnet', 'cpp', 'dart', 'swift', 'elixir', 'docs', 'cobol',",
     expect: '生态清单里没有对应识别项',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I52',
@@ -129,6 +130,7 @@ export const INJECTIONS_WORKFLOW = [
     from: '  if (reviewerId && ownerHistory.some((o) => normActorId(o) === reviewerId)) {',
     to: '  if (false && reviewerId && ownerHistory.some((o) => normActorId(o) === reviewerId)) {',
     expect: 'SELF_CRITIQUE_REJECTED',
+    domain: 'flow-parallel',
   },
   {
     id: 'I65',
@@ -137,6 +139,7 @@ export const INJECTIONS_WORKFLOW = [
     from: "    const re = new RegExp(`(?<![A-Za-z0-9_./-])${escapeRegExp(value)}(?![A-Za-z0-9_./-])`, 'g')",
     to: "    const re = new RegExp(escapeRegExp(value), 'g')",
     expect: 'maskVolatile 词边界失效',
+    domain: 'flow-parallel',
   },
   {
     id: 'I66',
@@ -145,6 +148,7 @@ export const INJECTIONS_WORKFLOW = [
     from: '  if (Array.isArray(graph.unresolvedBlockers) && graph.unresolvedBlockers.length > 0) {',
     to: '  if (false && Array.isArray(graph.unresolvedBlockers) && graph.unresolvedBlockers.length > 0) {',
     expect: 'BLOCKED_UNRESOLVED_DEPENDENCY 未拦截',
+    domain: 'flow-parallel',
   },
   {
     id: 'I67',
@@ -153,6 +157,7 @@ export const INJECTIONS_WORKFLOW = [
     from: '  if (!ledger?.parentTaskId && !ledger?.parentBranch) return { blocked: false }',
     to: '  return { blocked: false } //',
     expect: 'BLOCKED_STACK_PARENT_UNMERGED 未拦截',
+    domain: 'flow-parallel',
   },
   {
     id: 'I68',
@@ -161,6 +166,7 @@ export const INJECTIONS_WORKFLOW = [
     from: '  if (overlaps.length > 0) {',
     to: '  if (false && overlaps.length > 0) {',
     expect: 'BLOCKED_OVERLAPPING_SLICE_FILES 未拦截',
+    domain: 'flow-parallel',
   },
   {
     id: 'I70',
@@ -210,6 +216,7 @@ export const INJECTIONS_WORKFLOW = [
     to: '          # removed release readback',
     expect: 'release.yml 缺少发布附件回读校验',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I76',
@@ -219,6 +226,7 @@ export const INJECTIONS_WORKFLOW = [
     to: '需求 → 实现 → 合入',
     expect: '工作流生命周期契约',
     runner: 'preflight',
+    phase: 'contracts',
   },
   {
     id: 'I77',
@@ -228,6 +236,7 @@ export const INJECTIONS_WORKFLOW = [
     to: '文档版本 v7.0.0（M0-M5 实装）本文档说明 `project-forge` 仓库当前的技术设计',
     expect: '常青保鲜：docs/TDD.md',
     runner: 'preflight',
+    phase: 'suite',
   },
   {
     id: 'I78',
@@ -236,6 +245,7 @@ export const INJECTIONS_WORKFLOW = [
     from: '  if (reviewerLock.blocked) {',
     to: '  if (false && reviewerLock.blocked) {',
     expect: 'Round 2 复用同一复核人未被拦截',
+    domain: 'docs',
   },
   {
     id: 'I79',

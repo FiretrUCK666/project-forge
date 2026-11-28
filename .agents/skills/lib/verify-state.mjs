@@ -10,13 +10,16 @@ import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 
 import {
-  canonicalPath, gitRun, isInsideDir, posixPath, readJsonSafe, readTextSafe, samePath,
-  sha256File, sha256Text, writeJsonAtomic,
+  canonicalPath, gitRun, isInsideDir, posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot,
+  samePath, sha256File, sha256Text, updateJsonLockedSync,
 } from './git.mjs'
+import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from './git-fast.mjs'
 import { evaluateTextSubstance } from './evidence-substance.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
 import { appendGovernSignal, readSignalsJsonl } from './signals.mjs'
 import { extractSymbols } from './symbol-index.mjs'
+
+export { resolveFlowStateRoot }
 
 export const VALID_RISK_LEVELS = Object.freeze(['low', 'medium', 'high'])
 
@@ -88,14 +91,13 @@ export function ensureTaskScratchDir(gitCommonDir, taskId, mainRoot = process.cw
   mkdirSync(dir, { recursive: true })
   if (meta && typeof meta === 'object') {
     const metaPath = join(dir, '.scratch-meta.json')
-    const prev = readJsonSafe(metaPath) ?? {}
-    writeJsonAtomic(metaPath, {
-      ...prev,
+    updateJsonLockedSync(metaPath, (prev) => ({
+      ...(prev && typeof prev === 'object' ? prev : {}),
       taskId: safeId,
-      featureId: meta.featureId ?? prev.featureId ?? null,
-      modules: uniqPaths([...(prev.modules ?? []), ...(meta.modules ?? [])]),
+      featureId: meta.featureId ?? prev?.featureId ?? null,
+      modules: uniqPaths([...(prev?.modules ?? []), ...(meta.modules ?? [])]),
       updatedAt: new Date().toISOString(),
-    })
+    }), { defaultValue: {} })
   }
   return { ok: true, taskId: safeId, dir, posixDir: posixPath(dir) }
 }
@@ -231,14 +233,22 @@ export function resolveVerifySlotKey(repoRoot, mainRoot) {
   return posixPath(relative(canonicalPath(mainRoot), canonicalPath(repoRoot))) || 'main'
 }
 
-export function readVerifyCache(gitCommonDir, mainRoot = process.cwd()) {
-  const p = resolveVerifyCachePath(gitCommonDir, mainRoot)
-  // cache.json 含多槽位 symbolsByFile，超 4 个工作树即突破 512KB 默认上限，不可沿用小文件截断导致静默清零。
-  const raw = readJsonSafe(p, 16 * 1024 * 1024)
+function normalizeVerifyCacheShape(raw) {
   if (!raw || typeof raw !== 'object') return { version: 2, tools: {}, slots: {} }
   const tools = raw.tools && typeof raw.tools === 'object' && !Array.isArray(raw.tools) ? raw.tools : {}
   const slots = raw.slots && typeof raw.slots === 'object' && !Array.isArray(raw.slots) ? raw.slots : {}
   return { version: 2, tools, slots }
+}
+
+function resolveVerifyCacheLockPath(gitCommonDir, mainRoot = process.cwd()) {
+  return join(resolveFlowStateRoot(gitCommonDir, mainRoot), 'locks', 'verify-cache.lock')
+}
+
+export function readVerifyCache(gitCommonDir, mainRoot = process.cwd()) {
+  const p = resolveVerifyCachePath(gitCommonDir, mainRoot)
+  // cache.json 含多槽位 symbolsByFile，超 4 个工作树即突破 512KB 默认上限，不可沿用小文件截断导致静默清零。
+  const raw = readJsonSafe(p, 16 * 1024 * 1024)
+  return normalizeVerifyCacheShape(raw)
 }
 
 export function writeVerifyCacheEntry(gitCommonDir, mainRootOrToolId, toolIdOrEntry, maybeEntry) {
@@ -251,7 +261,6 @@ export function writeVerifyCacheEntry(gitCommonDir, mainRootOrToolId, toolIdOrEn
     entry = maybeEntry
   }
   const p = resolveVerifyCachePath(gitCommonDir, mainRoot)
-  const cur = readVerifyCache(gitCommonDir, mainRoot)
   const record = {
     featureId: entry.featureId ?? null,
     symbolHash: entry.symbolHash ?? null,
@@ -264,14 +273,17 @@ export function writeVerifyCacheEntry(gitCommonDir, mainRootOrToolId, toolIdOrEn
     ...(entry.symbolsByFile ? { symbolsByFile: entry.symbolsByFile } : {}),
     ...(entry.slotKey ? { slotKey: String(entry.slotKey) } : {}),
   }
-  if (entry.slotKey) {
-    const sk = posixPath(String(entry.slotKey))
-    cur.slots[sk] = (cur.slots[sk] && typeof cur.slots[sk] === 'object') ? cur.slots[sk] : {}
-    cur.slots[sk][toolId] = record
-  } else {
-    cur.tools[toolId] = record
-  }
-  writeJsonAtomic(p, cur)
+  updateJsonLockedSync(p, (raw) => {
+    const cur = normalizeVerifyCacheShape(raw)
+    if (entry.slotKey) {
+      const sk = posixPath(String(entry.slotKey))
+      cur.slots[sk] = (cur.slots[sk] && typeof cur.slots[sk] === 'object') ? cur.slots[sk] : {}
+      cur.slots[sk][toolId] = record
+    } else {
+      cur.tools[toolId] = record
+    }
+    return cur
+  }, { lockPath: resolveVerifyCacheLockPath(gitCommonDir, mainRoot), maxBytes: 16 * 1024 * 1024 })
   return { path: posixPath(p), entry: record }
 }
 
@@ -279,11 +291,15 @@ export function reclaimVerifySlotCache(gitCommonDir, slotKey, mainRoot = process
   if (!gitCommonDir || !slotKey) return { reclaimed: false }
   const sk = posixPath(String(slotKey))
   const p = resolveVerifyCachePath(gitCommonDir, mainRoot)
-  const cur = readVerifyCache(gitCommonDir, mainRoot)
-  if (!cur.slots[sk]) return { reclaimed: false, slotKey: sk }
-  delete cur.slots[sk]
-  writeJsonAtomic(p, cur)
-  return { reclaimed: true, slotKey: sk, path: posixPath(p) }
+  let reclaimed = false
+  updateJsonLockedSync(p, (raw) => {
+    const cur = normalizeVerifyCacheShape(raw)
+    if (!cur.slots[sk]) return undefined
+    delete cur.slots[sk]
+    reclaimed = true
+    return cur
+  }, { lockPath: resolveVerifyCacheLockPath(gitCommonDir, mainRoot), maxBytes: 16 * 1024 * 1024 })
+  return reclaimed ? { reclaimed: true, slotKey: sk, path: posixPath(p) } : { reclaimed: false, slotKey: sk }
 }
 
 async function readFileAtRefOrDisk(repoRoot, relPath, ref = null) {
@@ -402,17 +418,31 @@ export async function evaluateToolStaleness({
     }
   }
 
+  const repoGitDir = resolveGitDirFast(repoRoot)
   let headSha = precomputed?.headSha
   if (headSha === undefined) {
-    const headRes = await gitRun(repoRoot, ['rev-parse', 'HEAD'])
-    headSha = headRes.ok ? headRes.stdout.trim() : null
+    headSha = (repoGitDir ? readHeadFast(repoGitDir, gitCommonDir)?.oid : null) ?? null
+    if (!headSha) {
+      const headRes = await gitRun(repoRoot, ['rev-parse', 'HEAD'])
+      headSha = headRes.ok ? headRes.stdout.trim() : null
+    }
   }
   let resolvedBaseSha = precomputed?.resolvedBaseSha
   if (resolvedBaseSha === undefined) {
     resolvedBaseSha = null
     if (baseRef) {
-      const br = await gitRun(repoRoot, ['rev-parse', '--verify', baseRef])
-      if (br.ok) resolvedBaseSha = br.stdout.trim()
+      const refDir = gitCommonDir || repoGitDir
+      if (refDir && !/[~^:@]/.test(baseRef)) {
+        resolvedBaseSha = /^[0-9a-f]{40,64}$/i.test(baseRef)
+          ? baseRef
+          : (resolveRefShaFast(refDir, baseRef.startsWith('refs/') ? baseRef : `refs/heads/${baseRef}`)
+            ?? resolveRefShaFast(refDir, `refs/remotes/${baseRef}`)
+            ?? null)
+      }
+      if (!resolvedBaseSha) {
+        const br = await gitRun(repoRoot, ['rev-parse', '--verify', baseRef])
+        if (br.ok) resolvedBaseSha = br.stdout.trim()
+      }
     }
   }
   if (changedFilesSet && headSha && baseline.passedAtCommit === headSha) {
@@ -491,14 +521,16 @@ export async function syncVerifyCacheOnMerge({
 
   let effMainHead = mainHeadSha
   if (!effMainHead) {
-    const hr = await gitRun(mainRoot, ['rev-parse', 'HEAD'])
-    effMainHead = hr.ok ? hr.stdout.trim() : null
+    effMainHead = readHeadFast(resolveGitDirFast(mainRoot), gitCommonDir)?.oid ?? null
+    if (!effMainHead) {
+      const hr = await gitRun(mainRoot, ['rev-parse', 'HEAD'])
+      effMainHead = hr.ok ? hr.stdout.trim() : null
+    }
   }
 
   const promoted = []
   const skipped = []
-  let dirty = false
-  cache.slots.main = (cache.slots.main && typeof cache.slots.main === 'object') ? cache.slots.main : {}
+  const mainUpdates = {}
 
   for (const feature of features) {
     for (const tool of feature?.verificationTools ?? []) {
@@ -522,26 +554,25 @@ export async function syncVerifyCacheOnMerge({
         skipped.push({ toolId: tool.id, fromSlot, reason: 'main-fingerprint-mismatch' })
         continue
       }
-      cache.slots.main[tool.id] = {
+      mainUpdates[tool.id] = {
         ...candidate,
         slotKey: 'main',
         verifiedSha: effMainHead ?? candidate.verifiedSha ?? null,
         passedAtCommit: effMainHead ?? candidate.passedAtCommit ?? null,
       }
       promoted.push({ toolId: tool.id, fromSlot })
-      dirty = true
     }
   }
 
-  if (dirty) writeJsonAtomic(resolveVerifyCachePath(gitCommonDir, mainRoot), cache)
+  if (Object.keys(mainUpdates).length > 0) {
+    updateJsonLockedSync(resolveVerifyCachePath(gitCommonDir, mainRoot), (raw) => {
+      const cur = normalizeVerifyCacheShape(raw)
+      cur.slots.main = (cur.slots.main && typeof cur.slots.main === 'object') ? cur.slots.main : {}
+      Object.assign(cur.slots.main, mainUpdates)
+      return cur
+    }, { lockPath: resolveVerifyCacheLockPath(gitCommonDir, mainRoot), maxBytes: 16 * 1024 * 1024 })
+  }
   return { promoted, skipped }
-}
-
-/** 仓外 flow 状态根路径：`{gitCommonDir}/project-forge-flow/`（非 Git 回退 tmpdir 哈希目录）。 */
-export function resolveFlowStateRoot(gitCommonDir, mainRoot = process.cwd()) {
-  if (gitCommonDir) return join(gitCommonDir, 'project-forge-flow')
-  const hash = sha256Text(canonicalPath(mainRoot)).slice(0, 12)
-  return join(tmpdir(), 'project-forge-flow', hash)
 }
 
 /** 仓外实证附件根目录：`{gitCommonDir}/project-forge-flow/artifacts/`。 */

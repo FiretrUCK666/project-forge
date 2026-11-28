@@ -82,8 +82,9 @@ export const INJECTIONS_PARALLEL_DISPATCH = [
     id: 'I359',
     what: 'flow-merge 吞掉多目标写回失败而不记录 ledger.syncFailures',
     file: 'kit/skills/dev-flow/scripts/flow-merge.mjs',
-    from: '  if (syncFailures.length > 0) {\n    ledger.syncFailures = [...(Array.isArray(ledger.syncFailures) ? ledger.syncFailures : []), ...syncFailures]\n  }',
-    to: '  if (false && syncFailures.length > 0) {\n    ledger.syncFailures = []\n  }\n  ledger.syncFailures = []',
+    alsoDropIn: ['.agents/skills/dev-flow/scripts/flow-merge.mjs'],
+    from: '    ...(syncFailures.length > 0 ? { syncFailures: [...(Array.isArray(cur?.syncFailures) ? cur.syncFailures : []), ...syncFailures] } : {}),',
+    to: '    syncFailures: [],',
     expect: 'C7a：外部 PR 受理、SPEC issue 继承',
   },
   {

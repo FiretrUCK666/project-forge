@@ -138,6 +138,28 @@ function isSelfAuditTool(tool, taskId) {
   return /\bverify-tools\.mjs\b[\s"']*audit\b/i.test(cmd)
 }
 
+export function extractPfArtifactsFromStdout(stdout, workRoot) {
+  const out = []
+  const seen = new Set()
+  for (const line of String(stdout ?? '').split(/\r?\n/)) {
+    const m = /^\s*PF_ARTIFACT=(.+?)\s*$/.exec(line)
+    if (!m) continue
+    const raw = m[1].trim().replace(/^(['"])(.*)\1$/, '$2').trim()
+    if (!raw) continue
+    const abs = isAbsolute(raw) ? resolve(raw) : resolve(workRoot, raw)
+    try {
+      const st = statSync(abs)
+      if (!st.isFile() || st.size <= 0) continue
+    } catch { continue }
+    const norm = posixPath(abs)
+    if (!seen.has(norm)) {
+      seen.add(norm)
+      out.push(norm)
+    }
+  }
+  return out
+}
+
 function emitOut(opts, payload, lines) {
   if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
   else process.stdout.write(`${lines.join('\n')}\n`)
@@ -641,6 +663,7 @@ export async function handleRun(opts, roots) {
       baselineUpdated = true
     }
 
+    const artifacts = extractPfArtifactsFromStdout(execRes.stdout, workRoot)
     results.push({
       toolId: tool.id,
       featureId: feature.id,
@@ -654,6 +677,7 @@ export async function handleRun(opts, roots) {
       ok: passed,
       durationMs,
       baselineUpdated,
+      artifacts,
       stdoutExcerpt: String(execRes.stdout ?? '').slice(0, 500),
       stderrExcerpt: String(execRes.stderr ?? '').slice(0, 500),
     })
@@ -666,7 +690,8 @@ export async function handleRun(opts, roots) {
   const lines = [`[verify-tools run] matched=${results.length} executed=${executedCount} ok=${payload.ok}${finalCode ? ` code=${finalCode}` : ''}`]
   for (const r of results) {
     const tag = r.blocked ? `BLOCKED:${r.staleness.code}` : (r.warningCode ? `${r.warningCode} exit=${r.exitCode}` : `exit=${r.exitCode}`)
-    lines.push(`  - [${r.featureId}/${r.toolId}] ${tag}${r.staleness?.reasons?.length ? ` | ${r.staleness.reasons.join('; ')}` : ''}`)
+    const artTag = Array.isArray(r.artifacts) && r.artifacts.length > 0 ? ` artifacts=${r.artifacts.length}` : ''
+    lines.push(`  - [${r.featureId}/${r.toolId}] ${tag}${artTag}${r.staleness?.reasons?.length ? ` | ${r.staleness.reasons.join('; ')}` : ''}`)
   }
   emitOut(opts, payload, lines)
   if (finalCode) process.stderr.write(`${finalCode}: 验证工具过时、脚本缺失或零执行，请按提示处置。\n`)

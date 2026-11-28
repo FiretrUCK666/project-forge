@@ -284,7 +284,8 @@ function collectReviewEvidenceArtifacts({ mainRoot, workTreeRoot = null, gitDir 
     : null
   const receiptArtifacts = mergeArtifactRecords(taskReceipt?.artifacts ?? [], prReceipt?.artifacts ?? [])
   const merged = mergeArtifactRecords(mergeArtifactRecords(ev?.artifacts ?? [], receiptArtifacts), explicit)
-  const visual = taskReceipt?.visual ?? prReceipt?.visual ?? ev?.visual ?? null
+  const visual = taskReceipt?.empiricalVerified?.visual ?? prReceipt?.empiricalVerified?.visual
+    ?? taskReceipt?.visual ?? prReceipt?.visual ?? ev?.visual ?? null
   return { artifacts: merged, visual }
 }
 

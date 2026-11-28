@@ -14,8 +14,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { withFileLockSync } from './exec.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 import {
-  canonicalPath, isInsideDir, posixPath, readJsonSafe, readTextSafe,
-  samePath, sha256File, sha256Text, writeAtomic, writeJsonAtomic,
+  canonicalPath, ensureGitInfoExcludeLines, isInsideDir, posixPath, readJsonSafe, readTextSafe,
+  samePath, sha256File, sha256Text, writeJsonAtomic,
 } from './git.mjs'
 import { discoverWorkspacePackages, parseAgentsProfile } from './profile.mjs'
 
@@ -495,19 +495,14 @@ export function ensureMountedDepsExcluded(mainAbs, relPaths) {
   if (!relPaths || relPaths.length === 0) return
   const commonGitDir = resolveCommonGitDir(mainAbs)
   if (!commonGitDir) return
-  const excludeFile = join(commonGitDir, 'info', 'exclude')
+  const rules = []
+  for (const rel of relPaths) {
+    const rule = `/${posixPath(rel).replace(/^\/+|\/+$/g, '')}`
+    if (rule.length > 1) rules.push(rule)
+  }
+  if (rules.length === 0) return
   try {
-    mkdirSync(dirname(excludeFile), { recursive: true })
-    const cur = readTextSafe(excludeFile) ?? ''
-    const existing = new Set(cur.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')))
-    const toAdd = []
-    for (const rel of relPaths) {
-      const rule = `/${posixPath(rel).replace(/^\/+|\/+$/g, '')}`
-      if (rule.length > 1 && !existing.has(rule) && !toAdd.includes(rule)) toAdd.push(rule)
-    }
-    if (toAdd.length === 0) return
-    const prefix = cur.length > 0 && !cur.endsWith('\n') ? `${cur}\n` : cur
-    writeAtomic(excludeFile, `${prefix}${toAdd.join('\n')}\n`)
+    ensureGitInfoExcludeLines(commonGitDir, rules, { mainRoot: mainAbs })
   } catch { /* ignore non-writable exclude */ }
 }
 

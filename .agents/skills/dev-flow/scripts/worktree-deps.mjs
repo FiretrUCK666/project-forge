@@ -17,7 +17,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
 import { canonicalPath, isInsideDir, isMainModule, posixPath, readJsonSafe, samePath, sha256Text } from '../../lib/git.mjs'
 import { isPathInGitIndexFast } from '../../lib/git-fast.mjs'
-import { listTaskLedgers, readTaskLedger, recordMountedDepsInLedger, sanitizeTaskId, writeTaskLedger } from '../../lib/ledger.mjs'
+import { listTaskLedgers, readTaskLedger, recordMountedDepsInLedger, sanitizeTaskId, updateTaskLedgerSync } from '../../lib/ledger.mjs'
 import {
   buildWorktreeMountHints,
   CLASS_S_EXTRA_SPECS,
@@ -489,12 +489,14 @@ function main(argv) {
         ? readTaskLedger(mainAbs, sanitizeTaskId(cli.opts.task))
         : listTaskLedgers(mainAbs).find((l) => (l.worktreePath && posixPath(l.worktreePath) === wtRel) || (l.reviewWorktreePath && posixPath(l.reviewWorktreePath) === wtRel))
       if (matchedLedger?.taskId) {
-        matchedLedger.depsMode = res.mode
-        recordMountedDepsInLedger(matchedLedger, wtRel, res)
-        writeTaskLedger(mainAbs, matchedLedger)
+        const { ledger: updatedLedger } = updateTaskLedgerSync(mainAbs, matchedLedger.taskId, (cur) => {
+          const next = { ...cur, depsMode: res.mode }
+          recordMountedDepsInLedger(next, wtRel, res)
+          return next
+        }, { createIfMissing: true, defaults: matchedLedger })
         res.ledgerUpdated = true
         res.taskId = matchedLedger.taskId
-        res.mountedDepsByWorktree = matchedLedger.mountedDepsByWorktree
+        res.mountedDepsByWorktree = updatedLedger.mountedDepsByWorktree
       }
     } else if (cli.sub === 'unmount') {
       res = unmountSharedDeps(cli.opts.main, cli.opts.worktree, { allowOutbound: cli.opts['allow-outbound'], mode: cli.opts.strict ? 'cleanup' : 'deps' })

@@ -317,3 +317,268 @@ export function scanKitWriteProbeViolations(entries = []) {
   }
   return violations
 }
+
+const CONCURRENCY_EXEMPT_FILES = new Set([
+  'kit/skills/lib/git-core.mjs',
+  'kit/skills/lib/exec.mjs',
+  'scripts/lib/fs-atomic.mjs',
+])
+
+const LOCK_WRAPPER_NAMES = new Set([
+  'withFileLock', 'withFileLockSync', 'withMergeLock', 'withBriefLockSync',
+  'updateJsonLocked', 'updateJsonLockedSync', 'appendUniqueLinesLockedSync',
+  'ensureGitInfoExcludeLines', 'updateTaskLedger', 'updateTaskLedgerSync',
+  'mutateLocalIssue', 'mutateLocalStore',
+])
+
+const RAW_WRITE_CALL_RE = /(?<![.\w$])(writeAtomic|writeJsonAtomic|writeFileSync|appendFileSync|writeTaskLedger)\s*\(/g
+const LEDGER_UPDATE_CALL_RE = /(?<![.\w$])(updateTaskLedger|updateTaskLedgerSync)\s*\(/g
+const SHARED_STATE_LITERAL_RE = /(?:project-forge-verify|project-forge-govern|info['"`]\s*,\s*['"`]exclude|info\/exclude|\.scratch-meta\.json|analysis-cache\.json|merge-queue\.json|plan-sync-keys\.json|review-empirical\.json)/
+const SHARED_STATE_FLOW_RE = /(?:project-forge-flow|\.worktrees['"`]\s*,\s*['"`]\.state|\.worktrees\/\.state)/
+const SINGLE_TASK_WRITE_ONLY_RE = /(?:private-docs|artifacts|pf-(?:local|standalone|fork)-mode|scratch(?:Dir|Info|Root)|draftAbs|probe-)/
+const SHARED_PATH_RESOLVER_RE = /\b(?:resolveVerifyCachePath|resolveScratchMetaPath|verificationEvidencePath|resolveEvidencePath|resolveBriefSidecarPath|resolveBriefHtmlPath|resolveBriefPath|baselinePath|loopStatePath|governStatePath|resolveGovernStatePath|resolveBaselinePath|resolveLoopStatePath|cycleStatePath|resolveCycleStatePath|resolveAnalysisCachePath|taskLedgerPath|resolveLedgerPath|resolveProvenanceStorePath|resolveQueueStatePath|resolveEmpiricalReceiptPath|resolvePlanSyncKeysPath)\b/
+const BACKUP_INDEX_RE = /(?:project-forge-backups|backupDir)[\s\S]{0,120}(?:index\.json|indexPath)|\bindexPath\b/
+const NAKED_PID_TEMP_RE = /\.tmp[-.]\$\{\s*process\.pid\s*\}(?![-.]\$\{)|\.tmp[-.]['"`]\s*\+\s*process\.pid(?!\s*\+\s*['"`][-.])/g
+const EXCLUDE_REF_RE = /(?:['"`]info\/exclude['"`]|['"`]info['"`]\s*,\s*['"`]exclude['"`])/
+
+export function collectConcurrencyAuditTargets(rootDir) {
+  const dirs = [join(rootDir, 'kit', 'skills'), join(rootDir, 'scripts')]
+  const targets = []
+  for (const dir of dirs) {
+    for (const abs of walkMjsFiles(dir)) {
+      const rel = relative(rootDir, abs).split('\\').join('/')
+      if (rel.startsWith('scripts/dev/')) continue
+      targets.push({ file: rel, text: readFileSync(abs, 'utf8') })
+    }
+  }
+  return targets.sort((a, b) => a.file.localeCompare(b.file))
+}
+
+function splitTopLevelArgs(argsText) {
+  const parts = []
+  let start = 0
+  let p = 0
+  let b = 0
+  let k = 0
+  for (let i = 0; i < argsText.length; i += 1) {
+    const c = argsText[i]
+    if (c === '(') p += 1
+    else if (c === ')') p = Math.max(0, p - 1)
+    else if (c === '{') b += 1
+    else if (c === '}') b = Math.max(0, b - 1)
+    else if (c === '[') k += 1
+    else if (c === ']') k = Math.max(0, k - 1)
+    else if (c === ',' && p === 0 && b === 0 && k === 0) {
+      parts.push({ start, end: i })
+      start = i + 1
+    }
+  }
+  parts.push({ start, end: argsText.length })
+  return parts
+}
+
+function enclosingCallNames(masked, idx) {
+  const names = []
+  let parenDepth = 0
+  let braceDepth = 0
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    const c = masked[i]
+    if (c === ')') { parenDepth += 1; continue }
+    if (c === '}') { braceDepth += 1; continue }
+    if (c === '(') {
+      if (parenDepth > 0) { parenDepth -= 1; continue }
+      const before = masked.slice(Math.max(0, i - 64), i)
+      const m = /([A-Za-z_$][A-Za-z0-9_$]*)\s*$/.exec(before)
+      if (m) names.push(m[1])
+      continue
+    }
+    if (c === '{') {
+      if (braceDepth > 0) { braceDepth -= 1; continue }
+      const before = masked.slice(Math.max(0, i - 96), i)
+      const fnM = /\bfunction\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*$/.exec(before)
+      if (fnM) names.push(`fn:${fnM[1]}`)
+    }
+  }
+  return names
+}
+
+function isInsideLockScope(masked, idx) {
+  const ctx = enclosingCallNames(masked, idx)
+  for (const name of ctx) {
+    if (LOCK_WRAPPER_NAMES.has(name)) return { locked: true, unlockedHelper: null }
+  }
+  const helper = ctx.find((n) => n.startsWith('fn:') && n.endsWith('Unlocked'))
+  return { locked: false, unlockedHelper: helper ? helper.slice(3) : null }
+}
+
+function resolveSingleHopExpr(codeText, callIdx, rawArg0) {
+  const clean = String(rawArg0 ?? '').trim()
+  if (!clean) return ''
+  const idM = /^([A-Za-z_$][A-Za-z0-9_$]*)(?:\.([A-Za-z_$][A-Za-z0-9_$]*))?$/.exec(clean)
+  if (!idM) return clean
+  const varName = idM[1]
+  const lookbackStart = Math.max(0, callIdx - 3200)
+  const slice = codeText.slice(lookbackStart, callIdx)
+  const declRe = new RegExp(`\\b(?:const|let|var)\\s+(?:\\{[^}]*\\b${varName}\\b[^}]*\\}|${varName})\\s*=\\s*([^;\\n]+)`, 'g')
+  let lastRhs = ''
+  let dm
+  while ((dm = declRe.exec(slice)) !== null) lastRhs = dm[1]
+  return lastRhs ? `${clean} = ${lastRhs}` : clean
+}
+
+function isSharedStateTargetExpr(expr) {
+  if (!expr || SINGLE_TASK_WRITE_ONLY_RE.test(expr)) return false
+  if (SHARED_PATH_RESOLVER_RE.test(expr)) return true
+  if (SHARED_STATE_LITERAL_RE.test(expr)) return true
+  if (BACKUP_INDEX_RE.test(expr)) return true
+  if (SHARED_STATE_FLOW_RE.test(expr)) return true
+  return false
+}
+
+function isStaleLedgerUpdater(updaterMasked) {
+  const s = String(updaterMasked ?? '').trim()
+  if (!s || !s.includes('=>')) return false
+  if (/^\(\s*\)\s*=>/.test(s)) {
+    const body = s.replace(/^\(\s*\)\s*=>\s*/, '').trim()
+    if (/^\(?\s*\{\s*\.\.\.\s*[A-Za-z_$][\w$]*/.test(body) || /^[A-Za-z_$][\w$]*$/.test(body)) return true
+  }
+  const paramM = /^(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>\s*([\s\S]+)$/.exec(s)
+  if (!paramM) return false
+  const p = paramM[1] || paramM[2]
+  const body = paramM[3].trim()
+  const fallbackSpread = new RegExp(`^\\(?\\s*\\{\\s*\\.\\.\\.\\s*\\(?\\s*${p}\\s*(?:\\?\\?|\\|\\|)\\s*[A-Za-z_$][\\w$]*\\s*\\)?\\s*,\\s*\\.\\.\\.\\s*[A-Za-z_$][\\w$]*`)
+  if (fallbackSpread.test(body)) return true
+  const blindSpread = new RegExp(`^\\(?\\s*\\{\\s*\\.\\.\\.\\s*${p}\\s*,\\s*\\.\\.\\.\\s*(?:ledger|existing|baseLedger|updated)\\b`)
+  if (blindSpread.test(body)) return true
+  return false
+}
+
+export function scanConcurrencyViolations(rootOrEntries) {
+  const entries = typeof rootOrEntries === 'string'
+    ? collectConcurrencyAuditTargets(rootOrEntries)
+    : (Array.isArray(rootOrEntries) ? rootOrEntries : [])
+  const violations = []
+
+  for (const entry of entries) {
+    const file = String(entry?.file ?? entry?.path ?? '').split('\\').join('/')
+    if (!file) continue
+    const rawText = String(entry?.text ?? '')
+    const codeText = stripCodeCommentsLines(rawText, '.mjs').join('\n')
+    const masked = maskJsLiterals(codeText)
+    const isExempt = CONCURRENCY_EXEMPT_FILES.has(file)
+
+    // Rule 4: dual-exclude-writer (only git-core.mjs may write info/exclude)
+    if (file !== 'kit/skills/lib/git-core.mjs' && EXCLUDE_REF_RE.test(codeText)) {
+      const writeMatch = /(?<![.\w$])(?:writeAtomic|writeJsonAtomic|writeFileSync|appendFileSync|appendUniqueLinesLockedSync)\s*\(/.exec(masked)
+      if (writeMatch) {
+        violations.push({
+          file,
+          line: lineAtIndex(masked, writeMatch.index),
+          rule: 'dual-exclude-writer',
+          message: '禁止直接写入 .git/info/exclude，必须统一复用 kit/skills/lib/git-core.mjs 的 ensureGitInfoExcludeLines',
+        })
+      }
+    }
+
+    // Rule 3: naked-pid-temp (forbid .tmp-${process.pid} without monotonic counter/suffix)
+    if (!isExempt) {
+      NAKED_PID_TEMP_RE.lastIndex = 0
+      let pm
+      while ((pm = NAKED_PID_TEMP_RE.exec(codeText)) !== null) {
+        violations.push({
+          file,
+          line: lineAtIndex(codeText, pm.index),
+          rule: 'naked-pid-temp',
+          message: '禁止使用裸 .tmp-${process.pid} 临时文件名（须带进程内单调计数或复用 writeAtomic）',
+        })
+      }
+    }
+
+    // Rule 2: stale-ledger-spread (forbid overwriting ledger with pre-lock snapshot spread)
+    LEDGER_UPDATE_CALL_RE.lastIndex = 0
+    let lm
+    while ((lm = LEDGER_UPDATE_CALL_RE.exec(masked)) !== null) {
+      if (isFunctionDeclBefore(masked, lm.index)) continue
+      const openIdx = lm.index + lm[0].length - 1
+      const argsMasked = extractBalancedParenArgs(masked, openIdx)
+      const spans = splitTopLevelArgs(argsMasked)
+      if (spans.length >= 3) {
+        const updaterSlice = argsMasked.slice(spans[2].start, spans[2].end)
+        if (isStaleLedgerUpdater(updaterSlice)) {
+          violations.push({
+            file,
+            line: lineAtIndex(masked, lm.index),
+            rule: 'stale-ledger-spread',
+            message: `${lm[1]} 禁止将锁外旧账本整对象展开覆写（请改为锁内局部字段 patch）`,
+          })
+        }
+      }
+    }
+
+    // Rule 1: unlocked-shared-state-write
+    if (isExempt) continue
+    RAW_WRITE_CALL_RE.lastIndex = 0
+    let wm
+    while ((wm = RAW_WRITE_CALL_RE.exec(masked)) !== null) {
+      if (isFunctionDeclBefore(masked, wm.index)) continue
+      const callName = wm[1]
+      if (callName === 'writeTaskLedger') {
+        if (file === 'kit/skills/lib/ledger.mjs') continue
+        const scope = isInsideLockScope(masked, wm.index)
+        if (!scope.locked) {
+          violations.push({
+            file,
+            line: lineAtIndex(masked, wm.index),
+            rule: 'unlocked-shared-state-write',
+            message: '禁止在锁外直接调用 writeTaskLedger 覆写任务账本（请改用 updateTaskLedger / updateTaskLedgerSync）',
+          })
+        }
+        continue
+      }
+      const openIdx = wm.index + wm[0].length - 1
+      const argsMasked = extractBalancedParenArgs(masked, openIdx)
+      const spans = splitTopLevelArgs(argsMasked)
+      if (spans.length === 0) continue
+      const arg0Raw = codeText.slice(openIdx + 1 + spans[0].start, openIdx + 1 + spans[0].end).trim()
+      const resolvedExpr = resolveSingleHopExpr(codeText, wm.index, arg0Raw)
+      if (!isSharedStateTargetExpr(resolvedExpr)) continue
+      const scope = isInsideLockScope(masked, wm.index)
+      if (scope.locked) continue
+      if (scope.unlockedHelper) {
+        const seenHelpers = new Set([scope.unlockedHelper])
+        const queue = [scope.unlockedHelper]
+        while (queue.length > 0) {
+          const curHelper = queue.shift()
+          const helperCallRe = new RegExp(`(?<![.\\w$])${curHelper}\\s*\\(`, 'g')
+          let hm
+          while ((hm = helperCallRe.exec(masked)) !== null) {
+            if (isFunctionDeclBefore(masked, hm.index)) continue
+            const callerScope = isInsideLockScope(masked, hm.index)
+            if (callerScope.locked) continue
+            if (callerScope.unlockedHelper) {
+              if (!seenHelpers.has(callerScope.unlockedHelper)) {
+                seenHelpers.add(callerScope.unlockedHelper)
+                queue.push(callerScope.unlockedHelper)
+              }
+              continue
+            }
+            violations.push({
+              file,
+              line: lineAtIndex(masked, hm.index),
+              rule: 'unlocked-shared-state-write',
+              message: `调用未加锁辅助函数 ${curHelper}(...) 必须在锁作用域内执行`,
+            })
+          }
+        }
+        continue
+      }
+      violations.push({
+        file,
+        line: lineAtIndex(masked, wm.index),
+        rule: 'unlocked-shared-state-write',
+        message: `共享状态写盘 ${callName}(${arg0Raw.slice(0, 60)}) 未受文件锁或锁内原子更新原语保护`,
+      })
+    }
+  }
+  return violations
+}

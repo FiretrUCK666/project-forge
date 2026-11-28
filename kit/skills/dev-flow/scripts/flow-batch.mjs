@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { buildSliceGraph } from '../../lib/doc-slice-graph.mjs'
 import {
-  gitRun, posixPath, readJsonSafe, resolveDefaultBranch, withFileLock, writeJsonAtomic,
+  gitRun, posixPath, readJsonSafe, resolveDefaultBranch, resolveFlowStateRoot, withMergeLock, writeJsonAtomic,
 } from '../../lib/git.mjs'
 import { readGitConfigFast, readHeadFast, readRefsFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { buildHandoff } from '../../lib/handoff-package.mjs'
@@ -28,12 +28,8 @@ import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { assertPreMergeGates, syncPostMergeTargets } from './flow-merge.mjs'
 import { runTrialMerge } from './flow-trial-merge.mjs'
 
-function resolveQueuePaths(mainRoot, gitDir) {
-  const base = gitDir ? join(gitDir, 'project-forge-flow') : join(mainRoot, '.worktrees', '.state')
-  return {
-    lockPath: join(base, 'locks', 'merge-queue.lock'),
-    statePath: join(base, 'merge-queue.json'),
-  }
+function resolveQueueStatePath(mainRoot, gitDir) {
+  return join(resolveFlowStateRoot(gitDir, mainRoot), 'merge-queue.json')
 }
 
 function parseTasksList(opts, mainRoot) {
@@ -302,8 +298,8 @@ async function handleCheckDisjoint(opts, roots) {
 }
 
 async function handleMergeQueue(opts, roots) {
-  const { lockPath, statePath } = resolveQueuePaths(roots.mainRoot, roots.gitDir)
-  return withFileLock(lockPath, async () => {
+  const statePath = resolveQueueStatePath(roots.mainRoot, roots.gitDir)
+  return withMergeLock(roots.gitDir, roots.mainRoot, async () => {
     const state = readJsonSafe(statePath) ?? null
     const hadStateFile = state !== null
     const baseState = state ?? { queue: [], history: [] }
@@ -416,7 +412,7 @@ async function handleMergeQueue(opts, roots) {
 
       let mergeRes
       if (needsOnlineRemoteMerge) {
-        mergeRes = await backend.mergePr({ repo: originFull, number: ledger.prNumber, method: opts.method ?? 'merge' })
+        mergeRes = await backend.mergePr({ repo: originFull, number: ledger.prNumber, method: opts.method ?? 'merge', mergeLockHeld: true })
       } else if (ledger.role === 'generic-git' || ledger.providerId === 'generic-git') {
         mergeRes = await backend.mergePr({
           humanApproved: Boolean(opts['human-approved']),
@@ -424,6 +420,7 @@ async function handleMergeQueue(opts, roots) {
           ledger,
           branch: ledger.branch,
           baseBranch,
+          mergeLockHeld: true,
         })
       } else {
         mergeRes = await runTrialMerge({
@@ -435,6 +432,7 @@ async function handleMergeQueue(opts, roots) {
           policy: gate.policy,
           changedFiles: gate.changed,
           runVerify: true,
+          mergeLockHeld: true,
         })
       }
 

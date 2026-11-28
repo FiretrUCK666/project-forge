@@ -1,12 +1,12 @@
 /**
  * feature-map-graph.mjs —— feature-map v2 层次拓扑校验、DFS 判环、规范化指纹、
- * 合成域视图与低 token 分层上下文切片叶子内核。
+ * 合成域视图、低 token 分层上下文切片与纯路径/测试匹配叶子内核。
  *
- * 严格零上游业务依赖：仅导入 `node:*` 内置模块与 `./git-core.mjs`（绝不导入 `feature-map.mjs` 或 `static-gates.mjs`）。
+ * 严格零上游业务依赖：仅导入 `node:*` 内置模块与叶子模块 `./git-core.mjs`（绝不导入 `feature-map.mjs` 或 `static-gates.mjs`）。
  */
 
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { posixPath, readJsonSafe, readTextSafe, sha256Text } from './git-core.mjs'
 
@@ -100,6 +100,18 @@ export function sanitizeDomainEntry(domain) {
   return out
 }
 
+function sanitizeFlowBranches(branches) {
+  return branches
+    .filter((br) => br && typeof br === 'object')
+    .map((br) => {
+      const cleanBr = {}
+      for (const k of ['when', 'condition', 'label', 'fromFeature', 'toFeature']) {
+        if (typeof br[k] === 'string' && br[k].trim()) cleanBr[k] = br[k].trim()
+      }
+      return cleanBr
+    })
+}
+
 export function sanitizeFlowEntry(flow) {
   const id = slugifyFeatureId(flow?.id ?? flow?.name ?? 'flow')
   const name = String(flow?.name ?? id).trim() || id
@@ -111,38 +123,14 @@ export function sanitizeFlowEntry(flow) {
       .filter((st) => st && typeof st === 'object')
       .map((st) => {
         const cleanStep = {}
-        if (typeof st.feature === 'string' && st.feature.trim()) cleanStep.feature = st.feature.trim()
-        if (typeof st.action === 'string' && st.action.trim()) cleanStep.action = st.action.trim()
-        if (typeof st.actor === 'string' && st.actor.trim()) cleanStep.actor = st.actor.trim()
-        if (Array.isArray(st.branches)) {
-          cleanStep.branches = st.branches
-            .filter((br) => br && typeof br === 'object')
-            .map((br) => {
-              const cleanBr = {}
-              if (typeof br.when === 'string' && br.when.trim()) cleanBr.when = br.when.trim()
-              if (typeof br.condition === 'string' && br.condition.trim()) cleanBr.condition = br.condition.trim()
-              if (typeof br.label === 'string' && br.label.trim()) cleanBr.label = br.label.trim()
-              if (typeof br.fromFeature === 'string' && br.fromFeature.trim()) cleanBr.fromFeature = br.fromFeature.trim()
-              if (typeof br.toFeature === 'string' && br.toFeature.trim()) cleanBr.toFeature = br.toFeature.trim()
-              return cleanBr
-            })
+        for (const k of ['feature', 'action', 'actor']) {
+          if (typeof st[k] === 'string' && st[k].trim()) cleanStep[k] = st[k].trim()
         }
+        if (Array.isArray(st.branches)) cleanStep.branches = sanitizeFlowBranches(st.branches)
         return cleanStep
       })
   }
-  if (Array.isArray(flow?.branches)) {
-    out.branches = flow.branches
-      .filter((br) => br && typeof br === 'object')
-      .map((br) => {
-        const cleanBr = {}
-        if (typeof br.when === 'string' && br.when.trim()) cleanBr.when = br.when.trim()
-        if (typeof br.condition === 'string' && br.condition.trim()) cleanBr.condition = br.condition.trim()
-        if (typeof br.label === 'string' && br.label.trim()) cleanBr.label = br.label.trim()
-        if (typeof br.fromFeature === 'string' && br.fromFeature.trim()) cleanBr.fromFeature = br.fromFeature.trim()
-        if (typeof br.toFeature === 'string' && br.toFeature.trim()) cleanBr.toFeature = br.toFeature.trim()
-        return cleanBr
-      })
-  }
+  if (Array.isArray(flow?.branches)) out.branches = sanitizeFlowBranches(flow.branches)
   const docAnchors = uniqStrings(flow?.docAnchors)
   if (docAnchors.length > 0 || Array.isArray(flow?.docAnchors)) out.docAnchors = docAnchors
   return out
@@ -616,4 +604,51 @@ export function sliceFeatureMapContext(map, matchedOrOpts = {}, maybeOpts = {}) 
     .map((x) => x.flow)
 
   return { domainSummary, upstream, downstream, matchedFlows }
+}
+
+const ECO_BY_EXT = new Map([
+  ...['js', 'mjs', 'cjs', 'mts', 'cts', 'ts', 'tsx', 'jsx', 'vue', 'svelte', 'astro'].map((e) => [e, 'jsts']),
+  ['py', 'python'], ['go', 'go'], ['rs', 'rust'],
+  ...['java', 'kt', 'kts', 'scala', 'groovy'].map((e) => [e, 'jvm']),
+  ...['cs', 'fs', 'vb'].map((e) => [e, 'dotnet']),
+  ['rb', 'ruby'], ['php', 'php'], ['swift', 'swift'], ['dart', 'dart'],
+  ...['c', 'cc', 'cpp', 'cxx', 'h', 'hpp'].map((e) => [e, 'cpp']),
+  ...['sh', 'bash', 'zsh', 'ps1'].map((e) => [e, 'shell']),
+])
+
+function ecosystemOfPath(relPath) {
+  const ext = posixPath(relPath).split('.').pop()?.toLowerCase() ?? ''
+  return ECO_BY_EXT.get(ext) ?? null
+}
+
+function testBaseStemOf(relPath) {
+  const base = basename(posixPath(relPath))
+  return base.replace(/\.[^.]+$/, '')
+    .replace(/\.(?:test|spec)$/i, '')
+    .replace(/(?:_test|_unittest|_spec)$/i, '')
+    .replace(/(?:Tests?|IT)$/, '')
+    .replace(/^test_/i, '')
+    .toLowerCase()
+}
+
+/** 按同生态边界与文件名/路径词边界匹配源码对应的测试文件。 */
+export function matchTestsForSourceFile(srcPath, testFiles = []) {
+  const srcNorm = normRelPath(srcPath)
+  if (!srcNorm) return []
+  const srcEco = ecosystemOfPath(srcNorm)
+  const rawStem = basename(srcNorm).replace(/\.[^.]+$/, '').toLowerCase()
+  if (!rawStem) return []
+  const escaped = rawStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const wordRe = new RegExp(`(?:^|[._-])${escaped}(?:$|[._-])`, 'i')
+
+  return (Array.isArray(testFiles) ? testFiles : []).filter((rawTest) => {
+    const tNorm = normRelPath(rawTest)
+    if (!tNorm) return false
+    const testEco = ecosystemOfPath(tNorm)
+    if (srcEco && testEco && srcEco !== testEco) return false
+    const tStem = testBaseStemOf(tNorm)
+    if (!tStem) return false
+    if (rawStem.length <= 2) return tStem === rawStem
+    return tStem === rawStem || wordRe.test(tStem)
+  })
 }

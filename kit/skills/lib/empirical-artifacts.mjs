@@ -12,10 +12,10 @@ import { EXIT } from './exit-codes.mjs'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { posixPath, readJsonSafe, readTextSafe, sha256File, writeJsonAtomic } from './git.mjs'
+import { posixPath, readTextSafe, sha256File, updateJsonLockedSync } from './git.mjs'
 import { SYNTHETIC_OBSERVATION_TEXTS, evaluateTextSubstance, isSyntheticObservationText } from './evidence-substance.mjs'
 import { isNonUiVisualAsset, isUiVisualFileCandidate } from './static-gates.mjs'
-import { stageTaskArtifact } from './verify-state.mjs'
+import { stageTaskArtifact, validateE2eEvidenceText } from './verify-state.mjs'
 
 export { SYNTHETIC_OBSERVATION_TEXTS, isNonUiVisualAsset, isUiVisualFileCandidate }
 
@@ -441,11 +441,11 @@ export async function stageAndSyncTaskArtifacts({
 
   let persisted = updated
   if (evidencePath) {
-    const prev = readJsonSafe(evidencePath)
-    if (prev && typeof prev === 'object') {
+    updateJsonLockedSync(evidencePath, (prev) => {
+      if (!prev || typeof prev !== 'object') return undefined
       persisted = mergeArtifactRecords(prev.artifacts ?? [], updated)
-      writeJsonAtomic(evidencePath, { ...prev, artifacts: persisted, updatedAt: new Date().toISOString() })
-    }
+      return { ...prev, artifacts: persisted, updatedAt: new Date().toISOString() }
+    })
   }
   return {
     ok: true,
@@ -455,6 +455,18 @@ export async function stageAndSyncTaskArtifacts({
     skippedUpload: !canUpload,
     warnings,
   }
+}
+
+/**
+ * 宿主无关实证桥接判据：无 shell smoke 命令时，须同时具备真实非空常规文件附件与通过实质校验的运行观察，
+ * 零工具名硬编码，不弱化 requiredGates 与 check-fault。
+ */
+export function isHostArtifactSmokeVerified({ artifactRecords = [], e2eEvidence = '' } = {}) {
+  const validArtifacts = (Array.isArray(artifactRecords) ? artifactRecords : []).filter(
+    (r) => r && String(r.relPath ?? r.stagedPath ?? '').trim() && Number(r.bytes) > 0,
+  )
+  if (validArtifacts.length === 0) return false
+  return validateE2eEvidenceText(e2eEvidence).ok === true
 }
 
 /**
@@ -482,14 +494,16 @@ export function precheckVisualAndArtifacts({
       recorded: false,
     }
   }
-  const prev = readJsonSafe(evidencePath)
-  const records = mergeArtifactRecords(prev?.artifacts ?? [], gate.records ?? [])
-  const visual = { ...gate.visual, headSha: headSha ?? prev?.headSha ?? null, recordedAt: new Date().toISOString() }
-  writeJsonAtomic(evidencePath, {
-    ...(prev && typeof prev === 'object' ? prev : {}),
-    ...(records.length > 0 ? { artifacts: records } : {}),
-    ...(visual.required ? { visual } : {}),
-    updatedAt: new Date().toISOString(),
+  let records = []
+  updateJsonLockedSync(evidencePath, (prev) => {
+    records = mergeArtifactRecords(prev?.artifacts ?? [], gate.records ?? [])
+    const visual = { ...gate.visual, headSha: headSha ?? prev?.headSha ?? null, recordedAt: new Date().toISOString() }
+    return {
+      ...(prev && typeof prev === 'object' ? prev : {}),
+      ...(records.length > 0 ? { artifacts: records } : {}),
+      ...(visual.required ? { visual } : {}),
+      updatedAt: new Date().toISOString(),
+    }
   })
   return { ...gate, records, recorded: true }
 }

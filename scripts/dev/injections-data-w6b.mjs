@@ -51,8 +51,8 @@ export const INJECTIONS_W6B = [
   {
     id: 'I439',
     what: 'C11 feature-map: matchTestsForSourceFile 移除跨生态校验导致 Python 测试误绑到 JS 源码',
-    file: 'kit/skills/lib/feature-map.mjs',
-    alsoDropIn: ['.agents/skills/lib/feature-map.mjs'],
+    file: 'kit/skills/lib/feature-map-graph.mjs',
+    alsoDropIn: ['.agents/skills/lib/feature-map-graph.mjs'],
     from: '    if (srcEco && testEco && srcEco !== testEco) return false',
     to: '    if (false && srcEco && testEco && srcEco !== testEco) return false',
     expect: 'W6B C11：feature-map/repo-map 精度',

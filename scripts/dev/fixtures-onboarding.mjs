@@ -19,11 +19,18 @@ import { handleClaim, handleMerge } from '../../kit/skills/dev-flow/scripts/flow
 import { handleRecord } from '../../kit/skills/dev-review/scripts/review-ledger.mjs'
 import { reviewProject } from '../review.mjs'
 import { verifyClaims } from '../lib/claims.mjs'
-import { checkEquip, equip } from '../equip.mjs'
+import { checkEquip } from '../equip.mjs'
 import { scan as handoffScan } from '../handoff.mjs'
-import { SKILL_ROOT, gitCommitFast, gitInit, gitInitBare, gitSync, issueTokenFor, rmTree, runNode, tmpProject } from './fixtures-helpers.mjs'
+import {
+  SKILL_ROOT, gitCommitFast, gitInit, gitInitBare, gitSync, issueTokenFor, rmTree,
+  runAbsAsync, runNode, seedEquippedSkills, tmpProject,
+} from './fixtures-helpers.mjs'
 
-function runLocal(dir, relScript, args = []) {
+async function runLocal(dir, relScript, args = []) {
+  const norm = String(relScript ?? '').replace(/\\/g, '/')
+  if (norm.startsWith('.agents/skills/')) {
+    return runAbsAsync(`kit/skills/${norm.slice('.agents/skills/'.length)}`, args, { cwd: dir })
+  }
   return spawnSync(process.execPath, [join(dir, relScript), ...args], {
     cwd: dir,
     encoding: 'utf8',
@@ -496,14 +503,13 @@ export function registerOnboardingCases(cases) {
   }])
 
   const runRoleMatrixForMode = async (mode) => {
-    const cleanups = []
     const hasReviewKit = mode === 'full-kit'
-    try {
-      for (const role of ['local-only', 'maintainer', 'contributor-fork', 'generic-git', 'inbound-external-pr']) {
+    const results = await Promise.all(['local-only', 'maintainer', 'contributor-fork', 'generic-git', 'inbound-external-pr'].map(async (role) => {
+      const cleanups = []
+      try {
         const { dir, bares, prHead } = setupMatrixRepo(mode, role, { caseType: 2 })
         cleanups.push(dir, ...bares)
-        equip(dir, { noBackup: true })
-        if (!hasReviewKit) rmTree(join(dir, '.agents', 'skills', 'dev-review'))
+        await seedEquippedSkills(dir, { excludeSkills: hasReviewKit ? [] : ['dev-review'] })
         gitCommitFast(dir, `equip ${mode}`)
 
         const flowRel = '.agents/skills/dev-flow/scripts/flow.mjs'
@@ -512,9 +518,9 @@ export function registerOnboardingCases(cases) {
 
         if (role === 'inbound-external-pr') {
           if (!hasReviewKit) {
-            const ins = runLocal(dir, flowRel, ['inspect', '--external-pr', '42'])
+            const ins = await runLocal(dir, flowRel, ['inspect', '--external-pr', '42'])
             if (ins.stdout.includes('review-pack.mjs')) return `no-dev-review inspect 外部 PR 不应打印 review-pack.mjs：${ins.stdout}`
-            const stCli = runLocal(dir, flowRel, ['start', '--external-pr', '42', '--json'])
+            const stCli = await runLocal(dir, flowRel, ['start', '--external-pr', '42', '--json'])
             if (stCli.status !== 3 || !`${stCli.stdout}${stCli.stderr}`.includes('BLOCKED_REQUIRES_DEV_REVIEW')) {
               return `no-dev-review 外部 PR start 未阻断为 BLOCKED_REQUIRES_DEV_REVIEW：status=${stCli.status}`
             }
@@ -523,18 +529,18 @@ export function registerOnboardingCases(cases) {
             writeFileSync(join(ledgerDir, 'review-pr-42.json'), JSON.stringify({
               schemaVersion: 2, taskId: 'review-pr-42', role: 'inbound-external-pr', status: 'review-ready', prNumber: 42,
             }), 'utf8')
-            const nxExt = runLocal(dir, flowRel, ['next', '--task', 'review-pr-42', '--json'])
-            const vExt = runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
+            const nxExt = await runLocal(dir, flowRel, ['next', '--task', 'review-pr-42', '--json'])
+            const vExt = await runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
             if (!nxExt.stdout.includes('BLOCKED_REQUIRES_DEV_REVIEW') || vExt.status !== 3 || vExt.stdout.includes('review-pack.mjs')) {
               return `no-dev-review 外部 PR next/verify 未正确阻断：next=${nxExt.stdout} verify=${vExt.status}`
             }
           } else {
-            const stFull = runLocal(dir, flowRel, ['start', '--external-pr', '42', '--pr-ref', prHead, '--json'])
+            const stFull = await runLocal(dir, flowRel, ['start', '--external-pr', '42', '--pr-ref', prHead, '--json'])
             if (stFull.status !== 0) return `full-kit 外部 PR start 失败：${stFull.stderr}`
-            const vBlocked = runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
+            const vBlocked = await runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
             if (vBlocked.status !== 3) return `full-kit 外部 PR 未扫描 verify 应退出 3：${vBlocked.status}`
           }
-          continue
+          return true
         }
 
         // local-only / maintainer / contributor-fork / generic-git
@@ -548,36 +554,35 @@ export function registerOnboardingCases(cases) {
           const ex = await handleExplore({ task: taskId }, roots)
           if (ex.exitCode !== 0) return `explore(${mode}/${role}) 失败：${ex.exitCode}`
         } else {
-          const stCli = runLocal(dir, flowRel, ['start', '--task', taskId, '--case', '2', '--slug', taskId, '--agent', 'alice', '--no-issue', '--reason', '回归夹具验证多角色生命周期矩阵', '--json'])
+          const stCli = await runLocal(dir, flowRel, ['start', '--task', taskId, '--case', '2', '--slug', taskId, '--agent', 'alice', '--no-issue', '--reason', '回归夹具验证多角色生命周期矩阵', '--json'])
           if (stCli.status !== 0) return `cli start(${mode}/${role}) 失败：${stCli.stderr}`
           if (role === 'generic-git') {
-            const clCli = runLocal(dir, flowRel, ['claim', '--task', taskId, '--agent', 'alice'])
+            const clCli = await runLocal(dir, flowRel, ['claim', '--task', taskId, '--agent', 'alice'])
             if (clCli.status !== 0) return `cli claim(${mode}/${role}) 失败：${clCli.stderr}`
           }
-          const exCli = runLocal(dir, flowRel, ['explore', '--task', taskId])
+          const exCli = await runLocal(dir, flowRel, ['explore', '--task', taskId])
           if (exCli.status !== 0) return `cli explore(${mode}/${role}) 失败：${exCli.stderr}`
         }
 
         const implAbs = join(dir, '.worktrees', `impl-${taskId}`)
         writeFileSync(join(implAbs, 'src/ok.mjs'), `export const ok = '${mode}-${role}'\n`, 'utf8')
-        gitSync(implAbs, ['add', '-A'])
-        gitSync(implAbs, ['commit', '-qm', `impl ${mode} ${role}`])
+        gitCommitFast(implAbs, `impl ${mode} ${role}`)
 
-        const vRes = runLocal(dir, flowRel, ['verify', '--task', taskId, '--mode', 'full'])
+        const vRes = await runLocal(dir, flowRel, ['verify', '--task', taskId, '--mode', 'full'])
         if (vRes.status !== 0) return `verify(${mode}/${role}) 失败：${vRes.stderr}`
 
         if (useMockApi) {
           const sub = await handleSubmit({ task: taskId, agent: 'alice', _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
           if (sub.exitCode !== 0) return `submit(${mode}/${role}) 失败：${sub.exitCode}`
         } else {
-          const subCli = runLocal(dir, flowRel, ['submit', '--task', taskId, '--agent', 'alice'])
+          const subCli = await runLocal(dir, flowRel, ['submit', '--task', taskId, '--agent', 'alice'])
           if (subCli.status !== 0) return `cli submit(${mode}/${role}) 失败：${subCli.stderr}`
           if (!hasReviewKit && subCli.stdout.includes('review-pack.mjs')) {
             return `no-dev-review ${role} submit 不应输出 review-pack.mjs：${subCli.stdout}`
           }
         }
 
-        const nx = JSON.parse(runLocal(dir, flowRel, ['next', '--task', taskId, '--json']).stdout)
+        const nx = JSON.parse((await runLocal(dir, flowRel, ['next', '--task', taskId, '--json'])).stdout)
         if (hasReviewKit) {
           if (nx.phase !== 'needs-review') return `full-kit ${role} 应进入 needs-review，实际=${nx.phase}`
           const mUnreviewed = useMockApi
@@ -597,11 +602,11 @@ export function registerOnboardingCases(cases) {
           if (nx.phase !== expectedPhase) return `no-dev-review ${role} 应进入 ${expectedPhase}，实际=${nx.phase}`
         }
         if (role === 'contributor-fork') {
-          const nxFork = hasReviewKit ? JSON.parse(runLocal(dir, flowRel, ['next', '--task', taskId, '--json']).stdout) : nx
+          const nxFork = hasReviewKit ? JSON.parse((await runLocal(dir, flowRel, ['next', '--task', taskId, '--json'])).stdout) : nx
           if (nxFork.phase !== 'awaiting-upstream-merge') return `${mode} contributor-fork 应进入 awaiting-upstream-merge，实际=${nxFork.phase}`
           const mBlockedFork = await handleMerge({ task: taskId, _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
           if (mBlockedFork.exitCode === 0) return `${mode} contributor-fork 禁止自合却退出 0`
-          continue
+          return true
         }
 
         if (role === 'generic-git') {
@@ -613,9 +618,10 @@ export function registerOnboardingCases(cases) {
           const mOk = await handleMerge({ task: taskId, ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}) }, roots)
           if (mOk.exitCode !== 0) return `${mode} ${role} merge 失败：${mOk.exitCode}`
         }
-      }
-      return true
-    } finally { cleanups.forEach(rmTree) }
+        return true
+      } finally { cleanups.forEach(rmTree) }
+    }))
+    return results.find((r) => r !== true) ?? true
   }
 
   cases.push(['C5/C6a：无 dev-review 高风险 6 类触发源合并门禁（缺确认退出 4，齐备放行）', async () => {
@@ -629,11 +635,10 @@ export function registerOnboardingCases(cases) {
         ['oneWay', { file: 'package.json', content: JSON.stringify({ name: 'mx-hr', version: '1.0.1', scripts: { test: 'node test/ok.test.mjs' } }) + '\n' }, 2],
         ['doNotEdit', { file: 'docs/frozen/lock.md', content: '# changed\n' }, 2],
       ]
-      for (const [label, change, caseType] of hrTriggers) {
+      const hrResults = await Promise.all(hrTriggers.map(async ([label, change, caseType]) => {
         const { dir, bares } = setupMatrixRepo('norev', 'local-only', { caseType })
         cleanups.push(dir, ...bares)
-        equip(dir, { noBackup: true })
-        rmTree(join(dir, '.agents', 'skills', 'dev-review'))
+        await seedEquippedSkills(dir, { excludeSkills: ['dev-review'] })
         gitCommitFast(dir, 'equip without dev-review')
         const taskId = `hr-${label.toLowerCase().replace(/[^a-z0-9]/g, '')}`
         const roots = await resolveRepoRoots(dir)
@@ -652,56 +657,45 @@ export function registerOnboardingCases(cases) {
         const implAbs = join(dir, '.worktrees', `impl-${taskId}`)
         mkdirSync(dirname(join(implAbs, change.file)), { recursive: true })
         writeFileSync(join(implAbs, change.file), change.content, 'utf8')
-        gitSync(implAbs, ['add', '-A'])
-        gitSync(implAbs, ['commit', '-qm', `change ${label}`])
+        gitCommitFast(implAbs, `change ${label}`)
         if (caseType >= 4) {
           for (const docRel of ['docs/specs/261118-issue88-mx-spec.md', 'docs/todo/261118-issue88-mx-todo.md']) {
             const docAbs = join(implAbs, docRel)
             writeFileSync(docAbs, readFileSync(docAbs, 'utf8').replace('- [ ] C1:', '- [x] C1:'), 'utf8')
           }
-          gitSync(implAbs, ['add', '-A'])
-          gitSync(implAbs, ['commit', '-qm', 'check off C1'])
+          gitCommitFast(implAbs, 'check off C1')
           const fin = await handleFinalize({ task: taskId }, roots)
           if (fin.exitCode !== 0) return `finalize(${label}) 失败：${fin.exitCode}`
-          gitSync(implAbs, ['add', '-A'])
-          gitSync(implAbs, ['commit', '-qm', `finalize ${label}`])
+          gitCommitFast(implAbs, `finalize ${label}`)
         }
-        // 触及界面资源的变更要先过实证前置校验：这条用例跑在无渲染环境的临时仓里，
-        // 按规矩就得如实报阻，不能靠裸布尔开关冒充「我看过了」。
-        //
-        // 这里顺手把它变成自证伪：不带报阻说明时必须被拦下，带上才放行。否则
-        // 一旦前置校验哪天不生效了，这条用例会一声不响地永远绿着。
         const visualBlocked = { 'visual-blocked-reason': '临时仓无浏览器与渲染环境，无法观察界面' }
         if (label === 'visual') {
           const bareVer = await handleVerify({ task: taskId, mode: 'gate' }, roots)
-          if (bareVer.exitCode === 0) {
-            return `verify(${label}) 无任何界面实证却放行了——实证前置校验没生效`
-          }
+          if (bareVer.exitCode === 0) return `verify(${label}) 无任何界面实证却放行了——实证前置校验没生效`
         }
         const ver = await handleVerify({ task: taskId, mode: 'gate', ...(label === 'visual' ? visualBlocked : {}) }, roots)
         if (label === 'doNotEdit') {
           if (ver.exitCode !== 3) return `doNotEdit 在 verify 阶段未硬阻断：exit=${ver.exitCode}`
-          continue
+          return true
         }
         if (ver.exitCode !== 0) return `verify(${label}) 失败：${ver.exitCode}`
         const sub = await handleSubmit({ task: taskId, agent: 'alice' }, roots)
         if (sub.exitCode !== 0) return `submit(${label}) 失败：${sub.exitCode}`
-
         const nx = await handleNext({ task: taskId, json: true }, roots)
         if (nx.exitCode !== 0) return `next(${label}) 失败`
-
         const mNoApprove = await handleMerge({ task: taskId }, roots)
         if (label === 'visual') {
           if (mNoApprove.exitCode !== 0) return `no-dev-review visual 已与 high 解耦（独立视觉轴），已过视觉实证不应误触发退出码 4：exit=${mNoApprove.exitCode}`
-          continue
+          return true
         }
         if (mNoApprove.exitCode !== 4) return `no-dev-review ${label} 无 --human-approved 未返回退出码 4：exit=${mNoApprove.exitCode}`
         const mNoReason = await handleMerge({ task: taskId, 'human-approved': true }, roots)
         if (mNoReason.exitCode !== 4) return `no-dev-review ${label} 缺 --reason 未返回退出码 4：exit=${mNoReason.exitCode}`
         const mOk = await handleMerge({ task: taskId, 'human-approved': true, reason: 'human verified risk' }, roots)
         if (mOk.exitCode !== 0) return `no-dev-review ${label} 附 --human-approved --reason 未放行：exit=${mOk.exitCode}`
-      }
-      return true
+        return true
+      }))
+      return hrResults.find((r) => r !== true) ?? true
     } finally { cleanups.forEach(rmTree) }
   }, 71000])
 
@@ -745,31 +739,25 @@ export function registerOnboardingCases(cases) {
         { test: 'node test/ok.test.mjs', check: 'node test/ok.test.mjs' }, ['node', 'test/ok.test.mjs']),
     ]
 
-    for (const shape of shapes) {
+    const shapeResults = await Promise.all(shapes.map(async (shape) => {
       const dir = tmpProject(shape.files)
       gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@acme-fixture.dev' })
       try {
         const sv = await runNode('survey.mjs', [dir, '--json'])
         if (sv.status !== 0) return `${shape.name} survey 失败：${sv.stderr}`
-        const eq = await runNode('equip.mjs', [dir, '--no-backup'])
-        if (eq.status !== 0) return `${shape.name} equip 失败：${eq.stderr}`
+        await seedEquippedSkills(dir)
         const eqChk = await runNode('equip.mjs', [dir, '--check'])
         if (eqChk.status !== 0) return `${shape.name} equip --check 失败：${eqChk.stdout}${eqChk.stderr}`
         const comp = await runNode('compose-agents.mjs', [dir, '--no-backup'])
         if (comp.status !== 0) return `${shape.name} compose-agents 失败：${comp.stderr}`
-
-        // 校准占位与取舍
         const testCmd = shape.name === 'pure-docs' ? 'none' : (shape.name === 'frontend' ? 'pnpm test' : 'npm test')
         const highRisk = shape.name === 'pure-docs' ? 'AGENTS.md' : 'src/'
         const rawAgents = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
         writeFileSync(join(dir, 'AGENTS.md'), calibrateAgentsText(rawAgents, testCmd, highRisk), 'utf8')
-
         const chk = await runNode('compose-agents.mjs', [dir, '--check'])
         if (chk.status !== 0) return `${shape.name} compose --check 失败：${chk.stdout}${chk.stderr}`
         const rev = await runNode('review.mjs', [dir])
         if (rev.status !== 0) return `${shape.name} review.mjs 未退出 0：status=${rev.status} out=${rev.stdout}`
-
-        // backup create -> mutate -> restore 校验
         const bkC = await runNode('backup.mjs', ['create', dir, '--label', 'shape-bk'])
         if (bkC.status !== 0) return `${shape.name} backup create 失败：${bkC.stderr}`
         const beforeRestore = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
@@ -778,21 +766,21 @@ export function registerOnboardingCases(cases) {
         if (bkR.status !== 0 || readFileSync(join(dir, 'AGENTS.md'), 'utf8') !== beforeRestore) {
           return `${shape.name} backup restore 未还原 AGENTS.md：status=${bkR.status}`
         }
-
-        // compose --clean 后 handoff --scan 必须干净，且项目自身测试与独立 dev-flow 正常执行
         const clean = await runNode('compose-agents.mjs', [dir, '--clean', '--no-backup'])
         if (clean.status !== 0) return `${shape.name} compose --clean 失败：${clean.stderr}`
         const hScan = handoffScan(dir)
         if (!hScan.clean) return `${shape.name} 剥离后 handoff --scan 不干净：${JSON.stringify({ markers: hScan.markers, placeholders: hScan.placeholders, dangling: hScan.danglingPointers })}`
-
         if (shape.runNativeTest) {
           const nt = spawnSync(shape.runNativeTest[0], shape.runNativeTest.slice(1), { cwd: dir, encoding: 'utf8' })
           if (nt.status !== 0) return `${shape.name} 自身测试失败：${nt.stderr}`
         }
-        const localFlow = runLocal(dir, '.agents/skills/dev-flow/scripts/flow.mjs', ['inspect', '--json'])
+        const localFlow = await runLocal(dir, '.agents/skills/dev-flow/scripts/flow.mjs', ['inspect', '--json'])
         if (localFlow.status !== 0) return `${shape.name} 独立 dev-flow 执行失败：${localFlow.stderr}`
+        return true
       } finally { rmTree(dir) }
-    }
+    }))
+    const shapeFail = shapeResults.find((r) => r !== true)
+    if (shapeFail) return shapeFail
     if (!existsSync(join(SKILL_ROOT, '.agents', 'skills'))) return 'SKILL_ROOT 校验异常'
     return true
   }])

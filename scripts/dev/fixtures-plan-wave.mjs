@@ -21,7 +21,7 @@ import {
 import { resolveRepoRoots } from './test-shared.mjs'
 import { handleStart } from '../../kit/skills/dev-flow/scripts/flow-inspect.mjs'
 import { handleBatch } from '../../kit/skills/dev-flow/scripts/flow-batch.mjs'
-import { gitCommitFast, gitSync, rmTree, tmpProject } from './fixtures-helpers.mjs'
+import { gitCommitFast, gitInit, gitSync, rmTree, tmpProject } from './fixtures-helpers.mjs'
 import { PLAN_AGENTS, makeDoc, makeMaster, makeSpec, makeWaveRepo } from './fixtures-plan-wave-helpers.mjs'
 
 export function registerPlanWaveCases(cases) {
@@ -274,9 +274,7 @@ export function registerPlanWaveCases(cases) {
   cases.push(['doc-plan triage 与 init 认 --plan-mode 并回写 Frontmatter，非法值以结构化错误拒绝', async () => {
     const { runAbsAsync } = await import('./fixtures-helpers.mjs')
     const dir = tmpProject({ 'AGENTS.md': PLAN_AGENTS })
-    gitSync(dir, ['init', '-q', '-b', 'main'])
-    gitSync(dir, ['config', 'user.name', 'alice'])
-    gitSync(dir, ['config', 'user.email', 'alice@example.com'])
+    gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com', commit: false })
     mkdirSync(join(dir, 'docs'), { recursive: true })
     try {
       // 正向 1：triage 回显规划态

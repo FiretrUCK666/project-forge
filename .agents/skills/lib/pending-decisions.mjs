@@ -36,6 +36,8 @@
  *
  * 两种都是合规流，判据只有一条：**这份规划的错，撤得回来吗**。
  */
+import { scanLines } from './markdown-scan.mjs'
+
 export const PLAN_MODES = Object.freeze(['interactive', 'autonomous'])
 
 /** Frontmatter 字段名。取值与 `--plan-mode` 共用同一份枚举。 */
@@ -149,13 +151,15 @@ function sectionBody(lines, startIdx) {
  * @returns {{ found: boolean, total: number, unresolved: Array<{line: number, text: string}> }}
  */
 export function analyzePendingDecisions(text) {
-  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n')
+  const scanned = scanLines(String(text ?? '').replace(/\r\n/g, '\n'))
+  const lines = scanned.map((info) => info.line)
   let found = false
   let total = 0
   const unresolved = []
   const coveredLines = new Set()
 
-  for (let i = 0; i < lines.length; i += 1) {
+  for (let i = 0; i < scanned.length; i += 1) {
+    if (scanned[i].inFence) continue
     const h = PENDING_HEADING_RE.exec(lines[i])
     if (!h) continue
     if (!PENDING_WORDS.test(h[1])) continue
@@ -182,12 +186,9 @@ export function analyzePendingDecisions(text) {
     }
   }
 
-  let inFence = false
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence || coveredLines.has(i)) continue
-    const trimmed = line.trim()
+  for (let i = 0; i < scanned.length; i += 1) {
+    if (scanned[i].inFence || coveredLines.has(i)) continue
+    const trimmed = lines[i].trim()
     if (!trimmed || /^\s*(?:>|<!--)/.test(trimmed) || /^---+$/.test(trimmed)) continue
     if (DECIDED_RE.test(trimmed) && !INLINE_UNRESOLVED_RE.test(trimmed)) continue
     if (INLINE_UNRESOLVED_RE.test(trimmed)) {

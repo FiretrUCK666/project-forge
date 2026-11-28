@@ -30,7 +30,7 @@ import { createLocalIssue, getLocalIssue } from '../../kit/skills/lib/local-issu
 import { createTaskBackend } from '../../kit/skills/lib/task-backend.mjs'
 import { equip } from '../equip.mjs'
 import {
-  gitCommitFast, gitInit, gitSync, issueTokenFor, rmTree, seedExploredFor, tmpProject,
+  gitCommitFast, gitInit, gitInitBare, gitSync, issueTokenFor, rmTree, seedExploredFor, tmpProject,
 } from './fixtures-helpers.mjs'
 
 async function withQuietIo(fn) {
@@ -648,7 +648,8 @@ export function registerStageBLoopB4bCases(cases) {
       // submit 自动继承 linkedIssues[0] 的 Milestone 并写 docs: 前缀 PR 标题
       const bareRemote = tmpProject({})
       try {
-        gitSync(bareRemote, ['init', '--bare', '--initial-branch=main'])
+        gitInitBare(bareRemote)
+        writeFileSync(join(bareRemote, 'HEAD'), 'ref: refs/heads/main\n')
         const bareUrl = bareRemote.replace(/\\/g, '/')
         gitSync(dir, ['config', `url.${bareUrl}.pushInsteadOf`, 'https://github.com/acme/c22.git'])
         const stPr = await withQuietIo(() => handleStart({ task: 'pr-ms', case: '1', slug: 'readme-note', issue: '99', implementer: 'alice', _ghClient: fakeGhClient, _ghProbe: { env: { providerId: 'github', trackB: { tier: 'node-https-token', login: 'alice' } }, client: fakeGhClient }, json: true }, roots))

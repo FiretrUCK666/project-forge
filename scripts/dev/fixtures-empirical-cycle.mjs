@@ -34,7 +34,7 @@ import {
 import { handleRecord } from '../../kit/skills/dev-review/scripts/review-ledger.mjs'
 import { resolveReviewObservationInputs } from '../../kit/skills/dev-review/scripts/review-empirical-state.mjs'
 import { isUiVisualFile } from '../../kit/skills/lib/static-gates.mjs'
-import { gitInit, rmTree, runAbs, tmpProject } from './fixtures-helpers.mjs'
+import { gitInit, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 function makeRepo() {
   const dir = tmpProject({
@@ -490,15 +490,15 @@ export function registerEmpiricalCycleCases(cases) {
   cases.push(['C4：cycle 子命令经真实 CLI 输出结构化 JSON，停损时退出码 4 且不改动工作区', async () => {
     const script = 'kit/skills/dev-iterate/scripts/iterate.mjs'
 
-    const ok = runAbs(script, ['cycle', '--goal', '验证有界循环编排', '--json'])
+    const ok = await runAbsAsync(script, ['cycle', '--goal', '验证有界循环编排', '--json'])
     if (ok.status !== 0) return `cycle 正常路径退出码异常：${ok.status} ${ok.stderr}`
     const okPlan = JSON.parse(ok.stdout)
     if (okPlan.readOnly !== true || okPlan.phases.length !== 4) return `cycle JSON 结构缺失：${ok.stdout.slice(0, 200)}`
 
-    const capped = runAbs(script, ['cycle', '--goal', 'g', '--max-rounds', '99', '--json'])
+    const capped = await runAbsAsync(script, ['cycle', '--goal', 'g', '--max-rounds', '99', '--json'])
     if (JSON.parse(capped.stdout).maxRounds !== HARD_MAX_ROUNDS) return 'CLI 未把 maxRounds 截到硬上限'
 
-    const stopped = runAbs(script, [
+    const stopped = await runAbsAsync(script, [
       'cycle', '--goal', 'g', '--pending-gates', JSON.stringify([{ kind: 'one-way', summary: '接口冻结' }]), '--json',
     ])
     if (stopped.status !== 4) return `停损时退出码不是 4：${stopped.status}`
@@ -506,11 +506,11 @@ export function registerEmpiricalCycleCases(cases) {
 
     const dir = makeRepo()
     try {
-      const before = runAbs(script, ['cycle', '--dir', dir, '--goal', '只读核对', '--json'])
+      const before = await runAbsAsync(script, ['cycle', '--dir', dir, '--goal', '只读核对', '--json'])
       if (before.status !== 0) return `cycle --dir 退出码异常：${before.status} ${before.stderr}`
       mkdirSync(join(dir, 'artifacts', 'cycle'), { recursive: true })
       writeFileSync(join(dir, 'artifacts', 'cycle', 'marker.txt'), 'x\n', 'utf8')
-      const after = runAbs(script, ['cycle', '--dir', dir, '--goal', '只读核对', '--json'])
+      const after = await runAbsAsync(script, ['cycle', '--dir', dir, '--goal', '只读核对', '--json'])
       if (after.stdout.trim() !== before.stdout.trim()) return 'cycle 输出依赖可写状态，未保持只读'
       return true
     } finally { rmTree(dir) }

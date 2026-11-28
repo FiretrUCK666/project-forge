@@ -148,8 +148,20 @@ async function hydrateRemotePfState({ roots, ledger, opts }) {
   }
 
   if (changed) {
-    await updateTaskLedger(roots.mainRoot, ledger.taskId, () => ({
-      ...ledger,
+    await updateTaskLedger(roots.mainRoot, ledger.taskId, (cur) => ({
+      ...cur,
+      ...(ledger.prState ? { prState: ledger.prState } : {}),
+      ...(ledger.status ? { status: ledger.status } : {}),
+      ...(ledger.account ? { account: ledger.account, verifiedPlatformLogin: ledger.verifiedPlatformLogin } : {}),
+      ...(ledger.agent ? { agent: ledger.agent } : {}),
+      ...(ledger.previousImplementers ? { previousImplementers: [...new Set([...(cur.previousImplementers ?? []), ...ledger.previousImplementers])] } : {}),
+      ...(ledger.implementerId ? { implementerId: ledger.implementerId } : {}),
+      ...(ledger.claimedBy ? { claimedBy: ledger.claimedBy } : {}),
+      ...(ledger.prNumber ? { prNumber: ledger.prNumber } : {}),
+      ...(remoteRounds.length > 0 ? {
+        rounds: ledger.rounds, lastReview: ledger.lastReview, reviewerId: ledger.reviewerId,
+        reviewPassed: ledger.reviewPassed, reviewPassedHead: ledger.reviewPassedHead,
+      } : {}),
     }))
   }
   return { rehydrated: true, changed, remoteRoundsCount: remoteRounds.length }

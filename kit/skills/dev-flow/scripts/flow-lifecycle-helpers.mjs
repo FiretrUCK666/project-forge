@@ -131,9 +131,21 @@ export async function handleRework(opts, roots) {
     if ((ledger.rounds ?? []).length > 0) ledger.rounds[ledger.rounds.length - 1].rebuts = [...(ledger.rounds[ledger.rounds.length - 1].rebuts ?? []), item]
   }
 
-  const revokedTokensCount = opts.reopen ? revokeUnconsumedReviewTokens(ledger, opts.reason) : 0
-  ledger.status = 'rework'
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  let revokedTokensCount = 0
+  const { ledger: updatedRework } = await updateTaskLedger(roots.mainRoot, taskId, (cur) => {
+    const next = { ...cur, status: 'rework' }
+    if (addedRebuts.length > 0) {
+      next.rebuts = [...(cur.rebuts ?? []), ...addedRebuts]
+      if (Array.isArray(cur.rounds) && cur.rounds.length > 0) {
+        next.rounds = cur.rounds.map((r, i) => (i === cur.rounds.length - 1
+          ? { ...r, rebuts: [...(r.rebuts ?? []), ...addedRebuts] }
+          : r))
+      }
+    }
+    if (opts.reopen) revokedTokensCount = revokeUnconsumedReviewTokens(next, opts.reason)
+    return next
+  }, { createIfMissing: true, defaults: ledger })
+  Object.assign(ledger, updatedRework)
   await emitFlowSignal(roots, { category: 'hygiene', module: 'workflow', pattern: 'flow.rework', severity: 'medium', source: 'flow-rework', file: changed[0] ?? '', taskId, message: `rework entered (reopen=${Boolean(opts.reopen)}, revokedTokens=${revokedTokensCount}, rebuts=${addedRebuts.length}, forbidden=${forbiddenTouched.length})`, meta: { forbiddenTouched, rebutCount: addedRebuts.length, reopened: Boolean(opts.reopen), revokedTokensCount } })
   const submitAgent = formatAgentCliArg(ledger.claimedBy ?? ledger.implementerId ?? '<id>')
   const reworkNextSteps = [
@@ -195,7 +207,16 @@ export async function handleForkFinalize({ implRoot, roots, ledger, taskId, stZ,
   ledger.finalized = true
   ledger.finalizedHead = currentHead
   ledger.status = 'finalized'
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+    ...cur,
+    ...(ledger.privateTodoFile ? { privateTodoFile: ledger.privateTodoFile } : {}),
+    ...(ledger.privateSpecFile ? { privateSpecFile: ledger.privateSpecFile } : {}),
+    ...(ledger.privatePrdFile ? { privatePrdFile: ledger.privatePrdFile } : {}),
+    privateDocsDir: ledger.privateDocsDir,
+    finalized: true,
+    finalizedHead: currentHead,
+    status: 'finalized',
+  }), { createIfMissing: true, defaults: ledger })
   const res = { taskId, role: ledger.role, upstreamUsesDocs: false, privateDocsIsolated: true, relocatedPrivateDocs: relocated, finalizedHead: currentHead, coupledSyncWarnings }
   const forkFinalizeNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId}` }]
   if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, forkFinalizeNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
@@ -388,113 +409,89 @@ export function recordVerifyEvidenceForFlow({
     process.stderr.write(`${msg}\n`)
     return { overallExit: precheck.exitCode ?? 3, smokeVerifiedOnHead: false, e2eObservation: null, shallowE2eEvidence: null, precheck }
   }
-  const prev = readVerificationEvidence(roots.gitDir, taskId)
-  const sameClean = Boolean(prev && prev.headSha === currentHead && !dirty && !prev.dirty && Boolean(prev.inner) === isInner)
-  const gates = sameClean ? { ...(prev.gates ?? {}) } : {}
-  const skipped = new Set(sameClean && Array.isArray(prev.skipped) ? prev.skipped : [])
-  const now = new Date().toISOString()
-  const mainScore = explicitNoneSkipped
-    ? { executed: false, succeeded: true, errorOnly: false }
-    : scoreExecutionResult({ executed, exitCode, errorOnly })
-  gates[modeName] = {
-    headSha: currentHead, dirty, inner: isInner, mode: modeName, target: targetVal,
-    partial: modeName === 'quick' && Boolean(targetVal),
-    exitCode, cmd: cmdStr, customCmd,
-    ...(Number.isFinite(Number(durationMs)) ? { durationMs: Math.max(0, Math.round(Number(durationMs))) } : {}),
-    executed: mainScore.executed,
-    succeeded: mainScore.succeeded,
-    errorOnly: mainScore.errorOnly,
-    status: explicitNoneSkipped ? 'skipped-explicit-none' : (mainScore.succeeded ? 'passed' : 'failed'),
-    recordedAt: now,
-  }
-  if (smokeCmd !== null && smokeExitCode !== null && modeName !== 'smoke') {
-    const sScore = scoreExecutionResult({ executed: smokeExecuted, exitCode: smokeExitCode, errorOnly: smokeErrorOnly })
-    gates.smoke = {
-      headSha: currentHead, dirty, inner: isInner, mode: 'smoke', target: null, partial: false,
-      exitCode: smokeExitCode, cmd: smokeCmd, customCmd: false,
-      ...(Number.isFinite(Number(smokeDurationMs)) ? { durationMs: Math.max(0, Math.round(Number(smokeDurationMs))) } : {}),
-      executed: sScore.executed, succeeded: sScore.succeeded, errorOnly: sScore.errorOnly,
-      status: sScore.succeeded ? 'passed' : 'failed',
+  let finalOverallExit = exitCode
+  let smokeVerifiedOnHead = false
+  let e2eObservation = null
+  let shallowE2eEvidence = null
+  writeVerificationEvidence(roots.gitDir, taskId, (prev) => {
+    const sameClean = Boolean(prev && prev.headSha === currentHead && !dirty && !prev.dirty && Boolean(prev.inner) === isInner)
+    const gates = sameClean ? { ...(prev.gates ?? {}) } : {}
+    const skipped = new Set(sameClean && Array.isArray(prev.skipped) ? prev.skipped : [])
+    const now = new Date().toISOString()
+    const mainScore = explicitNoneSkipped
+      ? { executed: false, succeeded: true, errorOnly: false }
+      : scoreExecutionResult({ executed, exitCode, errorOnly })
+    gates[modeName] = {
+      headSha: currentHead, dirty, inner: isInner, mode: modeName, target: targetVal,
+      partial: modeName === 'quick' && Boolean(targetVal),
+      exitCode, cmd: cmdStr, customCmd,
+      ...(Number.isFinite(Number(durationMs)) ? { durationMs: Math.max(0, Math.round(Number(durationMs))) } : {}),
+      executed: mainScore.executed, succeeded: mainScore.succeeded, errorOnly: mainScore.errorOnly,
+      status: explicitNoneSkipped ? 'skipped-explicit-none' : (mainScore.succeeded ? 'passed' : 'failed'),
       recordedAt: now,
     }
-  }
-  if (explicitNoneSkipped) {
-    skipped.add('skipped-explicit-none')
-    skipped.add(`${profileKey}:skipped-explicit-none`)
-  }
-  if (docStaticRes) {
-    gates.docStatic = {
-      headSha: currentHead, dirty, ok: docStaticRes.ok,
-      exitCode: docStaticRes.ok ? 0 : 1, checkedFiles: docStaticRes.checkedFiles,
-      errors: docStaticRes.errors, recordedAt: now,
-    }
-  }
-  const smokeGate = gates.smoke
-  const smokeVerifiedOnHead = Boolean(
-    smokeGate
-    && smokeGate.headSha === currentHead
-    && !smokeGate.dirty
-    && smokeGate.exitCode === 0
-    && smokeGate.executed !== false
-    && smokeGate.succeeded !== false
-    && smokeGate.errorOnly !== true,
-  )
-  const docFailed = Boolean(docStaticRes && !docStaticRes.ok)
-  const overallExit = docFailed ? 3 : (errorOnly ? 1 : exitCode)
-  let e2eObservation = sameClean && hasValidE2eObservationOnHead(prev, currentHead) ? prev.e2eObservation : null
-  let shallowE2eEvidence = null
-  if (String(e2eObservationText ?? '').trim()) {
-    const evCheck = validateE2eEvidenceText(e2eObservationText)
-    if (!evCheck.ok) {
-      shallowE2eEvidence = evCheck
-      e2eObservation = {
-        summary: String(e2eObservationText).trim(),
-        headSha: currentHead,
-        source: 'flow-verify',
-        cmd: smokeCmd ?? cmdStr,
-        executed: !explicitNoneSkipped && !errorOnly,
-        succeeded: false,
-        errorOnly: false,
-        shallowRejected: true,
-        reason: evCheck.reason,
-        observedAt: new Date().toISOString(),
+    if (smokeCmd !== null && smokeExitCode !== null && modeName !== 'smoke') {
+      const sScore = scoreExecutionResult({ executed: smokeExecuted, exitCode: smokeExitCode, errorOnly: smokeErrorOnly })
+      gates.smoke = {
+        headSha: currentHead, dirty, inner: isInner, mode: 'smoke', target: null, partial: false,
+        exitCode: smokeExitCode, cmd: smokeCmd, customCmd: false,
+        ...(Number.isFinite(Number(smokeDurationMs)) ? { durationMs: Math.max(0, Math.round(Number(smokeDurationMs))) } : {}),
+        executed: sScore.executed, succeeded: sScore.succeeded, errorOnly: sScore.errorOnly,
+        status: sScore.succeeded ? 'passed' : 'failed', recordedAt: now,
       }
-      process.stderr.write(`${evCheck.code}: ${evCheck.reason}\n`)
-    } else {
-      e2eObservation = buildE2eObservation({
-        summary: e2eObservationText,
-        headSha: currentHead,
-        source: 'flow-verify',
-        cmd: smokeCmd ?? cmdStr,
-        executed: !explicitNoneSkipped && !errorOnly,
-        succeeded: overallExit === 0 && (!smokeGate || smokeVerifiedOnHead),
-        errorOnly,
-      })
     }
-  }
-  const finalOverallExit = shallowE2eEvidence ? 3 : overallExit
-  // 预检算出的附件记录与界面核验结论，并进这一次写入。
-  // 先前的做法是预检自己写一份、这里再整份覆盖，附件落账被后写的抹掉；
-  // 现在预检只算不写，由这里一次写全，没有覆盖窗口，且按 sameClean 过滤跨 HEAD 陈旧附件。
-  const precheckRecords = Array.isArray(precheck?.records) ? precheck.records : []
-  const precheckVisual = precheck?.visual && precheck.visual.required
-    ? { ...precheck.visual, headSha: precheck.visual.headSha ?? currentHead ?? null }
-    : null
-  const baseArtifacts = sameClean && Array.isArray(prev?.artifacts) ? prev.artifacts : []
-  const carriedArtifacts = mergeArtifactRecords(baseArtifacts, precheckRecords)
-  const carriedVisual = precheckVisual ?? (sameClean ? (prev?.visual ?? null) : null)
-  writeVerificationEvidence(roots.gitDir, taskId, {
-    taskId, baseSha: ledger.baseSha, headSha: currentHead, dirty, inner: isInner,
-    riskTier: policy.riskTier, mode: modeName, target: targetVal, exitCode: finalOverallExit,
-    executed: !explicitNoneSkipped,
-    succeeded: finalOverallExit === 0 && !errorOnly,
-    errorOnly: Boolean(errorOnly),
-    smokeVerifiedOnHead,
-    e2eObservation,
-    ...(shallowE2eEvidence ? { shallowE2eEvidence } : {}),
-    ...(carriedArtifacts.length > 0 ? { artifacts: carriedArtifacts } : {}),
-    ...(carriedVisual ? { visual: carriedVisual } : {}),
-    gates, skipped: [...skipped],
+    if (explicitNoneSkipped) { skipped.add('skipped-explicit-none'); skipped.add(`${profileKey}:skipped-explicit-none`) }
+    if (docStaticRes) {
+      gates.docStatic = {
+        headSha: currentHead, dirty, ok: docStaticRes.ok,
+        exitCode: docStaticRes.ok ? 0 : 1, checkedFiles: docStaticRes.checkedFiles,
+        errors: docStaticRes.errors, recordedAt: now,
+      }
+    }
+    const smokeGate = gates.smoke
+    smokeVerifiedOnHead = Boolean(
+      smokeGate && smokeGate.headSha === currentHead && !smokeGate.dirty && smokeGate.exitCode === 0
+      && smokeGate.executed !== false && smokeGate.succeeded !== false && smokeGate.errorOnly !== true,
+    )
+    const overallExit = (docStaticRes && !docStaticRes.ok) ? 3 : (errorOnly ? 1 : exitCode)
+    e2eObservation = sameClean && hasValidE2eObservationOnHead(prev, currentHead) ? prev.e2eObservation : null
+    shallowE2eEvidence = null
+    if (String(e2eObservationText ?? '').trim()) {
+      const evCheck = validateE2eEvidenceText(e2eObservationText)
+      if (!evCheck.ok) {
+        shallowE2eEvidence = evCheck
+        e2eObservation = {
+          summary: String(e2eObservationText).trim(), headSha: currentHead, source: 'flow-verify',
+          cmd: smokeCmd ?? cmdStr, executed: !explicitNoneSkipped && !errorOnly,
+          succeeded: false, errorOnly: false, shallowRejected: true,
+          reason: evCheck.reason, observedAt: now,
+        }
+        process.stderr.write(`${evCheck.code}: ${evCheck.reason}\n`)
+      } else {
+        e2eObservation = buildE2eObservation({
+          summary: e2eObservationText, headSha: currentHead, source: 'flow-verify',
+          cmd: smokeCmd ?? cmdStr, executed: !explicitNoneSkipped && !errorOnly,
+          succeeded: overallExit === 0 && (!smokeGate || smokeVerifiedOnHead), errorOnly,
+        })
+      }
+    }
+    finalOverallExit = shallowE2eEvidence ? 3 : overallExit
+    const precheckRecords = Array.isArray(precheck?.records) ? precheck.records : []
+    const precheckVisual = precheck?.visual && precheck.visual.required
+      ? { ...precheck.visual, headSha: precheck.visual.headSha ?? currentHead ?? null }
+      : null
+    const carriedArtifacts = mergeArtifactRecords(sameClean && Array.isArray(prev?.artifacts) ? prev.artifacts : [], precheckRecords)
+    const carriedVisual = precheckVisual ?? (sameClean ? (prev?.visual ?? null) : null)
+    return {
+      taskId, baseSha: ledger.baseSha, headSha: currentHead, dirty, inner: isInner,
+      riskTier: policy.riskTier, mode: modeName, target: targetVal, exitCode: finalOverallExit,
+      executed: !explicitNoneSkipped, succeeded: finalOverallExit === 0 && !errorOnly, errorOnly: Boolean(errorOnly),
+      smokeVerifiedOnHead, e2eObservation,
+      ...(shallowE2eEvidence ? { shallowE2eEvidence } : {}),
+      ...(carriedArtifacts.length > 0 ? { artifacts: carriedArtifacts } : {}),
+      ...(carriedVisual ? { visual: carriedVisual } : {}),
+      gates, skipped: [...skipped],
+    }
   })
   return { overallExit: finalOverallExit, smokeVerifiedOnHead, e2eObservation, shallowE2eEvidence, precheck }
 }
@@ -569,7 +566,11 @@ export async function syncReviewSlotForSubmit(roots, ledger, taskId, currentHead
   recordMountedDepsInLedger(ledger, ledger.reviewWorktreePath, revDeps)
   ledger.reviewWorktreeHead = currentHead
   reviewSlotSync.depsMode = revDeps.mode
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => {
+    const next = { ...cur, reviewWorktreeHead: currentHead }
+    recordMountedDepsInLedger(next, ledger.reviewWorktreePath, revDeps)
+    return next
+  }, { createIfMissing: true, defaults: ledger })
   return reviewSlotSync
 }
 

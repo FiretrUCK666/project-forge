@@ -46,6 +46,7 @@ export const INJECTIONS_TRIAGE_PARITY = [
     from: '并由外环硬拒内环 `inner: true`；',
     to: '；',
     runner: 'preflight',
+    phase: 'contracts',
     expect: '双环契约同构',
   },
   {
@@ -56,6 +57,7 @@ export const INJECTIONS_TRIAGE_PARITY = [
     from: "      entry('promote', true),\n",
     to: '',
     runner: 'preflight',
+    phase: 'contracts',
     expect: '双环契约同构',
   },
 ]

@@ -41,6 +41,7 @@ import { readGitConfigFast, resolveGitDirFast } from './git-fast.mjs'
 import { listLocalIssues } from './local-issues.mjs'
 import { detectGitModeMarkers } from './platform.mjs'
 import { APPROVED_STATUS_BY_KIND, listPlanDocsSummary } from './plan-index.mjs'
+import { readAgentsPrincipleLines } from './profile.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 
 /** 这份文档当前卡在哪一格。空数组表示它不需要人管。 */
@@ -299,6 +300,11 @@ export function buildSessionOrientation(mainRoot) {
     }
   }
 
+  const principleLines = readAgentsPrincipleLines(mainRoot)
+  if (principleLines.length > 0) {
+    lines.push('## 高维原则锚点', '', ...principleLines, '')
+  }
+
   const radarLines = formatConcurrencyRadarLines(concurrencyRadar)
   if (radarLines.length > 0) {
     lines.push('## 兄弟会话并发雷达', '', ...radarLines, '')
@@ -331,6 +337,7 @@ export function buildSessionOrientation(mainRoot) {
     contextIndex: contextDocs.contextIndex,
     docLocateHints: contextDocs.docLocateHints,
     contextBrief,
+    principleLines,
     concurrencyRadar,
     preInit,
     activeTopics,

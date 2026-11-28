@@ -11,6 +11,7 @@ export const INJECTIONS_R6D_CONTRACTS = [
     from: 'check-empirical (--task <id> | --pr <M> | --local | --staged | --base <ref>)',
     to: 'check-empirical (--task <id> | --pr <M> | --local | --staged | --base <ref>) [--target <path>]',
     runner: 'preflight',
+    phase: 'suite',
     expect: '--target',
   },
   {
@@ -21,6 +22,7 @@ export const INJECTIONS_R6D_CONTRACTS = [
     from: 'node ".agents/skills/dev-flow/scripts/flow.mjs" cleanup --confirm --preview-hash <hash>',
     to: 'node ".agents/skills/dev-flow/scripts/flow.mjs" cleanup --confirm',
     runner: 'preflight',
+    phase: 'suite',
     expect: '缺少必填参数',
   },
   {
@@ -30,6 +32,7 @@ export const INJECTIONS_R6D_CONTRACTS = [
     from: '`references/collaboration.md`「八、谁能合」「九、合并：收尾七步」',
     to: '（已移除权威协作指针）',
     runner: 'preflight',
+    phase: 'contracts',
     expect: '缺少指向',
   },
   {

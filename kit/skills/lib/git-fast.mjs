@@ -20,6 +20,7 @@ import {
   readFirstParentsFast,
   readGitBlobTextFast,
   readGitObjectFast,
+  readGitTreeBlobTextFast,
   readReflogFast,
 } from './git-fast-objects.mjs'
 import {
@@ -27,6 +28,7 @@ import {
   hasUnmergedIndexFast,
   isPathInGitIndexFast,
   parsePorcelainV2BranchZ,
+  readGitIndexEntriesFast,
   readGitIndexPathsFast,
   resolveCommonGitDir,
   resolveGitDirFast,
@@ -44,8 +46,10 @@ export {
   parsePorcelainV2BranchZ,
   readFirstParentsFast,
   readGitBlobTextFast,
+  readGitIndexEntriesFast,
   readGitIndexPathsFast,
   readGitObjectFast,
+  readGitTreeBlobTextFast,
   readReflogFast,
   resolveCommonGitDir,
   resolveGitDirFast,

@@ -5,12 +5,13 @@
  * Self-contained module: uses Node 18+ built-in `node:*` modules and `kit/skills/lib/` only.
  */
 
-import { existsSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { readTextSafe } from '../../lib/git.mjs'
+import { resolveCommonGitDir, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { detectGitModeMarkers } from '../../lib/platform.mjs'
-import { discoverWorkspacePackages, isProfileExplicitNone, readDecisions } from '../../lib/profile.mjs'
+import { TARGET_PLACEHOLDER_RE, discoverWorkspacePackages, isProfileExplicitNone, readDecisions } from '../../lib/profile.mjs'
 import {
   classifyTestFileTier, detectTestTierMetadata, scanNeutralCiSteps,
 } from '../../lib/profile-sniffer.mjs'
@@ -25,7 +26,7 @@ import {
 import { addFinding, readTextStrictInfo } from './govern-checks.mjs'
 
 const HEAVY_E2E_TOOL_RE = /\b(?:playwright|cypress|puppeteer|selenium|testcontainers|docker(?:\s+|-)compose)\b/i
-const TARGET_FILTER_RE = /\{target\}|--changed|--related|--filter|-k\b|--grep\b|--testNamePattern|-t\b|--run\b/
+const TARGET_FILTER_RE = /--changed|--related|--filter|-k\b|--grep\b|--testNamePattern|-t\b|--run\b/
 const UNIT_SCOPED_QUICK_RE = /(?:test:unit\b|--lib\b|-m\s+["']?not\s+(?:e2e|integration|slow)|(?:^|\s)tests?\/unit\b)/i
 
 const TEST_ONLY_RE = /(?:\b(?:it|test|describe|context|suite)\.only\s*\(|\b(?:fit|fdescribe)\s*\(|\{\s*only\s*:\s*true\b)/
@@ -38,20 +39,10 @@ function parseWorkflowCiSteps(repoRoot) {
 function isPureLocalOrNoCiRepo(repoRoot) {
   const agentsText = readTextSafe(join(repoRoot, 'AGENTS.md')) ?? ''
   if (readDecisions(agentsText).has('no-ci')) return true
-  const dotGit = join(repoRoot, '.git')
-  if (!existsSync(dotGit)) return true
+  const gitDir = resolveGitDirFast(repoRoot)
+  if (!gitDir) return true
   try {
-    const st = statSync(dotGit)
-    let gitDir = dotGit
-    let commonDir = dotGit
-    if (st.isFile()) {
-      const m = /^gitdir:\s*(.+)$/im.exec(readTextSafe(dotGit) ?? '')
-      if (m) {
-        gitDir = resolve(repoRoot, m[1].trim())
-        const cm = readTextSafe(join(gitDir, 'commondir'))
-        commonDir = cm ? resolve(gitDir, cm.trim()) : gitDir
-      }
-    }
+    const commonDir = resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir
     const cfg = readTextSafe(join(commonDir, 'config')) ?? ''
     const hasRemote = /^\s*\[remote\s+"[^"]+"\]/m.test(cfg)
     const markers = detectGitModeMarkers(gitDir, { hasRemote })
@@ -379,7 +370,7 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
   }
 
   const hasNonUnitTier = (tierCounts.e2e + tierCounts.integration) > 0 || tierMeta.hasMultiTierConfig
-  const hasNarrowQuick = quickCmds.some((q) => TARGET_FILTER_RE.test(q) || UNIT_SCOPED_QUICK_RE.test(q))
+  const hasNarrowQuick = quickCmds.some((q) => TARGET_PLACEHOLDER_RE.test(q) || TARGET_FILTER_RE.test(q) || UNIT_SCOPED_QUICK_RE.test(q))
   const needsQuickFilter = testFiles.length >= 15 || totalTestLines >= 2500 || (hasNonUnitTier && testFiles.length >= 5)
   if (quickCmds.length > 0 && !hasNarrowQuick && needsQuickFilter) {
     addFinding(findings, {

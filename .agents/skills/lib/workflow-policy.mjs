@@ -12,7 +12,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { checkMermaidLabelWidth } from './docs.mjs'
 import { evaluateStoredVisualEvidence, precheckVisualAndArtifacts } from './empirical-artifacts.mjs'
 import { validateE2eEvidenceText } from './feature-map.mjs'
-import { posixPath, readJsonSafe, readTextSafe, unescapeGitPath, writeJsonAtomic } from './git.mjs'
+import { posixPath, readJsonSafe, readTextSafe, unescapeGitPath, updateJsonLockedSync } from './git.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
 import { discoverWorkspacePackages, isProfileExplicitNone, resolveTierCommand } from './profile.mjs'
 import { GATE_WORKFLOW_FILE_RE, CODE_EXT_RE, LOCKFILE_NAMES, TEST_FILE_RE, isUiVisualFile, matchGlob } from './static-gates.mjs'
@@ -433,9 +433,12 @@ export function readVerificationEvidence(gitCommonDir, taskId) {
   return readJsonSafe(verificationEvidencePath(gitCommonDir, taskId)) ?? null
 }
 
-export function writeVerificationEvidence(gitCommonDir, taskId, record) {
+export function writeVerificationEvidence(gitCommonDir, taskId, recordOrMutator) {
   const path = verificationEvidencePath(gitCommonDir, taskId)
-  writeJsonAtomic(path, { ...record, updatedAt: new Date().toISOString() })
+  updateJsonLockedSync(path, (prev) => {
+    const next = typeof recordOrMutator === 'function' ? recordOrMutator(prev && typeof prev === 'object' ? prev : null) : recordOrMutator
+    return next === undefined ? undefined : { ...next, updatedAt: new Date().toISOString() }
+  })
   return path
 }
 

@@ -10,24 +10,23 @@ import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { resolveAvailableSkills } from '../../lib/cli.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { artifactPathsOf, evaluateObservationSubstance, validateArtifactsAndVisual } from '../../lib/empirical-artifacts.mjs'
 import { shouldAutoEscalateFailure } from '../../lib/gate-receipt.mjs'
 import {
   canonicalPath, execShellCommand, gitStatusPorcelainZ, isInsideDir,
-  posixPath, readJsonSafe, samePath, sha256File, sha256Text, writeJsonAtomic,
+  posixPath, readJsonSafe, samePath, sha256File, sha256Text, updateJsonLockedSync,
 } from '../../lib/git.mjs'
 import { nextReviewRound, sanitizeTaskId } from '../../lib/ledger.mjs'
+import { applyTargetPlaceholder } from '../../lib/profile.mjs'
 import { appendGovernSignal } from '../../lib/signals.mjs'
 import { buildE2eDiagnosticPacket, scoreExecutionResult, validateE2eEvidenceText } from '../../lib/workflow-policy.mjs'
 import { EXIT } from './review-diff.mjs'
 
 export function sanitizeCmdTemplate(rawCmd) {
-  return String(rawCmd ?? '')
-    .replace(/\s*(?:--[A-Za-z0-9_-]+(?:=|\s+)|-[A-Za-z]\s+)?\{target\}\s*/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return applyTargetPlaceholder(String(rawCmd ?? '').trim(), null, { stripIfMissing: true }) ?? ''
 }
 
 export function collectDevProfileEmpiricalCmds(devProfile = {}, { scopedGate = null } = {}) {
@@ -248,8 +247,61 @@ export function readReceipt(receiptPath) {
 
 export function writeReceipt(receiptPath, data) {
   if (!receiptPath) return null
-  writeJsonAtomic(receiptPath, { ...data, version: 1, updatedAt: new Date().toISOString() })
+  updateJsonLockedSync(receiptPath, () => ({ ...data, version: 1, updatedAt: new Date().toISOString() }), {
+    lockPath: `${receiptPath}.lock`,
+  })
   return receiptPath
+}
+
+export function matchesItemIdSet(pm, idSet) {
+  if (!pm || idSet.size === 0) return false
+  return idSet.has(String(pm.id ?? '').toLowerCase())
+    || idSet.has(String(pm.fingerprint ?? '').toLowerCase())
+    || (pm.criterion && idSet.has(String(pm.criterion).toLowerCase()))
+}
+
+export function isMatchingHeadEmpiricalReceipt(receipt, { headSha, round }) {
+  const rec = receipt?.empiricalVerified
+  if (!rec || typeof rec !== 'object') return false
+  if (rec.executed === false || rec.errorOnly === true || rec.succeeded === false) return false
+  if (headSha && rec.headSha !== headSha) return false
+  if (receipt.mode === 'task' && rec.round !== undefined && Number(rec.round) !== Number(round)) return false
+  return true
+}
+
+export function formatEmpiricalReceiptEvidence(recEmp, headSha = '') {
+  if (!recEmp || typeof recEmp !== 'object') return { cmdSummary: '', obsSummary: '', text: '' }
+  const cmds = Array.isArray(recEmp.commands) ? recEmp.commands : []
+  const cmdSummary = cmds
+    .map((c) => `${c.cmd || 'cmd'}(exit=${c.exitCode ?? 0}${c.durationMs !== undefined ? `,${c.durationMs}ms` : ''})`)
+    .filter(Boolean).slice(0, 3).join('；')
+  const obsSummary = String(recEmp.e2eObservation?.summary ?? '').trim()
+  if (cmdSummary) return { cmdSummary, obsSummary, text: `回执实跑：${cmdSummary}` }
+  if (obsSummary) return { cmdSummary: '', obsSummary, text: `回执观察：${obsSummary}` }
+  if (recEmp.lowRiskNoRuntimeChecks) {
+    const st = recEmp.status || 'low-risk-no-runtime-checks'
+    return { cmdSummary: '', obsSummary: '', text: `回执静态核验：${st} (${String(headSha ?? '').slice(0, 7) || 'HEAD'})` }
+  }
+  return { cmdSummary: '', obsSummary: '', text: '' }
+}
+
+export function resolveRecordNextSteps({ taskId, verdict, round, role, providerId = null, mainRoot, excludedReviewers = [] }) {
+  const skills = resolveAvailableSkills(mainRoot)
+  if (verdict === 'pass') {
+    if (role === 'contributor-fork') {
+      return ['Review PASSED (contributor-fork): wait for upstream maintainer merge; do NOT delete your fork branch before PR is merged.']
+    }
+    if (role === 'generic-git' || providerId === 'generic-git') {
+      return [`Review PASSED (generic-git / awaiting-remote-mr): push branch and create/merge remote MR manually, then confirm with flow.mjs merge --task ${taskId}.`]
+    }
+    if (skills.has('dev-flow')) return [`node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId}`]
+    return ['Review PASSED: merge via GitHub PR or `git merge --no-ff` after verifying merge authority rules.']
+  }
+  const excl = excludedReviewers.length > 0 ? ` (Round ${round + 1} must spawn fresh reviewer excluding: ${excludedReviewers.join(', ')})` : ''
+  if (skills.has('dev-flow')) {
+    return [`Implementer: fix Must-Fix on SAME branch (rework -> verify -> submit), then run Round ${round + 1}${excl}.`]
+  }
+  return [`Implementer: fix Must-Fix on SAME branch, verify & commit, then run Round ${round + 1}${excl}.`]
 }
 
 export function isSameScopeContext(receipt, { mode, round, headSha, diffScope }) {
@@ -407,42 +459,44 @@ export function recordMechanicalPack({
   workspaceFingerprint, untrustedScanClean, humanApprovedExec,
 }) {
   const receiptPath = resolveEmpiricalReceiptPath({ gitDir, mode, task, prNo, reviewRoot, baseRef })
-  const prev = readReceipt(receiptPath)
-  const sameCtx = isSameScopeContext(prev, { mode, round, headSha, diffScope })
-
-  // 若 --local 正处于已记录的故障突变态，不覆写原始 baselineFingerprint
-  if (sameCtx && prev?.faultInjectedAndFailed && prev.faultRestoredClean !== true
-    && workspaceFingerprint === prev.faultInjectedAndFailed.mutatedFingerprint) {
-    return receiptPath
-  }
-
-  const keepExisting = Boolean(sameCtx && prev.baselineFingerprint === workspaceFingerprint)
-  const next = keepExisting
-    ? {
-        ...prev,
-        mechanicalPackSeen: true,
-        mechanicalPackAt: new Date().toISOString(),
-        ...(untrustedScanClean !== undefined ? { untrustedScanClean: Boolean(untrustedScanClean) } : {}),
-        ...(humanApprovedExec ? { humanApprovedExec: true } : {}),
-      }
-    : {
-        mode,
-        round,
-        prNo: prNo ?? null,
-        headSha,
-        diffScope,
-        baselineFingerprint: workspaceFingerprint,
-        untrustedScanClean: untrustedScanClean ?? null,
-        humanApprovedExec: Boolean(humanApprovedExec),
-        mechanicalPackSeen: true,
-        mechanicalPackAt: new Date().toISOString(),
-        empiricalVerified: null,
-        faultInjectedAndFailed: null,
-        faultRestoredClean: false,
-        faultRestoredAt: null,
-        faultRestoredMeta: null,
-      }
-  return writeReceipt(receiptPath, next)
+  if (!receiptPath) return null
+  updateJsonLockedSync(receiptPath, (prev) => {
+    const sameCtx = isSameScopeContext(prev, { mode, round, headSha, diffScope })
+    // 若 --local 正处于已记录的故障突变态，不覆写原始 baselineFingerprint
+    if (sameCtx && prev?.faultInjectedAndFailed && prev.faultRestoredClean !== true
+      && workspaceFingerprint === prev.faultInjectedAndFailed.mutatedFingerprint) {
+      return undefined
+    }
+    const now = new Date().toISOString()
+    const keepExisting = Boolean(sameCtx && prev.baselineFingerprint === workspaceFingerprint)
+    const next = keepExisting
+      ? {
+          ...prev,
+          mechanicalPackSeen: true,
+          mechanicalPackAt: now,
+          ...(untrustedScanClean !== undefined ? { untrustedScanClean: Boolean(untrustedScanClean) } : {}),
+          ...(humanApprovedExec ? { humanApprovedExec: true } : {}),
+        }
+      : {
+          mode,
+          round,
+          prNo: prNo ?? null,
+          headSha,
+          diffScope,
+          baselineFingerprint: workspaceFingerprint,
+          untrustedScanClean: untrustedScanClean ?? null,
+          humanApprovedExec: Boolean(humanApprovedExec),
+          mechanicalPackSeen: true,
+          mechanicalPackAt: now,
+          empiricalVerified: null,
+          faultInjectedAndFailed: null,
+          faultRestoredClean: false,
+          faultRestoredAt: null,
+          faultRestoredMeta: null,
+        }
+    return { ...next, version: 1, updatedAt: now }
+  }, { lockPath: `${receiptPath}.lock` })
+  return receiptPath
 }
 
 export function emitGateBlock({ opts, code, payload, textLines }) {

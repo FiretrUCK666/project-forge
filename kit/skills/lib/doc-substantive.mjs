@@ -13,7 +13,7 @@ import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { prepareExecInvocation } from './exec.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { hasDotGitInAncestors, readHeadFast, resolveGitDirFast } from './git-fast.mjs'
-import { stripMarkdownCodeSpans } from './markdown-scan.mjs'
+import { scanLines, stripMarkdownCodeSpans } from './markdown-scan.mjs'
 import { DECIDED_RE, analyzePendingDecisions } from './pending-decisions.mjs'
 
 export const VAGUE_FLUFF_RE = /(?:提高质量|提升质量|保证稳定|确保稳定|保持稳定|确保安全|优化体验|提升体验|增强体验|改善体验|完善功能|优化功能|增强功能|做好测试|提升性能|改善性能|优化性能|增强健壮性|提升健壮性|代码整洁|按需处理|合理设计|合理规划|全面优化|整体提升|正常工作|正常运行|improve\s+(?:experience|quality|performance)|enhance\s+(?:experience|stability|quality)|ensure\s+stability|optimize\s+feature)/i
@@ -132,19 +132,16 @@ export function extractTechAnchors(text) {
 }
 
 function splitNamedSections(bodyText) {
-  const lines = String(bodyText ?? '').replace(/\r\n/g, '\n').split('\n')
+  const scanned = scanLines(String(bodyText ?? '').replace(/\r\n/g, '\n'))
   const blocks = []
   let cur = null
-  let inFence = false
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]
-    if (/^\s*(?:```|~~~)/.test(line)) inFence = !inFence
-    if (!inFence && /^##\s+(.+)$/.test(line)) {
+  for (const info of scanned) {
+    if (!info.inFence && /^##\s+(.+)$/.test(info.line)) {
       if (cur) blocks.push(cur)
-      cur = { title: line.replace(/^##\s+/, '').trim(), line: i + 1, lines: [] }
+      cur = { title: info.line.replace(/^##\s+/, '').trim(), line: info.index + 1, lines: [] }
       continue
     }
-    if (cur) cur.lines.push({ lineNo: i + 1, text: line })
+    if (cur) cur.lines.push({ lineNo: info.index + 1, text: info.line, inFence: info.inFence })
   }
   if (cur) blocks.push(cur)
   return blocks
@@ -165,10 +162,8 @@ function splitSubSectionsWithLineNos(blk) {
   const subs = []
   const preLines = []
   let cur = null
-  let inFence = false
   for (const ln of blk.lines) {
-    if (/^\s*(?:```|~~~)/.test(ln.text)) inFence = !inFence
-    if (!inFence && /^###\s+/.test(ln.text)) {
+    if (!ln.inFence && /^###\s+/.test(ln.text)) {
       if (cur) subs.push(cur)
       cur = { title: ln.text.replace(/^###\s+/, '').trim(), rawHeading: ln.text, lineNo: ln.lineNo, lines: [] }
       continue
@@ -255,10 +250,8 @@ export function checkCoreSubstantiveness(bodyText, docType) {
     if (!id) continue
 
     // 若同一章节内打包了 `- **本期不做**：...` 等子条目，先逐条核对子条目防躲避
-    let inFence = false
     for (const ln of blk.lines) {
-      if (/^\s*(?:```|~~~)/.test(ln.text)) { inFence = !inFence; continue }
-      if (inFence) continue
+      if (ln.inFence) continue
       for (const itemSpec of INLINE_CHECK_LABELS) {
         const m = itemSpec.re.exec(ln.text.trim())
         if (!m) continue
@@ -341,13 +334,11 @@ export function extractDocSnapshot(rawText) {
     droppedCriteriaSet.add(dm[1].toUpperCase())
   }
   let criteriaCount = 0
-  let inFence = false
-  for (const line of body.split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence) continue
-    if (/^\s*-\s*\[[ xX]\]\s*C\d+\b/.test(line)) {
+  for (const info of scanLines(body)) {
+    if (info.inFence) continue
+    if (/^\s*-\s*\[[ xX]\]\s*C\d+\b/.test(info.line)) {
       criteriaCount += 1
-      for (const a of extractTechAnchors(line).anchors) allAnchors.add(a)
+      for (const a of extractTechAnchors(info.line).anchors) allAnchors.add(a)
     }
   }
 
@@ -660,12 +651,10 @@ export function evaluateMasterPrdClosureState(repoRoot, prdRel, {
   }
 
   const prdCriteria = []
-  let inFence = false
-  for (const line of prdRaw.replace(/\r\n/g, '\n').split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence) continue
-    const m = /^- \[([ xX])\]\s+(C\d+)\b([^\n]*)/.exec(line)
-    if (m) prdCriteria.push({ id: m[2], checked: m[1].toLowerCase() === 'x', text: line.trim() })
+  for (const info of scanLines(prdRaw.replace(/\r\n/g, '\n'))) {
+    if (info.inFence) continue
+    const m = /^- \[([ xX])\]\s+(C\d+)\b([^\n]*)/.exec(info.line)
+    if (m) prdCriteria.push({ id: m[2], checked: m[1].toLowerCase() === 'x', text: info.line.trim() })
   }
   const prdIds = [...new Set(prdCriteria.map((c) => c.id))]
   const uncheckedCriteria = prdCriteria.filter((c) => !c.checked).map((c) => c.text)

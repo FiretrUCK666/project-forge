@@ -261,7 +261,22 @@ export async function handleFinalize(opts, roots) {
   ledger.finalized = true
   ledger.finalizedHead = currentHead
   ledger.status = 'finalized'
-  await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  await updateTaskLedger(roots.mainRoot, taskId, (cur) => {
+    const next = {
+      ...cur,
+      ...(archivedGroup.byKind.prd ? { prdFile: ledger.prdFile, archivedPrdFile: ledger.archivedPrdFile } : {}),
+      ...(archivedGroup.byKind.spec ? {
+        specFile: ledger.specFile, archivedSpecFile: ledger.archivedSpecFile,
+        ...(ledger.criteriaFrozenFrom ? { criteriaFrozenFrom: ledger.criteriaFrozenFrom } : {}),
+      } : {}),
+      ...(archivedGroup.byKind.todo ? { todoFile: ledger.todoFile, archivedTodoFile: ledger.archivedTodoFile } : {}),
+      finalized: true,
+      finalizedHead: currentHead,
+      status: 'finalized',
+    }
+    if (planningCheck.shouldPromotePlanning) promotePlanningInLedgerOnFinalize(next, opts)
+    return next
+  }, { createIfMissing: true, defaults: ledger })
 
   const out = {
     taskId, finalized: true, finalizedHead: currentHead,

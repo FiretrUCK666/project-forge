@@ -46,6 +46,7 @@ import {
   stagePrototypeAttachment,
   stripHomedirLeaks,
   uniqClean,
+  withBriefLockSync,
   writeBriefSidecar,
 } from './visual-brief-store.mjs'
 import { buildVisualModel } from './visual-layout.mjs'
@@ -417,14 +418,16 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   }
 }
 
-export function renderVisualBrief({ mainRoot, workRoot = mainRoot, sidecar, prDiff = null, analysis = null, evidence = null }) {
+export function renderVisualBrief({ mainRoot, workRoot = mainRoot, sidecar, prDiff = null, analysis = null, evidence = null, lockHeld = false }) {
   const effMain = resolve(String(mainRoot || process.cwd()))
   const projected = projectVisualBriefViewModel({ mainRoot: effMain, workRoot, sidecar, prDiff, analysis, evidence })
   const rendered = renderVisualHtml({ visualModel: projected.visualModel, featureMapSha256: projected.featureMapSha256, mode: 'visual-brief' })
   const cleanHtml = stripHomedirLeaks(rendered.html)
   const paths = resolveBriefPaths(effMain, projected.sidecar.briefKey)
-  mkdirSync(paths.dir, { recursive: true })
-  writeAtomic(paths.htmlPath, cleanHtml)
+  withBriefLockSync(effMain, projected.sidecar.briefKey, () => {
+    mkdirSync(paths.dir, { recursive: true })
+    writeAtomic(paths.htmlPath, cleanHtml)
+  }, { alreadyHeld: lockHeld })
   return { ...projected, htmlPath: paths.htmlPath, htmlUri: formatClickableFileUri(paths.htmlPath), jsonPath: paths.jsonPath, bytes: Buffer.byteLength(cleanHtml, 'utf8') }
 }
 
@@ -453,83 +456,85 @@ export function upsertVisualBrief(mainRoot, {
 } = {}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
   const key = sanitizeBriefKey(briefKey || taskId || topicId || (masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null) || 'default')
-  const existing = readBriefSidecar(effMain, key)
-  const now = new Date().toISOString()
+  return withBriefLockSync(effMain, key, () => {
+    const existing = readBriefSidecar(effMain, key)
+    const now = new Date().toISOString()
 
-  const mergedAdded = [...(existing?.addedFeatures ?? [])]
-  for (const item of normAddedFeaturesList(addedFeatures)) {
-    const idx = mergedAdded.findIndex((x) => x.id === item.id)
-    if (idx >= 0) mergedAdded[idx] = item
-    else mergedAdded.push(item)
-  }
-  const mergedRemoved = [...(existing?.removedFeatures ?? [])]
-  for (const item of normRemovedFeaturesList(removedFeatures)) {
-    const idx = mergedRemoved.findIndex((x) => x.id === item.id)
-    if (idx >= 0) mergedRemoved[idx] = item
-    else mergedRemoved.push(item)
-  }
-
-  const next = normalizeSidecar({
-    ...(existing ?? {}),
-    briefKey: key,
-    kind: kind || existing?.kind || (masterPrdRel && !taskId ? 'master-prd' : (taskId ? 'task' : 'topic')),
-    ...(parentBriefKey !== undefined ? { parentBriefKey } : (existing?.parentBriefKey ? { parentBriefKey: existing.parentBriefKey } : {})),
-    ...(prDiffBase ? { prDiffBase } : (existing?.prDiffBase ? { prDiffBase: existing.prDiffBase } : {})),
-    title: title || existing?.title || key,
-    ...(topicId ? { topicId } : (existing?.topicId ? { topicId: existing.topicId } : {})),
-    ...(taskId ? { taskId } : (existing?.taskId ? { taskId: existing.taskId } : {})),
-    ...(masterPrdRel ? { masterPrdRel } : (existing?.masterPrdRel ? { masterPrdRel: existing.masterPrdRel } : {})),
-    verdict: verdict !== undefined && verdict !== null && String(verdict).trim() !== '' ? String(verdict).trim() : (existing?.verdict ?? ''),
-    goals: uniqClean(goals ?? [], existing?.goals ?? []),
-    nonGoals: uniqClean(nonGoals ?? [], existing?.nonGoals ?? []),
-    affectedDomains: uniqClean(affectedDomains ?? [], existing?.affectedDomains ?? []),
-    affectedFeatures: uniqClean(affectedFeatures ?? [], existing?.affectedFeatures ?? []),
-    featureChanges: { ...(existing?.featureChanges ?? {}), ...normFeatureChangesMap(featureChanges) },
-    addedFeatures: mergedAdded,
-    removedFeatures: mergedRemoved,
-    affectedFlows: uniqClean(affectedFlows ?? [], existing?.affectedFlows ?? []),
-    flowDeltas: uniqClean(flowDeltas ?? [], existing?.flowDeltas ?? []),
-    decisions: uniqClean(decisions ?? [], existing?.decisions ?? []),
-    openQuestions: uniqClean(openQuestions ?? [], existing?.openQuestions ?? []),
-    prototypes: [...(existing?.prototypes ?? [])],
-    confirmedAt: existing?.confirmedAt ?? null,
-    confirmedFingerprint: existing?.confirmedFingerprint ?? null,
-    updatedAt: now,
-  }, key)
-
-  for (const rawProto of Array.isArray(prototypesToAdd) ? prototypesToAdd : (prototypesToAdd ? [prototypesToAdd] : [])) {
-    const staged = stagePrototypeAttachment({
-      mainRoot: effMain, workRoot, briefKey: key, rawSpec: rawProto, sourceSkill, note: prototypeNote, existingCount: next.prototypes.length,
-    })
-    const idx = next.prototypes.findIndex((p) => p.id === staged.id)
-    if (idx >= 0) next.prototypes[idx] = { ...staged, selected: next.prototypes[idx].selected }
-    else next.prototypes.push(staged)
-  }
-
-  if (selectPrototypeId) {
-    const want = sanitizeBriefKey(selectPrototypeId)
-    const hit = next.prototypes.find((p) => p.id === want || p.id === selectPrototypeId || p.title.toLowerCase() === String(selectPrototypeId).trim().toLowerCase())
-    if (!hit) {
-      throw Object.assign(
-        new Error(`PROTOTYPE_ID_NOT_FOUND: 未找到原型 "${selectPrototypeId}"（可用：${next.prototypes.map((p) => p.id).join(', ') || '无'}）`),
-        { code: 'PROTOTYPE_ID_NOT_FOUND', exitCode: EXIT.USAGE },
-      )
+    const mergedAdded = [...(existing?.addedFeatures ?? [])]
+    for (const item of normAddedFeaturesList(addedFeatures)) {
+      const idx = mergedAdded.findIndex((x) => x.id === item.id)
+      if (idx >= 0) mergedAdded[idx] = item
+      else mergedAdded.push(item)
     }
-    next.prototypes = next.prototypes.map((p) => ({ ...p, selected: p.id === hit.id }))
-  }
+    const mergedRemoved = [...(existing?.removedFeatures ?? [])]
+    for (const item of normRemovedFeaturesList(removedFeatures)) {
+      const idx = mergedRemoved.findIndex((x) => x.id === item.id)
+      if (idx >= 0) mergedRemoved[idx] = item
+      else mergedRemoved.push(item)
+    }
 
-  const fp = computeBriefFingerprint(next)
-  if (confirm) { next.confirmedAt = now; next.confirmedFingerprint = fp }
-  writeBriefSidecar(effMain, key, next)
-  if (next.topicId) { try { setTopicBriefKey(effMain, next.topicId, key) } catch { /* non-fatal */ } }
+    const next = normalizeSidecar({
+      ...(existing ?? {}),
+      briefKey: key,
+      kind: kind || existing?.kind || (masterPrdRel && !taskId ? 'master-prd' : (taskId ? 'task' : 'topic')),
+      ...(parentBriefKey !== undefined ? { parentBriefKey } : (existing?.parentBriefKey ? { parentBriefKey: existing.parentBriefKey } : {})),
+      ...(prDiffBase ? { prDiffBase } : (existing?.prDiffBase ? { prDiffBase: existing.prDiffBase } : {})),
+      title: title || existing?.title || key,
+      ...(topicId ? { topicId } : (existing?.topicId ? { topicId: existing.topicId } : {})),
+      ...(taskId ? { taskId } : (existing?.taskId ? { taskId: existing.taskId } : {})),
+      ...(masterPrdRel ? { masterPrdRel } : (existing?.masterPrdRel ? { masterPrdRel: existing.masterPrdRel } : {})),
+      verdict: verdict !== undefined && verdict !== null && String(verdict).trim() !== '' ? String(verdict).trim() : (existing?.verdict ?? ''),
+      goals: uniqClean(goals ?? [], existing?.goals ?? []),
+      nonGoals: uniqClean(nonGoals ?? [], existing?.nonGoals ?? []),
+      affectedDomains: uniqClean(affectedDomains ?? [], existing?.affectedDomains ?? []),
+      affectedFeatures: uniqClean(affectedFeatures ?? [], existing?.affectedFeatures ?? []),
+      featureChanges: { ...(existing?.featureChanges ?? {}), ...normFeatureChangesMap(featureChanges) },
+      addedFeatures: mergedAdded,
+      removedFeatures: mergedRemoved,
+      affectedFlows: uniqClean(affectedFlows ?? [], existing?.affectedFlows ?? []),
+      flowDeltas: uniqClean(flowDeltas ?? [], existing?.flowDeltas ?? []),
+      decisions: uniqClean(decisions ?? [], existing?.decisions ?? []),
+      openQuestions: uniqClean(openQuestions ?? [], existing?.openQuestions ?? []),
+      prototypes: [...(existing?.prototypes ?? [])],
+      confirmedAt: existing?.confirmedAt ?? null,
+      confirmedFingerprint: existing?.confirmedFingerprint ?? null,
+      updatedAt: now,
+    }, key)
 
-  const rendered = renderVisualBrief({ mainRoot: effMain, workRoot, sidecar: next, prDiff })
-  return {
-    ok: true, briefKey: key, sidecar: next,
-    summary: buildBriefSummaryObject(effMain, next, rendered),
-    liveProjection: rendered.liveProjection, bytes: rendered.bytes,
-    htmlPath: rendered.htmlPath, htmlUri: rendered.htmlUri, jsonPath: rendered.jsonPath,
-  }
+    for (const rawProto of Array.isArray(prototypesToAdd) ? prototypesToAdd : (prototypesToAdd ? [prototypesToAdd] : [])) {
+      const staged = stagePrototypeAttachment({
+        mainRoot: effMain, workRoot, briefKey: key, rawSpec: rawProto, sourceSkill, note: prototypeNote, existingCount: next.prototypes.length,
+      })
+      const idx = next.prototypes.findIndex((p) => p.id === staged.id)
+      if (idx >= 0) next.prototypes[idx] = { ...staged, selected: next.prototypes[idx].selected }
+      else next.prototypes.push(staged)
+    }
+
+    if (selectPrototypeId) {
+      const want = sanitizeBriefKey(selectPrototypeId)
+      const hit = next.prototypes.find((p) => p.id === want || p.id === selectPrototypeId || p.title.toLowerCase() === String(selectPrototypeId).trim().toLowerCase())
+      if (!hit) {
+        throw Object.assign(
+          new Error(`PROTOTYPE_ID_NOT_FOUND: 未找到原型 "${selectPrototypeId}"（可用：${next.prototypes.map((p) => p.id).join(', ') || '无'}）`),
+          { code: 'PROTOTYPE_ID_NOT_FOUND', exitCode: EXIT.USAGE },
+        )
+      }
+      next.prototypes = next.prototypes.map((p) => ({ ...p, selected: p.id === hit.id }))
+    }
+
+    const fp = computeBriefFingerprint(next)
+    if (confirm) { next.confirmedAt = now; next.confirmedFingerprint = fp }
+    writeBriefSidecar(effMain, key, next, { lockHeld: true })
+    if (next.topicId) { try { setTopicBriefKey(effMain, next.topicId, key) } catch { /* non-fatal */ } }
+
+    const rendered = renderVisualBrief({ mainRoot: effMain, workRoot, sidecar: next, prDiff, lockHeld: true })
+    return {
+      ok: true, briefKey: key, sidecar: next,
+      summary: buildBriefSummaryObject(effMain, next, rendered),
+      liveProjection: rendered.liveProjection, bytes: rendered.bytes,
+      htmlPath: rendered.htmlPath, htmlUri: rendered.htmlUri, jsonPath: rendered.jsonPath,
+    }
+  })
 }
 
 function persistAndMoveBrief({ mainRoot, workRoot, fromKey, targetKey, sidecar, moveFromSource }) {

@@ -9,7 +9,7 @@ import { posixPath, readTextSafe } from './git.mjs'
 import { parseDocFrontmatter } from './docs.mjs'
 import { nextReviewRound } from './ledger.mjs'
 import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from './master-criteria-sync.mjs'
-import { parseAgentsProfile } from './profile.mjs'
+import { parseAgentsProfile, readAgentsPrincipleLines } from './profile.mjs'
 import { readPreInitState, trimHandoffProjectionBlocks } from './session-state.mjs'
 import { getVisualBriefSummary } from './visual-brief.mjs'
 
@@ -79,8 +79,6 @@ const RECEIPT_LINES = Object.freeze([
  * 这里只写**不随流程改动而失效**的东西：谁负责哪一段、谁不许做什么、交回来要给什么。
  * 具体步骤、命令、门禁一律不抄——那些由状态机与 Dev Profile 现算。
  */
-const DAY1_PREMISE_INSTRUCTION = '高维原则：动手前先质疑前提并做 Deletion Test（能删/合并单源绝不叠加平行抽象，直指业务根因）。'
-
 const ROLE_BOUNDARY = Object.freeze({
   explore: Object.freeze({
     label: '只读探索者',
@@ -559,7 +557,7 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
   const activeTopic = mainRoot ? readPreInitState(mainRoot, { taskId, slug: ledger?.slug, branch: ledger?.branch, worktreePath: ledger?.worktreePath }) : null
   const concurrencyRadar = mainRoot ? projectConcurrencyRadar(mainRoot, { currentTaskId: taskId, currentWorkRoot: locateRoot, currentFiles: paths, baseBranch: ledger?.baseBranch, baseSha: ledger?.baseSha }) : null
   const trimmedProjection = trimHandoffProjectionBlocks({
-    skillLines: [`- 必读技能：\`${boundary.skillPath}\``, `- ${DAY1_PREMISE_INSTRUCTION}`],
+    skillLines: [`- 必读技能：\`${boundary.skillPath}\``, ...readAgentsPrincipleLines(mainRoot)],
     decisions: activeTopic?.decisions ?? [],
     deadEnds: activeTopic?.deadEnds ?? [],
     radarLines: formatConcurrencyRadarLines(concurrencyRadar),

@@ -123,4 +123,22 @@ export const INJECTIONS_COLLAB_SYNC = [
     to: '  if (false && prAuthor && actorLogin && prAuthor.toLowerCase() !== actorLogin.toLowerCase()) {\n    return { allowed: false, reason: \'pr-author-mismatch\' }\n  }',
     expect: 'C9 扩展：审查评论内联实证/安全扫描/人话补充、返工实证提交、PR 最新状态轮转与外部他人 PR 正文零篡改',
   },
+  {
+    id: 'I_CS14',
+    what: 'flow.mjs: 对 submit 误拦 --note 导致返工说明经 CLI 不可达',
+    file: 'kit/skills/dev-flow/scripts/flow.mjs',
+    alsoDropIn: ['.agents/skills/dev-flow/scripts/flow.mjs'],
+    from: 'if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts[\'body-file\'] !== undefined || opts.comment !== undefined || (sub !== \'submit\' && opts.note !== undefined))) {',
+    to: 'if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts[\'body-file\'] !== undefined || opts.comment !== undefined || opts.note !== undefined)) {',
+    expect: 'C9 扩展：审查评论内联实证/安全扫描/人话补充、返工实证提交、PR 最新状态轮转与外部他人 PR 正文零篡改',
+  },
+  {
+    id: 'I_CS15',
+    what: 'review-sync.mjs: 错误位置参数调用 resolveEmpiricalReceiptPath 吞掉 review-empirical.json 实证附件',
+    file: 'kit/skills/dev-review/scripts/review-sync.mjs',
+    alsoDropIn: ['.agents/skills/dev-review/scripts/review-sync.mjs'],
+    from: '    ? readReceipt(resolveEmpiricalReceiptPath({\n        gitDir: effGitDir, mode: \'task\', task: ledger, prNo: ledger.prNumber ?? null, reviewRoot, baseRef: ledger.baseBranch ?? null,\n      }))',
+    to: '    ? readReceipt(resolveEmpiricalReceiptPath(effGitDir, ledger.taskId, \'bad\'))',
+    expect: 'C9 扩展：审查评论内联实证/安全扫描/人话补充、返工实证提交、PR 最新状态轮转与外部他人 PR 正文零篡改',
+  },
 ]

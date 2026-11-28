@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-28T18:46:08.210Z",
+  "installedAt": "2026-11-28T19:24:32.326Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -85,7 +85,7 @@
       "sha256": "4afa6576f9cfbec416b3e5fac5aa31cecedfc5a7070d34d4fe8b3e578d699cac"
     },
     "dev-flow/scripts/flow.mjs": {
-      "sha256": "27d4ce05bf705ad9f524d633c9e87c22316a0c6f10d54b37fac4221e2569aab6"
+      "sha256": "4795ab2f20d3663df402379f115f69b75a5e20e5d06934c5842efde8ecb09e3f"
     },
     "dev-flow/scripts/worktree-deps.mjs": {
       "sha256": "21af4208faea5b2eee7dc4cb83f01fe526d0dad74bb4d1b0933bda2eea0a129b"
@@ -178,7 +178,7 @@
       "sha256": "5089f94f4c5c7cfeae97d0ba41337b8855d130ad843076b88e878c5f9759e369"
     },
     "dev-review/scripts/review-ledger.mjs": {
-      "sha256": "cb97279a4094d87daea89e3b5481fb211c8701cb228d0d31a75431c512db8595"
+      "sha256": "9e61020257c0029a72ec7c6a628f9e86b096c2a266efa58b36dc4a7b908fbdd3"
     },
     "dev-review/scripts/review-locks.mjs": {
       "sha256": "1152b3f266f3019005d0df6cc7be6d6ab92691404cb452e35837734f645d2a05"
@@ -190,7 +190,7 @@
       "sha256": "34065eb4f8a35a72236f36138796d222eaeac0a973299a083dfd7a1fbd048671"
     },
     "dev-review/scripts/review-sync.mjs": {
-      "sha256": "adf7c0b99e698859ca4ee25f73ab81909469be0b25dce1046a31388f405f363e"
+      "sha256": "12729d6e9b3e1a1fc6e362742b80ce5bb7636e490ada3a8789813c3c56d5a9fb"
     },
     "dev-verify-tools/SKILL.md": {
       "sha256": "174939a73c178bc04396f16026728e1b700ca11833fd468c0f58e00001f53418"
@@ -244,7 +244,7 @@
       "sha256": "a7979bbbdd8a747856b9b48d02bb5dba6867a67933b9c507c37efa8d408c1ae6"
     },
     "lib/doc-comments.mjs": {
-      "sha256": "4525cd9cb3130f984de3bb0af5b5fe6e3715e6e1bf282664e043425ee5f7beea"
+      "sha256": "8b511147fed904833423604d397b9807cc33fc737d6d66587f26b33512acb706"
     },
     "lib/doc-facts-commands.mjs": {
       "sha256": "dc520790e8dc05bed3f9a55159132e8a3ec597a176a78cbc842f9b38ff177496"
@@ -421,7 +421,7 @@
       "sha256": "4b0eb3975193fe06e552b2ac057d5a52b97d4c1feb92e715506ffe0a2314e9e1"
     },
     "lib/pr-template-hydrate.mjs": {
-      "sha256": "fa956fb91eb7cd98d55d347740405ecf20414790126385b7aff71c684c329031"
+      "sha256": "66d6e372f89726e0c5a3d9f2d7fd73ac53be1db68482d202de55efd1a7e67c92"
     },
     "lib/proc-budget.mjs": {
       "sha256": "3d52ec707e5496f9970619e5719806e70e9298f862a336ee68723cb2b91c817b"

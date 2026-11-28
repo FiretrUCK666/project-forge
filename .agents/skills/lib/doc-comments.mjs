@@ -158,7 +158,7 @@ export function buildSubmitComments({
   const cleanReworkSummary = sanitizeExternalCommentText(reworkSummary)
   const artList = Array.isArray(artifacts) ? artifacts : []
   const artLines = artList.length > 0 ? formatArtifactEvidenceLines({ records: artList, visual }) : []
-  const artBlock = artLines.length > 0 ? ['', '#### 最新实证附件与对比', ...artLines] : []
+  const artBlock = artLines.length > 0 ? ['', '#### 最新实证附件与对比', ...artLines, ''] : []
   const issuesText = linkedIssues.map((n) => `#${n}`).join(', ')
   const cleanPrUrl = String(prUrl ?? '').trim()
   const validPrNum = Number.isInteger(Number(prNumber)) && Number(prNumber) > 0 ? Number(prNumber) : null

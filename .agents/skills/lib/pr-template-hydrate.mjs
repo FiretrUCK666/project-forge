@@ -744,14 +744,16 @@ export function mergeRefreshedPrBody(existingBody, freshBody) {
  */
 export function canRefreshPrBodyByOwnership({ ledger = null, pr = null, currentLogin = null, targetRepo = null } = {}) {
   const taskId = String(ledger?.taskId ?? '').trim()
+  const role = String(ledger?.role ?? '').trim().toLowerCase()
   if (ledger?.externalPr || ledger?.isExternalPr === true
+    || role === 'inbound-external-pr'
     || String(ledger?.kind ?? '').trim().toLowerCase() === 'external-pr'
     || /^review-pr-/i.test(taskId)) {
     return { allowed: false, reason: 'external-pr-read-only' }
   }
-  const headRepo = String(ledger?.headRepo ?? '').trim().toLowerCase()
+  const headRepo = String(ledger?.headRepo ?? pr?.headRepo ?? pr?.headRepository?.nameWithOwner ?? pr?.head?.repo?.full_name ?? '').trim().toLowerCase()
   const cleanTarget = String(targetRepo ?? '').trim().toLowerCase()
-  if (headRepo && cleanTarget && headRepo !== cleanTarget && String(ledger?.role ?? '').trim().toLowerCase() !== 'contributor-fork') {
+  if (headRepo && cleanTarget && headRepo !== cleanTarget && role !== 'contributor-fork') {
     return { allowed: false, reason: 'external-fork-pr-read-only' }
   }
   const rawAuthor = typeof pr?.author === 'string'

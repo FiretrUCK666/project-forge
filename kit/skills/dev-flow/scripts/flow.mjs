@@ -124,10 +124,10 @@ async function main(argv) {
     return crossRepoCheck.exitCode
   }
 
-  // 按子命令收窄：提审与返工分支的正文由脚本生成，不接受调用方传入。
-  if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || opts.note !== undefined)) {
+  // 按子命令收窄：提审与返工分支的正文由脚本生成，不接受调用方传入 --body/--body-file/--comment（submit 放行 --note 作为返工说明）。
+  if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || (sub !== 'submit' && opts.note !== undefined))) {
     process.stderr.write('BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER: submit/rework 的提案正文由账本、模板与实证记录确定性生成，'
-      + '不接受 --body / --comment / --note。想改正文里的事实，就去改账本与实证记录本身；'
+      + '不接受 --body / --comment（rework 亦不接受 --note）。想改正文里的事实，就去改账本与实证记录本身；'
       + '想改标题，用 --title。\n')
     return EXIT.USAGE
   }

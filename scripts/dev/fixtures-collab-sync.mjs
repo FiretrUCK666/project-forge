@@ -41,6 +41,7 @@ import {
 import { createProviderClient } from '../../kit/skills/lib/platform-providers.mjs'
 import { CAPABILITY_KEYS } from '../../kit/skills/lib/platform-registry.mjs'
 import {
+  canRefreshPrBodyByOwnership,
   hydratePrTemplateBody,
   mergeRefreshedPrBody,
   resolvePrTemplatePath,
@@ -56,8 +57,9 @@ import { refreshExistingPrBodyForSubmit } from '../../kit/skills/dev-flow/script
 import { ackInboundExternalPr } from '../../kit/skills/dev-flow/scripts/flow-start-helpers.mjs'
 import { auditDoc } from '../../kit/skills/dev-plan/scripts/doc-audit.mjs'
 import { initDoc } from '../../kit/skills/dev-plan/scripts/doc-plan-ops.mjs'
+import { resolveEmpiricalReceiptPath, writeReceipt } from '../../kit/skills/dev-review/scripts/review-empirical-state.mjs'
 import { syncReviewToGitHub } from '../../kit/skills/dev-review/scripts/review-sync.mjs'
-import { gitInit, rmTree, tmpProject } from './fixtures-helpers.mjs'
+import { gitInit, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 import { startMockRemoteServer } from './mock-remote-server.mjs'
 
 export function registerCollabSyncCases(cases) {
@@ -671,8 +673,9 @@ export function registerCollabSyncCases(cases) {
     })
     if (!rewGl.prCommentBody.includes('- **返工说明**：已修复空指针并更新深色对比图')
       || !rewGl.prCommentBody.includes('| 改前实证 | 改后实证 |')
+      || !rewGl.prCommentBody.includes('\n\n- **下一步**：')
       || !rewGl.issueCommentBodyFor(11).includes('![new.png](/up/new.png)')) {
-      return `返工 submit 评论缺少返工说明或双列实证对比：\n${rewGl.prCommentBody}`
+      return `返工 submit 评论缺少返工说明、双列实证对比或下一步前空行：\n${rewGl.prCommentBody}`
     }
 
     // 2) Round 1 退回 -> Round 2 返工 submit -> Round 2 审核通过 全周期 PR 正文受管刷新且保留手写节
@@ -694,16 +697,20 @@ export function registerCollabSyncCases(cases) {
         async updatePrBody({ body }) { bodyPatchCount += 1; prBody = body; return { ok: true, body } },
       })
 
-      // Round 1 退回（同作者 alice，含安全扫描 + 实证对比 + 审查补充说明）
+      // Round 1 退回（真实写入 review-empirical.json 回执 + 透传 record 附件，不传 mock opts.artifacts）
       const ownCli = mkClient('alice')
+      const receiptPath = resolveEmpiricalReceiptPath({
+        gitDir: join(dir, '.git'), mode: 'task', task: { taskId: 't-cyc', prNumber: 55 }, prNo: 55, reviewRoot: dir, baseRef: 'main',
+      })
+      writeReceipt(receiptPath, { mode: 'task', round: 1, headSha: '1111111', artifacts: [pairArts[0]] })
       const r1 = await syncReviewToGitHub({
         mainRoot: dir, workTreeRoot: dir,
-        ledger: { taskId: 't-cyc', role: 'maintainer', providerId: 'github', account: 'alice', prNumber: 55, linkedIssues: [66], baseSha: '0000000', verifiedCmd: 'node t.mjs', untrustedScan: { clean: true, warnings: [] } },
+        ledger: { taskId: 't-cyc', role: 'maintainer', providerId: 'github', account: 'alice', prNumber: 55, linkedIssues: [66], baseSha: '0000000', baseBranch: 'main', verifiedCmd: 'node t.mjs', untrustedScan: { clean: true, warnings: [] } },
         round: 1, verdict: 'changes', headSha: '1111111', reviewerId: 'rev-1', implementerId: 'impl-1',
         empiricalSummary: '复现失败', summary: '需补空值保护', stopLoss: false, stopReasons: [],
         mustFixList: [{ id: 'M1', fingerprint: 'fp1', criterion: 'C1', file: 'a.mjs', line: 3, summary: 'C1 空值崩溃' }],
-        shouldFixList: [],
-        opts: { _ghClient: ownCli, _ghProbe: { env: { providerId: 'github', trackB: { tier: 'gh-cli', login: 'alice' } }, client: ownCli }, artifacts: pairArts, note: '整体结构清晰，补齐边界守卫后即可放行。' },
+        shouldFixList: [], artifacts: [pairArts[1]],
+        opts: { _ghClient: ownCli, _ghProbe: { env: { providerId: 'github', trackB: { tier: 'gh-cli', login: 'alice' } }, client: ownCli }, note: '整体结构清晰，补齐边界守卫后即可放行。' },
       })
       const r1PrCmt = posted.find((c) => c.number === 55)?.body ?? ''
       const r1IssCmt = posted.find((c) => c.number === 66)?.body ?? ''
@@ -758,6 +765,22 @@ export function registerCollabSyncCases(cases) {
       if (bodyPatchCount !== beforeExtPatches || !extRev.prBodyRefresh?.skipped || !extSub.skipped
         || !extCmt.includes('安全与供应链扫描') || !extCmt.includes('感谢贡献，麻烦将 CI 修改拆分。')) {
         return `外部/他人 PR 正文归属守卫失效：patches=${bodyPatchCount - beforeExtPatches}, rev=${JSON.stringify(extRev.prBodyRefresh)}, sub=${JSON.stringify(extSub)}`
+      }
+      // 4) SF1 归属补充：pr.headRepo 与 targetRepo 不一致或 role=inbound-external-pr 严格拒绝改写
+      if (canRefreshPrBodyByOwnership({ ledger: { taskId: 't-fk', role: 'maintainer' }, pr: { headRepo: 'forker/demo', author: 'alice' }, currentLogin: 'alice', targetRepo: 'acme/demo' }).allowed
+        || canRefreshPrBodyByOwnership({ ledger: { taskId: 't-inb', role: 'inbound-external-pr' }, pr: { author: 'alice' }, currentLogin: 'alice', targetRepo: 'acme/demo' }).allowed) {
+        return 'pr.headRepo 外部 fork 或 inbound-external-pr 角色未拦截 PR 正文改写'
+      }
+      // 5) M1 CLI 回归：flow submit 放行 --note，同时继续硬拦 submit --body 与 rework --note
+      const [cliNoteOk, cliBodyBlk, cliReworkNoteBlk] = await Promise.all([
+        runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['submit', '--task', 'nonexistent-cli-m1', '--note', '返工说明测试'], { cwd: dir }),
+        runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['submit', '--task', 'nonexistent-cli-m1', '--body', 'override'], { cwd: dir }),
+        runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['rework', '--task', 'nonexistent-cli-m1', '--note', 'bad'], { cwd: dir }),
+      ])
+      if (cliNoteOk.stderr.includes('BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER')
+        || cliBodyBlk.status !== 2 || !cliBodyBlk.stderr.includes('BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER')
+        || cliReworkNoteBlk.status !== 2 || !cliReworkNoteBlk.stderr.includes('BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER')) {
+        return `M1 CLI 门禁回归异常：note=${cliNoteOk.stderr} body=${cliBodyBlk.stderr} rework=${cliReworkNoteBlk.stderr}`
       }
     } finally { rmTree(dir) }
     return true

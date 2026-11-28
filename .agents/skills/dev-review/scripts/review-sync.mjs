@@ -261,20 +261,30 @@ function resolveFaultInjectionSummary(opts = {}, ledger = {}) {
   return '未触及高风险路径或未附额外故障注入摘要'
 }
 
-function collectReviewEvidenceArtifacts({ mainRoot, gitDir = null, ledger = {}, headSha = '', opts = {} } = {}) {
-  const explicit = Array.isArray(opts.artifacts) ? opts.artifacts.filter((r) => r && typeof r === 'object' && r.relPath) : []
+function collectReviewEvidenceArtifacts({ mainRoot, workTreeRoot = null, gitDir = null, ledger = {}, round = null, artifacts = [], opts = {} } = {}) {
+  const explicit = [
+    ...(Array.isArray(artifacts) ? artifacts : []),
+    ...(Array.isArray(opts.artifacts) ? opts.artifacts : []),
+    ...((Array.isArray(ledger?.rounds) ? ledger.rounds : []).find((r) => Number(r?.round) === Number(round))?.artifacts ?? []),
+  ].filter((r) => r && typeof r === 'object' && r.relPath)
   const effGitDir = gitDir
     ? (resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir)
     : (mainRoot ? (resolveCommonGitDir(mainRoot) ?? resolveGitDirFast(mainRoot)) : null)
   const ev = (effGitDir && ledger?.taskId) ? readVerificationEvidence(effGitDir, ledger.taskId) : null
-  const receipt = (effGitDir && ledger?.taskId)
-    ? readReceipt(resolveEmpiricalReceiptPath(effGitDir, ledger.taskId, headSha || ledger?.lastReview?.headSha || ''))
+  const reviewRoot = workTreeRoot || mainRoot || process.cwd()
+  const taskReceipt = (effGitDir && ledger?.taskId)
+    ? readReceipt(resolveEmpiricalReceiptPath({
+        gitDir: effGitDir, mode: 'task', task: ledger, prNo: ledger.prNumber ?? null, reviewRoot, baseRef: ledger.baseBranch ?? null,
+      }))
     : null
-  const merged = mergeArtifactRecords(
-    mergeArtifactRecords(ev?.artifacts ?? [], receipt?.artifacts ?? []),
-    explicit,
-  )
-  const visual = receipt?.visual ?? ev?.visual ?? null
+  const prReceipt = (effGitDir && ledger?.prNumber)
+    ? readReceipt(resolveEmpiricalReceiptPath({
+        gitDir: effGitDir, mode: 'pr', task: ledger, prNo: ledger.prNumber, reviewRoot, baseRef: ledger.baseBranch ?? null,
+      }))
+    : null
+  const receiptArtifacts = mergeArtifactRecords(taskReceipt?.artifacts ?? [], prReceipt?.artifacts ?? [])
+  const merged = mergeArtifactRecords(mergeArtifactRecords(ev?.artifacts ?? [], receiptArtifacts), explicit)
+  const visual = taskReceipt?.visual ?? prReceipt?.visual ?? ev?.visual ?? null
   return { artifacts: merged, visual }
 }
 
@@ -326,7 +336,7 @@ async function refreshPrLatestReviewStatusBody({
 export async function syncReviewToGitHub({
   mainRoot, workTreeRoot, ledger, round, verdict, headSha, reviewerId, implementerId,
   empiricalSummary: empiricalSummaryArg = '', summary: summaryArg = '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList = [],
-  rebuttedItems = [], resolvedItems = [], nextSteps = [], opts = {},
+  rebuttedItems = [], resolvedItems = [], nextSteps = [], artifacts = [], opts = {},
 }) {
   const prNum = parsePrNumber(ledger.prNumber)
   const issueNums = Array.isArray(ledger.linkedIssues)
@@ -342,7 +352,7 @@ export async function syncReviewToGitHub({
   const reviewNotes = String(opts?.reviewNotes ?? opts?.note ?? opts?.comment ?? '').trim()
   const securityScanSummary = resolveSecurityScanSummary(opts, ledger)
   const { artifacts: reviewArtifacts, visual: reviewVisual } = collectReviewEvidenceArtifacts({
-    mainRoot, gitDir: opts.gitDir ?? null, ledger, headSha, opts,
+    mainRoot, workTreeRoot, gitDir: opts.gitDir ?? null, ledger, round, artifacts, opts,
   })
   const isLocalBackendRole = ledger.role === 'local-only'
     || ledger.role === 'generic-git'

@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-29
 updated: 2026-11-29
 issue: 256
-pr: null
+pr: 258
 branch: feat/pr-issue-single-source-sync
 owner: planner-s4-collab
 plan_mode: interactive
@@ -27,7 +27,7 @@ high_risk_paths: [kit/skills/lib/, kit/skills/dev-flow/, kit/skills/dev-review/,
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块契约收敛与高风险 `kit/` 改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
-| 分支 / Issue / PR | `feat/pr-issue-single-source-sync` / #256 / 未关联 |
+| 分支 / Issue / PR | `feat/pr-issue-single-source-sync` / #256 / #258 |
 | 负责人 / 内审状态 | planner-s4-collab / `passed`（已按 Round 1 M1-M6 修订待复审） |
 | 规划态 | `interactive`（经独立 Critique 内审并 `approve` 后交由实施者 rebase 最新 `main` 开工） |
 | 关联 PRD / Todo | 无 / `docs/archive/todo/261129-issue256-pr-issue-single-source-sync-todo.md` |

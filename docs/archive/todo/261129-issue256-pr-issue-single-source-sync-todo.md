@@ -5,7 +5,7 @@ status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 256
-pr: null
+pr: 258
 branch: feat/pr-issue-single-source-sync
 owner: planner-s4-collab
 plan_mode: interactive
@@ -29,7 +29,7 @@ related_spec: ../specs/261129-issue256-pr-issue-single-source-sync-spec.md
 | 任务编号 | `pr-issue-single-source-sync` |
 | 负责人 / 审批 | planner-s4-collab / `false` |
 | 规划态 | `interactive`（已完成 Round 1 M1-M6 修订，待 Round 2 独立 Critique 复审并 `approve` 后等 Slice 3 合入 `main` 再 rebase 开工） |
-| 关联 Issue / PR / SPEC | #256 / 未关联 / `docs/archive/specs/261129-issue256-pr-issue-single-source-sync-spec.md` |
+| 关联 Issue / PR / SPEC | #256 / #258 / `docs/archive/specs/261129-issue256-pr-issue-single-source-sync-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与 `feat/pr-issue-single-source-sync` 最新提交，并在动手写业务代码前先 rebase 合入 Slice 3 后的最新 `main`。
 

@@ -9,6 +9,7 @@
 import { existsSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 
+import { renderLosslessCriteriaTable } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { buildSliceGraph, extractClaimedCriteria } from './doc-slice-graph.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
@@ -230,31 +231,11 @@ export function collectMasterIssueCriteriaState({
   })
 }
 
-function sanitizeCell(raw, maxLen = 120) {
-  const clean = String(raw ?? '').replace(/\r?\n/g, ' ').replace(/(?<!\\)\|/g, '\\|').trim()
-  if (clean.length <= maxLen) return clean
-  return `${clean.slice(0, maxLen - 1).trimEnd()}…`
-}
-
-/** 单源渲染验收清单进度表（供 PR 变更摘要与 Issue `pf:plan-summary` 共用，保持字段口径一致）。 */
-export function renderCriteriaProgressTable(critList = []) {
-  const list = (Array.isArray(critList) ? critList : [])
-    .map((c) => ({
-      id: String(c?.id ?? '').trim().toUpperCase(),
-      checked: Boolean(c?.checked),
-      text: String(c?.text ?? '').trim(),
-    }))
-    .filter((c) => c.id)
-    .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)))
-  if (list.length === 0) {
-    return { doneCount: 0, total: 0, summaryLine: '未定义 C1..Cn', tableLines: [], block: '' }
-  }
-  const doneCount = list.filter((c) => c.checked).length
-  const summaryLine = `${doneCount}/${list.length} 已完成（${list.map((c) => `${c.checked ? '[x]' : '[ ]'} ${c.id}`).join('、')}）`
-  const tableLines = [
-    '| 条款 | 状态 | 说明 |',
-    '| --- | --- | --- |',
-    ...list.map((c) => `| \`${c.id}\` | ${c.checked ? '[x]' : '[ ]'} | ${sanitizeCell(c.text || '-')} |`),
-  ]
-  return { doneCount, total: list.length, summaryLine, tableLines, block: tableLines.join('\n') }
+/** 单源渲染验收清单进度表（供 PR 变更摘要与 Issue `pf:plan-summary` 共用，委托 `collab-render.mjs` 零截断无损渲染）。 */
+export function renderCriteriaProgressTable(critList = [], opts = {}) {
+  return renderLosslessCriteriaTable({
+    criteria: critList,
+    mode: 'progress',
+    ...(opts && typeof opts === 'object' ? opts : {}),
+  })
 }

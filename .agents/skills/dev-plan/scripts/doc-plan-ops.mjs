@@ -24,6 +24,7 @@ import { readTaskLedger, recordPlanningProvenance, sanitizeTaskId, updateTaskLed
 import { parseIssueNumbers } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
 import { buildDuplicatePlanDocError, findDuplicatePlanDocs, indexPlanDocs } from '../../lib/plan-index.mjs'
+import { deriveEffectivePlanRemoteRole } from '../../lib/plan-sync.mjs'
 import { consumePreInitNotes, readPreInitState, resolveInheritedTriagePlanMode } from '../../lib/session-state.mjs'
 import { migrateVisualBriefOnInit, refreshVisualBriefForDoc, sanitizeBriefKey, upsertVisualBrief } from '../../lib/visual-brief.mjs'
 import { probeWorkspaceDocShape } from '../../lib/doc-shape.mjs'
@@ -536,8 +537,15 @@ export async function initDoc({
   }
   if (effTaskId && (effWorktree || !(effectiveKind === 'prd' && multiSpec))) {
     if (isGit) await ensureWorktreesIgnored(mainRoot, gitDir)
+    const derivedRemote = isGit
+      ? deriveEffectivePlanRemoteRole({ repoRoot: writeRoot, mainRoot, gitDir })
+      : { role: 'local-only', providerId: 'none' }
     await updateTaskLedger(mainRoot, effTaskId, (cur) => {
       const next = { ...cur }
+      const curRole = String(cur?.role ?? '').trim().toLowerCase()
+      const curProv = String(cur?.providerId ?? '').trim().toLowerCase()
+      if ((!curRole || curRole === 'local-only') && derivedRemote.role !== 'local-only') next.role = derivedRemote.role
+      if ((!curProv || curProv === 'none') && derivedRemote.providerId !== 'none') next.providerId = derivedRemote.providerId
       for (const item of planned) {
         if (item.kind === 'prd') next.prdFile = item.file
         else if (item.kind === 'spec') next.specFile = item.file
@@ -562,6 +570,8 @@ export async function initDoc({
       createIfMissing: true,
       defaults: {
         taskId: effTaskId, slug: safeSlug,
+        role: derivedRemote.role,
+        providerId: derivedRemote.providerId,
         ...(briefMigration?.briefKey ? { briefKey: briefMigration.briefKey } : {}),
         isolation: effWorktree ? 'worktree' : null,
         worktreePath: effWorktree ? planningWorktreeRel : null,

@@ -22,6 +22,20 @@ export { SYNTHETIC_OBSERVATION_TEXTS, isNonUiVisualAsset, isUiVisualFileCandidat
 /** 单个附件体积上限：超过它就不再是「实证产物」，而是留下来的临时大二进制。 */
 export const ARTIFACT_MAX_BYTES = 50 * 1024 * 1024
 
+const ARTIFACT_STAGE_PREFIX_RE = /^(before|after):(.+)$/i
+
+/** 解析 `--artifact` 可选 `before:` / `after:` 阶段前缀（默认 `after`，绝不误拆 Windows `C:\...` 盘符路径）。 */
+export function parseArtifactStageInput(raw) {
+  const trimmed = String(raw ?? '').trim()
+  const m = ARTIFACT_STAGE_PREFIX_RE.exec(trimmed)
+  if (!m) return { stage: 'after', path: trimmed }
+  return { stage: m[1].toLowerCase(), path: m[2].trim() }
+}
+
+function normStage(stage) {
+  return String(stage ?? 'after').trim().toLowerCase() === 'before' ? 'before' : 'after'
+}
+
 function normRel(p) {
   return posixPath(String(p ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
 }
@@ -53,7 +67,8 @@ function resolveArtifactRel(repoRoot, rawPath) {
  * 目录、空文件、不存在三者各自给出可执行的修正提示，绝不退化成「跳过」。
  */
 export function resolveArtifactRecord(repoRoot, rawPath, capturedAt = new Date().toISOString()) {
-  const located = resolveArtifactRel(repoRoot, rawPath)
+  const parsed = parseArtifactStageInput(rawPath)
+  const located = resolveArtifactRel(repoRoot, parsed.path)
   if (!located) {
     return { ok: false, code: 'BLOCKED_ARTIFACT_INVALID', reason: '--artifact 传入了空路径，请给出实证附件的真实路径。' }
   }
@@ -100,6 +115,7 @@ export function resolveArtifactRecord(repoRoot, rawPath, capturedAt = new Date()
     ok: true,
     record: {
       relPath: located.relPath,
+      stage: parsed.stage,
       bytes: st.size,
       sha256Prefix: String(digest ?? '').slice(0, 12),
       capturedAt: String(capturedAt),
@@ -117,11 +133,12 @@ export function normalizeArtifactRecords({ repoRoot = null, artifacts = [], capt
   for (const raw of Array.isArray(artifacts) ? artifacts : []) {
     const res = resolveArtifactRecord(repoRoot, raw, stamp)
     if (!res.ok) {
-      errors.push({ path: normRel(raw), code: res.code, message: res.reason })
+      errors.push({ path: normRel(parseArtifactStageInput(raw).path), code: res.code, message: res.reason })
       continue
     }
-    if (seen.has(res.record.relPath)) continue
-    seen.add(res.record.relPath)
+    const dedupKey = `${normStage(res.record.stage)}:${res.record.relPath}`
+    if (seen.has(dedupKey)) continue
+    seen.add(dedupKey)
     records.push(res.record)
   }
   return { ok: errors.length === 0, records, errors, error: errors[0]?.message ?? null, code: errors[0]?.code ?? null }
@@ -272,20 +289,23 @@ export function evaluateStoredVisualEvidence({ evidence = null, policy = null, h
   return { ok: true, code: null, reason: null, unclaimed: true, uiFiles }
 }
 
-/** 合并新旧附件记录：同一 relPath 以最新一次为准并保留同指纹已上传缓存，按路径稳定排序。 */
+/** 合并新旧附件记录：按 `stage:relPath` 归并以最新一次为准并保留同指纹已上传缓存，按路径稳定排序。 */
 export function mergeArtifactRecords(previous = [], next = []) {
-  const byPath = new Map()
+  const byKey = new Map()
   for (const rec of [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(next) ? next : [])]) {
     const relPath = posixPath(String(rec?.relPath ?? '')).trim()
     if (!relPath) continue
-    const prev = byPath.get(relPath)
+    const stage = normStage(rec?.stage)
+    const key = `${stage}:${relPath}`
+    const prev = byKey.get(key)
     const sha = String(rec.sha256Prefix ?? prev?.sha256Prefix ?? '')
     const sameHash = Boolean(prev && sha && prev.sha256Prefix === sha)
     const stagedPath = rec.stagedPath ?? (sameHash ? prev?.stagedPath : undefined)
     const observation = rec.observation ?? (sameHash ? prev?.observation : undefined)
     const uploaded = rec.uploaded ?? (sameHash ? prev?.uploaded : undefined)
-    byPath.set(relPath, {
+    byKey.set(key, {
       relPath,
+      stage,
       bytes: Number(rec.bytes ?? prev?.bytes ?? 0),
       sha256Prefix: sha,
       capturedAt: String(rec.capturedAt ?? prev?.capturedAt ?? ''),
@@ -295,7 +315,7 @@ export function mergeArtifactRecords(previous = [], next = []) {
       ...(uploaded && typeof uploaded === 'object' ? { uploaded } : {}),
     })
   }
-  return [...byPath.values()].sort((a, b) => a.relPath.localeCompare(b.relPath))
+  return [...byKey.values()].sort((a, b) => a.relPath.localeCompare(b.relPath) || (a.stage === 'before' ? -1 : 1) - (b.stage === 'before' ? -1 : 1))
 }
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i
@@ -487,6 +507,13 @@ function escapeMdCell(raw, maxLen = 80) {
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean
 }
 
+function resolveUploadedImageMarkdown(rec, base) {
+  const md = String(rec?.uploaded?.markdown ?? '').trim()
+  if (md && /^!\[/.test(md)) return md
+  if (rec?.uploaded?.url && IMAGE_EXT_RE.test(base)) return `![${base}](${rec.uploaded.url})`
+  return null
+}
+
 export function formatArtifactEvidenceLines({ records = [], visual = null } = {}) {
   const lines = []
   const list = Array.isArray(records) ? records : []
@@ -494,19 +521,43 @@ export function formatArtifactEvidenceLines({ records = [], visual = null } = {}
     lines.push('', '| 实证附件 | 字节数 | 校验指纹 | 实证观察摘要 | 附件展示 |', '| --- | --- | --- | --- | --- |')
     const defaultObs = visual?.observation
       || (visual?.blockedReason ? `环境阻塞：${visual.blockedReason}` : '已验非空常规文件')
+    const beforeImages = []
+    const afterImages = []
     for (const rec of list) {
       const name = posixPath(String(rec.relPath ?? '(unknown)'))
       const base = basename(name)
+      const stage = normStage(rec.stage)
+      const stageLabel = stage === 'before' ? '改前' : '改后'
       const obsCell = escapeMdCell(rec.observation || defaultObs, 80)
-      let displayCell = `仅本地元数据（\`${base}\`）`
-      if (rec.uploaded?.markdown) {
-        displayCell = String(rec.uploaded.markdown).replace(/\|/g, '\\|')
+      const imgMd = resolveUploadedImageMarkdown(rec, base)
+      let displayCell = `仅本地元数据（${stageLabel} · \`${base}\`）`
+      if (imgMd) {
+        displayCell = `已上传（${stageLabel}，见下方实证大图）`
+        if (stage === 'before') beforeImages.push({ base, md: imgMd })
+        else afterImages.push({ base, md: imgMd })
+      } else if (rec.uploaded?.markdown) {
+        displayCell = `${stageLabel} · ${String(rec.uploaded.markdown).replace(/\|/g, '\\|')}`
       } else if (rec.uploaded?.url) {
-        displayCell = IMAGE_EXT_RE.test(base) ? `![${base}](${rec.uploaded.url})` : `[${base}](${rec.uploaded.url})`
+        displayCell = `${stageLabel} · [${base}](${rec.uploaded.url})`
       }
-      lines.push(`| \`${name}\` | ${Number(rec.bytes ?? 0)} | \`${String(rec.sha256Prefix ?? '')}\` | ${obsCell} | ${displayCell} |`)
+      lines.push(`| ${stageLabel} · \`${name}\` | ${Number(rec.bytes ?? 0)} | \`${String(rec.sha256Prefix ?? '')}\` | ${obsCell} | ${displayCell} |`)
     }
     lines.push('', `- **实证附件合计**：${list.length} 个（元数据登记在仓外 \`evidence.json\`，不改动被跟踪文件）`)
+
+    if (beforeImages.length > 0 && afterImages.length > 0) {
+      lines.push('', '| 改前实证 | 改后实证 |', '| --- | --- |')
+      const rows = Math.max(beforeImages.length, afterImages.length)
+      for (let i = 0; i < rows; i += 1) {
+        const left = beforeImages[i] ? beforeImages[i].md.replace(/\|/g, '\\|') : '-'
+        const right = afterImages[i] ? afterImages[i].md.replace(/\|/g, '\\|') : '-'
+        lines.push(`| ${left} | ${right} |`)
+      }
+    } else if (afterImages.length > 0 || beforeImages.length > 0) {
+      const imgs = afterImages.length > 0 ? afterImages : beforeImages
+      const label = afterImages.length > 0 ? '改后实证' : '改前实证'
+      lines.push('', `**${label}大图展示**`, '')
+      for (const img of imgs) lines.push(img.md)
+    }
   }
   if (visual?.required) {
     const touch = `涉及界面资源 ${visual.uiFiles.slice(0, 5).join(', ')}${visual.uiFiles.length > 5 ? ' 等' : ''}`

@@ -428,6 +428,20 @@ export function createProviderClient({
     return res.ok ? { ok: true, number: num, base } : { ok: false, status: res.status, error: errOf(res, 'update-pr-base-failed') }
   }
 
+  const updatePrBodyImpl = async (arg1, maybeNumber, maybeBody) => {
+    const cfg = (arg1 && typeof arg1 === 'object')
+      ? { repo: slugOf(arg1.repo), number: arg1.number ?? arg1.prNumber, body: arg1.body }
+      : { repo: slugOf(arg1), number: maybeNumber, body: maybeBody }
+    const num = Number(cfg.number)
+    if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body == null) return { ok: false, error: 'missing-repo-number-or-body' }
+    const normBody = String(cfg.body).replace(/\r\n/g, '\n')
+    const res = isGitLabLike
+      ? await apiCall('PUT', `${basePathOf(cfg.repo)}/merge_requests/${num}`, { body: { description: normBody } })
+      : await apiCall('PATCH', `${basePathOf(cfg.repo)}/pulls/${num}`, { body: { body: normBody } })
+    if (!res.ok) return { ok: false, status: res.status, error: errOf(res, 'update-pr-body-failed') }
+    return { ok: true, number: res.data?.iid ?? res.data?.number ?? num, body: res.data?.description ?? res.data?.body ?? normBody }
+  }
+
   const mergePrImpl = async ({ repo, number, method = 'merge', sha } = {}) => {
     const slug = slugOf(repo)
     const num = Number(number)
@@ -680,6 +694,7 @@ export function createProviderClient({
     listOpenPrsByBase: listOpenPrsByBaseImpl,
     createPr: createPrImpl,
     updatePrBase: updatePrBaseImpl,
+    updatePrBody: updatePrBodyImpl,
     mergePr: mergePrImpl,
     closePr: closePrImpl,
     listComments: listCommentsImpl,

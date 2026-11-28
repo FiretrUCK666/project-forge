@@ -241,11 +241,11 @@ export function registerConvS1MergeCases(cases) {
       }, roots))
       if (mergeOut.res.exitCode !== 0) return `merge 失败：exit=${mergeOut.res.exitCode} err=${mergeOut.stderr} out=${mergeOut.stdout}`
 
-      // 验证 #827(b): #180 已评论提及 PR #20 并关闭，已 CLOSED 的 #181 未重复关闭
+      // 验证 #827(b): #180 已评论提及 #20（零硬编码 PR #20）并关闭，已 CLOSED 的 #181 未重复关闭
       if (!closedNums.includes(174) || !closedNums.includes(180) || closedNums.includes(169) || closedNums.includes(181)) {
         return `merge 关闭决策错误：closedNums=${JSON.stringify(closedNums)}`
       }
-      if (!comments.some((c) => c.number === 180 && c.body.includes('PR #20')) || comments.some((c) => c.number === 181)) {
+      if (!comments.some((c) => c.number === 180 && c.body.includes('#20') && !c.body.includes('PR #20')) || comments.some((c) => c.number === 181)) {
         return `升级工单评论错误：${JSON.stringify(comments)}`
       }
       // 验证 #827(c): PR #20 与子单 #174 清除 5 个过渡标签但保留其他标签；总控 #169 保留 planning

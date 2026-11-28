@@ -769,6 +769,7 @@ export {
   displayWidth,
   evaluateCoupledSync,
   formatAttribution,
+  formatChangeRef,
   MERMAID_LIMITS,
   parseCoupledSyncRules,
   resolveRepoCustomDocTemplate,

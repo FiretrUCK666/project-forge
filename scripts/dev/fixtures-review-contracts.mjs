@@ -490,7 +490,8 @@ cases.push(['Case 2 条款截断/全角/跨端回退与单源评论瘦身去噪�
       || !remoteIssBody.includes('远端异步条款一')
       || remoteIssBody.includes('详见 PR #50')
       || remoteIssBody.includes('（待确认勾选）')
-      || !remoteIssBody.includes('PR #50')) {
+      || remoteIssBody.includes('PR #50')
+      || !remoteIssBody.includes('- **关联变更**：#50')) {
       return `远端 backend.getIssue 回退或 PR/Issue 全量证据对等断言失败：calls=${getIssueCalls}\nPR:\n${remotePrBody}\nISS:\n${remoteIssBody}`
     }
 
@@ -558,7 +559,7 @@ cases.push(['Case 2 条款截断/全角/跨端回退与单源评论瘦身去噪�
       empiricalSummary: '实测退出码 0',
       prNum: 88,
     })
-    if (compactDirect.includes('#### 验收标准逐条核对') || !compactDirect.includes('PR #88') || compactDirect.includes('止损记录')) {
+    if (compactDirect.includes('#### 验收标准逐条核对') || compactDirect.includes('PR #88') || !compactDirect.includes('#88') || compactDirect.includes('止损记录')) {
       return `renderReviewSection({ isFull: false }) 紧凑指针摘要异常：\n${compactDirect}`
     }
 

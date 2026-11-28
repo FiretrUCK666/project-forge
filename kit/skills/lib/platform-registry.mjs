@@ -58,6 +58,12 @@ export const PR_TEMPLATE_PATHS = Object.freeze([
   '.gitlab/merge_request_templates/Default.md',
 ])
 
+/** 托管平台多模板目录候选单源（当上述单文件不存在时按目录查找 default.md 或字典序首份 .md）。 */
+export const PR_TEMPLATE_DIRS = Object.freeze([
+  '.github/PULL_REQUEST_TEMPLATE',
+  '.gitlab/merge_request_templates',
+])
+
 export const GENERIC_GIT_PROVIDER = Object.freeze({
   id: 'generic-git',
   label: 'Generic Git Remote',

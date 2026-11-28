@@ -72,7 +72,7 @@ export class RemoteApiBackend {
   }
 
   async claimTask({
-    taskId, issue, issues, prNumber, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch,
+    taskId, issue, issues, prNumber, prUrl = null, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch,
     takeover = false, reason = '', previousActor = null, previousAccount = null, previousVerifiedPlatformLogin = false, previousAgent = null, labels = ['in-progress'],
   } = {}) {
     const issueList = Array.isArray(issues) ? issues : (issue !== undefined && issue !== null ? [issue] : [])
@@ -82,7 +82,7 @@ export class RemoteApiBackend {
       action: takeover ? 'takeover' : 'claim',
       taskId, account, verifiedPlatformLogin, agent, actor, actorDisplay, branch,
       previousActor, previousAccount, previousVerifiedPlatformLogin, previousAgent,
-      reason, issues: issueList, prNumber, prRefPrefix: this.prRefPrefix, capabilities: this.capabilities,
+      reason, issues: issueList, prNumber, prUrl, prRefPrefix: this.prRefPrefix, capabilities: this.capabilities,
     })
     const effectiveAgent = agent ?? actor ?? null
     const baseState = {
@@ -201,6 +201,9 @@ export class RemoteApiBackend {
   }
   updatePrBase({ repo, number, base } = {}) {
     return this._call('updatePrBase', [{ repo: repo ?? this.targetRepo, number, base }])
+  }
+  updatePrBody({ repo, number, body } = {}) {
+    return this._call('updatePrBody', [{ repo: repo ?? this.targetRepo, number, body }], { ok: false, skipped: true, reason: 'client-unsupported' })
   }
   getPr(repoOrOpts, number) {
     const parsed = normalizeGetPrArgs(repoOrOpts, number)

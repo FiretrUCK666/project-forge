@@ -33,7 +33,7 @@ import {
 } from './triage-rules.mjs'
 import { collectMarkdownFiles, listDocs, runRepoDocsAudit } from './doc-audit-repo.mjs'
 import {
-  candHasNewAnnotation, collectPlaceholderErrors, extractFrontmatterIssueInt,
+  candHasNewAnnotation, collectFrontmatterPlaceholderErrors, collectPlaceholderErrors, extractFrontmatterIssueInt,
   extractLinePathCandidates, findFmKeyLine, resolveDocBodyPathCandidate,
 } from './doc-audit-helpers.mjs'
 
@@ -317,10 +317,7 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
         errors.push({ code: 'FRONTMATTER_INVALID', line: 1, message: se, fixHint: '请修复头部 YAML Frontmatter（`--- ... ---` 与 `key: value` 语法）。' })
       }
     } else if (fm.hasFrontmatter) {
-      for (const [k, v] of Object.entries(fm.data)) {
-        if (k === 'critique_anchors' || k === 'critique_rounds' || k === 'critique_override' || k === 'critique_findings') continue
-        if (typeof v === 'string') collectPlaceholderErrors(v, v, findFmKeyLine(lines, fmEndIdx, k), errors)
-      }
+      collectFrontmatterPlaceholderErrors(fm.data, lines, fmEndIdx, errors)
       if (!fm.data.kind) {
         errors.push({ code: 'FRONTMATTER_INVALID', line: 1, message: 'YAML Frontmatter 缺少 `kind` 字段（prd | spec | todo）', fixHint: `请在头部 Frontmatter 补充 \`kind: ${docType}\`。` })
       } else if (fm.data.kind !== docType) {

@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-29
 updated: 2026-11-29
 issue: 257
-pr: null
+pr: 259
 branch: feat/concurrency-perf-deentropy
 owner: planner-s5-arch
 plan_mode: interactive
@@ -30,7 +30,7 @@ depends_on: []
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块并发原语、门禁增强、宿主无关验证契约与全仓减法重构；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
-| 分支 / Issue / PR | `feat/concurrency-perf-deentropy` / #257 / 未关联 |
+| 分支 / Issue / PR | `feat/concurrency-perf-deentropy` / #257 / #259 |
 | 负责人 / 内审状态 | planner-s5-arch / `passed`（Round 1 5 项 Major 与 5 项 Minor 已全量修订，待 Round 2 复审） |
 | 规划态 | `interactive`（本切片基于 `main @ 81238c3` 全量法医审计与 Round 1 Critique 盲审意见定案，待 Round 2 复审与维护者批准） |
 | 关联 PRD / Todo | 无（单切片独立闭环） / `docs/archive/todo/261129-issue257-concurrency-perf-deentropy-todo.md` |

@@ -5,7 +5,7 @@ status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 257
-pr: null
+pr: 259
 branch: feat/concurrency-perf-deentropy
 owner: planner-s5-arch
 plan_mode: interactive
@@ -29,7 +29,7 @@ related_spec: ../specs/261129-issue257-concurrency-perf-deentropy-spec.md
 | 任务编号 | `concurrency-perf-deentropy` |
 | 负责人 / 审批 | planner-s5-arch / `false` |
 | 规划态 | `interactive`（Round 1 5 Major + 5 Minor 已修清，待 Round 2 复审与维护者批准，且等 Slice 3 与 Slice 4 合入 `main` 后 rebase 开工） |
-| 关联 Issue / PR / SPEC | #257 / 未关联 / `docs/archive/specs/261129-issue257-concurrency-perf-deentropy-spec.md` |
+| 关联 Issue / PR / SPEC | #257 / #259 / `docs/archive/specs/261129-issue257-concurrency-perf-deentropy-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交，并确认 Slice 3 与 Slice 4 已合入 `main` 且已执行 `git rebase main`。
 

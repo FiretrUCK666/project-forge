@@ -249,7 +249,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
 
   const heroHtml = `<section class="pf-hero-strip"><div>`
     + `<div class="pf-eyebrow-row"><span class="pf-eyebrow">${escapeHtml(eyebrow)}</span>${critiquePillHtml}</div>`
-    + `<h2 class="pf-h1">${escapeHtml(model?.repoName || model?.title || '变更蓝图')}</h2>`
+    + `<h2 class="pf-h1">${escapeHtml(model?.briefTitle || model?.title || model?.repoName || '变更蓝图')}</h2>`
     + `<p class="pf-subtitle">${escapeHtml(headline)}</p>`
     + `<div class="pf-hero-actions"><button id="btn-jump-diff-tree" class="pf-btn-primary" type="button">在架构图中高亮改动 -&gt;</button>${cardNodes.length > 0 ? '<button id="btn-jump-bp-work" class="pf-btn-sec" type="button" data-jump-bp-work="1">定位变更切片工作区</button>' : ''}</div>`
     + `</div><div class="pf-stat-grid">`
@@ -345,13 +345,14 @@ export function renderBlueprintLandingHtml(model, verdict) {
   const criteriaHtml = criteriaList.length > 0
     ? (() => {
         const doneCount = criteriaList.filter((c) => c.checked).length
+        const pct = criteriaList.length > 0 ? Math.round((doneCount / criteriaList.length) * 100) : 0
         const openAttr = criteriaList.length <= 5 ? ' open' : ''
         const rows = criteriaList.map((c) => {
           const stCls = c.checked ? 'pf-crit-st is-done' : 'pf-crit-st'
           const stLbl = c.checked ? '已完成' : '待实现'
           return `<li class="pf-crit-row"><span class="pf-tag-crit">${escapeHtml(c.id)}</span><span class="${stCls}">${stLbl}</span><span class="pf-crit-txt">${escapeHtml(c.text)}</span></li>`
         }).join('')
-        return `<section class="pf-brief-sec pf-criteria-sec"><details class="pf-criteria-fold"${openAttr}><summary class="pf-criteria-sum"><span>冻结验收标准清单</span><span class="mono-id">已完成 ${doneCount} / 共 ${criteriaList.length} 条</span></summary><ul class="pf-criteria-list">${rows}</ul></details></section>`
+        return `<section class="pf-brief-sec pf-criteria-sec"><details class="pf-criteria-fold"${openAttr}><summary class="pf-criteria-sum"><span>冻结验收标准清单</span><span class="pf-crit-meta"><span class="pf-crit-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="mono-id">已完成 ${doneCount} / 共 ${criteriaList.length} 条</span></span></summary><ul class="pf-criteria-list">${rows}</ul></details></section>`
       })()
     : ''
 
@@ -422,7 +423,7 @@ export function renderPrototypeSwitcher(prototypes = []) {
 
 export function renderDialogsHtml() {
   return [
-    '<div id="prompt-dialog" class="pf-dialog" role="dialog" aria-modal="true" aria-labelledby="prompt-dialog-title" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3 id="prompt-dialog-title">向 AI 提问</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">关闭</button></div><div id="qa-intent-row" class="pf-intent-row"><button type="button" class="pf-intent-chip is-active" data-qa-intent="boundary">解释边界</button><button type="button" class="pf-intent-chip" data-qa-intent="impact">查波及面</button><button type="button" class="pf-intent-chip" data-qa-intent="test">补测试</button><button type="button" class="pf-intent-chip" data-qa-intent="split">拆分方案</button></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="可在此补充追问或修改上下文..."></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>当前环境不支持自动复制，请全选下方内容复制：</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">复制提问内容</button></div></div></div>',
+    '<div id="prompt-dialog" class="pf-dialog" role="dialog" aria-modal="true" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3>向 AI 提问</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">关闭</button></div><div id="qa-intent-row" class="pf-intent-row"></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="补充追问或修改上下文..."></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>请全选下方内容复制：</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">复制提问内容</button></div></div></div>',
     '<button id="pf-selection-float" class="pf-btn-primary pf-selection-float" type="button" hidden>提问选中内容</button>',
     '<div id="pf-toast" class="pf-toast" hidden></div>',
   ].join('\n')

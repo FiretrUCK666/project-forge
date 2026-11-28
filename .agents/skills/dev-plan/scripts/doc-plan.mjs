@@ -60,7 +60,7 @@ import { approveSpec, clarifyDoc, initDoc, sliceSpec, supersedeSpec } from './do
 import {
   isValidPlanMode, normalizePlanMode, PLAN_MODES,
 } from '../../lib/pending-decisions.mjs'
-import { refreshVisualBriefForDoc } from '../../lib/visual-brief.mjs'
+import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
 
 export { auditDoc, auditRepoDocs, listDocs, stripCritiqueMeta, triageTask }
 
@@ -121,7 +121,7 @@ function printHelp() {
     '子命令：',
     '  next               [--file <docPath>] [--task <id>] [--plan-only] [--handoff] [--json]',
     '  note               [--topic <主题>] [--fact <k=v>...] [--resolve <问题>...] [--drop <键或问题>...] [--reset] [--decision <结论>] [--dead-end <已证伪死路>...] [--exclude <不做项>...] [--anchor <锚点>...] [--open <问题>...] [--json]',
-    '  brief              [--topic <主题>] [--task <id>] [--title <标题>] [--verdict <结论>] [--affected-feature <模块或改前改后>...] [--add-feature "<id|domain|title|summary>"...] [--remove-feature "<id|reason>"...] [--flow-delta <变化>...] [--prototype "<标题>=<路径或URL>"...] [--select-prototype <id>] [--source-skill <名称>] [--pr-diff-base <ref>] [--parent-brief <key>] [--confirm] [--open-browser] [--json]',
+    '  brief              [--topic <主题>] [--task <id>] [--title <标题>] [--verdict <结论>] [--affected-feature <模块或改前改后>...] [--add-feature "<id|domain|title|summary>"...] [--remove-feature "<id|reason>"...] [--flow-delta <变化>...] [--prototype "<标题>=<路径或URL>"...] [--remove-prototype <id>...] [--select-prototype <id>] [--source-skill <名称>] [--pr-diff-base <ref>] [--parent-brief <key>] [--confirm] [--open-browser] [--json]',
     '  triage             --summary <文本> [--files <n>] [--paths a,b] [--touches-contract] [--conflicts-tdd] [--doc-only] [--bugfix] [--plan-mode interactive | autonomous] [--topic <主题>] [--fact <k=v>...] [--resolve <问题>...] [--drop <键或问题>...] [--reset] [--decision <结论>] [--dead-end <已证伪死路>...] [--exclude <不做项>...] [--anchor <锚点>...] [--open <问题>...] [--json]',
     '  init               --kind <prd|spec|todo|tdd|pair|all> --slug <slug> --title <标题> --agent <id> [--topic <主题>] [--allow-open-draft] [--spec-slug <slug>] [--scope <路径>...] [--criteria <条款>...] [--depends-on <切片>...] [--issue <N>] [--task <id>] [--case <1..5>] [--multi-spec] [--host-mode <m>] [--human-approved] [--milestone <m>] [--prd <path>] [--spec <path>] [--plan-mode interactive | autonomous] [--worktree | --in-place] [--no-prune] [--json]',
     '  slice              --prd <prdPath> --spec-slug <slug> --title <标题> [--kind <spec|pair>] [--scope <路径>...] [--criteria <条款>...] [--depends-on <切片>...] [--issue <N>] [--task <id>] [--agent <id>] [--host-mode <m>] [--topic <主题>] [--allow-open-draft] [--worktree | --in-place] [--json]',
@@ -164,7 +164,7 @@ async function main(argv) {
       subcommands: SUBCOMMANDS,
       booleanFlags: ['touches-contract', 'conflicts-tdd', 'doc-only', 'bugfix', 'force', 'approve', 'implemented', 'include-master-prd', 'no-prune', 'human-approved', 'worktree', 'in-place', 'multi-spec', 'handoff', 'plan-only', 'run-commands', 'reset', 'allow-open-draft', 'confirm', 'open-browser'],
       valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
-      multiFlags: ['findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
+      multiFlags: ['findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'remove-prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
       aliases: { type: 'kind', owner: 'agent' },
       flagPresets: { 'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true } },
       usageHint: `doc-plan.mjs <${SUBCOMMANDS.join('|')}>`,
@@ -260,13 +260,15 @@ async function main(argv) {
       res.concurrencyRadar = projectConcurrencyRadar(mainRoot, {
         currentTaskId: res.taskId ?? opts.task ?? null, currentWorkRoot: res.writeRoot ?? repoRoot, currentFiles: opts.scope ?? [],
       })
+      if (res.visualBrief?.htmlUri) {
+        res.showUserNotice = formatShowUserNotice({ stage: sub, brief: res.visualBrief, title: opts.title })
+      }
       const initNextSteps = [{ skill: 'dev-plan', text: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${res.file}"` }]
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, initNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`已生成 ${res.kind.toUpperCase()}：${res.files.join(', ')}（Planned at: ${res.plannedAt}${res.worktreePath ? `, worktree=${res.worktreePath}` : ''}）\n`)
-        if (res.visualBrief?.htmlUri) {
-          process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
-        }
+        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
+        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         const radarLines = formatConcurrencyRadarLines(res.concurrencyRadar)
         if (radarLines.length > 0) process.stdout.write(`${radarLines.join('\n')}\n`)
         const briefLines = formatContextBriefLines(res.contextBrief)
@@ -293,8 +295,12 @@ async function main(argv) {
         taskId: resolveDocTaskId(repoRoot, res.file, opts.task ?? null),
         issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
       })
+      if (res.visualBrief?.htmlUri) res.showUserNotice = formatShowUserNotice({ stage: 'clarify', brief: res.visualBrief })
       if (cli.json) process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
-      else process.stdout.write(`已写入澄清记录到 ${res.file}：${res.entry}${res.addedCriterion ? `（新增 ${res.addedCriterion.id}）` : ''}\n`)
+      else {
+        process.stdout.write(`已写入澄清记录到 ${res.file}：${res.entry}${res.addedCriterion ? `（新增 ${res.addedCriterion.id}）` : ''}\n`)
+        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
+      }
       return 0
     }
 
@@ -517,15 +523,15 @@ async function main(argv) {
         actor: res.reviewer, summary: res.summary ?? '', taskId: opts.task ?? null,
         issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
-      try {
-        const refreshed = refreshVisualBriefForDoc({ mainRoot, workRoot: repoRoot, file: res.file, taskId: opts.task ?? null })
-        if (refreshed?.summary) res.visualBrief = refreshed.summary
-      } catch { /* non-fatal */ }
+      const cpSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-pass', file: res.file, taskId: opts.task ?? null })
+      if (cpSync?.summary) res.visualBrief = cpSync.summary
+      if (cpSync?.showUserNotice) res.showUserNotice = cpSync.showUserNotice
       const passNext = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "${res.file}"`
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: passNext }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`Critique 通过记录已写入 ${res.file}（reviewer=${res.reviewer}, round=${res.round}, sha=${res.sha}）\n`)
-        if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
+        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
+        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         printNextStep([{ skill: 'dev-plan', text: passNext }], { repoRoot: mainRoot })
       }
       return 0
@@ -548,14 +554,14 @@ async function main(argv) {
         summary: res.summary || res.findings?.[0] || '', taskId: opts.task ?? null,
         issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
-      try {
-        const refreshed = refreshVisualBriefForDoc({ mainRoot, workRoot: repoRoot, file: res.file, taskId: opts.task ?? null })
-        if (refreshed?.summary) res.visualBrief = refreshed.summary
-      } catch { /* non-fatal */ }
+      const crSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-reject', file: res.file, taskId: opts.task ?? null })
+      if (crSync?.summary) res.visualBrief = crSync.summary
+      if (crSync?.showUserNotice) res.showUserNotice = crSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`${res.status}: ${res.file}（reviewer=${res.reviewer}, round=${res.round}, sha=${res.sha}）\n`)
-        if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
+        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
+        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         if (res.stopLossTriggered) process.stderr.write(`STOP_LOSS_ESCALATE: ${res.stopLossPacket?.reasons?.join('; ') || '3-round plan stop-loss triggered'} (exit 4)\n`)
         printNextStep([{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot })
       }
@@ -579,9 +585,13 @@ async function main(argv) {
         taskId: resolveDocTaskId(repoRoot, res.file, opts.task ?? null),
         issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
       })
+      const ccSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-continue', file: res.file, taskId: opts.task ?? null })
+      if (ccSync?.summary) res.visualBrief = ccSync.summary
+      if (ccSync?.showUserNotice) res.showUserNotice = ccSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`${res.status}: ${res.file}（sha=${res.sha}, reason=${res.continued.reason}, unlockApprove=false）\n`)
+        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
         printNextStep([{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot })
       }
       return 0
@@ -603,9 +613,13 @@ async function main(argv) {
         taskId: resolveDocTaskId(repoRoot, res.file, opts.task ?? null),
         issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
       })
+      const coSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-override', file: res.file, taskId: opts.task ?? null })
+      if (coSync?.summary) res.visualBrief = coSync.summary
+      if (coSync?.showUserNotice) res.showUserNotice = coSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`${res.status}: ${res.file}（sha=${res.sha}, reason=${res.override.reason}）\n`)
+        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
         printNextStep([{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot })
       }
       return 0
@@ -646,11 +660,13 @@ async function main(argv) {
       const approveNext = res.nextStep
         ? [{ skill: 'dev-flow', text: `规划已批准，移交 dev-flow 启动隔离工作区【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：${startHint}` }]
         : []
+      if (res.visualBrief?.htmlUri) res.showUserNotice = formatShowUserNotice({ stage: 'approve', brief: res.visualBrief })
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, approveNext, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`文档已切换为 ${res.status}：${res.file}（原状态：${res.previousStatus}）\n`)
         if (res.activatedTodos?.length > 0) process.stdout.write(`已联动激活配套 Todo：${res.activatedTodos.join(', ')}\n`)
-        if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
+        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
+        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         if (res.warning) process.stdout.write(`提示：${res.warning}\n`)
         if (approveNext.length > 0) printNextStep(approveNext, { repoRoot: mainRoot })
       }

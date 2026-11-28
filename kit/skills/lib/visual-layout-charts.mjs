@@ -2,6 +2,7 @@
 
 import {
   expandLayoutBounds,
+  fitTextToBoxWidth,
   kahnTopoSort,
   normalizeOrthogonalPoints,
   roundCoord,
@@ -60,7 +61,7 @@ export function layoutLifecycleDiagram(evidence, {
   const nodes = [], boxMap = new Map()
   spineIds.forEach((s, idx) => {
     const x = roundCoord(pad + idx * (nodeW + gapX))
-    const box = { id: s, label: s, shortLabel: truncateLabel(s, 16), onSpine: true, spineIndex: idx, x, y: spineY, w: nodeW, h: nodeH, cx: roundCoord(x + nodeW / 2), cy: roundCoord(spineY + nodeH / 2) }
+    const box = { id: s, label: s, shortLabel: fitTextToBoxWidth(s, nodeW, { fontSize: 12, padX: 16 }), onSpine: true, spineIndex: idx, x, y: spineY, w: nodeW, h: nodeH, cx: roundCoord(x + nodeW / 2), cy: roundCoord(spineY + nodeH / 2) }
     nodes.push(box); boxMap.set(s, box)
   })
   const maxOffCols = Math.max(4, Math.min(6, spineIds.length || 5))
@@ -69,7 +70,7 @@ export function layoutLifecycleDiagram(evidence, {
     const col = idx % maxOffCols, row = Math.floor(idx / maxOffCols)
     const x = roundCoord(pad + col * (nodeW + gapX))
     const y = roundCoord(branchY + row * (nodeH + offRowGap))
-    const box = { id: s, label: s, shortLabel: truncateLabel(s, 16), onSpine: false, spineIndex: -1, x, y, w: nodeW, h: nodeH, cx: roundCoord(x + nodeW / 2), cy: roundCoord(y + nodeH / 2) }
+    const box = { id: s, label: s, shortLabel: fitTextToBoxWidth(s, nodeW, { fontSize: 12, padX: 16 }), onSpine: false, spineIndex: -1, x, y, w: nodeW, h: nodeH, cx: roundCoord(x + nodeW / 2), cy: roundCoord(y + nodeH / 2) }
     nodes.push(box); boxMap.set(s, box)
   })
 
@@ -170,7 +171,7 @@ export function layoutDataflowDiagram(evidence, {
     groups.push({ id: `stage-col-${idx}`, title: `阶段 ${idx + 1}`, isContainer: true, x: gx, y: gy, w: colW, h: colH })
     byCol.get(c).sort((a, b) => a.id.localeCompare(b.id)).forEach((item, rIdx) => {
       const nx = roundCoord(gx + colPadX), ny = roundCoord(gy + colHeadH + rIdx * (nodeH + rowGap))
-      const node = { ...item, shortLabel: truncateLabel(item.label, 22), stageIndex: idx, x: nx, y: ny, w: nodeW, h: nodeH, cx: roundCoord(nx + nodeW / 2), cy: roundCoord(ny + nodeH / 2) }
+      const node = { ...item, shortLabel: fitTextToBoxWidth(item.label, nodeW, { fontSize: 12, padX: 16 }), stageIndex: idx, x: nx, y: ny, w: nodeW, h: nodeH, cx: roundCoord(nx + nodeW / 2), cy: roundCoord(ny + nodeH / 2) }
       nodes.push(node); boxMap.set(node.id, node)
     })
   })
@@ -241,7 +242,7 @@ export function layoutTimelineDiagram(evidence, {
     }
     const x = roundCoord(ax - cardW / 2), y = side === 'top' ? roundCoord(axisY - stemH - cardH) : roundCoord(axisY + stemH)
     lastRightBySide[side] = x + cardW
-    nodes.push({ id: ev.id, kind: ev.kind, date: ev.date, sha: ev.sha, label: ev.label, shortLabel: truncateLabel(ev.label, 20), side, anchorX: ax, anchorY: axisY, x, y, w: cardW, h: cardH, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + cardH / 2) })
+    nodes.push({ id: ev.id, kind: ev.kind, date: ev.date, sha: ev.sha, label: ev.label, shortLabel: fitTextToBoxWidth(ev.label, cardW, { fontSize: 12, padX: 20 }), side, anchorX: ax, anchorY: axisY, x, y, w: cardW, h: cardH, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + cardH / 2) })
     const stemPts = normalizeOrthogonalPoints([{ x: ax, y: side === 'top' ? roundCoord(y + cardH) : y }, { x: ax, y: axisY }])
     edges.push({ id: `tl-stem:${ev.id}`, fromId: ev.id, toId: `axis:${ev.id}`, points: stemPts, pathD: roundedOrthogonalPath(stemPts, 4) })
   })
@@ -272,10 +273,11 @@ export function layoutWaterfallDiagram(evidence, {
     const y = roundCoord(pad + headH + idx * (rowH + rowGap))
     const barX = roundCoord(Math.min(trackX + trackW - 4, trackX + (sp.startMs / totalMs) * trackW))
     const barW = roundCoord(Math.min(trackX + trackW - barX, Math.max(4, (sp.durationMs / totalMs) * trackW)))
+    const labelW = roundCoord(Math.max(60, labelColW - sp.depth * 12))
     return {
-      id: sp.id, label: sp.label, shortLabel: truncateLabel(sp.label, 20),
+      id: sp.id, label: sp.label, shortLabel: fitTextToBoxWidth(sp.label, labelW, { fontSize: 12, padX: 8 }),
       startMs: sp.startMs, durationMs: sp.durationMs, endMs: sp.endMs, depth: sp.depth,
-      labelX: roundCoord(pad + sp.depth * 12), labelW: roundCoord(Math.max(60, labelColW - sp.depth * 12)),
+      labelX: roundCoord(pad + sp.depth * 12), labelW,
       barX, barW, x: barX, y, w: barW, h: rowH, cx: roundCoord(barX + barW / 2), cy: roundCoord(y + rowH / 2),
     }
   })

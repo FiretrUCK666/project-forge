@@ -53,26 +53,66 @@ function parseScopeFilesFromFrontmatter(fmData) {
 function extractFileNotesFromTables(mdText) {
   const notes = new Map()
   let inFence = false
-  for (const rawLine of String(mdText ?? '').split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (/^(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence || !line.startsWith('|')) continue
+  let tableHeader = null
+  const lines = String(mdText ?? '').split(/\r?\n/)
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim()
+    if (/^(?:```|~~~)/.test(line)) { inFence = !inFence; tableHeader = null; continue }
+    if (inFence || !line.startsWith('|')) { tableHeader = null; continue }
     const cells = line.split('|').slice(1, -1).map((c) => c.trim())
-    if (cells.length < 3) continue
-    if (/^[-:\s]+$/.test(cells[0]) || /^(?:模块|文件|路径)/.test(cells[0])) continue
-    const kindCell = cleanMdInline(cells[1], 32)
-    if (!/(?:新增|修改|移除|删除|重构|升级|收口)/.test(kindCell)) continue
-    const summaryCell = cleanMdInline(cells[2], 0)
+    if (cells.length < 3) { tableHeader = null; continue }
+    if (cells.every((c) => /^[-:\s]+$/.test(c))) continue
+
+    // 表头驱动状态机：动态识别文件路径列、变更性质列与摘要职责列，兼容 3 列及 4+ 列变更表
+    const nextLine = (lines[i + 1] || '').trim()
+    const isHeaderRow = nextLine.startsWith('|') && nextLine.split('|').slice(1, -1).every((c) => /^[-:\s]+$/.test(c.trim()))
+    if (isHeaderRow || (!tableHeader && /^(?:模块|文件|路径|file|module|path)/i.test(cells[0]))) {
+      let fileColIdx = cells.findIndex((c) => /(?:模块|文件|路径|file|module|path)/i.test(c))
+      if (fileColIdx < 0) fileColIdx = 0
+      const kindColIdx = cells.findIndex((c, idx) => idx !== fileColIdx && /(?:变更性质|改动性质|性质|操作|类型|action|kind|change)/i.test(c))
+      let summaryColIdx = cells.findIndex((c, idx) => idx !== fileColIdx && idx !== kindColIdx && /(?:核心职责|改什么|变更内容|摘要|说明|职责|描述|summary|what|description)/i.test(c))
+      if (summaryColIdx < 0) {
+        summaryColIdx = kindColIdx >= 0 && kindColIdx + 1 < cells.length ? kindColIdx + 1 : (cells.length - 1)
+      }
+      tableHeader = { fileColIdx, kindColIdx, summaryColIdx }
+      continue
+    }
+
+    const fileIdx = tableHeader ? tableHeader.fileColIdx : 0
+    const kindIdx = tableHeader ? tableHeader.kindColIdx : 1
+    const sumIdx = tableHeader ? tableHeader.summaryColIdx : 2
+    if (fileIdx >= cells.length || sumIdx >= cells.length) continue
+    const kindCell = kindIdx >= 0 && kindIdx < cells.length ? cleanMdInline(cells[kindIdx], 32) : ''
+    if (kindIdx >= 0 && !/(?:新增|修改|移除|删除|重构|升级|收口|同步|add|mod|rem|upd)/i.test(kindCell)) continue
+    const summaryCell = cleanMdInline(cells[sumIdx], 0)
     if (!summaryCell) continue
-    const fileTokens = [...cells[0].matchAll(/`([^`]+)`/g)].map((m) => m[1])
-    const candidates = fileTokens.length > 0 ? fileTokens : cells[0].split(/[、,，\s]+/)
+    const rawFileCell = cells[fileIdx] || ''
+    const fileTokens = [...rawFileCell.matchAll(/`([^`]+)`/g)].map((m) => m[1])
+    const candidates = fileTokens.length > 0 ? fileTokens : rawFileCell.split(/[、,，\s]+/)
+    const isNewRow = /(?:新增|add)/i.test(kindCell)
     for (const cand of candidates) {
       const parsed = normScopeEntry(cand)
       if (!parsed || !parsed.rel.includes('.')) continue
-      if (!notes.has(parsed.rel)) notes.set(parsed.rel, { kind: kindCell, what: summaryCell })
+      if (!notes.has(parsed.rel)) notes.set(parsed.rel, { kind: kindCell || '修改', what: summaryCell, isNew: parsed.isNew || isNewRow })
     }
   }
   return notes
+}
+
+function extractImpactLinePaths(mdText) {
+  const out = []
+  const seen = new Set()
+  for (const rawLine of String(mdText ?? '').split(/\r?\n/)) {
+    const m = /^\s*-\s*\*\*(?:影响路径|涉及文件|变更文件)\*\*\s*[:：]\s*(.+)$/.exec(rawLine)
+    if (!m) continue
+    for (const tok of m[1].matchAll(/`([^`]+)`/g)) {
+      const parsed = normScopeEntry(tok[1])
+      if (!parsed || !parsed.rel.includes('.') || seen.has(parsed.rel)) continue
+      seen.add(parsed.rel)
+      out.push(parsed)
+    }
+  }
+  return out
 }
 
 function splitMarkdownSections(mdText) {
@@ -319,7 +359,7 @@ function synthesizeModuleChangeNote({ fid, entries, fileNotes, criteria }) {
 /**
  * 汇总匹配规划文档的自动投影结果：范围文件、模块映射、模块级改动说明、目标/非目标/决策与验收标准。
  */
-export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, manualFeatureChanges = {} }) {
+export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, manualFeatureChanges = {}, prDiff = null }) {
   const scopeEntries = []
   const seenScope = new Set()
   const fileNotes = new Map()
@@ -328,17 +368,20 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
   const decisions = []
   const criteriaById = new Map()
   let specSummaryLine = ''
+  const addScope = (se) => {
+    if (!se?.rel || seenScope.has(se.rel)) return
+    seenScope.add(se.rel)
+    scopeEntries.push(se)
+  }
 
   for (const d of relevantDocs) {
-    for (const se of parseScopeFilesFromFrontmatter(d.data)) {
-      if (!seenScope.has(se.rel)) {
-        seenScope.add(se.rel)
-        scopeEntries.push(se)
-      }
-    }
-    for (const [rel, info] of extractFileNotesFromTables(d.text).entries()) {
+    for (const se of parseScopeFilesFromFrontmatter(d.data)) addScope(se)
+    const tblNotes = extractFileNotesFromTables(d.text)
+    for (const [rel, info] of tblNotes.entries()) {
       if (!fileNotes.has(rel)) fileNotes.set(rel, info)
+      addScope({ rel, isNew: Boolean(info.isNew) })
     }
+    for (const imp of extractImpactLinePaths(d.text)) addScope(imp)
     const fields = extractStructuredFieldsFromDoc(d.text)
     goals.push(...fields.goals)
     nonGoals.push(...fields.nonGoals)
@@ -350,6 +393,10 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
         criteriaById.set(c.id, { id: c.id, text: cleanMdInline(c.text, 0), checked: Boolean(c.checked), source: d.rel })
       }
     }
+  }
+  for (const mf of Array.isArray(prDiff?.materialFiles) ? prDiff.materialFiles : []) {
+    const parsed = normScopeEntry(mf)
+    if (parsed) addScope(parsed)
   }
 
   const criteria = [...criteriaById.values()].sort((a, b) => criteriaOrderNum(a.id) - criteriaOrderNum(b.id))

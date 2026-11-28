@@ -3,6 +3,7 @@
 import {
   displayWidth,
   expandLayoutBounds,
+  fitTextToBoxWidth,
   kahnTopoSort,
   normalizeOrthogonalPoints,
   roundCoord,
@@ -16,7 +17,11 @@ export const MAX_TREE_NODES = 120
 export const MAX_ERD_NODES = 48
 export const MAX_CLASS_NODES = 60
 
-const measureTreeNodeWidth = (label, minW = 136, maxW = 220) => Math.max(minW, Math.min(maxW, 32 + displayWidth(truncateLabel(label, 24)) * 8))
+const treeRightReserve = (fileCount) => (Number(fileCount) > 1 ? Math.max(28, String(Number(fileCount)).length * 7 + 16) : 0)
+const measureTreeNodeWidth = (label, fileCount = 0, minW = 136, maxW = 220) => {
+  const reserve = treeRightReserve(fileCount)
+  return Math.max(minW, Math.min(maxW, 24 + reserve + displayWidth(truncateLabel(label, 24)) * 7.5))
+}
 
 function countRawTreeNodes(raw) {
   if (!raw || typeof raw !== 'object') return 0
@@ -67,10 +72,12 @@ export function layoutTreeDiagram(evidence, {
     const label = String(raw.name || raw.path || id).trim()
     const children = (Array.isArray(raw.children) ? raw.children : []).map((c) => buildInternal(c, depth + 1, id))
     const isLeaf = children.length === 0
+    const fileCount = Number(raw.fileCount) || (isLeaf ? 1 : 0)
+    const w = measureTreeNodeWidth(label, fileCount)
     return {
-      id, parentId, label, shortLabel: truncateLabel(label, 24), path: String(raw.path ?? ''),
-      isFile: Boolean(raw.isFile), fileCount: Number(raw.fileCount) || (isLeaf ? 1 : 0),
-      depth, w: measureTreeNodeWidth(label), h: isLeaf ? leafH : nodeH,
+      id, parentId, label, shortLabel: fitTextToBoxWidth(label, w, { fontSize: 12, padX: 20, rightReserve: treeRightReserve(fileCount) }), path: String(raw.path ?? ''),
+      isFile: Boolean(raw.isFile), fileCount,
+      depth, w, h: isLeaf ? leafH : nodeH,
       children, isStackedLeaf: false, x: 0, y: 0,
     }
   }
@@ -189,7 +196,7 @@ export function layoutErdDiagram(evidence, {
   const entMap = new Map()
   for (const e of entities) {
     const name = String(e?.name || '').trim()
-    if (name) entMap.set(name, { id: name, label: name, shortLabel: truncateLabel(name, 22), source: String(e.source || ''), fields: Array.isArray(e.fields) ? e.fields.map(String) : [] })
+    if (name) entMap.set(name, { id: name, label: name, shortLabel: fitTextToBoxWidth(name, cardW, { fontSize: 13, padX: 24 }), source: String(e.source || ''), fields: Array.isArray(e.fields) ? e.fields.map(String) : [] })
   }
   const totalBeforeTruncate = entMap.size
   const cap = Math.max(1, Number(maxNodes) || MAX_ERD_NODES)
@@ -303,7 +310,7 @@ export function layoutClassDiagram(evidence, {
       const rowOffsetX = pad + ((isOdd && subRow % 2 === 0) ? halfStep : 0)
       const x = roundCoord(rowOffsetX + subCol * (cardW + gapX))
       const y = roundCoord(curY + subRow * (cardH + gapY))
-      const node = { id: cls, label: cls, shortLabel: truncateLabel(cls, 22), layer, staggered: isOdd, x, y, w: cardW, h: cardH, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + cardH / 2) }
+      const node = { id: cls, label: cls, shortLabel: fitTextToBoxWidth(cls, cardW, { fontSize: 13, padX: 20 }), layer, staggered: isOdd, x, y, w: cardW, h: cardH, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + cardH / 2) }
       nodes.push(node); boxMap.set(cls, node)
     })
     curY = roundCoord(curY + rowCount * (cardH + gapY))
@@ -342,7 +349,7 @@ export function layoutSequenceDiagram(evidence, {
   const nodes = [], partMap = new Map()
   partOrder.forEach((pid, idx) => {
     const shortName = pid.includes('/') ? pid.split('/').pop() : pid, x = roundCoord(pad + idx * (headW + colGap)), y = pad
-    const box = { id: pid, label: pid, shortLabel: truncateLabel(shortName, 18), index: idx, x, y, w: headW, h: headH, cx: roundCoord(x + headW / 2), cy: roundCoord(y + headH / 2) }
+    const box = { id: pid, label: pid, shortLabel: fitTextToBoxWidth(shortName, headW, { fontSize: 12, padX: 16 }), index: idx, x, y, w: headW, h: headH, cx: roundCoord(x + headW / 2), cy: roundCoord(y + headH / 2) }
     nodes.push(box); partMap.set(pid, box)
   })
 

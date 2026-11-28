@@ -35,7 +35,7 @@ import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
 import {
   assertSubmitOwnership, checkCase2StructuralDriftOnVerify, checkLifecyclePreconditions,
-  checkTaskSlotBoundaryOrEmit, runFlowVerifyPrecheck, runLifecycleGovernHook, runPreVerifyEditGateHook,
+  checkTaskSlotBoundaryOrEmit, runFlowVerifyPrecheck, runLifecycleGovernHook, runLifecycleVisualBriefHook, runPreVerifyEditGateHook,
 } from './flow-lifecycle-hooks.mjs'
 import {
   applySubmitPostActions,
@@ -453,6 +453,7 @@ export async function handleVerify(opts, roots) {
     opts, roots, taskId, mode, rawTarget, cmd, targetTip, allOk, finalExit, ledger, policy,
     evRec, e2eFailureReport, docStaticRes, visualFilesChanged, empiricalVisualCheckRequired, runRes, currentHead,
   })
+  if (allOk && !isQuickTargetIter) await runLifecycleVisualBriefHook({ stage: 'verify', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
   return { exitCode: allOk ? 0 : (finalExit || 1) }
 }
 
@@ -770,8 +771,9 @@ export async function handleSubmit(opts, roots) {
   ledger.lastSubmittedHead = currentHead
   ledger.status = ledger.role === 'contributor-fork' ? 'awaiting-upstream-merge' : 'submitted'
   await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({ ...(cur ?? ledger), ...ledger }), { createIfMissing: true })
+  const submitBrief = await runLifecycleVisualBriefHook({ stage: 'submit', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
   const submitNext = buildSubmitNextSteps({ taskId, role: ledger.role, policy, nextRound, hasDevReview })
-  if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, status: ledger.status, head: currentHead, prResult, commentResults, reviewSlotSync }, submitNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+  if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, status: ledger.status, head: currentHead, prResult, commentResults, reviewSlotSync, ...(submitBrief.visualBrief ? { visualBrief: submitBrief.visualBrief } : {}), ...(submitBrief.showUserNotice ? { showUserNotice: submitBrief.showUserNotice } : {}) }, submitNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   else {
     process.stdout.write(`submit 完成：已推分支 ${pushRemote}/${ledger.branch} @ ${shortHead}，状态=${ledger.status}\n`)
     if (prResult?.oneClickPrUrl) process.stdout.write(`- 一键创建 PR 链接：${prResult.oneClickPrUrl}\n`)

@@ -17,6 +17,7 @@ import {
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { FEATURE_MAP_REL, prefillFeatureMapFromRepoMap } from '../../lib/feature-map.mjs'
 import { gitRun, posixPath, readJsonSafe } from '../../lib/git.mjs'
+import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief-sync.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
 import { guardExistingFeatureMapForWrite } from './verify-tools-audit.mjs'
 
@@ -128,10 +129,13 @@ export async function handleRender(opts, roots) {
     write: true,
     telemetrySpans: loadedSpans.spans,
   })
-  emitRenderOut(opts, res, [
+  const showUserNotice = res.ok && !res.optedOut ? formatShowUserNotice({ stage: 'render', archMap: res }) : null
+  const outPayload = showUserNotice ? { ...res, showUserNotice } : res
+  emitRenderOut(opts, outPayload, [
     res.ok
       ? `[verify-tools render] ${res.optedOut ? 'opted-out (no-architecture-html)' : `${res.relPath} (${res.bytes} bytes, written=${res.written}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',') || 'architecture'})`}`
       : `[verify-tools render] FAILED: ${res.message}`,
   ])
-  return { exitCode: res.ok ? EXIT.OK : (res.exitCode ?? EXIT.FACT), ...res }
+  if (showUserNotice) emitShowUserNotice(showUserNotice, { json: Boolean(opts.json) })
+  return { exitCode: res.ok ? EXIT.OK : (res.exitCode ?? EXIT.FACT), ...outPayload }
 }

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 import { extractDocBriefSeeds } from '../../lib/context-brief.mjs'
 import { criteriaFingerprint, extractCriteria } from '../../lib/criteria-lock.mjs'
-import { parseDocFilename, parseDocFrontmatter } from '../../lib/docs.mjs'
+import { formatChangeRef, parseDocFilename, parseDocFrontmatter } from '../../lib/docs.mjs'
 import { validateOverrideReason } from '../../lib/evidence-substance.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { gitRun, gitStatusPorcelainZ, readTextSafe, resolveDefaultBranch } from '../../lib/git.mjs'
@@ -492,7 +492,8 @@ export async function ackInboundExternalPr(roots, state, prNumber, opts = {}) {
   if (!backend?.capabilities?.api || (!client && !opts._backend)) {
     return { synced: false, labelSynced: false, skipped: true, reason: 'offline-or-no-client' }
   }
-  const body = `<!-- pf:inbound-external-pr pr=${prNumber} -->\n已受理外部贡献 PR #${prNumber}，正在隔离审查工作树执行不可信安全扫描与规范评审。`
+  const prRef = formatChangeRef({ prNumber, prRefPrefix: backend?.prRefPrefix ?? '#' }) || `#${prNumber}`
+  const body = `<!-- pf:inbound-external-pr pr=${prNumber} -->\n已受理外部贡献 ${prRef}，正在隔离审查工作树执行不可信安全扫描与规范评审。`
   try {
     const commentRes = await backend.postComment({ repo: targetRepo, number: prNumber, isPr: true, body, deduplicate: true })
     const labelRes = await backend.addLabels({ repo: targetRepo, number: prNumber, labels: ['external-contribution'], isPr: true })

@@ -6,16 +6,20 @@
  */
 
 import { buildReviewComments, formatAttribution } from '../../lib/docs.mjs'
+import { mergeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
 import { buildEscalationIssuePayload, classifyEscalationTier } from '../../lib/escalation.mjs'
 import { gitRun, posixPath } from '../../lib/git.mjs'
-import { readGitConfigFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
+import { readGitConfigFast, resolveCommonGitDir, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import {
   detectDeclaredRepo, getHostingProvider, isVerifiedTier,
   parsePrNumber, parseRemoteUrls, probeForWrite, resolveIdentityLayers, resolveRemoteTarget,
 } from '../../lib/platform.mjs'
 import { extractCriteriaFromBodyText } from '../../lib/plan-sync.mjs'
+import { buildLatestReviewStatusSection, canRefreshPrBodyByOwnership, mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
 import { computeSignalFingerprint, inferDefectClass, inferSignalModule } from '../../lib/signals.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
+import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
+import { readReceipt, resolveEmpiricalReceiptPath } from './review-empirical-state.mjs'
 import { parseAcceptanceCriteria } from './review-gates.mjs'
 
 const ISSUE_TITLE_MAX = 72
@@ -257,10 +261,82 @@ function resolveFaultInjectionSummary(opts = {}, ledger = {}) {
   return '未触及高风险路径或未附额外故障注入摘要'
 }
 
+function collectReviewEvidenceArtifacts({ mainRoot, workTreeRoot = null, gitDir = null, ledger = {}, round = null, artifacts = [], opts = {} } = {}) {
+  const explicit = [
+    ...(Array.isArray(artifacts) ? artifacts : []),
+    ...(Array.isArray(opts.artifacts) ? opts.artifacts : []),
+    ...((Array.isArray(ledger?.rounds) ? ledger.rounds : []).find((r) => Number(r?.round) === Number(round))?.artifacts ?? []),
+  ].filter((r) => r && typeof r === 'object' && r.relPath)
+  const effGitDir = gitDir
+    ? (resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir)
+    : (mainRoot ? (resolveCommonGitDir(mainRoot) ?? resolveGitDirFast(mainRoot)) : null)
+  const ev = (effGitDir && ledger?.taskId) ? readVerificationEvidence(effGitDir, ledger.taskId) : null
+  const reviewRoot = workTreeRoot || mainRoot || process.cwd()
+  const taskReceipt = (effGitDir && ledger?.taskId)
+    ? readReceipt(resolveEmpiricalReceiptPath({
+        gitDir: effGitDir, mode: 'task', task: ledger, prNo: ledger.prNumber ?? null, reviewRoot, baseRef: ledger.baseBranch ?? null,
+      }))
+    : null
+  const prReceipt = (effGitDir && ledger?.prNumber)
+    ? readReceipt(resolveEmpiricalReceiptPath({
+        gitDir: effGitDir, mode: 'pr', task: ledger, prNo: ledger.prNumber, reviewRoot, baseRef: ledger.baseBranch ?? null,
+      }))
+    : null
+  const receiptArtifacts = mergeArtifactRecords(taskReceipt?.artifacts ?? [], prReceipt?.artifacts ?? [])
+  const merged = mergeArtifactRecords(mergeArtifactRecords(ev?.artifacts ?? [], receiptArtifacts), explicit)
+  const visual = taskReceipt?.visual ?? prReceipt?.visual ?? ev?.visual ?? null
+  return { artifacts: merged, visual }
+}
+
+function resolveSecurityScanSummary(opts = {}, ledger = {}) {
+  const direct = String(opts.securityScanSummary ?? ledger?.securityScanSummary ?? '').trim()
+  if (direct) return direct
+  const scan = opts.untrustedScan ?? ledger?.untrustedScan ?? null
+  if (typeof scan === 'string' && scan.trim()) return scan.trim()
+  if (scan && typeof scan === 'object') {
+    const warns = Array.isArray(scan.warnings) ? scan.warnings : []
+    if (warns.length > 0) {
+      const sample = warns.slice(0, 3).map((w) => (typeof w === 'string' ? w : (w?.ruleId ?? w?.message ?? String(w)))).join('、')
+      return `检出 ${warns.length} 项供应链/安全提示（${sample}${warns.length > 3 ? ` 等 ${warns.length} 项` : ''}）`
+    }
+    if (scan.clean === true || scan.passed === true) return '已通过静态供应链与安全扫描（0 项高危告警）'
+  }
+  if (ledger?.untrustedScanPassed === true || ledger?.untrustedScanClean === true) {
+    return '已通过静态供应链与安全扫描（0 项高危告警）'
+  }
+  return ''
+}
+
+async function refreshPrLatestReviewStatusBody({
+  backend, targetRepo, prNum, ledger, currentLogin = null, round, verdict, headSha, reviewerDisplay, summary, verifiedCmd, artifacts, visual,
+} = {}) {
+  if (!backend || !prNum || typeof backend.getPr !== 'function' || typeof backend.updatePrBody !== 'function') {
+    return { ok: false, skipped: true, reason: 'backend-unsupported' }
+  }
+  const preOwner = canRefreshPrBodyByOwnership({ ledger, currentLogin, targetRepo })
+  if (!preOwner.allowed) return { ok: true, skipped: true, reason: preOwner.reason }
+  try {
+    const curPr = await Promise.resolve(backend.getPr(targetRepo, prNum))
+    if (!curPr?.ok) return { ok: false, skipped: true, reason: curPr?.reason ?? curPr?.error ?? 'get-pr-failed' }
+    const owner = canRefreshPrBodyByOwnership({ ledger, pr: curPr, currentLogin, targetRepo })
+    if (!owner.allowed) return { ok: true, skipped: true, reason: owner.reason }
+    const section = buildLatestReviewStatusSection({
+      phase: verdict === 'pass' ? 'review-pass' : 'review-changes',
+      round, verdict, headSha, reviewerDisplay, summary, verifiedCmd, artifacts, visual,
+    })
+    const merged = mergeRefreshedPrBody(curPr.body ?? '', section)
+    if (!merged.changed) return { ok: true, skipped: true, reason: merged.skippedReason ?? 'unchanged' }
+    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNum, body: merged.body }))
+    return { ok: Boolean(upd?.ok), updated: Boolean(upd?.ok), skipped: Boolean(upd?.skipped), ...(upd?.ok ? {} : { warning: upd?.error ?? upd?.reason ?? 'update-pr-body-failed' }) }
+  } catch (err) {
+    return { ok: false, skipped: true, warning: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 export async function syncReviewToGitHub({
   mainRoot, workTreeRoot, ledger, round, verdict, headSha, reviewerId, implementerId,
   empiricalSummary: empiricalSummaryArg = '', summary: summaryArg = '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList = [],
-  rebuttedItems = [], resolvedItems = [], nextSteps = [], opts = {},
+  rebuttedItems = [], resolvedItems = [], nextSteps = [], artifacts = [], opts = {},
 }) {
   const prNum = parsePrNumber(ledger.prNumber)
   const issueNums = Array.isArray(ledger.linkedIssues)
@@ -273,6 +349,11 @@ export async function syncReviewToGitHub({
 
   const empiricalSummary = String(empiricalSummaryArg || ledger.reviewEmpirical || opts?.evidence || '').trim()
   const reviewSummary = String(summaryArg || opts?.summary || '').trim()
+  const reviewNotes = String(opts?.reviewNotes ?? opts?.note ?? opts?.comment ?? '').trim()
+  const securityScanSummary = resolveSecurityScanSummary(opts, ledger)
+  const { artifacts: reviewArtifacts, visual: reviewVisual } = collectReviewEvidenceArtifacts({
+    mainRoot, workTreeRoot, gitDir: opts.gitDir ?? null, ledger, round, artifacts, opts,
+  })
   const isLocalBackendRole = ledger.role === 'local-only'
     || ledger.role === 'generic-git'
     || ledger.providerId === 'generic-git'
@@ -310,7 +391,9 @@ export async function syncReviewToGitHub({
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary,
       criteria, criteriaStatusText, faultInjectionText, stopLoss, stopReasons,
       mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems,
-      prNum, labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
+      prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#',
+      artifacts: reviewArtifacts, visual: reviewVisual, securityScanSummary, reviewNotes,
+      labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
     })
     const issueCommentBody = formatReviewCriteriaTable(builtLocal.issueCommentBody)
     const results = []
@@ -411,7 +494,9 @@ export async function syncReviewToGitHub({
       round, verdict, baseSha: ledger.baseSha, headSha,
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary, criteria, criteriaStatusText,
       faultInjectionText, stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList,
-      rebuttedItems, resolvedItems, prNum, labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
+      rebuttedItems, resolvedItems, prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#',
+      artifacts: reviewArtifacts, visual: reviewVisual, securityScanSummary, reviewNotes,
+      labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
     })
     const prCommentBody = formatReviewCriteriaTable(built.prCommentBody)
     const issueCommentBody = formatReviewCriteriaTable(built.issueCommentBody)
@@ -482,6 +567,15 @@ export async function syncReviewToGitHub({
       }
     }
 
+    const prBodyRefresh = prNum
+      ? await refreshPrLatestReviewStatusBody({
+          backend, targetRepo, prNum, ledger, currentLogin: ghLogin ?? null,
+          round, verdict, headSha, reviewerDisplay,
+          summary: reviewSummary, verifiedCmd: ledger?.verifiedCmd ?? '',
+          artifacts: reviewArtifacts, visual: reviewVisual,
+        })
+      : null
+
     const synced = results.length > 0 && results.every((r) => r.comment?.ok)
     const { labelSynced, labelDegraded, labelWarnings } = summarizeLabelSyncStatus(results)
     const hints = []
@@ -498,6 +592,7 @@ export async function syncReviewToGitHub({
       label: labelName,
       delegatedPayloads,
       results,
+      ...(prBodyRefresh ? { prBodyRefresh } : {}),
       ...(!synced ? { offlineOrNoCreds: true } : {}),
       ...(hints.length > 0 ? { hint: hints.join(' ') } : {}),
     }

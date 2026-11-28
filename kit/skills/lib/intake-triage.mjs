@@ -721,6 +721,8 @@ export function evaluateIntakeTriage(repoRoot, input = {}) {
   const rendered = buildIntakeDecisionComments({
     targetType,
     targetNumber,
+    prUrl: input.prUrl ?? input.url ?? null,
+    prRefPrefix: input.prRefPrefix ?? '#',
     decision,
     reason: reasonWithNote,
     summary: reasonWithNote,

@@ -6,15 +6,16 @@
  */
 
 import path from 'node:path'
+import { formatStructuredCritique } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { gitRun, readJsonSafe, readTextSafe, sha256Text, writeJsonAtomic } from './git.mjs'
-import { readGitConfigFast, resolveGitDirFast } from './git-fast.mjs'
+import { readGitConfigFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from './ledger.mjs'
 import { getLocalIssue } from './local-issues.mjs'
 import { collectMasterIssueCriteriaState, renderCriteriaProgressTable } from './master-criteria-sync.mjs'
 import {
-  detectDeclaredRepo, parseRemoteUrls, probeForWrite, resolveRemoteTarget,
+  detectDeclaredRepo, hasLocalOnlyMarker, parseRemoteUrls, probeForWrite, resolveRemoteTarget,
 } from './platform.mjs'
 import { createTaskBackend } from './task-backend.mjs'
 
@@ -219,7 +220,7 @@ function normalizeSyncFiles(files, relDoc) {
   const out = []
   for (const raw of [...list, relDoc]) {
     const val = (raw && typeof raw === 'object') ? (raw.file ?? raw.path ?? '') : raw
-    const p = String(val ?? '').replaceAll('\\', '/').trim()
+    const p = String(val ?? '').replaceAll('\\', '/').trim().replace(/^\.worktrees\/[^/]+\//, '')
     if (p && !out.includes(p)) out.push(p)
   }
   return out
@@ -346,16 +347,21 @@ export function collectPlanSummaryMeta({
   const docDisplay = docList.length > 0 ? docList.map((f) => `\`${f}\``).join('、') : '`(未指定)`'
   const statusDisplay = statusParts.length > 0 ? statusParts.join(' / ') : effectiveLabel
 
+  const structuredCritique = formatStructuredCritique(critiqueText)
+  const critiqueDisplay = structuredCritique.parsed ? structuredCritique.statusLine : critiqueText
+  const critiqueExtraLines = structuredCritique.parsed ? structuredCritique.lines.slice(1) : []
+
   const summaryBlock = [
     '### 规划摘要（自动同步）',
     `- **当前状态**：\`${statusDisplay}\`（节点：\`${phase}\`）`,
     `- **文档路径**：${docDisplay}`,
-    `- **Critique 轮次**：${critiqueText}`,
+    `- **Critique 轮次**：${critiqueDisplay}`,
+    ...critiqueExtraLines,
     `- **验收进度**：${criteriaText}`,
     ...(progressView.block ? ['', progressView.block] : []),
   ].join('\n')
 
-  return { docList, statusDisplay, critiqueText, criteriaText, effectiveLabel, summaryBlock, critList }
+  return { docList, statusDisplay, critiqueText: critiqueDisplay, criteriaText, effectiveLabel, summaryBlock, critList }
 }
 
 function buildPlanSyncKey(taskId, relDoc, phase, round, digest = '') {
@@ -378,7 +384,8 @@ function buildPlanSyncBody({ phase, title, relDoc, files = [], round, summary, a
     `### [Plan Sync] ${title}`,
     `- 文档：${docDisplay}`,
   ]
-  if (round != null) lines.push(`- 轮次：Round ${round}`)
+  const roundNum = Number(round)
+  if (Number.isInteger(roundNum) && roundNum > 0) lines.push(`- 轮次：Round ${roundNum}`)
   if (actor) lines.push(`- 执行人：\`${actor}\``)
   if (sha) lines.push(`- 摘要 SHA：\`${sha}\``)
   if (reason) lines.push(`- 说明：${reason}`)
@@ -457,6 +464,51 @@ export async function syncIssueSummaryBody(backend, {
 }
 
 /**
+ * 确定性三态远端角色推导（供 `doc-plan-ops.mjs` 与 `plan-sync.mjs` 共用）：
+ * - 显式 `local-only` / 无远端 / 命中 `hasLocalOnlyMarker` -> `local-only` (`providerId='none'`)；
+ * - 其余走 `resolveRemoteTarget`：`generic-git` 或 `api===false` -> `generic-git`；
+ *   存在与 `origin` 不同仓库的 `upstream` -> `contributor-fork`；否则 `maintainer`。
+ */
+export function deriveEffectivePlanRemoteRole({
+  repoRoot = null, mainRoot = null, gitDir = null, remoteUrls = null, explicitRole = null,
+  ledgerRole = null, ledgerProviderId = null, providerHint = null, declaredRepo = undefined, agentsText = null,
+} = {}) {
+  const effectiveMain = path.resolve(mainRoot ?? repoRoot ?? process.cwd())
+  const commonGitDir = gitDir
+    ? (resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? path.resolve(gitDir))
+    : (resolveCommonGitDir(repoRoot ?? effectiveMain) ?? resolveGitDirFast(effectiveMain) ?? path.join(effectiveMain, '.git'))
+  const urls = (remoteUrls && typeof remoteUrls === 'object')
+    ? remoteUrls
+    : (readGitConfigFast(commonGitDir)?.remoteText ? parseRemoteUrls(readGitConfigFast(commonGitDir).remoteText) : {})
+  const hasRemote = Boolean(urls && Object.values(urls).some((v) => typeof v === 'string' && v.trim()))
+  const expRole = explicitRole ? String(explicitRole).trim().toLowerCase() : ''
+  const ledRole = ledgerRole ? String(ledgerRole).trim().toLowerCase() : ''
+  const ledProv = ledgerProviderId ? String(ledgerProviderId).trim().toLowerCase() : ''
+  if (expRole === 'local-only' || !hasRemote || hasLocalOnlyMarker(commonGitDir, { hasRemote })) {
+    return { role: 'local-only', providerId: 'none', hasRemote, commonGitDir, target: null, healedStaleLocalOnly: false }
+  }
+  let effDeclared = declaredRepo
+  if (effDeclared === undefined) {
+    try { effDeclared = detectDeclaredRepo(effectiveMain) } catch { effDeclared = null }
+  }
+  const effAgents = agentsText ?? readTextSafe(path.join(effectiveMain, 'AGENTS.md')) ?? null
+  const preservedRole = (expRole && expRole !== 'local-only') ? expRole : (ledRole && ledRole !== 'local-only' ? ledRole : null)
+  const effProviderHint = providerHint ?? (ledProv && ledProv !== 'none' && ledProv !== 'generic-git' ? ledProv : null)
+  const target = resolveRemoteTarget(urls, { role: preservedRole, declaredRepo: effDeclared, providerHint: effProviderHint, agentsText: effAgents, cwd: effectiveMain })
+  let role = preservedRole
+  if (!role) {
+    if (target.providerId === 'generic-git' || target.providerId === 'none' || target.capabilities?.api === false) role = 'generic-git'
+    else if (urls.upstream && urls.origin && urls.upstream.trim() !== urls.origin.trim()) role = 'contributor-fork'
+    else role = 'maintainer'
+  }
+  const providerId = (providerHint && providerHint !== 'none' && providerHint !== 'generic-git')
+    ? providerHint
+    : ((ledProv && ledProv !== 'none' && ledProv !== 'generic-git') ? ledProv : (target.providerId || 'none'))
+  const healedStaleLocalOnly = Boolean(!expRole && (ledRole === 'local-only' || !ledRole || ledProv === 'none' || !ledProv) && role !== 'local-only')
+  return { role, providerId, hasRemote, commonGitDir, target, healedStaleLocalOnly }
+}
+
+/**
  * 将 `doc-plan` 关键节点（`init`/`clarify`/`critique-*`/`stop-loss`/`approve`/`supersede`/`plan-backfill`）
  * 幂等同步至 `TaskBackend` 对应的远端平台或本地事件日志，并维护 Issue 正文托管规划摘要块。
  */
@@ -468,13 +520,15 @@ export async function syncPlanPhaseToBackend(opts = {}) {
   }
 
   const repoRoot = path.resolve(opts.repoRoot ?? opts.mainRoot ?? process.cwd())
-  const detectedGitDir = opts.gitDir ? path.resolve(opts.gitDir) : resolveGitDirFast(repoRoot)
+  const detectedGitDir = opts.gitDir
+    ? (resolveCommonGitDir(opts.gitDir, { treatAsGitDir: true }) ?? path.resolve(opts.gitDir))
+    : (resolveCommonGitDir(repoRoot) ?? resolveGitDirFast(repoRoot))
   const mainRoot = path.resolve(
     opts.mainRoot
       ?? (detectedGitDir && path.basename(detectedGitDir) === '.git' ? path.dirname(detectedGitDir) : repoRoot),
   )
   const gitDir = path.resolve(detectedGitDir ?? path.join(mainRoot, '.git'))
-  const relDoc = String(opts.file ?? '').replaceAll('\\', '/')
+  const relDoc = String(opts.file ?? '').replaceAll('\\', '/').replace(/^\.worktrees\/[^/]+\//, '')
   const files = normalizeSyncFiles(opts.files, relDoc)
   const round = opts.round ?? 0
   const docTaskId = relDoc
@@ -525,18 +579,34 @@ export async function syncPlanPhaseToBackend(opts = {}) {
     const remoteUrls = parseRemoteUrls(remoteText)
     let declaredRepo = null
     try { declaredRepo = detectDeclaredRepo(mainRoot) } catch { declaredRepo = null }
-    const role = opts.role ?? ledger?.role
-      ?? ((remoteUrls.origin || remoteUrls.upstream) ? 'maintainer' : 'local-only')
     const agentsText = readTextSafe(path.join(mainRoot, 'AGENTS.md')) ?? null
-    const target = resolveRemoteTarget(remoteUrls, {
-      role,
+    const derived = deriveEffectivePlanRemoteRole({
+      repoRoot,
+      mainRoot,
+      gitDir,
+      remoteUrls,
+      explicitRole: opts.role ?? null,
+      ledgerRole: ledger?.role ?? null,
+      ledgerProviderId: ledger?.providerId ?? null,
+      providerHint: opts.providerId ?? null,
       declaredRepo,
-      providerHint: opts.providerId ?? ledger?.providerId ?? null,
       agentsText,
-      cwd: mainRoot,
     })
-    resolvedProviderId = opts.providerId ?? ledger?.providerId ?? target.providerId
+    const role = derived.role
+    const target = derived.target ?? { providerId: 'none', repoSlug: null, apiBaseUrl: null, pushRemote: 'origin', capabilities: { api: false } }
+    resolvedProviderId = derived.providerId
     targetRepo = targetRepo ?? target.repoSlug ?? null
+
+    if (derived.healedStaleLocalOnly && taskId && ledger) {
+      await updateTaskLedger(mainRoot, taskId, (cur) => {
+        const curRole = String(cur?.role ?? '').trim().toLowerCase()
+        const curProv = String(cur?.providerId ?? '').trim().toLowerCase()
+        const next = { ...cur }
+        if (!curRole || curRole === 'local-only') next.role = role
+        if (!curProv || curProv === 'none') next.providerId = resolvedProviderId
+        return next
+      })
+    }
 
     let apiClient = opts._ghClient ?? null
     if (!apiClient && target.capabilities?.api === true && role !== 'local-only' && (issueNums.length > 0 || prNumber != null)) {

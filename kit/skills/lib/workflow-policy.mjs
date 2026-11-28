@@ -134,10 +134,19 @@ function isLowRiskExcluded(rel, highRiskGlobs, doNotEditGlobs, ownArchivedSet) {
   return false
 }
 
-export function isOneWayBoundaryFile(rel) {
+function isManagedSkillsMirrorFile(rel, repoRoot) {
+  if (!repoRoot || !rel.startsWith('.agents/skills/')) return false
+  const mf = readJsonSafe(join(repoRoot, '.agents', 'skills', '.pf-manifest.json'))
+  if (!mf?.files || typeof mf.files !== 'object') return false
+  const sub = rel.slice('.agents/skills/'.length)
+  return sub === '.pf-manifest.json' || Object.prototype.hasOwnProperty.call(mf.files, sub)
+}
+
+export function isOneWayBoundaryFile(rel, { repoRoot = null } = {}) {
   const base = (rel.split('/').pop() ?? '').toLowerCase()
   if (GATE_WORKFLOW_FILE_RE.test(rel) || EXTRA_CI_FILE_RE.test(rel)) return true
-  if (rel.startsWith('.husky/') || rel.startsWith('.githooks/') || rel.startsWith('.agents/skills/')) return true
+  if (rel.startsWith('.husky/') || rel.startsWith('.githooks/')) return true
+  if (rel.startsWith('.agents/skills/') && !isManagedSkillsMirrorFile(rel, repoRoot)) return true
   if (LOCKFILE_NAMES.has(base) || MANIFEST_HIGH_BASENAMES.has(base)) return true
   if (/(?:^|\/)(?:migrations?|migrate|schema|auth|rbac|acl|security|secrets?)(?:\/|\.)/i.test(rel) || /\.sql$/i.test(rel)) return true
   if (/\.(?:prisma|cql|cypher|proto|graphql|gql|tf|tfvars)$/i.test(base)) return true
@@ -181,7 +190,7 @@ export function determineWorkflowPolicy({
 
   const highRiskHits = files.filter((f) => hrList.some((pat) => matchGlob(f, pat)))
   const nonExemptDoNotEdit = files.filter((f) => !ownSet.has(f) && dneList.some((pat) => matchGlob(f, pat)))
-  const oneWayBoundaryHits = files.filter((f) => isOneWayBoundaryFile(f))
+  const oneWayBoundaryHits = files.filter((f) => isOneWayBoundaryFile(f, { repoRoot }))
 
   const reasons = []
   if (highRiskHits.length > 0) reasons.push(`命中 high-risk 路径 (${highRiskHits.slice(0, 3).join(', ')})`)

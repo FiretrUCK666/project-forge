@@ -50,6 +50,37 @@ function isGenericOrJsxAngle(rawText, matchIdx, rawMatch, inner) {
 
 const FILL_COMMENT_RE = /<!--\s*(?:project-forge:\s*)?fill/i
 
+/** Frontmatter 机器/审计字段白名单：由工具写入，包含 SHA/摘要/数值比较，不走正文模板占位检查。 */
+export const MACHINE_FRONTMATTER_KEYS = Object.freeze(new Set([
+  'plan_critique',
+  'critique_anchors',
+  'critique_rounds',
+  'critique_override',
+  'critique_findings',
+  'owner_changed_reason',
+  'dropped_reason',
+  'superseded_by',
+  'supersedes',
+]))
+
+function isMathComparisonAngle(rawText, matchIdx, rawMatch, rawInner) {
+  if (!rawInner) return false
+  if (rawInner.startsWith('=')) return true
+  if (rawText[matchIdx + rawMatch.length] === '=') return true
+  if (/^\s+\d/.test(rawInner)) return true
+  if (/^\d+(?:\.\d+)?(?:[A-Za-z%]+)?(?:\s+|$)/.test(rawInner) && /\s/.test(rawInner)) return true
+  return false
+}
+
+/** 结构化校验 YAML Frontmatter 标量占位符：跳过机器/审计字段，仅对手写标量执行占位检测。 */
+export function collectFrontmatterPlaceholderErrors(fmData, lines, fmEndIdx, errors) {
+  if (!fmData || typeof fmData !== 'object') return
+  for (const [k, v] of Object.entries(fmData)) {
+    if (MACHINE_FRONTMATTER_KEYS.has(k)) continue
+    if (typeof v === 'string') collectPlaceholderErrors(v, v, findFmKeyLine(lines, fmEndIdx, k), errors)
+  }
+}
+
 /** 收集单行文本或 Frontmatter 字符串字段中的未清理占位符错误。 */
 export function collectPlaceholderErrors(rawText, strippedText, lineNo, errors) {
   const nonCodeText = stripMarkdownCodeSpans(strippedText, { preserveBareAngle: true })
@@ -62,7 +93,9 @@ export function collectPlaceholderErrors(rawText, strippedText, lineNo, errors) 
     })
   }
   for (const am of nonCodeText.matchAll(ANGLE_PLACEHOLDER_RE)) {
-    const inner = am[1].trim()
+    const rawInner = am[1]
+    const inner = rawInner.trim()
+    if (isMathComparisonAngle(nonCodeText, am.index ?? 0, am[0], rawInner)) continue
     if (isGenericOrJsxAngle(nonCodeText, am.index ?? 0, am[0], inner)) continue
     const looksPlaceholder = /[\u4e00-\u9fa5]|\||^(?:todo|tbd|path|file|cmd|slug|title|id|N|target|module|name|reason|owner|status|branch|spec|prd|placeholder|example|two-way\s*\|\s*one-way)$/i.test(inner)
       || /(?:^|[:：]\s*|-+\s+)<[^>]+>/.test(nonCodeText)

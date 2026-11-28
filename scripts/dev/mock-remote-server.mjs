@@ -210,6 +210,7 @@ export function startMockRemoteServer() {
       if (req.method === 'PATCH') {
         if (body.state) pr.state = String(body.state).toUpperCase() === 'CLOSED' ? 'CLOSED' : 'OPEN'
         if (body.base) pr.baseRefName = body.base
+        if (body.body !== undefined) pr.body = String(body.body)
         return json(res, 200, pr)
       }
     }

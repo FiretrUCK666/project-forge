@@ -528,6 +528,29 @@ export function createGitHubClient({
       return makeMcpDelegate('update_pr_base', { repo: cleanRepo, number: num, base: cleanBase })
     },
 
+    async updatePrBody(arg1, maybeNumber, maybeBody) {
+      const cfg = (arg1 && typeof arg1 === 'object')
+        ? { repo: arg1.repo ?? defaultRepo, number: arg1.number ?? arg1.prNumber, body: arg1.body }
+        : { repo: arg1 ?? defaultRepo, number: maybeNumber, body: maybeBody }
+      const num = Number(cfg.number)
+      if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body === undefined || cfg.body === null) {
+        return { ok: false, error: 'missing-repo-number-or-body' }
+      }
+      const normalizedBody = String(cfg.body).replace(/\r\n/g, '\n')
+      assertWellFormedMarkdownBody(normalizedBody, 'PR 正文')
+      if (tier === 'gh-cli' || tier === 'node-https-token') {
+        const res = tier === 'gh-cli'
+          ? await withUtf8TempFile('pf-pr-patch', JSON.stringify({ body: normalizedBody }), (tmp) => (
+              callGh(['api', `repos/${cfg.repo}/pulls/${num}`, '-X', 'PATCH', '--input', tmp])
+            ))
+          : await callHttps('PATCH', `/repos/${cfg.repo}/pulls/${num}`, { body: normalizedBody })
+        if (!res.ok) return { ok: false, status: res.status || res.code, error: res.stderr ?? res.data?.message ?? 'update-pr-body-failed' }
+        const parsed = tier === 'node-https-token' ? res.data : (() => { try { return JSON.parse(res.stdout) } catch { return null } })()
+        return { ok: true, number: parsed?.number ?? num, body: parsed?.body ?? normalizedBody }
+      }
+      return makeMcpDelegate('update_pr_body', { repo: cfg.repo, number: num, body: normalizedBody })
+    },
+
     async createIssue({ repo, title, body = '', labels = [], milestone = null } = {}) {
       const cleanTitle = String(title ?? '').trim()
       if (!repo || !cleanTitle) return { ok: false, error: 'missing-repo-or-title' }

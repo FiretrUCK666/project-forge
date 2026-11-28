@@ -618,7 +618,7 @@ export async function handleRecord(opts, roots) {
   const nextSteps = resolveRecordNextSteps({ taskId, verdict, round, role: updated.role, providerId: updated.providerId, mainRoot, excludedReviewers })
   const githubSync = await syncReviewToGitHub({
     mainRoot, workTreeRoot: targetRoot, ledger: updated, round, verdict, headSha, reviewerId, implementerId,
-    empiricalSummary: reviewEmpirical, summary: opts.summary ?? '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems, nextSteps, opts,
+    empiricalSummary: reviewEmpirical, summary: opts.summary ?? '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems, nextSteps, artifacts: roundEntry.artifacts ?? [], opts,
   })
   if (Array.isArray(githubSync.syncFailures) && githubSync.syncFailures.length > 0) {
     await updateTaskLedger(mainRoot, taskId, (cur) => ({

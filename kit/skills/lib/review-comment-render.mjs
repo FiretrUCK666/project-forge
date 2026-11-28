@@ -5,10 +5,18 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
+import { formatChangeRef, renderLosslessCriteriaTable, sanitizeLosslessCell } from './collab-render.mjs'
+import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
+
 const INTERNAL_CLI_RE = /(?:node\s+["']?\.agents\/|\b(?:flow|review-pack|doc-plan|edit-gate|verify-tools|govern-audit|iterate)\.mjs\b)/i
+const INTERNAL_CLI_INLINE_RE = /`?node\s+["']?\.agents\/[^`\n]+`?/gi
+
+function sanitizeFreeformNote(raw) {
+  return String(raw ?? '').replace(/\r\n/g, '\n').replace(INTERNAL_CLI_INLINE_RE, '对应工作流命令').trim()
+}
 
 export function cleanMdCell(s) {
-  return String(s ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
+  return sanitizeLosslessCell(s).replace(/\s+/g, ' ').trim()
 }
 
 function formatBlockerLoc(m) {
@@ -32,7 +40,7 @@ function sanitizeExternalNextSteps(nextSteps = []) {
     .filter((s) => s && !INTERNAL_CLI_RE.test(s))
 }
 
-function buildReadableNextNote({ isFull, stopLoss, verdict, round, role, prNum, nextSteps }) {
+function buildReadableNextNote({ isFull, isIssue = false, stopLoss, verdict, round, role, prNum, prUrl = null, prRefPrefix = '#', nextSteps }) {
   if (stopLoss) {
     return isFull
       ? '已触发停损熔断，请人类维护者复核后裁决是否继续。'
@@ -43,7 +51,10 @@ function buildReadableNextNote({ isFull, stopLoss, verdict, round, role, prNum, 
   if (verdict === 'pass') {
     if (role === 'contributor-fork') return '审查已通过，等待上游维护者合并 PR。'
     if (role === 'generic-git') return '审查已通过，请推送分支并在远端完成合并核验。'
-    return prNum ? `审查已通过，等待独立审查者或维护者合并 PR #${prNum} 收尾。` : '审查已通过，等待独立审查者或维护者合并收尾。'
+    const hasUrlInBody = Boolean(isIssue && String(prUrl ?? '').trim())
+    if (hasUrlInBody) return '审查已通过，等待独立审查者或维护者合并上述变更收尾。'
+    const changeRef = formatChangeRef({ prNumber: prNum, prUrl, prRefPrefix })
+    return changeRef ? `审查已通过，等待独立审查者或维护者合并 ${changeRef} 收尾。` : '审查已通过，等待独立审查者或维护者合并收尾。'
   }
   return `请在原分支按上述阻塞项逐项修复、重跑验证并更新提审，推进 Round ${round + 1} 独立复核。`
 }
@@ -61,7 +72,8 @@ export function renderReviewSection({
   criteria = [], criteriaStatusText = '',
   faultInjectionText = '', stopLoss = false, stopReasons = [], mustFixList = [],
   shouldFixList = [], preExistingList = [], rebuttedItems = [], resolvedItems = [],
-  prNum = null, labelName = '', staleLabel = '', role = null, nextSteps = [],
+  prNum = null, prUrl = null, prRefPrefix = '#', labelName = '', staleLabel = '', role = null, nextSteps = [],
+  artifacts = [], visual = null, securityScanSummary = '', reviewNotes = '',
 } = {}) {
   const shortBase = baseSha ? String(baseSha).slice(0, 7) : ''
   const shortHead = String(headSha ?? '').slice(0, 7) || 'HEAD'
@@ -75,14 +87,18 @@ export function renderReviewSection({
   const cleanImplementer = String(implementerDisplay ?? '').trim()
   const cleanEmpirical = String(empiricalSummary ?? '').trim()
   const cleanSummary = String(summary ?? '').trim()
+  const cleanSecurityScan = sanitizeFreeformNote(securityScanSummary)
+  const cleanReviewNotes = sanitizeFreeformNote(reviewNotes)
+  const changeRef = formatChangeRef({ prNumber: prNum, prUrl, prRefPrefix })
 
   const heading = isIssue
-    ? `### ${cnVerdict} · Round ${round} @ \`${shortHead}\`${prNum ? `（PR #${prNum}）` : ''}`
+    ? `### ${cnVerdict} · Round ${round} @ \`${shortHead}\``
     : `### ${cnVerdict} · Round ${round}（${statusTagText} @ \`${baselineText}\`）`
 
   const lines = [
     heading,
     '',
+    ...(isIssue && changeRef ? [`- **关联变更**：${changeRef}`] : []),
     ...(cleanReviewer ? [`- **审查人**：${cleanReviewer}`] : []),
     ...(isFull && cleanImplementer ? [`- **实施人**：${cleanImplementer}`] : []),
     ...(cleanSummary ? [`- **审查结论**：${cleanSummary}`] : []),
@@ -92,19 +108,21 @@ export function renderReviewSection({
     ...(isFull ? [`- **故障注入记录**：${faultInjectionText}`] : []),
     ...(stopLoss ? [`- **止损记录**：${stopLossText}`] : []),
     ...(cleanEmpirical ? [`- **实证核验**：${cleanEmpirical}`] : []),
+    ...(cleanSecurityScan ? [`- **安全与供应链扫描**：${cleanSecurityScan}`] : []),
   ]
 
   if (isFull && Array.isArray(criteria) && criteria.length > 0) {
-    lines.push('', '#### 验收标准逐条核对', '', '| 标准 | 状态 | 核对内容与阻塞定位 |', '| --- | --- | --- |')
-    for (const c of criteria) {
+    const rows = criteria.map((c) => {
       const hits = verdict === 'changes' ? mustFixList.filter((m) => blockerMatchesCriterion(m, c.id)) : []
       const isPending = hits.length === 0 && (c.status === 'pending' || c.unverified === true)
       const stLabel = hits.length > 0 ? 'FAIL' : (isPending ? 'PENDING' : 'PASS')
       const note = hits.length > 0
-        ? hits.map((h) => `[${h.id}] \`${formatBlockerLoc(h)}\`: ${cleanMdCell(h.summary)}`).join('；')
-        : (isPending ? `${cleanMdCell(c.text)}（待核验）` : cleanMdCell(c.text))
-      lines.push(`| ${cleanMdCell(c.id)} | ${stLabel} | ${note} |`)
-    }
+        ? hits.map((h) => `[${h.id}] \`${formatBlockerLoc(h)}\`: ${sanitizeLosslessCell(h.summary)}`).join('；')
+        : (isPending ? `${sanitizeLosslessCell(c.text)}（待核验）` : sanitizeLosslessCell(c.text))
+      return { id: c.id, status: stLabel, note }
+    })
+    const tableView = renderLosslessCriteriaTable({ criteria: rows, mode: 'review' })
+    if (tableView.block) lines.push('', '#### 验收标准逐条核对', '', tableView.block)
   }
 
   if (mustFixList.length > 0) {
@@ -141,14 +159,23 @@ export function renderReviewSection({
     if (preExistingList.length > 0) {
       lines.push('', '#### Pre-existing（存量观察）', '', ...preExistingList.map((p, idx) => `${idx + 1}. ${p}`))
     }
-  } else if (prNum) {
+    const artList = Array.isArray(artifacts) ? artifacts : []
+    if (artList.length > 0 || visual?.required) {
+      const artLines = formatArtifactEvidenceLines({ records: artList, visual })
+      if (artLines.length > 0) lines.push('', '#### 实证附件与对比', ...artLines)
+    }
+    if (cleanReviewNotes) {
+      lines.push('', '#### 审查补充说明', '', cleanReviewNotes)
+    }
+  } else if (changeRef) {
     const extraCount = shouldFixList.length > 0 || preExistingList.length > 0
       ? `与非阻塞项（Should Fix ${shouldFixList.length} 项、Pre-existing ${preExistingList.length} 项）`
       : ''
-    lines.push('', `- **详单**：完整验收对照表、故障注入记录${extraCount}详见 PR #${prNum}。`)
+    const detailRef = isIssue && String(prUrl ?? '').trim() ? '上述关联变更' : changeRef
+    lines.push('', `- **详单**：完整验收对照表、故障注入记录${extraCount}详见 ${detailRef}。`)
   }
 
-  const nextNote = buildReadableNextNote({ isFull, stopLoss, verdict, round, role, prNum, nextSteps })
+  const nextNote = buildReadableNextNote({ isFull, isIssue, stopLoss, verdict, round, role, prNum, prUrl, prRefPrefix, nextSteps })
   lines.push('', `> **下一步**：${nextNote}`)
   return lines.join('\n')
 }

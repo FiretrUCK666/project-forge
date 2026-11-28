@@ -4,9 +4,11 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 doc-templates.mjs / docs.mjs / shared.mjs 汇总导出。
  */
 
+import { formatChangeRef } from './collab-render.mjs'
+import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 import { buildReviewComments, cleanMdCell, renderReviewSection } from './review-comment-render.mjs'
 
-export { buildReviewComments, renderReviewSection }
+export { buildReviewComments, formatChangeRef, renderReviewSection }
 
 const INTERNAL_CLI_CMD_RE = /`?node\s+["']?\.agents\/[^`\n]+`?/gi
 
@@ -113,10 +115,7 @@ export function buildClaimComments({
     release: '任务已恢复待认领状态，其他协作者可直接认领接手。',
   }
 
-  const cleanPrefix = String(prRefPrefix ?? '#').trim() || '#'
-  const validPrNum = Number.isInteger(Number(prNumber)) && Number(prNumber) > 0 ? Number(prNumber) : null
-  const cleanPrUrl = String(prUrl ?? '').trim()
-  const prClaimRef = cleanPrUrl || (validPrNum ? `${cleanPrefix}${validPrNum}` : '')
+  const prClaimRef = formatChangeRef({ prNumber, prUrl, prRefPrefix })
 
   const issueLines = [
     headingMap[normAction],
@@ -153,14 +152,18 @@ export function buildClaimComments({
 export function buildSubmitComments({
   isRework = false, isHeadUpdate = false, round = 1, shortHead = 'HEAD', actorDisplay = '', branch,
   verifiedCmd, prNumber = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], recentRebuts = '',
+  reworkSummary = '', artifacts = [], visual = null,
 } = {}) {
   const cleanActor = String(actorDisplay ?? '').trim()
+  const cleanReworkSummary = sanitizeExternalCommentText(reworkSummary)
+  const artList = Array.isArray(artifacts) ? artifacts : []
+  const artLines = artList.length > 0 ? formatArtifactEvidenceLines({ records: artList, visual }) : []
+  const artBlock = artLines.length > 0 ? ['', '#### 最新实证附件与对比', ...artLines, ''] : []
   const issuesText = linkedIssues.map((n) => `#${n}`).join(', ')
   const cleanPrUrl = String(prUrl ?? '').trim()
-  const prefix = String(prRefPrefix ?? '#').trim() || '#'
   const validPrNum = Number.isInteger(Number(prNumber)) && Number(prNumber) > 0 ? Number(prNumber) : null
-  const prToken = validPrNum ? `${prefix}${validPrNum}` : ''
-  const prBodyRef = cleanPrUrl || prToken
+  const prToken = formatChangeRef({ prNumber: validPrNum, prRefPrefix })
+  const prBodyRef = formatChangeRef({ prNumber: validPrNum, prUrl: cleanPrUrl, prRefPrefix })
   const branchText = branch ? `\`${branch}\`` : '`HEAD`'
   if (isRework && validPrNum) {
     const prCommentBody = [
@@ -169,8 +172,10 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       `- **分支**：${branchText}（HEAD \`${shortHead}\` · ${prBodyRef}）`,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+      ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+      ...artBlock,
       `- **下一步**：请新建独立审查上下文复核 Round ${round}（更新同一 PR）。`,
     ].join('\n')
     const issueCommentBodyFor = () => [
@@ -179,7 +184,9 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       `- **分支 / PR**：${branchText} · ${prBodyRef}`,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+      ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
+      ...artBlock,
       `- **下一步**：等待 Round ${round} 独立审查复核。`,
     ].join('\n')
     return { prCommentBody, issueCommentBodyFor }
@@ -195,13 +202,12 @@ export function buildSubmitComments({
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
       `- **下一步**：请独立审查上下文按最新 HEAD \`${shortHead}\` 复核 Round ${round}。`,
     ].join('\n')
-    const issueCommentBodyFor = (iss) => [
+    const issueCommentBodyFor = () => [
       heading,
       '',
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       `- **分支 / PR**：${branchText}${prBodyRef ? ` · ${prBodyRef}` : ''}`,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-      ...(iss ? [`- **关联**：Fixes #${iss}`] : []),
       `- **下一步**：等待 Round ${round} 独立审查复核（同轮 HEAD 已更新）。`,
     ].join('\n')
     return { prCommentBody, issueCommentBodyFor }
@@ -217,14 +223,13 @@ export function buildSubmitComments({
   ].join('\n')
   const firstIssueHeading = cleanPrUrl
     ? `### 提交待审（@ \`${shortHead}\`）`
-    : (validPrNum ? `### 提交待审 · 已提 ${prToken}（@ \`${shortHead}\`）` : `### 提交待审 · 分支 ${branchText}（@ \`${shortHead}\`）`)
-  const issueCommentBodyFor = (iss) => [
+    : (prToken ? `### 提交待审 · 已提 ${prToken}（@ \`${shortHead}\`）` : `### 提交待审 · 分支 ${branchText}（@ \`${shortHead}\`）`)
+  const issueCommentBodyFor = () => [
     firstIssueHeading,
     '',
     ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
     `- **分支 / PR**：${branchText}${prBodyRef ? ` · ${prBodyRef}` : ''}`,
     `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-    `- **关联**：Fixes #${iss}`,
     '- **下一步**：等待 Round 1 独立审查复核。',
   ].join('\n')
   return { prCommentBody, issueCommentBodyFor }
@@ -243,11 +248,10 @@ export function buildMergeComments({
   const cleanImpl = String(implementerDisplay ?? '').trim()
   const cleanReviewer = String(reviewerDisplay ?? (reviewerId ? formatAttribution({ agent: reviewerId }) : '')).trim()
   const skipped = (Array.isArray(bypassed) ? bypassed : []).filter(Boolean)
-  const prefix = String(prRefPrefix ?? '#').trim() || '#'
-  const validPrNum = Number.isInteger(Number(prNumber)) && Number(prNumber) > 0 ? Number(prNumber) : null
   const cleanPrUrl = String(prUrl ?? '').trim()
   const branchText = branch ? `\`${branch}\`` : '`HEAD`'
-  const prTitlePart = cleanPrUrl ? branchText : (validPrNum ? `${prefix}${validPrNum}` : `分支 ${branchText}`)
+  const prToken = formatChangeRef({ prNumber, prRefPrefix })
+  const prTitlePart = cleanPrUrl ? branchText : (prToken || `分支 ${branchText}`)
   // 结论行要么写清是谁独立复核放的，要么写清人类凭什么放行、逐条列出被绕过的项。
   // 「门禁检查通过」这种不带主语的结论什么也没说：既没说谁判的，也没说绕过了什么。
   const conclusion = (suffix) => {
@@ -271,7 +275,7 @@ export function buildMergeComments({
   ].join('\n')
   const issueHeading = cleanPrUrl
     ? `### 已合并（${branchText} -> \`${baseBranch}\`）`
-    : (validPrNum ? `### 已合并 · ${prefix}${validPrNum}（${branchText} -> \`${baseBranch}\`）` : `### 已合并 · 分支 ${branchText}（-> \`${baseBranch}\`）`)
+    : (prToken ? `### 已合并 · ${prToken}（${branchText} -> \`${baseBranch}\`）` : `### 已合并 · 分支 ${branchText}（-> \`${baseBranch}\`）`)
   const issueCommentBody = [
     issueHeading,
     '',
@@ -296,6 +300,8 @@ const INTAKE_DECISION_LABELS = Object.freeze({
 export function buildIntakeDecisionComments({
   targetType = 'issue',
   targetNumber = null,
+  prUrl = null,
+  prRefPrefix = '#',
   decision = 'accept',
   reason = '',
   summary = '',
@@ -320,7 +326,9 @@ export function buildIntakeDecisionComments({
   statePayload = null,
 } = {}) {
   const kindLabel = targetType === 'pr' ? 'PR' : 'Issue'
-  const refLabel = targetNumber != null ? `${kindLabel} #${targetNumber}` : kindLabel
+  const refLabel = targetType === 'pr'
+    ? (formatChangeRef({ prNumber: targetNumber, prUrl, prRefPrefix }) || kindLabel)
+    : (targetNumber != null ? `Issue #${targetNumber}` : kindLabel)
   const decisionTitle = INTAKE_DECISION_LABELS[decision] ?? String(decision).toUpperCase()
   const normDupOf = duplicateOf ? String(duplicateOf).replace(/^#/, '').trim() : null
   const hasExplicitLayers = account !== null || agent !== null

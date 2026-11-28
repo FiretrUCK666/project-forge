@@ -214,10 +214,10 @@ cases.push(['Trust Gateway：createIssue/listComments、start --create-issue 联
       return `非停损 PR 评论不应含冗余噪音字段：\n${lastPrCom}`
     }
     const lastIssueCom = (commentsByNum.get(77) ?? []).at(-1)?.body ?? ''
-    for (const kw of ['### 审核不通过（退回） · Round 1', 'PR #88', '逐条标准状态', '故障注入记录', '实证核验', '#### 验收标准逐条核对', '| C1 | FAIL |', '| C2 | PASS |', 'src/app.mjs:1', '缺少空值守卫', '#### Pre-existing', 'src/legacy.mjs:3 历史遗留告警']) {
+    for (const kw of ['### 审核不通过（退回） · Round 1', '- **关联变更**：#88', '逐条标准状态', '故障注入记录', '实证核验', '#### 验收标准逐条核对', '| C1 | FAIL |', '| C2 | PASS |', 'src/app.mjs:1', '缺少空值守卫', '#### Pre-existing', 'src/legacy.mjs:3 历史遗留告警']) {
       if (!lastIssueCom.includes(kw)) return `Issue 审查评论缺关键字段 ${kw}：\n${lastIssueCom}`
     }
-    if (lastIssueCom.includes('详见 PR #88') || lastIssueCom.includes('（待确认勾选）') || lastPrCom.includes('（待确认勾选）')) {
+    if (lastIssueCom.includes('PR #88') || lastIssueCom.includes('（待确认勾选）') || lastPrCom.includes('（待确认勾选）')) {
       return `PR/Issue 全量审查评论不应含「详见 PR #N」指针或「（待确认勾选）」：\n${lastIssueCom}`
     }
 

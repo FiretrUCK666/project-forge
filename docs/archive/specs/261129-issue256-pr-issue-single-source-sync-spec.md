@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: PR/MR/Issue 单源协同投影、无损验收条款与 Frontmatter 结构化审计
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-29
 updated: 2026-11-29
@@ -11,7 +11,7 @@ branch: feat/pr-issue-single-source-sync
 owner: planner-s4-collab
 plan_mode: interactive
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-s4-r2, round=2, sha=07ed7f6c718b, summary=Round 2 独立源码盲审通过：已对照底层源码与既有夹具核实 Round 1 全部 6 项 Major（M1-M6）彻底闭合。全部 3 处旧 PR 断言夹具与 C2 两态表头契约精确对齐；claimTask 全链路 prUrl 透传与 review-comment-render 及 doc-comments 硬编码位点全覆盖；hasLocalOnlyMarker（platform.mjs:264）与 resolveCommonGitDir（git-fast.mjs:50）归属、三态 role 推导、worktree 共享 plan-sync-keys 与陈旧 local-only 自愈一致；全部 99 处既有受触及故障注入锚点 1 比 1 核准无漏项；mergeRefreshedPrBody 围栏感知与纯手写保底及 isOneWayBoundaryFile 向后兼容策略完备；empirical-artifacts 前缀正则防 Windows 盘符误拆且保住 5 列表头与 I_MP7；collab-render 零内部导入且全部贴线文件可稳控在 800 行以内。实施提示（Minor）：SPEC 第 116 行 evaluateWorktreePolicy 实为 workflow-policy.mjs:155 的 determineWorkflowPolicy，实现时按真实符号透传 repoRoot 并注意控制 workflow-policy.mjs 行数不超过上限。)"
 related_prd: null
 related_todo: ../todo/261129-issue256-pr-issue-single-source-sync-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [kit/skills/lib/, kit/skills/dev-flow/, kit/skills/dev-review/,
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块契约收敛与高风险 `kit/` 改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / Issue / PR | `feat/pr-issue-single-source-sync` / #256 / 未关联 |
 | 负责人 / 内审状态 | planner-s4-collab / `passed`（已按 Round 1 M1-M6 修订待复审） |
 | 规划态 | `interactive`（经独立 Critique 内审并 `approve` 后交由实施者 rebase 最新 `main` 开工） |
-| 关联 PRD / Todo | 无 / `docs/todo/261129-issue256-pr-issue-single-source-sync-todo.md` |
+| 关联 PRD / Todo | 无 / `docs/archive/todo/261129-issue256-pr-issue-single-source-sync-todo.md` |
 
 - **变更一句话**：收口 PR/MR/Issue 变更引用、无损验收条款表格、规划同步、PR/MR 正文生命周期幂等刷新、实证附件阶段标注与大图/并排对比展示，以及 `doc-audit` Frontmatter 结构化剥离，消除跨平台错链、反引号硬截断、`Round 0`、规划评论丢失、PR 正文与实证陈旧及占位符误报。
 
@@ -172,15 +172,15 @@ flowchart LR
 
 ## 五、冻结的验收标准
 
-- [ ] C1: `kit/skills/lib/collab-render.mjs` (new) 导出 `formatChangeRef` 并收口 `doc-comments.mjs`（含 `:322-323`）、`review-comment-render.mjs`（`:46/:80/:148`）、`review-sync.mjs`、`flow-merge.mjs`（`:202`）、`flow-merge-claim.mjs` 与 `task-backend.mjs:74-86`/`task-backend-local.mjs:185-207` 的 `claimTask` `prUrl` 透传；有 `prUrl` 单次输出裸 `prUrl`、无 `prUrl` 输出 `#N`/`!N`，消除 `PR #N`/`PR #null` 与 Issue 自引用 `Fixes #self`；同步 `scripts/dev/fixtures-review-contracts.mjs`、`scripts/dev/fixtures-flow.mjs:217`、`scripts/dev/fixtures-conv-s1-merge.mjs:248`，运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain review-contracts`、`--domain flow`、`--domain conv-s1-merge` 均退出码 0。
-- [ ] C2: `kit/skills/lib/collab-render.mjs` (new) 导出 `sanitizeLosslessCell` 与 `renderLosslessCriteriaTable`：`mode: 'progress'` 冻结表头 `| 条款 | 状态 | 说明 |` + `` `C1` ``，`mode: 'review'` 冻结表头 `| 标准 | 状态 | 核对内容与阻塞定位 |` + 无反引号 `| C1 | FAIL |`；零字符硬截断，短清单（`<= 5` 行且 `<= 1200` 字）直接展开，长清单将 `PASS` 折入原生 `<details>`（表前后留空行），`FAIL`/`Must Fix` 永顶置展开；运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain multi-platform`、`--domain flow` 均退出码 0。
-- [ ] C3: `plan-sync.mjs` 仅在 `round > 0` 输出 `- 轮次：Round N` 并经 `formatStructuredCritique` 结构化展示 `plan_critique`；`doc-plan-ops.mjs` 与 `plan-sync.mjs` 按三态规则推导 `generic-git`/`contributor-fork`/`maintainer`（复用 `platform.mjs:264` `hasLocalOnlyMarker` 与 `git-fast.mjs:50` `resolveCommonGitDir`），`plan-sync.mjs:471-476` 归一 linked worktree 共享目录并对陈旧 `local-only` 账本自愈写回（保留纯本地/`generic-git` 降级）；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain trace-sync` 均退出码 0。
-- [ ] C4: 不改 17 项 `TASK_BACKEND_METHODS`，在 `github-client.mjs`、`platform-providers.mjs`（GitLab/GitCode `PUT` 兼容自建 GitLab 10.x，Gitee/Gitea/Forgejo `PATCH`）、`task-backend.mjs`（Bitbucket 等未知客户端返回 `skipped: true`）、`task-backend-local.mjs`（`generic-git`/`local-only` 返回 `skipped: true`）补齐 `updatePrBody`，并更新 `scripts/dev/mock-remote-server.mjs` 支持 PATCH 更新正文；运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain multi-platform`、`--domain local-backend` 均退出码 0。
-- [ ] C5: `pr-template-hydrate.mjs` 用 `markdown-scan.mjs` 实现 `mergeRefreshedPrBody`（白名单托管节刷新、`## 自查` 人工勾选保留、非白名单自定义段保留、纯手写无受管标题 PR 零覆盖保底、无变化跳过写调用），经 `flow-lifecycle-hooks.mjs`（`flow-lifecycle.mjs` 仅增 `<= 4` 行委托）在 `flow submit` 更新已有 PR/MR 时幂等刷新正文与最新改后实证且异常 fail-soft；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain lifecycle` 均退出码 0。
-- [ ] C6: `pr-template-hydrate.mjs` 用 `formatFileSample(..., 6, '项')` 替代 `.slice(0, 6)`、消除 `## 改动理由` 重复「关联文档」、用 `truncateAtSemanticBoundary` 替代 180 字硬切并经 `platform-registry.mjs` 兼容 `.gitlab/merge_request_templates/*.md` 与 `.github/PULL_REQUEST_TEMPLATE/*.md`；`workflow-policy.mjs:140` `isOneWayBoundaryFile(rel, { repoRoot })` 无 `repoRoot` 默认保守拦截，仅在 `repoRoot` 下 `.agents/skills/.pf-manifest.json` 证实派生镜像时排除（保留 `.husky/*`/锁文件/迁移脚本检出）；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain worktree-policy-v2` 均退出码 0。
-- [ ] C7: `kit/skills/lib/empirical-artifacts.mjs` 支持 `--artifact` 可选阶段前缀 `/^(before|after):(.+)$/i`（默认 `after`，绝不误拆 Windows `C:\...`，前后端/CLI/UI/数据通用）；`formatArtifactEvidenceLines` 保留 5 列元数据表（守住 `I_MP7`）与非上传平台 `仅本地元数据` + 阶段标注，对已上传图片在表下方独立展区直显改后大图或输出 `| 改前实证 | 改后实证 |` 双列并排对比表；运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain empirical-cycle`、`--domain multi-platform` 均退出码 0。
-- [ ] C8: `doc-audit-helpers.mjs` 与 `doc-audit.mjs` 结构化拆分 YAML Frontmatter 与 Body 占位扫描，Frontmatter 跳过机器/审计字段仅校手写标量占位，Body 跳过代码块与行内代码并放行数学比较表达（如 `<= 788L ... > 18`），同时对真实未填尖括号占位严格阻断；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain doc-rules` 均退出码 0。
-- [ ] C9: 全量受改/新增文件满足 `<= 800L`、`SCC = 0`（`collab-render.mjs` 零内部导入）、零第三方依赖与零 emoji；全部 **99 处**既有受触及故障注入锚点无损，且 `scripts/dev/injections-data-collab-sync.mjs` (new) 覆盖全部新增不变式；同步 `node scripts/equip.mjs .`、`docs/TDD.md`、`docs/feature-map.json` 后，`preflight.mjs`、`fixtures.mjs`、`verify-injections.mjs --jobs 4`、`equip.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .` 全部退出码 0。
+- [x] C1: `kit/skills/lib/collab-render.mjs` (new) 导出 `formatChangeRef` 并收口 `doc-comments.mjs`（含 `:322-323`）、`review-comment-render.mjs`（`:46/:80/:148`）、`review-sync.mjs`、`flow-merge.mjs`（`:202`）、`flow-merge-claim.mjs` 与 `task-backend.mjs:74-86`/`task-backend-local.mjs:185-207` 的 `claimTask` `prUrl` 透传；有 `prUrl` 单次输出裸 `prUrl`、无 `prUrl` 输出 `#N`/`!N`，消除 `PR #N`/`PR #null` 与 Issue 自引用 `Fixes #self`；同步 `scripts/dev/fixtures-review-contracts.mjs`、`scripts/dev/fixtures-flow.mjs:217`、`scripts/dev/fixtures-conv-s1-merge.mjs:248`，运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain review-contracts`、`--domain flow`、`--domain conv-s1-merge` 均退出码 0。
+- [x] C2: `kit/skills/lib/collab-render.mjs` (new) 导出 `sanitizeLosslessCell` 与 `renderLosslessCriteriaTable`：`mode: 'progress'` 冻结表头 `| 条款 | 状态 | 说明 |` + `` `C1` ``，`mode: 'review'` 冻结表头 `| 标准 | 状态 | 核对内容与阻塞定位 |` + 无反引号 `| C1 | FAIL |`；零字符硬截断，短清单（`<= 5` 行且 `<= 1200` 字）直接展开，长清单将 `PASS` 折入原生 `<details>`（表前后留空行），`FAIL`/`Must Fix` 永顶置展开；运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain multi-platform`、`--domain flow` 均退出码 0。
+- [x] C3: `plan-sync.mjs` 仅在 `round > 0` 输出 `- 轮次：Round N` 并经 `formatStructuredCritique` 结构化展示 `plan_critique`；`doc-plan-ops.mjs` 与 `plan-sync.mjs` 按三态规则推导 `generic-git`/`contributor-fork`/`maintainer`（复用 `platform.mjs:264` `hasLocalOnlyMarker` 与 `git-fast.mjs:50` `resolveCommonGitDir`），`plan-sync.mjs:471-476` 归一 linked worktree 共享目录并对陈旧 `local-only` 账本自愈写回（保留纯本地/`generic-git` 降级）；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain trace-sync` 均退出码 0。
+- [x] C4: 不改 17 项 `TASK_BACKEND_METHODS`，在 `github-client.mjs`、`platform-providers.mjs`（GitLab/GitCode `PUT` 兼容自建 GitLab 10.x，Gitee/Gitea/Forgejo `PATCH`）、`task-backend.mjs`（Bitbucket 等未知客户端返回 `skipped: true`）、`task-backend-local.mjs`（`generic-git`/`local-only` 返回 `skipped: true`）补齐 `updatePrBody`，并更新 `scripts/dev/mock-remote-server.mjs` 支持 PATCH 更新正文；运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain multi-platform`、`--domain local-backend` 均退出码 0。
+- [x] C5: `pr-template-hydrate.mjs` 用 `markdown-scan.mjs` 实现 `mergeRefreshedPrBody`（白名单托管节刷新、`## 自查` 人工勾选保留、非白名单自定义段保留、纯手写无受管标题 PR 零覆盖保底、无变化跳过写调用），经 `flow-lifecycle-hooks.mjs`（`flow-lifecycle.mjs` 仅增 `<= 4` 行委托）在 `flow submit` 更新已有 PR/MR 时幂等刷新正文与最新改后实证且异常 fail-soft；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain lifecycle` 均退出码 0。
+- [x] C6: `pr-template-hydrate.mjs` 用 `formatFileSample(..., 6, '项')` 替代 `.slice(0, 6)`、消除 `## 改动理由` 重复「关联文档」、用 `truncateAtSemanticBoundary` 替代 180 字硬切并经 `platform-registry.mjs` 兼容 `.gitlab/merge_request_templates/*.md` 与 `.github/PULL_REQUEST_TEMPLATE/*.md`；`workflow-policy.mjs:140` `isOneWayBoundaryFile(rel, { repoRoot })` 无 `repoRoot` 默认保守拦截，仅在 `repoRoot` 下 `.agents/skills/.pf-manifest.json` 证实派生镜像时排除（保留 `.husky/*`/锁文件/迁移脚本检出）；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain worktree-policy-v2` 均退出码 0。
+- [x] C7: `kit/skills/lib/empirical-artifacts.mjs` 支持 `--artifact` 可选阶段前缀 `/^(before|after):(.+)$/i`（默认 `after`，绝不误拆 Windows `C:\...`，前后端/CLI/UI/数据通用）；`formatArtifactEvidenceLines` 保留 5 列元数据表（守住 `I_MP7`）与非上传平台 `仅本地元数据` + 阶段标注，对已上传图片在表下方独立展区直显改后大图或输出 `| 改前实证 | 改后实证 |` 双列并排对比表；运行 `node scripts/dev/fixtures.mjs --domain collab-sync`、`--domain empirical-cycle`、`--domain multi-platform` 均退出码 0。
+- [x] C8: `doc-audit-helpers.mjs` 与 `doc-audit.mjs` 结构化拆分 YAML Frontmatter 与 Body 占位扫描，Frontmatter 跳过机器/审计字段仅校手写标量占位，Body 跳过代码块与行内代码并放行数学比较表达（如 `<= 788L ... > 18`），同时对真实未填尖括号占位严格阻断；运行 `node scripts/dev/fixtures.mjs --domain collab-sync` 与 `--domain doc-rules` 均退出码 0。
+- [x] C9: 全量受改/新增文件满足 `<= 800L`、`SCC = 0`（`collab-render.mjs` 零内部导入）、零第三方依赖与零 emoji；全部 **99 处**既有受触及故障注入锚点无损，且 `scripts/dev/injections-data-collab-sync.mjs` (new) 覆盖全部新增不变式；同步 `node scripts/equip.mjs .`、`docs/TDD.md`、`docs/feature-map.json` 后，`preflight.mjs`、`fixtures.mjs`、`verify-injections.mjs --jobs 4`、`equip.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .` 全部退出码 0。
 
 ## 六、高风险点、门型与回滚路径
 
@@ -205,6 +205,6 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`；若常青架构已同步进 `docs/TDD.md`，随关联 `Todo` 成对归档至 `docs/archive/specs/`。
 
-- **实际落地摘要**：
-- **与草案的差异**：
-- **关联同步文件**：
+- **实际落地摘要**：新增零依赖叶模块 `kit/skills/lib/collab-render.mjs`（`SCC=0`），收口五远端变更引用 `formatChangeRef`（含 `claimTask` 全链路 `prUrl` 透传、消除全部 `PR #N` 与 `Fixes #self`）、两态无损条款表 `renderLosslessCriteriaTable`、结构化 `formatStructuredCritique` 与语义截断 `truncateAtSemanticBoundary`；修复 `plan-sync.mjs` 与 `doc-plan-ops.mjs` 的 `Round 0`、三态 `role` 推导、worktree 共享目录归一与陈旧 `local-only` 自愈；补齐五远端 `updatePrBody`（保留 17 项 `TASK_BACKEND_METHODS` / 10 项 `CAPABILITY_KEYS`）、`mergeRefreshedPrBody`、`## 最新审查与实证状态` 受管刷新与 `canRefreshPrBodyByOwnership` 外部/他人 PR 正文只读守卫；扩展 `empirical-artifacts.mjs` `before:`/`after:` 阶段语义与大图/双列并排对比并单源接入审查评论与返工提交；`workflow-policy.mjs` `isOneWayBoundaryFile` 凭 `.pf-manifest.json` 排除托管派生镜像；`doc-audit-helpers.mjs` 结构化拆分 Frontmatter 机器字段与数学比较防误报。
+- **与草案的差异**：按 `#1242` / `#1243` 追加了审查评论实证/安全扫描/人话补充、返工实证提审、`## 最新审查与实证状态` 托管节刷新与外部/他人 PR 正文只读归属守卫；`workflow-policy.mjs` 按真实符号 `determineWorkflowPolicy` 透传 `{ repoRoot }`，并顺手收口 `flow-start-helpers.mjs:495` 与 `intake-triage.mjs:721`。
+- **关联同步文件**：`.agents/skills/`（`node scripts/equip.mjs .`）、`docs/TDD.md`、`docs/feature-map.json`、`docs/architecture-map.html`、`scripts/dev/fixtures-collab-sync.mjs`、`scripts/dev/injections-data-collab-sync.mjs`。

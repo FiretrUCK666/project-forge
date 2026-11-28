@@ -7,7 +7,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 适用基线 | 以仓库当前源码与 `SKILL.md` 当前 `metadata.version`（`7.0.0`）为准 |
-| 最近更新日期 | `2026-11-28` |
+| 最近更新日期 | `2026-11-29` |
 | 运行环境与生态栈 | `Node.js 18+`（仅使用 `node:*` 内置模块，零第三方依赖） |
 | 跨平台基线 | `Windows`（PowerShell）、`macOS`（APFS / BSD 工具链）、`Linux` |
 | 托管平台适配范围 | 产品层注册表内置 5 方言（`github`、`gitlab`、`gitcode`、`gitee`、`gitea`，含 10 键能力矩阵与 LAN/自建实例适配）；未匹配远端降级为 `generic-git`，无远端按 `local-only` 运行 |
@@ -418,8 +418,8 @@ flowchart TD
 | --- | --- | --- |
 | `scripts/dev/preflight.mjs` | 入口预算、引用可达性、模板零残留、7 键单源、`arch-rules`、套件行数与 `14KB`/`16KB` 字节预算、参数与退出码对拍、写路径联网守卫、Mermaid `16/12`、自举与端到端冒烟（支持 `--changed`） | 每次提交前；退出码 `0` |
 | `scripts/dev/gap-coverage.mjs` | `survey` 全部缺口规则在 `review.mjs` 与参考文档中的配对覆盖 | 改动勘察或体检规则后；`0` 遗漏 |
-| `scripts/dev/fixtures.mjs` | 全功能域正反双向行为断言（含多平台 Mock Forge + bare 仓 E2E `scripts/dev/fixtures-multi-platform.mjs`、低占调度、依赖池与全部既有回归域） | 每次改动判定或工作流后；`0` 失败 |
-| `scripts/dev/verify-injections.mjs` | 在整树隔离副本上逐条注入退化故障（含 `scripts/dev/injections-data-multi-platform.mjs` 等全功能域故障表），验证对应检查必红、还原后全绿 | 高风险改动与发版前；全部故障可捕获 |
+| `scripts/dev/fixtures.mjs` | 全功能域正反双向行为断言（含多平台 Mock Forge + bare 仓 E2E `scripts/dev/fixtures-multi-platform.mjs`、协同投影与归属守卫 `scripts/dev/fixtures-collab-sync.mjs`、低占调度、依赖池与全部既有回归域） | 每次改动判定或工作流后；`0` 失败 |
+| `scripts/dev/verify-injections.mjs` | 在整树隔离副本上逐条注入退化故障（含 `scripts/dev/injections-data-multi-platform.mjs`、`scripts/dev/injections-data-collab-sync.mjs` 等全功能域故障表），验证对应检查必红、还原后全绿 | 高风险改动与发版前；全部故障可捕获 |
 | `scripts/dev/live-forge-e2e.mjs` | 可选（opt-in）环境变量驱动的一次性私有测试仓真机 E2E（零硬编码域名/账号/令牌，强约束 `pf-e2e-disposable-*` 前缀并在 `finally` 销毁） | 人工按需验证真实多平台实例；不进默认 CI |
 | `scripts/dev/merge-gate.mjs` | 从 `.github/workflows/check.yml` 单源派生全链路静态与重型校验，并行只读池 + 串行重锁步骤 | 合入前实跑；四档互斥全过 |
 | `scripts/dev/bench.mjs` | 同轮校准单位负载 `unitMs`（受 `MAX_CALIBRATION_UNIT_MS` 与 `runawayCapMs` 防失控裁剪）与 `--strict-budget` `1x` 绝对上限（如 `survey(self) <= 250ms`、`backup.zip(1000 files) <= 250ms`），无环境变量倍率开关 | 改动扫描、流转或备份逻辑后；零超时 |

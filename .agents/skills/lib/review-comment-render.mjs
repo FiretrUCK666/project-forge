@@ -13,6 +13,7 @@ import {
   sanitizeLosslessCell,
 } from './collab-render.mjs'
 import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
+import { formatRichIssueRefList } from './pr-selfcheck.mjs'
 
 const INTERNAL_CLI_RE = /(?:node\s+["']?\.agents\/|\b(?:flow|review-pack|doc-plan|edit-gate|verify-tools|govern-audit|iterate)\.mjs\b)/i
 const INTERNAL_CLI_INLINE_RE = /`?node\s+["']?\.agents\/[^`\n]+`?/gi
@@ -68,7 +69,7 @@ export function renderReviewSection({
   criteria = [], criteriaStatusText = '', projection = null,
   faultInjectionText = '', stopLoss = false, stopReasons = [], mustFixList = [],
   shouldFixList = [], preExistingList = [], rebuttedItems = [], resolvedItems = [],
-  prNum = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], labelName = '', staleLabel = '', role = null, nextSteps = [],
+  prNum = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], issueContext = [], remoteTarget = null, labelName = '', staleLabel = '', role = null, nextSteps = [],
   artifacts = [], visual = null, securityScanSummary = '', reviewNotes = '',
 } = {}) {
   const shortBase = baseSha ? String(baseSha).slice(0, 7) : ''
@@ -96,9 +97,7 @@ export function renderReviewSection({
   const cleanReviewNotes = sanitizeFreeformNote(reviewNotes)
   const changeRef = formatChangeRef({ prNumber: prNum, prUrl, prRefPrefix })
   const linkedChangeLine = formatLinkedChangeLine({ prNumber: prNum, prUrl, prRefPrefix })
-  const issuesText = Array.isArray(linkedIssues) && linkedIssues.length > 0
-    ? [...new Set(linkedIssues.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0))].map((n) => `#${n}`).join(', ')
-    : ''
+  const issuesText = formatRichIssueRefList(linkedIssues, { issueContext, remoteTarget })
 
   const heading = isIssue
     ? `### ${cnVerdict} · Round ${round} @ \`${shortHead}\``

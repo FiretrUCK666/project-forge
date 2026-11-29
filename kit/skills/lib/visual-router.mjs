@@ -45,40 +45,99 @@ export function wrapTextToLines(text, availPx, { fontSize = 12, bold = false, mo
   const cjkW = fs * (bold ? 1.04 : 1.02)
   const ascW = fs * (mono ? 0.63 : (bold ? 0.63 : 0.59))
   const chPx = (ch) => (displayWidth(ch) >= 2 ? cjkW : ascW)
-  const tokens = s.match(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]|[^\s\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+[\/_\-·:：、，。；]?|\s+/g) || [s]
-  const lines = []
-  let cur = '', curPx = 0
-  const flush = () => {
+  const tokens = s.match(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]|[^\s/_\-.:·：、，。；\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+[/_\-.:·：、，。；]?|[/_\-.:·：、，。；]|\s+/g) || [s]
+  const lines = [], lineHadSpace = []
+  let cur = '', curPx = 0, nextSpaceBreak = false
+  const flush = (afterSpace = false) => {
+    const endedSpace = /\s$/.test(cur)
     const trimmed = cur.trim()
-    if (trimmed) lines.push(trimmed)
+    if (trimmed) { lines.push(trimmed); lineHadSpace.push(nextSpaceBreak) }
     cur = ''; curPx = 0
+    nextSpaceBreak = afterSpace || endedSpace
   }
   for (const tok of tokens) {
     if (/^\s+$/.test(tok)) {
-      if (!cur) continue
+      if (!cur) { nextSpaceBreak = true; continue }
       const sw = chPx(' ')
-      if (curPx + sw <= maxPx) { cur += ' '; curPx += sw } else { flush() }
+      if (curPx + sw <= maxPx) { cur += ' '; curPx += sw } else { flush(true) }
       continue
     }
     const tw = measureTextPx(tok, fontSize, { bold, mono })
-    if (cur && curPx + tw > maxPx) flush()
+    if (cur && curPx + tw > maxPx) flush(false)
     if (tw <= maxPx) {
       cur += tok; curPx += tw
     } else {
       for (const ch of tok) {
         const cw = chPx(ch)
-        if (cur && curPx + cw > maxPx) flush()
+        if (cur && curPx + cw > maxPx) flush(false)
         cur += ch; curPx += cw
       }
     }
   }
-  flush()
+  flush(false)
+  if (lines.length >= 2 && displayWidth(lines[lines.length - 1]) <= 1) {
+    const prev = lines[lines.length - 2], last = lines[lines.length - 1]
+    const sep = lineHadSpace[lines.length - 1] ? ' ' : ''
+    const merged = `${prev}${sep}${last}`
+    if (measureTextPx(merged, fontSize, { bold, mono }) <= maxPx + 1) {
+      lines[lines.length - 2] = merged; lines.pop(); lineHadSpace.pop()
+    } else if (displayWidth(prev) > 3) {
+      let moved = false
+      const extM = !sep ? /(\.[A-Za-z0-9]{1,3})$/.exec(prev) : null
+      if (extM && prev.length > extM[1].length + 1) {
+        const candPrev = prev.slice(0, prev.length - extM[1].length)
+        const candTail = `${extM[1]}${last}`
+        if (measureTextPx(candTail, fontSize, { bold, mono }) <= maxPx) {
+          lines[lines.length - 2] = candPrev; lines[lines.length - 1] = candTail; moved = true
+        }
+      }
+      if (!moved) {
+        const chars = [...prev]
+        for (let k = 1; k <= 2 && chars.length - k >= 2; k += 1) {
+          const candPrev = chars.slice(0, chars.length - k).join('').trimEnd()
+          const candTail = `${chars.slice(chars.length - k).join('').trimStart()}${sep}${last}`
+          if (candPrev && displayWidth(candTail) >= 2 && measureTextPx(candTail, fontSize, { bold, mono }) <= maxPx) {
+            lines[lines.length - 2] = candPrev; lines[lines.length - 1] = candTail; break
+          }
+        }
+      }
+    }
+  }
   if (maxLines > 0 && lines.length > maxLines) {
     const head = lines.slice(0, maxLines - 1)
     head.push(lines.slice(maxLines - 1).join(' '))
     return head
   }
   return lines
+}
+
+/** 无环合边：保留全部去重非自环主边，再逐条合入次边前以可达性 DFS 拦截 1-hop/2-hop/N-hop 环。 */
+export function mergeAcyclicEdgePairs(primaryPairs, secondaryPairs = []) {
+  const out = [], seen = new Set(), adj = new Map()
+  const canReach = (start, target) => {
+    if (start === target) return true
+    const visited = new Set([start]), stack = [start]
+    while (stack.length > 0) {
+      const cur = stack.pop()
+      for (const nxt of adj.get(cur) || []) {
+        if (nxt === target) return true
+        if (!visited.has(nxt)) { visited.add(nxt); stack.push(nxt) }
+      }
+    }
+    return false
+  }
+  const add = (u, v, checkCycle) => {
+    if (!u || !v || u === v) return
+    const key = `${u}\0${v}`
+    if (seen.has(key) || (checkCycle && canReach(v, u))) return
+    seen.add(key)
+    if (!adj.has(u)) adj.set(u, [])
+    adj.get(u).push(v)
+    out.push([u, v])
+  }
+  for (const [u, v] of primaryPairs || []) add(u, v, false)
+  for (const [u, v] of secondaryPairs || []) add(u, v, true)
+  return out
 }
 
 /** 按 CJK 双宽（displayWidth）与左右内边距/徽章净空将文本适配至指定像素盒宽内，防止文本溢出或压住计数徽章。 */
@@ -309,7 +368,37 @@ function buildObstacleIndex(obstacles) {
   let runY = -Infinity
   for (let i = 0; i < byY.length; i += 1) { if (byY[i].y2 > runY) runY = byY[i].y2; prefixMaxY2[i] = runY }
 
-  return { boxes, byX, prefixMaxX2, byY, prefixMaxY2, baseBounds: boxes.length > 0 ? { minX, maxX, minY, maxY } : null }
+  const channelXs = [], channelYs = []
+  if (byX.length > 0) {
+    let curEnd = byX[0].x2
+    for (let i = 1; i < byX.length; i += 1) {
+      if (byX[i].x > curEnd + 2) channelXs.push(roundCoord((curEnd + byX[i].x) / 2))
+      if (byX[i].x2 > curEnd) curEnd = byX[i].x2
+    }
+  }
+  if (byY.length > 0) {
+    let curEnd = byY[0].y2
+    for (let i = 1; i < byY.length; i += 1) {
+      if (byY[i].y > curEnd + 2) channelYs.push(roundCoord((curEnd + byY[i].y) / 2))
+      if (byY[i].y2 > curEnd) curEnd = byY[i].y2
+    }
+  }
+
+  return { boxes, byX, prefixMaxX2, byY, prefixMaxY2, channelXs, channelYs, baseBounds: boxes.length > 0 ? { minX, maxX, minY, maxY } : null }
+}
+
+function nearestChannels(sortedArr, target) {
+  if (!sortedArr || sortedArr.length === 0) return []
+  let lo = 0, hi = sortedArr.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (sortedArr[mid] < target) lo = mid + 1
+    else hi = mid
+  }
+  const out = []
+  if (lo < sortedArr.length) out.push(sortedArr[lo])
+  if (lo > 0) out.push(sortedArr[lo - 1])
+  return out
 }
 
 function upperBoundProp(arr, prop, limit) {
@@ -441,7 +530,7 @@ function measurePath(pts) {
   return { bends: Math.max(0, pts.length - 2), length: roundCoord(length) }
 }
 
-function escapeToPerimeter(pt, box, idx, bounds) {
+function escapeToPerimeter(pt, box, idx, bounds, skipA = null, skipB = null) {
   const { minX, maxX, minY, maxY } = bounds
   const rays = [
     { side: 'top', pts: [pt, { x: pt.x, y: minY }], len: Math.abs(pt.y - minY) },
@@ -450,21 +539,26 @@ function escapeToPerimeter(pt, box, idx, bounds) {
     { side: 'right', pts: [pt, { x: maxX, y: pt.y }], len: Math.abs(maxX - pt.x) },
   ].sort((a, b) => a.len - b.len)
   for (const r of rays) {
-    if (!isSegmentBlockedByObstacles(r.pts[0].x, r.pts[0].y, r.pts[1].x, r.pts[1].y, idx)) return r
+    if (!isSegmentBlockedByObstacles(r.pts[0].x, r.pts[0].y, r.pts[1].x, r.pts[1].y, idx, skipA, skipB)) return r
   }
-  if (!box) return null
   const cands = []
-  for (const gy of [roundCoord(box.y - 6), roundCoord(box.y + box.h + 6)]) {
-    if (isSegmentBlockedByObstacles(pt.x, pt.y, pt.x, gy, idx)) continue
+  const tryViaX = (gx) => {
+    if (isSegmentBlockedByObstacles(pt.x, pt.y, gx, pt.y, idx, skipA, skipB)) return
+    const dx = Math.abs(pt.x - gx)
+    if (!isSegmentBlockedByObstacles(gx, pt.y, gx, minY, idx)) cands.push({ side: 'top', pts: [pt, { x: gx, y: pt.y }, { x: gx, y: minY }], len: dx + Math.abs(pt.y - minY) })
+    if (!isSegmentBlockedByObstacles(gx, pt.y, gx, maxY, idx)) cands.push({ side: 'bottom', pts: [pt, { x: gx, y: pt.y }, { x: gx, y: maxY }], len: dx + Math.abs(maxY - pt.y) })
+  }
+  const tryViaY = (gy) => {
+    if (isSegmentBlockedByObstacles(pt.x, pt.y, pt.x, gy, idx, skipA, skipB)) return
     const dy = Math.abs(pt.y - gy)
     if (!isSegmentBlockedByObstacles(pt.x, gy, minX, gy, idx)) cands.push({ side: 'left', pts: [pt, { x: pt.x, y: gy }, { x: minX, y: gy }], len: dy + Math.abs(pt.x - minX) })
     if (!isSegmentBlockedByObstacles(pt.x, gy, maxX, gy, idx)) cands.push({ side: 'right', pts: [pt, { x: pt.x, y: gy }, { x: maxX, y: gy }], len: dy + Math.abs(maxX - pt.x) })
   }
-  for (const gx of [roundCoord(box.x - 6), roundCoord(box.x + box.w + 6)]) {
-    if (isSegmentBlockedByObstacles(pt.x, pt.y, gx, pt.y, idx)) continue
-    const dx = Math.abs(pt.x - gx)
-    if (!isSegmentBlockedByObstacles(gx, pt.y, gx, minY, idx)) cands.push({ side: 'top', pts: [pt, { x: gx, y: pt.y }, { x: gx, y: minY }], len: dx + Math.abs(pt.y - minY) })
-    if (!isSegmentBlockedByObstacles(gx, pt.y, gx, maxY, idx)) cands.push({ side: 'bottom', pts: [pt, { x: gx, y: pt.y }, { x: gx, y: maxY }], len: dx + Math.abs(maxY - pt.y) })
+  for (const cx of nearestChannels(idx.channelXs, pt.x)) tryViaX(cx)
+  for (const cy of nearestChannels(idx.channelYs, pt.y)) tryViaY(cy)
+  if (box) {
+    for (const gy of [roundCoord(box.y - 6), roundCoord(box.y + box.h + 6)]) tryViaY(gy)
+    for (const gx of [roundCoord(box.x - 6), roundCoord(box.x + box.w + 6)]) tryViaX(gx)
   }
   cands.sort((a, b) => a.len - b.len)
   return cands[0] || null
@@ -494,19 +588,25 @@ function buildFallbackEnvelopeRoute(srcPort, dstPort, idx, clearance, radius, { 
     minY: Math.max(8, roundCoord(loY - clearance)),
     maxY: roundCoord(hiY + clearance),
   }
-  if (sEsc && dEsc) {
-    const escS = escapeToPerimeter(sEsc, srcBox, idx, bounds)
-    const escD = escapeToPerimeter(dEsc, dstBox, idx, bounds)
-    if (escS && escD) {
-      const pS = escS.pts[escS.pts.length - 1], pD = escD.pts[escD.pts.length - 1]
-      const corners = connectOnPerimeter(pS, escS.side, pD, escD.side, bounds)
-      const pts = normalizeOrthogonalPoints([srcPort, ...escS.pts, ...corners, ...[...escD.pts].reverse(), dstPort])
-      const { bends, length } = measurePath(pts)
-      return { points: pts, pathD: roundedOrthogonalPath(pts, radius), routedFallback: true, bends, length }
-    }
+  const escStart = sEsc || srcPort, escEnd = dEsc || dstPort
+  const escS = escapeToPerimeter(escStart, srcBox, idx, bounds, sEsc ? null : srcBox, sEsc ? null : dstBox)
+  const escD = escapeToPerimeter(escEnd, dstBox, idx, bounds, dEsc ? null : srcBox, dEsc ? null : dstBox)
+  if (escS && escD) {
+    const pS = escS.pts[escS.pts.length - 1], pD = escD.pts[escD.pts.length - 1]
+    const corners = connectOnPerimeter(pS, escS.side, pD, escD.side, bounds)
+    const pts = normalizeOrthogonalPoints([srcPort, ...escS.pts, ...corners, ...[...escD.pts].reverse(), dstPort])
+    const { bends, length } = measurePath(pts)
+    return { points: pts, pathD: roundedOrthogonalPath(pts, radius), routedFallback: true, bends, length }
   }
   const railY = Math.abs(srcPort.y - bounds.minY) + Math.abs(dstPort.y - bounds.minY) <= Math.abs(srcPort.y - bounds.maxY) + Math.abs(dstPort.y - bounds.maxY) ? bounds.minY : bounds.maxY
-  const pts = normalizeOrthogonalPoints([srcPort, { x: srcPort.x, y: railY }, { x: dstPort.x, y: railY }, dstPort])
+  const pickClearX = (pt, box) => {
+    if (!isSegmentBlockedByObstacles(pt.x, pt.y, pt.x, railY, idx, box, null)) return pt.x
+    const xs = [...nearestChannels(idx.channelXs, pt.x), bounds.minX, bounds.maxX]
+    const hit = xs.find((cx) => !isSegmentBlockedByObstacles(pt.x, pt.y, cx, pt.y, idx, box, null) && !isSegmentBlockedByObstacles(cx, pt.y, cx, railY, idx))
+    return hit ?? (Math.abs(pt.x - bounds.minX) <= Math.abs(pt.x - bounds.maxX) ? bounds.minX : bounds.maxX)
+  }
+  const sCol = pickClearX(escStart, srcBox), dCol = pickClearX(escEnd, dstBox)
+  const pts = normalizeOrthogonalPoints([srcPort, escStart, { x: sCol, y: escStart.y }, { x: sCol, y: railY }, { x: dCol, y: railY }, { x: dCol, y: escEnd.y }, escEnd, dstPort])
   const { bends, length } = measurePath(pts)
   return { points: pts, pathD: roundedOrthogonalPath(pts, radius), routedFallback: true, bends, length }
 }
@@ -515,6 +615,7 @@ export function routeOrthogonalObstacleGrid(srcPort, dstPort, obstacles = [], {
   clearance = 14,
   bendPenalty = 18,
   maxGridAxis = 64,
+  maxGridCells = 8192,
   srcBox = null,
   dstBox = null,
   trunk = null,
@@ -527,14 +628,14 @@ export function routeOrthogonalObstacleGrid(srcPort, dstPort, obstacles = [], {
   const boxes = allBoxes.boxes
 
   if (isPointInObstacles(sPort, allBoxes, srcBox, dstBox) || isPointInObstacles(dPort, allBoxes, srcBox, dstBox)) {
-    return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius)
+    return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius, { srcBox, dstBox })
   }
   const sEsc = computeEscapePoint(sPort, clearance, allBoxes, srcBox, dstBox)
   const dEsc = computeEscapePoint(dPort, clearance, allBoxes, srcBox, dstBox)
   if (isPointInObstacles(sEsc, allBoxes) || isPointInObstacles(dEsc, allBoxes)
     || isSegmentBlockedByObstacles(sPort.x, sPort.y, sEsc.x, sEsc.y, allBoxes, srcBox, dstBox)
     || isSegmentBlockedByObstacles(dEsc.x, dEsc.y, dPort.x, dPort.y, allBoxes, srcBox, dstBox)) {
-    return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius)
+    return buildFallbackEnvelopeRoute(sPort, dPort, allBoxes, clearance, radius, { sEsc, dEsc, srcBox, dstBox })
   }
 
   // 快速无障正交直连（Z/L 形最多 3 拐点）：大幅降低 500 节点 / 1000 边大仓 Dijkstra 开销，被遮挡时完整回退至障碍网格路由
@@ -570,13 +671,19 @@ export function routeOrthogonalObstacleGrid(srcPort, dstPort, obstacles = [], {
   const mandX = [sPort.x, dPort.x, sEsc.x, dEsc.x, (sEsc.x + dEsc.x) / 2, Math.max(8, loX - clearance), hiX + clearance]
   const mandY = [sPort.y, dPort.y, sEsc.y, dEsc.y, (sEsc.y + dEsc.y) / 2, Math.max(8, loY - clearance), hiY + clearance]
   if (trunk && Number.isFinite(trunk.coord)) (trunk.axis === 'x' ? mandX : mandY).push(trunk.coord)
-  const optX = [], optY = []
+  const optX = [...(allBoxes.channelXs || [])], optY = [...(allBoxes.channelYs || [])]
   for (const b of boxes) {
     optX.push(Math.max(8, b.x - clearance), b.x2 + clearance)
     optY.push(Math.max(8, b.y - clearance), b.y2 + clearance)
   }
 
-  const xs = compressAxisCoords(mandX, optX, maxGridAxis), ys = compressAxisCoords(mandY, optY, maxGridAxis)
+  const effAxis = Math.min(160, Math.max(maxGridAxis, boxes.length * 2 + 16))
+  let xs = compressAxisCoords(mandX, optX, effAxis), ys = compressAxisCoords(mandY, optY, effAxis)
+  if (xs.length * ys.length > maxGridCells) {
+    const scale = Math.sqrt(maxGridCells / (xs.length * ys.length))
+    xs = compressAxisCoords(mandX, optX, Math.max(mandX.length, Math.floor(xs.length * scale)))
+    ys = compressAxisCoords(mandY, optY, Math.max(mandY.length, Math.floor(maxGridCells / Math.max(1, xs.length))))
+  }
   const nx = xs.length, ny = ys.length
   const findIdx = (arr, target) => arr.reduce((best, v, i) => (Math.abs(v - target) < Math.abs(arr[best] - target) ? i : best), 0)
   const sx = findIdx(xs, sEsc.x), sy = findIdx(ys, sEsc.y), tx = findIdx(xs, dEsc.x), ty = findIdx(ys, dEsc.y)
@@ -627,7 +734,7 @@ export function routeOrthogonalObstacleGrid(srcPort, dstPort, obstacles = [], {
 }
 
 export function routeEdgesOrthogonal(edges, boxMap, obstacles, {
-  clearance = 12, pad = 14, bendPenalty = 18, maxGridAxis = 64, radius = 10,
+  clearance = 12, pad = 14, bendPenalty = 18, maxGridAxis = 64, maxGridCells = 8192, radius = 10,
 } = {}) {
   const bundled = bundleSharedTrunk(edges, boxMap, { clearance, pad })
   const obstacleIndex = buildObstacleIndex(obstacles)
@@ -637,7 +744,7 @@ export function routeEdgesOrthogonal(edges, boxMap, obstacles, {
     const assign = bundled.assignments.get(id)
     if (!assign) continue
     const res = routeOrthogonalObstacleGrid(assign.srcPort, assign.dstPort, obstacles, {
-      clearance, bendPenalty, maxGridAxis,
+      clearance, bendPenalty, maxGridAxis, maxGridCells,
       srcBox: getBoxFromMap(boxMap, edge.fromId), dstBox: getBoxFromMap(boxMap, edge.toId),
       trunk: assign.trunk, radius, _obstacleIndex: obstacleIndex,
     })

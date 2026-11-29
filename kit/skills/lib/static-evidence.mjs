@@ -98,7 +98,7 @@ function buildWorkflowDiagram(analysis, featureMap) {
     })))
     return { id: 'workflow', tier: 1, empty: steps.length === 0, source: 'feature-map', lanes, flows: fmFlows, steps }
   }
-  const entries = analysis.nodes.filter((n) => n.fanIn === 0 && n.fanOut > 0).slice(0, 12)
+  const entries = analysis.nodes.filter((n) => !isTestFixturePath(n.id) && n.fanIn === 0 && n.fanOut > 0).slice(0, 12)
   return {
     id: 'workflow',
     tier: 1,
@@ -250,6 +250,7 @@ function extractClassEvidence(repoRoot, nodes) {
 function extractSequenceEvidence(analysis) {
   const adj = new Map()
   for (const e of analysis.edges) {
+    if (isTestFixturePath(e.from) || isTestFixturePath(e.to)) continue
     if (!adj.has(e.from)) adj.set(e.from, [])
     adj.get(e.from).push(e.to)
   }
@@ -257,7 +258,7 @@ function extractSequenceEvidence(analysis) {
 
   const entryPriority = (id) => (/(?:route|router|controller|handler|cli|main|index|page|app)/i.test(id) ? 0 : 1)
   const starts = [...analysis.nodes]
-    .filter((n) => (adj.get(n.id)?.length ?? 0) > 0)
+    .filter((n) => !isTestFixturePath(n.id) && (adj.get(n.id)?.length ?? 0) > 0)
     .sort((a, b) => (a.fanIn - b.fanIn) || (entryPriority(a.id) - entryPriority(b.id)) || a.id.localeCompare(b.id))
     .slice(0, 60)
 

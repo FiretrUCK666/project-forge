@@ -14,13 +14,13 @@ import { gitRun, gitRunBuffer, posixPath, readTextSafe, unescapeGitPath } from '
 import { extractImportsForArch, resolveGoModules } from './import-graph.mjs'
 import {
   EXCUSE_COMMENT_RE, EXCUSE_HACK_RE, EXCUSE_TEMP_RE, FIXTURE_FILE_RE, ISSUE_REF_RE,
-  JUSTIFICATION_ANCHOR_RE, NEAR_LIMIT_LINES, RUST_ALLOW_RE, TEST_FILE_RE,
+  JUSTIFICATION_ANCHOR_RE, NEAR_LIMIT_LINES, RUST_ALLOW_RE, TEST_FILE_RE, TEST_PATH_CORE_SOURCE,
   TOMBSTONE_COMMENT_RE, TOMBSTONE_DATE_RE, evaluateFileHygiene, isTestOrFixtureFile, scanStructuralHygiene,
 } from './static-gates-comment-hygiene.mjs'
 
 export {
   CODE_EXT_RE, EXCUSE_COMMENT_RE, EXCUSE_HACK_RE, EXCUSE_TEMP_RE, FIXTURE_FILE_RE, ISSUE_REF_RE,
-  JUSTIFICATION_ANCHOR_RE, NEAR_LIMIT_LINES, RUST_ALLOW_RE, TEST_FILE_RE,
+  JUSTIFICATION_ANCHOR_RE, NEAR_LIMIT_LINES, RUST_ALLOW_RE, TEST_FILE_RE, TEST_PATH_CORE_SOURCE,
   TOMBSTONE_COMMENT_RE, TOMBSTONE_DATE_RE, evaluateFileHygiene, isTestOrFixtureFile, matchGlob, scanStructuralHygiene,
 }
 import {
@@ -53,7 +53,7 @@ export const PACKAGE_LOCKFILES = Object.freeze([
 export const LOCKFILE_NAMES = new Set(PACKAGE_LOCKFILES.map((n) => n.toLowerCase()))
 
 export const UI_VISUAL_EXT_RE = new RegExp(
-  `^(?!.*(?:${TEST_FILE_RE.source}|${FIXTURE_FILE_RE.source})).*\\.(?:tsx|jsx|vue|svelte|html|css|scss|svg)$`,
+  `^(?!.*(?:${TEST_PATH_CORE_SOURCE}|${FIXTURE_FILE_RE.source})).*\\.(?:tsx|jsx|vue|svelte|html|css|scss|svg)$`,
   'i',
 )
 

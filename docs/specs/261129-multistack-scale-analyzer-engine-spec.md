@@ -12,36 +12,11 @@ owner: plan-slice-c-engine
 plan_mode: autonomous
 approved: false
 implemented: false
-plan_critique: pending
+plan_critique: "rejected (reviewer=crit-slice-c-r1, round=1, sha=847712635c45, summary=Round 1 独立内审发现 5 项结构与兼容 Must-Fix（ERD totalFieldCount 管道断裂缺 visual-layout-diagrams.mjs、现有故障注入 I439/I123 与夹具 fixtures-w6b-kit-hygiene 冲突、流式 restoreBackup 半写原子性缺口与 ZIP32 阈值可测性、doc-locator 未跟踪文件丢失与 76k 扫描预算缺失、v3 缓存 .prisma 节点隔离与 extractErdEvidence 签名），请修订 SPEC/Todo 后复审。)"
 related_prd: null
 related_todo: ../todo/261129-multistack-scale-analyzer-engine-todo.md
-scope_files:
-  - scripts/backup.mjs
-  - scripts/lib/tar.mjs
-  - scripts/zip.mjs
-  - kit/skills/lib/tool-owned.mjs
-  - kit/skills/lib/git.mjs
-  - kit/skills/lib/import-graph.mjs
-  - kit/skills/lib/import-graph-workspace.mjs
-  - kit/skills/lib/static-analyzer.mjs
-  - kit/skills/lib/static-evidence-extractors.mjs
-  - kit/skills/lib/static-evidence.mjs
-  - kit/skills/lib/static-evidence-erd.mjs
-  - kit/skills/lib/visual-render-svg.mjs
-  - kit/skills/lib/profile-sniffer.mjs
-  - kit/skills/lib/profile-sniffer-packages.mjs
-  - kit/skills/lib/profile-sniffer-ci.mjs
-  - kit/skills/dev-explore/scripts/repo-map.mjs
-  - kit/skills/dev-explore/scripts/repo-map-helpers.mjs
-  - kit/skills/lib/feature-map.mjs
-  - kit/skills/lib/feature-map-graph.mjs
-  - kit/skills/lib/feature-map-cluster.mjs
-  - kit/skills/lib/doc-locator.mjs
-  - kit/skills/lib/static-gates.mjs
-  - scripts/dev/fixtures-multistack-scale.mjs
-high_risk_paths:
-  - scripts/lib/
-  - kit/
+high_risk_paths: [scripts/lib/, kit/]
+scope_files: [scripts/backup.mjs, scripts/lib/tar.mjs, scripts/zip.mjs, kit/skills/lib/tool-owned.mjs, kit/skills/lib/git.mjs, kit/skills/lib/import-graph.mjs, kit/skills/lib/import-graph-workspace.mjs, kit/skills/lib/static-analyzer.mjs, kit/skills/lib/static-evidence-extractors.mjs, kit/skills/lib/static-evidence.mjs, kit/skills/lib/static-evidence-erd.mjs, kit/skills/lib/visual-layout-diagrams.mjs, kit/skills/lib/visual-render-svg.mjs, kit/skills/lib/profile-sniffer.mjs, kit/skills/lib/profile-sniffer-packages.mjs, kit/skills/lib/profile-sniffer-ci.mjs, kit/skills/dev-explore/scripts/repo-map.mjs, kit/skills/dev-explore/scripts/repo-map-helpers.mjs, kit/skills/lib/feature-map.mjs, kit/skills/lib/feature-map-graph.mjs, kit/skills/lib/feature-map-cluster.mjs, kit/skills/lib/doc-locator.mjs, kit/skills/lib/static-gates.mjs, scripts/dev/fixtures-multistack-scale.mjs]
 ---
 
 # 跨多栈导入图、76k 规模流式备份、Feature Map 聚类与无截断定位根治 — 功能设计规范（SPEC）
@@ -79,7 +54,7 @@ flowchart LR
 | `scripts/backup.mjs`, `scripts/lib/tar.mjs`, `scripts/zip.mjs` | 改造 | ZIP32 超限自动降级 `tar.gz` + 流式分块打包解包，去 512MB 总量死上限 |
 | `kit/skills/lib/import-graph.mjs`, `kit/skills/lib/import-graph-workspace.mjs` (new), `kit/skills/lib/static-gates.mjs` | 改造 / 新增 | 单源多栈 `pkgRoots`/Cargo/TS/Java/Python 导入图解析 |
 | `kit/skills/lib/tool-owned.mjs`, `kit/skills/lib/git.mjs`, `kit/skills/lib/static-analyzer.mjs` | 改造 | 单源 `isNonRuntimeArtifactPath`、去 50k 截断、v3 缓存单遍摘要 |
-| `kit/skills/lib/static-evidence-extractors.mjs` (new), `kit/skills/lib/static-evidence.mjs`, `kit/skills/lib/static-evidence-erd.mjs`, `kit/skills/lib/visual-render-svg.mjs` | 新增 / 改造 | 复用缓存免 3 遍读盘；时序入口优先、Rust 噪音过滤、括号配对 SQL 与 `aflds<=48` |
+| `kit/skills/lib/static-evidence-extractors.mjs` (new), `kit/skills/lib/static-evidence.mjs`, `kit/skills/lib/static-evidence-erd.mjs`, `kit/skills/lib/visual-layout-diagrams.mjs`, `kit/skills/lib/visual-render-svg.mjs` | 新增 / 改造 | 复用缓存免 3 遍读盘；时序入口优先、Rust 噪音过滤、括号配对 SQL、透传 `totalFieldCount` 与 `aflds<=48` |
 | `kit/skills/lib/profile-sniffer.mjs`, `kit/skills/lib/profile-sniffer-packages.mjs`, `kit/skills/lib/profile-sniffer-ci.mjs` (new) | 改造 / 新增 | `vendored` 排除、`workingDirectory` 隔离、POSIX 内置拦截与根清单优先 |
 | `kit/skills/dev-explore/scripts/repo-map.mjs`, `kit/skills/dev-explore/scripts/repo-map-helpers.mjs`, `kit/skills/lib/feature-map.mjs`, `kit/skills/lib/feature-map-graph.mjs`, `kit/skills/lib/feature-map-cluster.mjs` (new) | 改造 / 新增 | Cargo 入口、去误提级、CJK 唯一 ID、生态亲和、测试邻近与双向目录前缀匹配 |
 | `kit/skills/lib/doc-locator.mjs` | 改造 | Git 索引路径词干粗筛去 6k 截断、测试夹具 `0.45x` 降权、必出 `truncated`/`totalRepoFiles` |
@@ -88,8 +63,8 @@ flowchart LR
 ## 一、背景与边界声明
 
 - **要改什么**：根治超大型异构仓库在写前快照、多语言导入图、全仓静态分析缓存、多图证据保真、CI 命令嗅探、Feature Map 聚类匹配与文档代码按需定位七个引擎模块的规模上限与语义失真。
-- **不改什么**：保持 `createBackup`/`ensurePreWriteBackup`/`restoreBackup` 同步调用签名与 `index.json` 既有字段向后兼容；保持 `extractImportsForArch`/`expandImportCandidates` 对旧 `goModules[]` 入参兼容；保持 `zip.mjs` 远程更新包 `MAX_UNCOMPRESSED_TOTAL = 20MB` 防炸弹默认上限；保持 `isStaticAnalysisExcludedPath` 放行用户自定义 `.agents/skills/<custom>/` 与 `USER_EXTENSION_SLOTS` 及 `.github/workflows/`；严禁改动 `scripts/dev/fixtures.mjs` 本体与 Slice D 独占模块（流程调度、治理审计、契约回查、接入勘察与配置合成脚本）。
-- **本期不做**：不实现 ZIP64 编码器；不引入 AST 解析器或任何第三方 npm 依赖；不改动 HTML 布局几何算法与 UI 主题皮肤；不触碰流程编排、Issue 模板填充或 `AGENTS.md` 区域合成逻辑。
+- **不改什么**：保持 `createBackup`/`ensurePreWriteBackup`/`restoreBackup` 同步调用签名与 `index.json` 既有字段向后兼容；保持 `extractImportsForArch`/`expandImportCandidates` 对旧 `goModules[]` 入参及 `extractErdEvidence(repoRoot, repoFiles)` 2 参调用兼容；保持 `zip.mjs` 远程更新包 `MAX_UNCOMPRESSED_TOTAL = 20MB` 防炸弹默认上限；保持 `isStaticAnalysisExcludedPath` 放行用户自定义 `.agents/skills/<custom>/` 与 `USER_EXTENSION_SLOTS` 及 `.github/workflows/`；保留 `kit/skills/lib/feature-map-graph.mjs` 的 `matchTestsForSourceFile` 原位实现（含跨生态拦截行以守护 `scripts/dev/injections-data-w6b.mjs` I439）及 `kit/skills/dev-explore/scripts/repo-map.mjs` 的 `isHiddenAgentOrArtifactFile` 委托壳（守护 `scripts/dev/injections-data-gates.mjs` I123）；严禁改动 `scripts/dev/fixtures.mjs` 本体与 Slice D 独占模块（流程调度、治理审计、契约回查、接入勘察与配置合成脚本）。
+- **本期不做**：不实现 ZIP64 编码器；不引入 AST 解析器或任何第三方 npm 依赖；不改动 HTML 布局几何算法（仅透传 ERD `totalFieldCount` 计算真实 `extraFieldCount`）与 UI 主题皮肤；不触碰流程编排、Issue 模板填充或 `AGENTS.md` 区域合成逻辑。
 - **复用既有模块**：复用 `kit/skills/lib/git-index-fast.mjs` 的 `readGitIndexPathsFast`、`kit/skills/lib/profile-sniffer-packages.mjs` 的 `readJsoncSafe`/`VENDOR_OR_EXAMPLE_SKIP_DIRS`、`kit/skills/lib/static-gates-lexer.mjs` 的 `stripCodeCommentsLines`、`kit/skills/lib/static-gates-comment-hygiene.mjs` 的 `isTestOrFixtureFile`、`kit/skills/lib/tool-owned.mjs` 的 `isToolOwnedPath`/`isUserExtensionSlot` 与 `kit/skills/lib/git-core.mjs` 的 `sha256Text`。
 - **架构基线关系**：严格遵循 `docs/TDD.md` 的零第三方依赖、单一真相源、仓外缓存零工作区污染与 `arch-rules`（`kit/**` 绝不依赖 `scripts/lib/**` 或 `scripts/dev/**`），所有新增子模块均置于同层下沉方向以保证 `SCC = 0` 且所有 `.mjs <= 800L`。
 
@@ -99,29 +74,30 @@ flowchart LR
 
 1. **C1 备份自动降级与流式编解码**：
    - `scripts/zip.mjs` 导出常量 `ZIP32_MAX_ENTRIES = 0xffff`、`ZIP32_MAX_BYTES = 0x7fffffff` 供 `writeZip` 与 `scripts/backup.mjs` 单源共用。
-   - `createBackup`、`ensurePreWriteBackup` 与 CLI `main` 将未显式指定格式标为 `format = undefined`（默认自动选择 `zip`）；仅当调用方未显式传入 `format` 且 `entries.length >= ZIP32_MAX_ENTRIES || totalBytes >= ZIP32_MAX_BYTES` 时，自动切换为 `tar.gz` 并在返回值与 `index.json` 条目写入 `autoFallbackReason`（`'entries-exceed-zip32'` 或 `'bytes-exceed-zip32'`）。显式传 `format: 'zip'` 超限时仍由 `writeZip` 显式抛错。
+   - `scripts/backup.mjs` 导出纯判定函数 `resolveBackupFormatDecision({ format, entryCount, totalBytes, maxZipEntries = ZIP32_MAX_ENTRIES, maxZipBytes = ZIP32_MAX_BYTES })`；`createBackup`、`ensurePreWriteBackup` 与 CLI `main` 将未显式指定格式标为 `format = undefined`（同时允许 `createBackup` 接收可选测试阈值覆盖 `maxZipEntries`/`maxZipBytes` 以支持毫秒级双向证伪）；未显式指定格式且触及阈值时自动切换 `tar.gz` 并在返回值与 `index.json` 写入 `autoFallbackReason`（`'entries-exceed-zip32'` 或 `'bytes-exceed-zip32'`）；显式传 `format: 'zip'` 超限时仍由 `writeZip` 显式抛错。
    - `scripts/lib/tar.mjs` 抽取单源 `encodeTarEntryChunks` 与增量 512B 状态机 `createTarStreamParser({ onEntry, maxEntryBytes })`，导出同步流式 `packTarGzipToFileSync(entries, destPath, { level, chunkTargetBytes })`（RFC 1952 标准 multi-member gzip，按 4MB 分块压缩落临时文件并原子 rename，member `FEXTRA` 写入 `PF` 4 字节长度标签供 O(1) 内存逐段同步跳转）与 `unpackTarGzipFileSync(archivePath, onEntry, { maxEntryBytes })`（兼容无 `PF` 标签的历史单-member `.tar.gz`），并导出基于 `createGzip`/`createGunzip` 的异步流接口 `packTarGzipStream`/`unpackTarGzipStream`。
-   - `restoreBackup` 本地恢复 `.tar.gz` 走 `unpackTarGzipFileSync` 边解边原子写盘并释放 Buffer，`.zip` 传 `maxTotalBytes: Infinity` 移除 512MB 总量死上限（保留 `MAX_RESTORE_TOTAL_BYTES` 导出向下兼容），全路径强制保留 `MAX_BACKUP_FILE_BYTES`（20MB 单文件上限）与 `assertSafeRelPath` 路径穿越拦截。
+   - `restoreBackup` 恢复 `.tar.gz` 执行**两遍 O(1) 内存流式管线**：第 1 遍只校验全部条目的 `assertSafeRelPath`、单文件 `MAX_BACKUP_FILE_BYTES`（20MB）与 tar/gzip 校验和并收集 `existingPaths`（零落盘、不保 `data` 引用）；全部通过后非 `dryRun` 才执行第 2 遍逐条目 `writeAtomic` 写盘并即刻释放 Buffer，彻底杜绝后段坏条目导致工作区半覆盖。恢复 `.zip` 传 `maxTotalBytes: Infinity` 移除 512MB 总量死上限（保留 `MAX_RESTORE_TOTAL_BYTES` 导出向下兼容），全路径强制保留 20MB 单文件上限与 `assertSafeRelPath` 路径穿越拦截。
 2. **C2 跨多栈导入图单源化**：
    - 新增 `kit/skills/lib/import-graph-workspace.mjs` (new)，导出 `resolveWorkspaceImportContext(repoRoot, fileRelList)`：一次发现并缓存 `goModules`、`pkgRoots`（含 `pom.xml`/`build.gradle`/`build.gradle.kts`/`package.json`/`pyproject.toml`/`go.mod`/`Cargo.toml` 的目录列表，按深度降序）、`rustCrates`（解析根 `Cargo.toml` `[workspace].members` 与各 crate `[package].name`/`[lib].path`/`srcDir`）及 `tsWorkspace`（子包 `package.json#name` 源码入口 + `tsconfig.json` `baseUrl`/`paths`，经 `readJsoncSafe` 解析）。
    - `kit/skills/lib/import-graph.mjs` 的 `extractImportsForArch` 与 `expandImportCandidates` 第 3 参兼容旧 `goModules[]` 数组与新 `workspaceCtx` 对象：Java/Kotlin 扩展 `<pkgRoot>/src/main/java` 与 `<pkgRoot>/src/main/kotlin`；Python 扩展 `<pkgRoot>/<mod>.py`、`<pkgRoot>/src/<mod>.py` 及 `__init__.py`；Rust 保留 `crate::`/`self::`/`super::` 与分组 `use` 展开，锚定当前 crate `srcDir`、支持 Rust 2018+ `<stem>/<submod>.rs` 与 workspace 跨 crate 映射；TS/JS 解析 workspace 包名、`tsconfig` `baseUrl`/`paths` 与子包 `@/` -> `<pkgRoot>/src/`。`static-analyzer.mjs`、`repo-map-helpers.mjs`、`static-gates.mjs` 统一复用 `resolveWorkspaceImportContext`。
 3. **C3 单源非运行时过滤、无截断与 v3 增量缓存**：
    - `kit/skills/lib/tool-owned.mjs` 导出单源 `NON_RUNTIME_HIDDEN_DIRS`、`NON_RUNTIME_SEGMENT_NAMES` 与 `isNonRuntimeArtifactPath(rel, { preserveUserExtensions = false } = {})`，覆盖隐藏工具/IDE 目录（`.agents`/`.claude`/`.codex`/`.cursor`/`.semgrep`/`.depot`/`.flox`/`<repo>/.github/actions`/`.vscode`/`.vim`/`.zed`；`preserveUserExtensions: true` 时仅排除 `isToolOwnedPath` 并放行自定义扩展，且所有模式均放行 `.github/workflows/`）及非运行时目录（`devenv`/`e2e-playwright`/`testdata`/`fixtures`/`__mocks__`/`vendored`/`docs`/`test-case`/`test-cases`/`qa-repro`）。
    - `kit/skills/lib/static-analyzer.mjs` re-export `isNonRuntimeArtifactPath`，令 `isStaticAnalysisExcludedPath(rel)` 委托 `isNonRuntimeArtifactPath(rel, { preserveUserExtensions: true })`；移除 `static-analyzer.mjs` 与 `kit/skills/lib/git.mjs` 中 `maxFiles = 50000` 默认硬截断（改默认 `Infinity`，先执行 `excludeFn` 过滤再做 `probeBinary`）。
-   - 升级 `ANALYSIS_CACHE_SCHEMA_VERSION = 3`，新增叶子模块 `kit/skills/lib/static-evidence-extractors.mjs` (new) 提供单文件纯提取器 `extractFileClassEvidence`、`extractFileLifecycleEvidence`、`extractFileErdEvidence`；`static-analyzer.mjs` 在单遍读盘（含 `.sql`/`.prisma` 增量缓存）时顺带产出紧凑摘要存入 `analysis-cache.json` 并附 `evidenceCache` 返回，`static-evidence.mjs` 与 `static-evidence-erd.mjs` 优先零读盘消费 `analysis.evidenceCache`。
+   - 升级 `ANALYSIS_CACHE_SCHEMA_VERSION = 3`，新增叶子模块 `kit/skills/lib/static-evidence-extractors.mjs` (new) 提供单文件纯提取器 `extractFileClassEvidence`、`extractFileLifecycleEvidence`、`extractFileErdEvidence`；`static-analyzer.mjs` 在单遍读盘时顺带产出紧凑摘要存入 `analysis-cache.json` 并附 `evidenceCache` 返回（注：`.prisma` 不在 `BROAD_CODE_EXT_RE` 中，仅作为非代码 Schema 文件写入 `analysis-cache.json` 与 `evidenceCache` 供 ERD 增量复用，绝不污染 `analysis.nodes`/`fileSet`/`coupling`/`cycles`）。`static-evidence.mjs` 与 `static-evidence-erd.mjs`（保留 2 参 `extractErdEvidence(repoRoot, repoFiles)` 兼容，第 3 参为可选 `{ evidenceCache = null }`）优先零读盘消费 `analysis.evidenceCache`。
 4. **C4 证据图保真度**：
    - `static-evidence.mjs` 导出 `isTestFixturePath(rel)`（合并 `isTestOrFixtureFile`、`*.stories.*`/`*.story.*`、`fixtures[^/]*` 与 `isNonRuntimeArtifactPath`）；`extractSequenceEvidence(analysis, featureMap)` 排除 `.github/` 与非运行时路径，优先从 `featureMap.features[].entrypoints` 启动 DFS。
    - `extractFileClassEvidence` 过滤 Rust stdlib/serde 通用 trait 噪音（`Debug`/`Clone`/`Copy`/`Default`/`Drop`/`Eq`/`PartialEq`/`Ord`/`PartialOrd`/`Hash`/`Display`/`From`/`Into`/`TryFrom`/`TryInto`/`AsRef`/`AsMut`/`Deref`/`DerefMut`/`Serialize`/`Deserialize`/`Send`/`Sync`/`Sized`）。
-   - `static-evidence-erd.mjs` + `static-evidence-extractors.mjs` 过滤 `isNonRuntimeArtifactPath` 与 `isTestOrFixtureFile`；SQL DDL 改用跳过引号的括号深度配对切分器 `extractSqlCreateTableBlocks`（彻底消除嵌套类型括号跨表吞并），列名按 `lowerCase` 去重，单实体设 `MAX_ERD_ENTITY_FIELDS = 48` 截断并附 `totalFieldCount`；`kit/skills/lib/visual-render-svg.mjs` 序列化 `aflds` 时同步截断 `<= 48` 并保留总计数 `ex`。
+   - `static-evidence-erd.mjs` + `static-evidence-extractors.mjs` 过滤 `isNonRuntimeArtifactPath` 与 `isTestOrFixtureFile`；SQL DDL 改用跳过引号的括号深度配对切分器 `extractSqlCreateTableBlocks`（彻底消除嵌套类型括号跨表吞并），列名按 `lowerCase` 去重，单实体设 `MAX_ERD_ENTITY_FIELDS = 48` 截断并附 `totalFieldCount`；`kit/skills/lib/visual-layout-diagrams.mjs` 透传 `totalFieldCount` 并按 `Math.max(0, totalFieldCount - visibleFields.length)` 计算真实 `extraFieldCount`（不再被 `fields.length - 12` 截顶 36）；`kit/skills/lib/visual-render-svg.mjs` 序列化 `aflds` 时同步截断 `<= 48` 并保留真实 `ex`。
 5. **C5 CI 嗅探精确性**：
    - `kit/skills/lib/profile-sniffer-packages.mjs` 将 `'vendored'` 加入 `VENDOR_OR_EXAMPLE_SKIP_DIRS`（单源导出）；拆出 `kit/skills/lib/profile-sniffer-ci.mjs` (new) 承接 YAML 块提取与 CI 分类以保持 `profile-sniffer.mjs <= 650L`。
    - `extractYamlRunBlocks` 在 `inJobs && lineIndent === 2` 命中 job 键后立即 `continue`，防止 `jobs.run:` 误作 shell 步；`classifyCiCommand` 拦截 POSIX 内置命令头（`test`/`[`/`[[`/`echo`/`mkdir`/`cd` 等）及无参数裸单词（如裸 `build`/`test`/`lint`）；`extractStructuredCiSteps` 严禁将带 `workingDirectory` 的 step 提升为根级 `commands`/`verifyCommands`；`sniffLayeredCommands` 对根级默认命令优先采用根包清单生态匹配的命令，不再盲取异生态字母序首个 workflow。
 6. **C6 `repo-map` 与 `feature-map` 聚类与匹配**：
-   - `repo-map.mjs` 新增 `parseCargoTomlEntrypoints` 解析根与子包 `Cargo.toml` 的 `[lib].path` 与 `[[bin]].path`（含默认 `<crate>/src/lib.rs` 与 `<crate>/src/main.rs`）。
+   - `repo-map.mjs` 新增 `parseCargoTomlEntrypoints` 解析根与子包 `Cargo.toml` 的 `[lib].path` 与 `[[bin]].path`（含默认 `<crate>/src/lib.rs` 与 `<crate>/src/main.rs`），并保留 `isHiddenAgentOrArtifactFile` 委托壳（内部调用 `isNonRuntimeArtifactPath` + `STORYBOOK_OR_SNAPSHOT_RE`）以守护 `scripts/dev/injections-data-gates.mjs` I123。
    - `repo-map-helpers.mjs` 的 `buildBusinessFlows` 删除 `pipelines?/` -> `job` 与字母序 `slice(0, 6)` 零散 UI 组件提级（仅保留明确页面/路由入口文件）。
-   - 新增 `kit/skills/lib/feature-map-cluster.mjs` (new)（由 `feature-map-graph.mjs` 与 `feature-map.mjs` 单源 re-export，控行 `<= 650L`）：导出 `deriveFeatureId(name, primaryPath)`（CJK 安全、父目录+文件名回退、确定性哈希兜底、禁裸 `feature`/`index`/`main`/`mod`/`lib` 碰撞）；`matchTestsForSourceFile` 增加同目录/祖先包目录邻近约束；`feature-map.mjs` 的 `isCommandScopedToFeature` 增命令生态与模块后缀亲和拦截；`pathMatchesFeatureEntry` 与 `findAffectedFeatures` 支持双向目录前缀与子包前缀匹配（按最深专属前缀匹配，消除 20 文件截断漏配）。
+   - `kit/skills/lib/feature-map-graph.mjs` 原位保留 `matchTestsForSourceFile`（保持跨生态拦截行不变以守护 `scripts/dev/injections-data-w6b.mjs` I439）并增加分层目录邻近约束：高频通用 stem（`index`/`main`/`mod`/`lib`/`util`/`utils`/`types`/`config`/`helpers`）强制同目录或同包对称测试目录；常规 stem 允许同根包（如 `src` 与 `tests` 对应，守护 `scripts/dev/fixtures-w6b-kit-hygiene.mjs`）或同子包，但跨不同子包/不相关顶层目录一律拦截。
+   - 新增 `kit/skills/lib/feature-map-cluster.mjs` (new)（由 `feature-map-graph.mjs` 与 `feature-map.mjs` 单源复用，确保 `feature-map-graph.mjs <= 650L` 且 `feature-map.mjs <= 720L`）：导出 `deriveFeatureId(name, primaryPath)`（CJK 安全、父目录+文件名回退、确定性哈希兜底、禁裸 `feature`/`index`/`main`/`mod`/`lib` 碰撞）、聚类选路（`resolveClusterForSource`/`selectFeatureClusters`）、命令生态与模块后缀亲和拦截辅助及双向目录/包前缀匹配辅助（按最深专属前缀匹配，消除 20 文件截断漏配），由 `feature-map.mjs` 的 `isCommandScopedToFeature`/`pathMatchesFeatureEntry`/`findAffectedFeatures` 轻量委托调用。
 7. **C7 无截断定位与正反夹具**：
-   - `kit/skills/lib/doc-locator.mjs` 对 Git 仓优先用 `readGitIndexPathsFast` 毫秒枚举全仓路径，移除 6,000 文件硬截断，在大仓查询时先以路径词干全仓粗筛并优先扫描路径命中文件，对 `isTestOrFixtureFile`/非运行时夹具应用 `0.45x` 降权（保留正式 `docs/` 文档权重），返回值始终包含 `truncated` 与 `totalRepoFiles`。
+   - `kit/skills/lib/doc-locator.mjs` 对 Git 仓结合 `isCleanWorktreeFast` 与 `readGitIndexPathsFast` 毫秒枚举全仓已跟踪路径，脏工作区增量合并未跟踪新建文件（不派生子进程，守护 `scripts/dev/fixtures-locate-intake.mjs`），彻底移除 6,000 BFS 枚举硬截断并统计完整 `totalRepoFiles`；采用两阶段扫描策略——阶段 1 对所有路径词干命中文件全量读盘评分，阶段 2 对非路径命中全文回退（如 `--symbol` 查找）实施有界读盘预算（默认 `MAX_CONTENT_FALLBACK_FILES = 1500`，支持可选参数覆盖，预算耗尽时准确输出 `truncated: true`）；对 `isTestOrFixtureFile`/非运行时夹具应用 `0.45x` 降权（保留正式 `docs/` 文档权重），返回值始终包含 `truncated` 与 `totalRepoFiles`。
    - 新增 `scripts/dev/fixtures-multistack-scale.mjs` (new) 导出 `registerMultistackScaleCases(cases)`，全量覆盖 C1–C7 正反双向断言。
 
 ### 数据与状态变更
@@ -139,7 +115,7 @@ flowchart LR
 
 1. **基础单源层**：先落地 `tool-owned.mjs`（`isNonRuntimeArtifactPath`）、`git.mjs`（去 50k 截断 + `excludeFn`）与 `zip.mjs`（ZIP32 常量）。
 2. **备份流式层（C1）**：落地 `scripts/lib/tar.mjs` 流式编解码与 `scripts/backup.mjs` 自动降级及流式恢复。
-3. **多栈导入与单遍缓存层（C2 + C3 + C4）**：依次落地 `import-graph-workspace.mjs` (new) -> `import-graph.mjs` -> `static-gates.mjs` -> `static-evidence-extractors.mjs` (new) -> `static-analyzer.mjs` -> `static-evidence.mjs` / `static-evidence-erd.mjs` / `visual-render-svg.mjs`。
+3. **多栈导入与单遍缓存层（C2 + C3 + C4）**：依次落地 `import-graph-workspace.mjs` (new) -> `import-graph.mjs` -> `static-gates.mjs` -> `static-evidence-extractors.mjs` (new) -> `static-analyzer.mjs` -> `static-evidence.mjs` / `static-evidence-erd.mjs` / `visual-layout-diagrams.mjs` / `visual-render-svg.mjs`。
 4. **嗅探、聚类与定位层（C5 + C6 + C7）**：落地 `profile-sniffer-packages.mjs` / `profile-sniffer-ci.mjs` (new) / `profile-sniffer.mjs` -> `feature-map-cluster.mjs` (new) / `feature-map-graph.mjs` / `feature-map.mjs` / `repo-map.mjs` / `repo-map-helpers.mjs` -> `doc-locator.mjs`。
 5. **正反回归与同步验证**：编写 `scripts/dev/fixtures-multistack-scale.mjs` (new)，运行 `node scripts/equip.mjs .` 同步 `.agents/skills/` 并执行全套自举门禁与环/行数检查。
 
@@ -166,17 +142,18 @@ flowchart LR
 | `kit/skills/lib/static-evidence-extractors.mjs` (new) | 新增 | 单文件 class/lifecycle/erd 抽取纯函数、Rust 噪音过滤、括号配对 SQL 切分 | `static-analyzer.mjs`、`static-evidence.mjs`、`static-evidence-erd.mjs` |
 | `kit/skills/lib/static-analyzer.mjs` | 修改 | 复用 `isNonRuntimeArtifactPath`、去 50k 截断、v3 单遍证据缓存 | `architecture-map`、`static-evidence` |
 | `kit/skills/lib/static-evidence.mjs` | 修改 | 复用缓存免重读盘、`isTestFixturePath` 含 `*.stories.*`、时序优先 entrypoints 排 `.github/` | `architecture-map`、`visual-brief` |
-| `kit/skills/lib/static-evidence-erd.mjs` | 修改 | 复用单源抽取与缓存、排非运行时路径、列名小写去重、`<= 48` 上限+计数 | `static-evidence`、`visual-layout-diagrams` |
-| `kit/skills/lib/visual-render-svg.mjs` | 修改 | ERD `aflds` 序列化上限 `<= 48` 并对齐总字段计数 `ex` | `architecture-map.html` 渲染体积 |
+| `kit/skills/lib/static-evidence-erd.mjs` | 修改 | 复用单源抽取与可选第 3 参缓存、排非运行时路径、列名小写去重、`<= 48` 上限+`totalFieldCount` | `static-evidence`、`visual-layout-diagrams` |
+| `kit/skills/lib/visual-layout-diagrams.mjs` | 修改 | 透传 ERD `totalFieldCount` 并据此计算真实 `extraFieldCount`（不再截顶 36） | `visual-render-svg.mjs`、`architecture-map.html` |
+| `kit/skills/lib/visual-render-svg.mjs` | 修改 | ERD `aflds` 序列化上限 `<= 48` 并对齐真实总字段计数 `ex` | `architecture-map.html` 渲染体积 |
 | `kit/skills/lib/profile-sniffer-packages.mjs` | 修改 | `VENDOR_OR_EXAMPLE_SKIP_DIRS` 增 `vendored` | 多包嗅探与目录跳过 |
 | `kit/skills/lib/profile-sniffer-ci.mjs` (new) | 新增 | 承接 YAML 块解析（修 `jobs.run:`）与 `classifyCiCommand`（排 POSIX 内置与裸单词） | `profile-sniffer.mjs` |
 | `kit/skills/lib/profile-sniffer.mjs` | 修改 | 禁 `workingDirectory` 步升根 `ciCommands`、根清单生态优先 | `dev-explore`、`dev-flow`、`survey` |
-| `kit/skills/lib/feature-map-cluster.mjs` (new) | 新增 | `deriveFeatureId` CJK 安全单源、测试邻近匹配与聚类选路 | `feature-map-graph.mjs`、`feature-map.mjs`、`repo-map-helpers.mjs` |
-| `kit/skills/lib/feature-map-graph.mjs` | 修改 | re-export 聚类内核控行 `<= 650L` | `feature-map.mjs`、`repo-map-helpers.mjs` |
-| `kit/skills/lib/feature-map.mjs` | 修改 | 复用 `isNonRuntimeArtifactPath`/`deriveFeatureId`、命令生态亲和、双向目录/包前缀匹配 | `dev-verify-tools`、`dev-plan`、`dev-review` |
-| `kit/skills/dev-explore/scripts/repo-map.mjs` | 修改 | 解析 `Cargo.toml` `[lib].path`/`[[bin]].path`、复用单源非运行时过滤 | `dev-explore` 仓库地图 |
+| `kit/skills/lib/feature-map-cluster.mjs` (new) | 新增 | `deriveFeatureId` CJK 安全单源、聚类选路、命令生态亲和与双向目录/包前缀匹配辅助 | `feature-map-graph.mjs`、`feature-map.mjs`、`repo-map-helpers.mjs` |
+| `kit/skills/lib/feature-map-graph.mjs` | 修改 | 原位保留 `matchTestsForSourceFile`（守护 I439）增分层邻近约束，re-export 聚类内核控行 `<= 650L` | `feature-map.mjs`、`repo-map-helpers.mjs` |
+| `kit/skills/lib/feature-map.mjs` | 修改 | 复用 `isNonRuntimeArtifactPath` 并轻量委托 `feature-map-cluster.mjs`（控行 `<= 720L`） | `dev-verify-tools`、`dev-plan`、`dev-review` |
+| `kit/skills/dev-explore/scripts/repo-map.mjs` | 修改 | 解析 `Cargo.toml` `[lib].path`/`[[bin]].path`、保留 `isHiddenAgentOrArtifactFile` 委托壳（守护 I123） | `dev-explore` 仓库地图 |
 | `kit/skills/dev-explore/scripts/repo-map-helpers.mjs` | 修改 | 去 `pipelines?/` 误归 `job` 与零散 UI 提级、复用 `deriveFeatureId` 与多栈导入上下文 | `repo-map.mjs` |
-| `kit/skills/lib/doc-locator.mjs` | 修改 | Git 索引路径粗筛去 6k 截断、测试/夹具 `0.45x` 降权、必出 `truncated`/`totalRepoFiles` | `doc-locate`、上下文简报与交棒包 |
+| `kit/skills/lib/doc-locator.mjs` | 修改 | Git 索引+未跟踪合并去 6k 截断、两阶段有界预算、测试/夹具 `0.45x` 降权、必出 `truncated`/`totalRepoFiles` | `doc-locate`、上下文简报与交棒包 |
 | `scripts/dev/fixtures-multistack-scale.mjs` (new) | 新增 | C1–C7 全量正反双向行为断言 | `node scripts/dev/fixtures.mjs` |
 
 - **对外可见的变化**：`createBackup` 自动降级时新增 `autoFallbackReason`；`locateDocuments` JSON 始终返回 `truncated` 与 `totalRepoFiles`；`static-evidence-erd` 实体超过 48 列时截断并附 `totalFieldCount`。所有既有 CLI 参数与导出签名保持向后兼容。
@@ -184,13 +161,13 @@ flowchart LR
 
 ## 五、冻结的验收标准
 
-- [ ] C1: `scripts/backup.mjs` 在未显式指定格式且文件数 `>= 0xffff` 或总字节 `>= 0x7fffffff` 时自动降级为 `tar.gz` 并写入 `autoFallbackReason`（显式 `format: 'zip'` 超限仍报错）；`scripts/lib/tar.mjs` 流式分块打包与解包往返字节一致，恢复不触发 512MB 总量上限且保留 20MB 单文件上限与 `assertSafeRelPath` 路径穿越拦截，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c1` 断言全绿。
+- [ ] C1: `scripts/backup.mjs` 导出纯判定 `resolveBackupFormatDecision` 并支持可选阈值参数（默认 `0xffff`/`0x7fffffff`），未显式指定格式超限时自动降级 `tar.gz` 并写入 `autoFallbackReason`（显式 `format: 'zip'` 超限报错）；`scripts/lib/tar.mjs` 流式打包与两遍 O(1) 内存流式恢复（先全量校验再写盘，遇后段 `../<escape>.txt` 或超 20MB 单文件零半覆盖工作区）往返字节一致且不触发 512MB 总量死上限，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c1` 断言全绿。
 - [ ] C2: `kit/skills/lib/import-graph.mjs` + `kit/skills/lib/import-graph-workspace.mjs` (new) 统一接入 `pkgRoots`，实测 Java/Kotlin 子包、Python 子包、Rust Cargo Workspace（含 `crate::`/`self::`/`super::`/2018+ `<stem>/<submod>.rs`/跨 crate）与 TS/JS Monorepo（workspace 包名 + `tsconfig` `baseUrl`/`paths` + 子包 `@/`）全部正确成边，且注释伪导入与外部包返回 `null`，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c2` 断言全绿。
-- [ ] C3: `kit/skills/lib/tool-owned.mjs` 导出单源 `isNonRuntimeArtifactPath`（覆盖全部约定隐藏工具/IDE 目录与非运行时目录，同时放行 `.github/workflows/` 及在 `isStaticAnalysisExcludedPath` 放行自定义扩展槽），`isTestFixturePath` 覆盖 `*.stories.*`；`kit/skills/lib/git.mjs` 与 `kit/skills/lib/static-analyzer.mjs` 消除默认 `maxFiles = 50000` 截断；v3 `analysis-cache.json` 单遍缓存 class/lifecycle/erd 摘要，二次热渲染 `misses === 0` 且零业务源码重读，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c3` 断言全绿。
-- [ ] C4: `kit/skills/lib/static-evidence.mjs` 的 `extractSequenceEvidence` 优先从 `feature-map` `entrypoints` 起步并排除 `.github/`；`extractClassEvidence` 过滤 20+ Rust stdlib/serde 噪音 trait 而保留领域 trait；`kit/skills/lib/static-evidence-erd.mjs` 排除非运行时夹具目录、括号深度配对切分嵌套 `CREATE TABLE` 零串表、列名按 `lowerCase` 去重、单实体字段 `<= 48` 且输出计数并与 `kit/skills/lib/visual-render-svg.mjs` `aflds` 对齐，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c4` 断言全绿。
+- [ ] C3: `kit/skills/lib/tool-owned.mjs` 导出单源 `isNonRuntimeArtifactPath`（覆盖全部约定隐藏工具/IDE 目录与非运行时目录，同时放行 `.github/workflows/` 及在 `isStaticAnalysisExcludedPath` 放行自定义扩展槽），`isTestFixturePath` 覆盖 `*.stories.*`；`kit/skills/lib/git.mjs` 与 `kit/skills/lib/static-analyzer.mjs` 消除默认 `maxFiles = 50000` 截断；v3 `analysis-cache.json` 单遍缓存 class/lifecycle/erd 摘要（`.prisma` 仅入缓存与 `evidenceCache` 不污染 `analysis.nodes`），`extractErdEvidence` 保留 2 参兼容并支持第 3 参 `{ evidenceCache }`，二次热渲染 `misses === 0` 且零业务源码重读，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c3` 断言全绿。
+- [ ] C4: `kit/skills/lib/static-evidence.mjs` 的 `extractSequenceEvidence` 优先从 `feature-map` `entrypoints` 起步并排除 `.github/`；`extractClassEvidence` 过滤 20+ Rust stdlib/serde 噪音 trait 而保留领域 trait；`kit/skills/lib/static-evidence-erd.mjs` 排除非运行时夹具目录、括号深度配对切分嵌套 `CREATE TABLE` 零串表、列名按 `lowerCase` 去重、单实体字段 `<= 48` 且输出 `totalFieldCount`；`kit/skills/lib/visual-layout-diagrams.mjs` 透传 `totalFieldCount` 算准 `extraFieldCount` 并与 `kit/skills/lib/visual-render-svg.mjs` `aflds`/`ex` 全链路对齐，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c4` 断言全绿。
 - [ ] C5: `kit/skills/lib/profile-sniffer-packages.mjs` 导出含 `vendored` 的单源 `VENDOR_OR_EXAMPLE_SKIP_DIRS`；`kit/skills/lib/profile-sniffer.mjs` 与 `kit/skills/lib/profile-sniffer-ci.mjs` (new) 禁带 `workingDirectory` 的 step 升根 `ciCommands`、拦截 `test`/`[`/`echo`/`mkdir`/`cd` 与裸单词、跳过 `jobs.run:`、根级默认命令优先根清单真生态而非异生态字母序首个 workflow，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c5` 断言全绿。
-- [ ] C6: `kit/skills/dev-explore/scripts/repo-map.mjs` 解析 `Cargo.toml` `[lib].path`/`[[bin]].path`；`repo-map-helpers.mjs` 移除 `pipelines?/` 误归 `job` 与零散 UI 字母序提级；`feature-map-cluster.mjs` (new) + `feature-map.mjs` 的 `deriveFeatureId` 生成 CJK 安全唯一非碰撞 ID（禁裸 `feature`/`index`/`main`），`isCommandScopedToFeature` 拦截跨生态命令，`matchTestsForSourceFile` 强制目录/包邻近约束，`pathMatchesFeatureEntry` 支持双向目录与包前缀匹配，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c6` 断言全绿。
-- [ ] C7: `kit/skills/lib/doc-locator.mjs` 对 Git 仓经 `readGitIndexPathsFast` 路径词干粗筛消除 6,000 文件静默截断、测试/夹具降权 `0.45x`、始终输出 `truncated` 与 `totalRepoFiles`；`scripts/dev/fixtures-multistack-scale.mjs` (new) 全绿，且全仓满足 `node scripts/dev/preflight.mjs`、`node scripts/equip.mjs . --check`、`node scripts/dev/fixtures.mjs` 全绿，所有改动 `.mjs <= 800L` 且 `SCC = 0`。
+- [ ] C6: `kit/skills/dev-explore/scripts/repo-map.mjs` 解析 `Cargo.toml` `[lib].path`/`[[bin]].path` 并保留 `isHiddenAgentOrArtifactFile` 委托壳（I123）；`repo-map-helpers.mjs` 移除 `pipelines?/` 误归 `job` 与零散 UI 字母序提级；`feature-map-graph.mjs` 原位保留 `matchTestsForSourceFile`（I439）增分层目录邻近约束（泛化 stem 强制同目录、常规 stem 允许同根包拦截跨子包）；`feature-map-cluster.mjs` (new) + `feature-map.mjs` 落地 CJK 唯一 `deriveFeatureId`、命令生态亲和与双向目录/包前缀匹配且控行 `<= 720L`，由 `node scripts/dev/fixtures.mjs --only multistack-scale-c6` 断言全绿。
+- [ ] C7: `kit/skills/lib/doc-locator.mjs` 对 Git 仓经 `isCleanWorktreeFast`/`readGitIndexPathsFast` 合并未跟踪文件去 6,000 截断、两阶段扫描（全量路径命中全扫 + 非路径全文回退有界预算并诚实报 `truncated`）、测试/夹具降权 `0.45x`、始终输出 `truncated` 与 `totalRepoFiles`；`scripts/dev/fixtures-multistack-scale.mjs` (new) 全绿，且 `node scripts/dev/preflight.mjs`、`node scripts/equip.mjs . --check`、`node scripts/dev/fixtures.mjs`、`node scripts/dev/verify-injections.mjs --jobs 4` 全绿，所有改动 `.mjs <= 800L` 且 `SCC = 0`。
 
 ## 六、高风险点、门型与回滚路径
 
@@ -206,7 +183,12 @@ flowchart LR
 
 ## 澄清与补充记录
 
-- （本轮为 `autonomous` 规划态，C1–C7 根因与边界由四仓盲测明确给出，无待拍板问题。）
+- **Round 1 Critique（`crit-slice-c-r1`）MF-1..MF-5 逐项闭环**：
+  - MF-1：新增 `kit/skills/lib/visual-layout-diagrams.mjs` 至 `scope_files`，透传 ERD `totalFieldCount` 并据此计算真实 `extraFieldCount`。
+  - MF-2：`matchTestsForSourceFile` 原位保留在 `kit/skills/lib/feature-map-graph.mjs`（守护 `I439`），`repo-map.mjs` 保留 `isHiddenAgentOrArtifactFile` 委托壳（守护 `I123`），细化泛化 stem 强制同目录、常规 stem 允许同根包而拦截跨子包（守护 `fixtures-w6b-kit-hygiene.mjs`）。
+  - MF-3：`restoreBackup` 明确为两遍 O(1) 内存流式（先全量校验再写盘杜绝半覆盖），`createBackup` 导出 `resolveBackupFormatDecision` 与可选阈值覆盖参数以供毫秒级双向证伪。
+  - MF-4：`doc-locator.mjs` 结合 `isCleanWorktreeFast` 合并未跟踪文件（守护 `fixtures-locate-intake.mjs`），明确两阶段扫描与非路径回退有界预算（提前止步报 `truncated: true`）。
+  - MF-5：明确 `.prisma` 仅入缓存与 `evidenceCache` 不污染 `analysis.nodes`、`extractErdEvidence` 保留 2 参兼容并增第 3 参 `{ evidenceCache }`、`feature-map.mjs` 将前缀与生态亲和辅助下沉至 `feature-map-cluster.mjs` 保 `<= 720L`。
 
 ## 实现说明
 

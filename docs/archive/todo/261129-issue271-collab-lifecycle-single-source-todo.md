@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 全生命周期 Issue/PR/MR 正文与评论单源统一及人话补充位
-status: active
+status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 271
@@ -10,7 +10,7 @@ branch: feat/collab-lifecycle-single-source
 owner: plan-slice-e1
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-11-29
 task_id: collab-lifecycle-single-source
 planned_at: dfbd2e111fee0bb526286ecac9e2a21c75d29b0f
 related_prd: null
@@ -23,13 +23,13 @@ related_spec: ../specs/261129-issue271-collab-lifecycle-single-source-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / 基线 | `feat/collab-lifecycle-single-source` @ `dfbd2e1` |
 | 任务编号 | `collab-lifecycle-single-source` |
 | 负责人 / 审批 | plan-slice-e1 / `false` |
 | 规划态 | `autonomous`（全部设计项已收敛，SPEC 经独立 Critique 与维护者批准后转入实施） |
-| 关联 Issue / PR / SPEC | #271 / 未关联 / `docs/specs/261129-issue271-collab-lifecycle-single-source-spec.md` |
+| 关联 Issue / PR / SPEC | #271 / 未关联 / `docs/archive/specs/261129-issue271-collab-lifecycle-single-source-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交，并在 `.worktrees/impl-collab-lifecycle-single-source` 内推进。
 
@@ -89,7 +89,7 @@ related_spec: ../specs/261129-issue271-collab-lifecycle-single-source-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`进行中`（已落盘于 `.worktrees/impl-collab-lifecycle-single-source`，待独立 Critique 与维护者批准）
+- **当前状态**：`已完成 (done)`（已落盘于 `.worktrees/impl-collab-lifecycle-single-source`，待独立 Critique 与维护者批准）
 - **待拍板事项**：无
 - **下一步第一件事**：在隔离工作树运行 `doc-plan.mjs audit` 确认 SPEC 与 Todo 均 0 错误后移交 `@coordinator` 安排独立 Critique。
 

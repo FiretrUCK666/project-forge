@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 全生命周期 Issue/PR/MR 正文与评论单源统一及人话补充位
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-29
 updated: 2026-11-29
@@ -11,7 +11,7 @@ branch: feat/collab-lifecycle-single-source
 owner: plan-slice-e1
 plan_mode: interactive
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=crit-slice-e1-r2, round=1, sha=49eb34c2c7b3, summary=Round 2 独立复审全绿：audit 0 错，MF1(fixtures-multi-platform:256 切原生复选框且保 L586)、MF2(issue-template-hydrate:388 无关联设计产物节时于 NEXT STEP 前补节及 bug_report.md 回归)、SF1(772L/768L 行预算预警与下沉策略)均核实落地，零 Slice E2 文件越界，既有 fixtures 与注入锚点全兼容。)"
 related_prd: null
 related_todo: ../todo/261129-issue271-collab-lifecycle-single-source-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [kit/]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、接口/契约变更与 `kit/` 高风险路径改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / Issue / PR | `feat/collab-lifecycle-single-source` / #271 / 未关联 |
 | 负责人 / 内审状态 | plan-slice-e1 / `passed` |
 | 规划态 | `interactive`（全部设计项已收敛，独立 Critique 后交维护者批准） |
-| 关联 PRD / Todo | 无 / `docs/todo/261129-issue271-collab-lifecycle-single-source-todo.md` |
+| 关联 PRD / Todo | 无 / `docs/archive/todo/261129-issue271-collab-lifecycle-single-source-todo.md` |
 
 - **变更一句话**：收口全生命周期 Issue/PR/MR 正文为原生复选框单一真相源、消除路径与表格重复并修复归档路径刷新、去自指 URL 且补齐全阶段可选人话补充位、修复双编号空间平台同号审查漏写与全 5 平台写入口换行守卫，并实现 CLI 可重复文本参数确定性收集。
 

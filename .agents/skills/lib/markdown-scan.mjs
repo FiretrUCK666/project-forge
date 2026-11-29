@@ -431,7 +431,7 @@ function redactLeakTail(prefix, tail) {
  * 检测文本中是否包含宿主机绝对路径泄漏（返回脱敏诊断摘要列表，不含原始用户名/盘符全路径）：
  * - 全文（含围栏与 HTML 注释内外）零豁免拦截当前宿主机 `os.homedir()`；
  * - 围栏外（含行内反引号与 `file:///` URI）拦截具名非占位段的跨平台 Windows/POSIX 绝对路径，
- *   同时放行文档示例占位写法（如 `C:/Users/...`、`C:/WINDOWS/TEMP/...`、`/tmp/...`）与普通 URL 路径。
+ *   同时放行文档示例占位写法（如 `C:/Users/...`、`C:/Windows/Temp/...`、`/tmp/...`）与普通 URL 路径。
  */
 export function findHostAbsolutePathLeaks(text) {
   const src = String(text ?? '')

@@ -35,6 +35,7 @@ import {
 } from './feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe, writeJsonAtomic } from './git.mjs'
 import { splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
+import { extractModuleDocSummary, isMechanicalPlaceholderDescription } from './module-doc-extract.mjs'
 import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
 import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 import {
@@ -351,6 +352,14 @@ export function mergeFeatureMapIncremental(existing, discovered) {
     for (const ref of cand.testRefs) { if (!match.testRefs.includes(ref)) { match.testRefs.push(ref); changed = true } }
     if (match.businessFlows.length === 0 && cand.businessFlows.length > 0) {
       match.businessFlows.push(...cand.businessFlows); changed = true
+    } else if (
+      match.businessFlows.length > 0
+      && cand.businessFlows.length > 0
+      && match.businessFlows.every((bf) => isMechanicalPlaceholderDescription(bf))
+      && cand.businessFlows.some((bf) => !isMechanicalPlaceholderDescription(bf))
+    ) {
+      match.businessFlows = [...cand.businessFlows]
+      changed = true
     }
     if (match.verificationTools.length === 0 && cand.verificationTools.length > 0) {
       for (const t of cand.verificationTools) {
@@ -450,10 +459,16 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
     const matchedTests = uniqPaths([...preAggregatedTests, ...matchTestsForSourceFile(src, testFiles)]).slice(0, 12)
     const relatedFlows = flowsList
       .filter((fl) => allSources.includes(normRelPath(fl.entry)) || allSources.includes(normRelPath(fl.source)))
-      .map((fl) => `[${fl.surface}] ${fl.name} (${fl.entry})`)
-    const defaultFlow = symbols.length > 0
-      ? `${fm.feature || stem} 主入口 (${src}: ${symbols.join(', ')})`
-      : `${fm.feature || stem} 主入口 (${src})`
+      .map((fl) => {
+        const docSum = extractModuleDocSummary(repoRoot, [normRelPath(fl.entry), normRelPath(fl.source)])
+        return docSum ? `${docSum} (${fl.entry})` : `[${fl.surface}] ${fl.name} (${fl.entry})`
+      })
+    const docSummary = extractModuleDocSummary(repoRoot, allSources)
+    const defaultFlow = docSummary
+      ? `${docSummary} (${src})`
+      : (symbols.length > 0
+          ? `${fm.feature || stem} 主入口 (${src}: ${symbols.join(', ')})`
+          : `${fm.feature || stem} 主入口 (${src})`)
     addCandidate({
       id: deriveFeatureId((fm.origin === 'detected-domain' && allSources.length > 1) ? (fm.feature || stem) : stem, src),
       name: fm.feature || stem, entrypoints: allSources.slice(0, 6), modules: allSources,
@@ -470,9 +485,10 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
     const matchedTests = matchTestsForSourceFile(ep, testFiles).slice(0, 6)
     const fallbackCmd = smokeCmd ?? (repoMap?.preferredVerifyCommands ?? [])
       .find((c) => isCommandScopedToFeature(c?.command, { modules: [ep], testRefs: matchedTests, packages }))?.command ?? null
+    const flowDocSum = extractModuleDocSummary(repoRoot, [ep])
     addCandidate({
       id: flowFid, name: fl.name || stem, entrypoints: [ep], modules: [ep],
-      businessFlows: [`[${fl.surface}] ${fl.name} (${ep})`],
+      businessFlows: [flowDocSum ? `${flowDocSum} (${ep})` : `[${fl.surface}] ${fl.name} (${ep})`],
       command: fallbackCmd, testRefs: matchedTests,
     })
   }

@@ -28,7 +28,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
-import { buildContextBrief, extractDocPaths, formatContextBriefLines } from '../../lib/context-brief.mjs'
+import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { buildPlanHandoff, evaluatePlanNextState } from '../../lib/plan-next.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
@@ -40,15 +40,13 @@ import {
 } from '../../lib/docs.mjs'
 import {
   isMainModule,
-  canonicalPath, posixPath, readTextSafe, resolveRepoRoots, sha256Text,
+  canonicalPath, posixPath, readTextSafe, resolveRepoRoots,
 } from '../../lib/git.mjs'
 import {
-  buildCritiqueScope, collectExcludedReviewers, CRITIQUE_FINDINGS_KEY,
   critiqueContinueDoc, critiqueOverrideDoc, critiquePassDoc, critiqueRejectDoc,
   parseCritiqueRounds, readPlanCritiqueEntrySync,
 } from '../../lib/critique-rounds.mjs'
 import { resolveDocIssueNumber, syncPlanPhaseToBackend } from '../../lib/plan-sync.mjs'
-import { renderVerificationForReviewer, verifyDocClaims } from '../../lib/doc-verify.mjs'
 import {
   readTaskLedger, resolveTaskContext, sanitizeTaskId, updateTaskLedger,
 } from '../../lib/ledger.mjs'
@@ -56,7 +54,7 @@ import { parseIssueNumbers, parsePrNumber } from '../../lib/platform.mjs'
 import { auditDoc, auditRepoDocs, listDocs, stripCritiqueMeta, triageTask } from './doc-audit.mjs'
 import { describeAuditNotApplicable } from './doc-audit-repo.mjs'
 import { handleBriefSubcommand, handleNoteSubcommand, handleTriageSubcommand } from './doc-plan-brief.mjs'
-import { approveSpec, clarifyDoc, initDoc, runWithCliOut, sliceSpec, supersedeSpec } from './doc-plan-ops.mjs'
+import { approveSpec, clarifyDoc, initDoc, runCritiqueScopeSubcommand, runWithCliOut, sliceSpec, supersedeSpec } from './doc-plan-ops.mjs'
 import {
   isValidPlanMode, normalizePlanMode, PLAN_MODES,
 } from '../../lib/pending-decisions.mjs'
@@ -264,8 +262,8 @@ async function main(argv) {
       res.concurrencyRadar = projectConcurrencyRadar(mainRoot, {
         currentTaskId: res.taskId ?? opts.task ?? null, currentWorkRoot: res.writeRoot ?? repoRoot, currentFiles: opts.scope ?? [],
       })
-      if (res.visualBrief?.htmlUri) {
-        res.showUserNotice = formatShowUserNotice({ stage: sub, brief: res.visualBrief, title: opts.title })
+      if (sub === 'slice' && res.showUserNotice && res.visualBrief?.htmlUri) {
+        res.showUserNotice = formatShowUserNotice({ stage: 'slice', brief: res.visualBrief, title: opts.title })
       }
       const initNextSteps = [{ skill: 'dev-plan', text: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${res.file}"` }]
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, initNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
@@ -459,57 +457,7 @@ async function main(argv) {
     }
 
     if (sub === 'critique-scope') {
-      // 这一轮该看什么：把上轮意见与正文指纹摆出来。
-      //
-      // 代码审查早有增量视野硬锁，规划审核此前没有：Round 2 要么重读全文（吃光上下文），
-      // 要么只看改动（新问题一条看不到）。两头都不对，根子是没有东西告诉它这一轮的范围。
-      if (!opts.file) throw new Error('critique-scope 需要 --file <docPath>')
-      const scopeAbs = resolve(repoRoot, opts.file)
-      if (!existsSync(scopeAbs)) throw new Error(`找不到文档：${opts.file}`)
-      const scopeText = readTextSafe(scopeAbs) ?? ''
-      const scopeFm = parseDocFrontmatter(scopeText)
-      const scopeRel = posixPath(relative(repoRoot, scopeAbs))
-      const curSha = sha256Text(stripCritiqueMeta(scopeText)).slice(0, 12)
-      const { entry: ledgerEntry } = readPlanCritiqueEntrySync({
-        repoRoot, mainRoot, gitDir: roots.gitDir, taskId: opts.task ?? null, fmData: scopeFm.data, relDoc: scopeRel,
-      })
-      const priorRounds = parseCritiqueRounds(scopeFm.data, scopeText, ledgerEntry)
-      const prevSha = /\bsha=([a-f0-9]{8,64})\b/i.exec(String(scopeFm.data?.plan_critique ?? ''))?.[1]
-        ?? priorRounds.at(-1)?.artifact_baseline?.shortSha
-        ?? priorRounds.at(-1)?.sha
-        ?? null
-      const excludedReviewers = collectExcludedReviewers(priorRounds, scopeFm.data?.owner)
-      const roundNum = Number(opts.round ?? (priorRounds.reduce((m, r) => Math.max(m, Number(r.round) || 0), 0) + 1))
-      const scope = buildCritiqueScope({
-        round: roundNum,
-        currentSha: curSha,
-        previousSha: prevSha,
-        findings: ledgerEntry?.findings ?? [],
-        findingsRaw: scopeFm.data?.[CRITIQUE_FINDINGS_KEY] ?? '',
-        priorRounds,
-        override: ledgerEntry?.override ?? null,
-        continued: ledgerEntry?.continued ?? null,
-        reviewer: opts.reviewer ?? '(未指定)',
-      })
-      const contextBrief = buildContextBrief(repoRoot, {
-        paths: extractDocPaths(scopeText),
-        keywords: [scopeFm.data?.title, opts.task].filter(Boolean),
-        excludeFiles: [scopeRel, 'AGENTS.md'],
-      })
-      const facts = await verifyDocClaims(repoRoot, scopeText, { runCommands: Boolean(opts['run-commands']) })
-      const factsText = renderVerificationForReviewer(facts)
-      if (cli.json) {
-        process.stdout.write(`${JSON.stringify({
-          file: opts.file, currentSha: curSha, round: roundNum, excludedReviewers,
-          priorRoundCount: priorRounds.length, ...scope, contextBrief, facts, factsText,
-        }, null, 2)}\n`)
-      } else {
-        const exclNote = excludedReviewers.length > 0 ? `\n> 排除复核人（禁止复用）：${excludedReviewers.join(', ')}\n` : ''
-        const briefLines = formatContextBriefLines(contextBrief)
-        const briefBlock = briefLines.length > 0 ? `\n${briefLines.join('\n')}\n` : ''
-        process.stdout.write(`${factsText}${briefBlock}${exclNote}\n${scope.prompt}`)
-      }
-      return 0
+      return await runCritiqueScopeSubcommand({ opts, cli, roots, repoRoot, mainRoot })
     }
 
     const mergeFindingFlags = (plural, singular) => [...new Set([
@@ -679,7 +627,17 @@ async function main(argv) {
               : `规划已批准，移交 dev-flow 启动隔离工作区【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：${startHint}`,
           }]
         : []
-      if (res.visualBrief?.htmlUri) res.showUserNotice = formatShowUserNotice({ stage: 'approve', brief: res.visualBrief })
+      const isCase3Or4Approve = docKindLow !== 'tdd' && (docKindLow === 'spec' || docKindLow === 'prd' || docKindLow === 'todo' || isSpecDoc)
+      const approveSync = await syncVisualBrief({
+        mainRoot,
+        workRoot: repoRoot,
+        stage: 'approve',
+        file: res.file,
+        taskId: taskKey ?? null,
+        createIfMissing: isCase3Or4Approve,
+      })
+      if (approveSync?.summary) res.visualBrief = approveSync.summary
+      res.showUserNotice = approveSync?.showUserNotice ?? null
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, approveNext, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`文档已切换为 ${res.status}：${res.file}（原状态：${res.previousStatus}）\n`)

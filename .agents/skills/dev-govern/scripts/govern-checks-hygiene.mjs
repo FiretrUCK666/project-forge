@@ -20,6 +20,7 @@ import {
 import { isCleanWorktreeFast, readWorktreeListFast } from '../../lib/git-status-fast.mjs'
 import { listTaskLedgers } from '../../lib/ledger.mjs'
 import { isAllowedExtensionPath } from '../../lib/overlay.mjs'
+import { isMechanicalPlaceholderDescription } from '../../lib/module-doc-extract.mjs'
 import { ARCHITECTURE_MAP_REL, verifyArchitectureMapSync } from '../../lib/architecture-map.mjs'
 
 const OUTPUT_DIRS = [...COMMON_OUTPUT_DIRS, '.worktrees']
@@ -401,7 +402,16 @@ export async function runReconcileVerifyToolsAudit(workRoot, mainRoot, gitDir, f
 
   const zombies = []
   const staleTools = []
+  const placeholderDescriptions = []
   for (const f of map.features) {
+    if (typeof f.description === 'string' && f.description.trim() && isMechanicalPlaceholderDescription(f.description)) {
+      placeholderDescriptions.push({ featureId: f.id, field: 'description', text: f.description.trim() })
+    }
+    for (const bf of f.businessFlows ?? []) {
+      if (isMechanicalPlaceholderDescription(bf)) {
+        placeholderDescriptions.push({ featureId: f.id, field: 'businessFlows', text: bf })
+      }
+    }
     for (const p of [...f.entrypoints, ...f.modules, ...f.testRefs]) {
       if (!p.endsWith('/') && !existsSync(join(workRoot, p))) {
         zombies.push({ kind: 'missing-path', featureId: f.id, path: p })
@@ -450,6 +460,16 @@ export async function runReconcileVerifyToolsAudit(workRoot, mainRoot, gitDir, f
     })
   }
 
+  if (placeholderDescriptions.length > 0) {
+    addFinding(findings, {
+      id: 'docs.feature-map-placeholder-desc',
+      category: 'docs',
+      severity: 'low',
+      file: FEATURE_MAP_REL,
+      title: `feature-map.json contains ${placeholderDescriptions.length} mechanical placeholder description(s): ${placeholderDescriptions.slice(0, 3).map((p) => `${p.featureId}(${p.text.slice(0, 40)})`).join(', ')}`,
+      action: 'Replace mechanical path placeholders with real business descriptions or run `verify-tools.mjs sync` after adding module doc comments.',
+    })
+  }
   const solidificationHints = detectScratchSolidificationHints({ gitCommonDir: gitDir, mainRoot })
   const hasArchHtml = existsSync(join(workRoot, ARCHITECTURE_MAP_REL))
   const archMapCheck = !st.corrupt ? verifyArchitectureMapSync(workRoot) : { ok: true, skipped: true }
@@ -474,6 +494,7 @@ export async function runReconcileVerifyToolsAudit(workRoot, mainRoot, gitDir, f
     suggestedCrossFeatureDeps,
     zombies,
     staleTools,
+    placeholderDescriptions,
     solidificationHints,
     architectureMap: {
       relPath: ARCHITECTURE_MAP_REL,

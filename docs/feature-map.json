@@ -558,7 +558,9 @@
         "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
         "scripts/dev/fixtures-s3-visual.mjs",
-        "scripts/dev/injections-data-s3-visual.mjs"
+        "scripts/dev/injections-data-s3-visual.mjs",
+        "scripts/dev/fixtures-deentropy-visual-freshness.mjs",
+        "scripts/dev/injections-data-deentropy-visual-freshness.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#支柱一宿主无关双态规划门禁与波次并行调度",
@@ -809,6 +811,8 @@
         "kit/skills/lib/import-graph.mjs",
         "kit/skills/lib/import-graph-workspace.mjs",
         "kit/skills/lib/static-analyzer.mjs",
+        "kit/skills/lib/entropy-signals.mjs",
+        "kit/skills/lib/module-doc-extract.mjs",
         "kit/skills/lib/static-evidence.mjs",
         "kit/skills/lib/static-evidence-extractors.mjs",
         "kit/skills/lib/static-evidence-erd.mjs",
@@ -872,7 +876,9 @@
         "scripts/dev/injections-data-studio-ux.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
         "scripts/dev/fixtures-s3-visual.mjs",
-        "scripts/dev/injections-data-s3-visual.mjs"
+        "scripts/dev/injections-data-s3-visual.mjs",
+        "scripts/dev/fixtures-deentropy-visual-freshness.mjs",
+        "scripts/dev/injections-data-deentropy-visual-freshness.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#7-三层常青文档与工作区安全",
@@ -1430,7 +1436,7 @@
         "scripts/backup.mjs"
       ],
       "businessFlows": [
-        "写前增量快照与回滚 主入口 (scripts/backup.mjs)"
+        "在 equip 与 compose-agents 写操作前打仓外 .zip 增量快照并支持按摘要恢复"
       ],
       "verificationTools": [
         {
@@ -1470,7 +1476,7 @@
         "SKILL.md"
       ],
       "businessFlows": [
-        "[cli] CLI:SKILL.md (SKILL.md)"
+        "承载顶层项目治理四步路由、能力矩阵与前置门控总入口"
       ],
       "verificationTools": [
         {
@@ -1514,7 +1520,7 @@
         "kit/skills/lib/cli.mjs"
       ],
       "businessFlows": [
-        "cli 主入口 (kit/skills/lib/cli.mjs)"
+        "提供零依赖标准 CLI 参数解析、--agent/--mode 规范化与统一 nextSteps 格式化"
       ],
       "verificationTools": [
         {
@@ -1556,7 +1562,7 @@
         ".github/workflows/check.yml"
       ],
       "businessFlows": [
-        "[job] check.yml (.github/workflows/check.yml)"
+        "在 PR 与主干提交触发 GitHub Actions 全量预检、夹具、真包 E2E 与注入门禁"
       ],
       "verificationTools": [
         {
@@ -1602,7 +1608,7 @@
         ".github/workflows/release.yml"
       ],
       "businessFlows": [
-        "[job] release.yml (.github/workflows/release.yml)"
+        "在人工打标签后校验发布说明并执行产物打包与 GitHub Release 发布流水线"
       ],
       "verificationTools": [
         {

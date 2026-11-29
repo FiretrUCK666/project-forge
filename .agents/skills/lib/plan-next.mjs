@@ -18,18 +18,20 @@ import { buildContextBrief, extractDocPaths, formatContextBriefLines } from './c
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from './concurrency-radar.mjs'
 import { collectExcludedReviewers, critiqueTextFingerprint, parseCritiqueRounds, readPlanCritiqueEntrySync } from './critique-rounds.mjs'
 import { parseDocFrontmatter } from './docs.mjs'
+import { summarizeTargetEntropy } from './entropy-signals.mjs'
 import { gitStatusPorcelainZ, posixPath, readTextSafe } from './git.mjs'
 import { readTaskLedger, sanitizeTaskId } from './ledger.mjs'
 import { evaluateMutability } from './mutability.mjs'
 import { analyzePendingDecisions, normalizePlanMode } from './pending-decisions.mjs'
 import { resolveCritiqueReadiness } from './plan-exit-gate.mjs'
 import { indexPlanDocs, inferPlanDocKind, isPlanDocApproved, resolveLinkedPlanGraph } from './plan-index.mjs'
+import { readAgentsPrincipleLines } from './profile.mjs'
 import { readPreInitState } from './session-state.mjs'
 import { getVisualBriefSummary } from './visual-brief.mjs'
 
 const TERMINAL_PLAN_STATUSES = new Set(['done', 'archived', 'implemented', 'superseded', 'dropped'])
 
-function resolveExplicitDoc(repoRoot, mainRoot, file) {
+function resolveExplicitDoc(repoRoot, mainRoot, file, preIndexedDocs = null) {
   const raw = String(file ?? '').trim()
   if (!raw) return null
   for (const base of [repoRoot, mainRoot].filter(Boolean)) {
@@ -50,6 +52,23 @@ function resolveExplicitDoc(repoRoot, mainRoot, file) {
       locationType: resolve(base).toLowerCase() === resolve(mainRoot).toLowerCase() ? 'main' : 'worktree',
     }
   }
+  const normRaw = posixPath(raw).replace(/^\.\//, '').replace(/^\/+/, '')
+  const wtDocs = Array.isArray(preIndexedDocs)
+    ? preIndexedDocs
+    : indexPlanDocs({
+        repoRoot,
+        mainRoot,
+        file: raw,
+        includeArchive: false,
+        includeWorktrees: true,
+        managedOnly: false,
+      })
+  const hit = wtDocs.find((d) => {
+    const rel = posixPath(d.rel).replace(/^\.\//, '')
+    const absNorm = d.abs ? posixPath(d.abs) : ''
+    return rel === normRaw || normRaw.endsWith(`/${rel}`) || (absNorm && absNorm.endsWith(`/${normRaw}`))
+  })
+  if (hit) return hit
   return null
 }
 
@@ -142,7 +161,6 @@ export async function evaluatePlanNextState({
   const effMain = resolve(mainRoot || repoRoot)
   const resolvedTaskId = taskId ? sanitizeTaskId(taskId) : null
   const activeLedger = ledger ?? (resolvedTaskId ? readTaskLedger(effMain, resolvedTaskId) : null)
-  const explicitDoc = resolveExplicitDoc(repoRoot, effMain, file)
   const allDocs = indexPlanDocs({
     repoRoot,
     mainRoot: effMain,
@@ -153,6 +171,7 @@ export async function evaluatePlanNextState({
     includeWorktrees: true,
     managedOnly: true,
   })
+  const explicitDoc = resolveExplicitDoc(repoRoot, effMain, file, allDocs)
   const prdDocs = allDocs.filter((d) => d.kind === 'prd')
   const specDocs = allDocs.filter((d) => d.kind === 'spec')
   const todoDocs = allDocs.filter((d) => d.kind === 'todo')
@@ -403,8 +422,18 @@ export async function evaluatePlanNextState({
     approved: isPlanDocApproved(selectedDoc),
     file: relDoc,
   })
+  const isCase4Spec = selectedDoc.kind === 'spec'
+    || String(selectedDoc.data?.tier ?? '').trim().toLowerCase() === 'l3'
+    || Number(selectedDoc.data?.case ?? selectedDoc.data?.case_type ?? 0) >= 4
+  const entropySummary = isCase4Spec
+    ? summarizeTargetEntropy(selectedDoc.root || repoRoot || effMain, docScopePaths, {
+        cacheOnly: true, mainRoot: effMain, gitDir, isGit,
+      })
+    : null
+  const principleLines = readAgentsPrincipleLines(effMain)
   return {
     ok: true,
+    mainRoot: effMain,
     phase,
     ownerRole,
     mutability: docMut.mutability,
@@ -438,31 +467,132 @@ export async function evaluatePlanNextState({
     preInit,
     visualBrief,
     contextBrief,
+    concurrencyRadar,
+    principleLines,
+    ...(entropySummary ? { entropySummary } : {}),
     nextAction,
     command,
     blockingReasons,
   }
 }
 
+function buildRoleContract({ role, docFile, round, excludedReviewers = [], command = '', worktreePath = null }) {
+  const wtPrefix = worktreePath ? `在隔离目录 ${worktreePath} 内执行：` : ''
+  if (role === 'critic') {
+    return {
+      subagentRole: 'critic',
+      dispatchMode: 'fresh-readonly-required',
+      requiredSkill: '.agents/skills/dev-plan/SKILL.md',
+      mustNot: [
+        '严禁修改代码、SPEC/Todo 文档或提交 commit（严格只读）',
+        `严禁复用规划作者或任意历史轮次复核人上下文（排除：${excludedReviewers.join(', ') || '作者'}）`,
+        '严禁跳过 critique-scope 直接执行 critique-pass',
+      ],
+      nextCommands: [
+        `${wtPrefix}node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${docFile}" --round ${round}`,
+        `${wtPrefix}node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-pass --file "${docFile}" --reviewer <criticId> --round ${round} --summary "<复核结论>"`,
+      ],
+    }
+  }
+  if (role === 'planner') {
+    return {
+      subagentRole: 'planner',
+      dispatchMode: 'resume-or-spawn',
+      requiredSkill: '.agents/skills/dev-plan/SKILL.md',
+      mustNot: [
+        '严禁直接改业务源码、自审 critique-pass 或自行 approve',
+        '严禁在主仓脏工作区原地落盘（须在隔离规划 worktree 内修订）',
+        'interactive 模式下严禁代用户拍板待决问题',
+      ],
+      nextCommands: [
+        `${wtPrefix}先读 ${docFile} 与退回 Findings 逐条修订`,
+        `${wtPrefix}node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${docFile}"`,
+      ],
+    }
+  }
+  if (role === 'implementer') {
+    return {
+      subagentRole: 'implementer',
+      dispatchMode: 'resume-or-spawn',
+      requiredSkill: '.agents/skills/dev-flow/SKILL.md',
+      mustNot: [
+        '严禁触碰主仓，全部实施须在隔离 impl worktree 内完成',
+        '严禁自审或自合 PR，须经 edit-gate / verify / submit 交由独立审查者',
+      ],
+      nextCommands: [command].filter(Boolean),
+    }
+  }
+  if (role === 'human') {
+    return {
+      subagentRole: 'human',
+      dispatchMode: 'human-decision',
+      requiredSkill: '.agents/skills/dev-plan/SKILL.md',
+      mustNot: [
+        '严禁子代理越权代拍或自动结束规划；仅主协调者在待拍板归零后向用户发起最终拍板',
+      ],
+      nextCommands: [command].filter(Boolean),
+    }
+  }
+  return {
+    subagentRole: 'coordinator',
+    dispatchMode: 'coordinator-only',
+    requiredSkill: '.agents/skills/dev-plan/SKILL.md',
+    mustNot: [
+      '主协调者只调度与验收，严禁直接写业务源码或代子代理续写/代提',
+    ],
+    nextCommands: [command].filter(Boolean),
+  }
+}
+
 /**
- * 组装抗压缩规划交接包：显式区分写手续聊优先、复审强制换新、中断恢复禁止主代理代干，以及 1:N / Plan-Only 边界。
+ * 组装抗压缩规划交接包：显式区分写手续聊优先、复审强制换新、中断恢复禁止主代理代干，
+ * 并机械注入角色红线、可执行命令链、5 字段回执模板、高维原则与 Case 4 降熵坐标。
  */
 export function buildPlanHandoff({ state, deliveryMode = state?.deliveryMode ?? 'impl' } = {}) {
   const s = state ?? {}
   const docFile = s.doc?.file ?? '(待通过 triage 确定)'
   const wt = s.interruptedWorktree ?? {}
   const role = s.ownerRole ?? 'coordinator'
+  const roleContract = buildRoleContract({
+    role,
+    docFile,
+    round: s.critique?.nextRound ?? 1,
+    excludedReviewers: s.critique?.excludedReviewers ?? [],
+    command: s.command ?? '',
+    worktreePath: wt.worktreePath ?? null,
+  })
+  const principleLines = Array.isArray(s.principleLines)
+    ? s.principleLines
+    : (s.mainRoot ? readAgentsPrincipleLines(s.mainRoot) : [])
+  const receiptTemplate = [
+    '1. status: PASS | BLOCKED | NEEDS_REVISION',
+    `2. artifact: ${docFile} (sha/worktree)`,
+    '3. evidence: 实跑命令与关键输出摘要',
+    '4. findings: 逐条 Must Fix / 风险清单（无则写 none）',
+    '5. nextStep: 下一节点精确命令',
+  ]
   const lines = [
-    `## 规划态交接包（phase=${s.phase ?? 'unknown'} | owner=${role} | mode=${deliveryMode}）`,
+    `## 规划态交接包（phase=${s.phase ?? 'unknown'} | owner=${role} | dispatch=${roleContract.dispatchMode} | mode=${deliveryMode}）`,
     '',
     `- **目标文档**：\`${docFile}\`${s.doc?.kind ? ` (${s.doc.kind}, status=${s.doc.status}, sha=${s.doc.sha ?? '-'})` : ''}`,
     `- **隔离工作位**：${wt.worktreePath ? `\`${wt.worktreePath}\` (branch=${wt.branch ?? '-'}, dirty=${wt.dirtyCount})` : '尚未建隔离 worktree（Case 3/4 写改默认落独立规划 worktree）'}`,
+    `- **必读 Skill**：\`${roleContract.requiredSkill}\``,
   ]
   if (s.masterPrd) {
     lines.push(`- **总控 PRD（1:N）**：\`${s.masterPrd.file}\` (status=${s.masterPrd.status})${s.sliceSummary ? ` | 切片进度：已过审 ${s.sliceSummary.approvedSlices}/${s.sliceSummary.totalSlices}` : ''}`)
   }
   if (s.visualBrief) {
     lines.push(`- **Living Visual Brief**：\`${s.visualBrief.briefKey}\` (state=${s.visualBrief.confirmedState}, prototypes=${s.visualBrief.prototypeCount}${s.visualBrief.selectedPrototypeId ? `, selected=${s.visualBrief.selectedPrototypeId}` : ''}) -> ${s.visualBrief.htmlUri}`)
+  }
+  if (principleLines.length > 0) {
+    lines.push('', '### 高维原则锚点（AGENTS.md）', ...principleLines.slice(0, 4).map((p) => `- ${p}`))
+  }
+  if (s.entropySummary && (s.entropySummary.factsLines?.length > 0 || Object.keys(s.entropySummary.coordsByFile ?? {}).length > 0)) {
+    lines.push('', '### Case 4 目标结构降熵坐标（cacheOnly）')
+    for (const [f, coords] of Object.entries(s.entropySummary.coordsByFile ?? {}).slice(0, 5)) {
+      lines.push(`- ${f}: [lines=${coords[0]}, churn=${coords[1]}, fanIn=${coords[2]}, scc=${coords[3]}]`)
+    }
+    for (const fl of s.entropySummary.factsLines ?? []) lines.push(`- ${fl}`)
   }
   if (s.preInit) {
     lines.push('', '### 预初始化讨论缓冲（init 前保留）')
@@ -496,6 +626,7 @@ export function buildPlanHandoff({ state, deliveryMode = state?.deliveryMode ?? 
     for (const ch of s.reviewChoices) lines.push(`- **${ch.label}**：\`${ch.command}\``)
   }
 
+  lines.push('', '### 角色红线（Must Not）', ...roleContract.mustNot.map((m) => `- ${m}`))
   lines.push('', '### 调度与断点防跑偏约束')
   if (role === 'planner' || role === 'implementer') {
     lines.push(
@@ -514,12 +645,22 @@ export function buildPlanHandoff({ state, deliveryMode = state?.deliveryMode ?? 
   if (deliveryMode === 'plan-only' || s.phase === 'plan-only-handoff') {
     lines.push('- **Plan-Only 团队交付**：仅合入纯规划文档 PR 到默认分支并保持 Master Issue 摘要同步，完成后立即停下，不要在本地擅自启动实施代码改动，交由其他成员各自认领 `readySlices`。')
   }
+  lines.push('', '### 可执行命令链', ...roleContract.nextCommands.map((c) => `- \`${c}\``))
+  lines.push('', '### 5 字段回执模板', ...receiptTemplate.map((r) => `- ${r}`))
   lines.push('', `- **下一步命令**：\`${s.command ?? ''}\``)
 
   return {
     fields: {
       phase: s.phase,
       ownerRole: role,
+      subagentRole: roleContract.subagentRole,
+      dispatchMode: roleContract.dispatchMode,
+      requiredSkill: roleContract.requiredSkill,
+      mustNot: roleContract.mustNot,
+      nextCommands: roleContract.nextCommands,
+      receiptTemplate,
+      principleLines,
+      ...(s.entropySummary ? { entropySummary: s.entropySummary } : {}),
       deliveryMode,
       taskId: s.taskId ?? null,
       docFile: s.doc?.file ?? null,

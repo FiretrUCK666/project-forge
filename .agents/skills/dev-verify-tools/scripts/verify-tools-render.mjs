@@ -11,7 +11,6 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import {
   ARCHITECTURE_MAP_REL,
   renderArchitectureMapAsync,
-  renderArchitectureMapFromRepo,
   verifyArchitectureMapSync,
 } from '../../lib/architecture-map.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
@@ -50,9 +49,9 @@ export async function handleSync(opts, roots) {
     const guard = guardExistingFeatureMapForWrite(workRoot, opts)
     if (!guard.ok) return { exitCode: guard.exitCode, ok: false, code: 'BLOCKED_CORRUPT_FEATURE_MAP' }
   }
-  const map = await generateRepoMap(workRoot, { writeFeatureMap: !opts['dry-run'] })
+  const map = await generateRepoMap(workRoot, { writeFeatureMap: !opts['dry-run'], renderArchitectureMap: false })
   const res = map.featureMapSync ?? prefillFeatureMapFromRepoMap(workRoot, map, { write: !opts['dry-run'] })
-  const archRes = !opts['dry-run'] ? renderArchitectureMapFromRepo(workRoot) : null
+  const archRes = !opts['dry-run'] ? await renderArchitectureMapAsync(workRoot) : null
   const payload = {
     ok: true,
     action: opts['dry-run'] ? 'sync-dry-run' : 'synced',

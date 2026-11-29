@@ -16,7 +16,7 @@
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { renderArchitectureMapFromRepo } from '../../lib/architecture-map.mjs'
+import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import {
@@ -367,7 +367,7 @@ export async function handleCreate(opts, roots) {
   }
 
   writeFeatureMap(workRoot, { ...existing, features: nextFeatures })
-  const archRes = renderArchitectureMapFromRepo(workRoot)
+  const archRes = await renderArchitectureMapAsync(workRoot)
   const headSha = await resolveCurrentHead(workRoot)
   const fp = await computeFeatureFingerprint(workRoot, feat, { tool: toolDef })
   const slotKey = resolveVerifySlotKey(workRoot, roots.mainRoot)

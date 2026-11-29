@@ -9,17 +9,23 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
+import { buildContextBrief, extractDocPaths, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { criteriaFingerprint, extractCriteria } from '../../lib/criteria-lock.mjs'
-import { evaluateCritiqueOverride, parseCritiqueRounds, persistPlanCritiqueEntrySync, readPlanCritiqueEntrySync } from '../../lib/critique-rounds.mjs'
+import {
+  buildCritiqueScope, collectExcludedReviewers, CRITIQUE_FINDINGS_KEY,
+  evaluateCritiqueOverride, parseCritiqueRounds, persistPlanCritiqueEntrySync, readPlanCritiqueEntrySync,
+} from '../../lib/critique-rounds.mjs'
+import { renderVerificationForReviewer, verifyDocClaims } from '../../lib/doc-verify.mjs'
 import {
   DOC_FRONTMATTER_KEY_ORDER, docDateTag, docIsoDate, isApprovingStatus, parseDocFrontmatter,
   renderStandardDocTemplate, resolveRepoCustomDocTemplate, serializeDocFrontmatter,
   slugify, syncDocsLifecycle, syncPlanDocBodyMeta, updateDocFrontmatter,
 } from '../../lib/docs.mjs'
 import { applyPreInitToDocContent, clarifyDoc } from '../../lib/doc-plan-clarify.mjs'
+import { summarizeTargetEntropy } from '../../lib/entropy-signals.mjs'
 import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
-import { canonicalPath, ensureWorktreesIgnored, gitRun, isDefaultBranch, posixPath, readTextSafe, writeAtomic } from '../../lib/git.mjs'
+import { canonicalPath, ensureWorktreesIgnored, gitRun, isDefaultBranch, posixPath, readTextSafe, sha256Text, writeAtomic } from '../../lib/git.mjs'
 import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { readTaskLedger, recordPlanningProvenance, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import { parseIssueNumbers } from '../../lib/platform.mjs'
@@ -28,10 +34,11 @@ import { buildDuplicatePlanDocError, findDuplicatePlanDocs, indexPlanDocs } from
 import { deriveEffectivePlanRemoteRole } from '../../lib/plan-sync.mjs'
 import { consumePreInitNotes, readPreInitState, resolveInheritedTriagePlanMode } from '../../lib/session-state.mjs'
 import { migrateVisualBriefOnInit, refreshVisualBriefForDoc, sanitizeBriefKey, upsertVisualBrief } from '../../lib/visual-brief.mjs'
+import { formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
 import { probeWorkspaceDocShape } from '../../lib/doc-shape.mjs'
 import { collectTddFacts } from '../../lib/tdd-facts.mjs'
 import { buildPreFilledTdd } from '../../lib/tdd-scaffold.mjs'
-import { auditDoc, detectDocType } from './doc-audit.mjs'
+import { auditDoc, detectDocType, stripCritiqueMeta } from './doc-audit.mjs'
 
 /** 当指定 `--out <file>` 时截获本次子命令 stdout 并经 `writeCliOutput` 原子写入 UTF-8 无 BOM 文件。 */
 export async function runWithCliOut(outPath, fn) {
@@ -516,7 +523,9 @@ export async function initDoc({
     }
   }
 
+  const primary = planned[planned.length - 1]
   let briefMigration = null
+  let briefSyncRes = null
   let tddVisualBrief = null
   if (effectiveKind !== 'tdd' && mainRoot) {
     try {
@@ -535,6 +544,21 @@ export async function initDoc({
         relatedPrdRel: resolvedRelPrd,
         title,
       })
+      const isCase3Or4Init = Number(caseType) >= 3
+        || ['pair', 'all', 'spec', 'prd'].includes(effectiveKind)
+        || (effectiveKind === 'todo' && (Boolean(relatedSpec) || Number(caseType) >= 3 || caseType === null))
+      if (!briefMigration && isCase3Or4Init) {
+        briefSyncRes = await syncVisualBrief({
+          mainRoot,
+          workRoot: writeRoot,
+          stage: 'init',
+          file: primary?.file ?? null,
+          taskId: effTaskId,
+          title,
+          goals: title ? [title] : [],
+          createIfMissing: true,
+        })
+      }
     } catch { /* non-fatal */ }
   } else if (effectiveKind === 'tdd' && mainRoot) {
     try {
@@ -582,7 +606,8 @@ export async function initDoc({
         next.linkedIssues = [...next.linkedIssues, issueNum]
       }
       if (milestone) next.milestone = milestone
-      if (briefMigration?.briefKey) next.briefKey = briefMigration.briefKey
+      const syncedBriefKey = briefMigration?.briefKey || (briefSyncRes?.summary ? briefSyncRes.briefKey : null)
+      if (syncedBriefKey) next.briefKey = syncedBriefKey
       if (effWorktree) {
         next.isolation = 'worktree'
         next.worktreePath = planningWorktreeRel
@@ -599,7 +624,9 @@ export async function initDoc({
         taskId: effTaskId, slug: safeSlug,
         role: derivedRemote.role,
         providerId: derivedRemote.providerId,
-        ...(briefMigration?.briefKey ? { briefKey: briefMigration.briefKey } : {}),
+        ...((briefMigration?.briefKey || (briefSyncRes?.summary ? briefSyncRes.briefKey : null))
+          ? { briefKey: briefMigration?.briefKey || briefSyncRes.briefKey }
+          : {}),
         isolation: effWorktree ? 'worktree' : null,
         worktreePath: effWorktree ? planningWorktreeRel : null,
         branch: effWorktree ? planningBranch : null,
@@ -610,7 +637,6 @@ export async function initDoc({
     ledgerUpdated = true
   }
 
-  const primary = planned[planned.length - 1]
   if (mainRoot) {
     recordPlanningProvenance(mainRoot, {
       docRoot: writeRoot,
@@ -618,6 +644,9 @@ export async function initDoc({
       taskId: effTaskId && (effWorktree || !(effectiveKind === 'prd' && multiSpec)) ? effTaskId : null,
     })
   }
+  const resolvedVisualBrief = briefMigration?.summary ?? briefSyncRes?.summary ?? tddVisualBrief ?? null
+  const resolvedNotice = briefSyncRes?.showUserNotice
+    ?? (briefMigration?.summary?.htmlUri ? formatShowUserNotice({ stage: 'init', brief: briefMigration.summary, title }) : null)
   return {
     type: effectiveKind, kind: effectiveKind, writeRoot, file: primary.file, absFile: primary.absFile,
     files: planned.map((p) => p.file), created: planned.map((p) => ({ kind: p.kind, file: p.file })),
@@ -626,8 +655,9 @@ export async function initDoc({
     planMode: planMode ?? null,
     ...(reusedTodoDoc ? { reusedTodo: reusedTodoDoc.rel } : {}),
     absorbedPreInit,
-    ...(briefMigration ? { briefMigration, visualBrief: briefMigration.summary } : {}),
-    ...(!briefMigration && tddVisualBrief ? { visualBrief: tddVisualBrief } : {}),
+    ...(briefMigration ? { briefMigration } : {}),
+    ...(resolvedVisualBrief ? { visualBrief: resolvedVisualBrief } : {}),
+    ...(resolvedNotice ? { showUserNotice: resolvedNotice } : {}),
   }
 }
 
@@ -648,4 +678,80 @@ export async function sliceSpec(opts = {}) {
     specSlug: effectiveSlug,
     relatedPrd,
   })
+}
+
+/** 承接 `doc-plan.mjs critique-scope` 子命令，并在 Case 4 文档中按需注入结构降熵坐标与共变同伴提醒。 */
+export async function runCritiqueScopeSubcommand({ opts, cli, roots, repoRoot, mainRoot }) {
+  if (!opts.file) throw new Error('critique-scope 需要 --file <docPath>')
+  const scopeAbs = resolve(repoRoot, opts.file)
+  if (!existsSync(scopeAbs)) throw new Error(`找不到文档：${opts.file}`)
+  const scopeText = readTextSafe(scopeAbs) ?? ''
+  const scopeFm = parseDocFrontmatter(scopeText)
+  const scopeRel = posixPath(relative(repoRoot, scopeAbs))
+  const curSha = sha256Text(stripCritiqueMeta(scopeText)).slice(0, 12)
+  const { entry: ledgerEntry } = readPlanCritiqueEntrySync({
+    repoRoot, mainRoot, gitDir: roots.gitDir, taskId: opts.task ?? null, fmData: scopeFm.data, relDoc: scopeRel,
+  })
+  const priorRounds = parseCritiqueRounds(scopeFm.data, scopeText, ledgerEntry)
+  const prevSha = /\bsha=([a-f0-9]{8,64})\b/i.exec(String(scopeFm.data?.plan_critique ?? ''))?.[1]
+    ?? priorRounds.at(-1)?.artifact_baseline?.shortSha
+    ?? priorRounds.at(-1)?.sha
+    ?? null
+  const excludedReviewers = collectExcludedReviewers(priorRounds, scopeFm.data?.owner)
+  const roundNum = Number(opts.round ?? (priorRounds.reduce((m, r) => Math.max(m, Number(r.round) || 0), 0) + 1))
+  const scope = buildCritiqueScope({
+    round: roundNum,
+    currentSha: curSha,
+    previousSha: prevSha,
+    findings: ledgerEntry?.findings ?? [],
+    findingsRaw: scopeFm.data?.[CRITIQUE_FINDINGS_KEY] ?? '',
+    priorRounds,
+    override: ledgerEntry?.override ?? null,
+    continued: ledgerEntry?.continued ?? null,
+    reviewer: opts.reviewer ?? '(未指定)',
+  })
+  const rawDocPaths = extractDocPaths(scopeText)
+  const extraPaths = []
+  if (rawDocPaths.length === 0) {
+    const chgSec = /^##[^\n]*(?:改动清单|影响面|系统变更全景)[^\n]*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/m.exec(scopeText)?.[1] ?? ''
+    for (const m of chgSec.matchAll(/`([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)`/g)) extraPaths.push(m[1])
+  }
+  const docPaths = [...new Set([...rawDocPaths, ...extraPaths, ...(Array.isArray(scopeFm.data?.high_risk_paths) ? scopeFm.data.high_risk_paths : [])])]
+  const contextBrief = buildContextBrief(repoRoot, {
+    paths: docPaths,
+    keywords: [scopeFm.data?.title, opts.task].filter(Boolean),
+    excludeFiles: [scopeRel, 'AGENTS.md'],
+  })
+  const docKindLow = String(scopeFm.data?.kind ?? '').trim().toLowerCase()
+  const tierLow = String(scopeFm.data?.tier ?? '').trim().toLowerCase()
+  const caseNum = Number(scopeFm.data?.case ?? scopeFm.data?.case_type ?? 0)
+  const isCase4 = docKindLow !== 'tdd' && (docKindLow === 'spec' || tierLow === 'l3' || caseNum >= 4)
+  const entropySummary = isCase4
+    ? summarizeTargetEntropy(repoRoot, docPaths, { mainRoot, gitDir: roots.gitDir, isGit: roots.isGit })
+    : null
+  const facts = await verifyDocClaims(repoRoot, scopeText, { runCommands: Boolean(opts['run-commands']) })
+  const factsText = renderVerificationForReviewer(facts)
+  if (cli.json) {
+    process.stdout.write(`${JSON.stringify({
+      file: opts.file, currentSha: curSha, round: roundNum, excludedReviewers,
+      priorRoundCount: priorRounds.length, ...scope, contextBrief,
+      ...(entropySummary ? { entropySummary } : {}),
+      facts, factsText,
+    }, null, 2)}\n`)
+  } else {
+    const exclNote = excludedReviewers.length > 0 ? `\n> 排除复核人（禁止复用）：${excludedReviewers.join(', ')}\n` : ''
+    const briefLines = formatContextBriefLines(contextBrief)
+    const briefBlock = briefLines.length > 0 ? `\n${briefLines.join('\n')}\n` : ''
+    let entropyBlock = ''
+    if (entropySummary && (entropySummary.factsLines.length > 0 || Object.keys(entropySummary.coordsByFile).length > 0)) {
+      const eLines = ['--- Structural Entropy Scope (Case 4) ---']
+      for (const [f, coords] of Object.entries(entropySummary.coordsByFile).slice(0, 6)) {
+        eLines.push(`  - ${f}: [lines=${coords[0]}, churn=${coords[1]}, fanIn=${coords[2]}, scc=${coords[3]}]`)
+      }
+      for (const fl of entropySummary.factsLines) eLines.push(`  * ${fl}`)
+      entropyBlock = `\n${eLines.join('\n')}\n`
+    }
+    process.stdout.write(`${factsText}${briefBlock}${entropyBlock}${exclNote}\n${scope.prompt}`)
+  }
+  return 0
 }

@@ -13,6 +13,7 @@ import { evaluateStoredVisualEvidence } from '../../lib/empirical-artifacts.mjs'
 import { ARCHITECTURE_MAP_REL, isArchitectureMapOptedOut, verifyArchitectureMapSync } from '../../lib/architecture-map.mjs'
 import { canReuseArchitectureMapReceipt } from '../../lib/gate-receipt.mjs'
 import { execSafe, execShellCommand, gitDiffNameStatusZ, gitStatusPorcelainZ, posixPath, readTextSafe } from '../../lib/git.mjs'
+import { resolveCommonGitDir } from '../../lib/git-fast.mjs'
 import { enforceSlotBoundary, resolveHostMode, resolveNonEmptyActor } from '../../lib/harness-context.mjs'
 import { hasExploredEvidence, rememberPreviousImplementer, verifyPlanningProvenance } from '../../lib/ledger.mjs'
 import {
@@ -22,8 +23,10 @@ import { readDecisions } from '../../lib/profile.mjs'
 import { isInnerVerifyMode } from '../../lib/sandbox-scope.mjs'
 import { CODE_EXT_RE, TEST_FILE_RE } from '../../lib/static-gates.mjs'
 import { checkTddSyncParity } from '../../lib/tdd-parity.mjs'
+import { findAffectedFeatures } from '../../lib/feature-map.mjs'
 import { validateFeatureMapTopology } from '../../lib/feature-map-graph.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.mjs'
+import { evaluateToolStaleness } from '../../lib/verify-state.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
 import { canRefreshPrBodyByOwnership, mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
 import { emitShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
@@ -424,23 +427,24 @@ export async function runPreVerifyEditGateHook({ mainRoot, implRoot, taskId, led
  * 支持 `--skip-govern` 记账，在 `finalize` 同步核对 `docs/feature-map.json`，
  * 并按 `.agents/forge-hooks.json` 触发声明式自定义钩子或轻量治理检查/复盘。
  */
+async function collectVerifyTouchedFiles(root, ledger) {
+  const baseRef = ledger?.baseSha || ledger?.baseBranch || 'HEAD~1'
+  const [diffRes, statusRes] = await Promise.all([gitDiffNameStatusZ(root, [baseRef, 'HEAD']), gitStatusPorcelainZ(root)])
+  return [...new Set([
+    ...(diffRes?.ok ? (diffRes.entries ?? []).map((e) => posixPath(e.file).replace(/^\.\//, '')) : []),
+    ...((statusRes?.entries ?? []).map((e) => posixPath(e.file).replace(/^\.\//, ''))),
+  ].filter(Boolean))]
+}
+
 export async function checkArchitectureMapSyncOnVerify({ implRoot, mainRoot, gitDir = null, ledger, changedFiles = null } = {}) {
   const root = implRoot || mainRoot
   if (!root || !existsSync(join(root, FEATURE_MAP_REL))) return { ok: true, skipped: true, reason: 'feature-map-absent' }
   if (isArchitectureMapOptedOut(root)) return { ok: true, skipped: true, reason: 'opted-out' }
-  let touched = Array.isArray(changedFiles) ? changedFiles.map((f) => posixPath(f).replace(/^\.\//, '')) : null
-  if (!touched) {
-    const baseRef = ledger?.baseSha || ledger?.baseBranch || 'HEAD~1'
-    const diffRes = await gitDiffNameStatusZ(root, [baseRef, 'HEAD'])
-    const statusEntries = (await gitStatusPorcelainZ(root))?.entries ?? []
-    touched = [
-      ...(diffRes?.ok ? (diffRes.entries ?? []).map((e) => posixPath(e.file)) : []),
-      ...statusEntries.map((e) => posixPath(e.file)),
-    ]
-  }
+  const touched = Array.isArray(changedFiles)
+    ? changedFiles.map((f) => posixPath(f).replace(/^\.\//, ''))
+    : await collectVerifyTouchedFiles(root, ledger)
   const hasHtml = existsSync(join(root, ARCHITECTURE_MAP_REL))
-  const touchesMapFiles = touched.includes(FEATURE_MAP_REL) || touched.includes(ARCHITECTURE_MAP_REL)
-  if (!hasHtml && !touchesMapFiles) {
+  if (!hasHtml && !touched.includes(FEATURE_MAP_REL) && !touched.includes(ARCHITECTURE_MAP_REL)) {
     return { ok: true, skipped: true, reason: 'architecture-map-not-activated' }
   }
   if (await canReuseArchitectureMapReceipt({ workTreeRoot: root, gitCommonDir: gitDir, taskId: ledger?.taskId ?? null, ledger })) {
@@ -449,15 +453,51 @@ export async function checkArchitectureMapSyncOnVerify({ implRoot, mainRoot, git
   const syncRes = verifyArchitectureMapSync(root)
   if (!syncRes.ok) {
     return {
-      ok: false,
-      blocked: true,
-      code: 'BLOCKED_ARCHITECTURE_MAP_DRIFT',
-      exitCode: EXIT.FACT,
+      ok: false, blocked: true, code: 'BLOCKED_ARCHITECTURE_MAP_DRIFT', exitCode: EXIT.FACT, relPath: ARCHITECTURE_MAP_REL,
       message: `${syncRes.message}. Run \`node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs render\` to regenerate ${ARCHITECTURE_MAP_REL}.`,
-      relPath: ARCHITECTURE_MAP_REL,
     }
   }
   return { ok: true, skipped: false, relPath: ARCHITECTURE_MAP_REL }
+}
+
+/** 外环 `verify` 高风险过时验证工具阻断检查（`isInner || quick || lastVerifyExitCode !== 0` 短路跳过）。 */
+export async function checkStaleHighRiskVerifyToolsOnVerify({
+  implRoot, mainRoot, gitDir = null, ledger, opts = {}, changedFiles = null,
+} = {}) {
+  const root = implRoot || mainRoot
+  if (!root) return { ok: true, skipped: true, reason: 'no-root' }
+  const isInner = isInnerVerifyMode(ledger, opts)
+  const verifyMode = String(ledger?.verifiedMode || opts.tier || opts.mode || '').trim().toLowerCase()
+  const lastExit = Number(ledger?.lastVerifyExitCode ?? 0)
+  if (isInner || verifyMode === 'quick' || lastExit !== 0) {
+    return { ok: true, skipped: true, reason: isInner ? 'inner-verify' : (verifyMode === 'quick' ? 'quick-mode' : 'verify-failed') }
+  }
+  const fm = readFeatureMapSafe(root)
+  if (!fm.present || !fm.valid || !fm.data) return { ok: true, skipped: true, reason: 'feature-map-unavailable' }
+  const touched = Array.isArray(changedFiles)
+    ? changedFiles.map((f) => posixPath(f).replace(/^\.\//, '')).filter(Boolean)
+    : await collectVerifyTouchedFiles(root, ledger)
+  if (touched.length === 0) return { ok: true, skipped: true, reason: 'no-changed-files' }
+  const aff = findAffectedFeatures(fm.data, touched)
+  const highTools = (aff.tools ?? []).filter((t) => t?.tool?.riskLevel === 'high')
+  if (highTools.length === 0) return { ok: true, skipped: true, reason: 'no-matched-high-risk-tools' }
+  const effGitDir = gitDir || resolveCommonGitDir(mainRoot || root)
+  const results = await Promise.all(highTools.map(({ featureId, tool }) => evaluateToolStaleness({
+    repoRoot: root, gitCommonDir: effGitDir, mainRoot: mainRoot || root,
+    feature: (aff.matchedFeatures ?? []).find((f) => f.id === featureId),
+    tool, skipFingerprintOnUnbaselined: true,
+  })))
+  const staleHigh = results.filter((r) => r.status === 'stale' || r.status === 'missing-script')
+  if (staleHigh.length === 0) return { ok: true, skipped: false, checked: highTools.length, staleTools: [] }
+  const useStaleBatch = staleHigh.length > 1 || staleHigh.some((s) => s.toolId === 'verify-tools-self-audit')
+  const fixCommand = useStaleBatch
+    ? 'node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs run --stale'
+    : `node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs run --tool ${staleHigh[0].toolId}`
+  return {
+    ok: false, blocked: true, code: 'BLOCKED_STALE_HIGH_RISK_VERIFY_TOOL', exitCode: EXIT.FACT,
+    staleTools: staleHigh, fixCommand,
+    message: `BLOCKED_STALE_HIGH_RISK_VERIFY_TOOL: 变更命中 ${staleHigh.length} 个过期或缺失脚本的高风险验证工具（${staleHigh.map((s) => `${s.featureId}/${s.toolId}:${s.status}`).join(', ')}）；请先执行 \`${fixCommand}\` 刷新基线。`,
+  }
 }
 
 export async function runLifecycleGovernHook({ stage, mainRoot, implRoot, taskId, ledger, opts = {} } = {}) {
@@ -468,8 +508,14 @@ export async function runLifecycleGovernHook({ stage, mainRoot, implRoot, taskId
     if (fmCheck.warning && !opts.json) process.stderr.write(`${fmCheck.warning}\n`)
   }
   if (stage === 'verify') {
-    const archCheck = await checkArchitectureMapSyncOnVerify({ implRoot, mainRoot, ledger })
+    const root = implRoot || mainRoot
+    const touched = root ? await collectVerifyTouchedFiles(root, ledger) : []
+    const archCheck = await checkArchitectureMapSyncOnVerify({ implRoot, mainRoot, ledger, changedFiles: touched })
     if (!archCheck.ok) return archCheck
+    const staleHighCheck = await checkStaleHighRiskVerifyToolsOnVerify({
+      implRoot, mainRoot, ledger, opts, changedFiles: touched,
+    })
+    if (!staleHighCheck.ok) return staleHighCheck
   }
   const hookCfg = readForgeHooksConfig(mainRoot, implRoot)
   const customCommands = hookCfg ? resolveStageHookCommands(hookCfg.config, stage) : []
@@ -547,7 +593,7 @@ export async function runLifecycleGovernHook({ stage, mainRoot, implRoot, taskId
   }
   const args = isRetroStage
     ? ['summary', '--task', String(taskId), '--json']
-    : ['audit', '--changed', '--json']
+    : ['audit', '--changed', '--quiet', '--json']
   const res = await execSafe(process.execPath, [scriptPath, ...args], {
     cwd: implRoot || mainRoot,
     timeout: 45000,
@@ -618,6 +664,9 @@ export function runFlowVerifyPrecheck({
 export async function runLifecycleVisualBriefHook({ stage, mainRoot, implRoot, taskId, ledger, opts = {} } = {}) {
   try {
     const file = ledger?.specFile || ledger?.todoFile || ledger?.prdFile || null
+    const caseNum = Number(ledger?.caseType ?? 0)
+    const isStartCase34 = stage === 'start' && caseNum >= 3
+    const startTitle = isStartCase34 ? (ledger?.title || ledger?.slug || taskId || '') : ''
     const res = await syncVisualBrief({
       mainRoot,
       workRoot: implRoot || mainRoot,
@@ -626,7 +675,10 @@ export async function runLifecycleVisualBriefHook({ stage, mainRoot, implRoot, t
       taskId: taskId || ledger?.taskId || null,
       briefKey: ledger?.briefKey || null,
       ledger,
+      caseType: caseNum || null,
       masterPrdRel: ledger?.prdFile || null,
+      createIfMissing: isStartCase34,
+      ...(startTitle ? { title: startTitle, goals: [startTitle] } : {}),
     })
     if (!res?.ok || !res.summary) return { visualBrief: null, showUserNotice: null }
     if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: Boolean(opts.json) })

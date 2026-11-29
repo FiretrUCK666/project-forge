@@ -525,6 +525,13 @@ async function main(argv = process.argv.slice(2)) {
     const reviewContext = await assembleReviewContext({
       reviewRoot, mainRoot, gitDir: roots.gitDir, diff, effectiveProfile, baseRef, headSha, task,
     })
+    const entropyCoords = reviewContext?.entropySummary?.coordsByFile ?? {}
+    if (Array.isArray(diff?.hunkIndex) && Object.keys(entropyCoords).length > 0) {
+      for (const item of diff.hunkIndex) {
+        const coords = entropyCoords[posixPath(item.file)]
+        if (Array.isArray(coords)) item.coords = coords
+      }
+    }
 
     const includeDiff = Boolean(opts['include-diff'])
     const dirtyEntries = await getEffectiveStatusEntries(reviewRoot, mainRoot)

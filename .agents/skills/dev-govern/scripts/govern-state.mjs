@@ -19,6 +19,8 @@ import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast }
 import { detectGitModeMarkers } from '../../lib/platform.mjs'
 import { applyIssuesToBackend, buildIssues } from '../../lib/escalation.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
+import { formatDeEntropyPoolLines } from '../../lib/entropy-signals.mjs'
+import { formatCoordinatorRehydrationBlock } from '../../lib/session-orient.mjs'
 import { appendGovernSignal, inferSignalModule, readSignalsJsonl, resolveGovernStateDir } from '../../lib/signals.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, readTextStrictInfo } from './govern-checks.mjs'
 
@@ -678,6 +680,11 @@ export function formatTextReport(result) {
     lines.push(`  Remaining: critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}`)
   }
 
+  if (result.rehydration) {
+    const block = formatCoordinatorRehydrationBlock(result.rehydration)
+    if (block) lines.push('', ...(Array.isArray(block) ? block : [String(block)]))
+  }
+  if (result.refactoringPool?.length > 0) lines.push(...formatDeEntropyPoolLines(result.refactoringPool))
   lines.push(...formatNextStepLines(result.nextSteps ?? [], { repoRoot: result.mainRoot ?? result.repoRoot }))
   return lines.join('\n')
 }

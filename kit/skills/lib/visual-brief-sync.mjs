@@ -7,10 +7,15 @@
 import { basename, resolve } from 'node:path'
 
 import { computePrDiffContext } from './diff-materiality.mjs'
-import { gitRun, posixPath } from './git.mjs'
+import { parseDocFrontmatter } from './doc-frontmatter.mjs'
+import { readFeatureMapStatus } from './feature-map.mjs'
+import { gitRun, posixPath, readTextSafe } from './git.mjs'
+import { extractPlanDocProjection } from './visual-brief-doc-extract.mjs'
 import {
   deriveMasterPrdBriefKey,
   formatClickableFileUri,
+  hasSubstantiveBriefContent,
+  normalizeSidecar,
   readBriefSidecar,
   resolveBriefTargetKey,
   resolveEffectiveWorkRoot,
@@ -116,6 +121,7 @@ export async function syncVisualBrief({
   taskId = null,
   briefKey = null,
   ledger = null,
+  caseType = null,
   addedDecision = '',
   createIfMissing = false,
   includePrDiff = null,
@@ -126,6 +132,7 @@ export async function syncVisualBrief({
   topicId = null,
   masterPrdRel = null,
   verdict = undefined,
+  goals = undefined,
   affectedFeatures = undefined,
   nonGoals = undefined,
   decisions = undefined,
@@ -148,7 +155,10 @@ export async function syncVisualBrief({
       return { ok: true, skipped: true, reason: 'brief-not-found', briefKey: null, summary: null, showUserNotice: null }
     }
     if (!targetKey) {
-      targetKey = sanitizeBriefKey(briefKey || taskId || topicId || (masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null) || basename(effWork))
+      const fileSlug = file
+        ? basename(posixPath(String(file)), '.md').replace(/^\d{6,8}-/, '').replace(/^issue\d+-/i, '').replace(/-(?:prd|spec|todo)$/i, '')
+        : null
+      targetKey = sanitizeBriefKey(briefKey || taskId || topicId || fileSlug || (masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null) || basename(effWork))
     }
 
     const existing = readBriefSidecar(effMain, targetKey)
@@ -167,13 +177,68 @@ export async function syncVisualBrief({
       }
     }
 
-    let rendered
-    let sidecar
+    let docExtracted = null
+    let docTitle = ''
+    if (file && (!existing || createIfMissing)) {
+      const rawDoc = readTextSafe(resolve(effWork, file)) ?? readTextSafe(resolve(effMain, file)) ?? ''
+      if (rawDoc) {
+        const fm = parseDocFrontmatter(rawDoc)
+        docTitle = typeof fm?.data?.title === 'string' ? fm.data.title.trim() : ''
+        const docKind = String(fm?.data?.kind ?? '').trim().toLowerCase()
+          || (posixPath(file).includes('/prd/') ? 'prd' : (posixPath(file).includes('/specs/') ? 'spec' : 'todo'))
+        const fmSt = readFeatureMapStatus(effWork)
+        const fmData = fmSt.exists && !fmSt.corrupt && fmSt.raw ? fmSt.raw : (readFeatureMapStatus(effMain).raw ?? { features: [] })
+        docExtracted = extractPlanDocProjection({
+          relevantDocs: [{ rel: posixPath(file), kind: docKind, text: rawDoc, data: fm?.data ?? {} }],
+          featureMap: fmData,
+          prDiff,
+        })
+      }
+    }
+
+    const effTitle = title || existing?.title || docTitle || targetKey
+    const effGoals = [
+      ...(Array.isArray(goals) ? goals : (goals ? [goals] : [])),
+      ...(Array.isArray(docExtracted?.goals) ? docExtracted.goals : []),
+      ...(docExtracted?.specSummaryLine ? [docExtracted.specSummaryLine] : []),
+    ].map((x) => String(x ?? '').trim()).filter(Boolean)
+    const effAffectedFeatures = [
+      ...(Array.isArray(affectedFeatures) ? affectedFeatures : []),
+      ...(Array.isArray(docExtracted?.autoModifiedFeatureIds) ? docExtracted.autoModifiedFeatureIds : []),
+    ].filter(Boolean)
+    const effNonGoals = [
+      ...(Array.isArray(nonGoals) ? nonGoals : []),
+      ...(Array.isArray(docExtracted?.nonGoals) ? docExtracted.nonGoals : []),
+    ].filter(Boolean)
     const mergedDecisions = [
       ...(Array.isArray(decisions) ? decisions : []),
       ...(addedDecision ? [addedDecision] : []),
-    ]
-    if (!existing || mergedDecisions.length > 0 || createIfMissing || verdict !== undefined || affectedFeatures?.length || nonGoals?.length || openQuestions?.length) {
+      ...(Array.isArray(docExtracted?.decisions) ? docExtracted.decisions : []),
+    ].filter(Boolean)
+    const effOpenQuestions = Array.isArray(openQuestions) ? openQuestions.filter(Boolean) : []
+    const effFeatureChanges = docExtracted?.mergedFeatureChanges && Object.keys(docExtracted.mergedFeatureChanges).length > 0
+      ? docExtracted.mergedFeatureChanges
+      : undefined
+
+    if (!existing) {
+      const candidateSidecar = normalizeSidecar({
+        briefKey: targetKey,
+        kind: kind || (taskId ? 'task' : (topicId ? 'topic' : 'task')),
+        title: effTitle,
+        goals: effGoals,
+        affectedFeatures: effAffectedFeatures,
+        nonGoals: effNonGoals,
+        decisions: mergedDecisions,
+        openQuestions: effOpenQuestions,
+      }, targetKey)
+      if (!hasSubstantiveBriefContent(candidateSidecar)) {
+        return { ok: true, skipped: true, reason: 'empty-brief-shell', briefKey: targetKey, summary: null, showUserNotice: null }
+      }
+    }
+
+    let rendered
+    let sidecar
+    if (!existing || mergedDecisions.length > 0 || createIfMissing || verdict !== undefined || effGoals.length > 0 || effAffectedFeatures.length > 0 || effNonGoals.length > 0 || effOpenQuestions.length > 0) {
       const up = upsertVisualBrief(effMain, {
         workRoot: effWork,
         briefKey: targetKey,
@@ -181,12 +246,14 @@ export async function syncVisualBrief({
         taskId: taskId || existing?.taskId || ledger?.taskId || undefined,
         topicId: topicId || existing?.topicId || undefined,
         masterPrdRel: masterPrdRel || existing?.masterPrdRel || ledger?.prdFile || undefined,
-        title: title || existing?.title || targetKey,
+        title: effTitle,
         verdict,
-        affectedFeatures,
-        nonGoals,
+        goals: effGoals.length > 0 ? effGoals : undefined,
+        affectedFeatures: effAffectedFeatures.length > 0 ? effAffectedFeatures : undefined,
+        featureChanges: effFeatureChanges,
+        nonGoals: effNonGoals.length > 0 ? effNonGoals : undefined,
         decisions: mergedDecisions,
-        openQuestions,
+        openQuestions: effOpenQuestions.length > 0 ? effOpenQuestions : undefined,
         prDiff,
       })
       sidecar = up.sidecar
@@ -198,7 +265,11 @@ export async function syncVisualBrief({
 
     const summary = rendered.summary || buildBriefSummaryObject(effMain, sidecar, rendered)
     const parentBrief = refreshParentMasterPrdBrief(effMain, effWork, sidecar)
-    const shouldNotice = showUser === true || (showUser !== false && SHOW_USER_MILESTONES.includes(stage))
+    const effCaseNum = Number(caseType ?? ledger?.caseType ?? 0)
+    const isStartMilestone = stage === 'start' && effCaseNum >= 3
+    const hasSubstantiveDiff = Boolean(prDiff && !prDiff.degraded && Array.isArray(prDiff.materialFiles) && prDiff.materialFiles.length > 0)
+    const shouldNotice = (hasSubstantiveBriefContent(sidecar) || hasSubstantiveDiff)
+      && (showUser === true || (showUser !== false && (SHOW_USER_MILESTONES.includes(stage) || isStartMilestone)))
     const showUserNotice = shouldNotice ? formatShowUserNotice({ stage, brief: summary, title: sidecar?.title }) : null
 
     return {

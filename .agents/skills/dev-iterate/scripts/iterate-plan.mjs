@@ -9,6 +9,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { basename, join, posix } from 'node:path'
 
 import { locateDocuments } from '../../lib/doc-locator.mjs'
+import { buildDeEntropyPool } from '../../lib/entropy-signals.mjs'
 import {
   COMMON_SKIP_DIRS, gitRun, isMacOsJunkPath, posixPath, readTextSafe,
 } from '../../lib/git.mjs'
@@ -292,6 +293,41 @@ export async function buildIterationPlan(repoRoot, {
         tier: cleanTier,
       })
     }
+
+    // 2.5 结构降熵高熵热点优先补测（无 feature-map testRefs 与现存测试覆盖的高熵源码）
+    try {
+      const coveredFeaturePaths = new Set()
+      for (const feat of featureMap.features) {
+        if (!Array.isArray(feat.testRefs) || feat.testRefs.length === 0) continue
+        for (const p of [...(feat.entrypoints ?? []), ...(feat.modules ?? [])]) {
+          const clean = posixPath(String(p ?? '')).replace(/^\.\//, '').replace(/\/+$/, '')
+          if (clean) coveredFeaturePaths.add(clean)
+        }
+      }
+      const isFileCovered = (rel) => {
+        if (coveredFeaturePaths.has(rel)) return true
+        for (const cp of coveredFeaturePaths) if (rel.startsWith(`${cp}/`)) return true
+        const stem = basename(rel).replace(/\.[^.]+$/, '').toLowerCase()
+        return stem.length >= 3 && testFiles.some((tf) => tf.rel.toLowerCase().includes(stem))
+      }
+      const poolRes = buildDeEntropyPool(repoRoot, { isGit, gitDir, mainRoot: repoRoot, topN: 8 })
+      for (const item of poolRes.refactoringPool) {
+        if (isFileCovered(item.file)) continue
+        addCandidate({
+          priority: 88 + Math.min(10, Math.round(item.score / 5)),
+          source: 'deentropy-hotspot',
+          reason: `高熵热点 ${item.file}（score=${item.score}, churn=${item.churn}, fanIn=${item.fanIn}, lines=${item.lines}）缺少测试覆盖`,
+          topic: basename(item.file).replace(/\.[^.]+$/, ''),
+          featureId: item.featureId ?? null,
+          domain: item.domain ?? null,
+          targetModule: item.file,
+          entropyScore: item.score,
+          coords: item.coords,
+          exportedSymbols: [],
+          tier: cleanTier,
+        })
+      }
+    } catch { /* Fail-Soft */ }
 
     // 3. 近期高频变更源码模块
     for (const ch of recentChanges.slice(0, limit)) {

@@ -512,6 +512,23 @@ export function registerTimelineMainlineCases(cases) {
           const hudText = st ? st.textContent : '';
           const hudTitle = st ? st.getAttribute('title') : null;
           const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
+          const cardRects = [...svg.querySelectorAll('.svg-node .svg-node-box')].map(el => ({ r: el.getBoundingClientRect(), b: el.getBBox() }));
+          const breakEls = [...svg.querySelectorAll('text.svg-node-meta')];
+          const breakOverlaps = [];
+          let minBreakGapSvg = Infinity;
+          for (const el of breakEls) {
+            const br = el.getBoundingClientRect();
+            const bb = el.getBBox();
+            for (const c of cardRects) {
+              const ox = Math.min(br.right, c.r.right) - Math.max(br.left, c.r.left);
+              const oy = Math.min(br.bottom, c.r.bottom) - Math.max(br.top, c.r.top);
+              if (ox > 0.5 && oy > 0.5) {
+                breakOverlaps.push({ text: el.textContent, ox: Number(ox.toFixed(1)), oy: Number(oy.toFixed(1)) });
+              }
+              const gapY = bb.y >= c.b.y + c.b.height ? bb.y - (c.b.y + c.b.height) : (c.b.y >= bb.y + bb.height ? c.b.y - (bb.y + bb.height) : -1);
+              if (gapY < minBreakGapSvg) minBreakGapSvg = gapY;
+            }
+          }
 
           // 点击标签节点验证 Inspector 与 st.title 清除
           const firstTag = tagNodes[0] || nodes[0];
@@ -548,12 +565,16 @@ export function registerTimelineMainlineCases(cases) {
             nodeCount: nodes.length, tagCount: tagNodes.length, hasNoise, renderedFs,
             initialVb, baseVb, fitVb, hostTf, hudText, hudTitle, titleAfterSelect,
             inspText, titleOnArch, overflowX, darkOverflowX, wkBadge, wkActiveTab,
+            breakCount: breakEls.length, breakOverlaps, minBreakGapSvg: Number.isFinite(minBreakGapSvg) ? Number(minBreakGapSvg.toFixed(1)) : null,
           };
         })()`)
         if (deskRes.err) return deskRes.err
         if (deskRes.hasNoise) return 'CDP 实测时间线仍含侧枝回合并噪声'
         if (deskRes.tagCount < 3) return `CDP 实测版本标签未完整保留（期望 >=3）：${deskRes.tagCount}`
         if (deskRes.renderedFs < 12) return `桌面 1280x800 时间线渲染标题字号低于 12px：${deskRes.renderedFs.toFixed(2)}px`
+        if (deskRes.breakCount < 1 || deskRes.breakOverlaps.length > 0 || (deskRes.minBreakGapSvg ?? 0) < 4) {
+          return `静默断口文案与卡片发生重叠或净空不足 4px：count=${deskRes.breakCount} minGap=${deskRes.minBreakGapSvg} overlaps=${JSON.stringify(deskRes.breakOverlaps)}`
+        }
         if (!deskRes.hudText.includes('主线共') || deskRes.hudTitle !== deskRes.hudText) {
           return `时间线默认态 HUD 未展示诚实 windowSummary 或 title：text=${deskRes.hudText} title=${deskRes.hudTitle}`
         }

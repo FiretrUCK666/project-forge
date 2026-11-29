@@ -325,7 +325,7 @@ export function selectTimelineWindow(events, stats = null, maxEvents = TIMELINE_
 
 /** Timeline 演进时间线布局：全量保标签有界窗口 + 相邻间隔超过中位间隔 4x 自动压缩并插入视觉断口标记。 */
 export function layoutTimelineDiagram(evidence, {
-  cardW = 248, cardH = 62, minStepX = 148, maxStepX = 236, compressedGapX = 160, stemH = 20, pad = 28, maxEvents = TIMELINE_MAX_EVENTS,
+  cardW = 248, cardH = 62, minStepX = 148, maxStepX = 236, compressedGapX = 160, stemH = 32, pad = 28, maxEvents = TIMELINE_MAX_EVENTS,
 } = {}) {
   const rawEvents = Array.isArray(evidence?.events) ? evidence.events : []
   const sourceMode = String(evidence?.sourceMode || 'merge')

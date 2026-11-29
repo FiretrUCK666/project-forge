@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-30
 updated: 2026-11-30
 issue: 282
-pr: null
+pr: 285
 branch: feat/timeline-mainline-history-truth
 owner: plan-slice-e7
 plan_mode: interactive
@@ -27,7 +27,7 @@ high_risk_paths: [kit/skills/lib/static-analyzer-git.mjs, kit/skills/lib/static-
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块采集、布局与渲染契约升级，涉及高风险路径 `kit/`；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-30` / `2026-11-30` |
-| 分支 / Issue / PR | `feat/timeline-mainline-history-truth` / #282 / 未关联 |
+| 分支 / Issue / PR | `feat/timeline-mainline-history-truth` / #282 / #285 |
 | 负责人 / 内审状态 | plan-slice-e7 / `passed` |
 | 规划态 | `interactive`（已完成三项真图根因定案并吸收 Round 1 Critique 全部修订项，待复审与审批） |
 | 关联 PRD / Todo | 无 / `docs/archive/todo/261130-issue282-timeline-mainline-history-truth-todo.md` |

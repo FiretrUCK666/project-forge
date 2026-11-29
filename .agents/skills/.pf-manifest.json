@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-29T18:49:36.776Z",
+  "installedAt": "2026-11-29T19:43:04.629Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -562,7 +562,7 @@
       "sha256": "7c4bb8fcb2f2d39f96bbc66bf39242accb8aff34a7438fdf3edcf6bf4612e30a"
     },
     "lib/visual-layout-charts.mjs": {
-      "sha256": "46503453174c1c86de5a740e192a13d142bcf8dc3280ef44a788d20dac68fdcb"
+      "sha256": "ecd30c448b0cef64bd6c1c441c952893689457a6a7dd2322655af78898bb74d1"
     },
     "lib/visual-layout-diagrams.mjs": {
       "sha256": "27642068937820f6bbccc906673f3a7210fbc72f5fd33730d70844cb08503949"
@@ -577,7 +577,7 @@
       "sha256": "0f873dca8a68bbdf1472ea4e9322d6dca03c77efc6136d3e36c34a7e0ecb08cc"
     },
     "lib/visual-render-client-diagrams.mjs": {
-      "sha256": "069968a45236316bdc3fd802c3d58a01a8153219a12590cfcb30ceb7d91be378"
+      "sha256": "7ebc1b83a577a0bb4b1eecc50ddc12ee0d9fe98bf09179e94e90e155467a1c31"
     },
     "lib/visual-render-client.mjs": {
       "sha256": "a160cba0c35ab86b72c46f34e7183392a658f8f047b9765fea7ef207aed3ed2d"

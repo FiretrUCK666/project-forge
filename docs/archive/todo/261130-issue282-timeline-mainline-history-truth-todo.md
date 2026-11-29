@@ -5,7 +5,7 @@ status: done
 created: 2026-11-30
 updated: 2026-11-30
 issue: 282
-pr: null
+pr: 285
 branch: feat/timeline-mainline-history-truth
 owner: plan-slice-e7
 plan_mode: autonomous
@@ -29,7 +29,7 @@ related_spec: ../specs/261130-issue282-timeline-mainline-history-truth-spec.md
 | 任务编号 | `timeline-mainline-history-truth` |
 | 负责人 / 审批 | plan-slice-e7 / `false` |
 | 规划态 | `autonomous`（随关联 L3 SPEC 走独立 Critique 与审批） |
-| 关联 Issue / PR / SPEC | #282 / 未关联 / `docs/archive/specs/261130-issue282-timeline-mainline-history-truth-spec.md` |
+| 关联 Issue / PR / SPEC | #282 / #285 / `docs/archive/specs/261130-issue282-timeline-mainline-history-truth-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 

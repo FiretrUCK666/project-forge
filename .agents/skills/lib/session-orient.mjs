@@ -77,29 +77,181 @@ function summarize(kind, doc) {
   }
 }
 
-/**
- * 生成冷启动全景。
- *
- * @param {string} mainRoot 主仓根
- * @returns {{ docs: object, tasks: object, stuck: Array, nextSteps: Array, text: string }}
- */
-export function buildSessionOrientation(mainRoot) {
-  const listed = listPlanDocsSummary(mainRoot, { includeWorktrees: true })
+function collectCoordinatorRehydration(mainRoot, {
+  activeTask = null,
+  selectedPaths = [],
+  selectedKeywords = [],
+  retroHint = null,
+  concurrencyRadar = null,
+  listed = null,
+  profile = null,
+} = {}) {
+  const planSummary = listed ?? listPlanDocsSummary(mainRoot, { includeWorktrees: true, includeArchive: false })
   const activeTopics = readAllActiveTopics(mainRoot)
   const preInit = activeTopics[0] ?? readPreInitState(mainRoot)
+  const taskPaths = [
+    ...(Array.isArray(activeTask?.files) ? activeTask.files : []),
+    ...(Array.isArray(activeTask?.scopeFiles) ? activeTask.scopeFiles : []),
+    activeTask?.specFile,
+    activeTask?.todoFile,
+    activeTask?.prdFile,
+  ].filter(Boolean)
   const mergedAnchors = [...new Set([
     ...activeTopics.flatMap((t) => t.anchors ?? []),
     ...(preInit?.anchors ?? []),
+    ...taskPaths,
+    ...(Array.isArray(selectedPaths) ? selectedPaths.filter(Boolean) : []),
   ])]
   const mergedKeywords = [...new Set([
     ...activeTopics.map((t) => t.topic).filter(Boolean),
     ...(preInit?.topic ? [preInit.topic] : []),
-  ])]
+    activeTask?.taskId,
+    activeTask?.slug,
+    ...(Array.isArray(selectedKeywords) ? selectedKeywords.filter(Boolean) : []),
+  ].filter(Boolean))]
   const contextBrief = buildContextBrief(mainRoot, {
     paths: mergedAnchors,
     keywords: mergedKeywords,
     excludeFiles: ['AGENTS.md'],
+    ...(profile ? { profile } : {}),
   })
+  const principleLines = readAgentsPrincipleLines(mainRoot)
+  const radar = concurrencyRadar ?? projectConcurrencyRadar(mainRoot, {
+    currentTaskId: activeTask?.taskId ?? null,
+    currentWorkRoot: activeTask?.worktreePath ? join(mainRoot, activeTask.worktreePath) : mainRoot,
+    currentFiles: Array.isArray(selectedPaths) ? selectedPaths : [],
+    baseBranch: activeTask?.baseBranch ?? null,
+    baseSha: activeTask?.baseSha ?? null,
+  })
+  const prdSummaries = (planSummary.prds ?? []).map((d) => summarize('prd', d))
+  const specSummaries = (planSummary.specs ?? []).map((d) => summarize('spec', d))
+  const todoSummaries = (planSummary.todos ?? []).map((d) => summarize('todo', d))
+  const stuck = [
+    ...prdSummaries.flatMap((d) => d.blockedBy.map((why) => ({ file: d.file, why }))),
+    ...specSummaries.flatMap((d) => d.blockedBy.map((why) => ({ file: d.file, why }))),
+    ...todoSummaries.flatMap((d) => d.blockedBy.map((why) => ({ file: d.file, why }))),
+  ]
+  const remediationTodos = (planSummary.todos ?? [])
+    .filter((d) => {
+      if (typeof d.hasRetroSource === 'boolean') return d.hasRetroSource
+      const txt = readTextSafe(join(mainRoot, d.file)) ?? ''
+      return /^source:\s*retro\b/mi.test(txt) || /retro/i.test(d.file)
+    })
+    .map((d) => d.file)
+
+  return {
+    rehydration: {
+      principleLines,
+      activeTopics,
+      preInit,
+      contextBrief,
+      concurrencyRadar: radar,
+      stuck,
+      retroHint: retroHint ?? null,
+      remediationTodos,
+    },
+    docSummaries: { tdd: planSummary.tdd ? summarize('tdd', planSummary.tdd) : null, prd: prdSummaries, specs: specSummaries, todos: todoSummaries },
+  }
+}
+
+/**
+ * 单源组装协调者全量机械重注入载荷（全态共用，严禁精简或二次拷贝）：
+ * - 完整 `principleLines`（`AGENTS.md` 高维原则锚点）
+ * - 完整 `activeTopics` / `preInit`（全部 `facts`、`decisions`、`nonGoals`、`deadEnds`、`anchors`、`open`）
+ * - 完整 `contextBrief`（`evergreenToc`、`doc-locate --section` 与 `matchedFlows`）
+ * - 完整 `concurrencyRadar`（兄弟会话并发雷达）
+ * - 完整 `stuck` 规划卡点、`retroHint` 与 `remediationTodos` 待消化提醒
+ */
+export function buildCoordinatorRehydration(mainRoot, opts = {}) {
+  return collectCoordinatorRehydration(mainRoot, opts).rehydration
+}
+
+function buildRehydrationLines(rehydration, { includeStuck = true, includeRadar = true } = {}) {
+  if (!rehydration) return []
+  const lines = []
+  const activeTopics = Array.isArray(rehydration.activeTopics) ? rehydration.activeTopics : []
+  const preInit = rehydration.preInit ?? null
+  const topicsToRender = activeTopics.length > 0 ? activeTopics : (preInit ? [preInit] : [])
+  if (topicsToRender.length > 0) {
+    lines.push('## 预初始化讨论缓冲（Working Brief，init 时按 topic 吸收）')
+    lines.push('')
+    for (const t of topicsToRender) {
+      const label = t.topic || t.topicId || 'default'
+      lines.push(`### 主题：${label} (\`${t.topicId || label}\`)`)
+      const factEntries = Object.entries(t.facts ?? {})
+      if (factEntries.length > 0) {
+        lines.push(`- 已定事实（${factEntries.length}）：${factEntries.map(([k, v]) => `${k}=${v}`).join('；')}`)
+      }
+      if ((t.decisions ?? []).length > 0) lines.push(`- 已定结论（${t.decisions.length}）：${t.decisions.join('；')}`)
+      if ((t.deadEnds ?? []).length > 0) lines.push(`- 已证伪死路（${t.deadEnds.length}）：${t.deadEnds.join('；')}`)
+      const nonGoals = t.nonGoals ?? t.exclusions ?? []
+      if (nonGoals.length > 0) lines.push(`- 明确不做（${nonGoals.length}）：${nonGoals.join('；')}`)
+      if ((t.anchors ?? []).length > 0) lines.push(`- 技术锚点（${t.anchors.length}）：${t.anchors.join('、')}`)
+      const openItems = Array.isArray(t.open) && t.open.length > 0
+        ? t.open.map((o) => `${o.id ? `${o.id} ` : ''}[${o.status || 'open'}] ${o.text}`)
+        : (t.openQuestions ?? [])
+      if (openItems.length > 0) lines.push(`- 待拍板问题（${openItems.length}）：${openItems.join('；')}`)
+      lines.push('')
+    }
+  }
+
+  const principleLines = Array.isArray(rehydration.principleLines) ? rehydration.principleLines : []
+  if (principleLines.length > 0) {
+    lines.push('## 高维原则锚点', '', ...principleLines, '')
+  }
+
+  if (includeRadar) {
+    const radarLines = formatConcurrencyRadarLines(rehydration.concurrencyRadar)
+    if (radarLines.length > 0) {
+      lines.push('## 兄弟会话并发雷达', '', ...radarLines, '')
+    }
+  }
+
+  const briefLines = formatContextBriefLines(rehydration.contextBrief)
+  if (briefLines.length > 0) {
+    lines.push(...briefLines, '')
+  }
+
+  const stuck = Array.isArray(rehydration.stuck) ? rehydration.stuck : []
+  if (includeStuck && stuck.length > 0) {
+    lines.push('## 规划文档卡点', '')
+    for (const s of stuck) lines.push(`- \`${s.file}\`：${s.why}`)
+    lines.push('')
+  }
+
+  const retroHint = rehydration.retroHint ?? null
+  const remediationTodos = Array.isArray(rehydration.remediationTodos) ? rehydration.remediationTodos : []
+  if (retroHint || remediationTodos.length > 0) {
+    lines.push('## 待消化治理提醒', '')
+    if (retroHint?.message) {
+      lines.push(`- ${retroHint.message}${retroHint.command ? `（命令：\`${retroHint.command}\`）` : ''}`)
+    }
+    for (const f of remediationTodos) {
+      lines.push(`- 待闭环复盘 Todo：\`${f}\``)
+    }
+    lines.push('')
+  }
+
+  return lines
+}
+
+/** 渲染完整协调者 Re-Hydration 文本块（统一经过技能降级收口）。 */
+export function formatCoordinatorRehydrationBlock(rehydration, mainRoot, opts = {}) {
+  const lines = buildRehydrationLines(rehydration, opts)
+  if (lines.length === 0) return ''
+  return `${degradeOrientationLines(lines, mainRoot).join('\n').trimEnd()}\n`
+}
+
+/**
+ * 生成冷启动全景。
+ *
+ * @param {string} mainRoot 主仓根
+ * @returns {{ docs: object, tasks: object, stuck: Array, nextSteps: Array, rehydration: object, text: string }}
+ */
+export function buildSessionOrientation(mainRoot, { retroHint = null } = {}) {
+  const listed = listPlanDocsSummary(mainRoot, { includeWorktrees: true, includeArchive: false })
+  const { rehydration, docSummaries } = collectCoordinatorRehydration(mainRoot, { listed, retroHint })
+  const { activeTopics, preInit, contextBrief, principleLines, concurrencyRadar, stuck, remediationTodos } = rehydration
   let contextDocs = { architecture: null, subAgents: [], headlessDocs: [], contextIndex: [], docLocateHints: [] }
   try {
     contextDocs = discoverContextDocs(mainRoot)
@@ -107,20 +259,14 @@ export function buildSessionOrientation(mainRoot) {
     contextDocs = { architecture: null, subAgents: [], headlessDocs: [], contextIndex: [], docLocateHints: [] }
   }
   const docs = {
-    tdd: listed.tdd ? summarize('tdd', listed.tdd) : null,
+    tdd: docSummaries.tdd,
     architecture: contextDocs.architecture,
     subAgents: contextDocs.subAgents,
     headlessDocs: contextDocs.headlessDocs,
-    prd: (listed.prds ?? []).map((d) => summarize('prd', d)),
-    specs: (listed.specs ?? []).map((d) => summarize('spec', d)),
-    todos: (listed.todos ?? []).map((d) => summarize('todo', d)),
+    prd: docSummaries.prd,
+    specs: docSummaries.specs,
+    todos: docSummaries.todos,
   }
-  const remediationTodos = (listed.todos ?? [])
-    .filter((d) => {
-      const txt = readTextSafe(join(mainRoot, d.file)) ?? ''
-      return /^source:\s*retro\b/mi.test(txt) || /retro/i.test(d.file)
-    })
-    .map((d) => d.file)
 
   // 账本里的任务：`listTaskLedgers` 返回的是活跃任务，读不出来就当没有。
   let tasks = []
@@ -156,14 +302,6 @@ export function buildSessionOrientation(mainRoot) {
   } catch {
     openLocalIssues = []
   }
-
-  const concurrencyRadar = projectConcurrencyRadar(mainRoot, { currentWorkRoot: mainRoot })
-
-  const stuck = [
-    ...docs.prd.flatMap((d) => d.blockedBy.map((why) => ({ file: d.file, why }))),
-    ...docs.specs.flatMap((d) => d.blockedBy.map((why) => ({ file: d.file, why }))),
-    ...docs.todos.flatMap((d) => d.blockedBy.map((why) => ({ file: d.file, why }))),
-  ]
 
   // 下一步候选：按「最挡路的先做」排。三条，不多不少——太多了等于没排。
   const nextSteps = []
@@ -276,44 +414,7 @@ export function buildSessionOrientation(mainRoot) {
   })
   lines.push('')
 
-  const topicsToRender = activeTopics.length > 0 ? activeTopics : (preInit ? [preInit] : [])
-  if (topicsToRender.length > 0) {
-    lines.push('## 预初始化讨论缓冲（Working Brief，init 时按 topic 吸收）')
-    lines.push('')
-    for (const t of topicsToRender) {
-      const label = t.topic || t.topicId || 'default'
-      lines.push(`### 主题：${label} (\`${t.topicId || label}\`)`)
-      const factEntries = Object.entries(t.facts ?? {})
-      if (factEntries.length > 0) {
-        lines.push(`- 已定事实（${factEntries.length}）：${factEntries.map(([k, v]) => `${k}=${v}`).join('；')}`)
-      }
-      if ((t.decisions ?? []).length > 0) lines.push(`- 已定结论（${t.decisions.length}）：${t.decisions.join('；')}`)
-      if ((t.deadEnds ?? []).length > 0) lines.push(`- 已证伪死路（${t.deadEnds.length}）：${t.deadEnds.join('；')}`)
-      const nonGoals = t.nonGoals ?? t.exclusions ?? []
-      if (nonGoals.length > 0) lines.push(`- 明确不做（${nonGoals.length}）：${nonGoals.join('；')}`)
-      if ((t.anchors ?? []).length > 0) lines.push(`- 技术锚点（${t.anchors.length}）：${t.anchors.join('、')}`)
-      const openItems = Array.isArray(t.open) && t.open.length > 0
-        ? t.open.map((o) => `${o.id ? `${o.id} ` : ''}[${o.status || 'open'}] ${o.text}`)
-        : (t.openQuestions ?? [])
-      if (openItems.length > 0) lines.push(`- 待拍板问题（${openItems.length}）：${openItems.join('；')}`)
-      lines.push('')
-    }
-  }
-
-  const principleLines = readAgentsPrincipleLines(mainRoot)
-  if (principleLines.length > 0) {
-    lines.push('## 高维原则锚点', '', ...principleLines, '')
-  }
-
-  const radarLines = formatConcurrencyRadarLines(concurrencyRadar)
-  if (radarLines.length > 0) {
-    lines.push('## 兄弟会话并发雷达', '', ...radarLines, '')
-  }
-
-  const briefLines = formatContextBriefLines(contextBrief)
-  if (briefLines.length > 0) {
-    lines.push(...briefLines, '')
-  }
+  lines.push(...buildRehydrationLines(rehydration, { includeStuck: false, includeRadar: true }))
 
   // 仅在绑定远端且非 local-only 时提示远端评论位置；纯本地仓统一走本地工单与本地账本。
   const hasAgents = existsSync(join(mainRoot, 'AGENTS.md'))
@@ -345,6 +446,7 @@ export function buildSessionOrientation(mainRoot) {
     localIssues: openLocalIssues.map((i) => ({ number: i.number, title: i.title, state: i.state, labels: i.labels ?? [], assignees: i.assignees ?? [] })),
     pendingLocalMigration,
     stuck,
+    rehydration,
     // 结构化字段保留原值：这是给程序用的，不经降级。
     nextSteps: nextSteps.slice(0, 3),
     text: `${degradeOrientationLines(lines, mainRoot).join('\n').trimEnd()}\n`,

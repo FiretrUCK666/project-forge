@@ -41,7 +41,7 @@ function stripInlineCode(line) {
   return String(line ?? '').replace(/(`{2,})[^\n]*?\1/g, '')
 }
 
-const SKIP_DIRS = COMMON_SKIP_DIRS
+const SKIP_DIRS = new Set([...COMMON_SKIP_DIRS, 'benches', 'benchmarks', 'vendored'])
 const MAX_DEPTH = 14
 /** 这个脚本所在的 skill 根。「扫的是不是自己家」靠的是一条结构性事实，不靠名字。 */
 const SKILL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -76,7 +76,7 @@ const SKILL_INTERNAL_RE = new RegExp(
 
 function isVendoredRel(rel) {
   const norm = String(rel ?? '').replace(/\\/g, '/')
-  return /(?:^|\/)(?:vendor|third_party)(?:\/|$)/i.test(norm)
+  return /(?:^|\/)(?:vendor|vendored|third_party|benches|benchmarks)(?:\/|$)/i.test(norm)
     || /(?:^|\/)vscode-web\/extensions(?:\/|$)/i.test(norm)
 }
 
@@ -224,10 +224,12 @@ function walk(root) {
     symlinks: 0,
   }
   const seenTracked = new Set()
+  const trackedList = collectGitTrackedFiles(root)
+  const effectiveMaxFiles = trackedList ? Math.max(200000, trackedList.length + 50000) : MAX_FILES
   const checkAndAddFile = (full, rel, name) => {
     if (isLockfileName(name)) { state.skippedLockfiles += 1; return }
     if (!(SCAN_EXT.test(name) || TEMP_RE.test(name))) return
-    if (out.length > MAX_FILES) { state.truncated = true; return }
+    if (out.length > effectiveMaxFiles) { state.truncated = true; return }
     let size = 0
     try { size = statSync(full).size } catch { state.unreadable += 1; state.truncated = true; return }
     if (size > MAX_BYTES) {
@@ -239,7 +241,6 @@ function walk(root) {
     out.push(rel)
   }
 
-  const trackedList = collectGitTrackedFiles(root)
   const pendingUntrackedSymlinks = []
   if (trackedList) {
     for (const rel of trackedList) {
@@ -268,7 +269,7 @@ function walk(root) {
       if (subtreeHasUnscannedMarkers(dir, root, canonRoot, seenTracked, state, pendingUntrackedSymlinks)) state.truncated = true
       return
     }
-    if (out.length > MAX_FILES) { state.truncated = true; return }
+    if (out.length > effectiveMaxFiles) { state.truncated = true; return }
     let entries
     // 读不到这一层：它**下面**有多少东西我们一个都不知道。这不是「没有痕迹」，
     // 是「没看见」——所以也算没扫全，不能让结论落到「干净」上。

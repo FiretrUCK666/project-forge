@@ -16,7 +16,7 @@ import { isMainModule, resolveRepoRoots } from '../../lib/git.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
 import { detectGateWeakening } from '../../lib/static-gates.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
-import { buildInspectNextSteps } from '../../lib/workflow-policy.mjs'
+import { buildInspectNextSteps } from '../../lib/workflow-helpers.mjs'
 import { analyzeIssueDependencies, inspectWorkspace } from './flow-inspect.mjs'
 
 export { main as runCli, analyzeIssueDependencies, detectGateWeakening, inspectWorkspace }
@@ -182,6 +182,11 @@ async function main(argv) {
         if ((data.inputs.milestones?.length ?? 0) > 0) process.stdout.write(`- 识别里程碑: ${data.inputs.milestones.map((m) => `#${m.number}`).join(', ')}\n`)
         for (const dw of data.driftWarnings ?? []) process.stdout.write(`- [提醒] ${dw.message}\n`)
         for (const rl of formatConcurrencyRadarLines(data.concurrencyRadar)) process.stdout.write(`${rl}\n`)
+        if (data.rehydration) {
+          const { formatCoordinatorRehydrationBlock } = await import('../../lib/session-orient.mjs')
+          const rehydrationText = formatCoordinatorRehydrationBlock(data.rehydration, data.mainRoot, { includeStuck: true, includeRadar: false })
+          if (rehydrationText) process.stdout.write(`\n${rehydrationText}`)
+        }
         // 认不出来的输入不许静默丢弃：JSON 里有 `inputs.unknown`，正文这边也得说，
         // 否则不看 JSON 的人会以为「传了就用上了」。
         const unknownInputs = data.inputs?.unknown ?? []

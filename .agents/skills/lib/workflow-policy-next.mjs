@@ -15,6 +15,31 @@ import { collectTaskDeclaredScope } from './sandbox-scope.mjs'
 
 const CLOSED_STATUSES = new Set(['submitted', 'local-ready', 'awaiting-upstream-merge', 'merged', 'aborted'])
 const TERMINAL_SPEC_STATUSES = new Set(['implemented', 'done', 'superseded', 'dropped', 'archived'])
+const HANDOFF_DISPATCH_PHASES = new Set(['planning', 'needs-explore', 'implementing', 'needs-rework', 'needs-review'])
+
+/**
+ * 协调者 `[NEXT STEP]` 命令归口：
+ * - `!handoff` 且下一步指向独立子代理派发阶段时，优先输出带 `--handoff` 的拉取入口，
+ *   绝不向未注册 `--handoff` 的命令（`explore`/`rework`/`review-pack`/`git status`）强拼参数；
+ * - 已带 `handoff: true` 时保留该子代理对应的实际执行命令。
+ */
+export function resolveCoordinatorNextStepCommand(out, { handoff = false } = {}) {
+  if (!out || handoff) return out?.command ?? ''
+  if (out.phase === 'ambiguous') {
+    if (out.parallelDispatch && (out.wavePlan?.parallelizable?.length ?? 0) >= 2) {
+      return `node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --tasks ${out.wavePlan.parallelizable.join(',')} --handoff`
+    }
+    const firstTask = out.wavePlan?.order?.[0] ?? out.candidates?.[0]?.taskId ?? null
+    if (firstTask) return `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${firstTask} --handoff`
+  }
+  if (out.phase === 'idle' && out.parallelDispatch) {
+    return 'node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --handoff'
+  }
+  if (out.taskId && HANDOFF_DISPATCH_PHASES.has(out.phase)) {
+    return `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${out.taskId} --handoff`
+  }
+  return out.command ?? ''
+}
 
 /** 从未启动切片元数据推导所属 Case 档位（独立 Todo 归 Case 3，SPEC 归 Case 4）。 */
 export function caseTypeOfSlice(slice) {
@@ -254,7 +279,7 @@ export function evaluateNextState({
               ? `检测到 1 个就绪切片（${firstReady}），按单一主动作启动隔离工作区。`
               : '当前无活跃任务；请先运行 doc-plan.mjs triage 或 flow.mjs start --task <id> 启动任务。'),
         command: parallelDispatch
-          ? 'node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --json'
+          ? 'node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --handoff'
           : (firstReady
               ? `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${firstReady} --case ${caseTypeOfSlice(firstSlice)}`
               : 'node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <id> --slug <slug>'),
@@ -309,8 +334,8 @@ export function evaluateNextState({
             ? `检测到 ${combined.length} 个可推进任务/切片，按波次顺序推进：${waveSummary}。`
             : `当前 ${liveActiveTasks.length} 个活跃任务均处于冻结/待审态（LOCKED），请指定 --task 查看或通过 --reopen 解锁。`),
       command: parallelDispatch
-        ? `node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --tasks ${wavePlan.parallelizable.join(',')} --json`
-        : `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${firstTask}`,
+        ? `node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --tasks ${wavePlan.parallelizable.join(',')} --handoff`
+        : `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${firstTask} --handoff`,
       blockingReasons: ['MULTIPLE_ACTIVE_TASKS'],
       worktreePath: null,
       reviewWorktreePath: null,

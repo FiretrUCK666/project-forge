@@ -383,6 +383,10 @@ export function extractHeadingSlugs(text) {
         slugs.add(indexed)
         const collapsed = indexed.replace(/-{2,}/g, '-')
         if (collapsed && collapsed !== indexed) slugs.add(collapsed)
+        if (indexed.includes('_')) {
+          const dashed = indexed.replace(/_/g, '-').replace(/-{2,}/g, '-')
+          if (dashed) slugs.add(dashed)
+        }
       }
     }
     for (const am of info.line.matchAll(/<a\s+(?:id|name)\s*=\s*["']([^"']+)["']/gi)) {

@@ -53,8 +53,19 @@ resolve_default_branch() {
   printf 'main\n'
 }
 
-default_branch=$(resolve_default_branch)
-blocked_ref="refs/heads/${default_branch}"
+resolve_protected_branches() {
+  raw="${PF_PROTECTED_BRANCHES:-}"
+  if [ -z "$raw" ]; then
+    raw=$(git config --get project-forge.protectedBranches 2>/dev/null || true)
+  fi
+  if [ -n "$raw" ]; then
+    printf '%s\n' "$raw" | tr ',;' '  '
+    return 0
+  fi
+  resolve_default_branch
+}
+
+protected_branches=$(resolve_protected_branches)
 zero_sha40="0000000000000000000000000000000000000000"
 zero_sha64="0000000000000000000000000000000000000000000000000000000000000000"
 
@@ -70,8 +81,18 @@ while IFS=' ' read -r local_ref local_sha remote_ref remote_sha || [ -n "${local
     continue
   fi
 
-  if [ "${remote_ref:-}" = "$blocked_ref" ]; then
-    printf '错误：禁止直接推送到默认分支 %s（%s）。\n' "$default_branch" "$blocked_ref" >&2
+  matched_branch=""
+  for pb in $protected_branches; do
+    [ -z "$pb" ] && continue
+    if [ "${remote_ref:-}" = "refs/heads/${pb}" ]; then
+      matched_branch="$pb"
+      break
+    fi
+  done
+
+  if [ -n "$matched_branch" ]; then
+    blocked_ref="refs/heads/${matched_branch}"
+    printf '错误：禁止直接推送到受保护分支 %s（%s）。\n' "$matched_branch" "$blocked_ref" >&2
     printf '[NEXT STEP] 请先切入独立任务分支/工作树，完成后发起评审合并：\n' >&2
     if [ -f ".agents/skills/dev-flow/scripts/flow.mjs" ]; then
       printf '  1. node .agents/skills/dev-flow/scripts/flow.mjs start --task <任务ID> --slug <短标识> --case <1|2|3|4|5>\n' >&2

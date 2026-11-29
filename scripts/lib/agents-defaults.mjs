@@ -242,6 +242,24 @@ export function commitStyleHint(facts) {
 export function customSkillsBlock(facts) {
   const custom = customSkillsOf(facts)
   if (custom.length === 0) return ''
+  if (custom.length > 12) {
+    const byContainer = new Map()
+    for (const s of custom) {
+      const norm = String(s.path ?? '').replace(/\\/g, '/').replace(/\/SKILL\.md$/i, '')
+      const parts = norm.split('/').filter(Boolean)
+      const container = parts.length >= 2 ? `${parts.slice(0, -1).join('/')}/` : `${parts[0] ?? '.agents/skills'}/`
+      byContainer.set(container, (byContainer.get(container) ?? 0) + 1)
+    }
+    const breakdown = [...byContainer.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([dir, cnt]) => `\`${dir}\`（${cnt} 个）`)
+      .join('、')
+    const samples = custom.slice(0, 5).map((s) => `\`${s.name}\``).join('、')
+    return [
+      `- 共探测到 **${custom.length}** 个项目自有技能：${breakdown}（示例：${samples} 等）。`,
+      '- 按需直接读取对应技能目录下的 `SKILL.md` 触发，不在此处全量展开以保持受管区低于 24KB 预算；`equip` 与 `handoff` 原样保留。',
+    ].join('\n')
+  }
   return custom
     .map((s) => {
       const detail = summarizeSkillDescription(s.description || s.summary || '', 120)

@@ -134,6 +134,11 @@ export async function inspectWorktrees(mainRoot, isGit, defaultBranch, { current
   return { total: registeredInDotWorktrees, counts, entries: worktreeEntries, stale }
 }
 
+const PF_MANAGED_SKILL_ENTRIES = new Set([
+  'dev-explore', 'dev-plan', 'dev-flow', 'dev-edit', 'dev-review',
+  'dev-govern', 'dev-iterate', 'dev-verify-tools', 'lib',
+])
+
 export function inspectManifest(repoRoot) {
   const skillsDir = join(repoRoot, '.agents', 'skills')
   const manifestPath = join(skillsDir, '.pf-manifest.json')
@@ -141,6 +146,18 @@ export function inspectManifest(repoRoot) {
     return { present: false, status: 'not-equipped', issues: [], customizedCount: 0 }
   }
   if (existsSync(skillsDir) && !existsSync(manifestPath)) {
+    let hasPfManagedEntry = false
+    try {
+      for (const ent of readdirSync(skillsDir, { withFileTypes: true })) {
+        if ((ent.isDirectory() || ent.isSymbolicLink()) && PF_MANAGED_SKILL_ENTRIES.has(ent.name)) {
+          hasPfManagedEntry = true
+          break
+        }
+      }
+    } catch { /* ignore */ }
+    if (!hasPfManagedEntry) {
+      return { present: false, status: 'custom-skills-only', issues: [], customizedCount: 0 }
+    }
     return {
       present: true,
       status: 'missing-manifest',

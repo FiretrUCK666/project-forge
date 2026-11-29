@@ -28,245 +28,46 @@
  */
 
 import {
-  OPTIONAL_PATH_PREFIX_RE, OPTIONAL_PATH_SUFFIX_RE, isPlaceholderRepoPath, splitClaimWords,
+  extractContractClaims, extractMarkdownSectionBody,
 } from '../../kit/skills/lib/doc-facts.mjs'
 import { markerRegions } from './protocol.mjs'
 
-const PATH_EXT = /\.(?:mjs|cjs|js|ts|py|sh|ps1|rs|go|java|json|ya?ml|toml|lock|txt|cfg|ini|mdx?)$/i
-
-const NOT_A_PATH = [
-  /^https?:/i,
-  /^mailto:/i,
-  /^[A-Za-z]:[\\/]/,          // Windows 绝对路径
-  /^\//,                       // 绝对路径
-  /^~(?:\/|[A-Za-z])/,        // 家目录根：`~/x.y`、`~user/x.y`
-  /^\$[A-Za-z_{]/,             // 环境变量根：`$HOME/x.y`、`${HOME}/x.y`
-  /^%[A-Za-z_]+%[\\/]/,        // Windows 环境变量根：`%APPDATA%\x.ps1`
-  /^<.*>$/,                    // 占位符
-  /[<>*?,]/,                   // 占位符、通配或逗号黏连
-  /\/$/,                       // 目录尾斜杠：目录可能是有意不建的，不在这里判
-]
-
-/** 反引号里的行内代码：`` `xxx` ``。 */
-const INLINE_CODE = /`([^`\n]+)`/g
-
-const OPTIONAL_SUFFIX_RE = OPTIONAL_PATH_SUFFIX_RE
-const OPTIONAL_PREFIX_RE = OPTIONAL_PATH_PREFIX_RE
-
-/** 围栏代码块里的正文。 */
-const FENCE_BLOCK = /```[a-zA-Z]*\n([\s\S]*?)```/g
-
 /**
- * `git switch <名>` / `git checkout <名>`。
+ * 把文中出现的路径、目录前缀、脚本（含 CWD 归属）与分支名抽出来。
  *
- * ## 只认「切到哪条已有分支」，不认「新建一条分支」
+ * 委托 `kit/skills/lib/doc-facts.mjs` 单源 CWD 感知解析器，与 `govern-docs.mjs` 共享同一真相源。
  *
- * 契约里写 `git switch main` 是承诺「主干叫 main」——这条能被项目现状核对，改了就报。
- * 而 `git checkout -b feat/x main` 是**流程说明**（从 main 起一条特性分支），不是承诺：
- * `feat/x` 是这次要造出来的名字，本来就不该在项目里存在。把它也当承诺，每个文档化了
- * 分支流程的项目都会收到一条「照它跑会切到一条不存在的分支」的假警报；假警报一多，
- * 这条判据就会被关掉——它一关，真正该报的那些也跟着没了。
- *
- * 正则只收「紧跟一个普通分支名」的情形：`-c` / `-b` / `-C` / `--detach` 后面跟的都不是
- * 已有分支，而 `-` 不是合法的分支首字符，所以它们天然匹配不上。
- */
-const BRANCH_CMD = /\bgit\s+(?:switch|checkout)\s+([A-Za-z0-9][A-Za-z0-9._/-]*)/g
-
-function stripRelativePrefix(raw) {
-  let out = raw
-  while (out.startsWith('./') || out.startsWith('.\\')) out = out.slice(2)
-  return out
-}
-
-/** 一个 token 看起来是不是本仓库里的相对路径。 */
-function looksLikeRepoPath(token) {
-  const quoted = String(token ?? '').trim().replace(/^['"]|['"]$/g, '')
-  if (quoted.length === 0) return false
-  // 先判排除，再剥前缀：`~/x.y` 剥成 `x.y` 之后就分不出它原本挂在家目录下了。
-  if (NOT_A_PATH.some((re) => re.test(quoted))) return false
-  const raw = stripRelativePrefix(quoted)
-  if (raw.length === 0) return false
-  if (raw.includes('..')) return false
-  if (NOT_A_PATH.some((re) => re.test(raw))) return false
-  if (isPlaceholderRepoPath(raw)) return false
-  if (!raw.includes('/')) return false
-  return PATH_EXT.test(raw)
-}
-
-/** 抽出路径的正常形（剥掉相对前缀与包裹引号），供上层核对与去重。 */
-function normalizeClaimPath(token) {
-  return stripRelativePrefix(String(token ?? '').trim().replace(/^['"]|['"]$/g, ''))
-}
-
-/** 可选设施与常见构建产物目录（不把其缺席误报为目录失踪）。 */
-const OPTIONAL_INFRA_DIRS = new Set(['.github', '.github/workflows', '.worktrees', '.git', 'docs/archive', 'build', 'dist', 'coverage', 'node_modules'])
-
-/** 判定目录项是不是具体可核验的相对目录前缀（排除占位符、通配符、可选设施与文件）。 */
-function normalizeProfileDir(token) {
-  let raw = String(token ?? '').trim().replace(/^[`'"]+|[`'"]+$/g, '').trim()
-  while (raw.startsWith('./') || raw.startsWith('.\\')) raw = raw.slice(2)
-  raw = raw.trim()
-  if (!raw) return undefined
-  if (/^(?:none|none>|无|n\/a)$/i.test(raw)) return undefined
-  if (/[<>*?{}\s]/.test(raw)) return undefined
-  if (/^(?:https?:|mailto:|git@|ssh:)/i.test(raw)) return undefined
-  if (/^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith('/') || raw.includes('..')) return undefined
-
-  const hasTrailingSlash = raw.endsWith('/')
-  const stripped = raw.replace(/\/+$/, '')
-  if (!stripped || OPTIONAL_INFRA_DIRS.has(stripped)) return undefined
-
-  // 单文件已在 `paths` 里按扩展名检查；目录前缀要么以 `/` 结尾，要么不含 `PATH_EXT` 且含 `/`。
-  if (!hasTrailingSlash && (!stripped.includes('/') || PATH_EXT.test(stripped))) return undefined
-  return hasTrailingSlash ? `${stripped}/` : `${stripped}/`
-}
-
-/** 从文本中切出某个 `## <heading>` 段落正文（直到下一个 `## ` 二级标题）。 */
-function extractSectionBody(source, headingPrefix) {
-  const lines = source.split('\n')
-  const escaped = headingPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(`^##\\s+${escaped}(?:$|[\\s（(:：])`)
-  let start = -1
-  for (let i = 0; i < lines.length; i++) {
-    if (re.test(lines[i])) { start = i + 1; break }
-  }
-  if (start === -1) return ''
-  let end = lines.length
-  for (let i = start; i < lines.length; i++) {
-    if (/^##\s+/.test(lines[i])) { end = i; break }
-  }
-  return lines.slice(start, end).join('\n')
-}
-
-/** 从 YAML 代码块中提取 `high-risk` 与 `do-not-edit` 声明的具体相对目录前缀。 */
-function extractProfileDirs(source, dirs) {
-  const profileSection = extractSectionBody(source, 'Dev Profile')
-  const scopeText = profileSection || source
-  for (const m of scopeText.matchAll(/```ya?ml\n([\s\S]*?)```/gi)) {
-    for (const line of m[1].split('\n')) {
-      const code = line.replace(/(?:^|\s)#.*$/, '').trim()
-      const kv = /^(?:high-risk|do-not-edit):\s*(.+)$/i.exec(code)
-      if (!kv) continue
-      for (const part of kv[1].split(',')) {
-        const dir = normalizeProfileDir(part)
-        if (dir) dirs.add(dir)
-      }
-    }
-  }
-}
-
-/** 从 `## 高风险路径` Markdown 表格第一列提取反引号包裹的具体相对目录前缀。 */
-function extractHighRiskTableDirs(source, dirs) {
-  const body = extractSectionBody(source, '高风险路径')
-  if (!body) return
-  for (const line of body.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('|')) continue
-    if (/^\|\s*-+/.test(trimmed)) continue
-    const cells = trimmed.split('|').slice(1, -1)
-    if (cells.length === 0) continue
-    const first = cells[0].trim()
-    const tick = /^`([^`\n]+)`$/.exec(first)
-    if (!tick) continue
-    const raw = tick[1].trim()
-    if (!raw.endsWith('/')) continue
-    const dir = normalizeProfileDir(raw)
-    if (dir) dirs.add(dir)
-  }
-}
-
-/** 从 `Dev Profile` 与 `## 环境与构建验证` 代码围栏提取显式调用的包管理器脚本。 */
-function extractPackageScripts(source, scripts) {
-  const devProfile = extractSectionBody(source, 'Dev Profile')
-  const buildSection = extractSectionBody(source, '环境与构建验证')
-  const hasHeadings = /^##\s+/m.test(source)
-  const targetSections = []
-  if (devProfile) targetSections.push(devProfile)
-  if (buildSection) targetSections.push(buildSection)
-  if (targetSections.length === 0 && !hasHeadings) targetSections.push(source)
-
-  for (const sec of targetSections) {
-    for (const block of sec.matchAll(FENCE_BLOCK)) {
-      for (const rawLine of block[1].split('\n')) {
-        const code = rawLine.replace(/(?:^|\s)#.*$/, '').trim()
-        if (!code || code.startsWith('#')) continue
-        for (const m of code.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:._-]+)/g)) {
-          const name = m[1]
-          if (name && !/[<>]/.test(name)) scripts.add(name)
-        }
-        for (const _m of code.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+test(?=\s|$|&&|\|\||;)/g)) {
-          scripts.add('test')
-        }
-      }
-    }
-  }
-}
-
-/**
- * 把文中出现的路径、目录前缀、脚本与分支名抽出来。
- *
- * 只看**两处**：反引号里的行内代码，与围栏代码块里的整行（以及 `Dev Profile` / `高风险路径` 表）。
- * 正文散文里出现的「像路径的词」不算——那是叙述，不是承诺；把叙述也算进来，
- * 报出来的会是满屏假阳性，而假阳性多了这条判据就会被关掉。
- *
- * @returns {{ paths: string[], dirs: string[], branches: string[], scripts: string[] }}
+ * @returns {{ paths: string[], optionalPaths: string[], dirs: string[], branches: string[], scripts: string[], scriptRefs: Array<{ cwd: string, script: string }> }}
  */
 export function claimsOf(text) {
-  const source = String(text ?? '').replace(/\r\n/g, '\n')
-  const paths = new Set()
-  const optionalPaths = new Set()
-  const dirs = new Set()
-  const branches = new Set()
-  const scripts = new Set()
+  return extractContractClaims(text)
+}
 
-  const fenceBodies = []
-  for (const block of source.matchAll(FENCE_BLOCK)) fenceBodies.push(block[1])
-
-  // 行内代码里也可能是 `git switch main` 或 `node scripts/x.mjs`
-  for (const m of source.matchAll(INLINE_CODE)) {
-    const token = m[1].trim()
-    const lineStart = source.lastIndexOf('\n', m.index) + 1
-    const rawLineEnd = source.indexOf('\n', m.index)
-    const lineText = source.slice(lineStart, rawLineEnd === -1 ? source.length : rawLineEnd).trim()
-    if ((lineText.startsWith('|') || /^(?:[-*]|\d+\.)\s/.test(lineText)) && /<[^>\n]+>/.test(lineText)) {
-      continue
-    }
-    const after = source.slice(m.index + m[0].length, m.index + m[0].length + 24)
-    const before = source.slice(Math.max(0, m.index - 16), m.index)
-    const optional = OPTIONAL_SUFFIX_RE.test(after) || OPTIONAL_PREFIX_RE.test(before)
-    for (const word of splitClaimWords(token)) {
-      if (!looksLikeRepoPath(word)) continue
-      paths.add(normalizeClaimPath(word))
-      // 可选路径单独记一份：它仍然要参与「契约里写了什么」的统计，
-      // 但核对时它的缺席不算失效——写的是「若存在」，本来就可能没有。
-      if (optional) optionalPaths.add(normalizeClaimPath(word))
-    }
-    for (const b of token.matchAll(BRANCH_CMD)) branches.add(b[1])
+function resolveMissingScriptRefs(scriptRefs, rootScripts, byDir, readJson) {
+  const missing = []
+  const jsonCache = new Map()
+  const loadJson = (rel) => {
+    if (jsonCache.has(rel)) return jsonCache.get(rel)
+    const val = typeof readJson === 'function' ? readJson(rel) : null
+    jsonCache.set(rel, val)
+    return val
   }
-
-  for (const body of fenceBodies) {
-    for (const line of body.split('\n')) {
-      // 行尾注释剥掉再看，否则 `node x.mjs  # 说明` 里的说明会被当成路径
-      const code = line.replace(/\s+#.*$/, '').trim()
-      if (code.length === 0 || code.startsWith('#')) continue
-      for (const b of code.matchAll(BRANCH_CMD)) branches.add(b[1])
-      for (const word of splitClaimWords(code)) {
-        if (looksLikeRepoPath(word)) paths.add(normalizeClaimPath(word))
-      }
+  for (const ref of scriptRefs) {
+    const cwd = String(ref?.cwd ?? '').replace(/^\/+|\/+$/g, '')
+    const name = ref?.script
+    if (!name) continue
+    let found = false
+    if (byDir && Array.isArray(byDir[cwd])) {
+      found = byDir[cwd].includes(name)
+    } else if (typeof readJson === 'function' && cwd) {
+      const pkg = loadJson(`${cwd}/package.json`)
+      found = Boolean(pkg?.scripts && Object.prototype.hasOwnProperty.call(pkg.scripts, name))
+    } else if (!cwd) {
+      found = rootScripts.has(name)
     }
+    if (!found) missing.push(cwd ? `${cwd}:${name}` : name)
   }
-
-  extractProfileDirs(source, dirs)
-  extractHighRiskTableDirs(source, dirs)
-  extractPackageScripts(source, scripts)
-
-  return {
-    paths: [...paths].sort(),
-    optionalPaths: [...optionalPaths].sort(),
-    dirs: [...dirs].sort(),
-    branches: [...branches].sort(),
-    scripts: [...scripts].sort(),
-  }
+  return [...new Set(missing)]
 }
 
 /**
@@ -281,11 +82,12 @@ export function claimsOf(text) {
  * @param {string} text 已写下的契约（通常是项目里的 `AGENTS.md`）
  * @param {object} facts 勘察事实
  * @param {(rel: string) => boolean} exists 这个相对路径在这个项目里存在吗
+ * @param {{ readJson?: (rel: string) => any }} [opts]
  * @returns {Array<{ id: string, ok: boolean, detail: string }>}
  */
-export function verifyClaims(text, facts, exists) {
+export function verifyClaims(text, facts, exists, { readJson } = {}) {
   const out = []
-  const { paths, optionalPaths, dirs, branches, scripts } = claimsOf(text)
+  const { paths, optionalPaths, dirs, branches, scripts, scriptRefs } = claimsOf(text)
   const optional = new Set(optionalPaths)
 
   const actual = facts?.conventions?.defaultBranch ?? facts?.git?.originHeadBranch
@@ -321,7 +123,7 @@ export function verifyClaims(text, facts, exists) {
       if (regions.length > 0) {
         const lines = source.split('\n')
         const managedChunks = regions.map((r) => lines.slice(r.start, r.end + 1).join('\n'))
-        const devProfileBody = extractSectionBody(source, 'Dev Profile')
+        const devProfileBody = extractMarkdownSectionBody(source, 'Dev Profile')
         if (devProfileBody) managedChunks.push(`## Dev Profile\n${devProfileBody}`)
         const managedClaims = claimsOf(managedChunks.join('\n\n'))
         const managedSet = new Set([
@@ -346,16 +148,33 @@ export function verifyClaims(text, facts, exists) {
     })
   }
 
+  const byDir = facts?.ecosystem?.packageScriptsByDir && typeof facts.ecosystem.packageScriptsByDir === 'object'
+    ? facts.ecosystem.packageScriptsByDir
+    : null
   if (scripts.length > 0 && Array.isArray(facts?.ecosystem?.packageScripts)) {
     const pkgScripts = new Set(facts.ecosystem.packageScripts)
-    const missingScripts = scripts.filter((s) => !pkgScripts.has(s))
+    const refs = Array.isArray(scriptRefs) && scriptRefs.length > 0
+      ? scriptRefs
+      : scripts.map((s) => ({ cwd: '', script: s }))
+    const missingScripts = resolveMissingScriptRefs(refs, pkgScripts, byDir, readJson)
     out.push({
       id: 'claim.script',
       ok: missingScripts.length === 0,
       level: missingScripts.length === 0 ? 'ok' : 'missing',
       detail: missingScripts.length === 0
-        ? `契约里引用的 ${scripts.length} 个脚本都在 package.json 中`
+        ? `契约里引用的 ${refs.length} 个脚本都在 package.json 中`
         : `契约里引用的这些包管理器脚本已不在 package.json 中：${missingScripts.join('、')}——照它跑会报脚本不存在`,
+    })
+  } else if (Array.isArray(scriptRefs) && scriptRefs.some((r) => r.cwd) && (byDir || typeof readJson === 'function')) {
+    const subdirRefs = scriptRefs.filter((r) => r.cwd)
+    const missingScripts = resolveMissingScriptRefs(subdirRefs, new Set(), byDir, readJson)
+    out.push({
+      id: 'claim.script',
+      ok: missingScripts.length === 0,
+      level: missingScripts.length === 0 ? 'ok' : 'missing',
+      detail: missingScripts.length === 0
+        ? `契约里引用的 ${subdirRefs.length} 个子目录脚本都在对应 package.json 中`
+        : `契约里引用的这些子目录包管理器脚本已不在对应 package.json 中：${missingScripts.join('、')}——照它跑会报脚本不存在`,
     })
   }
 

@@ -88,6 +88,7 @@ export function reviewHelpText(scopesSet) {
     `                           可用：${[...scopesSet].join(', ')}`,
     '  --strict                 把「待定」也算没通过（CI 用）',
     '  --json                   输出机器可读的结果',
+    '  --out <file>             将结果以 UTF-8 无 BOM 原子写入文件（替代标准输出）',
     '',
     '三档结论：缺（会出事）/ 待定（只有使用者能定）/ 可以更好（不拦）。',
     '待定项的答案写进目标项目 AGENTS.md 的「## 取舍」节，不用记 flag。',
@@ -100,15 +101,23 @@ export function parseReviewCliArgs(argv, scopesSet) {
   let strict = false
   let asJson = false
   let help = false
+  let outPath = null
 
-  for (const arg of argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
     if (arg === '--help' || arg === '-h') {
       help = true
       continue
     }
     if (arg === '--strict') strict = true
     else if (arg === '--json') asJson = true
-    else if (arg.startsWith('--scope=')) {
+    else if (arg === '--out') {
+      if (i + 1 >= argv.length) return { error: '选项 --out 缺少文件路径参数' }
+      i += 1
+      outPath = argv[i]
+    } else if (arg.startsWith('--out=')) {
+      outPath = arg.slice('--out='.length)
+    } else if (arg.startsWith('--scope=')) {
       const list = arg.slice('--scope='.length).split(',').map((s) => s.trim()).filter(Boolean)
       const bad = list.filter((s) => !scopesSet.has(s))
       if (bad.length > 0) {
@@ -121,7 +130,7 @@ export function parseReviewCliArgs(argv, scopesSet) {
       return { error: `未知选项：${arg}（用 --help 看用法）` }
     }
   }
-  return { target, scopes, strict, asJson, help }
+  return { target, scopes, strict, asJson, help, outPath }
 }
 
 const GOVERNANCE_PRD_TITLE_RE = /(?:项目治理|全仓治理|规范化|标准化|工程锻造|项目起步|接管项目|产物计划|governance|onboarding|project-forge-bootstrap)/i
@@ -385,16 +394,20 @@ export async function runReviewCli(argv, reviewFn) {
 
   try {
     const result = await reviewFn(parsed.target, { scopes: parsed.scopes })
-    if (parsed.asJson) {
-      process.stdout.write(`${JSON.stringify({
+    const outText = parsed.asJson
+      ? `${JSON.stringify({
         target: result.target,
         maturity: result.maturity,
         git: result.git,
         verdict: result.verdict,
         results: result.results,
-      }, null, 2)}\n`)
+      }, null, 2)}\n`
+      : `${renderReviewReport(result, parsed.strict)}\n`
+    if (parsed.outPath) {
+      const { writeCliOutput } = await import('../../kit/skills/lib/cli.mjs')
+      writeCliOutput(outText, parsed.outPath)
     } else {
-      process.stdout.write(`${renderReviewReport(result, parsed.strict)}\n`)
+      process.stdout.write(outText)
     }
 
     if (result.missing.length > 0) return 1

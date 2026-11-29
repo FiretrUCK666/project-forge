@@ -217,7 +217,13 @@ export function mergeScopeConfigFast(sysEntries, userMap) {
 export function hasIgnoredTrackedImpossibleFast(root, commonDir, trackedPaths, configMap) {
   if (!Array.isArray(trackedPaths) || trackedPaths.length === 0) return true
   if (configMap?.get('core.excludesfile')?.value) return false
-  if (trackedPaths.some((p) => p.includes('/') && p.endsWith('/.gitignore'))) return false
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+  if (existsSync(join(xdgConfigHome, 'git', 'ignore'))) return false
+  const normTracked = trackedPaths
+    .map((p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase())
+    .filter(Boolean)
+  if (normTracked.length === 0) return true
+  if (normTracked.some((p) => p.includes('/') && p.endsWith('/.gitignore'))) return false
   const rules = []
   for (const file of [join(root, '.gitignore'), join(commonDir, 'info', 'exclude')]) {
     const txt = readTextSafe(file)
@@ -226,7 +232,7 @@ export function hasIgnoredTrackedImpossibleFast(root, commonDir, trackedPaths, c
       const line = raw.trim()
       if (!line || line.startsWith('#') || line.startsWith('!')) continue
       if (line === '*.py[cod]') {
-        if (trackedPaths.some((p) => /\.(?:pyc|pyo|pyd)$/.test(p))) return false
+        if (normTracked.some((p) => p.split('/').some((seg) => /\.(?:pyc|pyo|pyd)$/.test(seg)))) return false
         continue
       }
       if (/[\\[\]?]/.test(line) || line.includes('**')) return false
@@ -234,28 +240,29 @@ export function hasIgnoredTrackedImpossibleFast(root, commonDir, trackedPaths, c
     }
   }
   if (rules.length === 0) return true
+  const trackedSegs = normTracked.map((p) => p.split('/'))
   for (const rule of rules) {
     const anchored = rule.startsWith('/')
-    const clean = rule.replace(/^\/+/, '').replace(/\/+$/, '')
+    const clean = rule.replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase()
     if (!clean) continue
     if (clean.includes('*')) {
-      const starM = /^\*\.([A-Za-z0-9_-]+)$/.exec(clean)
+      const starM = /^\*\.([a-z0-9_-]+)$/.exec(clean)
       if (starM) {
         const suffix = `.${starM[1]}`
-        if (trackedPaths.some((p) => p.endsWith(suffix))) return false
+        if (trackedSegs.some((segs) => segs.some((seg) => seg.endsWith(suffix)))) return false
         continue
       }
-      if (!anchored && !clean.includes('/') && clean.startsWith('*') && clean.length > 1 && !/[*?[\]\\/]/.test(clean.slice(1))) {
-        const suffix = clean.slice(1)
-        if (trackedPaths.some((p) => p.split('/').some((seg) => seg.endsWith(suffix)))) return false
+      if (!anchored && !clean.includes('/') && !/[?[\]\\/]/.test(clean)) {
+        const segRe = new RegExp(`^${clean.replace(/[.+^${}()|]/g, '\\$&').replace(/\*/g, '.*')}$`)
+        if (trackedSegs.some((segs) => segs.some((seg) => segRe.test(seg)))) return false
         continue
       }
       return false
     }
     if (anchored || clean.includes('/')) {
-      if (trackedPaths.some((p) => p === clean || p.startsWith(`${clean}/`))) return false
+      if (normTracked.some((p) => p === clean || p.startsWith(`${clean}/`))) return false
     } else {
-      if (trackedPaths.some((p) => p === clean || p.startsWith(`${clean}/`) || p.split('/').includes(clean))) return false
+      if (trackedSegs.some((segs) => segs.includes(clean))) return false
     }
   }
   return true

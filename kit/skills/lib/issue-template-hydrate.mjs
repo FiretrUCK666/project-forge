@@ -1,8 +1,8 @@
 /**
- * issue-template-hydrate.mjs —— Issue 模板水合与本地/通用远端结构化降级（零模板占位、零空洞套话与零字面量 `\n` 泄漏）。
+ * issue-template-hydrate.mjs —— 多平台 Issue 模板水合（含 Markdown 与 YAML 表单）与结构化降级（零模板占位、零空洞套话与零字面量 `\n` 泄漏）。
  *
- * 复用 `markdown-scan.mjs` 的围栏外 HTML 注释剥离与节替换逻辑，尊重宿主仓库自定义
- * `.github/ISSUE_TEMPLATE/`，在无模板、local-only 或 generic-git 下安全水合；缺项留给下游 `issue-quality.mjs` 统一拦截。
+ * 复用 `markdown-scan.mjs` 的围栏外 HTML 注释剥离与节替换逻辑，模板目录候选单源取自
+ * `platform-registry.mjs`，在无模板、local-only 或 generic-git 下安全水合；缺项留给下游 `issue-quality.mjs` 统一拦截。
  */
 
 import { existsSync, readdirSync } from 'node:fs'
@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { assertNoAsciiControlChars } from './cli.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { removeSectionIfPresent, replaceSectionIfPresent, stripHtmlCommentsOutsideFences } from './markdown-scan.mjs'
+import { ISSUE_TEMPLATE_DIRS, ISSUE_TEMPLATE_FILES } from './platform-registry.mjs'
 
 export function normalizeEscapedNewlines(text) {
   const s = String(text ?? '').replace(/\r\n/g, '\n')
@@ -27,45 +28,192 @@ function normalizeKind(kind, caseType) {
   return 'feature'
 }
 
+function unquoteYamlScalar(raw) {
+  const s = String(raw ?? '').trim()
+  if ((s.startsWith('"') && s.endsWith('"') && s.length >= 2) || (s.startsWith('\'') && s.endsWith('\'') && s.length >= 2)) {
+    return s.slice(1, -1).trim()
+  }
+  return s
+}
+
+/**
+ * 零依赖受限 YAML Issue Forms 解析器：将 `body:` 数组中的 textarea / input / dropdown / checkboxes
+ * 字段转为结构化 `## <label>` Markdown 节，供后续 `replaceSectionIfPresent` 管线统一水合。
+ */
+export function parseYamlIssueFormToMarkdown(rawYaml) {
+  const lines = String(rawYaml ?? '').replace(/\r\n/g, '\n').split('\n')
+  let inBody = false
+  const items = []
+  let cur = null
+  let inAttrs = false
+  let inOptions = false
+  let blockKey = null
+  let blockIndent = 0
+
+  const flushCur = () => {
+    if (cur && cur.type) items.push(cur)
+    cur = null
+    inAttrs = false
+    inOptions = false
+    blockKey = null
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const indent = raw.length - raw.trimStart().length
+
+    if (!inBody) {
+      if (indent === 0 && /^body\s*:\s*$/.test(trimmed)) inBody = true
+      continue
+    }
+    if (indent === 0 && /^[A-Za-z_][A-Za-z0-9_-]*\s*:/.test(trimmed)) {
+      flushCur()
+      break
+    }
+
+    if (blockKey && cur) {
+      if (indent > blockIndent) {
+        cur.attrs[blockKey] = cur.attrs[blockKey] ? `${cur.attrs[blockKey]}\n${trimmed}` : trimmed
+        continue
+      }
+      blockKey = null
+    }
+
+    const typeStart = /^-\s+type\s*:\s*(\S+)/.exec(trimmed)
+    if (typeStart && indent <= 4) {
+      flushCur()
+      cur = { type: unquoteYamlScalar(typeStart[1]).toLowerCase(), attrs: { options: [] } }
+      continue
+    }
+    if (!cur) continue
+
+    if (/^attributes\s*:\s*$/.test(trimmed)) {
+      inAttrs = true
+      inOptions = false
+      continue
+    }
+    if (/^validations\s*:\s*$/.test(trimmed)) {
+      inAttrs = false
+      inOptions = false
+      continue
+    }
+    if (!inAttrs) continue
+
+    if (inOptions && trimmed.startsWith('-')) {
+      const optLabel = /^-\s+label\s*:\s*(.+)$/.exec(trimmed)
+      const optPlain = /^-\s+(.+)$/.exec(trimmed)
+      const val = unquoteYamlScalar(optLabel ? optLabel[1] : (optPlain ? optPlain[1] : ''))
+      if (val) cur.attrs.options.push(val)
+      continue
+    }
+
+    const kv = /^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:\s*(.*)$/.exec(trimmed)
+    if (!kv) continue
+    const k = kv[1].toLowerCase()
+    const v = kv[2].trim()
+    if (k === 'options') {
+      inOptions = true
+      continue
+    }
+    inOptions = false
+    if (k === 'label' || k === 'description' || k === 'placeholder' || k === 'value') {
+      if (/^[|>][+-]?$/.test(v)) {
+        blockKey = k
+        blockIndent = indent
+        cur.attrs[k] = ''
+      } else {
+        cur.attrs[k] = unquoteYamlScalar(v)
+      }
+    }
+  }
+  flushCur()
+
+  const sections = []
+  for (const item of items) {
+    if (!['textarea', 'input', 'dropdown', 'checkboxes'].includes(item.type)) continue
+    const label = String(item.attrs.label ?? '').trim()
+    if (!label) continue
+    const bodyLines = []
+    if (item.type === 'checkboxes' && item.attrs.options.length > 0) {
+      for (const opt of item.attrs.options) bodyLines.push(`- [ ] ${opt}`)
+    } else if (item.type === 'dropdown' && item.attrs.options.length > 0) {
+      bodyLines.push(`<!-- options: ${item.attrs.options.join(' / ')} -->`)
+    } else if (item.attrs.description || item.attrs.placeholder) {
+      bodyLines.push(`<!-- ${String(item.attrs.description || item.attrs.placeholder).replace(/-->/g, '')} -->`)
+    }
+    sections.push([`## ${label}`, '', ...bodyLines].join('\n').trimEnd())
+  }
+  return sections.length > 0 ? `${sections.join('\n\n')}\n` : ''
+}
+
+function loadTemplateEntry(absPath, relPath) {
+  const raw = readTextSafe(absPath)
+  if (!raw) return null
+  if (/\.ya?ml$/i.test(relPath)) {
+    const converted = parseYamlIssueFormToMarkdown(raw)
+    return converted ? { path: posixPath(relPath), raw: converted, isYamlForm: true } : null
+  }
+  return { path: posixPath(relPath), raw, isYamlForm: false }
+}
+
 export function resolveIssueTemplate(repoRoot, kind = 'feature', opts = {}) {
   if (opts?.templatePath) {
     const abs = join(repoRoot, opts.templatePath)
-    const raw = readTextSafe(abs)
-    if (raw) return { path: posixPath(opts.templatePath), raw }
+    const loaded = loadTemplateEntry(abs, opts.templatePath)
+    if (loaded) return loaded
   }
   if (!repoRoot) return null
-  const dir = join(repoRoot, '.github', 'ISSUE_TEMPLATE')
-  if (!existsSync(dir)) return null
-  let entries = []
-  try {
-    entries = readdirSync(dir, { withFileTypes: true })
-      .filter((d) => d.isFile() && /\.md$/i.test(d.name))
-      .map((d) => d.name)
-      .sort()
-  } catch {
-    return null
-  }
-  if (entries.length === 0) return null
 
   const normKind = normalizeKind(kind)
-  const preferred = normKind === 'bug'
-    ? ['bug_report.md', 'bug.md', 'defect.md']
-    : ['feature_request.md', 'feature.md', 'enhancement.md']
-  for (const name of preferred) {
-    if (entries.includes(name)) {
-      const raw = readTextSafe(join(dir, name))
-      if (raw) return { path: `.github/ISSUE_TEMPLATE/${name}`, raw }
-    }
-  }
+  const preferredStems = normKind === 'bug'
+    ? ['bug_report', 'bug', 'defect']
+    : ['feature_request', 'feature', 'enhancement']
   const keywordRe = normKind === 'bug' ? /\bbug\b|缺陷|故障/i : /\bfeat|feature|需求|特性|改进/i
-  for (const name of entries) {
-    const raw = readTextSafe(join(dir, name))
-    if (raw && keywordRe.test(`${name}\n${raw.slice(0, 400)}`)) {
-      return { path: `.github/ISSUE_TEMPLATE/${name}`, raw }
+
+  for (const dirRel of ISSUE_TEMPLATE_DIRS) {
+    const dir = join(repoRoot, ...dirRel.split('/'))
+    if (!existsSync(dir)) continue
+    let entries = []
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isFile() && /\.(?:md|ya?ml)$/i.test(d.name) && !/^config\.ya?ml$/i.test(d.name))
+        .map((d) => d.name)
+        .sort()
+    } catch {
+      continue
+    }
+    if (entries.length === 0) continue
+
+    for (const stem of preferredStems) {
+      const hit = entries.find((name) => name.replace(/\.(?:md|ya?ml)$/i, '').toLowerCase() === stem)
+      if (hit) {
+        const loaded = loadTemplateEntry(join(dir, hit), `${dirRel}/${hit}`)
+        if (loaded) return loaded
+      }
+    }
+    for (const name of entries) {
+      const raw = readTextSafe(join(dir, name))
+      if (raw && keywordRe.test(`${name}\n${raw.slice(0, 400)}`)) {
+        const loaded = loadTemplateEntry(join(dir, name), `${dirRel}/${name}`)
+        if (loaded) return loaded
+      }
+    }
+    for (const name of entries) {
+      const loaded = loadTemplateEntry(join(dir, name), `${dirRel}/${name}`)
+      if (loaded) return loaded
     }
   }
-  const fallbackRaw = readTextSafe(join(dir, entries[0]))
-  return fallbackRaw ? { path: `.github/ISSUE_TEMPLATE/${entries[0]}`, raw: fallbackRaw } : null
+
+  for (const fileRel of ISSUE_TEMPLATE_FILES) {
+    const abs = join(repoRoot, ...fileRel.split('/'))
+    if (existsSync(abs)) {
+      const loaded = loadTemplateEntry(abs, fileRel)
+      if (loaded) return loaded
+    }
+  }
+  return null
 }
 
 function formatCriteriaLines(fields) {

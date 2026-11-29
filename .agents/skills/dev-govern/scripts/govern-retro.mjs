@@ -33,6 +33,29 @@ const TIER2_COVERED_CLASSES = new Set([
   'suppression-bypass', 'arch-boundary', 'mock-only-test', 'dead-code', 'file-bloat', 'stale-contract',
 ])
 
+function isGeneratedSkillMirrorPath(rel) {
+  const norm = posixPath(String(rel ?? '')).replace(/^\.\//, '')
+  return norm === '.agents/skills/.pf-manifest.json' || norm.startsWith('.agents/skills/')
+}
+
+function resolveEffectiveRetroModule(rf) {
+  const rawMod = String(rf?.module ?? '').trim()
+  const defectCls = String(rf?.defectClass ?? '').trim()
+  const needsDerive = !rawMod || rawMod === 'repo' || (defectCls && rawMod.toLowerCase() === defectCls.toLowerCase())
+  if (!needsDerive) return rawMod
+  const files = Array.isArray(rf?.files) ? rf.files.filter((f) => f && !isGeneratedSkillMirrorPath(f)) : []
+  if (files.length > 0) {
+    const first = posixPath(files[0]).replace(/^\.\//, '')
+    const dir = posixPath(dirname(first))
+    if (dir && dir !== '.') {
+      const parts = dir.split('/').filter(Boolean)
+      return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : parts[0]
+    }
+    return first
+  }
+  return 'repo'
+}
+
 function collectLedgerStats(ledgers) {
   const disp = { fixed: 0, rebuttedWrong: 0, intentional: 0, deferred: 0, total: 0 }
   const stopLossTasks = []
@@ -81,6 +104,7 @@ function collectLedgerStats(ledgers) {
 }
 
 function buildTier2Proposal(rf, nativeCheckers) {
+  const mod = resolveEffectiveRetroModule(rf)
   const nativeList = nativeCheckers?.configured ?? []
   const nativeHint = nativeList.length > 0
     ? `目标仓原生校验：${nativeList.map((n) => `${n.tool}(${n.configFile})`).join(' / ')}`
@@ -93,8 +117,8 @@ function buildTier2Proposal(rf, nativeCheckers) {
       targetFile: 'AGENTS.md (Dev Profile arch-rules)',
       fingerprint: rf.fingerprint,
       defectClass: rf.defectClass,
-      reason: `架构越界指纹 ${rf.fingerprint} (${rf.module}::${rf.pattern}) 复发 ${rf.count} 次`,
-      patchPreview: `[tier2/arch-rules] 在 Dev Profile arch-rules 增加 ${rf.module} 单向禁引规则并由 edit-gate.mjs 强制拦截（${nativeHint}）`,
+      reason: `架构越界指纹 ${rf.fingerprint} (${mod}::${rf.pattern}) 复发 ${rf.count} 次`,
+      patchPreview: `[tier2/arch-rules] 在 Dev Profile arch-rules 增加 ${mod} 单向禁引规则并由 edit-gate.mjs 强制拦截（${nativeHint}）`,
     }
   }
   if (rf.defectClass === 'suppression-bypass' || rf.defectClass === 'dead-code') {
@@ -104,19 +128,19 @@ function buildTier2Proposal(rf, nativeCheckers) {
       targetFile: '.agents/skills/dev-edit/scripts/edit-gate.mjs',
       fingerprint: rf.fingerprint,
       defectClass: rf.defectClass,
-      reason: `静态绕过/死代码指纹 ${rf.fingerprint} (${rf.module}::${rf.pattern}) 复发 ${rf.count} 次`,
-      patchPreview: `[tier2/edit-gate] 强化 ${rf.module} 的 edit-gate 词法静态阻断（${nativeHint}）`,
+      reason: `静态绕过/死代码指纹 ${rf.fingerprint} (${mod}::${rf.pattern}) 复发 ${rf.count} 次`,
+      patchPreview: `[tier2/edit-gate] 强化 ${mod} 的 edit-gate 词法静态阻断（${nativeHint}）`,
     }
   }
   if (rf.defectClass === 'mock-only-test') {
     return {
       pyramidTier: 'tier2-deterministic-gate',
       targetKind: 'fixture',
-      targetFile: rf.files[0] || rf.module,
+      targetFile: rf.files[0] || mod,
       fingerprint: rf.fingerprint,
       defectClass: rf.defectClass,
-      reason: `假测/反作弊指纹 ${rf.fingerprint} (${rf.module}::${rf.pattern}) 复发 ${rf.count} 次`,
-      patchPreview: `[tier2/test-gate] 为 ${rf.module} 补齐真实行为断言并由 edit-gate.mjs 阻断纯 Mock 自证与零断言测试`,
+      reason: `假测/反作弊指纹 ${rf.fingerprint} (${mod}::${rf.pattern}) 复发 ${rf.count} 次`,
+      patchPreview: `[tier2/test-gate] 为 ${mod} 补齐真实行为断言并由 edit-gate.mjs 阻断纯 Mock 自证与零断言测试`,
     }
   }
   const isVerifyOrRework = /^(?:verify\.|flow\.rework)/.test(rf.pattern)
@@ -126,15 +150,17 @@ function buildTier2Proposal(rf, nativeCheckers) {
     targetFile: isVerifyOrRework ? 'Dev Profile / CI' : '.agents/skills/dev-edit/scripts/edit-gate.mjs',
     fingerprint: rf.fingerprint,
     defectClass: rf.defectClass,
-    reason: `信号指纹 ${rf.fingerprint} (${rf.module}::${rf.pattern}) 复发 ${rf.count} 次`,
+    reason: `信号指纹 ${rf.fingerprint} (${mod}::${rf.pattern}) 复发 ${rf.count} 次`,
     patchPreview: isVerifyOrRework
-      ? `[tier2/verify] 将 ${rf.module}::${rf.pattern} 纳入 quick-test / smoke-verify 与 CI 确定性门禁（${nativeHint}）`
-      : `[tier2/gate] 将 ${rf.module} 的 ${rf.pattern} 下沉至确定性静态检查或 CI 校验（${nativeHint}）`,
+      ? `[tier2/verify] 将 ${mod}::${rf.pattern} 纳入 quick-test / smoke-verify 与 CI 确定性门禁（${nativeHint}）`
+      : `[tier2/gate] 将 ${mod} 的 ${rf.pattern} 下沉至确定性静态检查或 CI 校验（${nativeHint}）`,
   }
 }
 
 function buildTier1Escalation(rf, taskFilter) {
-  const filesText = rf.files.length > 0 ? rf.files.join(', ') : rf.module
+  const mod = resolveEffectiveRetroModule(rf)
+  const filesText = rf.files.length > 0 ? rf.files.join(', ') : mod
+  const titleTail = mod.toLowerCase() === String(rf.defectClass ?? '').toLowerCase() ? '' : ` ${rf.defectClass}`
   const item = {
     source: 'govern',
     category: rf.defectClass,
@@ -144,28 +170,28 @@ function buildTier1Escalation(rf, taskFilter) {
     recurrenceCount: rf.count,
     forceIssue: true,
     taskId: taskFilter ?? undefined,
-    title: `refactor(${rf.module}): Tier 1 架构解耦 [fp:${rf.fingerprint}] ${rf.defectClass}`,
-    summary: `指纹 ${rf.fingerprint}（${rf.defectClass}）在 ${rf.module} 累计复发 ${rf.count} 次，须做结构解耦根治`,
+    title: `refactor(${mod}): Tier 1 架构解耦 [fp:${rf.fingerprint}]${titleTail}`,
+    summary: `指纹 ${rf.fingerprint}（${rf.defectClass}）在 ${mod} 累计复发 ${rf.count} 次，须做结构解耦根治`,
     rootCause: `同类故障（defectClass=${rf.defectClass}, pattern=${rf.pattern}, fingerprint=${rf.fingerprint}）已在 ${filesText} 复发 ${rf.count} 次，依赖口头规则无法收敛，须拆分模块边界并确立单一真相源。`,
     criteria: [
       `解耦 ${filesText} 中导致 ${rf.defectClass}（fp:${rf.fingerprint}）的结构耦合或超长模块边界`,
       `补充正反双向自动化回归断言并确保 edit-gate 与全量门禁通过`,
     ],
     labels: ['tier1-refactor', 'governance', rf.defectClass],
-    nextStep: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --touches-contract --summary "Tier1 refactor [${rf.fingerprint}] ${rf.module}"`,
+    nextStep: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --touches-contract --summary "Tier1 refactor [${rf.fingerprint}] ${mod}"`,
   }
   const escalationPayload = buildEscalationIssuePayload(item)
   return {
     pyramidTier: 'tier1-architecture',
     fingerprint: rf.fingerprint,
     defectClass: rf.defectClass,
-    module: rf.module,
+    module: mod,
     pattern: rf.pattern,
     count: rf.count,
     files: rf.files,
     targetKind: 'tier1-refactor',
-    targetFile: rf.files[0] || rf.module,
-    reason: `结构性缺陷指纹 ${rf.fingerprint} (${rf.defectClass}) 在 ${rf.module} 复发 ${rf.count} 次 -> 强制升格 Tier 1 重构单`,
+    targetFile: rf.files[0] || mod,
+    reason: `结构性缺陷指纹 ${rf.fingerprint} (${rf.defectClass}) 在 ${mod} 复发 ${rf.count} 次 -> 强制升格 Tier 1 重构单`,
     patchPreview: `[tier1/refactor] 拆解 ${filesText} 模块边界（fp:${rf.fingerprint}, count=${rf.count}）`,
     escalationItem: item,
     escalationPayload,
@@ -263,14 +289,18 @@ export function buildRetroReport({
     if (ev.file) {
       const f = posixPath(ev.file)
       item.files.add(f)
-      fileHotspotCounts.set(f, (fileHotspotCounts.get(f) ?? 0) + 1)
+      if (!isGeneratedSkillMirrorPath(f)) {
+        fileHotspotCounts.set(f, (fileHotspotCounts.get(f) ?? 0) + 1)
+      }
     }
     if (ev.message && item.messages.length < 3) item.messages.push(String(ev.message).slice(0, 120))
   }
 
   const lStats = collectLedgerStats(ledgers)
   for (const [f, cnt] of lStats.ledgerFileCounts.entries()) {
-    fileHotspotCounts.set(f, (fileHotspotCounts.get(f) ?? 0) + cnt)
+    if (!isGeneratedSkillMirrorPath(f)) {
+      fileHotspotCounts.set(f, (fileHotspotCounts.get(f) ?? 0) + cnt)
+    }
   }
 
   const repeatedFailures = [...repeatedMap.values()]

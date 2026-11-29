@@ -29,7 +29,7 @@ import { classifyDoorType } from '../../lib/static-gates.mjs'
 import {
   CONCERN_FACES, DOC_CUE_RE, EXPLICIT_FEATURE_RE, FIX_VERB_RE, RUNTIME_BUG_RE,
   evaluatePureDocCheck, extractTriageSignals, facesOf as resolveTriageFaces,
-  normalizeTriageInputs, resolveRecommendedEntry, shouldAutoTriggerBrief,
+  isReadOnlyResearchIntent, normalizeTriageInputs, resolveRecommendedEntry, shouldAutoTriggerBrief,
 } from './triage-rules.mjs'
 import { collectMarkdownFiles, listDocs, runRepoDocsAudit } from './doc-audit-repo.mjs'
 import {
@@ -161,6 +161,9 @@ export function triageTask({
   const isCrossCutting = faces.length >= 3
   const prdNeed = assessPrdNeed({ text, faces, fileCount, isGovernance })
 
+  const hasRuntimeBug = bugfix || signals.runtimeBugSignals.length > 0 || RUNTIME_BUG_RE.test(signals.maskedText)
+  const hasExplicitFeature = EXPLICIT_FEATURE_RE.test(signals.maskedText)
+  const isReadOnlyResearch = isReadOnlyResearchIntent({ signals, fileCount, touchesContract, conflictsTdd, bugfix, hasExplicitFeature, hasRuntimeBug })
   const isConflict = conflictsTdd || conflictRe.test(text)
   const isContract = touchesContract
     || contractRe.test(text)
@@ -168,13 +171,12 @@ export function triageTask({
     || isGovernance
     || prdNeed.required
 
-  const hasRuntimeBug = bugfix || signals.runtimeBugSignals.length > 0 || RUNTIME_BUG_RE.test(signals.maskedText)
-  const hasExplicitFeature = EXPLICIT_FEATURE_RE.test(signals.maskedText)
   const pureDocCue = (DOC_CUE_RE.test(signals.maskedText) || (signals.docPaths.length > 0 && signals.pathsVerifiedDocOnly))
     && !hasRuntimeBug && !hasExplicitFeature
   const hasOnlyDocFaces = faces.length > 0 && faces.every((f) => f === 'docs')
   const looksDocOnly = docOnly
     || signals.pureQa
+    || isReadOnlyResearch
     || (pureDocCue && !isCrossCutting && !isGovernance && hasOnlyDocFaces && (fileCount === undefined || fileCount <= 3))
   const isBugfix = bugfix || (!looksDocOnly && (hasRuntimeBug || FIX_VERB_RE.test(signals.maskedText)) && !hasExplicitFeature && !isCrossCutting && !isGovernance && (fileCount === undefined || fileCount <= 3))
 
@@ -225,7 +227,7 @@ export function triageTask({
       prdRequired: false, prdReasons: [], prdAdvice: null, faces, activeContracts, coupledSyncWarnings, evergreenSlices, featureMapContext, contextBrief,
     })
   }
-  if (isContract) {
+  if (isContract && !isReadOnlyResearch) {
     return attachEntry({
       caseType: 4, tier: 2, blocked: false, action: 'SPEC_AND_TODO',
       doorType: door.doorType, doorDetails: door, critiqueTier: 'independent-critique',
@@ -244,6 +246,7 @@ export function triageTask({
       signals,
       hasOnlyDocFaces,
       docOnly,
+      readOnlyResearch: isReadOnlyResearch,
       hasRuntimeBug,
       hasExplicitFeature,
       touchesContract,

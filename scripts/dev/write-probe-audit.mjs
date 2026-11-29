@@ -127,7 +127,7 @@ function maskJsLiterals(codeText) {
 
     if (ch === '/') {
       const canRegex = !prevSig || '=(:,?[!&|;{}~^+-*'.includes(prevSig)
-        || /\b(?:return|case|throw|typeof|await|yield)$/.test(s.slice(0, i).trimEnd())
+        || /\b(?:return|case|throw|typeof|await|yield)$/.test(s.slice(Math.max(0, i - 32), i).trimEnd())
       if (canRegex) {
         let j = i + 1
         let inClass = false
@@ -251,12 +251,15 @@ function inspectProbeNetworkArg(argsText) {
   return { hasProbeNetwork: false, isLiteralFalse: false }
 }
 
+const WRITE_PROBE_PRECHECK_RE = /\b(?:createIssue|postComment|addLabels|removeLabel|createPr|mergePr|updatePrBase|claimTask|releaseTask|getCommitChecks|findOpenPrForBranch|listOpenPrsByBase|closePr|closeIssue|probeGitHubEnv)\b/
+
 export function scanKitWriteProbeViolations(entries = []) {
   const violations = []
   for (const entry of entries) {
     const file = String(entry?.file ?? entry?.path ?? '').split('\\').join('/')
     if (!file || WRITE_PROBE_SKIP_FILES.has(file)) continue
     const rawText = String(entry?.text ?? '')
+    if (!WRITE_PROBE_PRECHECK_RE.test(rawText)) continue
     const codeLines = stripCodeCommentsLines(rawText, '.mjs')
     const masked = maskJsLiterals(codeLines.join('\n'))
 
@@ -453,6 +456,8 @@ function isStaleLedgerUpdater(updaterMasked) {
   return false
 }
 
+const CONCURRENCY_PRECHECK_RE = /\b(?:writeAtomic|writeJsonAtomic|writeFileSync|appendFileSync|writeTaskLedger|updateTaskLedger|updateTaskLedgerSync|appendUniqueLinesLockedSync)\b|\.tmp[-.]/
+
 export function scanConcurrencyViolations(rootOrEntries) {
   const entries = typeof rootOrEntries === 'string'
     ? collectConcurrencyAuditTargets(rootOrEntries)
@@ -463,6 +468,7 @@ export function scanConcurrencyViolations(rootOrEntries) {
     const file = String(entry?.file ?? entry?.path ?? '').split('\\').join('/')
     if (!file) continue
     const rawText = String(entry?.text ?? '')
+    if (!CONCURRENCY_PRECHECK_RE.test(rawText)) continue
     const codeText = stripCodeCommentsLines(rawText, '.mjs').join('\n')
     const masked = maskJsLiterals(codeText)
     const isExempt = CONCURRENCY_EXEMPT_FILES.has(file)

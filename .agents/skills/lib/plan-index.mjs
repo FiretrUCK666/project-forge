@@ -11,7 +11,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { isManagedPlanDoc, parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { exitCodeForBlocked } from './exit-codes.mjs'
-import { canonicalPath, posixPath, readTextSafe } from './git.mjs'
+import { canonicalPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
 
 /** 不参与当前规划或阻塞的惰性/终态文档状态。 */
@@ -123,6 +123,7 @@ function buildIndexedDocEntry({ root, abs, rel, kind, archived, locationType, te
     rawStatus,
     title,
     created: data.created ?? null,
+    updated: data.updated ?? null,
     plannedAt: data.planned_at ?? null,
     issue,
     pr,
@@ -147,29 +148,39 @@ export function resolvePlanDocRoots({
   ledger = null,
   file = null,
   includeWorktrees = true,
+  preferWorktrees = false,
 } = {}) {
   const roots = []
   const seen = new Set()
+  const normKeyOf = (dir) => {
+    const k = canonicalPath(dir)
+    return process.platform === 'win32' ? k.toLowerCase() : k
+  }
   const addRoot = (dir, source) => {
     if (!dir || !existsSync(dir)) return
-    const normKey = canonicalPath(dir)
-    const key = process.platform === 'win32' ? normKey.toLowerCase() : normKey
+    const key = normKeyOf(dir)
     if (seen.has(key)) return
     seen.add(key)
     roots.push({ dir: resolve(dir), source })
   }
 
+  const isMainCwd = Boolean(repoRoot && mainRoot && normKeyOf(repoRoot) === normKeyOf(mainRoot))
   if (file && repoRoot) addRoot(repoRoot, 'cwd')
   if (ledger?.worktreePath && mainRoot) addRoot(join(mainRoot, ledger.worktreePath), 'task-worktree')
   if (taskId && mainRoot) addRoot(join(mainRoot, '.worktrees', `impl-${sanitizeTaskId(taskId)}`), 'task-worktree')
-  if (repoRoot && mainRoot) addRoot(repoRoot, 'cwd')
+  if (repoRoot && mainRoot && !(preferWorktrees && includeWorktrees && isMainCwd)) addRoot(repoRoot, 'cwd')
 
   if (includeWorktrees && mainRoot) {
     const wtBase = join(mainRoot, '.worktrees')
     if (existsSync(wtBase)) {
       try {
+        const tasksStateDir = join(wtBase, '.state', 'tasks')
         for (const ent of readdirSync(wtBase, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
           if (!ent.isDirectory() || !ent.name.startsWith('impl-')) continue
+          const wtTaskId = ent.name.slice('impl-'.length)
+          const wtLedger = readJsonSafe(join(tasksStateDir, `${wtTaskId}.json`))
+          const wtStatus = String(wtLedger?.status ?? '').toLowerCase()
+          if (wtStatus === 'merged' || wtStatus === 'cleaned' || wtStatus === 'aborted') continue
           addRoot(join(wtBase, ent.name), 'planning-worktree')
         }
       } catch { /* ignore unreadable .worktrees */ }
@@ -200,12 +211,13 @@ export function indexPlanDocs(rootOrOpts, extraOpts = {}) {
   const managedOnly = Boolean(opts.managedOnly)
   const recursive = Boolean(opts.recursive)
   const dedupeByFreshness = Boolean(opts.dedupeByFreshness)
+  const preferWorktrees = Boolean(opts.preferWorktrees)
   const ledger = opts.ledger ?? null
   const taskId = opts.taskId ?? null
   const file = opts.file ?? null
 
   const roots = includeWorktrees
-    ? resolvePlanDocRoots({ repoRoot, mainRoot, taskId, ledger, file, includeWorktrees: true })
+    ? resolvePlanDocRoots({ repoRoot, mainRoot, taskId, ledger, file, includeWorktrees: true, preferWorktrees })
     : [{ dir: resolve(repoRoot || mainRoot), source: 'main' }]
 
   const privateRel = ledger?.privateDocsDir ? posixPath(String(ledger.privateDocsDir).trim()) : null
@@ -373,17 +385,18 @@ function toDocSummary(doc) {
     pr: doc.pr,
     totalChecks: doc.totalChecks,
     doneChecks: doc.doneChecks,
+    hasRetroSource: Boolean(/^source:\s*retro\b/mi.test(doc.text ?? '') || /retro/i.test(doc.rel ?? '')),
   }
 }
 
 /** 唯一规划文档摘要列表：直接替换 `doc-audit-repo.mjs` `listDocs` 与 `session-orient.mjs` 反向导入。 */
-export function listPlanDocsSummary(repoRoot, { includeWorktrees = false } = {}) {
+export function listPlanDocsSummary(repoRoot, { includeWorktrees = false, includeArchive = true } = {}) {
   const docs = indexPlanDocs(repoRoot, {
-    includeArchive: true,
+    includeArchive: Boolean(includeArchive),
     includeWorktrees: Boolean(includeWorktrees),
     dedupeByFreshness: Boolean(includeWorktrees),
     includeTdd: true,
-    recursive: true,
+    recursive: Boolean(includeArchive),
   })
   const tddDoc = docs.find((d) => d.kind === 'tdd') ?? null
   return {

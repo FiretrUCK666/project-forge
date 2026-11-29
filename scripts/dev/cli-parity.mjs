@@ -24,7 +24,7 @@ import { isMainModule } from '../../kit/skills/lib/git-core.mjs'
 import { SUBCOMMAND_META } from '../../kit/skills/lib/subcommand-meta.mjs'
 
 /** 由 `parseStandardCli` 在各入口统一注入、因此不必各自声明的全局参数。 */
-export const GLOBAL_FLAGS = Object.freeze(['help', 'json', 'dir', 'repo'])
+export const GLOBAL_FLAGS = Object.freeze(['help', 'json', 'dir', 'repo', 'out'])
 
 /** 统一解析器注入全局参数的唯一位置。白名单按注册来源判定，不在各脚本里写例外。 */
 export const GLOBAL_FLAG_SOURCE = 'kit/skills/lib/cli.mjs'

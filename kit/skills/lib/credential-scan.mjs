@@ -18,6 +18,33 @@ const ENV_PLACEHOLDER_VAL_RE = /^(?:$|""|''|<[^>\n]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|
 const ENV_SENSITIVE_KEY_RE = /(?:secret|token|password|passwd|pwd|api[_-]?key|private[_-]?key|auth|credential|access[_-]?key)/i
 const PEM_BEGIN_RE = /-----BEGIN (?:RSA |EC |OPENSSH |DSA |[A-Z ]*)?PRIVATE KEY-----/
 const PEM_END_RE = /-----END (?:RSA |EC |OPENSSH |DSA |[A-Z ]*)?PRIVATE KEY-----/
+const PEM_PUBLIC_OR_CERT_RE = /-----BEGIN (?:PUBLIC KEY|RSA PUBLIC KEY|EC PUBLIC KEY|CERTIFICATE|X509 CERTIFICATE|TRUSTED CERTIFICATE)-----/
+export const PEM_OR_CERT_EXT_RE = /\.(?:pem|crt|cer|pub)$/i
+const PUBLIC_KEY_FILE_RE = /\.pub(?:\.pem)?$/i
+const NON_SECRET_REPORT_OR_CORPUS_RE = /(?:^|\/)(?:(?:trivy|sarif|sbom)(?:\/|$)|[^/]*(?:trivy|sarif|sbom)[^/]*\.(?:json|sarif|xml|txt|ya?ml|md|html|csv)$|(?:bench|benches|benchmarks|conformance|validation)(?:\/|$))|\.sarif(?:\.json)?$/i
+
+/** 判定相对路径是否属于安全扫描报告（trivy/sarif/sbom）或 benchmark/conformance/validation 语料目录。 */
+export function isNonSecretReportOrCorpusPath(relPath) {
+  const norm = String(relPath ?? '').replace(/\\/g, '/')
+  return NON_SECRET_REPORT_OR_CORPUS_RE.test(norm)
+}
+
+/** 判定非 PEM token 是否为低熵/重复字符占位符（如 `sk-00000000...`、`ghp_xxxx...`、`sk-12341234...`）。 */
+export function isLowEntropyPlaceholderToken(matched) {
+  const raw = String(matched ?? '').trim()
+  if (!raw) return true
+  const body = raw.replace(/^(?:github_pat_|gh[pousr]_|npm_|pypi-|sk-(?:proj-)?|AKIA)/, '')
+  if (!body) return true
+  const lower = body.toLowerCase()
+  if (new Set(lower).size <= 3) return true
+  if (/(.)\1{7,}/i.test(lower)) return true
+  for (let period = 1; period <= 4; period += 1) {
+    const unit = lower.slice(0, period)
+    if (unit.repeat(Math.ceil(lower.length / period)).slice(0, lower.length) === lower) return true
+  }
+  if (/^(?:0?1234567890?){2,}\d*$/.test(lower)) return true
+  return false
+}
 
 /** 判定相对路径是否属于测试目录、夹具目录或并置单测文件（`*.test.*`/`*.spec.*`）。 */
 export function isTestFixturePath(relPath) {
@@ -75,15 +102,28 @@ export function isDynamicPemTemplateLine(line) {
   return /-----BEGIN\b[^\n]*PRIVATE KEY-----/.test(s) && /\$\{[^}]+\}/.test(s)
 }
 
-/** 匹配单行凭据正文，自动豁免含 `${...}` 插值的动态 PEM 模板表达与测试夹具中的截断 mock PEM 占位头。 */
+/** 匹配单行凭据正文，自动豁免含 `${...}` 插值的动态 PEM 模板表达、低熵重复占位 token 与测试夹具中的截断 mock PEM 占位头。 */
 export function matchSecretContentLine(line, { contentText, relPath } = {}) {
   const s = String(line ?? '')
   const hits = []
   const dynPem = isDynamicPemTemplateLine(s)
   for (const pat of SECRET_CONTENT_PATTERNS) {
     if (pat.label === 'PEM private key block' && dynPem) continue
-    if (pat.label === 'PEM private key block' && isTruncatedPlaceholderPem(contentText, s, relPath)) continue
-    if (pat.re.test(s)) hits.push(pat)
+    if (pat.label === 'PEM private key block') {
+      if (isTruncatedPlaceholderPem(contentText, s, relPath)) continue
+      if (pat.re.test(s)) hits.push(pat)
+      continue
+    }
+    const flags = pat.re.flags.includes('g') ? pat.re.flags : `${pat.re.flags}g`
+    const gRe = new RegExp(pat.re.source, flags)
+    let hasRealMatch = false
+    for (const m of s.matchAll(gRe)) {
+      if (!isLowEntropyPlaceholderToken(m[0])) {
+        hasRealMatch = true
+        break
+      }
+    }
+    if (hasRealMatch) hits.push(pat)
   }
   return hits
 }
@@ -140,6 +180,11 @@ export function isHarmlessNpmrcContent(text) {
 export function isSensitiveSecretFile(fileName, contentText = undefined, relPath = '') {
   const name = String(fileName ?? '')
   if (!SECRET_FILE_RE.test(name) || SAFE_ENV_RE.test(name)) return false
+  if (typeof contentText === 'string' && PEM_BEGIN_RE.test(contentText)) return true
+  if (PUBLIC_KEY_FILE_RE.test(name)) return false
+  if (PEM_OR_CERT_EXT_RE.test(name) && typeof contentText === 'string') {
+    if (PEM_PUBLIC_OR_CERT_RE.test(contentText) && !PEM_BEGIN_RE.test(contentText)) return false
+  }
   if (isNpmrcFile(name)) {
     if (typeof contentText !== 'string') return true
     return !isHarmlessNpmrcContent(contentText)

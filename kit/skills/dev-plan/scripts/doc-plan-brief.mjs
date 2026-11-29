@@ -22,6 +22,7 @@ import {
   sanitizeBriefKey,
   upsertVisualBrief,
 } from '../../lib/visual-brief.mjs'
+import { hasSubstantiveBriefContent } from '../../lib/visual-brief-store.mjs'
 import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
 import { triageTask } from './doc-audit.mjs'
 import { shouldAutoTriggerBrief } from './triage-rules.mjs'
@@ -160,16 +161,16 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
   const filesAsPaths = (rawFilesOpt !== '' && !isNumericFiles)
     ? rawFilesOpt.split(',').map((s) => s.trim()).filter(Boolean)
     : []
+  const filesNum = isNumericFiles ? Number(rawFilesOpt) : (filesAsPaths.length > 0 ? filesAsPaths.length : undefined)
   let triagePaths = []
   if (opts.paths !== undefined) {
     triagePaths = String(opts.paths).split(',').map((s) => s.trim()).filter(Boolean)
     if (filesAsPaths.length > 0) triagePaths = [...new Set([...triagePaths, ...filesAsPaths])]
   } else if (filesAsPaths.length > 0) {
     triagePaths = filesAsPaths
-  } else if (roots.isGit && !opts.topic) {
+  } else if (filesNum !== 0 && roots.isGit && !opts.topic) {
     triagePaths = (await gitStatusPorcelainZ(repoRoot)).entries.map((e) => e.file)
   }
-  const filesNum = isNumericFiles ? Number(rawFilesOpt) : (filesAsPaths.length > 0 ? filesAsPaths.length : undefined)
   const explicitPlanMode = resolveCliPlanMode(opts['plan-mode'])
   const result = triageTask({
     summary,
@@ -211,6 +212,15 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
       const briefTopic = opts.topic ? normalizeTopicId(opts.topic) : (noteRes?.topicId ?? null)
       const briefKey = briefTopic || sanitizeBriefKey(summary.slice(0, 48))
       const matchedFeatIds = (result.contextBrief?.featureMap?.matchedFeatures ?? []).map((f) => f.id).filter(Boolean)
+      const derivedDomains = [...new Set(triagePaths.map((p) => {
+        const clean = String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
+        const parts = clean.split('/').filter(Boolean)
+        if (parts.length === 0) return null
+        if (parts.length >= 2 && /^(?:packages|apps|services|crates|modules|libs)$/.test(parts[0])) return `${parts[0]}/${parts[1]}`
+        if (parts.length >= 3 && parts[0] === 'kit' && parts[1] === 'skills') return `kit/skills/${parts[2]}`
+        return parts[0]
+      }).filter(Boolean))]
+      const goals = summary ? [summary.slice(0, 240)] : []
       const briefRes = upsertVisualBrief(mainRoot, {
         workRoot: repoRoot,
         briefKey,
@@ -218,13 +228,17 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
         topicId: briefTopic,
         title: summary.slice(0, 120),
         verdict: `Case ${result.caseType} (${result.doorType}, ${result.planMode})`,
+        goals,
+        affectedDomains: derivedDomains,
         affectedFeatures: matchedFeatIds,
         nonGoals: noteRes?.preInit?.nonGoals ?? [],
         decisions: noteRes?.preInit?.decisions ?? [],
         openQuestions: noteRes?.preInit?.openQuestions ?? [],
       })
       result.visualBrief = briefRes.summary
-      result.showUserNotice = formatShowUserNotice({ stage: 'triage', brief: briefRes.summary, title: summary.slice(0, 120) })
+      if (hasSubstantiveBriefContent(briefRes.sidecar)) {
+        result.showUserNotice = formatShowUserNotice({ stage: 'triage', brief: briefRes.summary, title: summary.slice(0, 120) })
+      }
     } catch { /* non-fatal on non-writable root */ }
   }
 

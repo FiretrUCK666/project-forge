@@ -7,6 +7,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { reviewProject } from '../review.mjs'
+import { hasIgnoredTrackedImpossibleFast } from '../lib/survey-git-fast.mjs'
+import { detectIgnoredGovernancePathsAsync } from '../lib/survey-workspace.mjs'
 import {
   gitInit,
   rmTree,
@@ -414,6 +416,79 @@ export function registerEngineHardeningCases(cases) {
       return true
     } finally {
       rmTree(dir)
+    }
+  }])
+
+  cases.push(['C9：ignore 快捷短路边界（子目录/根遮蔽/反斜杠/大小写/XDG 全局 ignore/段通配）正反双向', async () => {
+    const prevXdg = process.env.XDG_CONFIG_HOME
+    const xdgEmpty = tmpProject({ 'placeholder.txt': 'ok\n' })
+    const xdgWithIgnore = tmpProject({ 'git/ignore': '.agents/\n' })
+    const dirSub = tmpProject({
+      '.gitignore': 'node_modules/\n',
+      'sub/.gitignore': '.agents/\n',
+      'sub/README.md': '# sub\n',
+    })
+    const dirRootIgnoreSub = tmpProject({
+      '.gitignore': 'sub/\n',
+      'sub/README.md': '# sub-ignored\n',
+    })
+    const dirRules = tmpProject({
+      '.gitignore': '.agents/\n',
+      'README.md': '# rules\n',
+    })
+    gitInit(dirSub)
+    gitInit(dirRootIgnoreSub)
+    gitInit(dirRules)
+    try {
+      process.env.XDG_CONFIG_HOME = xdgEmpty
+
+      // 1. 子目录 .gitignore（!dotFast.isRepoRoot）不得错误短路漏报
+      const subHits = await detectIgnoredGovernancePathsAsync(join(dirSub, 'sub'))
+      if (subHits.length < 4) return `子目录 .gitignore 遮蔽漏报（期望 >=4，实得 ${subHits.length}）：${JSON.stringify(subHits)}`
+
+      // 2. 根 .gitignore 遮蔽 sub/ 时子目录调用不得错误短路漏报
+      const rootSubHits = await detectIgnoredGovernancePathsAsync(join(dirRootIgnoreSub, 'sub'))
+      if (rootSubHits.length < 7) return `根 .gitignore 遮蔽 sub/ 漏报（期望 7，实得 ${rootSubHits.length}）：${JSON.stringify(rootSubHits)}`
+
+      // 3. Windows 反斜杠路径归一化后仍须命中遮蔽
+      const winPathHits = await detectIgnoredGovernancePathsAsync(dirRules, ['.agents\\skills\\.pf-manifest.json'])
+      if (winPathHits.length !== 1) return `Windows 反斜杠路径归一化漏报：${JSON.stringify(winPathHits)}`
+
+      // 4. 保守大小写不敏感通配（兼容 Windows/macOS core.ignorecase=true）正反双向
+      writeFileSync(join(dirRules, '.gitignore'), 'agents*\n.AGENTS*\n', 'utf8')
+      const ciUpper = hasIgnoredTrackedImpossibleFast(dirRules, join(dirRules, '.git'), ['AGENTS.md'], new Map())
+      const ciDot = hasIgnoredTrackedImpossibleFast(dirRules, join(dirRules, '.git'), ['.agents/skills/.pf-manifest.json'], new Map())
+      if (ciUpper !== false || ciDot !== false) return `大小写不敏感通配短路误判：ciUpper=${ciUpper}, ciDot=${ciDot}`
+
+      // 5. starM 按路径段匹配（*.agents/ 命中 .agents/skills/.pf-manifest.json）正反双向
+      writeFileSync(join(dirRules, '.gitignore'), '*.agents/\n', 'utf8')
+      const segStar = hasIgnoredTrackedImpossibleFast(dirRules, join(dirRules, '.git'), ['.agents/skills/.pf-manifest.json'], new Map())
+      if (segStar !== false) return `starM 未按路径段匹配 *.agents/：segStar=${segStar}`
+      const segStarHits = await detectIgnoredGovernancePathsAsync(dirRules, ['.agents/skills/.pf-manifest.json'])
+      if (segStarHits.length !== 1) return `*.agents/ 实测 check-ignore 漏报：${JSON.stringify(segStarHits)}`
+
+      // 6. 默认 $XDG_CONFIG_HOME/git/ignore 存在时保守退回 false 且实测命中；无该文件且规则无关时正常短路
+      writeFileSync(join(dirRules, '.gitignore'), 'node_modules/\n._*\n.env.*\n*.tmp-*\n', 'utf8')
+      const cleanFast = hasIgnoredTrackedImpossibleFast(dirRules, join(dirRules, '.git'), ['AGENTS.md', '.agents/skills/.pf-manifest.json'], new Map())
+      if (cleanFast !== true) return `干净 .gitignore（含单段通配）未走快捷短路：cleanFast=${cleanFast}`
+      const cleanHits = await detectIgnoredGovernancePathsAsync(dirRules)
+      if (cleanHits.length !== 0) return `干净 .gitignore 误报遮蔽：${JSON.stringify(cleanHits)}`
+
+      process.env.XDG_CONFIG_HOME = xdgWithIgnore
+      const xdgFast = hasIgnoredTrackedImpossibleFast(dirRules, join(dirRules, '.git'), ['.agents/skills/.pf-manifest.json'], new Map())
+      if (xdgFast !== false) return `存在 $XDG_CONFIG_HOME/git/ignore 时未保守退回 false：xdgFast=${xdgFast}`
+      const xdgHits = await detectIgnoredGovernancePathsAsync(dirRules)
+      if (xdgHits.length < 4) return `$XDG_CONFIG_HOME/git/ignore 遮蔽漏报（期望 >=4，实得 ${xdgHits.length}）：${JSON.stringify(xdgHits)}`
+
+      return true
+    } finally {
+      if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME
+      else process.env.XDG_CONFIG_HOME = prevXdg
+      rmTree(xdgEmpty)
+      rmTree(xdgWithIgnore)
+      rmTree(dirSub)
+      rmTree(dirRootIgnoreSub)
+      rmTree(dirRules)
     }
   }])
 }

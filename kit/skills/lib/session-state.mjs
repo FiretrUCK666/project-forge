@@ -403,7 +403,12 @@ export function appendPreInitNote(mainRoot, {
     const now = new Date().toISOString()
     if (topic && String(topic).trim()) prevTopic.topic = String(topic).trim().slice(0, 240)
     for (const [k, v] of factPairs) prevTopic.facts[k] = v
-    prevTopic.decisions = normalizeList([...(Array.isArray(decisions) ? decisions : []), ...(decision ? [decision] : [])], prevTopic.decisions)
+    const splitDecisionLines = (val) => String(val ?? '').replace(/\r\n/g, '\n').split('\n').map((s) => s.trim()).filter(Boolean)
+    const incomingDecisions = [
+      ...(Array.isArray(decisions) ? decisions.flatMap(splitDecisionLines) : []),
+      ...(Array.isArray(decision) ? decision.flatMap(splitDecisionLines) : (decision ? splitDecisionLines(decision) : [])),
+    ]
+    prevTopic.decisions = normalizeList(incomingDecisions, prevTopic.decisions)
     prevTopic.deadEnds = normalizeList([...(Array.isArray(deadEnds) ? deadEnds : []), ...(deadEnd ? [deadEnd] : [])], prevTopic.deadEnds)
     prevTopic.nonGoals = normalizeList([...(Array.isArray(nonGoals) ? nonGoals : []), ...(Array.isArray(exclusions) ? exclusions : []), ...(exclude ? [exclude] : [])], prevTopic.nonGoals)
     prevTopic.anchors = normalizeList([...(Array.isArray(anchors) ? anchors : []), ...(anchor ? [anchor] : [])], prevTopic.anchors)

@@ -6,7 +6,7 @@
  */
 
 import path from 'node:path'
-import { formatStructuredCritique } from './collab-render.mjs'
+import { formatStructuredCritique, renderCriteriaProgressChecklist } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { gitRun, readJsonSafe, readTextSafe, sha256Text, updateJsonLockedSync } from './git.mjs'
@@ -14,7 +14,7 @@ import { readGitConfigFast, resolveCommonGitDir, resolveGitDirFast } from './git
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from './ledger.mjs'
 import { getLocalIssue } from './local-issues.mjs'
 import { scanLines } from './markdown-scan.mjs'
-import { collectMasterIssueCriteriaState, renderCriteriaProgressTable } from './master-criteria-sync.mjs'
+import { collectMasterIssueCriteriaState } from './master-criteria-sync.mjs'
 import {
   detectDeclaredRepo, hasLocalOnlyMarker, parseRemoteUrls, probeForWrite, resolveRemoteTarget,
 } from './platform.mjs'
@@ -332,7 +332,7 @@ export function collectPlanSummaryMeta({
     .map((c) => ({ ...c, id: String(c?.id ?? '').trim().toUpperCase(), checked: Boolean(c?.checked) }))
     .filter((c) => c.id)
     .sort((a, b) => Number(String(a.id).slice(1)) - Number(String(b.id).slice(1)))
-  const progressView = renderCriteriaProgressTable(critList)
+  const progressView = renderCriteriaProgressChecklist(critList)
   const criteriaText = progressView.summaryLine
 
   const effectiveLabel = (phase === 'plan-backfill' || phase === 'clarify')
@@ -352,7 +352,6 @@ export function collectPlanSummaryMeta({
     `- **Critique 轮次**：${critiqueDisplay}`,
     ...critiqueExtraLines,
     `- **验收进度**：${criteriaText}`,
-    ...(progressView.block ? ['', progressView.block] : []),
   ].join('\n')
 
   return { docList, statusDisplay, critiqueText: critiqueDisplay, criteriaText, effectiveLabel, summaryBlock, critList }
@@ -434,11 +433,37 @@ async function syncLabelsForTarget(backend, { taskId = null, repo, number, targe
   return addRes
 }
 
+/** 围栏感知检测正文是否已含原生验收章节或 `C<N>` 复选框（跳过代码围栏与 `pf:plan-summary` 托管区）。 */
+export function hasNativeCriteriaInBody(body = '') {
+  let inSummary = false
+  for (const info of scanLines(String(body ?? '').replace(/\r\n/g, '\n'))) {
+    const line = info.line
+    if (info.inFence) continue
+    if (line.includes(PLAN_SUMMARY_START)) { if (!line.includes(PLAN_SUMMARY_END)) inSummary = true; continue }
+    if (inSummary) { if (line.includes(PLAN_SUMMARY_END)) inSummary = false; continue }
+    if (info.heading && CRITERIA_SECTION_HEADING_RE.test(info.heading.title.trim())) return true
+    if (NUMBERED_CRITERIA_LINE_RE.test(line)) return true
+  }
+  return false
+}
+
+function replacePathsOutsideFences(body, renamedPaths) {
+  const pairs = (Array.isArray(renamedPaths) ? renamedPaths : []).filter((it) => it?.from && it?.to && it.from !== it.to)
+  if (pairs.length === 0) return body
+  return scanLines(body).map((info) => {
+    if (info.inFence) return info.line
+    let line = info.line
+    for (const { from, to } of pairs) line = line.split(from).join(to)
+    return line
+  }).join('\n')
+}
+
 export async function syncIssueSummaryBody(backend, {
   repo, number, summaryBlock = null, renamedPaths = [], criteria = [], markAllCriteriaDone = false, preserveChecked = false,
 }) {
   const hasCriteria = Array.isArray(criteria) && criteria.length > 0
-  if ((!summaryBlock && !hasCriteria && !markAllCriteriaDone)
+  const hasRenames = Array.isArray(renamedPaths) && renamedPaths.some((it) => it?.from && it?.to && it.from !== it.to)
+  if ((!summaryBlock && !hasCriteria && !markAllCriteriaDone && !hasRenames)
     || typeof backend?.getIssue !== 'function'
     || typeof backend?.updateIssueBody !== 'function') {
     return null
@@ -446,15 +471,21 @@ export async function syncIssueSummaryBody(backend, {
   const curIss = await Promise.resolve(backend.getIssue({ repo, number })).catch(() => null)
   if (!curIss?.ok) return false
   const curNorm = String(curIss.body ?? '').replace(/\r\n/g, '\n')
-  let baseBody = curNorm
-  for (const item of Array.isArray(renamedPaths) ? renamedPaths : []) {
-    if (item?.from && item?.to && item.from !== item.to) {
-      baseBody = baseBody.split(item.from).join(item.to)
+  let baseBody = replacePathsOutsideFences(curNorm, renamedPaths)
+  baseBody = syncIssueCriteriaCheckboxes(baseBody, { criteria, markAllCriteriaDone, preserveChecked }).body
+  let effectiveSummary = summaryBlock
+  if (effectiveSummary && hasCriteria && !hasNativeCriteriaInBody(baseBody)) {
+    const fallbackChecklist = renderCriteriaProgressChecklist(criteria, { forceFold: true }).block
+    if (fallbackChecklist) {
+      let cleanSum = String(effectiveSummary).replace(/\r\n/g, '\n').trim()
+      if (cleanSum.startsWith(PLAN_SUMMARY_START) && cleanSum.endsWith(PLAN_SUMMARY_END)) {
+        cleanSum = cleanSum.slice(PLAN_SUMMARY_START.length, cleanSum.length - PLAN_SUMMARY_END.length).trim()
+      }
+      effectiveSummary = `${cleanSum}\n\n${fallbackChecklist}`
     }
   }
-  baseBody = syncIssueCriteriaCheckboxes(baseBody, { criteria, markAllCriteriaDone, preserveChecked }).body
-  const nextBody = summaryBlock ? mergeManagedPlanSummary(baseBody, summaryBlock) : baseBody
-  if (nextBody === curNorm) return true
+  const nextBody = effectiveSummary ? mergeManagedPlanSummary(baseBody, effectiveSummary) : baseBody
+  if (nextBody.trimEnd() === curNorm.trimEnd()) return true
   const upd = await Promise.resolve(backend.updateIssueBody({ repo, number, body: nextBody })).catch(() => null)
   return upd?.ok === true
 }

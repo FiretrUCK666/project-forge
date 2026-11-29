@@ -23,6 +23,20 @@ const TEXT_CONTENT_FLAGS = Object.freeze([
   'finding', 'findings',
 ])
 
+const REPEATABLE_JOIN_FLAGS = Object.freeze(new Set(['decision', 'note']))
+const OPTS_MULTI_VALUES = new WeakMap()
+
+/** 读取 CLI 某标志在本次调用中的全量有序出现值（兼容 `parseStandardCli` 的 `opts` 对象）。 */
+export function getRepeatedFlagValues(opts, key) {
+  if (!opts || typeof opts !== 'object') return []
+  const map = OPTS_MULTI_VALUES.get(opts)
+  if (map && Array.isArray(map[key])) return [...map[key]]
+  const val = opts[key]
+  if (Array.isArray(val)) return val.map(String)
+  if (typeof val === 'string' && val !== '') return [val]
+  return []
+}
+
 export function findAsciiControlChar(value) {
   const str = String(value ?? '')
   const m = ASCII_C0_CONTROL_RE.exec(str)
@@ -97,6 +111,7 @@ export function parseStandardCli(argv = [], schema = {}) {
   const multiFlags = toSet(schema.multiFlags ?? [])
   const aliases = { h: 'help', repo: 'dir', ...(schema.aliases ?? {}) }
   const flagPresets = schema.flagPresets && typeof schema.flagPresets === 'object' ? schema.flagPresets : {}
+  const joinFlags = schema.joinFlags && typeof schema.joinFlags === 'object' ? schema.joinFlags : {}
   const strict = schema.strict !== false
 
   let sub = null
@@ -112,12 +127,23 @@ export function parseStandardCli(argv = [], schema = {}) {
   }
 
   const opts = { _: [] }
+  const multiValues = {}
+  OPTS_MULTI_VALUES.set(opts, multiValues)
   for (const mf of multiFlags) opts[mf] = []
 
   const setOpt = (key, val, isMulti) => {
+    if (!Array.isArray(multiValues[key])) multiValues[key] = []
+    multiValues[key].push(val)
     if (isMulti) {
       if (!Array.isArray(opts[key])) opts[key] = []
       opts[key].push(val)
+      return
+    }
+    const hasCustomJoin = Object.prototype.hasOwnProperty.call(joinFlags, key) && joinFlags[key] !== false
+    const isRepeatableJoin = hasCustomJoin || REPEATABLE_JOIN_FLAGS.has(key)
+    if (isRepeatableJoin && typeof opts[key] === 'string' && opts[key] !== '') {
+      const sep = hasCustomJoin && typeof joinFlags[key] === 'string' ? joinFlags[key] : '\n'
+      opts[key] = `${opts[key]}${sep}${val}`
     } else {
       opts[key] = val
     }
@@ -169,7 +195,9 @@ export function parseStandardCli(argv = [], schema = {}) {
     const isMulti = multiFlags.has(canonicalKey) || multiFlags.has(rawKey)
     const isVal = isMulti || valueFlags.has(canonicalKey) || valueFlags.has(rawKey)
     if (isVal) {
-      const targetKey = (valueFlags.has(canonicalKey) || multiFlags.has(canonicalKey)) ? canonicalKey : rawKey
+      const targetKey = multiFlags.has(canonicalKey)
+        ? canonicalKey
+        : (multiFlags.has(rawKey) ? rawKey : (valueFlags.has(canonicalKey) ? canonicalKey : rawKey))
       if (hasInlineVal) {
         setOpt(targetKey, inlineVal, isMulti)
       } else {
@@ -184,10 +212,10 @@ export function parseStandardCli(argv = [], schema = {}) {
 
     if (!strict) {
       if (hasInlineVal) {
-        opts[canonicalKey] = inlineVal
+        setOpt(canonicalKey, inlineVal, false)
       } else if (i + 1 < args.length && !String(args[i + 1]).startsWith('--')) {
         i += 1
-        opts[canonicalKey] = String(args[i])
+        setOpt(canonicalKey, String(args[i]), false)
       } else {
         opts[canonicalKey] = true
       }
@@ -217,7 +245,6 @@ export function parseStandardCli(argv = [], schema = {}) {
   const textFlags = new Set([...TEXT_CONTENT_FLAGS, ...(schema.textFlags ?? [])])
   for (const flagKey of textFlags) {
     const rawVal = opts[flagKey]
-    if (rawVal === undefined || rawVal === null) continue
     if (Array.isArray(rawVal)) {
       for (let idx = 0; idx < rawVal.length; idx += 1) {
         assertNoAsciiControlChars(rawVal[idx], `--${flagKey}[${idx}]`)
@@ -225,12 +252,19 @@ export function parseStandardCli(argv = [], schema = {}) {
     } else if (typeof rawVal === 'string') {
       assertNoAsciiControlChars(rawVal, `--${flagKey}`)
     }
+    const repeated = multiValues[flagKey]
+    if (Array.isArray(repeated) && repeated.length > 1) {
+      for (let idx = 0; idx < repeated.length; idx += 1) {
+        assertNoAsciiControlChars(repeated[idx], `--${flagKey}[${idx}]`)
+      }
+    }
   }
 
   return {
     sub,
     opts,
     flags: opts,
+    multiValues,
     positionals: opts._,
     _: opts._,
     targetDir,

@@ -253,8 +253,8 @@ export function registerMultiPlatformCases(cases) {
           currentHead: repo.headSha,
           changedFiles: ['docs/specs/261128-issue5-demo-spec.md'],
         })
-        if (!body.includes('| 条款 | 状态 | 说明 |') || !body.includes('C1')) {
-          return `MR 正文缺少同源验收清单进度表：\n${body}`
+        if (!/- \[[ x]\] C1:/.test(body)) {
+          return `MR 正文缺少原生验收清单复选框：\n${body}`
         }
         if (!body.includes('| 实证附件 | 字节数 | 校验指纹 | 实证观察摘要 | 附件展示 |')) {
           return `MR 正文缺少 5 列实证附件表：\n${body}`

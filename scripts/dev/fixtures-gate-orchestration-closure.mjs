@@ -610,9 +610,9 @@ export function registerGateOrchestrationClosureCases(cases) {
       prNumber: 19, prUrl: glUrl, prRefPrefix: '!', issues: [8],
     })
     const expectedMrLine = `- **关联 MR**：${glUrl}`
-    if (!claimGl.prCommentBody.includes(`${expectedMrLine}\n- **关联 Issue**：#8`)
+    if (claimGl.prCommentBody.includes(glUrl) || !claimGl.prCommentBody.includes('- **关联 Issue**：#8')
       || !claimGl.issueCommentBody.includes(expectedMrLine)) {
-      return `buildClaimComments 未统一关联 MR 独立行或未紧贴关联 Issue 上方：\nPR:\n${claimGl.prCommentBody}\nISS:\n${claimGl.issueCommentBody}`
+      return `buildClaimComments PR 评论应移除自指 URL 保留关联 Issue，Issue 评论应保留关联 MR 行：\nPR:\n${claimGl.prCommentBody}\nISS:\n${claimGl.issueCommentBody}`
     }
 
     const firstWithArts = buildSubmitComments({
@@ -637,26 +637,30 @@ export function registerGateOrchestrationClosureCases(cases) {
     })
 
     const expectedPrLine = `- **关联 PR**：${ghUrl}`
-    for (const [label, body, expLink] of [
-      ['first-pr', firstWithArts.prCommentBody, expectedPrLine],
-      ['first-iss', firstWithArts.issueCommentBodyFor(262), expectedPrLine],
-      ['head-pr', headUpdWithArts.prCommentBody, expectedMrLine],
-      ['head-iss', headUpdWithArts.issueCommentBodyFor(262), expectedMrLine],
-      ['rework-pr', reworkGl.prCommentBody, expectedMrLine],
-      ['rework-iss', reworkGl.issueCommentBodyFor(262), expectedMrLine],
+    for (const [label, body, isPrSide, expLink, selfUrl] of [
+      ['first-pr', firstWithArts.prCommentBody, true, expectedPrLine, ghUrl],
+      ['first-iss', firstWithArts.issueCommentBodyFor(262), false, expectedPrLine, ghUrl],
+      ['head-pr', headUpdWithArts.prCommentBody, true, expectedMrLine, glUrl],
+      ['head-iss', headUpdWithArts.issueCommentBodyFor(262), false, expectedMrLine, glUrl],
+      ['rework-pr', reworkGl.prCommentBody, true, expectedMrLine, glUrl],
+      ['rework-iss', reworkGl.issueCommentBodyFor(262), false, expectedMrLine, glUrl],
     ]) {
       if (body.includes('分支 / PR') || body.includes(`${ghUrl}）`) || body.includes(`${glUrl}）`)) {
         return `${label} 仍残留旧分支/PR 混排或 URL 后紧贴全角括号：\n${body}`
       }
-      if (!body.includes(`- **分支**：\`feat/demo\`（HEAD \``) || !body.includes(expLink)) {
-        return `${label} 缺少纯净分支行或独立关联行：\n${body}`
+      if (!body.includes('- **分支**：`feat/demo`（HEAD `')) {
+        return `${label} 缺少纯净分支行：\n${body}`
+      }
+      if (isPrSide) {
+        if (body.includes(selfUrl) || !body.includes('- **关联 Issue**：#262')) {
+          return `${label} PR 评论应移除自指自身 URL 并保留关联 Issue：\n${body}`
+        }
+      } else if (!body.includes(expLink)) {
+        return `${label} Issue 评论缺少独立关联行：\n${body}`
       }
       if (!body.includes('#### 最新实证附件与对比') || !body.includes('| 改前实证 | 改后实证 |')) {
         return `${label} 缺少最新实证附件与双列对比块：\n${body}`
       }
-    }
-    if (!firstWithArts.prCommentBody.includes(`${expectedPrLine}\n- **关联 Issue**：#262`)) {
-      return `首次提审 PR 评论关联 PR 未紧贴关联 Issue 正上方：\n${firstWithArts.prCommentBody}`
     }
     // 反面用例：无附件时零空段、不出现附件标题
     if (firstNoArts.prCommentBody.includes('#### 最新实证附件与对比')
@@ -665,29 +669,29 @@ export function registerGateOrchestrationClosureCases(cases) {
       return `无附件首次提审不应输出实证附件标题或多余空行：\n${firstNoArts.prCommentBody}`
     }
 
-    // 3) merge 与 review 双边同构且零旧标签（变更链接 / 关联变更）与零重复 URL
+    // 3) merge 与 review 双边去自指 URL（PR 评论不含自身 URL 且保留关联 Issue，Issue 评论保留单次关联 PR/MR 行）
     const mergedGh = buildMergeComments({
       prNumber: 259, prUrl: ghUrl, prRefPrefix: '#', branch: 'feat/demo', baseBranch: 'main',
       headSha: 'abc1234', mergeCommit: 'fedcba9', reviewerId: 'rev-1', linkedIssues: [262],
     })
     if (mergedGh.prCommentBody.includes('变更链接') || mergedGh.issueCommentBody.includes('变更链接')
-      || !mergedGh.prCommentBody.includes(`${expectedPrLine}\n- **关联 Issue**：#262`)
+      || mergedGh.prCommentBody.includes(ghUrl) || !mergedGh.prCommentBody.includes('- **关联 Issue**：#262')
       || !mergedGh.issueCommentBody.includes(expectedPrLine)) {
-      return `buildMergeComments 未统一关联 PR 独立行或仍残留变更链接：\nPR:\n${mergedGh.prCommentBody}\nISS:\n${mergedGh.issueCommentBody}`
+      return `buildMergeComments PR 评论应去自指 URL 保留关联 Issue，Issue 评论应保留关联 PR 独立行：\nPR:\n${mergedGh.prCommentBody}\nISS:\n${mergedGh.issueCommentBody}`
     }
 
     const revGl = buildReviewComments({
       round: 1, verdict: 'pass', baseSha: '1111111', headSha: '2222222',
       criteria: [{ id: 'C1', text: '条款一' }], criteriaStatusText: 'fail: 无 / pass: C1',
       faultInjectionText: '已注入并复绿', empiricalSummary: 'exit 0',
-      prNum: 19, prUrl: glUrl, prRefPrefix: '!',
+      prNum: 19, prUrl: glUrl, prRefPrefix: '!', linkedIssues: [262],
     })
     const prUrlHits = (revGl.prCommentBody.match(/https:\/\/gitlab\.example\/acme\/demo\/-\/merge_requests\/19/g) ?? []).length
     const issUrlHits = (revGl.issueCommentBody.match(/https:\/\/gitlab\.example\/acme\/demo\/-\/merge_requests\/19/g) ?? []).length
     if (revGl.prCommentBody.includes('关联变更') || revGl.issueCommentBody.includes('关联变更')
-      || !revGl.prCommentBody.includes(expectedMrLine) || !revGl.issueCommentBody.includes(expectedMrLine)
-      || prUrlHits !== 1 || issUrlHits !== 1) {
-      return `buildReviewComments 未双边统一关联 MR 独立行或重复输出 URL（prHits=${prUrlHits}, issHits=${issUrlHits}）：\nPR:\n${revGl.prCommentBody}\nISS:\n${revGl.issueCommentBody}`
+      || prUrlHits !== 0 || !revGl.prCommentBody.includes('- **关联 Issue**：#262')
+      || !revGl.issueCommentBody.includes(expectedMrLine) || issUrlHits !== 1) {
+      return `buildReviewComments PR 评论应零自指 URL 且输出关联 Issue，Issue 评论应单次输出关联 MR（prHits=${prUrlHits}, issHits=${issUrlHits}）：\nPR:\n${revGl.prCommentBody}\nISS:\n${revGl.issueCommentBody}`
     }
 
     return true

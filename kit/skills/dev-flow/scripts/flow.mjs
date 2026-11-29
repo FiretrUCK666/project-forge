@@ -55,7 +55,7 @@ function printHelp() {
     '  submit    [--task <id>] [--agent <id>] [--note <text>] [--host-mode <multi-agent|single-session>] [--human-approved] [--draft] [--new-pr] [--offline] [--reset-review-slot] [--json]',
     '  rework    [--task <id>] [--reopen --reason "<原因>"] [--rebut "<findingId>: <reason>"] [--json]',
     '  sync      [--task <id>] [--onto <branch>] [--probe-auth] [--json]',
-    '  merge     [--task <id>] [--reviewer-id <id>] [--method merge|squash|rebase] [--human-approved] [--reason <text>] [--skip-govern] [--json]',
+    '  merge     [--task <id>] [--reviewer-id <id>] [--method merge|squash|rebase] [--note <text>] [--human-approved] [--reason <text>] [--skip-govern] [--json]',
     '  cleanup   [--task <id>] [--preview-hash <hash>] [--confirm] [--only-review-worktree|--keep-worktree] [--keep-local-branch] [--keep-remote-branch] [--keep-branch] [--force] [--allow-outbound <路径>] [--skip-govern] [--json]',
     '  status    [--task <id>] [--all] [--json]',
     '  abort     [--task <id>] [--confirm] [--keep-branch] [--force] [--allow-outbound <路径>] [--json]',

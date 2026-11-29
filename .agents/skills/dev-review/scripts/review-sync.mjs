@@ -495,16 +495,17 @@ export async function syncReviewToGitHub({
       round, verdict, baseSha: ledger.baseSha, headSha,
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary, criteria, criteriaStatusText,
       faultInjectionText, stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList,
-      rebuttedItems, resolvedItems, prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#',
+      rebuttedItems, resolvedItems, prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: issueNums,
       artifacts: reviewArtifacts, visual: reviewVisual, securityScanSummary, reviewNotes,
       labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
     })
     const prCommentBody = formatReviewCriteriaTable(built.prCommentBody)
     const issueCommentBody = formatReviewCriteriaTable(built.issueCommentBody)
     const { stateTag } = built
+    const sharedNumberSpace = backend?.sharedIssuePrNumberSpace ?? true
     const targets = [
       ...(prNum ? [{ kind: 'pr', number: prNum }] : []),
-      ...issueNums.filter((n) => n !== prNum).map((n) => ({ kind: 'issue', number: n })),
+      ...issueNums.filter((n) => !sharedNumberSpace || n !== prNum).map((n) => ({ kind: 'issue', number: n })),
     ]
     delegatedPayloads = {
       targetRepo,

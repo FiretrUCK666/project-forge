@@ -8,7 +8,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { evaluateMasterPrdClosureState } from '../../lib/doc-substantive.mjs'
 import { evaluateCoupledSync, isSharedMasterPrd, parseCoupledSyncRules, parseDocFilename, parseDocFrontmatter } from '../../lib/docs.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
@@ -172,8 +172,7 @@ export async function handleForkFinalize({ implRoot, roots, ledger, taskId, stZ,
   const committedDiff = ledger.baseSha ? await gitRun(implRoot, ['diff', '--name-only', `${ledger.baseSha}..HEAD`]) : { ok: false, stdout: '' }
   const committedDocs = (committedDiff.stdout || '').split('\n').filter((f) => /^docs\/(?:TDD\.md|specs\/|todo\/|prd\/|archive\/)/.test(f.trim()))
   if (committedDocs.length > 0) {
-    process.stderr.write(`BLOCKED_FORK_PRIVATE_DOCS: 上游仓未接入 docs/ 体系，私有规划文件不应混入 Fork PR 提交：${committedDocs.join(', ')}\n`)
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_FORK_PRIVATE_DOCS', reason: `上游仓未接入 docs/ 体系，私有规划文件不应混入 Fork PR 提交：${committedDocs.join(', ')}`, exitCode: EXIT.FACT, extra: { committedDocs } })
   }
   const sharedForkPrd = Boolean(ledger.prdFile && isSharedMasterPrd(implRoot, ledger.prdFile, ledger.specFile))
   for (const relDoc of [ledger.todoFile, ledger.specFile, sharedForkPrd ? null : ledger.prdFile].filter(Boolean)) {
@@ -181,8 +180,7 @@ export async function handleForkFinalize({ implRoot, roots, ledger, taskId, stZ,
     if (!existsSync(docPath)) continue
     const unchecked = findUncheckedLines(readTextSafe(docPath) ?? '')
     if (unchecked.length > 0) {
-      process.stderr.write(`BLOCKED_UNCHECKED_DOC: ${relDoc} 仍有未勾选验收条目：\n${unchecked.map((u) => `  ${u}`).join('\n')}\n`)
-      return { exitCode: EXIT.ACTION }
+      return emitBlockedOutput({ opts, code: 'BLOCKED_UNCHECKED_DOC', reason: `${relDoc} 仍有未勾选验收条目：\n${unchecked.map((u) => `  ${u}`).join('\n')}`, exitCode: EXIT.ACTION, extra: { doc: relDoc, unchecked } })
     }
   }
   const privateKeepDir = join(roots.mainRoot, '.worktrees', '.state', 'private-docs', taskId)
@@ -219,14 +217,13 @@ export async function handleForkFinalize({ implRoot, roots, ledger, taskId, stZ,
   }), { createIfMissing: true, defaults: ledger })
   const res = { taskId, role: ledger.role, upstreamUsesDocs: false, privateDocsIsolated: true, relocatedPrivateDocs: relocated, finalizedHead: currentHead, coupledSyncWarnings }
   const forkFinalizeNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId}` }]
+  if (opts['strict-sync'] && coupledSyncWarnings.length > 0) {
+    return emitBlockedOutput({ opts, code: 'BLOCKED_COUPLED_SYNC', reason: `触发 AGENTS.md「改哪看哪」联动同步规则（共 ${coupledSyncWarnings.length} 组）。`, exitCode: EXIT.ACTION, extra: res, nextSteps: forkFinalizeNext, repoRoot: roots.mainRoot })
+  }
   if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, forkFinalizeNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   else {
     process.stdout.write('Fork finalize 完成（上游未接入 docs/，私有规划已安全隔离到 .worktrees/.state/private-docs/）。\n')
     printNextStep(forkFinalizeNext, { repoRoot: roots.mainRoot })
-  }
-  if (opts['strict-sync'] && coupledSyncWarnings.length > 0) {
-    process.stderr.write(`BLOCKED_COUPLED_SYNC: 触发 AGENTS.md「改哪看哪」联动同步规则（共 ${coupledSyncWarnings.length} 组）。\n`)
-    return { exitCode: EXIT.ACTION }
   }
   return { exitCode: EXIT.OK }
 }

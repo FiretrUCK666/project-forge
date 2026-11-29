@@ -251,6 +251,23 @@ export function registerGateOrchestrationClosureCases(cases) {
       if (insp.status !== 0 || !insp.stdout.includes('sib-a')) {
         return `flow inspect 文本模式未透出并发雷达活跃兄弟：status=${insp.status} stdout=${insp.stdout}`
       }
+
+      // 验证零子进程 scanWorktreeDirtyFilesFast 同时覆盖 staged / unstaged / untracked 与否定忽略规则
+      const { scanWorktreeDirtyFilesFast } = await import('../../kit/skills/lib/git-status-fast.mjs')
+      writeFileSync(join(wtAbs, '.gitignore'), '.worktrees/\n.env.*\n!.env.example\n', 'utf8')
+      writeFileSync(join(wtAbs, '.env.local'), 'SECRET=1\n', 'utf8')
+      writeFileSync(join(wtAbs, '.env.example'), 'SECRET=placeholder\n', 'utf8')
+      writeFileSync(join(wtAbs, 'src/staged.mjs'), 'export const s = 1\n', 'utf8')
+      gitSync(wtAbs, ['add', 'src/staged.mjs'])
+      const fastScan = scanWorktreeDirtyFilesFast(wtAbs)
+      if (!fastScan?.ok
+        || !fastScan.dirtyFiles.includes('src/shared.mjs')
+        || !fastScan.dirtyFiles.includes('src/brand-new.mjs')
+        || !fastScan.dirtyFiles.includes('src/staged.mjs')
+        || !fastScan.dirtyFiles.includes('.env.example')
+        || fastScan.dirtyFiles.includes('.env.local')) {
+        return `scanWorktreeDirtyFilesFast 结果不符合预期：${JSON.stringify(fastScan)}`
+      }
       return true
     } finally {
       rmTree(dir)

@@ -17,6 +17,7 @@ import { canonicalPath, gitRun, posixPath, samePath } from './git.mjs'
 import {
   readGitConfigFast, readGitObjectFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast, resolveRefShaFast,
 } from './git-fast.mjs'
+import { scanWorktreeDirtyFilesFast } from './git-status-fast.mjs'
 import { listTaskLedgers } from './ledger.mjs'
 import { checkScopeListsOverlap, collectTaskDeclaredScope, normalizeWriteScope } from './sandbox-scope.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
@@ -99,29 +100,34 @@ export function collectWorktreeChangedFilesSync(worktreeAbs, baseSha = null) {
     const p = posixPath(String(raw ?? '').trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
     if (p && !isIgnoredRadarPath(p)) files.add(p)
   }
-  try {
-    const inv = prepareExecInvocation('git', ['--no-optional-locks', 'status', '--porcelain', '-z', '-uall'], { cwd: worktreeAbs })
-    const raw = execFileSync(inv.cmd, inv.args, {
-      cwd: worktreeAbs,
-      encoding: 'utf8',
-      env: inv.env,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: RADAR_GIT_TIMEOUT_MS,
-    })
-    const tokens = String(raw ?? '').split('\0')
-    for (let i = 0; i < tokens.length; i += 1) {
-      const tok = tokens[i]
-      if (!tok || tok.length < 4) continue
-      const xy = tok.slice(0, 2)
-      const filePart = tok.slice(3)
-      addPath(filePart)
-      if ((xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') && i + 1 < tokens.length) {
-        i += 1
-        addPath(tokens[i])
+  const fastDirty = scanWorktreeDirtyFilesFast(worktreeAbs)
+  if (fastDirty?.ok) {
+    for (const p of fastDirty.dirtyFiles) addPath(p)
+  } else {
+    try {
+      const inv = prepareExecInvocation('git', ['--no-optional-locks', 'status', '--porcelain', '-z', '-uall'], { cwd: worktreeAbs })
+      const raw = execFileSync(inv.cmd, inv.args, {
+        cwd: worktreeAbs,
+        encoding: 'utf8',
+        env: inv.env,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: RADAR_GIT_TIMEOUT_MS,
+      })
+      const tokens = String(raw ?? '').split('\0')
+      for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i]
+        if (!tok || tok.length < 4) continue
+        const xy = tok.slice(0, 2)
+        const filePart = tok.slice(3)
+        addPath(filePart)
+        if ((xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') && i + 1 < tokens.length) {
+          i += 1
+          addPath(tokens[i])
+        }
       }
-    }
-  } catch { /* Fail-Soft: unborn/detached/non-git/timeout */ }
+    } catch { /* Fail-Soft: unborn/detached/non-git/timeout */ }
+  }
 
   if (baseSha && typeof baseSha === 'string' && baseSha.trim()) {
     const cleanBase = baseSha.trim()

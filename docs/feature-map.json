@@ -124,7 +124,7 @@
       ],
       "businessFlows": [
         "只读扫描目标仓生态、Git 拓扑与文档现状并输出 JSON/Markdown",
-        "按双轴五态身份判定缺口与 artifactPlan 十三项定界"
+        "按双轴五态身份判定缺口与 artifactPlan 十五项定界"
       ],
       "verificationTools": [
         {
@@ -1295,7 +1295,7 @@
       "docAnchors": [
         "docs/TDD.md#关键不变量"
       ],
-      "description": "单源统一 0/1/2/3/4 四档退出码语义及 132 个阻断码映射，禁止脚本硬编码。"
+      "description": "单源统一 0/1/2/3/4 四档退出码语义及 136 个阻断码映射，禁止脚本硬编码。"
     },
     {
       "id": "flow-truth-evidence",

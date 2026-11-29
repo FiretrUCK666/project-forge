@@ -557,6 +557,7 @@ export async function handleSubmit(opts, roots) {
     const { issueCommentBodyFor } = buildSubmitComments({
       isRework: isReworkLocal, round: nextRound, shortHead: currentHead?.slice(0, 7) ?? 'unknown', actorDisplay: submitDisplay,
       branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: null, linkedIssues: ledger.linkedIssues ?? [], recentRebuts,
+      artifacts: evidence?.artifacts ?? [], visual: evidence?.visual ?? null,
     })
     const baseState = {
       taskId, action: isReworkLocal ? 'rework-submitted' : actionFallback, round: nextRound, headSha: currentHead,
@@ -718,7 +719,8 @@ export async function handleSubmit(opts, roots) {
     const bodyRefresh = await refreshExistingPrBodyForSubmit({ backend, targetRepo, prNumber: ledger.prNumber, implRoot, taskId, ledger, policy, evidence: submitEvidence, submitDisplay, currentLogin: submitLayers.account ?? null, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual, isRework, round: nextRound, reworkSummary })
     prResult = { reusedPr: ledger.prNumber, head: shortHead, bodyRefresh }
     const reuseAction = isRework ? 'rework-submitted' : 'submitted-existing-pr'
-    commentResults.push({ target: `PR #${ledger.prNumber}`, res: await backend.postComment({ repo: targetRepo, number: ledger.prNumber, isPr: true, body: prCommentBody, statePayload: { taskId, action: reuseAction, round: nextRound, ...submitStateIdentity, headSha: currentHead } }) })
+    const changeTargetLabel = `${(backend.prRefPrefix ?? '#') === '!' ? 'MR !' : 'PR #'}${ledger.prNumber}`
+    commentResults.push({ target: changeTargetLabel, res: await backend.postComment({ repo: targetRepo, number: ledger.prNumber, isPr: true, body: prCommentBody, statePayload: { taskId, action: reuseAction, round: nextRound, ...submitStateIdentity, headSha: currentHead } }) })
     for (const iss of ledger.linkedIssues ?? []) {
       commentResults.push({ target: `Issue #${iss}`, res: await backend.postComment({ repo: targetRepo, number: iss, body: issueCommentBodyFor(iss), statePayload: { taskId, action: reuseAction, round: nextRound, ...submitStateIdentity, prNumber: ledger.prNumber, headSha: currentHead } }) })
     }

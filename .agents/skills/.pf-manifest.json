@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-29T02:32:35.747Z",
+  "installedAt": "2026-11-29T03:11:52.775Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -37,13 +37,13 @@
       "sha256": "3e39303db8f09af674a22b42251d817a0b8348c18a2371b27bdd9f783aefab50"
     },
     "dev-flow/scripts/flow-inspect.mjs": {
-      "sha256": "5c2288d2eeacaaf8c62f3369a471e3d49f8e7bd78dc5444d133e13d86345c702"
+      "sha256": "3c258131fe681aaa0100df0bbeb6db8336e471ae5c253ea20b7efc6448dc1c5e"
     },
     "dev-flow/scripts/flow-intake.mjs": {
       "sha256": "16fd20c5e9fe3adda570c64d89428081f54d80e5e6dcb4321cba216798bc6897"
     },
     "dev-flow/scripts/flow-issue-core.mjs": {
-      "sha256": "a2fb7a00ac0659d060832830fe5b593617ee82b584cc42c5d227f6000b0ab3bf"
+      "sha256": "25bfa56f2f8be97dd5095c96f9afb0c45ef43e7fe2e1a1f638c52cf36354da78"
     },
     "dev-flow/scripts/flow-issues.mjs": {
       "sha256": "81fa64d18a96195a4e86175b37f6c896654dd11429f81f2bf0dd7cfc94e5ab16"
@@ -52,13 +52,13 @@
       "sha256": "bfb55659e0dfb9c36197a4bc99e2c739bf81508402312db3f165004fcf2ee7ae"
     },
     "dev-flow/scripts/flow-lifecycle-helpers.mjs": {
-      "sha256": "3364befe49f05c13a75f4ce0b68f1c83d2293a58eab2b37dde1f94a687d796ae"
+      "sha256": "6381eb730b689240dd4616930a3a5e76ec5ca8da4d8f5a947cf0f5b60adf32d1"
     },
     "dev-flow/scripts/flow-lifecycle-hooks.mjs": {
       "sha256": "e8479755b2050377d2c48ba57400f29119766967a1df3c953334ee617e627ee5"
     },
     "dev-flow/scripts/flow-lifecycle.mjs": {
-      "sha256": "611128aab1fbc23e0a3dc44ed56343981e9d616bab58ee7cf9175a71964169ec"
+      "sha256": "d057d72968a67124f1c87a72b659a2da32f9a616ff887209a246eecd1febff9c"
     },
     "dev-flow/scripts/flow-merge-claim.mjs": {
       "sha256": "45d0765b60111ef305c705c11ec51b5acec5e58249bb8ab4742d6162a105bc78"
@@ -217,7 +217,7 @@
       "sha256": "065864dc8e7d2128b1fbd8c32b8cab7447653ba4b392b147e527e5bad832d477"
     },
     "lib/concurrency-radar.mjs": {
-      "sha256": "7a35993a31d44b9d2510490a497717f1ac3ecd6454341b195f7235e070f55e6a"
+      "sha256": "f43dd57963655133dd79a3ad096e845f5d45c9a7867aa1e9e103b386aace8d66"
     },
     "lib/context-brief.mjs": {
       "sha256": "2f8b366c6cf50a982fb31eaf884b48d9984fd2d8235ea9ac16dbdfea1e11fb34"
@@ -304,7 +304,7 @@
       "sha256": "e71830d12e709d5fa3a29ab484d7ccb0f2b7d427dbc353b6d7874ad6ad988a48"
     },
     "lib/exit-codes.mjs": {
-      "sha256": "94c44afee8e2cbd994460ba932e48b07cf848477d70a27fb5e9257ec901ac897"
+      "sha256": "4a5303ea3d54e586f00a81c9be1abdfc1a48d743e6688cf607ecf93433fd4d33"
     },
     "lib/feature-map-graph.mjs": {
       "sha256": "71fc050c181d7458ea5afa9e7443d9c06173cf270997e386c45fcb702e2bafcf"
@@ -334,7 +334,7 @@
       "sha256": "abae30e4f9a6947823c2ac2912fab0e5801f11b75c5932cf9959d379ffa5c24f"
     },
     "lib/git-status-fast.mjs": {
-      "sha256": "cbc8eb828ddfa39b454bfbe5dc03851821783380b7c2a30a355cdb09202dc397"
+      "sha256": "028f2229be63e0de53d040f19c39ad4708128ea591cedb3be1c9e18c6c3d9f1b"
     },
     "lib/git-worktree-env.mjs": {
       "sha256": "80f86d18f6b6d1c57090067cc73e06ca9cc42fac8e42a61bf73ac577e6cb0086"

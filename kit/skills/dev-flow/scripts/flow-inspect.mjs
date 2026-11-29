@@ -78,8 +78,8 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
     : null
   const fastWtList = hasLinkedWorktrees ? readWorktreeListFast(mainRoot, roots.gitDir) : null
 
-  const [statusRes, remoteRes, configRes, sysCfgMap, logRes, refsRes, wtRes] = roots.isGit
-    ? await Promise.all([
+  const gitBatchPromise = roots.isGit
+    ? Promise.all([
         canFastStatus
           ? Promise.resolve(null)
           : gitRunBuffer(workRoot, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']),
@@ -94,7 +94,9 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
         needRefsExec ? gitRun(mainRoot, ['for-each-ref', '--format=%(refname)\t%(symref:short)', 'refs/heads', 'refs/remotes/origin']) : Promise.resolve(null),
         hasLinkedWorktrees && !fastWtList ? gitRun(mainRoot, ['--no-optional-locks', 'worktree', 'list', '--porcelain']) : Promise.resolve(null),
       ])
-    : [{ ok: false, stdout: '' }, { ok: false, stdout: '' }, null, null, { ok: false, stdout: '' }, null, null]
+    : Promise.resolve([{ ok: false, stdout: '' }, { ok: false, stdout: '' }, null, null, { ok: false, stdout: '' }, null, null])
+  const concurrencyRadar = projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: [] })
+  const [statusRes, remoteRes, configRes, sysCfgMap, logRes, refsRes, wtRes] = await gitBatchPromise
 
   const stParsed = canFastStatus
     ? { head: fastHead.oid, branch: fastHead.detached ? '(detached)' : fastHead.branch, dirty: null, conflicts: [] }
@@ -238,7 +240,7 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
     activeTasks: listTaskLedgers(mainRoot, { includeTerminal: false }).map((t) => ({
       taskId: t.taskId, slug: t.slug, status: t.status, branch: t.branch, worktreePath: t.worktreePath, prNumber: t.prNumber,
     })),
-    concurrencyRadar: projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: (stParsed.entries ?? []).map((e) => e.file) }),
+    concurrencyRadar,
     inputs: { issues: fetchedIssues, prs: fetchedPrs, milestones: graph.milestones ?? [], unknown: graph.unknown, reuseExistingPr, issueGraph: analyzeIssueDependencies(fetchedIssues), graph },
   }
 }

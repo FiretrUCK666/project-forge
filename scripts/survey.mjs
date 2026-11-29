@@ -728,8 +728,12 @@ async function runSurveyCli(argv, surveyFn) {
     const out = format === 'markdown'
       ? (await import('./lib/render.mjs')).toMarkdown(facts)
       : `${JSON.stringify(facts, null, 2)}\n`
-    const { writeCliOutput } = await import('../kit/skills/lib/cli.mjs')
-    writeCliOutput(out, outPath)
+    if (outPath) {
+      const { writeCliOutput } = await import('../kit/skills/lib/cli.mjs')
+      writeCliOutput(out, outPath)
+    } else {
+      process.stdout.write(out)
+    }
     return 0
   } catch (err) {
     process.stderr.write(`勘察失败：${err instanceof Error ? err.message : String(err)}\n`)

@@ -57,7 +57,7 @@ export async function scanProjectStaticFacts(root) {
 
   const agentsText = docs?.agents ? (textByRel.get(docs.agents.file) ?? readTextSafe(join(root, docs.agents.file)) ?? '') : ''
   const tddText = docs?.tdd ? (textByRel.get(docs.tdd) ?? readTextSafe(join(root, docs.tdd)) ?? '') : ''
-  const docGraph = buildDocGraph(root, { files: relFiles, agentsText, authoritativeTddPath: docs?.tdd ?? null })
+  const docGraph = buildDocGraph(root, { files: relFiles, dirs: dirSet, textByRel, agentsText, authoritativeTddPath: docs?.tdd ?? null })
 
   return {
     rawWs,

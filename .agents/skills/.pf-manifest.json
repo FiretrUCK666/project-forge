@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-29T07:44:23.458Z",
+  "installedAt": "2026-11-29T08:48:08.883Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -204,8 +204,11 @@
     "dev-verify-tools/scripts/verify-tools.mjs": {
       "sha256": "c3aca7d14d964b3065ba0113bd4ae2c69957f86ffbc13893adf81f5646101528"
     },
+    "lib/architecture-map-verify.mjs": {
+      "sha256": "7ff7df7b6c1640c72a5b1d023bc0d0f29411853d11f23942af59c055d76eb18e"
+    },
     "lib/architecture-map.mjs": {
-      "sha256": "62e51aeed0d8ed5a9c327654867b14aefd9b45e97e3e92639d0bb7c43c407f1e"
+      "sha256": "b904e3c133cec5ec266093834d0c7198061b2002bc2b9f2a6175d6e596ae853e"
     },
     "lib/cli.mjs": {
       "sha256": "e6e1464970368934539cacd6fda12c10cbe29cabc7cc06d1f9e0e780da9462d2"
@@ -256,7 +259,7 @@
       "sha256": "fd271f7b6f55bcccf1568bca7c6eeaeea04f27882c598ed6ee491388c231ea00"
     },
     "lib/doc-graph.mjs": {
-      "sha256": "3cd21fe8de128f47e05b413828b3de24349e57320cd11743161e743ac60da01a"
+      "sha256": "0b166e59332a75c27938f14ad75e7825bcf742aecf1442f2900d7f523adada7b"
     },
     "lib/doc-locator.mjs": {
       "sha256": "90ad650aea389d485801fb6dd0fadeeda8aabf3af4080fff0cc2d97172abf8b9"

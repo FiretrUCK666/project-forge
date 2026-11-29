@@ -11,7 +11,6 @@ import { readTextSafe } from './text.mjs'
 import { parseMarkers } from './protocol.mjs'
 import { detectTrackedBuildArtifacts } from './agents-defaults.mjs'
 import { COMMAND_DISPLAY_MAX_BYTES, splitCommandSegments, truncateCommandForDisplay } from '../../kit/skills/lib/command-lex.mjs'
-import { writeCliOutput } from '../../kit/skills/lib/cli.mjs'
 import { parseDocFrontmatter } from '../../kit/skills/lib/doc-frontmatter.mjs'
 import { matchGlob } from '../../kit/skills/lib/git-core.mjs'
 
@@ -404,7 +403,12 @@ export async function runReviewCli(argv, reviewFn) {
         results: result.results,
       }, null, 2)}\n`
       : `${renderReviewReport(result, parsed.strict)}\n`
-    writeCliOutput(outText, parsed.outPath)
+    if (parsed.outPath) {
+      const { writeCliOutput } = await import('../../kit/skills/lib/cli.mjs')
+      writeCliOutput(outText, parsed.outPath)
+    } else {
+      process.stdout.write(outText)
+    }
 
     if (result.missing.length > 0) return 1
     if (parsed.strict && result.pending.length > 0) return 2

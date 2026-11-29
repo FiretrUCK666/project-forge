@@ -10,8 +10,11 @@ import * as protocol from './protocol.mjs'
 import { isMacMetadataName, readJsonSafe, readTextSafe } from './text.mjs'
 import { scanNeutralCiSteps } from '../../kit/skills/lib/profile-sniffer.mjs'
 import { isManagedPlanDoc } from '../../kit/skills/lib/doc-frontmatter.mjs'
-import { ARCHITECTURE_MAP_REL, verifyArchitectureMapSync } from '../../kit/skills/lib/architecture-map.mjs'
-import { FEATURE_MAP_REL } from '../../kit/skills/lib/feature-map.mjs'
+import {
+  ARCHITECTURE_MAP_REL,
+  DEFAULT_FEATURE_MAP_REL as FEATURE_MAP_REL,
+  verifyArchitectureMapFast as verifyArchitectureMapSync,
+} from '../../kit/skills/lib/architecture-map-verify.mjs'
 import { discoverDesignDocs } from '../../kit/skills/lib/profile.mjs'
 
 const { LIKELY_DEFAULT_BRANCHES } = protocol

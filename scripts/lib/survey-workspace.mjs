@@ -418,10 +418,8 @@ function collectWorkspaceWalk(root, opts = {}) {
     : undefined
 
   const maxDepth = Number.isFinite(opts.maxDepth) ? opts.maxDepth : 64
-  const indexFast = !Number.isFinite(opts.maxFiles) ? readGitIndexFast(root) : null
-  const maxFiles = Number.isFinite(opts.maxFiles)
-    ? opts.maxFiles
-    : (indexFast ? Math.max(200000, indexFast.length + 50000) : 200000)
+  let maxFiles = Number.isFinite(opts.maxFiles) ? opts.maxFiles : 200000
+  let gitIndexChecked = Number.isFinite(opts.maxFiles)
   const files = []
   const dirs = []
   const nestedRepos = []
@@ -431,6 +429,12 @@ function collectWorkspaceWalk(root, opts = {}) {
   let truncated = false
 
   const walk = (dir, depth, relPrefix) => {
+    if (files.length >= maxFiles && !gitIndexChecked) {
+      gitIndexChecked = true
+      const dot = inspectDotGitFast(root)
+      const idx = dot ? readGitIndexFast(dot.workGitDir, dot.isSha256) : null
+      if (idx && idx.length + 50000 > maxFiles) maxFiles = idx.length + 50000
+    }
     if (depth > maxDepth || files.length >= maxFiles) { truncated = true; return }
     if (depth === 0) {
       let realDir = dir

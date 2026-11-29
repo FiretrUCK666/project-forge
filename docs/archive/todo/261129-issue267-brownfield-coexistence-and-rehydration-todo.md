@@ -5,7 +5,7 @@ status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 267
-pr: null
+pr: 269
 branch: feat/brownfield-coexistence-and-rehydration
 owner: plan-slice-d-coexistence
 plan_mode: autonomous
@@ -29,7 +29,7 @@ related_spec: ../specs/261129-issue267-brownfield-coexistence-and-rehydration-sp
 | 任务编号 | `brownfield-coexistence-and-rehydration` |
 | 负责人 / 审批 | plan-slice-d-coexistence / `false` |
 | 规划态 | `autonomous`（需求、源码锚点与 C1–C8 已全部锁定，待独立 Critique 与 `approve` 后实施） |
-| 关联 Issue / PR / SPEC | #267 / 未关联 / `docs/archive/specs/261129-issue267-brownfield-coexistence-and-rehydration-spec.md` |
+| 关联 Issue / PR / SPEC | #267 / #269 / `docs/archive/specs/261129-issue267-brownfield-coexistence-and-rehydration-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交，再运行 `node .agents/skills/dev-plan/scripts/doc-plan.mjs audit --file docs/archive/specs/261129-issue267-brownfield-coexistence-and-rehydration-spec.md`。
 

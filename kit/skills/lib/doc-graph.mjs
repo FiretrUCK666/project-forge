@@ -392,17 +392,17 @@ export function accountActiveDocs(repoRoot, options = {}) {
   const agentsText = options.agentsText ?? (readTextSafe(join(root, 'AGENTS.md')) ?? '')
   const decisionMap = options.decisionMap ?? parseLocalDecisionMap(agentsText)
   const localLists = parseAgentsProfileDocLists(agentsText)
-  let rawFiles
-  let walkedDirs = null
+  let rawFiles, walkedDirs = null
   if (Array.isArray(options.files) && options.files.length > 0) {
     rawFiles = options.files.map((f) => normRel(f?.rel ?? f)).filter(Boolean)
+    if (options.dirs instanceof Set) walkedDirs = new Set(['.', ...options.dirs])
   } else {
     const walked = walkRepoActiveFiles(root, transientRe)
     rawFiles = walked.files
     walkedDirs = walked.walkedDirs
   }
   const fileSet = new Set(rawFiles)
-  const textCache = new Map()
+  const textCache = options.textByRel instanceof Map ? new Map(options.textByRel) : new Map()
   const readCached = (rel) => {
     if (textCache.has(rel)) return textCache.get(rel)
     const abs = join(root, rel)

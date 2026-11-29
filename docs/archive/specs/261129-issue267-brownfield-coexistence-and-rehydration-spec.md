@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-29
 updated: 2026-11-29
 issue: 267
-pr: null
+pr: 269
 branch: feat/brownfield-coexistence-and-rehydration
 owner: plan-slice-d-coexistence
 plan_mode: autonomous
@@ -30,7 +30,7 @@ scope_files: [kit/skills/lib/session-orient.mjs, kit/skills/dev-flow/scripts/flo
 | 当前状态 | `implemented` |
 | 规划级别 | `L3`（跨模块治理引擎、协作流与多平台模板契约改造；经独立 Critique 与 `approve` 后实施） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
-| 分支 / Issue / PR | `feat/brownfield-coexistence-and-rehydration` / #267 / 未关联 |
+| 分支 / Issue / PR | `feat/brownfield-coexistence-and-rehydration` / #267 / #269 |
 | 负责人 / 内审状态 | plan-slice-d-coexistence / `passed` |
 | 规划态 | `autonomous`（需求边界、根因行号与 C1–C8 判据已全部冻结，无待拍板问题） |
 | 关联 PRD / Todo | 无（独立 L3 切片 D） / `docs/archive/todo/261129-issue267-brownfield-coexistence-and-rehydration-todo.md` |

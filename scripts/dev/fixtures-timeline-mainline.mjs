@@ -487,11 +487,34 @@ export function registerTimelineMainlineCases(cases) {
             }
           }
         }
+        let navSeq = 0
+        const navigateAndWaitReady = async (filePath, readySelector, timeoutMs = 8000) => {
+          navSeq += 1
+          const url = `${pathToFileURL(filePath).href}?v=${navSeq}`
+          const startIdx = cdp.events.length
+          await cdp.send('Page.navigate', { url })
+          const deadline = Date.now() + timeoutMs
+          let loaded = false
+          while (Date.now() < deadline) {
+            if (!loaded) {
+              loaded = cdp.events.slice(startIdx).some((e) => e.method === 'Page.loadEventFired')
+            }
+            const ok = await evalCdp(cdp, `Boolean(document.readyState === 'complete' && document.querySelector(${JSON.stringify(readySelector)}))`).catch(() => false)
+            if (loaded && ok) {
+              await evalCdp(cdp, 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))').catch(() => {})
+              return true
+            }
+            await pauseMs(30)
+          }
+          return false
+        }
+        await cdp.send('Page.enable')
 
         // A. 桌面 1280x800 打开 architecture-map 并切至 timeline
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
-        await cdp.send('Page.navigate', { url: pathToFileURL(archPath).href })
-        await pauseMs(220)
+        if (!(await navigateAndWaitReady(archPath, '[data-diagram-tab="timeline"]'))) {
+          return 'CDP 加载 architecture-map 超时，未等到 timeline 页签就绪'
+        }
         const deskRes = await evalCdp(cdp, `(async () => {
           const btn = document.querySelector('[data-diagram-tab="timeline"]');
           if (!btn) return { err: 'missing timeline tab' };
@@ -591,8 +614,9 @@ export function registerTimelineMainlineCases(cases) {
 
         // B. 移动端 390x844 验证可读字号 >= 11px 与零溢出
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
-        await cdp.send('Page.navigate', { url: pathToFileURL(archPath).href })
-        await pauseMs(220)
+        if (!(await navigateAndWaitReady(archPath, '[data-diagram-tab="timeline"]'))) {
+          return 'CDP 移动视口加载 architecture-map 超时，未等到 timeline 页签就绪'
+        }
         const mobRes = await evalCdp(cdp, `(async () => {
           document.querySelector('[data-diagram-tab="timeline"]').click();
           await new Promise(r => setTimeout(r, 80));
@@ -613,8 +637,9 @@ export function registerTimelineMainlineCases(cases) {
 
         // C. Living Visual Brief: timeline <-> brief <-> architecture 跨页 st.title 零残留
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
-        await cdp.send('Page.navigate', { url: pathToFileURL(briefPath).href })
-        await pauseMs(220)
+        if (!(await navigateAndWaitReady(briefPath, '[data-tab-target="architecture"]'))) {
+          return 'CDP 加载 Living Visual Brief 超时，未等到视图切换按钮就绪'
+        }
         const briefRes = await evalCdp(cdp, `(async () => {
           const st = document.getElementById('route-status-text');
           document.querySelector('[data-tab-target="architecture"]').click();
@@ -637,8 +662,9 @@ export function registerTimelineMainlineCases(cases) {
         }
 
         // D. 窄画布 (2 卡片) 桌面 1280x800 实测不放大畸变（sc <= 1.25）且水平居中
-        await cdp.send('Page.navigate', { url: pathToFileURL(narrowPath).href })
-        await pauseMs(200)
+        if (!(await navigateAndWaitReady(narrowPath, '[data-diagram-tab="timeline"]'))) {
+          return 'CDP 加载窄画布时间线超时，未等到 timeline 页签就绪'
+        }
         const narrowCdp = await evalCdp(cdp, `(async () => {
           document.querySelector('[data-diagram-tab="timeline"]').click();
           await new Promise(r => setTimeout(r, 80));

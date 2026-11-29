@@ -692,13 +692,13 @@ export async function runLifecycleVisualBriefHook({ stage, mainRoot, implRoot, t
 export async function refreshExistingPrBodyForSubmit({
   backend, targetRepo, prNumber, implRoot, taskId, ledger, policy, evidence,
   submitDisplay = '', currentLogin = null, visualFilesChanged = [], visualVerifiedOnHead = false, currentHead = '', changedFiles = [],
-  isRework = false, round = 1, reworkSummary = '',
+  isRework = false, round = 1, reworkSummary = '', remoteTarget = null, issueContext = null,
 } = {}) {
   return refreshPrSurface({
     stage: isRework ? 'reworked' : 'submitted',
     backend, targetRepo, prNumber, implRoot, taskId, ledger, policy, evidence,
     submitDisplay, currentLogin, visualFilesChanged, visualVerifiedOnHead,
-    headSha: currentHead, changedFiles, round, reworkSummary, fullPrHydrate: true,
+    headSha: currentHead, changedFiles, round, reworkSummary, fullPrHydrate: true, remoteTarget, issueContext,
   })
 }
 

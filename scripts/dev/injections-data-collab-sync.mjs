@@ -62,9 +62,9 @@ export const INJECTIONS_COLLAB_SYNC = [
   },
   {
     id: 'I_CS7',
-    what: 'pr-template-hydrate.mjs: mergeSelfCheckSection 重置人类已勾选 [x] 条目',
-    file: 'kit/skills/lib/pr-template-hydrate.mjs',
-    alsoDropIn: ['.agents/skills/lib/pr-template-hydrate.mjs'],
+    what: 'pr-selfcheck.mjs: mergeSelfCheckSection 重置人类已勾选 [x] 条目',
+    file: 'kit/skills/lib/pr-selfcheck.mjs',
+    alsoDropIn: ['.agents/skills/lib/pr-selfcheck.mjs'],
     from: '    if (parsed && !parsed.checked && existingChecked.has(parsed.label)) {',
     to: '    if (false && parsed && !parsed.checked && existingChecked.has(parsed.label)) {',
     expect: 'C5：mergeRefreshedPrBody 围栏感知幂等刷新、保护手写段与自查勾选、纯手写零覆盖与 submit 自动刷新',

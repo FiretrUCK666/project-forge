@@ -663,6 +663,7 @@
         "kit/skills/lib/gate-receipt.mjs",
         "kit/skills/lib/sandbox-scope.mjs",
         "kit/skills/dev-flow/scripts/flow-sandbox.mjs",
+        "kit/skills/lib/pr-selfcheck.mjs",
         "kit/skills/lib/pr-template-hydrate.mjs",
         "kit/skills/lib/issue-quality.mjs",
         "kit/skills/lib/issue-template-hydrate.mjs",

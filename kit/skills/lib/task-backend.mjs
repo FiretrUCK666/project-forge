@@ -73,17 +73,18 @@ export class RemoteApiBackend {
   }
 
   async claimTask({
-    taskId, issue, issues, prNumber, prUrl = null, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch,
+    taskId, issue, issues, issueContext = [], remoteTarget = null, prNumber, prUrl = null, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch,
     takeover = false, reason = '', previousActor = null, previousAccount = null, previousVerifiedPlatformLogin = false, previousAgent = null, labels = ['in-progress'],
   } = {}) {
     const issueList = Array.isArray(issues) ? issues : (issue !== undefined && issue !== null ? [issue] : [])
     const repo = this.targetRepo
     const results = []
+    const effRemote = remoteTarget ?? { providerId: this.providerId, repoSlug: this.targetRepo, apiBaseUrl: this.apiBaseUrl }
     const rendered = buildClaimComments({
       action: takeover ? 'takeover' : 'claim',
       taskId, account, verifiedPlatformLogin, agent, actor, actorDisplay, branch,
       previousActor, previousAccount, previousVerifiedPlatformLogin, previousAgent,
-      reason, issues: issueList, prNumber, prUrl, prRefPrefix: this.prRefPrefix, capabilities: this.capabilities,
+      reason, issues: issueList, issueContext, remoteTarget: effRemote, prNumber, prUrl, prRefPrefix: this.prRefPrefix, capabilities: this.capabilities,
     })
     const effectiveAgent = agent ?? actor ?? null
     const baseState = {
@@ -110,13 +111,14 @@ export class RemoteApiBackend {
     return { ok: true, results, prResult }
   }
 
-  async releaseTask({ taskId, issue, issues, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch, reason = '' } = {}) {
+  async releaseTask({ taskId, issue, issues, issueContext = [], remoteTarget = null, actor, actorDisplay, account = null, verifiedPlatformLogin = false, agent = null, branch, reason = '' } = {}) {
     const issueList = Array.isArray(issues) ? issues : (issue !== undefined && issue !== null ? [issue] : [])
     const repo = this.targetRepo
     const results = []
+    const effRemote = remoteTarget ?? { providerId: this.providerId, repoSlug: this.targetRepo, apiBaseUrl: this.apiBaseUrl }
     const rendered = buildClaimComments({
       action: 'release', taskId, account, verifiedPlatformLogin, agent, actor, actorDisplay,
-      branch, reason, issues: issueList, capabilities: this.capabilities,
+      branch, reason, issues: issueList, issueContext, remoteTarget: effRemote, capabilities: this.capabilities,
     })
     const effectiveAgent = agent ?? actor ?? null
     for (const num of issueList) {

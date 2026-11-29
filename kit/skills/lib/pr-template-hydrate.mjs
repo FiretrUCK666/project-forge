@@ -15,6 +15,7 @@ import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
 import { evaluateObservationSubstance, formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 import { formatWorkTitle } from './escalation.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
+import { getLocalIssue } from './local-issues.mjs'
 import {
   assertWellFormedMarkdownBody,
   extractHeadlessSummary,
@@ -29,6 +30,14 @@ import {
   resolvePrimaryPlanDocOrder,
 } from './master-criteria-sync.mjs'
 import { PR_TEMPLATE_DIRS, PR_TEMPLATE_PATHS } from './platform-registry.mjs'
+import {
+  buildFallbackSelfCheckSection,
+  formatFileSample,
+  formatRichIssueRefList,
+  mergeSelfCheckSection,
+  projectDynamicSelfCheckSection,
+  resolveIssueLinkMetadata,
+} from './pr-selfcheck.mjs'
 
 export {
   assertWellFormedMarkdownBody,
@@ -198,7 +207,7 @@ function formatDurationMs(ms) {
  * 渲染 PR「验证证据」：门禁表格 + 验证基线 + 结构化实证摘要与附件清单。
  * 实证附件与视觉核验那几行统一由 `empirical-artifacts.mjs` 产出，本函数只负责门禁表格。
  */
-export function buildVerificationEvidenceSection({ evidence, ledger, shortHead, visualFilesChanged = [], visualVerifiedOnHead = false }) {
+export function buildVerificationEvidenceSection({ evidence, ledger, policy = null, shortHead, visualFilesChanged = [], visualVerifiedOnHead = false, visualView = null }) {
   const rows = []
   const gates = evidence?.gates && typeof evidence.gates === 'object' ? evidence.gates : null
   const labelMap = { gate: 'merge-gate', full: 'full-test', smoke: 'smoke-verify', quick: 'quick-test', docStatic: 'doc-static' }
@@ -230,7 +239,7 @@ export function buildVerificationEvidenceSection({ evidence, ledger, shortHead, 
   if (e2eSummary) lines.push(`- **E2E 运行观察**：${e2eSummary}`)
   lines.push(...formatArtifactEvidenceLines({
     records: Array.isArray(evidence?.artifacts) ? evidence.artifacts : [],
-    visual: buildVisualEvidenceView({ evidence, ledger, visualFilesChanged, visualVerifiedOnHead }),
+    visual: visualView ?? buildVisualEvidenceView({ evidence, ledger, policy, visualFilesChanged, visualVerifiedOnHead }),
   }))
   return lines.join('\n')
 }
@@ -242,9 +251,11 @@ export function buildVerificationEvidenceSection({ evidence, ledger, shortHead, 
  * `visualVerifiedOnHead` 只用来区分「声明了核验」与「什么都没声明」，绝不拿它推断证据形态
  * ——一个布尔值证明不了附件存在，也替代不了观察原文。
  */
-function buildVisualEvidenceView({ evidence, ledger, visualFilesChanged = [], visualVerifiedOnHead = false }) {
-  const uiFiles = (Array.isArray(visualFilesChanged) ? visualFilesChanged : [])
-    .map((f) => posixPath(String(f ?? '')).trim()).filter(Boolean).sort()
+function buildVisualEvidenceView({ evidence, ledger, policy = null, visualFilesChanged = [], visualVerifiedOnHead = false }) {
+  const uiFiles = [...new Set([
+    ...(Array.isArray(visualFilesChanged) ? visualFilesChanged : []),
+    ...(Array.isArray(policy?.visualFilesChanged) ? policy.visualFilesChanged : []),
+  ].map((f) => posixPath(String(f ?? '')).trim()).filter(Boolean))].sort()
   if (uiFiles.length === 0) return null
   const stored = evidence?.visual && typeof evidence.visual === 'object' ? evidence.visual : null
   const records = Array.isArray(evidence?.artifacts) ? evidence.artifacts : []
@@ -286,102 +297,11 @@ function removeSectionByHeading(md, headingTitle) {
   return cur
 }
 
-const DOC_SYNC_FILE_RE = /^(?:README(?:\.[A-Za-z-]+)?\.md|AGENTS\.md|CONTRIBUTING\.md|RELEASING\.md|CHANGELOG\.md|ARCHITECTURE\.md|SKILL\.md|docs\/.*\.md|references\/.*\.md)$/i
-const FIXTURE_OR_TEST_FILE_RE = /(?:^|\/)(?:fixtures(?:-[^/]+)?\.[^/]+|injections-data(?:-[^/]+)?\.[^/]+|[^/]*coverage[^/]*\.[^/]+|[^/]+\.(?:test|spec)\.[^/]+|[^/]+_test\.[^/]+|test_[^/]+\.[^/]+)$/i
-
-function formatFileSample(list, limit = 3, unit = '项') {
-  const shown = list.slice(0, limit).map((f) => `\`${f}\``).join('、')
-  return list.length > limit ? `${shown} 等 ${list.length} ${unit}` : shown
-}
-
-function collectPassedGateLabels(evidence, ledger, verifyPassed) {
-  const gates = evidence?.gates && typeof evidence.gates === 'object' ? evidence.gates : null
-  const labelMap = { gate: 'merge-gate', full: 'full-test', smoke: 'smoke-verify', quick: 'quick-test', docStatic: 'doc-static' }
-  const out = []
-  if (gates) {
-    for (const key of ['gate', 'full', 'smoke', 'quick', 'docStatic']) {
-      const g = gates[key]
-      if (!g || g.status === 'skipped-explicit-none') continue
-      if (g.exitCode === 0 && g.ok !== false && g.succeeded !== false) out.push(labelMap[key] ?? key)
-    }
-  }
-  if (out.length === 0 && verifyPassed) {
-    const mode = String(ledger?.verifiedMode ?? '').trim()
-    out.push(labelMap[mode] ?? (mode || 'verify'))
-  }
-  return out
-}
-
-function updateChecklistByEvidence(md, {
-  verifyPassed, finalized, hasNoSecrets, shortHead = 'HEAD',
-  changedFiles = [], evidence = null, policy = null, ledger = null,
-}) {
-  const normFiles = (Array.isArray(changedFiles) ? changedFiles : []).map((f) => posixPath(String(f ?? '')).trim()).filter(Boolean)
-  const passedGates = collectPassedGateLabels(evidence, ledger, verifyPassed)
-  const gateWeakened = Boolean(
-    policy?.gateWeakened
-    || (Array.isArray(policy?.gateWeakeningFindings) && policy.gateWeakeningFindings.length > 0),
-  )
-  const touchedDocs = normFiles.filter((f) => DOC_SYNC_FILE_RE.test(f))
-  const touchedFixtures = normFiles.filter((f) => FIXTURE_OR_TEST_FILE_RE.test(f))
-  const archivedDocs = [...new Set([
-    ledger?.archivedPrdFile,
-    ledger?.archivedSpecFile,
-    ledger?.archivedTodoFile,
-    ...normFiles.filter((f) => f.startsWith('docs/archive/')),
-  ].filter(Boolean))]
-  const caseType = Number(ledger?.caseType ?? 3)
-
-  const rewriteSelfCheckLine = (full, label) => {
-    const t = String(label).trim()
-    if (/(?:弱化.*门禁|跳过测试|weaken.*gate|skip.*test)/i.test(t)) {
-      if (gateWeakened) return `- [ ] ${t}（检出疑似弱化门禁或跳过测试项，须人工审阅确认）`
-      if (verifyPassed) return `- [x] ${t}（静态扫描未检出弱化门禁或跳过测试）`
-      return full
-    }
-    if (/(?:双向夹具|正反双向|fixtures|coverage|单测|回归测试|test\s+cases?)/i.test(t)) {
-      if (touchedFixtures.length > 0) return `- [x] ${t}（已补/更新：${formatFileSample(touchedFixtures, 3, '项')}）`
-      return full
-    }
-    if (/(?:敏感|凭据|密钥|本机路径|\b(?:secrets?|credentials?|tokens?|keys?)\b)/i.test(t)) {
-      if (!hasNoSecrets) return full
-      const archNote = archivedDocs.length > 0
-        ? `已归档：${formatFileSample(archivedDocs, 3, '份')}`
-        : (caseType <= 2 ? `Case ${caseType} 无规划文档归档` : (finalized ? '已完成归档同步' : '待归档同步'))
-      const checked = archivedDocs.length > 0 || caseType <= 2 || finalized
-      return `${checked ? '- [x]' : '- [ ]'} ${t}（${archNote}；静态卫生校验 0 阻塞）`
-    }
-    if (/(?:验证|测试|门禁|构建|全绿|通过|\b(?:test|tests|verify|verified|check|checks|gate|build|ci|lint|pass|passed|green)\b)/i.test(t)) {
-      if (!verifyPassed) return full
-      return `- [x] ${t}（已实证：${passedGates.join(' / ')} 退出码 0 @ \`${shortHead}\`）`
-    }
-    if (/(?:文档|Todo|SPEC|README|TDD|AGENTS|归档|\b(?:docs?|documentation|spec|todo|readme|tdd|archived?|changelog)\b)/i.test(t)) {
-      if (touchedDocs.length > 0) return `- [x] ${t}（已同步：${formatFileSample(touchedDocs, 4, '份')}）`
-      if (finalized && archivedDocs.length > 0) return `- [x] ${t}（已归档：${formatFileSample(archivedDocs, 3, '份')}）`
-      if (finalized) return `- [x] ${t}（已完成核对与归档）`
-      return full
-    }
-    return full
-  }
-
-  const { head, sections } = splitSections(md)
-  if (sections.length === 0) return md
-  const nextSections = sections.map((sec) => {
-    if (classifyManagedHeading(sec.heading) !== 'selfCheck') return sec.text
-    return scanLines(sec.text).map((info) => {
-      if (info.inFence) return info.raw
-      const m = /^- \[ \] (.+)$/.exec(info.line)
-      return m ? rewriteSelfCheckLine(info.line, m[1]) : info.raw
-    }).join('\n')
-  })
-  return (sections[0].start > 0 ? [head, ...nextSections] : nextSections).join('\n')
-}
-
 function dedupRawBodyIssueRefs(rawBody, knownIssueNums = []) {
   const seen = new Set(knownIssueNums.map(Number).filter((n) => Number.isInteger(n) && n > 0))
   const out = []
   for (const line of String(rawBody ?? '').replace(/\r\n/g, '\n').split('\n')) {
-    const m = /^\s*(?:fixes|closes|resolves|part\s+of)\s+#(\d+)\s*$/i.exec(line)
+    const m = /^\s*(?:fixes|closes|resolves|part\s+of)\s+(?:[^\s#]+)?#(\d+)(?:\s*(?:—|（)[\s\S]*)?$/i.exec(line)
     if (m) {
       const n = Number(m[1])
       if (seen.has(n)) continue
@@ -412,6 +332,10 @@ export function hydratePrTemplateBody({
   reworkSummary = '',
   criteriaStage = '',
   criteriaProjection = null,
+  remoteTarget = null,
+  issueContext = null,
+  gitDir = null,
+  profile = null,
 } = {}) {
   if (rawBody) assertNoAsciiControlChars(String(rawBody), 'PR rawBody')
   const shortHead = String(currentHead ?? '').slice(0, 7) || 'unknown'
@@ -434,9 +358,23 @@ export function hydratePrTemplateBody({
   const uniqueLinkedIssues = [...new Set(
     (ledger?.linkedIssues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0),
   )]
-  const fixesLine = uniqueLinkedIssues
-    .map((n) => (keepOpenMasterIssue(n) ? `Part of #${n}` : `Fixes #${n}`))
-    .join('\n') || '无（独立变更任务）'
+  const linkMeta = resolveIssueLinkMetadata({
+    repoRoot,
+    gitDir,
+    ledger,
+    issueContext,
+    remoteTarget,
+    linkedIssues: uniqueLinkedIssues,
+    specText,
+    todoText,
+    prdText,
+    readLocalIssue: getLocalIssue,
+  })
+  const fixesLine = formatRichIssueRefList(linkMeta.items, {
+    remoteTarget: linkMeta.remoteTarget,
+    keyword: (item) => (keepOpenMasterIssue(item.number) ? 'Part of' : 'Fixes'),
+    separator: '\n',
+  }) || '无（独立变更任务）'
   const bootstrapDocs = ledger?.planBootstrap
     ? (Array.isArray(changedFiles) ? changedFiles.filter((f) => /^docs\/(?:prd|specs|todo)\/.*\.md$/.test(posixPath(f))) : [])
     : []
@@ -493,7 +431,8 @@ export function hydratePrTemplateBody({
     policy?.highRiskHits?.length ? `- 命中高风险路径：${formatFileSample(policy.highRiskHits, 6, '项')}` : null,
     policy?.oneWayBoundaryHits?.length ? `- 触及 one-way 边界：${formatFileSample(policy.oneWayBoundaryHits, 6, '项')}` : null,
   ].filter(Boolean).join('\n')
-  const verifyText = buildVerificationEvidenceSection({ evidence, ledger, shortHead, visualFilesChanged, visualVerifiedOnHead })
+  const visualView = buildVisualEvidenceView({ evidence, ledger, policy, visualFilesChanged, visualVerifiedOnHead })
+  const verifyText = buildVerificationEvidenceSection({ evidence, ledger, policy, shortHead, visualFilesChanged, visualVerifiedOnHead, visualView })
   const rollbackText = `- 回滚基线：\`${String(ledger?.baseSha ?? '').slice(0, 7) || ledger?.baseBranch || 'HEAD'}\`（反向提交 \`git revert\` 并重跑完整门禁）`
   const mergeAuthText = policy?.independentReviewRequired === false
     ? '- 低风险纯文档改动：门禁绿灯可直接合入'
@@ -510,19 +449,37 @@ export function hydratePrTemplateBody({
         reworkSummary,
         verifiedCmd: ledger?.verifiedCmd ?? '',
         artifacts: Array.isArray(evidence?.artifacts) ? evidence.artifacts : [],
-        visual: buildVisualEvidenceView({ evidence, ledger, visualFilesChanged, visualVerifiedOnHead }),
+        visual: visualView,
       }).trimEnd()
     : ''
   const tplPath = resolvePrTemplatePath(repoRoot)
   const tplRaw = tplPath ? readTextSafe(tplPath) : null
   if (!tplRaw) {
     // 兜底正文用与模板同一份标题常量分段：模板缺段时不该另起一套说法。
+    const fallbackSelfCheck = buildFallbackSelfCheckSection({
+      headingTitle: PR_SECTION_TITLES.selfCheck,
+      repoRoot,
+      verifyPassed,
+      finalized: Boolean(ledger?.finalized),
+      hasNoSecrets: verifyPassed,
+      shortHead,
+      changedFiles,
+      evidence,
+      policy,
+      ledger,
+      profile,
+      visualView,
+      specText,
+      todoText,
+      prdText,
+    })
     const fallbackRendered = [
       `## ${PR_SECTION_TITLES.summary}`, '', summaryText,
       '', `## ${PR_SECTION_TITLES.why}`, '', whyText,
       '', `## ${PR_SECTION_TITLES.issues}`, '', fixesLine,
       '', `## ${PR_SECTION_TITLES.impact}`, '', riskLines,
       '', `## ${PR_SECTION_TITLES.verify}`, '', verifyText,
+      '', fallbackSelfCheck,
       ...(latestSection ? ['', latestSection] : []),
       '', pfTag,
     ].join('\n')
@@ -562,7 +519,9 @@ export function hydratePrTemplateBody({
   } else if (cleanRawBody && !body.includes(cleanRawBody)) {
     body = `${body.trimEnd()}\n\n${cleanRawBody}`
   }
-  body = updateChecklistByEvidence(body, {
+  body = projectDynamicSelfCheckSection({
+    md: body,
+    repoRoot,
     verifyPassed,
     finalized: Boolean(ledger?.finalized),
     hasNoSecrets: verifyPassed,
@@ -571,6 +530,12 @@ export function hydratePrTemplateBody({
     evidence,
     policy,
     ledger,
+    profile,
+    visualView,
+    classifyHeading: classifyManagedHeading,
+    specText,
+    todoText,
+    prdText,
   })
   const bodyWithLatest = latestSection
     ? (() => {
@@ -640,46 +605,6 @@ function extractPfStateTagsOutsideFences(md) {
     }
   }
   return { clean: kept.join('\n'), tags }
-}
-
-function checklistItemKey(line) {
-  const m = /^(\s*[-*]\s+)\[([ xX])\]\s+(.+)$/.exec(line)
-  if (!m) return null
-  const label = m[3].replace(/（(?:已实证|已同步|已补\/更新|已归档|静态扫描|检出疑似|Case\s+\d+|已完成|待归档)[^）]*）\s*$/, '').trim()
-  return { prefix: m[1], checked: m[2].toLowerCase() === 'x', label, raw: line }
-}
-
-function mergeSelfCheckSection(existingSecText, freshSecText) {
-  const exLines = String(existingSecText ?? '').replace(/\r\n/g, '\n').split('\n')
-  const frLines = String(freshSecText ?? '').replace(/\r\n/g, '\n').split('\n')
-  const exHeading = exLines[0] || frLines[0] || `## ${PR_SECTION_TITLES.selfCheck}`
-  const existingChecked = new Map()
-  const existingExtras = []
-  const freshKeys = new Set()
-  for (const l of frLines.slice(1)) {
-    const parsed = checklistItemKey(l)
-    if (parsed) freshKeys.add(parsed.label)
-  }
-  for (const l of exLines.slice(1)) {
-    const parsed = checklistItemKey(l)
-    if (!parsed) continue
-    if (parsed.checked) existingChecked.set(parsed.label, l)
-    if (!freshKeys.has(parsed.label)) existingExtras.push(l)
-  }
-  const out = [exHeading]
-  for (const l of frLines.slice(1)) {
-    const parsed = checklistItemKey(l)
-    if (parsed && !parsed.checked && existingChecked.has(parsed.label)) {
-      out.push(existingChecked.get(parsed.label))
-    } else {
-      out.push(l)
-    }
-  }
-  if (existingExtras.length > 0) {
-    while (out.length > 1 && out[out.length - 1].trim() === '') out.pop()
-    out.push(...existingExtras)
-  }
-  return out.join('\n').trimEnd()
 }
 
 /**

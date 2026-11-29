@@ -196,6 +196,7 @@ export async function syncPostMergeTargets({
   backend, repo = null, mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
   effectiveReviewer = null, stopLossActive = false, gateFindings = [], ghLogin = null, ghTier = null,
   includePrComment = false, mergeComments = [], syncFailures = [], issueCloseDecisions = [], mergeNotes = '',
+  remoteTarget = null,
 }) {
   const mergeImplLayers = resolveIdentityLayers({
     ...(ghLogin !== undefined && ghLogin !== null ? { ghLogin } : {}),
@@ -225,6 +226,8 @@ export async function syncPostMergeTargets({
     reviewerDisplay,
     implementerDisplay,
     linkedIssues: ledger.linkedIssues ?? [],
+    issueContext: ledger.issueContext ?? [],
+    remoteTarget,
     humanApprovedReason: ledger.humanApprovedReason ?? null,
     bypassed: mergeBypassed,
     mergeNotes,
@@ -262,6 +265,7 @@ export async function syncPostMergeTargets({
         reviewerDisplay,
         summary: mergeNotes,
         verifiedCmd: ledger?.verifiedCmd ?? '',
+        remoteTarget,
       })
       if (prSurface.prBodyRefresh && !prSurface.prBodyRefresh.ok && !prSurface.prBodyRefresh.skipped) {
         syncFailures.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, phase: 'merge', error: prSurface.prBodyRefresh.warning || 'pr_body_sync_failed' })
@@ -621,6 +625,7 @@ async function runHandleMergeLocked(opts, roots) {
       backend, repo: originFull, mainRoot: roots.mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
       effectiveReviewer, stopLossActive, gateFindings, ghLogin: ghProbe?.env?.trackB?.login, ghTier: ghProbe?.env?.trackB?.tier,
       includePrComment: true, mergeComments, syncFailures, issueCloseDecisions, mergeNotes: String(opts.note ?? '').trim(),
+      remoteTarget: targetCtx,
     })
   } else if (ledger.branch || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || backend?.kind === 'generic-git' || backend?.kind === 'local-only') {
     const isGenericRemote = ledger.role === 'generic-git' || backend?.kind === 'generic-git'
@@ -646,6 +651,7 @@ async function runHandleMergeLocked(opts, roots) {
       await syncPostMergeTargets({
         backend, mainRoot: roots.mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
         effectiveReviewer, stopLossActive, gateFindings, includePrComment: false, mergeComments, syncFailures, issueCloseDecisions, mergeNotes: String(opts.note ?? '').trim(),
+        remoteTarget: targetCtx,
       })
     }
   }

@@ -28,7 +28,7 @@ import { validateFeatureMapTopology } from '../../lib/feature-map-graph.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.mjs'
 import { evaluateToolStaleness } from '../../lib/verify-state.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
-import { canRefreshPrBodyByOwnership, mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
+import { refreshPrSurface } from '../../lib/collab-sync.mjs'
 import { emitShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
 import * as workflowPolicy from '../../lib/workflow-policy.mjs'
 
@@ -688,46 +688,18 @@ export async function runLifecycleVisualBriefHook({ stage, mainRoot, implRoot, t
   }
 }
 
-/**
- * `flow submit` 更新已有 PR/MR 时的 Fail-Soft 幂等正文刷新：
- * 先读取远端现存 PR 正文，水合最新受管节与最新改后实证，经 `mergeRefreshedPrBody` 保护手写段与自查勾选后回写；
- * 任何不支持/降级/异常均安全返回警告，绝不阻断 `submit`。
- */
+/** `flow submit` 更新已有 PR/MR 时的 Fail-Soft 幂等正文刷新（薄委托 `collab-sync.mjs` 单入口）。 */
 export async function refreshExistingPrBodyForSubmit({
   backend, targetRepo, prNumber, implRoot, taskId, ledger, policy, evidence,
   submitDisplay = '', currentLogin = null, visualFilesChanged = [], visualVerifiedOnHead = false, currentHead = '', changedFiles = [],
   isRework = false, round = 1, reworkSummary = '',
 } = {}) {
-  if (!backend || !prNumber || typeof backend.getPr !== 'function' || typeof backend.updatePrBody !== 'function') {
-    return { ok: false, skipped: true, reason: 'backend-unsupported' }
-  }
-  const preOwner = canRefreshPrBodyByOwnership({ ledger, currentLogin, targetRepo })
-  if (!preOwner.allowed) return { ok: true, skipped: true, reason: preOwner.reason }
-  try {
-    const curPr = await Promise.resolve(backend.getPr(targetRepo, prNumber))
-    if (!curPr?.ok) {
-      return { ok: false, skipped: true, reason: curPr?.reason ?? curPr?.error ?? 'get-pr-failed' }
-    }
-    const owner = canRefreshPrBodyByOwnership({ ledger, pr: curPr, currentLogin, targetRepo })
-    if (!owner.allowed) return { ok: true, skipped: true, reason: owner.reason }
-    const freshBody = workflowPolicy.hydratePrTemplateBody({
-      repoRoot: implRoot, taskId, ledger, policy, evidence,
-      actorDisplay: submitDisplay, implementerDisplay: submitDisplay,
-      visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles,
-      includeLatestStatus: true, latestStatusPhase: isRework ? 'rework-submit' : 'head-update', round, reworkSummary,
-    })
-    const merged = mergeRefreshedPrBody(curPr.body ?? '', freshBody)
-    if (!merged.changed) {
-      return { ok: true, skipped: true, reason: merged.skippedReason ?? 'unchanged' }
-    }
-    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNumber, body: merged.body, baselineBody: curPr.body ?? '' }))
-    if (upd?.skipped || upd?.delegated) {
-      return { ok: Boolean(upd?.ok), skipped: Boolean(upd?.skipped), delegated: Boolean(upd?.delegated), reason: upd?.reason ?? null }
-    }
-    return { ok: Boolean(upd?.ok), updated: Boolean(upd?.ok), ...(upd?.ok ? {} : { warning: upd?.error ?? upd?.reason ?? 'update-pr-body-failed' }) }
-  } catch (err) {
-    return { ok: false, skipped: true, warning: err instanceof Error ? err.message : String(err) }
-  }
+  return refreshPrSurface({
+    stage: isRework ? 'reworked' : 'submitted',
+    backend, targetRepo, prNumber, implRoot, taskId, ledger, policy, evidence,
+    submitDisplay, currentLogin, visualFilesChanged, visualVerifiedOnHead,
+    headSha: currentHead, changedFiles, round, reworkSummary, fullPrHydrate: true,
+  })
 }
 
 /** `--artifact` 可重复，归一化为去空、去重的字符串数组。 */

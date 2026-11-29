@@ -13,7 +13,7 @@ import { evaluateMasterPrdClosureState } from '../../lib/doc-substantive.mjs'
 import { evaluateCoupledSync, isSharedMasterPrd, parseCoupledSyncRules, parseDocFilename, parseDocFrontmatter } from '../../lib/docs.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
 import { mergeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
-import { computeGateReceiptKey, hasReusableGateCheck, shouldAutoEscalateFailure, writeGateReceipt } from '../../lib/gate-receipt.mjs'
+import { cmdContainsSubcommand, computeGateReceiptKey, hasReusableGateCheck, shouldAutoEscalateFailure, writeGateReceipt } from '../../lib/gate-receipt.mjs'
 import {
   detectInProgressGitOp, gitDiffNameStatusZ, gitRun, gitRunBuffer, gitStatusPorcelainZ,
   inspectBranchMergeState, posixPath, readTextSafe, resolveDefaultBranch, syncDetachedWorktree, writeAtomic,
@@ -295,13 +295,7 @@ export async function applySubmitPostActions({ backend, targetRepo, prNumber, li
   return null
 }
 
-export function cmdContainsSubcommand(fullCmd, subCmd) {
-  const target = String(subCmd ?? '').replace(/\s+/g, ' ').trim()
-  const full = String(fullCmd ?? '').replace(/\s+/g, ' ').trim()
-  if (!target || !full) return false
-  if (full === target) return true
-  return full.split(/\s*(?:&&|;|\n)\s*/).map((s) => s.trim()).includes(target)
-}
+export { cmdContainsSubcommand }
 
 const SIGNAL_BLAME_NOISE_RE = /(?:^|\/)\.pf-manifest\.json$|^\.worktrees\//
 
@@ -387,6 +381,8 @@ export function recordVerifyEvidenceForFlow({
   executed = !explicitNoneSkipped, errorOnly = false, e2eObservationText = '',
   durationMs = null, smokeDurationMs = null,
   smokeCmd = null, smokeExitCode = null, smokeExecuted = false, smokeErrorOnly = false,
+  gateConfigHash = null, deductedFromGate = false, smokeDeductedFromGate = false,
+  fullCmd = null, fullExitCode = null, fullDeductedFromGate = false,
   artifacts = [], visualCheckedRaw = false, visualBlockedReason = '', precheckResult = undefined,
   inner = Boolean(ledger?.sandboxMode === true),
 }) {
@@ -423,6 +419,8 @@ export function recordVerifyEvidenceForFlow({
       partial: modeName === 'quick' && Boolean(targetVal),
       exitCode, cmd: cmdStr, customCmd,
       ...(Number.isFinite(Number(durationMs)) ? { durationMs: Math.max(0, Math.round(Number(durationMs))) } : {}),
+      ...(modeName === 'gate' && gateConfigHash ? { gateConfigHash } : {}),
+      ...(deductedFromGate ? { deductedFromGate: true } : {}),
       executed: mainScore.executed, succeeded: mainScore.succeeded, errorOnly: mainScore.errorOnly,
       status: explicitNoneSkipped ? 'skipped-explicit-none' : (mainScore.succeeded ? 'passed' : 'failed'),
       recordedAt: now,
@@ -433,8 +431,18 @@ export function recordVerifyEvidenceForFlow({
         headSha: currentHead, dirty, inner: isInner, mode: 'smoke', target: null, partial: false,
         exitCode: smokeExitCode, cmd: smokeCmd, customCmd: false,
         ...(Number.isFinite(Number(smokeDurationMs)) ? { durationMs: Math.max(0, Math.round(Number(smokeDurationMs))) } : {}),
+        ...(smokeDeductedFromGate ? { deductedFromGate: true } : {}),
         executed: sScore.executed, succeeded: sScore.succeeded, errorOnly: sScore.errorOnly,
         status: sScore.succeeded ? 'passed' : 'failed', recordedAt: now,
+      }
+    }
+    if (fullCmd !== null && fullExitCode !== null && modeName === 'gate' && fullDeductedFromGate) {
+      const fScore = scoreExecutionResult({ executed: true, exitCode: fullExitCode, errorOnly: false })
+      gates.full = {
+        headSha: currentHead, dirty, inner: isInner, mode: 'full', target: null, partial: false,
+        exitCode: fullExitCode, cmd: fullCmd, customCmd: false, deductedFromGate: true,
+        executed: fScore.executed, succeeded: fScore.succeeded, errorOnly: fScore.errorOnly,
+        status: fScore.succeeded ? 'passed' : 'failed', recordedAt: now,
       }
     }
     if (explicitNoneSkipped) { skipped.add('skipped-explicit-none'); skipped.add(`${profileKey}:skipped-explicit-none`) }

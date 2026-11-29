@@ -5,7 +5,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
-import { formatChangeRef, renderLosslessCriteriaTable, sanitizeLosslessCell } from './collab-render.mjs'
+import { formatChangeRef, formatLinkedChangeLine, renderLosslessCriteriaTable, sanitizeLosslessCell } from './collab-render.mjs'
 import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 
 const INTERNAL_CLI_RE = /(?:node\s+["']?\.agents\/|\b(?:flow|review-pack|doc-plan|edit-gate|verify-tools|govern-audit|iterate)\.mjs\b)/i
@@ -51,7 +51,7 @@ function buildReadableNextNote({ isFull, isIssue = false, stopLoss, verdict, rou
   if (verdict === 'pass') {
     if (role === 'contributor-fork') return '审查已通过，等待上游维护者合并 PR。'
     if (role === 'generic-git') return '审查已通过，请推送分支并在远端完成合并核验。'
-    const hasUrlInBody = Boolean(isIssue && String(prUrl ?? '').trim())
+    const hasUrlInBody = Boolean(String(prUrl ?? '').trim())
     if (hasUrlInBody) return '审查已通过，等待独立审查者或维护者合并上述变更收尾。'
     const changeRef = formatChangeRef({ prNumber: prNum, prUrl, prRefPrefix })
     return changeRef ? `审查已通过，等待独立审查者或维护者合并 ${changeRef} 收尾。` : '审查已通过，等待独立审查者或维护者合并收尾。'
@@ -90,6 +90,7 @@ export function renderReviewSection({
   const cleanSecurityScan = sanitizeFreeformNote(securityScanSummary)
   const cleanReviewNotes = sanitizeFreeformNote(reviewNotes)
   const changeRef = formatChangeRef({ prNumber: prNum, prUrl, prRefPrefix })
+  const linkedChangeLine = formatLinkedChangeLine({ prNumber: prNum, prUrl, prRefPrefix })
 
   const heading = isIssue
     ? `### ${cnVerdict} · Round ${round} @ \`${shortHead}\``
@@ -98,7 +99,7 @@ export function renderReviewSection({
   const lines = [
     heading,
     '',
-    ...(isIssue && changeRef ? [`- **关联变更**：${changeRef}`] : []),
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
     ...(cleanReviewer ? [`- **审查人**：${cleanReviewer}`] : []),
     ...(isFull && cleanImplementer ? [`- **实施人**：${cleanImplementer}`] : []),
     ...(cleanSummary ? [`- **审查结论**：${cleanSummary}`] : []),
@@ -171,7 +172,7 @@ export function renderReviewSection({
     const extraCount = shouldFixList.length > 0 || preExistingList.length > 0
       ? `与非阻塞项（Should Fix ${shouldFixList.length} 项、Pre-existing ${preExistingList.length} 项）`
       : ''
-    const detailRef = isIssue && String(prUrl ?? '').trim() ? '上述关联变更' : changeRef
+    const detailRef = String(prUrl ?? '').trim() ? '上述关联变更' : changeRef
     lines.push('', `- **详单**：完整验收对照表、故障注入记录${extraCount}详见 ${detailRef}。`)
   }
 

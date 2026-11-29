@@ -4,11 +4,11 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 doc-templates.mjs / docs.mjs / shared.mjs 汇总导出。
  */
 
-import { formatChangeRef } from './collab-render.mjs'
+import { formatChangeRef, formatLinkedChangeLine } from './collab-render.mjs'
 import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 import { buildReviewComments, cleanMdCell, renderReviewSection } from './review-comment-render.mjs'
 
-export { buildReviewComments, formatChangeRef, renderReviewSection }
+export { buildReviewComments, formatChangeRef, formatLinkedChangeLine, renderReviewSection }
 
 const INTERNAL_CLI_CMD_RE = /`?node\s+["']?\.agents\/[^`\n]+`?/gi
 
@@ -115,7 +115,7 @@ export function buildClaimComments({
     release: '任务已恢复待认领状态，其他协作者可直接认领接手。',
   }
 
-  const prClaimRef = formatChangeRef({ prNumber, prUrl, prRefPrefix })
+  const linkedChangeLine = formatLinkedChangeLine({ prNumber, prUrl, prRefPrefix })
 
   const issueLines = [
     headingMap[normAction],
@@ -124,7 +124,7 @@ export function buildClaimComments({
     ...(cleanTask ? [`- **任务**：\`${cleanTask}\``] : []),
     ...(cleanBranch ? [`- **分支**：\`${cleanBranch}\``] : []),
     ...(normAction === 'takeover' && prevText ? [`- **原认领人**：${prevText}`] : []),
-    ...(prClaimRef ? [`- **关联 PR**：${prClaimRef}`] : []),
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
     ...(cleanReason ? [`- **原因**：${cleanReason}`] : []),
     `- **下一步**：${nextStepMap[normAction]}`,
   ]
@@ -133,10 +133,10 @@ export function buildClaimComments({
     headingMap[normAction],
     '',
     ...(actorText ? [`- **认领人**：${actorText}`] : []),
-    ...(prClaimRef ? [`- **关联 PR**：${prClaimRef}`] : []),
     ...(cleanTask ? [`- **任务**：\`${cleanTask}\``] : []),
     ...(cleanBranch ? [`- **分支**：\`${cleanBranch}\``] : []),
     ...(normAction === 'takeover' && prevText ? [`- **原认领人**：${prevText}`] : []),
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
     ...(cleanReason ? [`- **原因**：${cleanReason}`] : []),
     `- **下一步**：${nextStepMap[normAction]}`,
@@ -163,17 +163,19 @@ export function buildSubmitComments({
   const cleanPrUrl = String(prUrl ?? '').trim()
   const validPrNum = Number.isInteger(Number(prNumber)) && Number(prNumber) > 0 ? Number(prNumber) : null
   const prToken = formatChangeRef({ prNumber: validPrNum, prRefPrefix })
-  const prBodyRef = formatChangeRef({ prNumber: validPrNum, prUrl: cleanPrUrl, prRefPrefix })
+  const linkedChangeLine = formatLinkedChangeLine({ prNumber: validPrNum, prUrl: cleanPrUrl, prRefPrefix })
   const branchText = branch ? `\`${branch}\`` : '`HEAD`'
+  const branchLine = `- **分支**：${branchText}（HEAD \`${shortHead}\`）`
   if (isRework && validPrNum) {
     const prCommentBody = [
       `### 返工已提交（Round ${round} @ \`${shortHead}\`）`,
       '',
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
-      `- **分支**：${branchText}（HEAD \`${shortHead}\` · ${prBodyRef}）`,
+      branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
       ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
+      ...(linkedChangeLine ? [linkedChangeLine] : []),
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
       ...artBlock,
       `- **下一步**：请新建独立审查上下文复核 Round ${round}（更新同一 PR）。`,
@@ -182,10 +184,11 @@ export function buildSubmitComments({
       `### 返工已提交（Round ${round} @ \`${shortHead}\`）`,
       '',
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
-      `- **分支 / PR**：${branchText} · ${prBodyRef}`,
+      branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
       ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
+      ...(linkedChangeLine ? [linkedChangeLine] : []),
       ...artBlock,
       `- **下一步**：等待 Round ${round} 独立审查复核。`,
     ].join('\n')
@@ -197,17 +200,21 @@ export function buildSubmitComments({
       heading,
       '',
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
-      `- **分支**：${branchText}（HEAD \`${shortHead}\`${prBodyRef ? ` · ${prBodyRef}` : ''}）`,
+      branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+      ...(linkedChangeLine ? [linkedChangeLine] : []),
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+      ...artBlock,
       `- **下一步**：请独立审查上下文按最新 HEAD \`${shortHead}\` 复核 Round ${round}。`,
     ].join('\n')
     const issueCommentBodyFor = () => [
       heading,
       '',
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
-      `- **分支 / PR**：${branchText}${prBodyRef ? ` · ${prBodyRef}` : ''}`,
+      branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+      ...(linkedChangeLine ? [linkedChangeLine] : []),
+      ...artBlock,
       `- **下一步**：等待 Round ${round} 独立审查复核（同轮 HEAD 已更新）。`,
     ].join('\n')
     return { prCommentBody, issueCommentBodyFor }
@@ -216,9 +223,11 @@ export function buildSubmitComments({
     `### 提交待审（Round 1 @ \`${shortHead}\`）`,
     '',
     ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
-    `- **分支**：${branchText}（HEAD \`${shortHead}\`${prBodyRef ? ` · ${prBodyRef}` : ''}）`,
+    branchLine,
     `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+    ...artBlock,
     '- **下一步**：请独立审查上下文执行双门核验与故障注入复核。',
   ].join('\n')
   const firstIssueHeading = cleanPrUrl
@@ -228,8 +237,10 @@ export function buildSubmitComments({
     firstIssueHeading,
     '',
     ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
-    `- **分支 / PR**：${branchText}${prBodyRef ? ` · ${prBodyRef}` : ''}`,
+    branchLine,
     `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
+    ...artBlock,
     '- **下一步**：等待 Round 1 独立审查复核。',
   ].join('\n')
   return { prCommentBody, issueCommentBodyFor }
@@ -251,6 +262,7 @@ export function buildMergeComments({
   const cleanPrUrl = String(prUrl ?? '').trim()
   const branchText = branch ? `\`${branch}\`` : '`HEAD`'
   const prToken = formatChangeRef({ prNumber, prRefPrefix })
+  const linkedChangeLine = formatLinkedChangeLine({ prNumber, prUrl: cleanPrUrl, prRefPrefix })
   const prTitlePart = cleanPrUrl ? branchText : (prToken || `分支 ${branchText}`)
   // 结论行要么写清是谁独立复核放的，要么写清人类凭什么放行、逐条列出被绕过的项。
   // 「门禁检查通过」这种不带主语的结论什么也没说：既没说谁判的，也没说绕过了什么。
@@ -265,11 +277,11 @@ export function buildMergeComments({
     `### 已合并（${prTitlePart} -> \`${baseBranch}\`）`,
     '',
     conclusion(''),
-    ...(cleanPrUrl ? [`- **变更链接**：${cleanPrUrl}`] : []),
     ...(shortMerge ? [`- **合并提交**：\`${shortMerge}\``] : []),
     cleanImpl
       ? `- **来源分支 / 实施人**：${branchText}${shortHead ? ` @ \`${shortHead}\`` : ''} · ${cleanImpl}`
       : `- **来源分支**：${branchText}${shortHead ? ` @ \`${shortHead}\`` : ''}`,
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
     '- **下一步**：核对待清理 Worktree 与分支清单，经维护者确认后执行清理收尾。',
   ].join('\n')
@@ -280,9 +292,9 @@ export function buildMergeComments({
     issueHeading,
     '',
     conclusion('并合并'),
-    ...(cleanPrUrl ? [`- **变更链接**：${cleanPrUrl}`] : []),
     ...(shortMerge ? [`- **合并提交**：\`${shortMerge}\``] : []),
     ...(cleanImpl ? [`- **实施人**：${cleanImpl}`] : []),
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
     '- **下一步**：主干已更新，按收尾清单清理工作区。',
   ].join('\n')
   return { prCommentBody, issueCommentBody }

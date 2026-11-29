@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '已存在的标签名（例如 v6.0.0；手动触发必填）'
+        description: '已存在的标签名（例如 v7.0.0；手动触发必填）'
         required: true
         default: ''
 
@@ -42,7 +42,7 @@ jobs:
       - name: 校验触发标签非空（防 workflow_dispatch 落回默认分支名）
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -z "$INPUT_TAG" ]; then
-            echo "::error::手动触发（workflow_dispatch）必须填写 tag 参数（例如 v6.0.0），不可留空。"
+            echo "::error::手动触发（workflow_dispatch）必须填写 tag 参数（例如 v7.0.0），不可留空。"
             exit 1
           fi
           if [ -z "$TAG" ]; then

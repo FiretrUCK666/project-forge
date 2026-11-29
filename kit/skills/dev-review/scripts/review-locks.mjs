@@ -26,6 +26,7 @@ import { isProfileExplicitNone, parseAgentsProfile } from '../../lib/profile.mjs
 import { detectGateWeakening, evaluateArchRules, gitDiffRawEntriesAndText, isUiVisualFile, splitDiffByFile } from '../../lib/static-gates.mjs'
 import { determineWorkflowPolicy, hasRepoCiWorkflow, hasValidE2eObservationOnHead, readVerificationEvidence, resolveEffectiveBaseSha, runLowRiskDocStaticCheck, validateE2eEvidenceText } from '../../lib/workflow-policy.mjs'
 import { EXIT, hasCommits } from './review-diff.mjs'
+import { hasRealTestCommandsInProfile } from './review-empirical-state.mjs'
 
 export { checkDistinctRoundReviewer, collectExcludedReviewers, evaluateThreeRoundStopLoss, normActorId }
 
@@ -599,7 +600,7 @@ export async function evaluatePassBlockers({
     && (receipt?.mechanicalPackSeen || receipt?.empiricalVerified)
     && pol.faultInjectionRequired
     && (pol.runtimeFilesTouched?.length ?? 0) > 0
-    && !isProfileExplicitNone(profile, 'smoke-verify')
+    && (!isProfileExplicitNone(profile, 'smoke-verify') || hasRealTestCommandsInProfile(profile))
   ) {
     const faultCycleOk = Boolean(
       (receipt?.faultInjectedAndFailed && receipt?.faultRestoredClean)

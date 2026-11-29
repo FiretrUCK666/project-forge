@@ -26,7 +26,7 @@ export const INJECTIONS_POLICY_AXES = [
     what: 'C1 review-empirical: faultRequired 退回旧逻辑强制普通 medium 运行时改动做故障注入',
     file: 'kit/skills/dev-review/scripts/review-empirical.mjs',
     alsoDropIn: ['.agents/skills/dev-review/scripts/review-empirical.mjs'],
-    from: '  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && !policy.smokeExplicitNone',
+    from: '  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && (!policy.smokeExplicitNone || hasTestableRuntimeChecks)',
     to: '  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && (runtimeTouched || smokeRequired)',
     expect: '[Policy-C1]',
   },

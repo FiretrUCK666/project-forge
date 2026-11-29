@@ -456,6 +456,55 @@ export function withNextSteps(payload, lines, opts = {}) {
 }
 
 /**
+ * 单源生成 `[NEXT STEP]` 文本行数组（自动复用 `resolveNextSteps` 完成缺失技能降级）。
+ */
+export function formatNextStepLines(lines, opts = {}) {
+  const rendered = resolveNextSteps(lines, opts)
+  if (rendered.length === 0) return []
+  return ['', '[NEXT STEP]', ...rendered.map((line) => `  - ${line}`)]
+}
+
+/**
+ * 单源输出 CLI 阻断结果：
+ * - `--json` 下仅向 `stdout` 输出合法单 JSON（`ok: false, blocked: true, code, reason, exitCode`），不混入裸 `[NEXT STEP]`；
+ * - 始终向 `stderr` 输出可读阻断原因；
+ * - 非 `--json` 且提供 `nextSteps` 时经 `printNextStep` 输出下一步指引。
+ */
+export function emitBlockedOutput({
+  opts = {},
+  code,
+  reason,
+  message,
+  exitCode = EXIT.FACT,
+  extra = {},
+  nextSteps = [],
+  repoRoot = null,
+} = {}) {
+  const finalReason = String(reason ?? message ?? code ?? 'blocked').trim()
+  const stderrLine = String(
+    message ?? (code && !finalReason.startsWith(`${code}`) ? `${code}: ${finalReason}` : finalReason),
+  ).trim()
+  const steps = Array.isArray(nextSteps) ? nextSteps.filter(Boolean) : (nextSteps ? [nextSteps] : [])
+  const basePayload = {
+    ok: false,
+    blocked: true,
+    code,
+    reason: finalReason,
+    exitCode,
+    ...extra,
+  }
+  if (opts?.json) {
+    const payload = steps.length > 0 ? withNextSteps(basePayload, steps, { repoRoot }) : basePayload
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+  }
+  if (stderrLine) process.stderr.write(`${stderrLine}\n`)
+  if (!opts?.json && steps.length > 0) {
+    printNextStep(steps, { repoRoot })
+  }
+  return { ok: false, blocked: true, code, exitCode, reason: finalReason }
+}
+
+/**
  * 在每个 CLI 输出末尾打印清晰的下一步唯一合法动作卡片。
  * 当传入 repoRoot 或 availableSkills 时，对缺失的兄弟技能自动降级为纯 Git / 人工指令。
  */

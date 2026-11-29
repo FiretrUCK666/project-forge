@@ -8,7 +8,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { parseDocFrontmatter, slugify } from '../../lib/docs.mjs'
 import {
@@ -238,7 +238,7 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
     activeTasks: listTaskLedgers(mainRoot, { includeTerminal: false }).map((t) => ({
       taskId: t.taskId, slug: t.slug, status: t.status, branch: t.branch, worktreePath: t.worktreePath, prNumber: t.prNumber,
     })),
-    concurrencyRadar: projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot }),
+    concurrencyRadar: projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: (stParsed.entries ?? []).map((e) => e.file) }),
     inputs: { issues: fetchedIssues, prs: fetchedPrs, milestones: graph.milestones ?? [], unknown: graph.unknown, reuseExistingPr, issueGraph: analyzeIssueDependencies(fetchedIssues), graph },
   }
 }
@@ -269,8 +269,7 @@ export async function handleStart(opts, roots) {
 
   const caseType = opts.case !== undefined ? Number(opts.case) : 3
   if (caseType === 5) {
-    process.stderr.write('BLOCKED_CASE_5_TDD_CONFLICT: 需求与 docs/TDD.md 或生效 SPEC 冲突，请先更新 TDD.md 并获批后再开工。\n')
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_CASE_5_TDD_CONFLICT', reason: '需求与 docs/TDD.md 或生效 SPEC 冲突，请先更新 TDD.md 并获批后再开工。', exitCode: EXIT.FACT })
   }
   if (opts.case !== undefined) {
     const down = checkStartTriageDowngrade(roots.mainRoot, { taskId: prelimTaskId, slug: opts.slug, caseType, summary: opts.title ?? '', reason: opts.reason })

@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { ARCHITECTURE_MAP_REL, renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import { FEATURE_MAP_REL } from '../../lib/feature-map.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
@@ -78,14 +78,12 @@ export async function handleFinalize(opts, roots) {
   if (!existsSync(implRoot)) throw new Error(`实施工作区不存在：${implRoot}`)
   const slotOk = checkTaskSlotBoundaryOrEmit(roots.mainRoot, implRoot, ledger, opts)
   if (!slotOk.ok) return { exitCode: slotOk.exitCode }
-  const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, opts, 'finalize')
+  const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, { ...opts, repoRoot: roots.mainRoot }, 'finalize')
   if (!sbGuard.ok) return { exitCode: sbGuard.exitCode }
 
   const preCheck = checkLifecyclePreconditions(ledger, opts)
   if (!preCheck.ok) {
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: preCheck.code, reason: preCheck.message }, null, 2)}\n`)
-    process.stderr.write(`${preCheck.message}\n`)
-    return { exitCode: preCheck.exitCode ?? EXIT.FACT }
+    return emitBlockedOutput({ opts, code: preCheck.code, reason: preCheck.message, exitCode: preCheck.exitCode ?? EXIT.FACT })
   }
 
   const fastFinHead = readHeadFast(resolveGitDirFast(implRoot), roots.gitDir)?.oid ?? null
@@ -113,17 +111,20 @@ export async function handleFinalize(opts, roots) {
     prdRel, specRel, todoRel, includeMasterPrd, ledger, isVerify: false, taskId,
   })
   if (prdGate.blocked) {
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(prdGate, [prdGate.nextStep], { repoRoot: roots.mainRoot }), null, 2)}\n`)
-    process.stderr.write(`${prdGate.message}\n`)
-    printNextStep([prdGate.nextStep], { repoRoot: roots.mainRoot })
-    return { exitCode: prdGate.exitCode }
+    return emitBlockedOutput({
+      opts,
+      code: prdGate.code ?? 'BLOCKED_LAST_SLICE_MASTER_PRD_UNCLOSED',
+      reason: prdGate.message,
+      exitCode: prdGate.exitCode,
+      extra: prdGate,
+      nextSteps: prdGate.nextStep ? [prdGate.nextStep] : [],
+      repoRoot: roots.mainRoot,
+    })
   }
 
   const planningCheck = validatePlanningReadyForFinalize({ implRoot, ledger, taskId, specRel, todoRel, prdRel })
   if (planningCheck.blocked) {
-    if (opts.json) process.stdout.write(`${JSON.stringify(planningCheck, null, 2)}\n`)
-    process.stderr.write(`${planningCheck.message}\n`)
-    return { exitCode: planningCheck.exitCode ?? EXIT.FACT }
+    return emitBlockedOutput({ opts, code: planningCheck.code ?? 'BLOCKED_PLAN_NOT_READY', reason: planningCheck.message, exitCode: planningCheck.exitCode ?? EXIT.FACT, extra: planningCheck })
   }
 
   const isPlanBootstrapDocs = Boolean(
@@ -138,17 +139,26 @@ export async function handleFinalize(opts, roots) {
       if (!existsSync(absDoc)) continue
       const unchecked = findUncheckedLines(readTextSafe(absDoc) ?? '')
       if (unchecked.length > 0) {
-        process.stderr.write(`BLOCKED_UNCHECKED_${label}: ${relDoc} 仍有未勾选验收条目：\n${unchecked.map((u) => `  ${u}`).join('\n')}\n`)
-        return { exitCode: EXIT.ACTION }
+        return emitBlockedOutput({
+          opts,
+          code: `BLOCKED_UNCHECKED_${label}`,
+          reason: `${relDoc} 仍有未勾选验收条目：\n${unchecked.map((u) => `  ${u}`).join('\n')}`,
+          exitCode: EXIT.ACTION,
+          extra: { file: relDoc, unchecked },
+        })
       }
     }
   }
 
   const criteriaDrift = checkFrozenCriteria(ledger, implRoot)
-  if (criteriaDrift.blocked) { process.stderr.write(criteriaDrift.message); return { exitCode: EXIT.ACTION } }
+  if (criteriaDrift.blocked) {
+    return emitBlockedOutput({ opts, code: 'BLOCKED_CRITERIA_DRIFT', reason: criteriaDrift.message, exitCode: EXIT.ACTION })
+  }
   if (!isPlanBootstrapDocs) {
     const specNoteCheck = ensureSpecImplNoteReady(implRoot, specRel, { currentHead, taskId, note: opts.note })
-    if (!specNoteCheck.ok) { process.stderr.write(specNoteCheck.message); return { exitCode: EXIT.ACTION } }
+    if (!specNoteCheck.ok) {
+      return emitBlockedOutput({ opts, code: specNoteCheck.code ?? 'BLOCKED_SPEC_IMPL_NOTE', reason: specNoteCheck.message, exitCode: EXIT.ACTION })
+    }
   }
 
   const effectiveBase = await resolveEffectiveBaseSha(implRoot, ledger, { gitCommonDir: roots.gitDir })
@@ -225,9 +235,10 @@ export async function handleFinalize(opts, roots) {
     if (existsSync(join(implRoot, FEATURE_MAP_REL))) {
       const statusEntries = roots.isGit ? ((await gitStatusPorcelainZ(implRoot))?.entries ?? []) : []
       const diffEntries = roots.isGit && ledger?.baseSha ? ((await gitDiffRawEntriesAndText(implRoot, ledger.baseSha))?.entries ?? []) : []
-      const fmChanged = existsSync(join(implRoot, ARCHITECTURE_MAP_REL))
-        || statusEntries.some((e) => e.file === FEATURE_MAP_REL)
-        || diffEntries.some((e) => e.file === FEATURE_MAP_REL)
+      const changed = [...statusEntries, ...diffEntries].map((e) => posixPath(e?.file ?? '')).filter(Boolean)
+      const featureMapTouched = changed.includes(FEATURE_MAP_REL)
+      const hasNonArchiveCodeOrCfg = changed.some((f) => f !== ARCHITECTURE_MAP_REL && !/^docs\/(?:prd|specs|todo|archive)\//.test(f))
+      const fmChanged = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasNonArchiveCodeOrCfg)
       if (fmChanged) {
         const archRes = await renderArchitectureMapAsync(implRoot)
         if (archRes.ok && !archRes.optedOut && !archRes.skipped) pathsToStage.push(ARCHITECTURE_MAP_REL)
@@ -239,10 +250,11 @@ export async function handleFinalize(opts, roots) {
   } else if (!isPlanBootstrapDocs && existsSync(join(implRoot, FEATURE_MAP_REL))) {
     const statusEntries = roots.isGit ? ((await gitStatusPorcelainZ(implRoot))?.entries ?? []) : []
     const diffEntries = roots.isGit && ledger?.baseSha ? ((await gitDiffRawEntriesAndText(implRoot, ledger.baseSha))?.entries ?? []) : []
-    const fmChanged = existsSync(join(implRoot, ARCHITECTURE_MAP_REL))
-      || statusEntries.some((e) => e.file === FEATURE_MAP_REL)
-      || diffEntries.some((e) => e.file === FEATURE_MAP_REL)
-    if (fmChanged) {
+    const allTouched = [...statusEntries, ...diffEntries].map((e) => posixPath(e?.file ?? '')).filter(Boolean)
+    const featureMapTouched = allTouched.includes(FEATURE_MAP_REL)
+    const hasNonArchiveCodeOrCfg = allTouched.some((f) => f !== ARCHITECTURE_MAP_REL && !/^docs\/(?:prd|specs|todo|archive)\//.test(f))
+    const shouldRerenderArch = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasNonArchiveCodeOrCfg)
+    if (shouldRerenderArch) {
       const archRes = await renderArchitectureMapAsync(implRoot)
       if (archRes.ok && !archRes.optedOut && !archRes.skipped && roots.isGit) {
         await gitRun(implRoot, ['add', '-A', '--', ARCHITECTURE_MAP_REL])
@@ -299,8 +311,12 @@ export async function handleFinalize(opts, roots) {
     printNextStep(finalizeNext, { repoRoot: roots.mainRoot })
   }
   if (opts['strict-sync'] && coupledSyncWarnings.length > 0) {
-    process.stderr.write(`BLOCKED_COUPLED_SYNC: 触发 AGENTS.md「改哪看哪」联动同步规则且未更新伴随文件（共 ${coupledSyncWarnings.length} 组）。\n`)
-    return { exitCode: EXIT.ACTION }
+    return emitBlockedOutput({
+      opts: { ...opts, json: false },
+      code: 'BLOCKED_COUPLED_SYNC',
+      reason: `触发 AGENTS.md「改哪看哪」联动同步规则且未更新伴随文件（共 ${coupledSyncWarnings.length} 组）。`,
+      exitCode: EXIT.ACTION,
+    })
   }
   return { exitCode: EXIT.OK }
 }

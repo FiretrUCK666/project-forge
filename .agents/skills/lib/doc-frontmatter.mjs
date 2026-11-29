@@ -243,6 +243,13 @@ export function parseDocFrontmatter(text) {
   }
 }
 
+/** 单源剥离文件开头 YAML Frontmatter（严禁 `/m` 误删正文 `---` 水平线），先归一 `\r\n`。 */
+export function stripDocFrontmatter(text) {
+  const norm = String(text ?? '').replace(/\r\n/g, '\n')
+  const fm = parseDocFrontmatter(norm)
+  return fm.hasFrontmatter ? String(fm.body ?? '').replace(/^\n+/, '') : norm
+}
+
 /** 将结构化 Frontmatter 键按顺序序列化为干净 YAML `--- ... ---` 块。 */
 export function serializeDocFrontmatter(data, keyOrder = []) {
   const ordered = []

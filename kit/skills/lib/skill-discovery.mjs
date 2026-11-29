@@ -208,13 +208,14 @@ export function parseSkillFrontmatter(text) {
   }
 }
 
-export function summarizeSkillDescription(desc) {
+export function summarizeSkillDescription(desc, maxLen = 80) {
   if (!desc) return undefined
   const collapsed = String(desc).replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
+  if (maxLen > 80 && collapsed.length <= maxLen) return collapsed
   const sentence = collapsed.split(/[。！？!?]|(?<=\.)\s+/)[0].trim() || collapsed
-  if (sentence.length <= 80) return sentence
-  return `${sentence.slice(0, 77).trimEnd()}...`
+  if (sentence.length <= maxLen) return sentence
+  return `${sentence.slice(0, Math.max(1, maxLen - 3)).trimEnd()}...`
 }
 
 function normalizeExtraRoutes(rawRoutes) {

@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { printNextStep, resolveAvailableSkills } from '../../lib/cli.mjs'
+import { formatNextStepLines, printNextStep, resolveAvailableSkills } from '../../lib/cli.mjs'
 import {
   LIKELY_DEFAULT_BRANCHES, ensureWorktreesIgnored, gitDiffNameStatusZ,
   gitRun, gitStatusPorcelainZ, isMacOsJunkPath, posixPath, readJsonSafe,
@@ -641,8 +641,7 @@ export function formatTextReport(result) {
     lines.push(`  Remaining: critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}`)
   }
 
-  lines.push('', '[NEXT STEP]')
-  for (const s of result.nextSteps) lines.push(`  ${s}`)
+  lines.push(...formatNextStepLines(result.nextSteps ?? [], { repoRoot: result.mainRoot ?? result.repoRoot }))
   return lines.join('\n')
 }
 

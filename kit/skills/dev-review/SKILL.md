@@ -38,7 +38,7 @@ node .agents/skills/dev-review/scripts/review-pack.mjs (--task <id> | --pr <M> |
 ```
 
 注：未传 `--include-diff` 时仅输出 `diff.hunkIndex`、业务流/邻域切片与摘要（防撑爆上下文）。解锁 `--include-diff` 前须完成当前 `round`/`headSha`/`workspaceFingerprint` 的以下闭环，否则以退出码 `3` 返回 `BLOCKED_EMPIRICAL_FIRST` 或 `BLOCKED_DIRTY_FAULT_RESIDUE`：
-- 跑通 `check-empirical`；故障注入（`check-fault` `fail` + `restore`）单源对齐 `workflow-policy.mjs` 三轴策略，**仅在 `high` / `one-way` / `Case >= 4`（且非 `smoke-verify: none`）时强制**，普通 `medium` 改动与空 diff/`low` 级纯文档免故障注入；
+- 跑通 `check-empirical`；故障注入（`check-fault` `fail` + `restore`）单源对齐 `workflow-policy.mjs` 三轴策略，**仅在 `high` / `one-way` / `Case >= 4`（`smoke-verify: none` 仅在全仓无真实测试命令时豁免）时强制**，普通 `medium` 改动与空 diff/`low` 级纯文档免故障注入；
 - 附真实 `--e2e-evidence`（写清入口与观察输出，拒填 `"ok"`/`"pass"`/`"lgtm"`/`"done"`/`"已验证"` 等水话，违者 `BLOCKED_SHALLOW_E2E_EVIDENCE`）；`--local`/探索期失败默认仅写本地诊断与 `signals.jsonl` 不刷远端工单（外环阻断或显式 `--escalate` 才升级建单）；
 - `check-empirical`/`check-fault` 跳过槽同步以保护在测故障与 `--local` 未提交改动；干净 HEAD 自动复用 `gate-receipt.json` 避免重复静态重扫；遇冲突态（`MERGE_HEAD`/`REBASE_HEAD`）或 `git diff` 失败直阻断。
 

@@ -30,7 +30,7 @@ export function scanBufferSecretsAndLeaks(rec, text, homeFastRe, homeRe, mightHa
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
     if (mightHaveSecret) {
-      for (const pat of matchSecretContentLine(line)) {
+      for (const pat of matchSecretContentLine(line, { contentText: text, relPath: rec.rel })) {
         if (!rec.textSecrets) rec.textSecrets = []
         rec.textSecrets.push({ file: rec.rel, line: i + 1, kind: pat.zhLabel ?? pat.label })
       }

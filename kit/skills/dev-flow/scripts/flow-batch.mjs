@@ -19,7 +19,7 @@ import { readGitConfigFast, readHeadFast, readRefsFast, resolveGitDirFast, resol
 import { buildHandoff } from '../../lib/handoff-package.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import { evaluateMutability } from '../../lib/mutability.mjs'
-import { detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrite } from '../../lib/platform.mjs'
+import { detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveProviderHint } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { evaluateRemoteChecks } from '../../lib/gate-truth.mjs'
@@ -334,7 +334,8 @@ async function handleMergeQueue(opts, roots) {
     const fastCfg = roots.gitDir ? readGitConfigFast(roots.gitDir) : null
     const remoteRes = fastCfg ? { ok: true, stdout: fastCfg.remoteText } : await gitRun(roots.mainRoot, ['remote', '-v'])
     const remoteUrls = parseRemoteUrls(remoteRes.stdout)
-    const topology = parseRemotesTopology(remoteRes.stdout)
+    const firstLedger = queue[0] ? readTaskLedger(roots.mainRoot, queue[0]) : null
+    const topology = parseRemotesTopology(remoteRes.stdout, { providerHint: resolveProviderHint({ ledger: firstLedger }) })
     const declaredRepo = detectDeclaredRepo(roots.mainRoot)
     const defaultBranch = (roots.gitDir ? readRefsFast(roots.gitDir, null, fastCfg?.initDefaultBranch, { strict: true }) : null)
       ?? await resolveDefaultBranch(roots.mainRoot, { strict: true })

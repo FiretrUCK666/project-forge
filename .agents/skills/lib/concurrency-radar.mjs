@@ -7,29 +7,150 @@
  * 且 0 重叠静默并行、有重叠给出非阻断预警与 `--base` / `--write-scope` 指引。
  */
 
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { buildContextBrief, formatContextBriefLines } from './context-brief.mjs'
+import { prepareExecInvocation } from './exec.mjs'
 import { canonicalPath, gitRun, posixPath, samePath } from './git.mjs'
-import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from './git-fast.mjs'
+import {
+  readGitConfigFast, readGitObjectFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast, resolveRefShaFast,
+} from './git-fast.mjs'
 import { listTaskLedgers } from './ledger.mjs'
-import { checkScopeListsOverlap, normalizeWriteScope } from './sandbox-scope.mjs'
+import { checkScopeListsOverlap, collectTaskDeclaredScope, normalizeWriteScope } from './sandbox-scope.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 
 const DEFAULT_RADAR_MAX_BYTES = 1536
+const RADAR_GIT_TIMEOUT_MS = 1500
 
-function collectLedgerScope(ledger) {
-  const scopes = []
-  if (Array.isArray(ledger?.writeScope)) scopes.push(...ledger.writeScope)
-  if (Array.isArray(ledger?.implementers)) {
-    for (const imp of ledger.implementers) {
-      if (imp && Array.isArray(imp.writeScope)) scopes.push(...imp.writeScope)
+function isIgnoredRadarPath(rel) {
+  const p = posixPath(String(rel ?? '').trim()).replace(/^(?:\.\/)+/, '')
+  if (!p) return true
+  if (p === '.worktrees' || p.startsWith('.worktrees/')) return true
+  const segs = p.split('/')
+  return segs.some((s) => s === '__MACOSX' || s === '.DS_Store' || s.startsWith('._'))
+}
+
+function parseGitTreeEntries(buf) {
+  const entries = new Map()
+  let off = 0
+  while (off < buf.length) {
+    const sp = buf.indexOf(0x20, off)
+    if (sp < 0) break
+    const mode = buf.subarray(off, sp).toString('ascii')
+    const nul = buf.indexOf(0, sp + 1)
+    if (nul < 0 || nul + 20 > buf.length) break
+    const name = buf.subarray(sp + 1, nul).toString('utf8')
+    const oid = buf.subarray(nul + 1, nul + 21).toString('hex')
+    entries.set(name, { isTree: mode === '40000' || mode === '040000', oid })
+    off = nul + 21
+  }
+  return entries
+}
+
+function readCommitTreeOidFast(gitCommonDir, commitSha) {
+  const obj = readGitObjectFast(gitCommonDir, commitSha)
+  if (!obj || obj.type !== 'commit' || !obj.bodyBuf) return null
+  const m = /^tree ([0-9a-f]{40})/m.exec(obj.bodyBuf.toString('ascii', 0, Math.min(obj.bodyBuf.length, 128)))
+  return m ? m[1] : null
+}
+
+function diffCommitTreesFast(gitCommonDir, baseSha, headSha) {
+  if (!gitCommonDir || !baseSha || !headSha) return null
+  if (baseSha === headSha) return []
+  const t1 = readCommitTreeOidFast(gitCommonDir, baseSha)
+  const t2 = readCommitTreeOidFast(gitCommonDir, headSha)
+  if (!t1 || !t2) return null
+  if (t1 === t2) return []
+  const changed = []
+  const walk = (oidA, oidB, prefix) => {
+    if (oidA === oidB) return true
+    const objA = oidA ? readGitObjectFast(gitCommonDir, oidA) : null
+    const objB = oidB ? readGitObjectFast(gitCommonDir, oidB) : null
+    if ((oidA && (!objA || objA.type !== 'tree' || !objA.bodyBuf)) || (oidB && (!objB || objB.type !== 'tree' || !objB.bodyBuf))) return false
+    const mapA = objA ? parseGitTreeEntries(objA.bodyBuf) : new Map()
+    const mapB = objB ? parseGitTreeEntries(objB.bodyBuf) : new Map()
+    for (const name of new Set([...mapA.keys(), ...mapB.keys()])) {
+      const a = mapA.get(name)
+      const b = mapB.get(name)
+      if (a && b && a.oid === b.oid && a.isTree === b.isTree) continue
+      const full = prefix ? `${prefix}/${name}` : name
+      if (a?.isTree || b?.isTree) {
+        if (!walk(a?.isTree ? a.oid : null, b?.isTree ? b.oid : null, full)) return false
+        if (a && !a.isTree) changed.push(full)
+        if (b && !b.isTree) changed.push(full)
+      } else {
+        changed.push(full)
+      }
+    }
+    return true
+  }
+  return walk(t1, t2, '') ? changed : null
+}
+
+/**
+ * 只读同步探测单个工作树的未提交/暂存/新增脏文件与可选基线后已提交文件（Fail-Soft，永不抛错或锁索引）。
+ */
+export function collectWorktreeChangedFilesSync(worktreeAbs, baseSha = null) {
+  if (!worktreeAbs || !existsSync(worktreeAbs)) return []
+  const files = new Set()
+  const addPath = (raw) => {
+    const p = posixPath(String(raw ?? '').trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
+    if (p && !isIgnoredRadarPath(p)) files.add(p)
+  }
+  try {
+    const inv = prepareExecInvocation('git', ['--no-optional-locks', 'status', '--porcelain', '-z', '-uall'], { cwd: worktreeAbs })
+    const raw = execFileSync(inv.cmd, inv.args, {
+      cwd: worktreeAbs,
+      encoding: 'utf8',
+      env: inv.env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: RADAR_GIT_TIMEOUT_MS,
+    })
+    const tokens = String(raw ?? '').split('\0')
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i]
+      if (!tok || tok.length < 4) continue
+      const xy = tok.slice(0, 2)
+      const filePart = tok.slice(3)
+      addPath(filePart)
+      if ((xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') && i + 1 < tokens.length) {
+        i += 1
+        addPath(tokens[i])
+      }
+    }
+  } catch { /* Fail-Soft: unborn/detached/non-git/timeout */ }
+
+  if (baseSha && typeof baseSha === 'string' && baseSha.trim()) {
+    const cleanBase = baseSha.trim()
+    let fastDiff = null
+    try {
+      const wtGitDir = resolveGitDirFast(worktreeAbs)
+      const commonDir = resolveCommonGitDir(worktreeAbs) ?? wtGitDir
+      const headOid = wtGitDir ? (readHeadFast(wtGitDir, commonDir)?.oid ?? null) : null
+      if (commonDir && headOid) fastDiff = diffCommitTreesFast(commonDir, cleanBase, headOid)
+    } catch { /* fallback to git diff */ }
+    if (Array.isArray(fastDiff)) {
+      for (const p of fastDiff) addPath(p)
+    } else {
+      try {
+        const invDiff = prepareExecInvocation('git', ['--no-optional-locks', 'diff', '--name-only', `${cleanBase}..HEAD`], { cwd: worktreeAbs })
+        const diffOut = execFileSync(invDiff.cmd, invDiff.args, {
+          cwd: worktreeAbs,
+          encoding: 'utf8',
+          env: invDiff.env,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          timeout: RADAR_GIT_TIMEOUT_MS,
+        })
+        for (const line of String(diffOut ?? '').split(/\r?\n/)) addPath(line)
+      } catch { /* Fail-Soft */ }
     }
   }
-  if (Array.isArray(ledger?.files)) scopes.push(...ledger.files)
-  if (Array.isArray(ledger?.scopeFiles)) scopes.push(...ledger.scopeFiles)
-  return normalizeWriteScope(scopes)
+
+  return [...files].sort()
 }
 
 function resolveGitProbeSummary(mainRoot) {
@@ -85,7 +206,7 @@ function resolveMainHeadShaFast(gitDir, baseBranch) {
 export function projectConcurrencyRadar(mainRoot, {
   currentTaskId = null,
   currentWorkRoot = null,
-  currentFiles = [],
+  currentFiles = undefined,
   currentWriteScope = [],
   baseBranch = null,
   baseSha = null,
@@ -116,7 +237,17 @@ export function projectConcurrencyRadar(mainRoot, {
     activeTopics = []
   }
 
-  const currentScope = normalizeWriteScope([...(currentWriteScope ?? []), ...(currentFiles ?? [])])
+  const declaredCurrentScope = normalizeWriteScope([...(currentWriteScope ?? []), ...(currentFiles ?? [])])
+  const hasCandidateSibling = allLedgers.some((ldg) => {
+    if (!ldg || typeof ldg !== 'object' || !ldg.taskId) return false
+    if (currentTaskId && String(ldg.taskId) === String(currentTaskId)) return false
+    const sibAbs = ldg.worktreePath ? resolve(effMain, ldg.worktreePath) : null
+    return !(curWorkCanon && sibAbs && samePath(curWorkCanon, sibAbs))
+  })
+  const currentChangedFiles = currentFiles === undefined && declaredCurrentScope.length === 0 && hasCandidateSibling && curWork && existsSync(curWork)
+    ? collectWorktreeChangedFilesSync(curWork, baseSha)
+    : []
+  const currentScope = normalizeWriteScope([...declaredCurrentScope, ...currentChangedFiles])
   const siblings = []
   const overlaps = []
   const warnings = []
@@ -127,20 +258,24 @@ export function projectConcurrencyRadar(mainRoot, {
     const sibAbs = ldg.worktreePath ? resolve(effMain, ldg.worktreePath) : null
     if (curWorkCanon && sibAbs && samePath(curWorkCanon, sibAbs)) continue
 
-    const sibScope = collectLedgerScope(ldg)
+    const sibScope = collectTaskDeclaredScope(ldg)
+    const sibExists = sibAbs ? existsSync(sibAbs) : false
+    const sibChangedFiles = sibExists ? collectWorktreeChangedFilesSync(sibAbs, ldg.baseSha ?? null) : []
+    const effectiveSibScope = normalizeWriteScope([...sibScope, ...sibChangedFiles])
     const entry = {
       taskId: ldg.taskId,
       status: ldg.status ?? 'unknown',
       branch: ldg.branch ?? null,
       worktreePath: ldg.worktreePath ? posixPath(ldg.worktreePath) : null,
-      worktreeExists: sibAbs ? existsSync(sibAbs) : false,
+      worktreeExists: sibExists,
       writeScope: sibScope,
+      changedFiles: sibChangedFiles,
       sandboxMode: Boolean(ldg.sandboxMode),
     }
     siblings.push(entry)
 
-    if (currentScope.length > 0 && sibScope.length > 0) {
-      const ov = checkScopeListsOverlap(currentScope, sibScope)
+    if (currentScope.length > 0 && effectiveSibScope.length > 0) {
+      const ov = checkScopeListsOverlap(currentScope, effectiveSibScope)
       if (ov.overlap) {
         const hit = {
           siblingTaskId: ldg.taskId,
@@ -272,7 +407,14 @@ export function formatConcurrencyRadarLines(radar, { maxBytes = DEFAULT_RADAR_MA
   if (siblings.length > 0) {
     const desc = siblings
       .slice(0, 6)
-      .map((s) => `${s.taskId}(${s.status}${s.branch ? `, ${s.branch}` : ''})`)
+      .map((s) => {
+        const scopeHint = (s.writeScope?.length ?? 0) > 0
+          ? `, scope=${s.writeScope.slice(0, 2).join(',')}${s.writeScope.length > 2 ? '…' : ''}`
+          : ((s.changedFiles?.length ?? 0) > 0
+              ? `, 改动=${s.changedFiles.length}项(${s.changedFiles.slice(0, 2).join(',')}${s.changedFiles.length > 2 ? '…' : ''})`
+              : '')
+        return `${s.taskId}(${s.status}${s.branch ? `, ${s.branch}` : ''}${scopeHint})`
+      })
       .join('、')
     lines.push(`- 兄弟活跃任务（${siblings.length}）：${desc}${siblings.length > 6 ? ' 等' : ''}`)
   }

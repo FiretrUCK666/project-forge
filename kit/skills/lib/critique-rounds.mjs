@@ -51,7 +51,11 @@ export function collectExcludedReviewers(rounds = [], primaryActor = null) {
     seen.add(key)
     out.push(clean)
   }
-  add(primaryActor)
+  if (Array.isArray(primaryActor)) {
+    for (const a of primaryActor) add(a)
+  } else {
+    add(primaryActor)
+  }
   for (const r of Array.isArray(rounds) ? rounds : []) {
     add(r?.reviewerId ?? r?.reviewer)
   }

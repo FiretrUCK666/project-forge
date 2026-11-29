@@ -150,7 +150,7 @@ export async function protectBranch(targetDir, {
     || 'main',
   ).trim() || 'main'
 
-  if (bpPlan?.action === 'skip' || caps?.branchProtection !== true) {
+  if (bpPlan?.action === 'skip' || caps?.branchProtection !== true || (providerId && providerId !== 'github')) {
     const message = bpPlan?.action === 'skip'
       ? `按 artifactPlan（${bpPlan.status}）跳过分支保护写入：${bpPlan.detail}`
       : `当前远端（providerId=${providerId ?? '无/未知'}）不支持通过统一 API 自动写入分支保护（branchProtection=false）。`

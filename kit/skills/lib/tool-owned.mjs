@@ -5,6 +5,7 @@
  * 只过滤工具自身托管的核心技能与运行库，正式放开同目录下用户自定义资产与扩展槽。
  */
 
+import { scanLines } from './markdown-scan.mjs'
 import { UNIFIED_SKILL_NAMES } from './skill-discovery.mjs'
 
 export const AGENTS_MAX_BYTES = 30720
@@ -13,6 +14,54 @@ export const AGENTS_WARN_BYTES = AGENTS_COMPACT_RECOMMENDED_BYTES
 export const AGENTS_MANAGED_MAX_BYTES = AGENTS_WARN_BYTES
 export const KIT_SKILL_WARN_BYTES = 14 * 1024
 export const KIT_SKILL_MAX_BYTES = 16 * 1024
+
+/** 由项目维护者按事实手填的区间 ID（不计入工具托管预算 `managedBytes`）。 */
+export const USER_FILL_REGION_IDS = Object.freeze(new Set([
+  '项目定位',
+  'Dev Profile',
+  '架构与关键不变量',
+  '修改守则补充',
+  '高风险路径',
+  '改哪看哪',
+  '取舍',
+]))
+
+const AGENTS_REGION_MARK_RE = /^\s*<!--\s*project-forge:\s*(begin|end)\s+(.+?)\s*-->\s*$/
+
+/**
+ * 单源计量 `AGENTS.md` 总字节、纯工具托管区字节与用户自定义/填充字节（供 protocol.mjs 与 govern-docs.mjs 共用）。
+ * 跳过围栏代码块、标有 `customized` 的区间以及 `USER_FILL_REGION_IDS` 用户填充节。
+ */
+export function measureAgentsManagedBreakdown(text) {
+  const raw = String(text ?? '').replace(/\r\n/g, '\n')
+  const bytes = Buffer.byteLength(raw, 'utf8')
+  const scanned = scanLines(raw)
+  const lines = raw.split('\n')
+  const open = new Map()
+  let managedBytes = 0
+  for (const info of scanned) {
+    if (info.inFence) continue
+    if (info.line.includes('`') && /`[^`]*<!--|<!--[^>]*-->`/.test(info.line)) continue
+    const m = AGENTS_REGION_MARK_RE.exec(info.line)
+    if (!m) continue
+    const kind = m[1]
+    const rest = m[2].trim()
+    const custMatch = /^(.*?)\s+customized$/.exec(rest)
+    const id = custMatch ? custMatch[1].trim() : rest
+    const customized = Boolean(custMatch)
+    if (kind === 'begin') {
+      open.set(id, { index: info.index, customized })
+    } else if (kind === 'end') {
+      const opened = open.get(id)
+      if (!opened) continue
+      open.delete(id)
+      if (opened.customized || USER_FILL_REGION_IDS.has(id)) continue
+      managedBytes += Buffer.byteLength(lines.slice(opened.index, info.index + 1).join('\n'), 'utf8')
+    }
+  }
+  const customBytes = Math.max(0, bytes - managedBytes)
+  return { bytes, managedBytes, customBytes }
+}
 
 /**
  * 工具严格托管的核心路径前缀（动态对齐 `UNIFIED_SKILL_NAMES`、`lib/`、`templates/` 与清单账本）。

@@ -8,12 +8,12 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { printNextStep } from '../../lib/cli.mjs'
+import { emitBlockedOutput, printNextStep } from '../../lib/cli.mjs'
 import {
   detectInProgressGitOp, gitRun, gitStatusPorcelainZ, resolveDefaultBranch, syncDetachedWorktree, } from '../../lib/git.mjs'
 import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { readTaskLedger, recordMountedDepsInLedger, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
-import { detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrite } from '../../lib/platform.mjs'
+import { detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveProviderHint } from '../../lib/platform.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { checkStackedParentMerged } from '../../lib/task-graph.mjs'
 import { resolveEffectiveBaseSha } from '../../lib/workflow-policy.mjs'
@@ -31,8 +31,7 @@ export async function handleSync(opts = {}, roots) {
   const op = await detectInProgressGitOp(implRoot, { statusEntries: stZ.entries })
   if (op.inProgress) throw new Error(`BLOCKED_GIT_CONFLICT_IN_PROGRESS: 工作区正处于 ${op.op} 冲突状态，请先解决冲突再 sync`)
   if (stZ.entries.length > 0) {
-    process.stderr.write('BLOCKED_DIRTY_WORKTREE: 实施工作区存在未提交改动，请先提交后再执行 sync。\n')
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_DIRTY_WORKTREE', reason: '实施工作区存在未提交改动，请先提交后再执行 sync。', exitCode: EXIT.FACT })
   }
 
   const fastHeadSha = readHeadFast(resolveGitDirFast(implRoot), roots.gitDir)?.oid ?? null
@@ -45,7 +44,7 @@ export async function handleSync(opts = {}, roots) {
   const fastCfg = roots.gitDir ? readGitConfigFast(roots.gitDir) : null
   const remoteRes = fastCfg ? { ok: true, stdout: fastCfg.remoteText } : await gitRun(roots.mainRoot, ['remote', '-v'])
   const remoteUrls = parseRemoteUrls(remoteRes.stdout)
-  const topology = parseRemotesTopology(remoteRes.stdout)
+  const topology = parseRemotesTopology(remoteRes.stdout, { providerHint: resolveProviderHint({ ledger }) })
   const declaredRepo = detectDeclaredRepo(roots.mainRoot)
   const { originFull, pushRemote } = buildTargetRepoContext(ledger.role, remoteUrls, declaredRepo, topology, { cwd: roots.mainRoot, providerHint: ledger.providerId })
 

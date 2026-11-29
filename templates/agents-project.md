@@ -210,13 +210,13 @@ do-not-edit: {{PROFILE_DO_NOT_EDIT}}
 - **同步不变量**：本节改动须与协作判据同提交对齐；指路只用标题名。
 <!-- project-forge: endif -->
 <!-- project-forge: if no-remote -->
-- **第四步：任务留痕、确定性本地建单与合并前文档同步**——`flow.mjs start` 对 `Case >= 2` 先复用已有单据，非豁免（`no-auto-issue` 取舍或 `--no-issue --reason`）时 `Case 3/4` 自动建本地工单回链、`Case 2` 缺单且无 `--body-file` 报 `BLOCKED_MISSING_ISSUE_BINDING`；**谁改代码谁认领并负责 `finalize`/`verify`/`submit`**，一任务一特性分支；合入前跑 `flow.mjs finalize` 完成勾选与成对归档（`1:N` 总控 PRD 走四态），`submit` 校验干净状态并同步审查槽。
+- **第四步：任务留痕与归档同步**——`Case >= 2` 复用或按规则建本地工单（`no-auto-issue`/`--no-issue --reason` 豁免）；谁改代码谁跑完 `claim`/`finalize`（全勾 `[x]` 与成对归档，`1:N` PRD 走四态）/`verify`/`submit`。
 
-- **第五步：独立审查与本地试合**——**独立审查通过（`fail` 为空、`reviewPassedHead === HEAD`）后由审查者直接合入 `{{DEFAULT_BRANCH}}`（A3 亦允许由调度者执行 `flow.mjs merge`，仍严禁实施者自合）**（Round 2+ 换全新上下文，受全历史换人与 3 轮停损约束；**仅弱化门禁须人点头**；「取舍」写 `merge-authority: human` 收回人合）。本地合入经 `--detach` 试合复测后 `--ff-only` 推进主干。
+- **第五步：独立审查与本地试合**——**独立审查通过（`reviewPassedHead === HEAD`）后由审查者直接合**（`flow.mjs merge` 经 `--detach` 试合推进 `{{DEFAULT_BRANCH}}`，A3 允许调度者执行，严禁实施者自合；仅弱化门禁或 `merge-authority: human` 须人确认）。
 
-- **第六步：本地合入收尾与 Worktree 清理**——1. 合并前完成 Todo 记录与归档；2. `flow.mjs merge` 推进 `{{DEFAULT_BRANCH}}`；3. `git switch {{DEFAULT_BRANCH}}` 核对主干；4. 列出 worktree 与本地分支干净清单，**问到人点头才删**（`flow.mjs cleanup --confirm --preview-hash <hash>`）。
+- **第六步：收尾清理**——完成归档与 `flow.mjs merge` 推进主干后，`git switch {{DEFAULT_BRANCH}}` 核对干净状态，列出 worktree 与本地分支清单，**问到人点头才删**（`flow.mjs cleanup --confirm --preview-hash <hash>`）。
 
-- **日常到此为止**：本地合入 `{{DEFAULT_BRANCH}}` 即改动终点，发版必须人明令。
+- **日常到此为止**：本地合入 `{{DEFAULT_BRANCH}}` 即终点，发版须人明令。
 - **同步不变量**：本节改动须与协作判据同提交对齐；指路只用标题名。
 <!-- project-forge: endif -->
 <!-- project-forge: end 日常协作与风险分流 -->

@@ -160,7 +160,7 @@ node scripts/dev/verify-injections.mjs   # 逐条拆掉判据，确认对应断�
 
 | 层 | 位置 | 约束 |
 | --- | --- | --- |
-| 产品 | `SKILL.md`、`references/`、`templates/`、`kit/skills/`、`scripts/`（顶层与 `lib/`） | 必须对任何项目成立，**不许混进本仓库自己的方法论**，且只提 GitHub |
+| 产品 | `SKILL.md`、`references/`、`templates/`、`kit/skills/`、`scripts/`（顶层与 `lib/`） | 必须对任何项目成立，**不许混进本仓库自己的方法论**；对外产品层文档与非内核脚本守 `FORBIDDEN_PLATFORM_RE`，多托管平台方言实现仅限 `MULTI_FORGE_CORE_RE` 隔离内核 |
 | 自用 | `AGENTS.md`、`CONTRIBUTING.md`、`RELEASING.md`、`docs/`、`.github/`、`.agents/`、`.gitattributes`、`.gitignore`、`scripts/dev/` | 只服务这个仓库，由 `.gitattributes` 排除出用户包 |
 
 把自用的东西写进 `templates/` 是最容易犯的错：那会让每个用户的每个项目都背上一套他并不

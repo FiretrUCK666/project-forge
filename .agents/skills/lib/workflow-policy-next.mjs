@@ -10,6 +10,8 @@ import { buildMultiTaskWavePlan, buildSliceGraph, collectPlanDocs, scanUnstarted
 import { posixPath } from './git-core.mjs'
 import { classifyTaskLiveness, nextReviewRound } from './ledger.mjs'
 import { evaluateMutability } from './mutability.mjs'
+import { indexPlanDocs } from './plan-index.mjs'
+import { collectTaskDeclaredScope } from './sandbox-scope.mjs'
 
 const CLOSED_STATUSES = new Set(['submitted', 'local-ready', 'awaiting-upstream-merge', 'merged', 'aborted'])
 const TERMINAL_SPEC_STATUSES = new Set(['implemented', 'done', 'superseded', 'dropped', 'archived'])
@@ -139,8 +141,7 @@ function enrichActiveTasksFromSliceSpecs(activeTasks = [], repoRoot = null) {
       ...(Array.isArray(specSlice?.deps) ? specSlice.deps.map(String) : []),
     ])]
     const mergedFiles = [...new Set([
-      ...(Array.isArray(t.files) ? t.files : []),
-      ...(Array.isArray(t.scopeFiles) ? t.scopeFiles : []),
+      ...collectTaskDeclaredScope(t),
       ...(Array.isArray(specSlice?.scopeFiles) ? specSlice.scopeFiles : []),
     ].filter(Boolean))]
     enriched.push({
@@ -395,8 +396,28 @@ export function evaluateNextState({
         nextAction = '沙箱改动与 docs/TDD.md 存在架构冲突（Case 5），请先修订并批准 docs/TDD.md，再推进 SPEC 与外环实施'
         command = 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "docs/TDD.md"'
       } else {
-        nextAction = '沙箱 PoC 命中 Case 4 / 高风险边界，请先起草 SPEC（或 1:N PRD）经独立 Critique 与 approve 后进入外环实施'
-        command = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${t.slug ?? t.taskId} --title "${t.slug ?? t.taskId}" --agent <id>`
+        let approvedSpec = false
+        if (repoRoot) {
+          try {
+            const specNorm = t.specFile ? posixPath(t.specFile) : ''
+            const docs = indexPlanDocs(repoRoot, { includeArchive: false, includeWorktrees: true })
+            approvedSpec = docs.some((d) => {
+              if (d.kind !== 'spec') return false
+              const st = String(d.data?.status ?? '').trim().toLowerCase()
+              if (d.data?.approved !== true && st !== 'approved') return false
+              if (specNorm && posixPath(d.rel) === specNorm) return true
+              if (t.taskId && String(d.data?.task_id ?? '') === String(t.taskId)) return true
+              return Boolean(t.slug && d.slug === t.slug)
+            })
+          } catch { /* ignore plan index fallback */ }
+        }
+        if (approvedSpec) {
+          nextAction = '沙箱 PoC 关联 SPEC 已获批，请执行 flow.mjs promote 晋升至外环实施'
+          command = `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${t.taskId}`
+        } else {
+          nextAction = '沙箱 PoC 命中 Case 4 / 高风险边界，请先起草 SPEC（或 1:N PRD）经独立 Critique 与 approve 后进入外环实施'
+          command = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${t.slug ?? t.taskId} --title "${t.slug ?? t.taskId}" --agent <id>`
+        }
       }
     } else if ((rt.dirty ?? 0) === 0 && ((rt.commitsAheadOfBase ?? 0) > 0 || t.status === 'sandbox-ready-to-promote')) {
       phase = 'sandbox-ready-to-promote'

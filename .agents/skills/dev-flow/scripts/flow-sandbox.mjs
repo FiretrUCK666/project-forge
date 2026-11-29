@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { parseDocFrontmatter } from '../../lib/docs.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
@@ -26,7 +26,7 @@ import {
 } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
 import {
-  isInnerVerifyMode, normalizeWriteScope, registerImplementer,
+  collectTaskDeclaredScope, isInnerVerifyMode, normalizeWriteScope, registerImplementer,
 } from '../../lib/sandbox-scope.mjs'
 import {
   CODE_EXT_RE, TEST_FILE_RE, detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile,
@@ -64,13 +64,15 @@ export function guardSandboxPreSubmitOrFinalize(ledger, opts = {}, stage = 'subm
   const code = 'BLOCKED_SANDBOX_PROMOTE_REQUIRED'
   const reason = `任务 ${ledger.taskId} 仍处于隔离沙箱态（status=${ledger.status ?? 'sandbox-iterating'}），禁止直接执行 ${stage}；请先提交沙箱改动并运行 flow.mjs promote --task ${ledger.taskId} 晋升至外环。`
   const nextCmd = `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${ledger.taskId}`
-  if (opts.json) {
-    process.stdout.write(`${JSON.stringify(withNextSteps({
-      ok: false, blocked: true, code, taskId: ledger.taskId, stage, reason,
-    }, [{ skill: 'dev-flow', text: nextCmd }]), null, 2)}\n`)
-  }
-  process.stderr.write(`${code}: ${reason}\n`)
-  return { ok: false, blocked: true, code, exitCode: EXIT.FACT, reason }
+  return emitBlockedOutput({
+    opts,
+    code,
+    reason,
+    exitCode: EXIT.FACT,
+    extra: { taskId: ledger.taskId, stage },
+    nextSteps: [{ skill: 'dev-flow', text: nextCmd }],
+    repoRoot: opts?.repoRoot ?? null,
+  })
 }
 
 /** 解析 verify 阶段的内环标志与账本回写状态（沙箱内环保活沙箱态，不误覆写为外环 verified）。 */
@@ -142,6 +144,8 @@ export async function handleSandboxStart({
     const { ledger: updatedReuse } = await updateTaskLedger(roots.mainRoot, existing.taskId, (cur) => {
       const next = { ...cur }
       registerImplementer(next, { actor: effectiveActor, writeScope, phase: 'sandbox' })
+      const syncedScope = collectTaskDeclaredScope(next)
+      if (syncedScope.length > 0) next.scopeFiles = syncedScope
       if (linkedIssues.length > 0) {
         next.linkedIssues = [...new Set([...(cur.linkedIssues ?? []), ...linkedIssues])]
         if (next.issueBinding?.mode !== 'reused') {
@@ -260,6 +264,7 @@ export async function handleSandboxStart({
     verifiedPlatformLogin: startIdentity.verifiedPlatformLogin,
     agent: probeReg.actor,
     implementers: probeReg.implementers,
+    ...(probeReg.writeScope.length > 0 ? { scopeFiles: [...probeReg.writeScope] } : {}),
     sandboxMode: true,
     promotedFromSandbox: false,
     promotedAt: null,
@@ -682,7 +687,7 @@ export async function handlePromote(opts, roots) {
         },
         { skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" finalize --task ${taskId}` },
       ]
-    : (resolvedCase === 3
+    : (resolvedCase >= 3
         ? [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" finalize --task ${taskId}` }]
         : [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${policy.requiredGates?.[0] ?? 'full'}` }])
 

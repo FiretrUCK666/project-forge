@@ -2,7 +2,7 @@
 
 ## 何时读本文件
 
-需要把本地项目连上 GitHub、在无远端目录建仓、排查 SSH/HTTPS 鉴权或协议错配、配置多账号 SSH 别名、或者配置持续集成与发布策略时读完本文件。产品层注册表当前仅注册 `github` 适配器；未匹配托管平台的自建或其它远端地址会优雅降级为 `generic-git`，完整放行本地分支、三档隔离、测试门禁与本地合并流程（仅跳过远端 REST API 与 Actions 自动化）。
+需要把本地项目连上 GitHub 或其它已注册托管平台方言、在无远端目录建仓、排查 SSH/HTTPS 鉴权或协议错配、配置多账号 SSH 别名、或者配置持续集成与发布策略时读完本文件。产品层 `HostingProvider` 注册表内置 5 方言托管平台适配器（详见 `kit/skills/lib/platform-registry.mjs`）；未匹配托管平台的自建或其它远端地址会优雅降级为 `generic-git`，完整放行本地分支、三档隔离、测试门禁与本地合并流程（仅跳过远端 REST API 与 Actions 自动化）。
 
 ## 一、双轨四级连接引擎
 
@@ -40,9 +40,9 @@
 
 ### 默认分支保护（开关 A）与本地降级
 
-- **能力位判定**：`HostingProvider.capabilities.branchProtection` 在 `github` 为 `true`、在 `generic-git` 为 `false`。
+- **能力位判定**：`HostingProvider.capabilities.branchProtection` 在 `github` 为 `true`、在其余内置托管方言与 `generic-git` 为 `false`。
 - **仅开启开关 A（绝不默认请求他人审批）**：通过 `node scripts/equip-ci.mjs <目录> --protect-branch [--branch <分支>]` 调用 `applyBranchProtectionSwitchA` 配置默认分支保护（禁直推、禁强推、禁删默认分支、要求 PR 与状态检查通过，且 `required_pull_request_reviews.required_approving_review_count` 固定为 `0`——**严禁设 `>= 1`** 以免阻塞单人仓或自动化闭环）。
-- **优雅降级与防重问**：遇 GitHub HTTP `403`/计划权限受限时返回 `{ ok: false, fallbackToHooks: true }` 并引导安装本地 `.githooks/pre-push`（`node scripts/equip.mjs <目录> --with-hooks`）；非 GitHub 仓（`generic-git`）执行 `--protect-branch` 安全退出 `0` 并输出平台无关的手工开关 A Checklist；确认后在 `AGENTS.md`「## 取舍」记入 `branch-protection` 或 `no-branch-protection` 消除重复提问。
+- **优雅降级与防重问**：遇 GitHub HTTP `403`/计划权限受限时返回 `{ ok: false, fallbackToHooks: true }` 并引导安装本地 `.githooks/pre-push`（`node scripts/equip.mjs <目录> --with-hooks`）；非 GitHub 仓（其余内置方言与 `generic-git`）执行 `--protect-branch` 安全退出 `0`（`SKIPPED_UNSUPPORTED`）并输出平台无关的手工开关 A Checklist；确认后在 `AGENTS.md`「## 取舍」记入 `branch-protection` 或 `no-branch-protection` 消除重复提问。
 
 ## 四、多账号与凭据边界
 

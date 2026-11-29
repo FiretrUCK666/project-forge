@@ -135,8 +135,18 @@ export function registerPolicyAxesCases(cases) {
       effectiveProfile: { 'quick-test': ['node --test'], 'high-risk': ['src/auth.mjs'], explicitNone: new Set(['smoke-verify']) },
       task: { caseType: 4 },
     })
-    if (reqHighSmokeNone.faultRequired !== false) {
-      return `smoke-verify: none 边界下 faultRequired 应与 review-locks 对齐返回 false：${JSON.stringify(reqHighSmokeNone)}`
+    if (reqHighSmokeNone.faultRequired !== true) {
+      return `smoke-verify: none 但有 quick-test 时高风险改动应判 faultRequired=true：${JSON.stringify(reqHighSmokeNone)}`
+    }
+
+    const reqHighAllNone = computeEmpiricalRequirements({
+      diff: { files: [{ file: 'src/auth.mjs', status: 'M' }], untracked: [], bytes: 120 },
+      behavioralGate: { runtimeFilesTouched: ['src/auth.mjs'], smokeRequired: false, visualFilesChanged: [], empiricalVisualCheckRequired: false },
+      effectiveProfile: { 'high-risk': ['src/auth.mjs'], explicitNone: new Set(['quick-test', 'full-test', 'smoke-verify', 'merge-gate']) },
+      task: { caseType: 4 },
+    })
+    if (reqHighAllNone.faultRequired !== false) {
+      return `全无测试命令 + smoke-verify: none 边界下 faultRequired 应返回 false：${JSON.stringify(reqHighAllNone)}`
     }
     return true
   }])

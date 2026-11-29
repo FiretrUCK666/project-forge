@@ -49,6 +49,38 @@ const PATH_RE = /^(?<![\w./-])((?:[\w.-]+\/)+[\w.-]+\.(?:mjs|js|cjs|mts|cts|ts|t
 /** 看起来像一条可执行命令。 */
 const CMD_RE = DOC_CMD_RE
 
+/** 跨层共享的占位路径与可选语境校验原语（供 scripts/lib/claims.mjs 与 govern-docs.mjs 单源共用）。 */
+export const PLACEHOLDER_PATH_RE = /^(?:\.\/)?(?:path\/to|foo\/bar|example|your-[a-z0-9._-]*)\/|(?:^|\/)your-[a-z0-9._-]+(?:\.[a-z0-9]+)?$/i
+export const OPTIONAL_PATH_PREFIX_RE = /(?:若存在|如存在|如果存在|可选|按需|optional|if\s+(?:it\s+)?exists?)\s*[:：]?\s*$/i
+export const OPTIONAL_PATH_SUFFIX_RE = /^\s*[（(]\s*(?:若存在|如存在|如果存在|可选|按需|if\s+(?:it\s+)?exists?|optional)[^）)]*[）)]/i
+
+/** 按空白、逗号及非 URL/非盘符场景下的中英文冒号拆词，提取契约文本中的候选路径词元。 */
+export function splitClaimWords(text) {
+  const out = []
+  for (const raw of String(text ?? '').split(/[\s,]+/)) {
+    const tok = raw.trim()
+    if (!tok) continue
+    const isUrlOrDrive = /^(?:https?:|mailto:|ssh:|git@|[A-Za-z]:[\\/]|[^@\s]+@[^:\s]+:)/i.test(tok)
+    if (!isUrlOrDrive && /[:：]/.test(tok)) {
+      for (const part of tok.split(/[:：]+/)) {
+        const clean = part.trim()
+        if (clean) out.push(clean)
+      }
+    } else {
+      out.push(tok)
+    }
+  }
+  return out
+}
+
+/** 判断相对路径是否属于文档示例占位符（如 `path/to/*`、`foo/bar/*`、`example/*`、`your-*` 或 `<...>`）。 */
+export function isPlaceholderRepoPath(raw) {
+  const s = String(raw ?? '').trim().replace(/^['"`]|['"`]$/g, '').replace(/^(?:\.\/)+/, '')
+  if (!s) return true
+  if (/[<>]/.test(s)) return true
+  return PLACEHOLDER_PATH_RE.test(s)
+}
+
 /**
  * 抽一份文档里的可核实断言。
  *

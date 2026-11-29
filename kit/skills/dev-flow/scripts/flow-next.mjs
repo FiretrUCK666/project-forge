@@ -19,7 +19,8 @@ import { buildSessionOrientation } from '../../lib/session-orient.mjs'
 import { matchTopicForContext, readSessionState } from '../../lib/session-state.mjs'
 import { getVisualBriefSummary } from '../../lib/visual-brief.mjs'
 import { collectTaskLivenessBuckets, ensureReviewToken, nextReviewRound, rememberPreviousImplementer, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
-import { detectDeclaredRepo, detectGitModeMarkers, isVerifiedTier, parsePfStateTags, parseRemotesTopology, parseRemoteUrls, probeForWrite } from '../../lib/platform.mjs'
+import { detectDeclaredRepo, detectGitModeMarkers, isVerifiedTier, parsePfStateTags, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveProviderHint } from '../../lib/platform.mjs'
+import { collectAllImplementerActors, collectTaskDeclaredScope } from '../../lib/sandbox-scope.mjs'
 import { computeSignalFingerprint, readSignalsJsonl } from '../../lib/signals.mjs'
 import { evaluateNextState } from '../../lib/workflow-policy.mjs'
 import { buildTargetRepoContext, detectRemoteDriftWarnings, getChangedFiles } from './flow-context.mjs'
@@ -299,7 +300,7 @@ export async function handleNext(opts, roots) {
   if (!selectedTask && activeTasks.length > 0) {
     multiTaskFiles = {}
     await Promise.all(activeTasks.map(async (t) => {
-      const files = new Set(Array.isArray(t.files) ? t.files : (Array.isArray(t.scopeFiles) ? t.scopeFiles : []))
+      const files = new Set(collectTaskDeclaredScope(t))
       const tRoot = t.worktreePath ? resolve(roots.mainRoot, t.worktreePath) : null
       if (tRoot && existsSync(tRoot)) {
         try {
@@ -321,7 +322,7 @@ export async function handleNext(opts, roots) {
     const hasAnyRemote = Object.keys(remoteUrls).length > 0
     const markers = roots.gitDir ? detectGitModeMarkers(roots.gitDir, { hasRemote: hasAnyRemote }) : { localMode: false }
     if (hasAnyRemote && !markers.localMode) {
-      const topo = parseRemotesTopology(remoteOut ?? '')
+      const topo = parseRemotesTopology(remoteOut ?? '', { providerHint: resolveProviderHint({ selectedTask }) })
       const driftWarnings = detectRemoteDriftWarnings({
         mainRoot: roots.mainRoot,
         gitDir: roots.gitDir,
@@ -359,17 +360,17 @@ export async function handleNext(opts, roots) {
       reviewerId: opts['reviewer-id'] ?? null,
       headSha: taskRuntime?.headSha ?? null,
     })
-    const excludedReviewers = collectExcludedReviewers(selectedTask.rounds, selectedTask.implementerId)
+    const excludedReviewers = collectExcludedReviewers(selectedTask.rounds, collectAllImplementerActors(selectedTask))
     out = {
       ...out,
       reviewToken: token,
       excludedReviewers,
       recordCommand: `node ".agents/skills/dev-review/scripts/review-pack.mjs" record --task ${selectedTask.taskId} --round ${round} --verdict <pass|changes> --reviewer-id <新审查子代理名> --review-token ${token}`,
     }
-  } else if (selectedTask && (selectedTask.rounds?.length > 0 || selectedTask.implementerId)) {
+  } else if (selectedTask && (selectedTask.rounds?.length > 0 || collectAllImplementerActors(selectedTask).length > 0)) {
     out = {
       ...out,
-      excludedReviewers: collectExcludedReviewers(selectedTask.rounds, selectedTask.implementerId),
+      excludedReviewers: collectExcludedReviewers(selectedTask.rounds, collectAllImplementerActors(selectedTask)),
     }
   }
 

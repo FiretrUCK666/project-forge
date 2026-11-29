@@ -8,7 +8,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync, lstatSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { computeMainDriftIntersection } from '../../lib/concurrency-radar.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
 import { buildSubmitComments, docIsoDate, formatAttribution } from '../../lib/docs.mjs'
@@ -18,7 +18,7 @@ import {
 import { readGitConfigFast, readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { deriveReworkState, nextReviewRound, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
 import {
-  detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveIdentityLayers,
+  detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveIdentityLayers, resolveProviderHint,
 } from '../../lib/platform.mjs'
 import { applyTargetPlaceholder, isProfileExplicitNone, parseAgentsProfile, resolveTierCommand, TARGET_PLACEHOLDER_RE, TIER_PROFILE_KEYS } from '../../lib/profile.mjs'
 import { detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile } from '../../lib/static-gates.mjs'
@@ -67,24 +67,20 @@ export async function handleVerify(opts, roots) {
 
   const verifyPreCheck = checkLifecyclePreconditions(ledger, { ...opts, _stage: 'verify' })
   if (!verifyPreCheck.ok) {
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: verifyPreCheck.code, reason: verifyPreCheck.message }, null, 2)}\n`)
-    process.stderr.write(`${verifyPreCheck.message}\n`)
-    return { exitCode: verifyPreCheck.exitCode ?? EXIT.FACT }
+    return emitBlockedOutput({ opts, code: verifyPreCheck.code, reason: verifyPreCheck.message, exitCode: verifyPreCheck.exitCode ?? EXIT.FACT })
   }
   const sbVerify = resolveSandboxVerifyMode(ledger, opts)
 
   const mode = opts.mode ?? opts.tier ?? 'quick'
   if (!['quick', 'smoke', 'full', 'gate'].includes(mode)) {
     await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: 'verify.invalid-mode', severity: 'low', source: 'flow-verify', message: `invalid verify mode: ${mode}`, taskId })
-    process.stderr.write(`INVALID_VERIFY_MODE: --mode / --tier 仅支持 quick | smoke | full | gate，收到：${mode}\n`)
-    return { exitCode: EXIT.ACTION }
+    return emitBlockedOutput({ opts, code: 'INVALID_VERIFY_MODE', reason: `--mode / --tier 仅支持 quick | smoke | full | gate，收到：${mode}`, exitCode: EXIT.ACTION })
   }
   let rawTarget = opts.target !== undefined ? String(opts.target).trim() : null
   if (rawTarget !== null) {
     if (!rawTarget || /[;&|`$><\r\n]/.test(rawTarget)) {
       await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: 'verify.invalid-target', severity: 'low', source: 'flow-verify', message: `invalid target: ${opts.target}`, taskId })
-      process.stderr.write(`INVALID_TARGET_ARG: --target 值非法或含不允许的元字符：${opts.target}\n`)
-      return { exitCode: EXIT.ACTION }
+      return emitBlockedOutput({ opts, code: 'INVALID_TARGET_ARG', reason: `--target 值非法或含不允许的元字符：${opts.target}`, exitCode: EXIT.ACTION })
     }
     rawTarget = posixPath(rawTarget)
   }
@@ -117,10 +113,7 @@ export async function handleVerify(opts, roots) {
       prdRel: vPrdRel, specRel: vSpecRel, todoRel: vTodoRel, ledger, isVerify: true, taskId,
     })
     if (prdGateV.blocked) {
-      if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(prdGateV, [prdGateV.nextStep], { repoRoot: roots.mainRoot }), null, 2)}\n`)
-      process.stderr.write(`${prdGateV.message}\n`)
-      printNextStep([prdGateV.nextStep], { repoRoot: roots.mainRoot })
-      return { exitCode: prdGateV.exitCode }
+      return emitBlockedOutput({ opts, code: prdGateV.code ?? 'BLOCKED_LAST_SLICE_MASTER_PRD_UNCLOSED', reason: prdGateV.message, exitCode: prdGateV.exitCode, extra: prdGateV, nextSteps: prdGateV.nextStep ? [prdGateV.nextStep] : [], repoRoot: roots.mainRoot })
     }
   }
 
@@ -278,13 +271,11 @@ export async function handleVerify(opts, roots) {
       const { policy } = preRunSnap ?? await computeVerifyPolicy()
       if (policy.smokeRequired) {
         await emitFlowSignal(roots, { category: 'e2e', module: 'workflow', pattern: 'verify.smoke.unconfigured', severity: 'medium', source: 'flow-verify', message: 'unconfigured smoke-verify for runtime changes', taskId })
-        process.stderr.write('BLOCKED_SMOKE_VERIFY_UNCONFIGURED: 运行时改动且 Dev Profile 未配置真实 smoke-verify 命令也未显式写 smoke-verify: none（Q3）；请在 AGENTS.md 补齐 smoke-verify，或通过 --cmd "<命令>" --e2e-evidence "<运行观察>" 传入。\n')
-        return { exitCode: EXIT.FACT }
+        return emitBlockedOutput({ opts, code: 'BLOCKED_SMOKE_VERIFY_UNCONFIGURED', reason: '运行时改动且 Dev Profile 未配置真实 smoke-verify 命令也未显式写 smoke-verify: none（Q3）；请在 AGENTS.md 补齐 smoke-verify，或通过 --cmd "<命令>" --e2e-evidence "<运行观察>" 传入。', exitCode: EXIT.FACT })
       }
     }
     await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: `verify.${mode}.no-cmd`, severity: 'medium', source: 'flow-verify', message: `no verify command for ${mode}`, taskId })
-    process.stderr.write(`NO_VERIFY_COMMAND: 未从 AGENTS.md Dev Profile 或项目清单识别到 ${mode} 验证命令，请通过 --cmd "<命令>" 显式传入（纯文档仓请配 \`${profileKey}: none\`）。\n`)
-    return { exitCode: EXIT.ACTION }
+    return emitBlockedOutput({ opts, code: 'NO_VERIFY_COMMAND', reason: `未从 AGENTS.md Dev Profile 或项目清单识别到 ${mode} 验证命令，请通过 --cmd "<命令>" 显式传入（纯文档仓请配 \`${profileKey}: none\`）。`, exitCode: EXIT.ACTION })
   }
   if (!reusedSmokeGate && (mode === 'full' || mode === 'gate') && !profile.smokeVerify && !isProfileExplicitNone(profile, 'smoke-verify') && !opts.cmd && !e2eEvidenceInput) {
     const pre = preRunSnap ?? await computeVerifyPolicy()
@@ -293,8 +284,7 @@ export async function handleVerify(opts, roots) {
     const alreadySmokeOk = Boolean(prevEv && prevEv.headSha === pre.currentHead && !pre.dirty && prevEv.gates?.smoke?.exitCode === 0 && prevEv.smokeVerifiedOnHead)
     if (pre.policy.smokeRequired && !alreadySmokeOk) {
       await emitFlowSignal(roots, { category: 'e2e', module: 'workflow', pattern: 'verify.smoke.unconfigured', severity: 'medium', source: 'flow-verify', message: `blocked ${mode}: unconfigured smoke-verify`, taskId })
-      process.stderr.write(`BLOCKED_SMOKE_VERIFY_UNCONFIGURED: 运行时改动禁止在既无 smoke-verify 命令又未声明 smoke-verify: none 且无 --cmd/--e2e-evidence 时以 ${mode} 放行（Q3）；请在 AGENTS.md 补齐 smoke-verify，或传 --cmd "<命令>" --e2e-evidence "<运行观察>"。\n`)
-      return { exitCode: EXIT.FACT }
+      return emitBlockedOutput({ opts, code: 'BLOCKED_SMOKE_VERIFY_UNCONFIGURED', reason: `运行时改动禁止在既无 smoke-verify 命令又未声明 smoke-verify: none 且无 --cmd/--e2e-evidence 时以 ${mode} 放行（Q3）；请在 AGENTS.md 补齐 smoke-verify，或传 --cmd "<命令>" --e2e-evidence "<运行观察>"。`, exitCode: EXIT.FACT })
     }
   }
 
@@ -305,8 +295,7 @@ export async function handleVerify(opts, roots) {
     const applied = applyTargetPlaceholder(cmd, rawTarget, { stripIfMissing: mode === 'quick' })
     if (applied === null) {
       await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: `verify.${mode}.missing-target`, severity: 'low', source: 'flow-verify', message: `missing --target for ${mode}`, taskId })
-      process.stderr.write(`MISSING_TARGET_ARG: 验证命令 "${cmd}" 含 {target} 占位符，请追加 --target <file> 指定单测文件或用例。\n`)
-      return { exitCode: EXIT.ACTION }
+      return emitBlockedOutput({ opts, code: 'MISSING_TARGET_ARG', reason: `验证命令 "${cmd}" 含 {target} 占位符，请追加 --target <file> 指定单测文件或用例。`, exitCode: EXIT.ACTION })
     }
     cmd = applied
     if (!rawTarget && mode === 'quick') {
@@ -318,8 +307,7 @@ export async function handleVerify(opts, roots) {
   const timeoutMs = opts.timeout !== undefined ? Number(opts.timeout) : defaultTimeout
   if (!Number.isFinite(timeoutMs) || timeoutMs < 1000) {
     await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: `verify.${mode}.invalid-timeout`, severity: 'low', source: 'flow-verify', message: `invalid timeout: ${opts.timeout}`, taskId })
-    process.stderr.write(`INVALID_TIMEOUT_ARG: --timeout 须为 >= 1000 的毫秒数，收到：${opts.timeout}\n`)
-    return { exitCode: EXIT.ACTION }
+    return emitBlockedOutput({ opts, code: 'INVALID_TIMEOUT_ARG', reason: `--timeout 须为 >= 1000 的毫秒数，收到：${opts.timeout}`, exitCode: EXIT.ACTION })
   }
   const wtEnv = computeWorktreeEnv({ mainRoot: roots.mainRoot, gitDir: roots.gitDir, taskId, slotIndex: ledger.slotIndex })
   const hasSharedNodeModules = roots.mainRoot !== implRoot && (
@@ -456,7 +444,7 @@ export async function handleSubmit(opts, roots) {
   if (!existsSync(implRoot)) throw new Error(`工作区目录不存在：${implRoot}`)
   const slotOk = checkTaskSlotBoundaryOrEmit(roots.mainRoot, implRoot, ledger, opts)
   if (!slotOk.ok) return { exitCode: slotOk.exitCode }
-  const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, opts, 'submit')
+  const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, { ...opts, repoRoot: roots.mainRoot }, 'submit')
   if (!sbGuard.ok) return { exitCode: sbGuard.exitCode }
 
   const op = await detectInProgressGitOp(implRoot, { wtGitDir: resolveGitDirFast(implRoot) })
@@ -464,9 +452,7 @@ export async function handleSubmit(opts, roots) {
 
   const ownRes = assertSubmitOwnership(ledger, opts, { mainRoot: roots.mainRoot, docRoot: implRoot })
   if (!ownRes.ok) {
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: ownRes.code, reason: ownRes.message }, null, 2)}\n`)
-    process.stderr.write(`${ownRes.message}\n`)
-    return { exitCode: ownRes.exitCode ?? EXIT.FACT }
+    return emitBlockedOutput({ opts, code: ownRes.code, reason: ownRes.message, exitCode: ownRes.exitCode ?? EXIT.FACT })
   }
 
   const fastHeadOid = readHeadFast(resolveGitDirFast(implRoot), roots.gitDir)?.oid ?? null
@@ -477,40 +463,34 @@ export async function handleSubmit(opts, roots) {
 
   const currentHead = headRes.ok ? headRes.stdout.trim() : null
   if (stZ.entries.length > 0) {
-    process.stderr.write('BLOCKED_DIRTY_WORKTREE: 存在未提交改动，请先提交后再运行 verify 与 submit。\n')
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_DIRTY_WORKTREE', reason: '存在未提交改动，请先提交后再运行 verify 与 submit。', exitCode: EXIT.FACT })
   }
 
   const needsFinalize = ledger.caseType === 3 || ledger.caseType === 4 || Boolean(ledger.todoFile) || Boolean(ledger.specFile)
   if (needsFinalize) {
     if (!ledger.finalized) {
-      process.stderr.write(`BLOCKED_NOT_FINALIZED: Case ${ledger.caseType} 任务必须先执行 flow.mjs finalize --task ${taskId} 完成文档同步锁。\n`)
-      return { exitCode: EXIT.FACT }
+      return emitBlockedOutput({ opts, code: 'BLOCKED_NOT_FINALIZED', reason: `Case ${ledger.caseType} 任务必须先执行 flow.mjs finalize --task ${taskId} 完成文档同步锁。`, exitCode: EXIT.FACT })
     }
     if (ledger.finalizedHead && currentHead && ledger.finalizedHead !== currentHead) {
       const postFin = await gitDiffNameStatusZ(implRoot, [`${ledger.finalizedHead}..${currentHead}`])
       const nonDocChanges = postFin.entries.map((e) => e.file).filter((f) => f && !/^docs\//.test(f))
       if (nonDocChanges.length > 0) {
-        process.stderr.write(`BLOCKED_STALE_FINALIZE: finalize 之后又改了非文档文件（${nonDocChanges.join(', ')}），请重新运行 finalize。\n`)
-        return { exitCode: EXIT.FACT }
+        return emitBlockedOutput({ opts, code: 'BLOCKED_STALE_FINALIZE', reason: `finalize 之后又改了非文档文件（${nonDocChanges.join(', ')}），请重新运行 finalize。`, exitCode: EXIT.FACT })
       }
     }
   }
 
   const criteriaDrift = checkFrozenCriteria(ledger, implRoot)
   if (criteriaDrift.blocked) {
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_CRITERIA_DRIFT', reason: criteriaDrift.message }, null, 2)}\n`)
-    process.stderr.write(criteriaDrift.message)
-    return { exitCode: EXIT.ACTION }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_CRITERIA_DRIFT', reason: criteriaDrift.message, exitCode: EXIT.ACTION })
   }
 
   if (ledger.lastVerifyExitCode !== 0 || (currentHead && ledger.verifiedHead !== currentHead)) {
-    if (!ledger.verifiedHead) {
-      process.stderr.write(`BLOCKED_NOT_VERIFIED: 提交前必须先运行并通过 flow.mjs verify --task ${taskId}。\n`)
-    } else {
-      process.stderr.write(`BLOCKED_STALE_VERIFICATION: 代码已变更（verifiedHead=${String(ledger.verifiedHead).slice(0, 7)} !== HEAD=${currentHead?.slice(0, 7)}），必须重跑 verify。\n`)
-    }
-    return { exitCode: EXIT.FACT }
+    const code = !ledger.verifiedHead ? 'BLOCKED_NOT_VERIFIED' : 'BLOCKED_STALE_VERIFICATION'
+    const reason = !ledger.verifiedHead
+      ? `提交前必须先运行并通过 flow.mjs verify --task ${taskId}。`
+      : `代码已变更（verifiedHead=${String(ledger.verifiedHead).slice(0, 7)} !== HEAD=${currentHead?.slice(0, 7)}），必须重跑 verify。`
+    return emitBlockedOutput({ opts, code, reason, exitCode: EXIT.FACT })
   }
 
   const profile = parseAgentsProfile(implRoot)
@@ -558,8 +538,7 @@ export async function handleSubmit(opts, roots) {
   const visualVerifiedOnHead = ledger.empiricalVisualCheckRequired && ledger.visualVerifiedHead === currentHead
 
   if (ledger.role === 'clone-readonly') {
-    process.stderr.write('BLOCKED_CLONE_READONLY: 当前身份为只读克隆，禁止推送；请先走 Fork 或本地模式。\n')
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_CLONE_READONLY', reason: '当前身份为只读克隆，禁止推送；请先走 Fork 或本地模式。', exitCode: EXIT.FACT })
   }
 
   const reviewSlotSync = await syncReviewSlotForSubmit(roots, ledger, taskId, currentHead, { resetDirty: Boolean(opts['reset-review-slot']) })
@@ -619,14 +598,13 @@ export async function handleSubmit(opts, roots) {
   const fastRemoteCfg = roots.gitDir ? readGitConfigFast(roots.gitDir) : null
   const remoteRes = fastRemoteCfg ? { ok: true, stdout: fastRemoteCfg.remoteText } : await gitRun(roots.mainRoot, ['remote', '-v'])
   const remoteUrls = parseRemoteUrls(remoteRes.stdout)
-  const topology = parseRemotesTopology(remoteRes.stdout)
+  const topology = parseRemotesTopology(remoteRes.stdout, { providerHint: resolveProviderHint({ ledger }) })
   const declaredRepo = detectDeclaredRepo(roots.mainRoot)
   const targetCtx = buildTargetRepoContext(ledger.role, remoteUrls, declaredRepo, topology, { cwd: roots.mainRoot, providerHint: ledger.providerId })
   const { originFull, originLower, upstreamLower, targetRepo, pushRemote } = targetCtx
 
   if (ledger.role === 'contributor-fork' && originLower && upstreamLower && originLower === upstreamLower) {
-    process.stderr.write('BLOCKED_FORK_REMOTE_LOCK: origin 与 upstream 指向相同仓，禁止直接向正本推送。\n')
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_FORK_REMOTE_LOCK', reason: 'origin 与 upstream 指向相同仓，禁止直接向正本推送。', exitCode: EXIT.FACT })
   }
 
   const isGenericGit = ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || !targetRepo
@@ -754,7 +732,7 @@ export async function handleSubmit(opts, roots) {
       ledger.prNumber = prResult.number
       ledger.prUrl = prResult.url ?? null
       ledger.prState = 'OPEN'
-      const { issueCommentBodyFor } = buildSubmitComments({ isRework: false, round: 1, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: prResult.number, prUrl: prResult.url, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [] })
+      const { issueCommentBodyFor } = buildSubmitComments({ isRework: false, round: 1, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: prResult.number, prUrl: prResult.url, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null })
       for (const iss of ledger.linkedIssues ?? []) {
         commentResults.push({ target: `Issue #${iss}`, res: await backend.postComment({ repo: targetRepo, number: iss, body: issueCommentBodyFor(iss), statePayload: { taskId, action: 'pr-created', ...submitStateIdentity, prNumber: prResult.number, headSha: currentHead } }) })
       }

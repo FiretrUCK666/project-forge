@@ -124,8 +124,8 @@ export function registerCollabSyncCases(cases) {
       prNum: 42, prUrl: ghUrl, prRefPrefix: '#',
     })
     const urlCount = (revBuilt.issueCommentBody.match(/https:\/\/github\.com\/acme\/demo\/pull\/42/g) ?? []).length
-    if (urlCount !== 1 || !revBuilt.issueCommentBody.includes(`- **关联变更**：${ghUrl}`) || revBuilt.issueCommentBody.includes('PR #42')) {
-      return `review Issue 评论应仅在关联变更行单次输出 URL 且零 PR #42（count=${urlCount}）：\n${revBuilt.issueCommentBody}`
+    if (urlCount !== 1 || !revBuilt.issueCommentBody.includes(`- **关联 PR**：${ghUrl}`) || revBuilt.issueCommentBody.includes('PR #42')) {
+      return `review Issue 评论应仅在关联 PR 行单次输出 URL 且零 PR #42（count=${urlCount}）：\n${revBuilt.issueCommentBody}`
     }
     const revCompact = renderReviewSection({
       isFull: false, isIssue: true, round: 1, verdict: 'pass', headSha: '2222222',

@@ -27,6 +27,9 @@
  * 而交付体检不该跑用户项目的构建。那一层由项目自己的门禁负责。
  */
 
+import {
+  OPTIONAL_PATH_PREFIX_RE, OPTIONAL_PATH_SUFFIX_RE, isPlaceholderRepoPath, splitClaimWords,
+} from '../../kit/skills/lib/doc-facts.mjs'
 import { markerRegions } from './protocol.mjs'
 
 const PATH_EXT = /\.(?:mjs|cjs|js|ts|py|sh|ps1|rs|go|java|json|ya?ml|toml|lock|txt|cfg|ini|mdx?)$/i
@@ -42,23 +45,13 @@ const NOT_A_PATH = [
   /^<.*>$/,                    // 占位符
   /[<>*?,]/,                   // 占位符、通配或逗号黏连
   /\/$/,                       // 目录尾斜杠：目录可能是有意不建的，不在这里判
-  /^(?:path\/to|foo\/bar|example|your-[a-z0-9._-]*)\//i, // 国际通用示例占位前缀
 ]
 
 /** 反引号里的行内代码：`` `xxx` ``。 */
 const INLINE_CODE = /`([^`\n]+)`/g
 
-/**
- * 紧跟在路径后面的「这是一条可选路径」的措辞。
- *
- * `读 `docs/TDD.md`（若存在）` 是**有条件的读取顺序**，不是「本仓一定有这个文件」的承诺。
- * 不区分的话，一份写得诚实的契约会因为诚实而被判成「点名的路径已经不在了」——
- * 而这类假警报一旦出现，人就会把整条判据关掉，连真的失效路径一起关掉。
- *
- * 只认紧贴其后的那几种写法：隔了一句再说「若存在」，那是叙述，不是限定这个路径。
- */
-const OPTIONAL_SUFFIX_RE = /^\s*[（(]\s*(?:若存在|如存在|如果存在|可选|按需|if\s+(?:it\s+)?exists?|optional)[^）)]*[）)]/i
-const OPTIONAL_PREFIX_RE = /(?:若存在|如存在|如果存在|可选|optional|if\s+exists?)\s*[:：]?\s*$/i
+const OPTIONAL_SUFFIX_RE = OPTIONAL_PATH_SUFFIX_RE
+const OPTIONAL_PREFIX_RE = OPTIONAL_PATH_PREFIX_RE
 
 /** 围栏代码块里的正文。 */
 const FENCE_BLOCK = /```[a-zA-Z]*\n([\s\S]*?)```/g
@@ -95,6 +88,7 @@ function looksLikeRepoPath(token) {
   if (raw.length === 0) return false
   if (raw.includes('..')) return false
   if (NOT_A_PATH.some((re) => re.test(raw))) return false
+  if (isPlaceholderRepoPath(raw)) return false
   if (!raw.includes('/')) return false
   return PATH_EXT.test(raw)
 }
@@ -104,8 +98,8 @@ function normalizeClaimPath(token) {
   return stripRelativePrefix(String(token ?? '').trim().replace(/^['"]|['"]$/g, ''))
 }
 
-/** 可选设施目录（由协作/CI 工具按需启用，不把其缺席误报为目录失踪）。 */
-const OPTIONAL_INFRA_DIRS = new Set(['.github', '.github/workflows', '.worktrees', '.git', 'docs/archive'])
+/** 可选设施与常见构建产物目录（不把其缺席误报为目录失踪）。 */
+const OPTIONAL_INFRA_DIRS = new Set(['.github', '.github/workflows', '.worktrees', '.git', 'docs/archive', 'build', 'dist', 'coverage', 'node_modules'])
 
 /** 判定目录项是不是具体可核验的相对目录前缀（排除占位符、通配符、可选设施与文件）。 */
 function normalizeProfileDir(token) {
@@ -240,7 +234,7 @@ export function claimsOf(text) {
     const after = source.slice(m.index + m[0].length, m.index + m[0].length + 24)
     const before = source.slice(Math.max(0, m.index - 16), m.index)
     const optional = OPTIONAL_SUFFIX_RE.test(after) || OPTIONAL_PREFIX_RE.test(before)
-    for (const word of token.split(/[\s,]+/)) {
+    for (const word of splitClaimWords(token)) {
       if (!looksLikeRepoPath(word)) continue
       paths.add(normalizeClaimPath(word))
       // 可选路径单独记一份：它仍然要参与「契约里写了什么」的统计，
@@ -256,7 +250,7 @@ export function claimsOf(text) {
       const code = line.replace(/\s+#.*$/, '').trim()
       if (code.length === 0 || code.startsWith('#')) continue
       for (const b of code.matchAll(BRANCH_CMD)) branches.add(b[1])
-      for (const word of code.split(/[\s,]+/)) {
+      for (const word of splitClaimWords(code)) {
         if (looksLikeRepoPath(word)) paths.add(normalizeClaimPath(word))
       }
     }

@@ -22,9 +22,9 @@ import {
   buildModeTargetFlags, buildUnblockCommands, checkDirtyFaultResidueBeforeSync,
   checkUntrustedBeforeExec, collectDevProfileEmpiricalCmds, computeCleanBaselineFingerprint,
   computeWorkspaceFingerprint, emitGateBlock, getEffectiveStatusEntries, handleEmpiricalE2eFailure,
-  hasPendingFaultInReceipt, isSameScopeContext, readReceipt, recordMechanicalPack,
+  hasPendingFaultInReceipt, hasRealTestCommandsInProfile, isSameScopeContext, readReceipt, recordMechanicalPack,
   resolveAndValidateE2eEvidenceInput, resolveArtifactAndVisualInput, resolveEmpiricalReceiptPath,
-  runCommandList, sanitizeCmdTemplate, writeReceipt,
+  resolveFaultExemptReason, runCommandList, sanitizeCmdTemplate, writeReceipt,
 } from './review-empirical-state.mjs'
 
 export {
@@ -136,9 +136,11 @@ export function computeEmpiricalRequirements({
   }
   const runtimeTouched = (behavioralGate?.runtimeFilesTouched?.length ?? 0) > 0
   const smokeRequired = Boolean(behavioralGate?.smokeRequired || policy.smokeRequired)
+  const hasTestableRuntimeChecks = Boolean(hasDevProfileTestCmds || hasRealTestCommandsInProfile(effectiveProfile, autoCommands))
 
   const empiricalRequired = !isEmptyDiff && !isLowRiskPureDoc
-  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && !policy.smokeExplicitNone
+  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && (!policy.smokeExplicitNone || hasTestableRuntimeChecks)
+  const faultExemptReason = faultRequired ? null : resolveFaultExemptReason({ isEmptyDiff, isLowRiskPureDoc, policyFaultRequired: Boolean(policy.faultInjectionRequired), smokeExplicitNone: Boolean(policy.smokeExplicitNone), hasTestableRuntimeChecks, runtimeTouched, smokeRequired })
   const visualCheckRequired = !isEmptyDiff && Boolean(policy.visualCheckRequired || behavioralGate?.empiricalVisualCheckRequired)
   const businessFlowEmpiricalRequired = !isEmptyDiff && !isLowRiskPureDoc && runtimeTouched && !policy.smokeExplicitNone
   const e2eObservationRequired = !isEmptyDiff && !isLowRiskPureDoc && (smokeRequired || visualCheckRequired || businessFlowEmpiricalRequired)
@@ -160,6 +162,7 @@ export function computeEmpiricalRequirements({
     hasDevProfileTestCmds,
     empiricalRequired,
     faultRequired,
+    faultExemptReason,
     visualCheckRequired,
     smokeRequired,
     businessFlowEmpiricalRequired,
@@ -603,7 +606,7 @@ export async function handleCheckFault(ctx) {
       mode,
       round,
       headSha,
-      reason: requirements.isEmptyDiff ? 'empty-diff' : 'low-risk-no-runtime-checks',
+      reason: requirements.faultExemptReason ?? (requirements.isEmptyDiff ? 'empty-diff' : 'low-risk-no-runtime-checks'),
     }
     if (opts.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
     else process.stdout.write(`FAULT_EXEMPT_LOW_RISK_OR_EMPTY: ${out.reason}\n`)

@@ -147,8 +147,6 @@
         "scripts/dev/fixtures-engine-hardening.mjs",
         "scripts/dev/fixtures-git-fast.mjs",
         "scripts/dev/fixtures-platform.mjs",
-        "docs/archive/specs/261117-issue49-survey-honesty-spec.md",
-        "docs/archive/specs/261118-issue74-b4a-heterogeneous-survey-spec.md",
         "scripts/dev/fixtures-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
         "scripts/dev/injections-data-w5-blind-fixes.mjs",
@@ -162,7 +160,7 @@
         "docs/TDD.md#3-外部项目治理与跨代升级s1-s4",
         "docs/TDD.md#4-身份判定平台注册表与传输通道"
       ],
-      "description": "只读扫描目标仓生态、Git 拓扑与双轴五态身份，输出结构化缺口与 13 项行动方案。"
+      "description": "只读扫描目标仓生态、Git 拓扑与双轴五态身份，输出结构化缺口与 15 项行动方案。"
     },
     {
       "id": "equip",
@@ -353,9 +351,6 @@
         "scripts/dev/fixtures-claims.mjs",
         "scripts/dev/fixtures-engine-hardening.mjs",
         "scripts/dev/fixtures-review-contracts.mjs",
-        "docs/archive/specs/261117-issue52-review-independence-spec.md",
-        "docs/archive/specs/261118-issue57-review-empirical-gate-spec.md",
-        "docs/archive/specs/261119-issue92-v10-stagec-c3-dev-verify-tools-review-spec.md",
         "scripts/dev/fixtures-repo-alignment.mjs",
         "scripts/dev/injections-data-repo-alignment.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
@@ -740,8 +735,6 @@
         "scripts/dev/fixtures-flow-state.mjs",
         "scripts/dev/fixtures-flow-parallel.mjs",
         "scripts/dev/fixtures-flow-docs.mjs",
-        "docs/archive/specs/261120-issue113-flow-truth-spec.md",
-        "docs/archive/specs/261120-issue116-w25-flow-defects-spec.md",
         "scripts/dev/fixtures-w4-harness.mjs",
         "scripts/dev/injections-data-w4-harness.mjs",
         "scripts/dev/fixtures-trace-sync.mjs",
@@ -1105,7 +1098,6 @@
       "testRefs": [
         "scripts/dev/fixtures-iterate-evolution.mjs",
         "scripts/dev/fixtures-empirical-cycle.mjs",
-        "docs/archive/specs/261119-issue93-v10-stagec-c4-dev-iterate-evolution-e2e-spec.md",
         "scripts/dev/fixtures-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
         "scripts/dev/injections-data-w5-blind-fixes.mjs",
@@ -1303,7 +1295,7 @@
       "docAnchors": [
         "docs/TDD.md#关键不变量"
       ],
-      "description": "单源统一 0/1/2/3/4 四档退出码语义及 109 个阻断码映射，禁止脚本硬编码。"
+      "description": "单源统一 0/1/2/3/4 四档退出码语义及 132 个阻断码映射，禁止脚本硬编码。"
     },
     {
       "id": "flow-truth-evidence",
@@ -1491,8 +1483,6 @@
         }
       ],
       "testRefs": [
-        "docs/archive/specs/261116-issue43-v7-m5-align-skills-docs-bootstrap-spec.md",
-        "docs/archive/specs/261118-issue71-b1-skill-discovery-spec.md",
         "scripts/dev/fixtures-repo-alignment.mjs"
       ],
       "docAnchors": [
@@ -1661,7 +1651,7 @@
         {
           "feature": "survey",
           "actor": "explore",
-          "action": "执行只读勘察并生成 13 项行动计划"
+          "action": "执行只读勘察并生成 15 项行动计划"
         },
         {
           "feature": "backup",

@@ -123,7 +123,7 @@ async function main(argv) {
         '',
         '  （默认）                   文件不存在就建一份；已存在就刷新还带占位的区间、补上新增的节',
         '  --adopt-custom [id,...]    将手工修改/保护的受管区头标为 customized 并写入 manifest 基线',
-        '  --allow-custom-oversize    当受管区本身 <= 30KB 且超限源自项目自定义长文时放行刷新与校验',
+        '  --allow-custom-oversize    当受管区本身 <= 24KB（总长参考线 30KB）且超限源自项目自定义长文时放行刷新与校验',
         '  --restore-regions          允许重新补回此前已记入 removedAgentsRegions 的区间',
         '  --status                   只报现状，不写任何文件',
         '  --upgrade                  向手写文件追加缺失的节，每节带自己的标记，已有内容不动',

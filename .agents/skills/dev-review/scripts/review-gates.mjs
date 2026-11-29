@@ -8,7 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { printNextStep, resolveAvailableSkills } from '../../lib/cli.mjs'
+import { formatNextStepLines, printNextStep, resolveAvailableSkills } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines } from '../../lib/concurrency-radar.mjs'
 import { formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { checkMermaidLabelWidth, isSharedMasterPrd } from '../../lib/docs.mjs'
@@ -752,7 +752,6 @@ export function formatPackText(pack, fullDiffText = '', includeFullDiff = false)
   const briefLines = formatContextBriefLines(pack.contextBrief)
   if (briefLines.length > 0) lines.push('', ...briefLines)
 
-  lines.push('', '[NEXT STEP]')
-  for (const step of pack.nextSteps) lines.push(`  ${step}`)
+  lines.push(...formatNextStepLines(pack.nextSteps ?? [], { repoRoot: pack.mainRoot ?? pack.reviewRoot }))
   return lines.join('\n')
 }

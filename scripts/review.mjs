@@ -114,6 +114,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         // 历史里的提交追溯不到人，而写下来的动作收不回来。确认是本人之后补上真署名即可。
         add(finding('missing', 'git', 'git.identity.placeholder',
           `${placeholder.join('；')}——推上去之后历史里的提交追溯不到人，而写下来就撤不回来。先确认这是谁`, {
+            ...(facts.git.role === 'local-only' ? { decision: 'git-identity' } : {}),
             ref: { file: 'references/version-control.md', section: '提交署名' },
           }))
       } else {

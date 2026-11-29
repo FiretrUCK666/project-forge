@@ -5,7 +5,7 @@ status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 275
-pr: null
+pr: 277
 branch: feat/collab-output-invariants-and-submit-sync
 owner: plan-slice-e3
 plan_mode: autonomous
@@ -29,7 +29,7 @@ related_spec: ../specs/261129-issue275-collab-output-invariants-and-submit-sync-
 | 任务编号 | `collab-output-invariants-and-submit-sync` |
 | 负责人 / 审批 | plan-slice-e3 / `false` |
 | 规划态 | `autonomous`（跟随主 SPEC 经独立 Critique 后由维护者审批） |
-| 关联 Issue / PR / SPEC | #275 / 未关联 / `docs/archive/specs/261129-issue275-collab-output-invariants-and-submit-sync-spec.md` |
+| 关联 Issue / PR / SPEC | #275 / #277 / `docs/archive/specs/261129-issue275-collab-output-invariants-and-submit-sync-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 

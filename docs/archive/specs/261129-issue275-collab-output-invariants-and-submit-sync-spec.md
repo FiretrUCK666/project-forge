@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-29
 updated: 2026-11-29
 issue: 275
-pr: null
+pr: 277
 branch: feat/collab-output-invariants-and-submit-sync
 owner: plan-slice-e3
 plan_mode: interactive
@@ -27,7 +27,7 @@ high_risk_paths: [kit/]
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块契约加固与 `kit/` 高风险路径改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
-| 分支 / Issue / PR | `feat/collab-output-invariants-and-submit-sync` / #275 / 未关联 |
+| 分支 / Issue / PR | `feat/collab-output-invariants-and-submit-sync` / #275 / #277 |
 | 负责人 / 内审状态 | plan-slice-e3 / `passed` |
 | 规划态 | `interactive`（全部设计项与 R1 复审意见已按源码核实收敛，独立 Critique 后交维护者批准） |
 | 关联 PRD / Todo | 无 / `docs/archive/todo/261129-issue275-collab-output-invariants-and-submit-sync-todo.md` |

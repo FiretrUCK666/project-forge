@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 门禁漏洞修补、多会话沙箱编排闭环、多平台一致性与长青文档同步
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-29
 updated: 2026-11-29
@@ -11,7 +11,7 @@ branch: feat/gate-orchestration-evergreen-closure
 owner: plan-slice-b-gates
 plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-slice-b-r3, round=1, sha=83e01a85b79a)"
 related_prd: null
 related_todo: ../todo/261129-issue262-gate-orchestration-evergreen-closure-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [scripts/lib/, templates/, kit/, SKILL.md, .github/workflows/]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、接口/契约变更或高风险改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / Issue / PR | `feat/gate-orchestration-evergreen-closure` / #262 / 未关联 |
 | 负责人 / 内审状态 | plan-slice-b-gates / `passed` |
 | 规划态 | `autonomous`（需求已由全仓与三仓盲测一手取证冻结） |
-| 关联 PRD / Todo | 无总控 PRD（独立切片 B） / `docs/todo/261129-issue262-gate-orchestration-evergreen-closure-todo.md` |
+| 关联 PRD / Todo | 无总控 PRD（独立切片 B） / `docs/archive/todo/261129-issue262-gate-orchestration-evergreen-closure-todo.md` |
 
 - **变更一句话**：修补高风险故障注入静默豁免、沙箱写域与并发雷达盲区、JSON 阻断输出断链、多平台分支保护/合并回告硬编码、路径/凭据/模板正则分裂、`AGENTS.md` 预算与 `handoff.mjs` 截断矛盾，并全量同步本仓长青文档、`docs/feature-map.json` 与验证基线。
 

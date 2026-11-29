@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 门禁漏洞修补、多会话沙箱编排闭环、多平台一致性与长青文档同步
-status: active
+status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 262
@@ -10,7 +10,7 @@ branch: feat/gate-orchestration-evergreen-closure
 owner: plan-slice-b-gates
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-11-29
 task_id: gate-orchestration-evergreen-closure
 planned_at: 99a28ae7d8b89d28f0f05bc0cfbc0386ce591883
 related_prd: null
@@ -23,13 +23,13 @@ related_spec: ../specs/261129-issue262-gate-orchestration-evergreen-closure-spec
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / 基线 | `feat/gate-orchestration-evergreen-closure` @ `99a28ae` |
 | 任务编号 | `gate-orchestration-evergreen-closure` |
 | 负责人 / 审批 | plan-slice-b-gates / `false` |
 | 规划态 | `autonomous`（需求已由全仓审计、三仓盲测与并发压测取证冻结） |
-| 关联 Issue / PR / SPEC | #262 / 未关联 / `docs/specs/261129-issue262-gate-orchestration-evergreen-closure-spec.md` |
+| 关联 Issue / PR / SPEC | #262 / 未关联 / `docs/archive/specs/261129-issue262-gate-orchestration-evergreen-closure-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 
@@ -87,7 +87,7 @@ related_spec: ../specs/261129-issue262-gate-orchestration-evergreen-closure-spec
 
 ## 断点与遗留决策
 
-- **当前状态**：`已完成，待独立审查`（C1–C8 与协同评论单源收口已全部落地并通过全量门禁实证，准备 `finalize`、`verify` 与 `submit`）
+- **当前状态**：`已完成 (done)`（C1–C8 与协同评论单源收口已全部落地并通过全量门禁实证，准备 `finalize`、`verify` 与 `submit`）
 - **待拍板事项**：无
 - **下一步第一件事**：在洁净 HEAD 完成 `flow.mjs finalize`、`flow.mjs verify --mode smoke/gate` 与 `flow.mjs submit`，交独立审查代理执行 Round 1 审查。
 

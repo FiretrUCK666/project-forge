@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-29T13:52:11.916Z",
+  "installedAt": "2026-11-29T14:11:37.176Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -295,13 +295,13 @@
       "sha256": "f1d18f23a724a79cb4d7734d9d785cf7d6f5b9c9cbea2e83319a68354625a46f"
     },
     "lib/empirical-artifacts.mjs": {
-      "sha256": "ed111eeced94be8e6efe82bff0eb23b0a8a579a7f102c2336bc6c6114d8dda94"
+      "sha256": "8321a2fb423c6758f03f536a6a8f685c3464b863d52be5e51aa77a9a910576bd"
     },
     "lib/entropy-signals.mjs": {
       "sha256": "c8e0f86778df22e0be67e75bd105259f90ff95ba3c6ca0534aac4e5dfcc3bcd3"
     },
     "lib/escalation.mjs": {
-      "sha256": "de9d8fcb342655338b55f4cbb88db13b737825f09bfded50ffdf0578402da4e9"
+      "sha256": "ec0c8b06c96b622915a8c4bf2fc8d973ff4e0cbf6d1ca29be37d87da1406b464"
     },
     "lib/evidence-substance.mjs": {
       "sha256": "931c85e7ebef862dc5c9562d710ecd1ee1d8b1a9c38c7158747d7b9339921172"

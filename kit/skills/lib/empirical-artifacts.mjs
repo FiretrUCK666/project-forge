@@ -564,8 +564,17 @@ export function formatPublicArtifactPath(recOrPath) {
   return base
 }
 
-function sanitizePublicObsText(raw) {
-  let out = stripHomedirLeaks(String(raw ?? ''))
+/** 剥离对外文本中的仓库绝对前缀、宿主机主目录及跨平台真实绝对路径（保留占位写法如 `C:/Users/...` 与 `/tmp/...`）。 */
+export function sanitizePublicPathText(raw, repoRoot = null) {
+  let out = String(raw ?? '')
+  if (repoRoot) {
+    const fwd = posixPath(resolve(repoRoot)).replace(/\/+$/, '')
+    const bwd = fwd.replace(/\//g, '\\')
+    for (const prefix of [`file:///${fwd}/`, `${fwd}/`, `${bwd}\\`, `file:///${fwd}`, fwd, bwd]) {
+      if (prefix && out.includes(prefix)) out = out.split(prefix).join('')
+    }
+  }
+  out = stripHomedirLeaks(out)
   out = out.replace(/(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
   out = out.replace(/(?<![A-Za-z0-9_.:/-])\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g, (m, u, tail) => (isPlaceholderPathTail(`${u}/${tail}`) ? m : formatPublicArtifactPath(m)))
   out = out.replace(/(?<![A-Za-z0-9_.:/-])\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
@@ -586,7 +595,7 @@ export function formatArtifactEvidenceLines({ records = [], visual = null } = {}
       const base = basename(publicName)
       const stage = normStage(rec.stage)
       const stageLabel = stage === 'before' ? '改前' : '改后'
-      const obsCell = escapeMdCell(sanitizePublicObsText(rec.observation || defaultObs), 80)
+      const obsCell = escapeMdCell(sanitizePublicPathText(rec.observation || defaultObs), 80)
       const imgMd = resolveUploadedImageMarkdown(rec, base)
       let displayCell = `仅本地元数据（${stageLabel} · \`${base}\`）`
       if (imgMd) {

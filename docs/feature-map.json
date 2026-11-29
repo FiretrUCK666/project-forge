@@ -120,6 +120,7 @@
         "kit/skills/lib/session-state.mjs",
         "kit/skills/lib/credential-scan.mjs",
         "kit/skills/lib/profile-sniffer-packages.mjs",
+        "kit/skills/lib/profile-sniffer-ci.mjs",
         "scripts/lib/survey-workspace-secrets.mjs"
       ],
       "businessFlows": [
@@ -582,6 +583,7 @@
       "modules": [
         "kit/skills/dev-edit/scripts/edit-gate.mjs",
         "kit/skills/lib/import-graph.mjs",
+        "kit/skills/lib/import-graph-workspace.mjs",
         "kit/skills/lib/static-gates.mjs",
         "kit/skills/lib/static-gates-comment-hygiene.mjs",
         "kit/skills/lib/static-gates-lexer.mjs",
@@ -803,9 +805,12 @@
         "kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs",
         "kit/skills/lib/feature-map.mjs",
         "kit/skills/lib/feature-map-graph.mjs",
+        "kit/skills/lib/feature-map-cluster.mjs",
         "kit/skills/lib/import-graph.mjs",
+        "kit/skills/lib/import-graph-workspace.mjs",
         "kit/skills/lib/static-analyzer.mjs",
         "kit/skills/lib/static-evidence.mjs",
+        "kit/skills/lib/static-evidence-extractors.mjs",
         "kit/skills/lib/static-evidence-erd.mjs",
         "kit/skills/lib/diff-materiality.mjs",
         "kit/skills/lib/visual-layout.mjs",

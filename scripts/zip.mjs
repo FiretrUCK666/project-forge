@@ -27,6 +27,10 @@ export const MAX_UNCOMPRESSED_TOTAL = 20 * 1024 * 1024
 /** 单个条目的默认解压上限（20 MB）。 */
 export const MAX_UNCOMPRESSED_ENTRY = 20 * 1024 * 1024
 
+/** 标准 ZIP32 物理上限（非 ZIP64）：最多 65535 条目，归档偏移上限 2 GiB（有符号 32-bit 安全界）。 */
+export const ZIP32_MAX_ENTRIES = 0xffff
+export const ZIP32_MAX_BYTES = 0x7fffffff
+
 /**
  * CRC32 查表。zip 中央目录记着每个条目的校验和，解压时必须核对以防截断或篡改。
  */
@@ -169,8 +173,8 @@ export function readZip(buf, {
  */
 export function writeZip(entries, { level = 6 } = {}) {
   const list = Array.isArray(entries) ? entries : []
-  if (list.length >= 0xffff) {
-    throw new Error(`zip 条目数 ${list.length} 超出标准 65535 上限（本工具不产出 ZIP64）`)
+  if (list.length >= ZIP32_MAX_ENTRIES) {
+    throw new Error(`zip 条目数 ${list.length} 超出标准 ${ZIP32_MAX_ENTRIES} 上限（本工具不产出 ZIP64）`)
   }
 
   const localChunks = []
@@ -238,10 +242,16 @@ export function writeZip(entries, { level = 6 } = {}) {
 
     cdChunks.push(ch)
     localOffset += lh.length + payload.length
+    if (localOffset > ZIP32_MAX_BYTES) {
+      throw new Error(`zip 归档偏移超出标准 ZIP32 字节上限（${ZIP32_MAX_BYTES}）`)
+    }
   }
 
   let cdSize = 0
   for (const c of cdChunks) cdSize += c.length
+  if (localOffset + cdSize + EOCD_MIN > ZIP32_MAX_BYTES) {
+    throw new Error(`zip 归档总体积超出标准 ZIP32 字节上限（${ZIP32_MAX_BYTES}）`)
+  }
 
   const eocd = Buffer.allocUnsafe(EOCD_MIN)
   eocd.writeUInt32LE(EOCD_SIG, 0)

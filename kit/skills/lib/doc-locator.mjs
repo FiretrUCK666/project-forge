@@ -10,20 +10,25 @@ import { basename, extname, isAbsolute, join, relative, resolve } from 'node:pat
 
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { BROAD_CODE_EXT_RE, COMMON_SKIP_DIRS, canonicalPath, isMacOsJunkPath, posixPath } from './git.mjs'
+import { readGitIndexPathsFast } from './git-index-fast.mjs'
+import { isCleanWorktreeFast } from './git-status-fast.mjs'
 import {
   extractHeadlessSummary, findFrontmatterEndLine, indexMarkdownSections, scanLines,
 } from './markdown-scan.mjs'
+import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
 import { stripCodeCommentsLines } from './static-gates-lexer.mjs'
 import { isSymbolRuleSupported, languageOf } from './symbol-index.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
 
 export const VALID_LOCATE_KINDS = Object.freeze(['prd', 'spec', 'todo', 'adr', 'doc', 'code'])
 export const VALID_LOCATE_SCOPES = Object.freeze(['docs', 'src', 'all'])
+export const MAX_CONTENT_FALLBACK_FILES = 1500
 
 const DOC_EXT_RE = /\.(?:md|mdx|txt|rst)$/i
 const CODE_EXT_RE = BROAD_CODE_EXT_RE
 const MAX_READ_BYTES = 512 * 1024
 const MAX_LINE_CHARS = 220
+const NON_RUNTIME_FIXTURE_DIR_RE = /(?:^|\/)(?:fixtures?|testdata|__mocks__|test-cases?|qa-repro|e2e-playwright|vendored)(?:\/|$)/i
 
 const JS_DEF_RULES = [
   /^\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)/,
@@ -130,11 +135,71 @@ function passesQueryPrefilter(lowText, relLow, queryTerms) {
   return false
 }
 
-function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFiles = 6000 } = {}) {
+function fixturePenaltyOf(rel, kind) {
+  if (isDocKind(kind) && /^docs\//i.test(rel) && !isTestOrFixtureFile(rel) && !NON_RUNTIME_FIXTURE_DIR_RE.test(rel)) {
+    return 1
+  }
+  return (isTestOrFixtureFile(rel) || NON_RUNTIME_FIXTURE_DIR_RE.test(rel)) ? 0.45 : 1
+}
+
+function mergeUntrackedBounded(absRoot, trackedSet, { maxEntries = 6000, docsAndRootOnly = false } = {}) {
+  const queue = [absRoot]
+  let visited = 0
+  while (queue.length > 0 && visited < maxEntries) {
+    const dir = queue.shift()
+    let entries = []
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || isMacOsJunkPath(entry.name)) continue
+      visited += 1
+      if (visited > maxEntries) break
+      const full = join(dir, entry.name)
+      const rel = posixPath(relative(absRoot, full))
+      if (!rel || isToolOwnedPath(rel)) continue
+      if (entry.isDirectory()) {
+        if (COMMON_SKIP_DIRS.has(entry.name)) continue
+        if (docsAndRootOnly && dir === absRoot && entry.name.toLowerCase() !== 'docs') continue
+        queue.push(full)
+      } else if (entry.isFile() && !trackedSet.has(rel)) {
+        trackedSet.add(rel)
+      }
+    }
+  }
+}
+
+function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFiles = 60000 } = {}) {
   const active = []
   const archived = []
+  const pushRel = (rel) => {
+    if (!rel || isMacOsJunkPath(rel) || isToolOwnedPath(rel)) return
+    const segs = rel.split('/')
+    if (segs.slice(0, -1).some((s) => COMMON_SKIP_DIRS.has(s))) return
+    if (scope === 'docs' && segs.slice(0, -1).some((s) => s === 'fixtures' || s === '__mocks__')) return
+    const kind = classifyFileKind(rel)
+    if (kind === 'other' || (scope === 'docs' && !isDocKind(kind)) || (scope === 'src' && kind !== 'code')) return
+    const item = { rel, abs: join(absRoot, rel), kind, isArchive: /^docs\/archive\//i.test(rel) }
+    if (item.isArchive) { if (includeArchive) archived.push(item) }
+    else active.push(item)
+  }
+
+  const gitIndexPaths = readGitIndexPathsFast(absRoot)
+  if (gitIndexPaths) {
+    const allPaths = new Set(gitIndexPaths)
+    if (!isCleanWorktreeFast(absRoot)?.clean) {
+      const largeRepo = allPaths.size > 4000
+      mergeUntrackedBounded(absRoot, allPaths, {
+        maxEntries: largeRepo ? 2000 : 6000,
+        docsAndRootOnly: largeRepo,
+      })
+    }
+    for (const rel of [...allPaths].sort()) pushRel(rel)
+    return { active, archived, totalRepoFiles: allPaths.size, indexTruncated: false }
+  }
+
   const queue = [absRoot]
-  while (queue.length > 0 && active.length + archived.length < maxFiles) {
+  let totalRepoFiles = 0
+  let indexTruncated = false
+  while (queue.length > 0) {
     const dir = queue.shift()
     let entries = []
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
@@ -151,16 +216,13 @@ function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFile
         continue
       }
       if (!entry.isFile()) continue
-      const kind = classifyFileKind(rel)
-      if (kind === 'other' || (scope === 'docs' && !isDocKind(kind)) || (scope === 'src' && kind !== 'code')) continue
-      if (/^docs\/archive\//i.test(rel)) {
-        if (includeArchive) archived.push({ rel, abs: full, kind, isArchive: true })
-      } else {
-        active.push({ rel, abs: full, kind, isArchive: false })
-      }
+      if (totalRepoFiles >= maxFiles) { indexTruncated = true; break }
+      totalRepoFiles += 1
+      pushRel(rel)
     }
+    if (indexTruncated) break
   }
-  return { active, archived }
+  return { active, archived, totalRepoFiles, indexTruncated }
 }
 
 function maskStrings(line) {
@@ -496,6 +558,7 @@ export function locateDocuments(repoRoot = process.cwd(), options = {}) {
   const secTerms = parseQueryTerms(section)
 
   let targetFiles = []; let archivedFiles = []; let fileRel = null
+  let totalRepoFiles = 0; let indexTruncated = false; let contentTruncated = false
   if (options.file) {
     const rawFile = String(options.file).trim()
     const absTarget = canonicalPath(isAbsolute(rawFile) ? rawFile : resolve(root, rawFile))
@@ -503,10 +566,13 @@ export function locateDocuments(repoRoot = process.cwd(), options = {}) {
     fileRel = posixPath(relative(root, absTarget))
     const detectedKind = classifyFileKind(fileRel)
     targetFiles = [{ rel: fileRel, abs: absTarget, kind: detectedKind === 'other' ? 'doc' : detectedKind, isArchive: /^docs\/archive\//i.test(fileRel) }]
+    totalRepoFiles = 1
   } else {
     const walked = walkRepoFiles(root, { scope: effectiveScope, includeArchive: true })
     targetFiles = walked.active
     archivedFiles = walked.archived
+    totalRepoFiles = walked.totalRepoFiles
+    indexTruncated = walked.indexTruncated
   }
 
   const candidates = []
@@ -527,19 +593,48 @@ export function locateDocuments(repoRoot = process.cwd(), options = {}) {
       if (!options.file && section && secTerms.all.length > 0 && !secTerms.all.some((tok) => lowText.includes(tok))) continue
 
       const enriched = { ...item, kind: refinedKind }
-      if (refinedKind === 'code') candidates.push(...scoreCodeCandidates(enriched, text, { symbol, queryTerms }))
-      else candidates.push(...scoreDocCandidates(enriched, text, { section, queryTerms }))
+      const rawHits = refinedKind === 'code'
+        ? scoreCodeCandidates(enriched, text, { symbol, queryTerms })
+        : scoreDocCandidates(enriched, text, { section, queryTerms })
+      const pen = options.file ? 1 : fixturePenaltyOf(item.rel, refinedKind)
+      for (const h of rawHits) {
+        candidates.push(pen < 1 ? { ...h, score: Math.max(1, Math.round(h.score * pen)) } : h)
+      }
     }
   }
 
-  processBatch(targetFiles)
-  if (!options.file && candidates.length < limit && archivedFiles.length > 0 && (query || section || kind)) {
-    processBatch(archivedFiles)
+  if (options.file) {
+    processBatch(targetFiles)
+  } else {
+    const fallbackBudget = Math.max(0, Number(options.maxContentFallbackFiles ?? MAX_CONTENT_FALLBACK_FILES))
+    const pathTokens = [...new Set([...queryTerms.all, ...(symLow ? [symLow] : []), ...secTerms.all])].filter((t) => t.length >= 2)
+    const phase1 = []
+    const phase2 = []
+    for (const item of targetFiles) {
+      const relLow = item.rel.toLowerCase()
+      const hit = pathTokens.length > 0
+        ? pathTokens.some((tok) => relLow.includes(tok))
+        : (/^(?:docs\/tdd\.md|architecture\.md|docs\/architecture\.md|agents\.md|readme\.md|skill\.md)$/i.test(item.rel) || /\/agents\.md$/i.test(item.rel))
+      if (hit) phase1.push(item)
+      else phase2.push(item)
+    }
+    phase2.sort((a, b) => (fixturePenaltyOf(b.rel, b.kind) - fixturePenaltyOf(a.rel, a.kind)) || a.rel.localeCompare(b.rel))
+    processBatch(phase1)
+    if (phase2.length > fallbackBudget) {
+      processBatch(phase2.slice(0, fallbackBudget))
+      contentTruncated = true
+    } else {
+      processBatch(phase2)
+    }
+    if (candidates.length < limit && archivedFiles.length > 0 && (query || section || kind)) {
+      processBatch(archivedFiles.slice(0, Math.max(200, fallbackBudget)))
+    }
   }
   const { slices, usedBudgetLines, totalMatches } = applyBudgetToCandidates(candidates, { limit, budgetLines, query })
   return {
     root, scope: effectiveScope, kind, query, section, symbol, file: fileRel,
-    limit, budgetLines, usedBudgetLines, scannedFiles,
+    limit, budgetLines, usedBudgetLines, scannedFiles, totalRepoFiles,
+    truncated: Boolean(indexTruncated || contentTruncated),
     durationMs: Math.round((performance.now() - t0) * 10) / 10, totalMatches, slices,
   }
 }

@@ -11,21 +11,22 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import {
-  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync,
-  statSync, unlinkSync,
+  chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync,
+  readSync, realpathSync, rmdirSync, statSync, unlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { writeAtomic } from './lib/fs-atomic.mjs'
 import { COMMON_SKIP_DIRS, isMacOsMetadata } from './lib/protocol.mjs'
-import { assertSafeRelPath, packTar, truncateUtf8Bytes, unpackTar } from './lib/tar.mjs'
+import {
+  assertSafeRelPath, packTar, packTarGzipToFileSync, truncateUtf8Bytes, unpackTar, unpackTarGzipFileSync,
+} from './lib/tar.mjs'
 import { flushAndExit, isMainModule, posixPath, readJsonSafe } from './lib/text.mjs'
 import { withFileLockSync } from '../kit/skills/lib/exec.mjs'
 import { resolveCommonGitDir } from '../kit/skills/lib/git-index-fast.mjs'
 import { recordStepStateSafe } from '../kit/skills/lib/session-state.mjs'
-import { readZip, writeZip } from './zip.mjs'
+import { ZIP32_MAX_BYTES, ZIP32_MAX_ENTRIES, readZip, writeZip } from './zip.mjs'
 
 export { packTar, truncateUtf8Bytes, unpackTar }
 
@@ -209,18 +210,47 @@ function computeTreeShaAndPrepareReaders(entries, totalBytes, { dryRun }) {
 }
 
 /**
- * 为 `<targetDir>` 创建一份滚动 `.zip`（或 `--format tar.gz`）快照并更新 `index.json`。
+ * 纯函数判定本次快照落盘格式：
+ * - 未显式指定格式且触及 ZIP32 条目数或字节上限时自动降级 `tar.gz` 并返回 `autoFallbackReason`；
+ * - 显式指定 `format: 'zip'` 或 `'tar.gz'` 时严格尊重调用方指定（超限由 `writeZip` 显式抛错）。
+ */
+export function resolveBackupFormatDecision({
+  format,
+  entryCount = 0,
+  totalBytes = 0,
+  maxZipEntries = ZIP32_MAX_ENTRIES,
+  maxZipBytes = ZIP32_MAX_BYTES,
+} = {}) {
+  if (format !== undefined && format !== null) {
+    if (format !== 'zip' && format !== 'tar.gz') {
+      throw new Error(`不支持的快照格式：${format}（仅支持 zip 或 tar.gz）`)
+    }
+    return { format, autoFallbackReason: null }
+  }
+  if (entryCount >= maxZipEntries) {
+    return { format: 'tar.gz', autoFallbackReason: 'entries-exceed-zip32' }
+  }
+  if (totalBytes >= maxZipBytes) {
+    return { format: 'tar.gz', autoFallbackReason: 'bytes-exceed-zip32' }
+  }
+  return { format: 'zip', autoFallbackReason: null }
+}
+
+/**
+ * 为 `<targetDir>` 创建一份滚动 `.zip`（超 ZIP32 上限未显式锁格式时自动降级流式 `.tar.gz`）快照并更新 `index.json`。
  */
 export function createBackup(targetDir, {
   label = 'write',
-  format = 'zip',
+  format = undefined,
   maxKeep = DEFAULT_MAX_KEEP,
   dryRun = false,
   hasPendingChanges = true,
   force = false,
   env = process.env,
+  maxZipEntries = ZIP32_MAX_ENTRIES,
+  maxZipBytes = ZIP32_MAX_BYTES,
 } = {}) {
-  if (format !== 'zip' && format !== 'tar.gz') {
+  if (format !== undefined && format !== null && format !== 'zip' && format !== 'tar.gz') {
     throw new Error(`不支持的快照格式：${format}（仅支持 zip 或 tar.gz）`)
   }
   const root = canonicalBackupPath(targetDir)
@@ -245,6 +275,16 @@ export function createBackup(targetDir, {
   }
 
   const totalBytes = entries.reduce((sum, e) => sum + e.size, 0)
+  const decision = resolveBackupFormatDecision({
+    format,
+    entryCount: entries.length,
+    totalBytes,
+    maxZipEntries,
+    maxZipBytes,
+  })
+  const resolvedFormat = decision.format
+  const autoFallbackReason = decision.autoFallbackReason
+
   let treeSha256
   let packedEntries = entries
   if (needHashes) {
@@ -267,7 +307,7 @@ export function createBackup(targetDir, {
   }
 
   const id = makeSnapshotId(label)
-  const archiveName = format === 'zip' ? `${id}.zip` : `${id}.tar.gz`
+  const archiveName = resolvedFormat === 'zip' ? `${id}.zip` : `${id}.tar.gz`
   const archivePath = join(backupDir, archiveName)
 
   if (dryRun) {
@@ -277,7 +317,8 @@ export function createBackup(targetDir, {
       skippedReason: 'dry-run',
       id,
       label,
-      format,
+      format: resolvedFormat,
+      ...(autoFallbackReason ? { autoFallbackReason } : {}),
       backupDir,
       archivePath,
       count: entries.length,
@@ -287,11 +328,13 @@ export function createBackup(targetDir, {
   }
 
   mkdirSync(backupDir, { recursive: true })
-  let archiveBuf = format === 'zip'
-    ? writeZip(packedEntries, { level: 6 })
-    : gzipSync(packTar(packedEntries), { level: 6 })
-  writeAtomic(archivePath, archiveBuf)
-  archiveBuf = null
+  if (resolvedFormat === 'zip') {
+    let archiveBuf = writeZip(packedEntries, { level: 6 })
+    writeAtomic(archivePath, archiveBuf)
+    archiveBuf = null
+  } else {
+    packTarGzipToFileSync(packedEntries, archivePath, { level: 6 })
+  }
 
   const lockPath = join(backupDir, 'backup.lock')
   const lockOutcome = withFileLockSync(lockPath, () => {
@@ -314,7 +357,8 @@ export function createBackup(targetDir, {
     curIndex.backups.push({
       id,
       label,
-      format,
+      format: resolvedFormat,
+      ...(autoFallbackReason ? { autoFallbackReason } : {}),
       createdAt: new Date().toISOString(),
       archive: archiveName,
       fileCount: entries.length,
@@ -360,7 +404,8 @@ export function createBackup(targetDir, {
     created: true,
     id,
     label,
-    format,
+    format: resolvedFormat,
+    ...(autoFallbackReason ? { autoFallbackReason } : {}),
     backupDir,
     archivePath,
     count: entries.length,
@@ -374,13 +419,16 @@ export function createBackup(targetDir, {
 /** 写前防呆快照封装：无待写变动或空目录时静默跳过，绝不写冗余空包。 */
 export function ensurePreWriteBackup(targetDir, opts = {}) {
   const {
-    label = 'write', format = 'zip', maxKeep = DEFAULT_MAX_KEEP,
+    label = 'write', format = undefined, maxKeep = DEFAULT_MAX_KEEP,
     hasPendingChanges = true, dryRun = false, force = false, env = process.env,
+    maxZipEntries = ZIP32_MAX_ENTRIES, maxZipBytes = ZIP32_MAX_BYTES,
   } = opts
   if (hasPendingChanges === false) {
     return { created: false, skippedReason: 'no-pending-changes', backupDir: resolveBackupDir(targetDir, { env }) }
   }
-  return createBackup(targetDir, { label, format, maxKeep, dryRun, hasPendingChanges, force, env })
+  return createBackup(targetDir, {
+    label, format, maxKeep, dryRun, hasPendingChanges, force, env, maxZipEntries, maxZipBytes,
+  })
 }
 
 /** 列出指定工作区已有快照（按最新在前顺序）。 */
@@ -397,26 +445,31 @@ export function listBackups(targetDir, { env = process.env } = {}) {
   return { target: root, backupDir, backups }
 }
 
-function decodeArchiveEntries(archiveBuf, archiveName, declaredFormat) {
-  const isZipMagic = archiveBuf.length >= 2 && archiveBuf[0] === 0x50 && archiveBuf[1] === 0x4b
-  const isGzipMagic = archiveBuf.length >= 2 && archiveBuf[0] === 0x1f && archiveBuf[1] === 0x8b
-  const useZip = isZipMagic || (!isGzipMagic && (declaredFormat === 'zip' || archiveName.endsWith('.zip')))
-  if (useZip) {
-    return readZip(archiveBuf, {
-      maxTotalBytes: MAX_RESTORE_TOTAL_BYTES,
-      maxEntryBytes: MAX_BACKUP_FILE_BYTES,
-    }).map((e) => ({
-      relPath: assertSafeRelPath(e.name),
-      data: e.data,
-      mode: e.mode ?? 0o644,
-      mtimeMs: e.mtimeMs ?? 0,
-    }))
+function sniffArchiveIsZip(archivePath, archiveName, declaredFormat) {
+  let fd
+  const magic = Buffer.alloc(2)
+  let n = 0
+  try {
+    fd = openSync(archivePath, 'r')
+    n = readSync(fd, magic, 0, 2, 0)
+  } finally {
+    if (fd !== undefined) try { closeSync(fd) } catch { /* ignore */ }
   }
-  const tarBuf = gunzipSync(archiveBuf)
-  return unpackTar(tarBuf)
+  const isZipMagic = n >= 2 && magic[0] === 0x50 && magic[1] === 0x4b
+  const isGzipMagic = n >= 2 && magic[0] === 0x1f && magic[1] === 0x8b
+  return isZipMagic || (!isGzipMagic && (declaredFormat === 'zip' || archiveName.endsWith('.zip')))
 }
 
-/** 恢复指定快照（默认 `latest`，兼容 `.zip` 与历史 `.tar.gz`），写回历史文件并清理无主文件。 */
+function writeRestoredEntry(root, file) {
+  const dest = join(root, file.relPath)
+  mkdirSync(dirname(dest), { recursive: true })
+  writeAtomic(dest, file.data)
+  if (process.platform !== 'win32' && typeof file.mode === 'number') {
+    try { chmodSync(dest, file.mode) } catch { /* ignore */ }
+  }
+}
+
+/** 恢复指定快照（默认 `latest`，兼容 `.zip` 与流式 `.tar.gz`），写回历史文件并清理无主文件。 */
 export function restoreBackup(targetDir, {
   id = 'latest',
   dryRun = false,
@@ -443,14 +496,34 @@ export function restoreBackup(targetDir, {
     throw new Error(`快照归档文件缺失：${archivePath}`)
   }
 
-  let rawArchive = readFileSync(archivePath)
-  const archivedFiles = decodeArchiveEntries(rawArchive, chosen.archive, chosen.format)
-  rawArchive = null
+  const useZip = sniffArchiveIsZip(archivePath, chosen.archive, chosen.format)
+  let zipEntries = null
+  const restoredNames = []
+
+  if (useZip) {
+    let rawArchive = readFileSync(archivePath)
+    zipEntries = readZip(rawArchive, {
+      maxTotalBytes: Infinity,
+      maxEntryBytes: MAX_BACKUP_FILE_BYTES,
+    }).map((e) => ({
+      relPath: assertSafeRelPath(e.name),
+      data: e.data,
+      mode: e.mode ?? 0o644,
+      mtimeMs: e.mtimeMs ?? 0,
+    }))
+    rawArchive = null
+    for (const f of zipEntries) restoredNames.push(f.relPath)
+  } else {
+    // 两遍 O(1) 内存流式管线第 1 遍：全量校验路径、单文件上限与校验和，零落盘且不保留数据引用
+    unpackTarGzipFileSync(archivePath, (entry) => {
+      restoredNames.push(assertSafeRelPath(entry.relPath))
+    }, { maxEntryBytes: MAX_BACKUP_FILE_BYTES })
+  }
 
   const existingSet = new Set(
     Array.isArray(chosen.existingPaths) && chosen.existingPaths.length > 0
       ? chosen.existingPaths.map((p) => assertSafeRelPath(p))
-      : archivedFiles.map((f) => f.relPath),
+      : restoredNames,
   )
 
   const current = collectEligibleWorkspaceFiles(root, canonBackupDir)
@@ -461,17 +534,19 @@ export function restoreBackup(targetDir, {
     }
   }
 
-  const restoredNames = archivedFiles.map((f) => f.relPath)
   if (!dryRun) {
     mkdirSync(root, { recursive: true })
-    for (const file of archivedFiles) {
-      const dest = join(root, file.relPath)
-      mkdirSync(dirname(dest), { recursive: true })
-      writeAtomic(dest, file.data)
-      file.data = null
-      if (process.platform !== 'win32' && typeof file.mode === 'number') {
-        try { chmodSync(dest, file.mode) } catch { /* ignore */ }
+    if (useZip) {
+      for (const file of zipEntries) {
+        writeRestoredEntry(root, file)
+        file.data = null
       }
+      zipEntries = null
+    } else {
+      // 第 2 遍：全量校验通过后逐条目原子落盘并即刻释放 Buffer
+      unpackTarGzipFileSync(archivePath, (file) => {
+        writeRestoredEntry(root, file)
+      }, { maxEntryBytes: MAX_BACKUP_FILE_BYTES })
     }
     for (const orphanRel of removedOrphans) {
       const orphanAbs = join(root, orphanRel)
@@ -528,7 +603,7 @@ async function main(argv) {
   let target = process.cwd()
   let targetSet = false
   let label = 'manual'
-  let format = 'zip'
+  let format = undefined
   let id = 'latest'
   let maxKeep = DEFAULT_MAX_KEEP
   let dryRun = false

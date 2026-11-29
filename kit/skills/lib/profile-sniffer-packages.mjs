@@ -10,7 +10,7 @@ import { join, posix as pathPosix, relative } from 'node:path'
 import { DEFAULT_WALK_SKIP_DIRS, isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 
 export const VENDOR_OR_EXAMPLE_SKIP_DIRS = new Set([
-  'vendor', 'third_party', 'examples', 'samples', 'fixtures', 'testdata', '__mocks__',
+  'vendor', 'vendored', 'third_party', 'examples', 'samples', 'fixtures', 'testdata', '__mocks__',
 ])
 
 /** 跨引擎与套件单源共享的生态清单、工作区清单与锁文件定义表。 */

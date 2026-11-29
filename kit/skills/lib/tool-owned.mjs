@@ -128,3 +128,78 @@ export function hasRealContent(rels) {
 export function projectOwnedPaths(rels) {
   return (rels ?? []).filter((rel) => !isToolOwnedPath(rel))
 }
+
+/** 宿主中性的常见非运行时隐藏配置/工具/IDE 目录名（其余非 `.github` 隐藏目录由通用点前缀规则统一拦截）。 */
+export const NON_RUNTIME_HIDDEN_DIRS = Object.freeze(new Set([
+  '.agents',
+  '.semgrep',
+  '.depot',
+  '.flox',
+  '.vscode',
+  '.vim',
+  '.zed',
+  '.idea',
+  '.devcontainer',
+  '.husky',
+]))
+
+/** 非运行时工程辅助、夹具、文档、复现与三方托管目录段名（小写匹配）。 */
+export const NON_RUNTIME_SEGMENT_NAMES = Object.freeze(new Set([
+  'devenv',
+  'e2e-playwright',
+  'testdata',
+  'fixtures',
+  '__mocks__',
+  'vendored',
+  'docs',
+  'test-case',
+  'test-cases',
+  'qa-repro',
+]))
+
+/**
+ * 单源判断相对路径是否属于非运行时产物、工具/IDE 隐藏目录或测试夹具目录。
+ * - 所有模式恒放行 `.github/workflows/`，恒排除 GitHub Actions 子目录与工具严格托管路径；
+ * - 隐藏点目录采用通用宿主中性规则（排除所有非 `.github` 的隐藏父目录），绝不硬编码特定 AI 宿主名；
+ * - `preserveUserExtensions: true` 时放行用户自定义 `.agents/skills/<custom>/` 与 `USER_EXTENSION_SLOTS`。
+ */
+export function isNonRuntimeArtifactPath(rel, { preserveUserExtensions = false } = {}) {
+  const raw = normalizeRelPath(rel)
+  if (!raw) return false
+  const isExplicitDir = raw.endsWith('/')
+  const p = raw.replace(/\/+$/, '')
+  if (!p) return false
+
+  if (isToolOwnedPath(p)) return true
+
+  if (p === '.github/workflows' || p.startsWith('.github/workflows/')) {
+    const tailSegs = p.slice('.github/workflows'.length).split('/').filter(Boolean)
+    return tailSegs.some((s) => NON_RUNTIME_SEGMENT_NAMES.has(s.toLowerCase()))
+  }
+  if (p === '.github/actions' || p.startsWith('.github/actions/')) return true
+
+  if (p === '.agents' || p.startsWith('.agents/')) {
+    if (!preserveUserExtensions) return true
+    if (isUserExtensionSlot(p)) return false
+    if (p === '.agents' || p === '.agents/skills' || p.startsWith('.agents/skills/')) return false
+    if (p === '.agents/forge-overlays' || p === '.agents/extensions') return false
+    return true
+  }
+
+  const segs = p.split('/').filter(Boolean)
+  const dirSegs = isExplicitDir ? segs : segs.slice(0, -1)
+  for (let i = 0; i < dirSegs.length; i += 1) {
+    const seg = dirSegs[i]
+    const low = seg.toLowerCase()
+    if (low === '.github') {
+      if (segs[i + 1]?.toLowerCase() === 'actions') return true
+      continue
+    }
+    if (seg.startsWith('.') && seg.length > 1) return true
+    if (NON_RUNTIME_SEGMENT_NAMES.has(low)) return true
+  }
+
+  const last = segs[segs.length - 1]?.toLowerCase() ?? ''
+  if (NON_RUNTIME_HIDDEN_DIRS.has(last) || NON_RUNTIME_SEGMENT_NAMES.has(last)) return true
+  return false
+}

@@ -13,8 +13,9 @@ import { readFeatureMapSafe } from './feature-map.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { MAX_ANALYZE_FILE_BYTES, analyzeRepoStatic, analyzeRepoStaticSync } from './static-analyzer.mjs'
 import { extractErdEvidence } from './static-evidence-erd.mjs'
+import { extractFileClassEvidence, extractFileLifecycleEvidence } from './static-evidence-extractors.mjs'
 import { isTestOrFixtureFile } from './static-gates.mjs'
-import { stripCodeCommentsLines } from './static-gates-lexer.mjs'
+import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 
 export const DIAGRAM_TIERS = Object.freeze({
   tier1: Object.freeze(['architecture', 'workflow', 'tree']),
@@ -41,12 +42,19 @@ const DIAGRAM_TITLES = Object.freeze({
   waterfall: '实测耗时瀑布',
 })
 
-function readCleanCode(repoRoot, rel) {
-  const txt = readTextSafe(join(repoRoot, rel), MAX_ANALYZE_FILE_BYTES)
-  if (!txt) return null
-  const ext = rel.includes('.') ? rel.split('.').pop().toLowerCase() : ''
-  return { raw: txt, ext, codeLines: stripCodeCommentsLines(txt, ext) }
+const STORYBOOK_FILE_RE = /\.(?:stories|story)\.[^/]+$/i
+
+/** 单源判断路径是否属于测试、Storybook、夹具或非运行时产物（用于 workflow/class/sequence/lifecycle 噪音过滤）。 */
+export function isEvidenceTestFixturePath(rel) {
+  const p = posixPath(String(rel || '')).replace(/^\.\//, '')
+  return isTestOrFixtureFile(p)
+    || STORYBOOK_FILE_RE.test(p)
+    || /(?:^|\/)fixtures[^/]*(?:\/|$)/i.test(p)
+    || isNonRuntimeArtifactPath(p)
 }
+
+export { isEvidenceTestFixturePath as isTestFixturePath }
+const isTestFixturePath = isEvidenceTestFixturePath
 
 function buildArchitectureDiagram(analysis, featureMap) {
   const fmFeatures = Array.isArray(featureMap?.features) ? featureMap.features : []
@@ -109,11 +117,6 @@ function buildWorkflowDiagram(analysis, featureMap) {
   }
 }
 
-function isTestFixturePath(rel) {
-  const p = posixPath(String(rel || '')).replace(/^\.\//, '')
-  return isTestOrFixtureFile(p) || /(?:^|\/)fixtures[^/]*(?:\/|$)/i.test(p)
-}
-
 function buildTreeDiagram(repoRoot, analysis, featureMap) {
   const rootName = String(featureMap?.repoName || featureMap?.project || '').trim() || basename(resolve(repoRoot))
   const rootNode = { name: rootName, path: '', children: new Map(), fileCount: 0 }
@@ -148,7 +151,7 @@ function buildTreeDiagram(repoRoot, analysis, featureMap) {
   }
 }
 
-function extractClassEvidence(repoRoot, nodes) {
+function extractClassEvidence(repoRoot, nodes, evidenceCache = null) {
   const edges = []
   const seen = new Set()
   const addEdge = (from, to, kind, file) => {
@@ -163,78 +166,14 @@ function extractClassEvidence(repoRoot, nodes) {
 
   for (const n of nodes) {
     if (isTestFixturePath(n.id)) continue
-    const cleaned = readCleanCode(repoRoot, n.id)
-    if (!cleaned) continue
-    const { ext, codeLines } = cleaned
-    const text = codeLines.join('\n')
-
-    if (['ts', 'tsx', 'js', 'mjs', 'cjs', 'jsx', 'mts', 'cts'].includes(ext)) {
-      for (const m of text.matchAll(/\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:<[^>]*>)?\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)/g)) {
-        addEdge(m[1], m[2].split('.').pop(), 'extends', n.id)
-      }
-      for (const m of text.matchAll(/\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:<[^>]*>)?(?:\s+extends\s+[A-Za-z_$][A-Za-z0-9_$.]*(?:<[^>]*>)?)?\s+implements\s+([A-Za-z0-9_$,\s.<>]+?)\s*\{/g)) {
-        for (const iface of m[2].split(',')) {
-          const clean = iface.replace(/<[^>]*>/g, '').trim().split('.').pop()
-          if (clean) addEdge(m[1], clean, 'implements', n.id)
-        }
-      }
-      for (const m of text.matchAll(/\binterface\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:<[^>]*>)?\s+extends\s+([A-Za-z0-9_$,\s.<>]+?)\s*\{/g)) {
-        for (const base of m[2].split(',')) {
-          const clean = base.replace(/<[^>]*>/g, '').trim().split('.').pop()
-          if (clean) addEdge(m[1], clean, 'extends', n.id)
-        }
-      }
-    } else if (ext === 'py') {
-      for (const line of codeLines) {
-        const m = /^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]+)\)\s*:/.exec(line)
-        if (!m) continue
-        for (const base of m[2].split(',')) {
-          const clean = base.replace(/\[[^\]]*\]/g, '').trim().split('.').pop()
-          if (clean && !/^(?:object|Enum|IntEnum|StrEnum|ABC|Protocol|TypedDict)$/.test(clean) && !clean.includes('=')) {
-            addEdge(m[1], clean, 'extends', n.id)
-          }
-        }
-      }
-    } else if (ext === 'go') {
-      for (const m of text.matchAll(/\btype\s+([A-Za-z_][A-Za-z0-9_]*)\s+(struct|interface)\s*\{([\s\S]*?)\}/g)) {
-        for (const rawLine of m[3].split('\n')) {
-          const line = rawLine.trim()
-          if (!line || line.includes('(') || line.includes('`')) continue
-          const emb = /^\*?([A-Za-z_][A-Za-z0-9_.]*)$/.exec(line)
-          if (emb) addEdge(m[1], emb[1].split('.').pop(), 'embeds', n.id)
-        }
-      }
-    } else if (ext === 'rs') {
-      for (const line of codeLines) {
-        const im = /^\s*impl(?:<[^>]*>)?\s+([A-Za-z_][A-Za-z0-9_:]*)(?:<[^>]*>)?\s+for\s+([A-Za-z_][A-Za-z0-9_:]*)/.exec(line)
-        if (im) addEdge(im[2].split('::').pop(), im[1].split('::').pop(), 'implements', n.id)
-        const tr = /^\s*(?:pub\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?\s*:\s*([A-Za-z0-9_+\s:]+)/.exec(line)
-        if (tr) {
-          for (const base of tr[2].split('+')) {
-            const clean = base.trim().split('::').pop()
-            if (clean && !/^(?:Send|Sync|Sized|Clone|Copy|Debug)$/.test(clean)) addEdge(tr[1], clean, 'extends', n.id)
-          }
-        }
-      }
-    } else if (ext === 'java' || ext === 'kt' || ext === 'kts') {
-      for (const m of text.matchAll(/\b(?:class|interface)\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?\s+extends\s+([A-Za-z_][A-Za-z0-9_.]*)/g)) {
-        addEdge(m[1], m[2].split('.').pop(), 'extends', n.id)
-      }
-      for (const m of text.matchAll(/\bclass\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?(?:\s+extends\s+[A-Za-z_][A-Za-z0-9_.]*)?\s+implements\s+([A-Za-z0-9_,\s.<>]+?)\s*\{/g)) {
-        for (const iface of m[2].split(',')) {
-          const clean = iface.replace(/<[^>]*>/g, '').trim().split('.').pop()
-          if (clean) addEdge(m[1], clean, 'implements', n.id)
-        }
-      }
-      if (ext === 'kt' || ext === 'kts') {
-        for (const m of text.matchAll(/\b(?:class|interface)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*\([^)]*\))?\s*:\s*([A-Za-z0-9_,\s().<>]+?)\s*\{/g)) {
-          for (const base of m[2].split(',')) {
-            const clean = base.replace(/\([^)]*\)/g, '').replace(/<[^>]*>/g, '').trim().split('.').pop()
-            if (clean) addEdge(m[1], clean, 'extends', n.id)
-          }
-        }
-      }
+    let fileEdges
+    if (evidenceCache && Object.prototype.hasOwnProperty.call(evidenceCache, n.id)) {
+      fileEdges = evidenceCache[n.id]?.classEdges ?? []
+    } else {
+      const txt = readTextSafe(join(repoRoot, n.id), MAX_ANALYZE_FILE_BYTES)
+      fileEdges = txt ? extractFileClassEvidence(n.id, txt) : []
     }
+    for (const e of fileEdges) addEdge(e.from, e.to, e.kind, n.id)
   }
 
   const classNames = [...new Set(edges.flatMap((e) => [e.from, e.to]))].sort()
@@ -247,19 +186,38 @@ function extractClassEvidence(repoRoot, nodes) {
   }
 }
 
-function extractSequenceEvidence(analysis) {
+function isSequenceExcludedPath(rel) {
+  const p = posixPath(String(rel || '')).replace(/^\.\//, '')
+  return !p || /^\.github(?:\/|$)/i.test(p) || isTestFixturePath(p)
+}
+
+function extractSequenceEvidence(analysis, featureMap = null) {
   const adj = new Map()
   for (const e of analysis.edges) {
-    if (isTestFixturePath(e.from) || isTestFixturePath(e.to)) continue
+    if (isSequenceExcludedPath(e.from) || isSequenceExcludedPath(e.to)) continue
     if (!adj.has(e.from)) adj.set(e.from, [])
     adj.get(e.from).push(e.to)
   }
   for (const list of adj.values()) list.sort()
 
+  const fmEntrypoints = new Set()
+  for (const f of Array.isArray(featureMap?.features) ? featureMap.features : []) {
+    for (const ep of Array.isArray(f?.entrypoints) ? f.entrypoints : []) {
+      const norm = posixPath(String(ep ?? '')).replace(/^\.\//, '')
+      if (norm) fmEntrypoints.add(norm)
+    }
+  }
+
+  const fmPriority = (id) => (fmEntrypoints.has(id) ? 0 : 1)
   const entryPriority = (id) => (/(?:route|router|controller|handler|cli|main|index|page|app)/i.test(id) ? 0 : 1)
   const starts = [...analysis.nodes]
-    .filter((n) => !isTestFixturePath(n.id) && (adj.get(n.id)?.length ?? 0) > 0)
-    .sort((a, b) => (a.fanIn - b.fanIn) || (entryPriority(a.id) - entryPriority(b.id)) || a.id.localeCompare(b.id))
+    .filter((n) => !isSequenceExcludedPath(n.id) && (adj.get(n.id)?.length ?? 0) > 0)
+    .sort((a, b) => (
+      (fmPriority(a.id) - fmPriority(b.id))
+      || (a.fanIn - b.fanIn)
+      || (entryPriority(a.id) - entryPriority(b.id))
+      || a.id.localeCompare(b.id)
+    ))
     .slice(0, 60)
 
   let bestChain = []
@@ -300,7 +258,7 @@ function extractSequenceEvidence(analysis) {
   }
 }
 
-function extractLifecycleEvidence(repoRoot, nodes) {
+function extractLifecycleEvidence(repoRoot, nodes, evidenceCache = null) {
   const states = new Set()
   const transitions = []
   const seenTrans = new Set()
@@ -317,42 +275,16 @@ function extractLifecycleEvidence(repoRoot, nodes) {
 
   for (const n of nodes) {
     if (isTestFixturePath(n.id)) continue
-    const cleaned = readCleanCode(repoRoot, n.id)
-    if (!cleaned) continue
-    const text = cleaned.codeLines.join('\n')
-    const localStates = new Set()
-
-    for (const m of text.matchAll(/\btype\s+[A-Za-z_][A-Za-z0-9_]*(?:Status|State|Phase|Stage)\s*=\s*([^\n;]+)/g)) {
-      for (const sm of m[1].matchAll(/['"]([A-Za-z0-9_-]{2,32})['"]/g)) localStates.add(sm[1])
+    let lc
+    if (evidenceCache && Object.prototype.hasOwnProperty.call(evidenceCache, n.id)) {
+      lc = evidenceCache[n.id]?.lifecycle ?? null
+    } else {
+      const txt = readTextSafe(join(repoRoot, n.id), MAX_ANALYZE_FILE_BYTES)
+      lc = txt ? extractFileLifecycleEvidence(n.id, txt) : null
     }
-    for (const m of text.matchAll(/\benum\s+[A-Za-z_][A-Za-z0-9_]*(?:Status|State|Phase|Stage)\s*\{([\s\S]*?)\}/g)) {
-      for (const sm of m[1].matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]*)/gm)) localStates.add(sm[1])
-    }
-    for (const m of text.matchAll(/\b(?:const|let|var)\s+[A-Z0-9_]*(?:STATES|STATUSES|PHASES)\s*=\s*(?:Object\.freeze\s*\()?\s*\[([^\]]+)\]/g)) {
-      for (const sm of m[1].matchAll(/['"]([A-Za-z0-9_-]{2,32})['"]/g)) localStates.add(sm[1])
-    }
-    for (const m of text.matchAll(/class\s+[A-Za-z_][A-Za-z0-9_]*(?:Status|State)\s*\([^)]*Enum[^)]*\)\s*:([\s\S]*?)(?=\nclass\s|\ndef\s|$)/g)) {
-      for (const sm of m[1].matchAll(/^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)) localStates.add(sm[1])
-    }
-
-    if (localStates.size < 2) continue
-    for (const s of localStates) states.add(s)
-
-    for (const m of text.matchAll(/\b[A-Za-z0-9_]*(?:TRANSITIONS?|STATE_MAP|NEXT_STATES?)\s*=\s*(?:Object\.freeze\s*\()?\s*\{([\s\S]*?)\}/gi)) {
-      for (const row of m[1].matchAll(/['"]?([A-Za-z0-9_-]+)['"]?\s*:\s*\[([^\]]*)\]/g)) {
-        const from = row[1]
-        if (!localStates.has(from)) continue
-        for (const tm of row[2].matchAll(/['"]([A-Za-z0-9_-]+)['"]/g)) {
-          if (localStates.has(tm[1])) addTransition(from, tm[1], n.id)
-        }
-      }
-    }
-    for (const m of text.matchAll(/\{\s*from\s*:\s*['"]([A-Za-z0-9_-]+)['"]\s*,\s*to\s*:\s*['"]([A-Za-z0-9_-]+)['"]/g)) {
-      if (localStates.has(m[1]) && localStates.has(m[2])) addTransition(m[1], m[2], n.id)
-    }
-    for (const m of text.matchAll(/\btransition\s*\(\s*['"]([A-Za-z0-9_-]+)['"]\s*,\s*['"]([A-Za-z0-9_-]+)['"]/g)) {
-      if (localStates.has(m[1]) && localStates.has(m[2])) addTransition(m[1], m[2], n.id)
-    }
+    if (!lc) continue
+    for (const s of lc.states ?? []) states.add(s)
+    for (const tr of lc.transitions ?? []) addTransition(tr.from, tr.to, n.id)
   }
 
   const stateList = [...states].sort()
@@ -542,6 +474,7 @@ export function extractMultiDiagramEvidenceSync(repoRoot, {
   const resolvedAnalysis = analysis ?? analyzeRepoStaticSync(root, { cacheRoot, useCache })
   const fmLoaded = featureMap ? { data: featureMap } : readFeatureMapSafe(root)
   const fmData = fmLoaded?.data ?? null
+  const evidenceCache = resolvedAnalysis.evidenceCache ?? null
 
   const activeTabs = []
   const skippedTabs = []
@@ -569,10 +502,10 @@ export function extractMultiDiagramEvidenceSync(repoRoot, {
   }
 
   const tier2Results = {
-    erd: extractErdEvidence(root, resolvedAnalysis.repoFiles),
-    class: extractClassEvidence(root, resolvedAnalysis.nodes),
-    sequence: extractSequenceEvidence(resolvedAnalysis),
-    lifecycle: extractLifecycleEvidence(root, resolvedAnalysis.nodes),
+    erd: extractErdEvidence(root, resolvedAnalysis.repoFiles, { evidenceCache }),
+    class: extractClassEvidence(root, resolvedAnalysis.nodes, evidenceCache),
+    sequence: extractSequenceEvidence(resolvedAnalysis, fmData),
+    lifecycle: extractLifecycleEvidence(root, resolvedAnalysis.nodes, evidenceCache),
     dataflow: extractDataflowEvidence(root, resolvedAnalysis.repoFiles),
     timeline: extractTimelineEvidence(resolvedAnalysis),
   }

@@ -283,13 +283,14 @@ function compactDiagramData(kind, d, treeNodeById = null) {
       nodes: (d.nodes || []).map((n) => {
         const vis = n.visibleFields || n.fields || []
         const flds = (n.wrappedFields || vis).slice(0, 24)
-        const needAflds = Array.isArray(n.fields) && (n.fields.length > 12 || flds.length !== vis.length)
+        const boundedAll = Array.isArray(n.fields) ? n.fields.slice(0, 48) : []
+        const needAflds = boundedAll.length > 12 || (boundedAll.length > 0 && flds.length !== vis.length)
         return {
           id: n.id, t: mlVal(n.titleLines, n.label || n.shortLabel),
           ...(n.headH && rInt(n.headH) > 38 ? { hh: rInt(n.headH) } : {}),
           ...(n.source ? { src: n.source } : {}),
           flds,
-          ...(needAflds ? { aflds: n.fields } : {}),
+          ...(needAflds ? { aflds: boundedAll } : {}),
           ...(n.extraFieldCount ? { ex: n.extraFieldCount } : {}),
           x: rInt(n.x), y: rInt(n.y), w: rInt(n.w), h: rInt(n.h),
         }

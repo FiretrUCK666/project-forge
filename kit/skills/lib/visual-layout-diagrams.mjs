@@ -203,13 +203,16 @@ export function layoutErdDiagram(evidence, {
     const name = String(e?.name || '').trim()
     if (!name) continue
     const fields = Array.isArray(e.fields) ? e.fields.map(String) : []
+    const totalFieldCount = Number.isFinite(Number(e.totalFieldCount))
+      ? Math.max(fields.length, Math.floor(Number(e.totalFieldCount)))
+      : fields.length
     const visFields = fields.slice(0, 12)
     const maxFieldPx = visFields.reduce((mx, f) => Math.max(mx, measureTextPx(f, 10.5, { mono: true })), 0)
     const namePx = measureTextPx(name, 13, { bold: true }) + 34 + diffReserve
     const w = Math.ceil(Math.max(cardW, Math.min(360, Math.max(namePx, maxFieldPx + 28))))
     const titleLines = wrapTextToLines(name, w - 34 - diffReserve, { fontSize: 13, bold: true })
     const wrappedFields = visFields.flatMap((f) => wrapTextToLines(f, w - 26, { fontSize: 10.5, mono: true }))
-    entMap.set(name, { id: name, label: name, shortLabel: name, titleLines, wrappedFields, w, source: String(e.source || ''), fields })
+    entMap.set(name, { id: name, label: name, shortLabel: name, titleLines, wrappedFields, w, source: String(e.source || ''), fields, totalFieldCount })
   }
   const totalBeforeTruncate = entMap.size
   const cap = Math.max(1, Number(maxNodes) || MAX_ERD_NODES)
@@ -246,7 +249,11 @@ export function layoutErdDiagram(evidence, {
       const slice = rowItems.slice(offset, offset + maxCols)
       let maxH = 0, curX = pad
       slice.forEach((ent) => {
-        const visibleFields = ent.fields.slice(0, 12), extraFieldCount = Math.max(0, ent.fields.length - visibleFields.length)
+        const visibleFields = ent.fields.slice(0, 12)
+        const totalFieldCount = Number.isFinite(Number(ent.totalFieldCount))
+          ? Math.max(ent.fields.length, Math.floor(Number(ent.totalFieldCount)))
+          : ent.fields.length
+        const extraFieldCount = Math.max(0, totalFieldCount - visibleFields.length)
         const fldLineCount = Math.max(1, (ent.wrappedFields?.length || visibleFields.length) + (extraFieldCount > 0 ? 1 : 0))
         const headH = Math.max(headerH, 20 + Math.max(1, ent.titleLines?.length || 1) * 18)
         const h = headH + fldLineCount * rowH + cardPadBottom

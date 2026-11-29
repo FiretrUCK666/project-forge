@@ -9,6 +9,12 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { basename, dirname, join, posix } from 'node:path'
 
 import {
+  deriveFeatureId,
+  isCommandScopedToFeatureCore,
+  matchUnmatchedFilesByDeepestPrefix,
+  pathMatchesFeatureEntryCore,
+} from './feature-map-cluster.mjs'
+import {
   FORBIDDEN_TRACKED_KEYS,
   SUPPORTED_FEATURE_MAP_VERSIONS,
   buildFallbackDomains,
@@ -29,7 +35,8 @@ import {
 } from './feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe, writeJsonAtomic } from './git.mjs'
 import { splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
-import { TEST_FILE_RE, isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
+import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
+import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 import {
   VALID_RISK_LEVELS,
   computeFeatureFingerprint,
@@ -80,6 +87,7 @@ export {
   buildFallbackDomains,
   computeFeatureMapCanonicalSha256,
   computeFeatureMapFingerprint,
+  deriveFeatureId,
   matchTestsForSourceFile,
   sanitizeDomainEntry,
   sanitizeFlowEntry,
@@ -88,41 +96,15 @@ export {
   validateFeatureMapTopology,
   verifyArchitectureMapHeader,
 }
-const NON_SOURCE_ARTIFACT_RE = /^(?:dist|build|coverage|\.github|\.agents|\.worktrees|node_modules)\/|(?:^|\/)\.[^/]+\/|(?:^|\/)__snapshots__\/|\.(?:stories|story)\.[^/]+$|\.(?:mdx|snap|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|map|lock)$/i
+const NON_SOURCE_ARTIFACT_RE = /^(?:dist|build|coverage|\.github|\.agents|\.worktrees|node_modules)\/|(?:^|\/)__snapshots__\/|\.(?:stories|story)\.[^/]+$|\.(?:mdx|snap|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|map|lock)$/i
 
 export function isNonFeatureArtifactPath(relPath) {
   const p = normRelPath(relPath)
-  return !p || NON_SOURCE_ARTIFACT_RE.test(p) || isTestOrFixtureFile(p)
+  return !p || isNonRuntimeArtifactPath(p) || NON_SOURCE_ARTIFACT_RE.test(p) || isTestOrFixtureFile(p)
 }
 
 export function isCommandScopedToFeature(cmd, { modules = [], testRefs = [], packages = [] } = {}) {
-  if (!validateExecutableCommandShape(cmd, { allowNone: false }).ok) return false
-  const text = String(cmd).trim()
-  const normMods = uniqPaths(modules)
-  const normRefs = new Set(uniqPaths(testRefs))
-  if (normMods.length === 0) return true
-  const dirFlagM = /(?:--prefix|--dir|--cwd|-C)\s+['"]?([^\s'"]+)['"]?/.exec(text)
-  if (dirFlagM) {
-    const scopeDir = normRelPath(dirFlagM[1])
-    if (scopeDir && scopeDir !== '.') return normMods.some((m) => m === scopeDir || m.startsWith(`${scopeDir}/`))
-  }
-  const pkgDirs = (Array.isArray(packages) ? packages : []).map((p) => normRelPath(p?.dirRel)).filter(Boolean)
-  const tokens = text.split(/[\s"'`;|&()]+/).map((t) => normRelPath(t)).filter((t) => t && !t.startsWith('-'))
-  const explicitTestTargets = []
-  const explicitPkgTargets = []
-  for (const tok of tokens) {
-    if (TEST_FILE_RE.test(tok)) { explicitTestTargets.push(tok); continue }
-    const hitPkg = pkgDirs.find((d) => tok === d || tok.startsWith(`${d}/`))
-    if (hitPkg) explicitPkgTargets.push(hitPkg)
-  }
-  if (explicitPkgTargets.length > 0 && !explicitPkgTargets.some((d) => normMods.some((m) => m === d || m.startsWith(`${d}/`)))) return false
-  if (explicitTestTargets.length > 0) {
-    return explicitTestTargets.some((t) => normRefs.has(t) || normMods.some((m) => {
-      const mDir = posix.dirname(m); const tDir = posix.dirname(t)
-      return (mDir !== '.' && (tDir === mDir || tDir.startsWith(`${mDir}/`) || mDir.startsWith(`${tDir}/`))) || matchTestsForSourceFile(m, [t]).length > 0
-    }))
-  }
-  return true
+  return isCommandScopedToFeatureCore(cmd, { modules, testRefs, packages, matchTestsFn: matchTestsForSourceFile })
 }
 export const FEATURE_MAP_REL = 'docs/feature-map.json'
 export const FEATURE_MAP_VERSION = 1
@@ -157,7 +139,10 @@ export function sanitizeVerificationTool(tool) {
 }
 
 export function sanitizeFeatureEntry(entry) {
-  const id = slugifyFeatureId(entry?.id ?? entry?.name ?? 'feature')
+  const primaryPath = Array.isArray(entry?.entrypoints) && entry.entrypoints[0]
+    ? entry.entrypoints[0]
+    : (Array.isArray(entry?.modules) && entry.modules[0] ? entry.modules[0] : '')
+  const id = deriveFeatureId(entry?.id ?? entry?.name ?? 'feature', primaryPath)
   const name = String(entry?.name ?? id).trim() || id
   const entrypoints = uniqPaths(entry?.entrypoints, { strictFeaturePath: true })
   const modules = uniqPaths(entry?.modules?.length ? entry.modules : entrypoints, { strictFeaturePath: true })
@@ -421,11 +406,11 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
   const discoveredDomains = Array.isArray(topo?.domains) ? topo.domains : []
 
   const addCandidate = ({ id, name, entrypoints, modules, businessFlows, command, testRefs }) => {
-    const cleanId = slugifyFeatureId(id)
-    if (seen.has(cleanId)) return
-    seen.add(cleanId)
     const epList = uniqPaths(entrypoints, { strictFeaturePath: true })
     const modList = uniqPaths([...epList, ...(modules ?? [])], { strictFeaturePath: true })
+    const cleanId = deriveFeatureId(id || name, epList[0] ?? modList[0] ?? '')
+    if (seen.has(cleanId)) return
+    seen.add(cleanId)
     const cleanTests = uniqPaths(testRefs)
     const isHigh = modList.some((m) => highRiskGlobs.some((g) => m.startsWith(g.replace(/\/\*+$/, ''))))
     const scopedOk = isCommandScopedToFeature(command, { modules: modList, testRefs: cleanTests, packages })
@@ -470,7 +455,7 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
       ? `${fm.feature || stem} 主入口 (${src}: ${symbols.join(', ')})`
       : `${fm.feature || stem} 主入口 (${src})`
     addCandidate({
-      id: (fm.origin === 'detected-domain' && allSources.length > 1) ? (fm.feature || stem) : stem,
+      id: deriveFeatureId((fm.origin === 'detected-domain' && allSources.length > 1) ? (fm.feature || stem) : stem, src),
       name: fm.feature || stem, entrypoints: allSources.slice(0, 6), modules: allSources,
       businessFlows: relatedFlows.length > 0 ? relatedFlows : [defaultFlow],
       command: fm.verifyCmd, testRefs: matchedTests,
@@ -480,12 +465,13 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
     const ep = normRelPath(fl.entry)
     if (isNonFeatureArtifactPath(ep)) continue
     const stem = basename(ep).replace(/\.[^.]+$/, '')
-    if (seen.has(slugifyFeatureId(stem)) || discovered.some((d) => d.modules.includes(ep))) continue
+    const flowFid = deriveFeatureId(stem, ep)
+    if (seen.has(flowFid) || discovered.some((d) => d.modules.includes(ep))) continue
     const matchedTests = matchTestsForSourceFile(ep, testFiles).slice(0, 6)
     const fallbackCmd = smokeCmd ?? (repoMap?.preferredVerifyCommands ?? [])
       .find((c) => isCommandScopedToFeature(c?.command, { modules: [ep], testRefs: matchedTests, packages }))?.command ?? null
     addCandidate({
-      id: stem, name: fl.name || stem, entrypoints: [ep], modules: [ep],
+      id: flowFid, name: fl.name || stem, entrypoints: [ep], modules: [ep],
       businessFlows: [`[${fl.surface}] ${fl.name} (${ep})`],
       command: fallbackCmd, testRefs: matchedTests,
     })
@@ -517,40 +503,52 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
   return { ...merged, existed: Boolean(existing), written, path: FEATURE_MAP_REL }
 }
 
-function pathMatchesFeatureEntry(changedFile, entry) {
-  const cf = normRelPath(changedFile)
-  const pat = normRelPath(entry)
-  if (!cf || !pat) return false
-  if (cf === pat) return true
-  if (pat.endsWith('/') && cf.startsWith(pat)) return true
-  return false
-}
-
-/** 按变更文件反查受波及的功能切片（机读按需切片，绝不向调用方灌整张地图）。 */
+/** 按变更文件反查受波及的功能切片（精确命中 + 最深专属目录/包前缀回溯，消除 20 文件截断漏配）。 */
 export function findAffectedFeatures(featureMap, changedFiles = []) {
   const files = uniqPaths(changedFiles)
   const features = Array.isArray(featureMap?.features) ? featureMap.features : []
-  const matchedFeatures = []
+  const matchedById = new Map()
   const matchedFileSet = new Set()
   const tools = []
   const testRefs = []
   const businessFlows = []
 
-  for (const f of features) {
-    const hitFiles = files.filter((cf) => (
-      (f.entrypoints ?? []).some((e) => pathMatchesFeatureEntry(cf, e))
-      || (f.modules ?? []).some((m) => pathMatchesFeatureEntry(cf, m))
-      || (f.testRefs ?? []).some((t) => pathMatchesFeatureEntry(cf, t))
-      || (f.verificationTools ?? []).some((vt) => vt.scriptPath && pathMatchesFeatureEntry(cf, vt.scriptPath))
-    ))
-    if (hitFiles.length === 0) continue
+  const recordMatch = (f, hitFiles) => {
     for (const hf of hitFiles) matchedFileSet.add(hf)
-    matchedFeatures.push({ ...f, matchedFiles: hitFiles })
+    const prev = matchedById.get(f.id)
+    if (prev) {
+      for (const hf of hitFiles) if (!prev.matchedFiles.includes(hf)) prev.matchedFiles.push(hf)
+      return
+    }
+    matchedById.set(f.id, { ...f, matchedFiles: [...hitFiles] })
     for (const vt of f.verificationTools ?? []) tools.push({ featureId: f.id, featureName: f.name, tool: vt })
     for (const tr of f.testRefs ?? []) { if (!testRefs.includes(tr)) testRefs.push(tr) }
     for (const bf of f.businessFlows ?? []) { if (!businessFlows.includes(bf)) businessFlows.push(bf) }
   }
-  return { matchedFeatures, unmatchedFiles: files.filter((f) => !matchedFileSet.has(f)), tools, testRefs, businessFlows }
+
+  for (const f of features) {
+    const hitFiles = files.filter((cf) => (
+      (f.entrypoints ?? []).some((e) => pathMatchesFeatureEntryCore(cf, e))
+      || (f.modules ?? []).some((m) => pathMatchesFeatureEntryCore(cf, m))
+      || (f.testRefs ?? []).some((t) => pathMatchesFeatureEntryCore(cf, t))
+      || (f.verificationTools ?? []).some((vt) => vt.scriptPath && pathMatchesFeatureEntryCore(cf, vt.scriptPath))
+    ))
+    if (hitFiles.length > 0) recordMatch(f, hitFiles)
+  }
+
+  const stillUnmatched = files.filter((f) => !matchedFileSet.has(f))
+  if (stillUnmatched.length > 0) {
+    const prefixHits = matchUnmatchedFilesByDeepestPrefix(features, stillUnmatched)
+    for (const f of features) {
+      const hits = prefixHits.get(f.id)
+      if (hits?.length) recordMatch(f, hits)
+    }
+  }
+  return {
+    matchedFeatures: [...matchedById.values()],
+    unmatchedFiles: files.filter((f) => !matchedFileSet.has(f)),
+    tools, testRefs, businessFlows,
+  }
 }
 
 /**

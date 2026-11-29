@@ -8,11 +8,11 @@ import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 import { validateExecutableCommandShape } from '../../lib/command-lex.mjs'
-import { isNonFeatureArtifactPath, matchTestsForSourceFile, slugifyFeatureId } from '../../lib/feature-map.mjs'
+import { deriveFeatureId, isNonFeatureArtifactPath, matchTestsForSourceFile, slugifyFeatureId } from '../../lib/feature-map.mjs'
 import { MAX_FEATURE_ENTRIES, normRelPath, selectFeatureClusters } from '../../lib/feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe } from '../../lib/git.mjs'
 import {
-  buildDirFileIndex, extractImportsForArch, resolveGoModules, resolveLocalImportTarget,
+  buildDirFileIndex, extractImportsForArch, resolveLocalImportTarget, resolveWorkspaceImportContext,
 } from '../../lib/import-graph.mjs'
 import { isProfileExplicitNone } from '../../lib/profile.mjs'
 import { extractStructuredCiSteps, scanDeclaredTaskRunners } from '../../lib/profile-sniffer.mjs'
@@ -227,11 +227,13 @@ export function buildBusinessFlows(root, files, entrypoints, cliEntrypoints) {
       || /(?:^|\/)(?:openapi|swagger)\.(?:ya?ml|json)$/i.test(f.rel) || /\.proto$/i.test(f.rel))
     .map((f) => f.rel).slice(0, 15)
   const ui = nonTool
-    .filter((f) => /\.(?:tsx|jsx|vue|svelte|astro)$/i.test(f.rel)
-      || /(?:^|\/)(?:pages|screens|views|app)\/[^/]+\.(?:tsx|jsx|vue|svelte|html)$/i.test(f.rel))
+    .filter((f) => (
+      /(?:^|\/)(?:pages|screens|views|app)\/(?:[^/]+\/)?(?:index|page|layout|App|Home|Main|route)\.(?:tsx|jsx|vue|svelte|astro|html)$/i.test(f.rel)
+      || /^(?:src\/)?(?:App|Main)\.(?:tsx|jsx|vue|svelte)$/i.test(f.rel)
+    ))
     .map((f) => f.rel).slice(0, 15)
   const jobs = nonTool
-    .filter((f) => /(?:^|\/)(?:jobs?|workers?|queues?|cron|schedules?|pipelines?)\//i.test(f.rel))
+    .filter((f) => /(?:^|\/)(?:jobs?|workers?|queues?|cron|schedules?)\//i.test(f.rel))
     .map((f) => f.rel).slice(0, 15)
   const cli = cliEntrypoints.length > 0
     ? cliEntrypoints
@@ -308,7 +310,7 @@ function resolveFeatureDomainMeta(primaryPath, packages = []) {
 export function inferLayer1Topology(root, files = [], featureEntries = [], flowEntries = [], packages = []) {
   const fileSet = new Set((files ?? []).map((f) => posixPath(f.rel ?? f)))
   const dirIndex = buildDirFileIndex(fileSet)
-  const goModules = resolveGoModules(root)
+  const workspaceCtx = resolveWorkspaceImportContext(root, [...fileSet])
   const featFiles = new Map()
   const fileOwner = new Map()
   const domainMap = new Map()
@@ -337,13 +339,13 @@ export function inferLayer1Topology(root, files = [], featureEntries = [], flowE
     const src = normRelPath(String(fm?.source ?? '').trim())
     if (!src || isNonFeatureArtifactPath(src)) continue
     const extra = Array.isArray(fm?.sources) ? fm.sources.map((p) => normRelPath(p)).filter((p) => p && !isNonFeatureArtifactPath(p)) : []
-    const fid = slugifyFeatureId(fm?.feature || basename(src).replace(/\.[^.]+$/, ''))
+    const fid = deriveFeatureId(fm?.feature || basename(src).replace(/\.[^.]+$/, ''), src)
     registerFeature(fid, [src, ...extra])
   }
   for (const fl of Array.isArray(flowEntries) ? flowEntries : []) {
     const ep = normRelPath(fl?.entry)
     if (!ep || isNonFeatureArtifactPath(ep)) continue
-    const fid = slugifyFeatureId(basename(ep).replace(/\.[^.]+$/, ''))
+    const fid = deriveFeatureId(fl?.name || basename(ep).replace(/\.[^.]+$/, ''), ep)
     registerFeature(fid, [ep])
   }
 
@@ -353,7 +355,7 @@ export function inferLayer1Topology(root, files = [], featureEntries = [], flowE
       const txt = readTextSafe(join(root, rel), 256 * 1024)
       if (!txt) continue
       const targets = new Set()
-      for (const imp of extractImportsForArch(rel, txt, goModules)) {
+      for (const imp of extractImportsForArch(rel, txt, workspaceCtx)) {
         const resolved = resolveLocalImportTarget(imp.candidates, fileSet, { dirIndex })
         if (resolved) targets.add(resolved)
       }

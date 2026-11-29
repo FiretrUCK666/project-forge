@@ -25,17 +25,17 @@ export function classifyHomePath(rel, line) {
   return 'leak'
 }
 
-export function scanBufferSecretsAndLeaks(rec, text, homeFastRe, homeRe, mightHaveSecret, mightHaveHome) {
+export function scanBufferSecretsAndLeaks(rec, text, homeFastRe, homeRe, mightHaveSecret, mightHaveHome, secretFastRe = null) {
   const lines = text.split('\n')
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
-    if (mightHaveSecret) {
+    if (mightHaveSecret && (!secretFastRe || secretFastRe.test(line))) {
       for (const pat of matchSecretContentLine(line, { contentText: text, relPath: rec.rel })) {
         if (!rec.textSecrets) rec.textSecrets = []
         rec.textSecrets.push({ file: rec.rel, line: i + 1, kind: pat.zhLabel ?? pat.label })
       }
     }
-    if (mightHaveHome && homeRe.test(line.replace(/\\\\/g, '/').replace(/\\/g, '/'))) {
+    if (mightHaveHome && (!homeFastRe || homeFastRe.test(line)) && homeRe.test(line.replace(/\\\\/g, '/').replace(/\\/g, '/'))) {
       const category = classifyHomePath(rec.rel, line)
       if (category) {
         if (!rec.textLeaks) rec.textLeaks = []

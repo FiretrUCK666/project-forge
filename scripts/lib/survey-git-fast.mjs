@@ -245,9 +245,9 @@ export function hasIgnoredTrackedImpossibleFast(root, commonDir, trackedPaths, c
         if (trackedPaths.some((p) => p.endsWith(suffix))) return false
         continue
       }
-      if (!anchored && !clean.includes('/') && clean.startsWith('*') && clean.length > 1 && !/[*?[\]\\/]/.test(clean.slice(1))) {
-        const suffix = clean.slice(1)
-        if (trackedPaths.some((p) => p.split('/').some((seg) => seg.endsWith(suffix)))) return false
+      if (!anchored && !clean.includes('/') && !/[?[\]\\/]/.test(clean)) {
+        const segRe = new RegExp(`^${clean.replace(/[.+^${}()|]/g, '\\$&').replace(/\*/g, '.*')}$`)
+        if (trackedPaths.some((p) => p.split('/').some((seg) => segRe.test(seg)))) return false
         continue
       }
       return false

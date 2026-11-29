@@ -359,7 +359,7 @@ export async function detectGit(root, opts = {}) {
   }
 }
 
-const SECRET_FAST_PRECHECK_RE = /(?:\b(?:gh[pousr]_|github_pat_|npm_|pypi-|sk-(?:proj-)?[A-Za-z0-9]{20}|AKIA)|-----BEGIN )/
+const SECRET_FAST_PRECHECK_RE = /(?:\b(?:gh[pousr]_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}|npm_[A-Za-z0-9]{20}|pypi-[A-Za-z0-9_-]{20}|sk-(?:proj-)?[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16})|-----BEGIN [A-Z ]*PRIVATE KEY-----)/
 const DEPENDENCY_OUTPUT_DIRS = new Set(['node_modules', '.venv', '__pycache__', 'target'])
 const WORKSPACE_EXTRA_SKIP_DIRS = new Set(['benches', 'benchmarks', 'vendored'])
 
@@ -403,7 +403,7 @@ function processFileBuffer(rec, buf, homeFastRe, homeRe, homeIsAscii = true) {
   const mightHaveHome = Boolean(homeFastRe && homeFastRe.test(text))
   if (mightHaveSecret || mightHaveHome) {
     if (!needText && homeIsAscii) text = buf.toString('utf8')
-    scanBufferSecretsAndLeaks(rec, text, homeFastRe, homeRe, mightHaveSecret, mightHaveHome)
+    scanBufferSecretsAndLeaks(rec, text, homeFastRe, homeRe, mightHaveSecret, mightHaveHome, SECRET_FAST_PRECHECK_RE)
   }
 }
 
@@ -734,10 +734,35 @@ function parseIgnoredGovernanceOutput(stdout) {
   return hits
 }
 
+function hasNestedGitignoreForPaths(root, paths) {
+  const checked = new Set()
+  for (const rel of paths) {
+    const parts = String(rel ?? '').replace(/\\/g, '/').split('/')
+    let prefix = ''
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      prefix = prefix ? `${prefix}/${parts[i]}` : parts[i]
+      if (checked.has(prefix)) continue
+      checked.add(prefix)
+      if (existsSync(join(root, prefix, '.gitignore'))) return true
+    }
+  }
+  return false
+}
+
 /** 异步检测关键受管治理路径是否被 `.gitignore` 规则遮蔽（无候选路径或非 Git 仓零派生短路）。 */
 export async function detectIgnoredGovernancePathsAsync(root, paths = GOVERNANCE_CHECK_PATHS) {
   if (!root || !Array.isArray(paths) || paths.length === 0) return []
-  if (!existsSync(join(root, '.git')) && !hasDotGitInAncestors(root)) return []
+  const dotFast = inspectDotGitFast(root)
+  if (!dotFast && !existsSync(join(root, '.git')) && !hasDotGitInAncestors(root)) return []
+  if (dotFast && !dotFast.useReftable && !hasNestedGitignoreForPaths(dotFast.workTreeRoot, paths)) {
+    const userScopeMap = readUserScopeConfigFast(dotFast.commonDir)
+    if (userScopeMap) {
+      const sysEntries = await getSystemGitConfigEntriesAsync()
+      if (hasIgnoredTrackedImpossibleFast(dotFast.workTreeRoot, dotFast.commonDir, paths, mergeScopeConfigFast(sysEntries, userScopeMap))) {
+        return []
+      }
+    }
+  }
   const res = await git(root, ['check-ignore', '-v', '-z', '--stdin'], {
     input: `${paths.join('\0')}\0`,
     timeout: 5000,

@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 协作文案人话化、自由工程表达与 GitHub 原生工单卡片
-status: active
+status: done
 created: 2026-11-30
 updated: 2026-11-30
 issue: 287
@@ -10,7 +10,7 @@ branch: feat/human-readable-collab-prose-and-github-unfurl
 owner: plan-slice-e9
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-11-30
 task_id: human-readable-collab-prose-and-github-unfurl
 planned_at: b3a5ce42371691c848cd729f4c8c41fd29deb749
 related_prd: null
@@ -23,13 +23,13 @@ related_spec: ../specs/261130-issue287-human-readable-collab-prose-and-github-un
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-11-30` / `2026-11-30` |
 | 分支 / 基线 | `feat/human-readable-collab-prose-and-github-unfurl` @ `b3a5ce4` |
 | 任务编号 | `human-readable-collab-prose-and-github-unfurl` |
 | 负责人 / 审批 | plan-slice-e9 / `false` |
 | 规划态 | `autonomous`（无单向门与 TDD 冲突，过独立 Critique 并 `approve` 后开工） |
-| 关联 Issue / PR / SPEC | #287 / 未关联 / `docs/specs/261130-issue287-human-readable-collab-prose-and-github-unfurl-spec.md` |
+| 关联 Issue / PR / SPEC | #287 / 未关联 / `docs/archive/specs/261130-issue287-human-readable-collab-prose-and-github-unfurl-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 
@@ -74,7 +74,7 @@ related_spec: ../specs/261130-issue287-human-readable-collab-prose-and-github-un
 
 ## 断点与遗留决策
 
-- **当前状态**：`已完成实现与本地全量门禁，准备归档并提审`
+- **当前状态**：`已完成 (done)`
 - **待拍板事项**：无
 - **下一步第一件事**：经 `flow.mjs finalize` -> `flow.mjs verify --mode gate` -> `flow.mjs submit --note-file` 提交 PR 并回读 GitHub Issue #287 与 PR 正文/评论完成 C7 实证。
 

@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 协作文案人话化、自由工程表达与 GitHub 原生工单卡片
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-30
 updated: 2026-11-30
@@ -11,7 +11,7 @@ branch: feat/human-readable-collab-prose-and-github-unfurl
 owner: plan-slice-e9
 plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=crit-slice-e9-r3, round=3, sha=371c5fcd2071, summary=Round 3 增量核验通过：仅对 SPEC L96/L255 与 Todo L47 的合成路径示例字面量脱敏及 L89/L113/L115 嵌套反引号清理以满足 E3 卫生门禁（整篇 SPEC/Todo 均通过 assertWellFormedMarkdownBody 与 doc-plan audit 0 错 0 警），C1-C7 语义与设计契约零漂移。)"
 related_prd: null
 related_todo: ../todo/261130-issue287-human-readable-collab-prose-and-github-unfurl-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [kit/]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块契约与协作渲染架构演进；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-30` / `2026-11-30` |
 | 分支 / Issue / PR | `feat/human-readable-collab-prose-and-github-unfurl` / #287 / 未关联 |
 | 负责人 / 内审状态 | plan-slice-e9 / `passed` |
 | 规划态 | `autonomous`（本仓内部架构演进，无不可逆单向门或 TDD 冲突，按最优架构直接定案） |
-| 关联 PRD / Todo | 无 / `docs/todo/261130-issue287-human-readable-collab-prose-and-github-unfurl-todo.md` |
+| 关联 PRD / Todo | 无 / `docs/archive/todo/261130-issue287-human-readable-collab-prose-and-github-unfurl-todo.md` |
 
 - **变更一句话**：将协作正文与评论中的机器状态与人类工程表达彻底解耦，引入对称的 `--note-file` 自由表达通道与通用写作指引、清除机械遥测拼接与 180 字粗暴截断，并在平台注册表以单源 `unfurlsBareIssueUrl` 能力驱动 GitHub 原生工单动态状态卡片（同时修复 `pr-selfcheck.mjs` 路径脱敏顺序瑕疵）。
 

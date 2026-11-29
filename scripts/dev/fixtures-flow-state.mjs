@@ -208,7 +208,7 @@ export function registerFlowStateCases(cases) {
       }
       return true
     } finally { rmTree(dir) }
-  }])
+  }, 14000])
 
   cases.push(['全 Worktree 隔离（commits>0 含 Case1）、分支冲突拦截、跨轮槽复用与 --reset-review-slot', async () => {
     // 1. 0 提交仓保持 Tier 1；有提交仓 Case 1 强制 Tier 2 .worktrees/impl-* 且 baseSha 来自默认分支
@@ -344,7 +344,7 @@ export function registerFlowStateCases(cases) {
       }
       return true
     } finally { rmTree(bare); rmTree(dir) }
-  }])
+  }, 14000])
 
   cases.push(['--detach 试合失败回滚与推进、Squash 清理与 1:1 归档正反', async () => {
     const { isSharedMasterPrd, readTaskLedger, resolveRepoRoots } = await import('./test-shared.mjs')
@@ -529,7 +529,7 @@ export function registerFlowStateCases(cases) {
 
       return true
     } finally { rmTree(dir) }
-  }])
+  }, 14000])
 
 // `flow start` 此前一律从 main 起头。工作全在一条特性分支上时（主线还没合），
 // 新任务的 worktree 会落后几十个提交——它看不见那些工作，等于从旧世界开工。

@@ -192,5 +192,5 @@ export function registerLifecycleCases(cases) {
     } finally {
       rmTree(dir)
     }
-  }])
+  }, 12000])
 }

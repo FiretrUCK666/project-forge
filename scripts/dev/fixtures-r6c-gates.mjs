@@ -360,7 +360,7 @@ export function registerR6cGatesCases(cases) {
       }
       return true
     } finally { rmTree(dir) }
-  }])
+  }, 13000])
 
   cases.push(['[C12] Round 3 --reason 校验、rebuts 透传、低风险单会话免 SELF_REVIEW_REJECTED 与 generic-git awaiting-remote-mr', async () => {
     const dir = tmpProject({

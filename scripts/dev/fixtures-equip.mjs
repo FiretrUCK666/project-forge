@@ -290,7 +290,7 @@ cases.push(['equip.mjs + survey.mjs：通用空目录基线、已有 README/LICE
   } finally {
     for (const d of dirs) rmTree(d)
   }
-}])
+}, 18000])
 
 cases.push(['统一完整装配、manifest v3 删除墓碑与 --adopt-custom 绿灯', async () => {
   const dir = tmpProject({

@@ -181,7 +181,7 @@ export function registerStageBOnboardingCases(cases) {
     } finally {
       rmTree(scratch)
     }
-  }])
+  }, 20000])
 
   // C1 反向：残缺或越界 metadata 应产出诊断，并被 checkKitSuite 拦截
   cases.push(['StageB C1 反向：缺失/非法 metadata 跳过并被 checkKitSuite 拦截，非 dev-* 目录不混入', () => {
@@ -228,7 +228,7 @@ export function registerStageBOnboardingCases(cases) {
     } finally {
       rmTree(scratch)
     }
-  }])
+  }, 20000])
 
   // C2 正向：隐藏/非隐藏/同名自有技能全量扫描入 AGENTS.md 并在 S1-S4 升级后无损保留，零宿主/业务名硬编码
   cases.push(['StageB C2 正向：隐藏/非隐藏/同名自有技能全量进 AGENTS.md 并在 S1-S4 升级后无损保留', async () => {
@@ -747,5 +747,5 @@ export function registerStageBOnboardingCases(cases) {
       if (delPush.status !== 0) return `删除远端分支（全零 local_sha）被 pre-push 误拦：${delPush.stderr}`
       return true
     } finally { rmTree(bareDir); rmTree(workDir); rmTree(huskyDir); rmTree(customHookDir); rmTree(lefthookDir); rmTree(noHookDir) }
-  }])
+  }, 15000])
 }

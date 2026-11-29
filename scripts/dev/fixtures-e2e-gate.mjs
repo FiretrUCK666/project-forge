@@ -232,7 +232,7 @@ export function registerStageBLoopB5Cases(cases) {
       rmTree(noSmokeDir)
       rmTree(noneDir)
     }
-  }])
+  }, 14000])
 
   cases.push(['A6：合前三方 headSha/干净工作区校核、三态计分与确定性零 LLM CLI 故障注入 Stub', async () => {
     // 1. 三态计分：executed / succeeded / errorOnly

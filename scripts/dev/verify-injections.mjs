@@ -19,6 +19,8 @@ import { killProcessTree, supportsSafeDetachedSpawn } from '../../kit/skills/lib
 import { applyLowPriority, resolveWorkerConcurrency } from '../../kit/skills/lib/proc-budget.mjs'
 import { isMainModule } from '../lib/text.mjs'
 import { resolveOnlyCandidateFiles } from './fixtures.mjs'
+import { createSharedFixtureSeeds } from './fixtures-helpers.mjs'
+import { parseWorkerBudget } from './fixtures-runtime-budget.mjs'
 import { INJECTIONS } from './injections-data.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -26,32 +28,111 @@ const ROOT = resolve(HERE, '..', '..')
 const INJ_STEP_TIMEOUT_MS = 90000
 
 /**
- * 复验必须在**独立副本**里做，而且每条注入各用一份。
- *
- * 所以：先把工作树复制一份当母版，每条注入从母版再复制一份自己的副本，各自并行。
- * 谁也不碰真正的工作区，谁也碰不到别人。
+ * 复验必须在**独立副本**里做，而且每条注入各用一份独立子进程。
+ * SANDBOX / STAGING 仅在主入口初始化，避免测试夹具导入纯函数时泄漏空临时目录。
  */
-const SANDBOX = mkdtempSync(join(tmpdir(), 'pf-inj-'))
-const STAGING = join(SANDBOX, 'base')
+let SANDBOX = ''
+let STAGING = ''
+let SHARED_GIT_SEEDS = {}
+let BASE_DIR_CHILDREN = null
 
 /** 复制时跳过的相对目录：`.git` 复验用不上，`node_modules` 与 `.worktrees` 是本地状态（基于相对路径校验以兼容在 worktree 内直接运行）。 */
 const COPY_SKIP = /(?:^|[\\/])(?:\.git|node_modules|\.worktrees)(?:[\\/]|$)/
+const COPY_SKIP_WITH_ARCHIVE = /(?:^|[\\/])(?:\.git|node_modules|\.worktrees|docs[\\/]archive)(?:[\\/]|$)/
 
-function cloneTree(from, to) {
+/** 仅当全部选中注入均不触及 `docs/archive/` 时才允许跳过复制 `docs/archive`。 */
+export function shouldSkipDocsArchive(injections) {
+  for (const inj of injections ?? []) {
+    if (!inj) continue
+    const rels = [inj.file, ...(inj.alsoDropIn ?? []), ...(inj.alsoPatches ?? []).map((p) => p?.file)]
+    for (const rel of rels) {
+      const norm = String(rel ?? '').replace(/\\/g, '/')
+      if (norm === 'docs/archive' || norm.startsWith('docs/archive/') || norm.includes('/docs/archive/')) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function cloneTree(from, to, { skipDocsArchive = false } = {}) {
+  const skipRe = skipDocsArchive ? COPY_SKIP_WITH_ARCHIVE : COPY_SKIP
   cpSync(from, to, {
     recursive: true,
-    filter: (src) => src === from || !COPY_SKIP.test(relative(from, src)),
+    filter: (src) => src === from || !skipRe.test(relative(from, src)),
   })
   return to
 }
 
 function removeTree(dir) {
+  if (!dir) return
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   } catch { /* 留给系统清理 */ }
 }
 
-/** 用 spawn + Promise 而不是 spawnSync：关闭 stdin、注入防外网探针并附带 90s 看门狗强杀树防止并发挂死。 */
+/**
+ * 构造注入子进程环境：注入共享只读 Git/Bare 种子，并**显式删除**装备种子变量，
+ * 防止外层环境携带的 `PF_SHARED_EQUIP_SEED` / `PF_SHARED_EQUIP_GIT_SEED` 遮蔽 `kit/skills/**` 故障注入。
+ */
+export function buildInjectionChildEnv(baseEnv = process.env, sharedGitSeeds = {}) {
+  const childEnv = {
+    ...baseEnv,
+    ...sharedGitSeeds,
+    PF_NO_REAL_AUTH_PROBE: baseEnv?.PF_NO_REAL_AUTH_PROBE || '1',
+  }
+  delete childEnv.PF_SHARED_EQUIP_SEED
+  delete childEnv.PF_SHARED_EQUIP_GIT_SEED
+  return childEnv
+}
+
+/**
+ * 一次性收集基线目录树的直接子项名集合 `Map<dirRel, Set<string>>`：
+ * 不依赖 NTFS `mtimeMs`（避免 1–15.6ms 同 tick 漏检竞态）。
+ */
+export function collectBaseDirChildren(rootDir) {
+  const map = new Map()
+  if (!rootDir || !existsSync(rootDir)) return map
+  const walk = (absDir, dirRel) => {
+    const names = new Set()
+    const subdirs = []
+    for (const ent of readdirSync(absDir, { withFileTypes: true })) {
+      names.add(ent.name)
+      if (ent.isDirectory()) {
+        subdirs.push([join(absDir, ent.name), dirRel ? `${dirRel}/${ent.name}` : ent.name])
+      }
+    }
+    map.set(dirRel, names)
+    for (const [subAbs, subRel] of subdirs) walk(subAbs, subRel)
+  }
+  walk(rootDir, '')
+  return map
+}
+
+/**
+ * 按基线目录子项集确定性清理槽位新增残余：
+ * 对每个基线目录执行轻量 `readdirSync(dirAbs)`（无 `withFileTypes`），凡不在基线 `Set` 中的文件或整棵新增子目录一律递归删除。
+ */
+export function pruneResidualByDirChildren(slotRoot, baseDirChildren) {
+  if (!baseDirChildren || !slotRoot || !existsSync(slotRoot)) return 0
+  let removed = 0
+  for (const [dirRel, allowedNames] of baseDirChildren.entries()) {
+    const dirAbs = dirRel ? join(slotRoot, dirRel) : slotRoot
+    if (!existsSync(dirAbs)) continue
+    let entries
+    try { entries = readdirSync(dirAbs) } catch { continue }
+    for (const name of entries) {
+      if (allowedNames.has(name)) continue
+      try {
+        rmSync(join(dirAbs, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 30 })
+        removed += 1
+      } catch { /* ignore */ }
+    }
+  }
+  return removed
+}
+
+/** 用 spawn + Promise 而不是 spawnSync：关闭 stdin、隔离装备种子并附带 90s 看门狗强杀树防止并发挂死。 */
 function runNodeAsync(scriptPath, args, cwd, label = '') {
   return new Promise((resolveDone) => {
     const useDetached = supportsSafeDetachedSpawn()
@@ -60,7 +141,7 @@ function runNodeAsync(scriptPath, args, cwd, label = '') {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       detached: useDetached,
-      env: { ...process.env, PF_NO_REAL_AUTH_PROBE: process.env.PF_NO_REAL_AUTH_PROBE || '1' },
+      env: buildInjectionChildEnv(process.env, SHARED_GIT_SEEDS),
     })
     if (child.pid) applyLowPriority(child.pid)
     let out = ''
@@ -90,7 +171,6 @@ function runNodeAsync(scriptPath, args, cwd, label = '') {
 }
 
 const CANDIDATE_FILES_CACHE = new Map()
-let BASE_TREE_REL_SET = null
 
 function getCandidateFilesForExpect(expect) {
   if (!expect) return []
@@ -100,31 +180,27 @@ function getCandidateFilesForExpect(expect) {
   return CANDIDATE_FILES_CACHE.get(expect)
 }
 
-function collectRelEntries(rootDir, curDir = rootDir, out = new Set()) {
-  if (!existsSync(curDir)) return out
-  for (const ent of readdirSync(curDir, { withFileTypes: true })) {
-    const abs = join(curDir, ent.name)
-    const rel = relative(rootDir, abs).split('\\').join('/')
-    out.add(rel)
-    if (ent.isDirectory()) collectRelEntries(rootDir, abs, out)
+const HEAVY_EXPECT_RE = /(?:C5\/C6|多轮失效|写操作必须|multi-platform|collab|concurrency|onboarding|empirical|stoploss)/i
+
+/** 估算单条注入相对成本用于 LPT（最长耗时优先）槽位派发，消除尾部空转。 */
+export function estimateInjectionCost(inj, candidateFileCount = 0) {
+  if (!inj) return 0
+  if (inj.runner === 'preflight') {
+    if (inj.phase === 'e2e') return 6000
+    if (inj.phase === 'suite') return 4000
+    if (inj.phase === 'contracts') return 1500
+    return 5000
   }
-  return out
+  let score = 800 + Math.min(candidateFileCount, 20) * 350
+  if (inj.domain) score += 600
+  if (HEAVY_EXPECT_RE.test(`${inj.expect ?? ''} ${inj.file ?? ''}`)) score += 2000
+  return score
 }
 
-function pruneResidualSlotEntries(slotRoot, baseRelSet) {
-  if (!baseRelSet || !existsSync(slotRoot)) return
-  const walkPrune = (dir) => {
-    for (const ent of readdirSync(dir, { withFileTypes: true })) {
-      const abs = join(dir, ent.name)
-      const rel = relative(slotRoot, abs).split('\\').join('/')
-      if (!baseRelSet.has(rel)) {
-        try { rmSync(abs, { recursive: true, force: true, maxRetries: 5, retryDelay: 30 }) } catch { /* ignore */ }
-        continue
-      }
-      if (ent.isDirectory()) walkPrune(abs)
-    }
-  }
-  try { walkPrune(slotRoot) } catch { /* ignore */ }
+export function buildLptOrder(items, getCandidateCount = (inj) => getCandidateFilesForExpect(inj.expect).length) {
+  return items
+    .map((inj, origIdx) => ({ inj, origIdx, score: estimateInjectionCost(inj, getCandidateCount(inj)) }))
+    .sort((a, b) => (b.score - a.score) || (a.origIdx - b.origIdx))
 }
 
 async function runFixturesIn(root, expect = '', injId = '', { domain = '', fixtureFiles = [] } = {}) {
@@ -205,8 +281,7 @@ async function runBothIn(root, injOrExpect, injId = '') {
 }
 
 /**
- * 在复用的 worker 干净基线副本上精确修改目标文件并运行对应门禁，结束后仅还原被修改文件，
- * 避免每条注入都整树重拷上百遍。
+ * 在复用的 worker 干净基线副本上精确修改目标文件并运行对应门禁，结束后还原被修改文件并以基线目录子项集清除全部新增残余。
  */
 async function runInjectionInSlot(inj, root) {
   const modifiedRels = []
@@ -218,9 +293,6 @@ async function runInjectionInSlot(inj, root) {
     for (const [rel, from, to] of targets) {
       const full = join(root, rel)
       const original = readFileSync(full, 'utf8')
-      // 锚点按 LF 写，工作区可能是 CRLF：本地检出若没按 `.gitattributes` 规范化，
-      // 注入就会「找不到那一段」而整条跳过——跳过在汇总里只记一处问题，
-      // 看起来像配置疏漏，实际是这条判据根本没被验过。这里统一到 LF 再比。
       const lfOriginal = original.replace(/\r\n/g, '\n')
       const lfFrom = String(from).replace(/\r\n/g, '\n')
       if (!lfOriginal.includes(lfFrom)) {
@@ -233,7 +305,6 @@ async function runInjectionInSlot(inj, root) {
 
     let result = await runBothIn(root, inj)
     if (result.timedOut) {
-      // 仅对偶发进程超时重跑一次以抗 CI 调度抖动；判据未捕获（hit=false）绝不重试
       result = await runBothIn(root, inj)
     }
     if (result.timedOut) {
@@ -250,21 +321,22 @@ async function runInjectionInSlot(inj, root) {
         copyFileSync(src, dst)
       }
     }
-    pruneResidualSlotEntries(root, BASE_TREE_REL_SET)
+    pruneResidualByDirChildren(root, BASE_DIR_CHILDREN)
   }
 }
 
-/** 有限并发槽位池：仅预建 `lanes` 份隔离副本，槽位内按脏文件差异刷新与精准还原。 */
-async function runWithSlotPool(items, limit) {
+/** 有限并发槽位池：仅预建 `lanes` 份隔离副本，按 LPT 顺序派发，每条注入独享干净子进程。 */
+async function runWithSlotPool(items, limit, { skipDocsArchive = false } = {}) {
   const results = new Array(items.length)
-  const laneCount = Math.min(limit, items.length)
+  const ordered = buildLptOrder(items)
+  const laneCount = Math.min(limit, ordered.length)
   let cursor = 0
   const lanes = Array.from({ length: laneCount }, async (_, laneIdx) => {
-    const slotRoot = cloneTree(STAGING, join(SANDBOX, `slot-${laneIdx}`))
+    const slotRoot = cloneTree(STAGING, join(SANDBOX, `slot-${laneIdx}`), { skipDocsArchive })
     try {
-      while (cursor < items.length) {
-        const index = cursor++
-        results[index] = await runInjectionInSlot(items[index], slotRoot)
+      while (cursor < ordered.length) {
+        const entry = ordered[cursor++]
+        results[entry.origIdx] = await runInjectionInSlot(entry.inj, slotRoot)
       }
     } finally {
       removeTree(slotRoot)
@@ -275,10 +347,6 @@ async function runWithSlotPool(items, limit) {
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {
-  cloneTree(ROOT, STAGING)
-  BASE_TREE_REL_SET = collectRelEntries(STAGING)
-  process.on('exit', () => removeTree(SANDBOX))
-
   const onlyEq = process.argv.find((a) => a.startsWith('--only='))
   const onlyIndex = process.argv.indexOf('--only')
   const argvOnly = onlyEq ? onlyEq.slice('--only='.length) : (onlyIndex >= 0 ? process.argv[onlyIndex + 1] : undefined)
@@ -286,14 +354,13 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   const jobsIndex = process.argv.indexOf('--jobs')
   const rawJobs = jobsEq ? jobsEq.slice('--jobs='.length) : (jobsIndex >= 0 ? process.argv[jobsIndex + 1] : null)
   const isDarwinCi = process.platform === 'darwin' && Boolean(process.env.CI)
-  const jobs = resolveWorkerConcurrency({
+  const envBudget = parseWorkerBudget(process.env)
+  const resolvedJobs = resolveWorkerConcurrency({
     requestedJobs: rawJobs,
     cap: isDarwinCi ? 2 : (rawJobs !== null ? Infinity : 6),
   })
+  const jobs = envBudget !== null ? Math.min(resolvedJobs, envBudget) : resolvedJobs
 
-  // 数组里出现空洞时（比如某处多打了一个逗号 `},,`），后面的 `inj.id` 会崩在
-  // `Cannot read properties of undefined`——那条报错指向不了真正的问题。
-  // 空洞就是登记表坏了，直接在这里说清楚。
   const holes = []
   for (let i = 0; i < INJECTIONS.length; i += 1) if (!(i in INJECTIONS)) holes.push(i)
   if (holes.length > 0) {
@@ -310,23 +377,33 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     await flushAndExit(1)
   }
 
-  const results = await runWithSlotPool(selected, jobs)
+  SANDBOX = mkdtempSync(join(tmpdir(), 'pf-inj-'))
+  STAGING = join(SANDBOX, 'base')
+  process.on('exit', () => removeTree(SANDBOX))
 
-  let bad = 0
+  const skipDocsArchive = shouldSkipDocsArchive(selected)
+  cloneTree(ROOT, STAGING, { skipDocsArchive })
+  BASE_DIR_CHILDREN = collectBaseDirChildren(STAGING)
+  SHARED_GIT_SEEDS = await createSharedFixtureSeeds(join(SANDBOX, 'seeds'), { includeEquip: false })
+
+  const results = await runWithSlotPool(selected, jobs, { skipDocsArchive })
+
+  const badItems = []
   for (const result of results) {
     if (result.skipped) {
       process.stdout.write(`${result.id} 跳过：${result.skipped}\n`)
-      bad += 1
+      badItems.push(`${result.id}(跳过:${result.skipped})`)
     } else if (result.hit) {
       process.stdout.write(`${result.id} 红了（正确）：${result.what}\n    ${result.sample.slice(0, 110)}\n`)
     } else {
       process.stdout.write(`${result.id} **没红**（判据被拆掉却没人报）：${result.what}\n`)
-      bad += 1
+      badItems.push(`${result.id}(没红)`)
     }
   }
 
+  const bad = badItems.length
   process.stdout.write(bad === 0
     ? `\n故障注入复验：${selected.length} 条判据都能被抓到。\n`
-    : `\n故障注入复验未通过：${bad} 处有问题。\n`)
+    : `\n故障注入复验未通过：${bad} 处有问题（${badItems.slice(0, 8).join('; ')}）。\n`)
   await flushAndExit(bad === 0 ? 0 : 1)
 }

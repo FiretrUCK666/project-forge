@@ -257,7 +257,7 @@ export function registerIssue52Cases(cases) {
       }
       return true
     } finally { fakeGh.cleanup(); rmTree(dir) }
-  }])
+  }, 12000])
 
   cases.push(['C3：node-https-token getPr 返回 baseRefOid/headRefOid、PR 精确 SHA Diff 与禁止 --task 绕过', async () => {
     // 1. node-https-token getPr 返回 base.sha / head.sha 与 tier='none' 保持
@@ -360,7 +360,7 @@ export function registerIssue52Cases(cases) {
       }
       return true
     } finally { fakeGh.cleanup(); rmTree(dir) }
-  }])
+  }, 12000])
 
   cases.push(['C4：compose-agents 意图路由缺技能 SKILL.md 死链检测', async () => {
     const dir = tmpProject({

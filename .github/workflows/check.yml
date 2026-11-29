@@ -3,8 +3,8 @@
 # 这个项目没有构建步骤，所以检查覆盖：结构自检 + 缺口覆盖 + 行为断言 + 性能基准 +
 # 真包 E2E 沙盒 + 故障注入防空转复验 + 契约自举 + 套件同步 + 目录同步 + 用户包核对 + 交付体检。全程只用 Node。
 #
-# **这里的每一步都与 AGENTS.md 的「构建与验证」节是同一批命令。** 两处不一致时，本地按一份做、
-# CI 按另一份查，谁都没错，结果对不上。
+# **这里的每一步都与 AGENTS.md 的「构建与验证」节是同一批命令。** 拆成三个并行矩阵 job
+# 仅压缩三平台 CI 墙钟时间，不减少任何一条命令、不放宽任何一条矩阵维度。
 
 name: check
 
@@ -26,11 +26,10 @@ defaults:
     shell: bash
 
 jobs:
-  # 真正干活的那一组。**它的名字会带上矩阵后缀**（如 `gates (ubuntu-latest, 18)`），
-  # 所以它不能是分支保护里那个必需检查——见下面 `check` 那个 job 的说明。
-  gates:
+  # 核心门禁、独占性能基准、真包 E2E 与交付体检（10 步）。
+  gates-core:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 20
     # **跑三平台与双 Node 版本**（Node 18 下界与 Node 22 LTS，覆盖 Windows / macOS / Linux），
     # 防止路径、行尾、PowerShell/Bash 差异或下界 API 兼容在用户机器上才暴露。
     strategy:
@@ -59,20 +58,11 @@ jobs:
       - name: 勘察缺口与体检结论覆盖
         run: node scripts/dev/gap-coverage.mjs
 
-      # 行为断言与结构自检是两件事，缺一不可：
-      # 结构自检查不出「判定写错了」——勘察把一个 CMake 项目判成纯文档目录时，
-      # 引用与格式全都正常。这类错误只能靠造出能证伪它的 fixture 发现。
-      - name: 行为断言（造临时项目实跑，正反双向）
-        run: node scripts/dev/fixtures.mjs
-
       - name: 核心命令与快照性能基准
         run: node scripts/dev/bench.mjs
 
       - name: 真包解压 E2E 沙盒全链路实证
         run: node scripts/dev/e2e-zip-harness.mjs
-
-      - name: 故障注入门禁防空转复验
-        run: node scripts/dev/verify-injections.mjs --jobs 4
 
       # 这个仓库是这套规范的第一个用户：模板改了、自己那份没跟上时，这一条会红。
       - name: 契约自举（标记成对 / 无未填占位 / 该有的节都在）
@@ -105,24 +95,81 @@ jobs:
       - name: 治理巡检审计
         run: node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .
 
+  # 行为断言矩阵（1 步）：造临时项目实跑，正反双向，与核心门禁和故障注入并行执行。
+  gates-fixtures:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['18', '22']
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # 行为断言与结构自检是两件事，缺一不可：
+      # 结构自检查不出「判定写错了」——勘察把一个 CMake 项目判成纯文档目录时，
+      # 引用与格式全都正常。这类错误只能靠造出能证伪它的 fixture 发现。
+      - name: 行为断言（造临时项目实跑，正反双向）
+        run: node scripts/dev/fixtures.mjs
+
+  # 故障注入门禁防空转复验矩阵（1 步）：独立 runner 与行为断言、核心门禁并行执行。
+  gates-injections:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['18', '22']
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 故障注入门禁防空转复验
+        run: node scripts/dev/verify-injections.mjs --jobs 4
+
   # ── 分支保护要的那个检查 ─────────────────────────────────────────────
   #
   # 分支保护里写的是**检查名 `check`**，而矩阵里每个 job 报上来的名字都带后缀
-  # （`gates (ubuntu-latest, 18)` 等）。名字对不上，那个「必需检查」就永远不会出现，
+  # （`gates-core (ubuntu-latest, 18)` 等）。名字对不上，那个「必需检查」就永远不会出现，
   # 提案会一直停在 `BLOCKED` ——而它看起来像「还在跑」，不像「永远跑不完」。
   #
   # 解法是让一个**不带矩阵**的 job 顶着这个名字，它只做一件事：等上面全部队列结束。
-  # 必须带 `if: always()` 并显式校验 `needs.gates.result == 'success'`；否则上游一旦失败，
-  # 汇总 job 会被标成 `skipped`，而 GitHub 分支保护把 `skipped` 当成放行（假绿）。
+  # 必须带 `if: always()` 并逐一显式校验每个上游 job 的 `needs.<job>.result == 'success'`；
+  # 否则任一上游失败时，汇总 job 会被标成 `skipped` 或漏判，被分支保护假绿放行。
   check:
-    needs: gates
+    needs: [gates-core, gates-fixtures, gates-injections]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: 全部平台与节点版本的门禁都过了
         run: |
-          if [ "${{ needs.gates.result }}" != "success" ]; then
-            echo "::error::gates 未通过（result=${{ needs.gates.result }}），拒绝假绿放行。"
+          if [ "${{ needs.gates-core.result }}" != "success" ]; then
+            echo "::error::gates-core 未通过（result=${{ needs.gates-core.result }}），拒绝假绿放行。"
             exit 1
           fi
-          echo "gates 在 Ubuntu/Windows/macOS 与 Node 18/22 上都已经通过。"
+          if [ "${{ needs.gates-fixtures.result }}" != "success" ]; then
+            echo "::error::gates-fixtures 未通过（result=${{ needs.gates-fixtures.result }}），拒绝假绿放行。"
+            exit 1
+          fi
+          if [ "${{ needs.gates-injections.result }}" != "success" ]; then
+            echo "::error::gates-injections 未通过（result=${{ needs.gates-injections.result }}），拒绝假绿放行。"
+            exit 1
+          fi
+          echo "gates-core / gates-fixtures / gates-injections 在 Ubuntu/Windows/macOS 与 Node 18/22 上都已经通过。"

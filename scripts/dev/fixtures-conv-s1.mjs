@@ -365,7 +365,7 @@ export function registerConvS1Cases(cases) {
       if (!modOnlyRes.ok) return `常规内部 M 修改误触发 feature-map 阻断：${JSON.stringify(modOnlyRes)}`
       return true
     } finally { rmTree(dir); rmTree(bare) }
-  }])
+  }, 16000])
 
   cases.push(['Conv-S1 C3 & C4：review 槽位钉住、fault 门禁、--summary 渲染、criteria-lock 归档/回填/阻断与 handoff Case 2 动态定位', async () => {
     const revSpecTemplate = [

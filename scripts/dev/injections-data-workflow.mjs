@@ -11,7 +11,7 @@ export const INJECTIONS_WORKFLOW = [
     to: "  'ruby', 'php', 'dotnet', 'cpp', 'dart', 'swift', 'elixir', 'docs', 'cobol',",
     expect: '生态清单里没有对应识别项',
     runner: 'preflight',
-    phase: 'suite',
+    phase: 'contracts',
   },
   {
     id: 'I52',
@@ -216,7 +216,7 @@ export const INJECTIONS_WORKFLOW = [
     to: '          # removed release readback',
     expect: 'release.yml 缺少发布附件回读校验',
     runner: 'preflight',
-    phase: 'suite',
+    phase: 'contracts',
   },
   {
     id: 'I76',

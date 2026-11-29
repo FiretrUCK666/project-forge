@@ -161,7 +161,7 @@ export function registerGatesRetroRoutingCases(cases) {
     } finally {
       rmTree(dir)
     }
-  }])
+  }, 12000])
 
   cases.push(['C2 正反双向：doc-audit 正确解析 ./ 与 ../ 正文相对路径并拦截越界', async () => {
     const dir = tmpProject({
@@ -212,7 +212,7 @@ export function registerGatesRetroRoutingCases(cases) {
     } finally {
       rmTree(dir)
     }
-  }])
+  }, 12000])
 
   // ── C3: should-fix -> signals -> retro -> flow-next & skip-critique 防自签 ──
   cases.push(['C3 正反双向：should-fix 写入 signals.jsonl -> govern-retro 聚类 -> flow-next 读取 lastRetro', async () => {
@@ -294,7 +294,7 @@ export function registerGatesRetroRoutingCases(cases) {
     } finally {
       rmTree(dir)
     }
-  }])
+  }, 12000])
 
   cases.push(['C3 正反双向：approveSpec --skip-critique-reason 写账本留痕；裸写 YAML skipped 阻断', async () => {
     const validSpec = [
@@ -372,7 +372,7 @@ export function registerGatesRetroRoutingCases(cases) {
     } finally {
       rmTree(dir)
     }
-  }])
+  }, 12000])
 
   // ── C4: testdata secrets 豁免 / Go bench 豁免 / cmd 报错 / pnpm env / bare FF / 浅提示路由 ──
   cases.push(['C4 正反双向：testdata 凭据豁免 + Go bench/example 测试豁免 + 真实零断言仍报', async () => {
@@ -413,7 +413,7 @@ export function registerGatesRetroRoutingCases(cases) {
     } finally {
       rmTree(dir)
     }
-  }])
+  }, 12000])
 
   cases.push(['C4 正反双向：validateVerificationEvidence 自定义 --cmd 不一致报明晰原因（非误导 [none]）', () => {
     const headSha = 'abc1234567890'

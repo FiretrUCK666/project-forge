@@ -13,7 +13,10 @@ import { flushAndExit } from '../../kit/skills/lib/cli.mjs'
 import { killProcessTree, supportsSafeDetachedSpawn } from '../../kit/skills/lib/exec.mjs'
 import { applyLowPriority, resolveWorkerConcurrency } from '../../kit/skills/lib/proc-budget.mjs'
 import { isMainModule } from '../lib/text.mjs'
-import { initTestBackupDir, traceFixtureStage } from './fixtures-helpers.mjs'
+import { createSharedFixtureSeeds, initTestBackupDir, traceFixtureStage } from './fixtures-helpers.mjs'
+import {
+  evaluateProfileBudget, formatProfileBudgetReport, parseWorkerBudget,
+} from './fixtures-runtime-budget.mjs'
 
 initTestBackupDir()
 
@@ -129,6 +132,8 @@ function parseCliFlags(argv) {
   let worker = false
   let jobsArg
   let profile = false
+  let checkBudget = false
+  let enforceBudget = false
   let noLazy = false
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -146,11 +151,13 @@ function parseCliFlags(argv) {
     if (arg.startsWith('--shard=')) { shard = arg.slice('--shard='.length); continue }
     if (arg === '--worker') { worker = true; continue }
     if (arg === '--profile') { profile = true; continue }
+    if (arg === '--check-budget') { checkBudget = true; continue }
+    if (arg === '--enforce-budget') { enforceBudget = true; checkBudget = true; continue }
     if (arg === '--no-lazy') { noLazy = true; continue }
     if (arg === '--jobs' && i + 1 < argv.length) { jobsArg = Number(argv[++i]); continue }
     if (arg.startsWith('--jobs=')) { jobsArg = Number(arg.slice('--jobs='.length)); continue }
   }
-  return { prefer, bailOn, only, domain, fixtureFiles, shard, worker, profile, noLazy, jobsArg }
+  return { prefer, bailOn, only, domain, fixtureFiles, shard, worker, profile, checkBudget, enforceBudget, noLazy, jobsArg }
 }
 
 /** 用例命中的判据：标题或函数体里出现关键字即算命中。 */
@@ -210,7 +217,7 @@ function buildDispatchOrder(allCases) {
 const WORKER_TASK_TIMEOUT_MS = 180000
 const WORKER_MSG_PREFIX = '__PF_W__:'
 
-function runDynamicWorkerPool(scriptPath, dispatchOrder, lanes, runnerTempRoot, caseNames = [], caseCosts = [], workerExtraArgs = []) {
+function runDynamicWorkerPool(scriptPath, dispatchOrder, lanes, runnerTempRoot, caseNames = [], caseCosts = [], workerExtraArgs = [], sharedSeedEnv = {}) {
   return new Promise((done) => {
     const workerBkRoot = join(runnerTempRoot, 'bk')
     const workerTmpRoot = join(runnerTempRoot, 'tmp')
@@ -250,6 +257,7 @@ function runDynamicWorkerPool(scriptPath, dispatchOrder, lanes, runnerTempRoot, 
       const child = spawn(process.execPath, [scriptPath, '--worker', ...workerExtraArgs], {
         env: {
           ...process.env,
+          ...sharedSeedEnv,
           PF_NO_REAL_AUTH_PROBE: process.env.PF_NO_REAL_AUTH_PROBE || '1',
           PF_BACKUP_DIR: join(workerBkRoot, tag),
           PF_FIXTURE_WORKER: '1',
@@ -406,7 +414,7 @@ async function loadDomainEntry(domain, noLazy = false) {
 }
 
 async function main() {
-  const { prefer, bailOn, only, domain, fixtureFiles, shard, worker, profile, noLazy, jobsArg } = parseCliFlags(process.argv.slice(2))
+  const { prefer, bailOn, only, domain, fixtureFiles, shard, worker, profile, checkBudget, enforceBudget, noLazy, jobsArg } = parseCliFlags(process.argv.slice(2))
 
   if (worker) {
     applyLowPriority(process.pid)
@@ -478,6 +486,7 @@ async function main() {
       const scriptPath = fileURLToPath(import.meta.url)
       const workerBkRoot = mkdtempSync(join(tmpdir(), 'pf-fix-pool-'))
       try {
+        const sharedSeedEnv = await createSharedFixtureSeeds(join(workerBkRoot, 'seeds'), { includeEquip: true })
         const dispatchOrder = buildDispatchOrder(domainCases)
         const { passed: totalPassed, failures: allFailures } = await runDynamicWorkerPool(
           scriptPath,
@@ -487,6 +496,7 @@ async function main() {
           domainCases.map(([name]) => name),
           domainCases.map(([, , costMs]) => (Number(costMs) > 0 ? Number(costMs) : 0)),
           ['--domain', domain, ...(noLazy ? ['--no-lazy'] : [])],
+          sharedSeedEnv,
         )
         if (allFailures.length === 0) {
           process.stdout.write(`行为断言：${totalPassed} 项通过，0 项失败（--domain ${domain}, ${domainLanes} 隔离子进程动态并发）。\n`)
@@ -558,15 +568,19 @@ async function main() {
     return 1
   }
 
-  // 全量跑且未传 --only / --bail-on 时，按 proc-budget 留出前台余量派生低优先级隔离子进程池
+  // 全量跑且未传 --only / --bail-on 时，按 proc-budget 留出前台余量并尊重 PF_WORKER_BUDGET 派生低优先级隔离子进程池
   const isMacLegacyNode = process.platform === 'darwin' && !supportsSafeDetachedSpawn()
   const hasExplicitJobs = Number.isFinite(jobsArg) && jobsArg >= 1
-  const defaultCap = isMacLegacyNode ? 2 : 8
+  const defaultCap = isMacLegacyNode ? 2 : 10
+  const envBudget = parseWorkerBudget(process.env)
+  const effectiveCap = hasExplicitJobs
+    ? Infinity
+    : (envBudget !== null ? Math.min(defaultCap, envBudget) : defaultCap)
   const lanes = only || bailOn || fixtureFiles.length > 0
     ? 1
     : resolveWorkerConcurrency({
         requestedJobs: hasExplicitJobs ? jobsArg : null,
-        cap: hasExplicitJobs ? Infinity : defaultCap,
+        cap: effectiveCap,
       })
 
   if (lanes > 1 && !only && !bailOn && fixtureFiles.length === 0) {
@@ -576,6 +590,8 @@ async function main() {
     const scriptPath = fileURLToPath(import.meta.url)
     const workerBkRoot = mkdtempSync(join(tmpdir(), 'pf-fix-pool-'))
     try {
+      const sharedSeedEnv = await createSharedFixtureSeeds(join(workerBkRoot, 'seeds'), { includeEquip: true })
+      const caseCosts = allCases.map(([, , costMs]) => (Number(costMs) > 0 ? Number(costMs) : 0))
       const dispatchOrder = buildDispatchOrder(allCases)
       const { passed: totalPassed, failures: allFailures, timings } = await runDynamicWorkerPool(
         scriptPath,
@@ -583,7 +599,9 @@ async function main() {
         Math.min(lanes, allCases.length),
         workerBkRoot,
         allCases.map(([name]) => name),
-        allCases.map(([, , costMs]) => (Number(costMs) > 0 ? Number(costMs) : 0)),
+        caseCosts,
+        [],
+        sharedSeedEnv,
       )
       if (profile) {
         const sorted = [...timings].sort((a, b) => b.ms - a.ms)
@@ -593,11 +611,18 @@ async function main() {
           process.stdout.write(`  ${String(item.ms).padStart(5)}ms [#${item.index} ${item.worker}] ${item.name}\n`)
         }
       }
-      if (allFailures.length === 0) {
+      let budgetBlocked = false
+      if (checkBudget) {
+        const budgetReport = evaluateProfileBudget(timings, caseCosts)
+        process.stdout.write(`\n${formatProfileBudgetReport(budgetReport)}\n`)
+        if (enforceBudget && !budgetReport.ok) budgetBlocked = true
+      }
+      if (allFailures.length === 0 && !budgetBlocked) {
         process.stdout.write(`行为断言：${totalPassed} 项通过，0 项失败（${lanes} 隔离子进程动态并发）。\n`)
         return 0
       }
       for (const f of allFailures) process.stderr.write(`FAIL  ${f}\n`)
+      if (budgetBlocked) process.stderr.write('FAIL  --enforce-budget：存在未声明成本的慢用例，请补齐 costMs 或拆分长尾用例。\n')
       process.stderr.write(`\n行为断言：${totalPassed} 通过 / ${allFailures.length} 失败。\n`)
       return 1
     } finally {

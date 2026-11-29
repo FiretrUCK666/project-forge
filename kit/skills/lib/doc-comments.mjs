@@ -6,6 +6,7 @@
 
 import { formatChangeRef, formatLinkedChangeLine } from './collab-render.mjs'
 import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
+import { formatRichIssueRefList } from './pr-selfcheck.mjs'
 import { buildReviewComments, cleanMdCell, renderReviewSection } from './review-comment-render.mjs'
 
 export { buildReviewComments, formatChangeRef, formatLinkedChangeLine, renderReviewSection }
@@ -66,6 +67,8 @@ export function buildClaimComments({
   previousAgent = null,
   reason = '',
   issues = [],
+  issueContext = [],
+  remoteTarget = null,
   prNumber = null,
   prUrl = null,
   prRefPrefix = '#',
@@ -105,9 +108,7 @@ export function buildClaimComments({
   const cleanTask = taskId ? String(taskId).trim() : ''
   const cleanBranch = branch ? String(branch).trim() : ''
   const cleanReason = reason ? String(reason).trim() : ''
-  const issuesText = Array.isArray(issues) && issues.length > 0
-    ? [...new Set(issues.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0))].map((n) => `#${n}`).join(', ')
-    : ''
+  const issuesText = formatRichIssueRefList(issues, { issueContext, remoteTarget })
 
   const nextStepMap = {
     claim: '在隔离工作区完成实现、验证并提交待审。',
@@ -150,8 +151,8 @@ export function buildClaimComments({
 /** 渲染 `flow.mjs submit`（首次提审 / 同轮 HEAD 更新 / 返工更新）结构化多行评论（零平台名硬编码、零 `PR #null`、单次裸 `prUrl` 原生富展开）。 */
 export function buildSubmitComments({
   isRework = false, isHeadUpdate = false, round = 1, shortHead = 'HEAD', actorDisplay = '', branch,
-  verifiedCmd, prNumber = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], recentRebuts = '',
-  reworkSummary = '', note = '', artifacts = [], visual = null,
+  verifiedCmd, prNumber = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], issueContext = [], remoteTarget = null,
+  recentRebuts = '', reworkSummary = '', note = '', artifacts = [], visual = null,
 } = {}) {
   const cleanActor = String(actorDisplay ?? '').trim()
   const rawRework = String(reworkSummary ?? '').trim()
@@ -162,7 +163,7 @@ export function buildSubmitComments({
   const artList = Array.isArray(artifacts) ? artifacts : []
   const artLines = artList.length > 0 ? formatArtifactEvidenceLines({ records: artList, visual }) : []
   const artBlock = artLines.length > 0 ? ['', '#### 最新实证附件与对比', ...artLines, ''] : []
-  const issuesText = linkedIssues.map((n) => `#${n}`).join(', ')
+  const issuesText = formatRichIssueRefList(linkedIssues, { issueContext, remoteTarget })
   const cleanPrUrl = String(prUrl ?? '').trim()
   const validPrNum = Number.isInteger(Number(prNumber)) && Number(prNumber) > 0 ? Number(prNumber) : null
   const prToken = formatChangeRef({ prNumber: validPrNum, prRefPrefix })
@@ -256,12 +257,12 @@ export function buildSubmitComments({
 export function buildMergeComments({
   prNumber = null, prUrl = null, prRefPrefix = '#', branch, baseBranch, headSha = '', mergeCommit = '',
   reviewerId = null, reviewerDisplay = null,
-  implementerDisplay = '', linkedIssues = [], humanApprovedReason = null,
+  implementerDisplay = '', linkedIssues = [], issueContext = [], remoteTarget = null, humanApprovedReason = null,
   bypassed = [], mergeNotes = '', note = '',
 } = {}) {
   const shortHead = headSha ? String(headSha).slice(0, 7) : ''
   const shortMerge = mergeCommit ? String(mergeCommit).slice(0, 7) : ''
-  const issuesText = linkedIssues.map((n) => `#${n}`).join(', ')
+  const issuesText = formatRichIssueRefList(linkedIssues, { issueContext, remoteTarget })
   const cleanImpl = String(implementerDisplay ?? '').trim()
   const cleanReviewer = String(reviewerDisplay ?? (reviewerId ? formatAttribution({ agent: reviewerId }) : '')).trim()
   const cleanMergeNote = sanitizeExternalCommentText(mergeNotes || note)

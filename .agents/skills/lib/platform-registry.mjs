@@ -99,6 +99,11 @@ export const GENERIC_GIT_PROVIDER = Object.freeze({
   prRefPrefix: '#',
   sharedIssuePrNumberSpace: true,
   defaultApiBase: null,
+  defaultWebHost: null,
+  issueWebPathSegment: null,
+  selfHostedIssueWebPathSegment: null,
+  supportsAlphanumericIssueId: false,
+  closingKeyword: 'Fixes',
   capabilities: NONE_CAPABILITIES,
 })
 
@@ -180,6 +185,11 @@ export const GITHUB_PROVIDER = Object.freeze({
   prRefPrefix: '#',
   sharedIssuePrNumberSpace: true,
   defaultApiBase: 'https://api.github.com',
+  defaultWebHost: 'github.com',
+  issueWebPathSegment: '/issues/',
+  selfHostedIssueWebPathSegment: null,
+  supportsAlphanumericIssueId: false,
+  closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GH_TOKEN', 'GITHUB_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
     api: true,
@@ -210,6 +220,11 @@ export const GITLAB_PROVIDER = Object.freeze({
   prRefPrefix: '!',
   sharedIssuePrNumberSpace: false,
   defaultApiBase: 'https://gitlab.com/api/v4',
+  defaultWebHost: 'gitlab.com',
+  issueWebPathSegment: '/-/issues/',
+  selfHostedIssueWebPathSegment: '/issues/',
+  supportsAlphanumericIssueId: false,
+  closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITLAB_TOKEN', 'GL_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
     api: true,
@@ -240,6 +255,11 @@ export const GITCODE_PROVIDER = Object.freeze({
   prRefPrefix: '#',
   sharedIssuePrNumberSpace: false,
   defaultApiBase: 'https://gitcode.com/api/v4',
+  defaultWebHost: 'gitcode.com',
+  issueWebPathSegment: '/issues/',
+  selfHostedIssueWebPathSegment: null,
+  supportsAlphanumericIssueId: false,
+  closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITCODE_TOKEN', 'GITLAB_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
     api: true,
@@ -270,6 +290,11 @@ export const GITEE_PROVIDER = Object.freeze({
   prRefPrefix: '#',
   sharedIssuePrNumberSpace: true,
   defaultApiBase: 'https://gitee.com/api/v5',
+  defaultWebHost: 'gitee.com',
+  issueWebPathSegment: '/issues/',
+  selfHostedIssueWebPathSegment: null,
+  supportsAlphanumericIssueId: true,
+  closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITEE_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
     api: true,
@@ -300,6 +325,11 @@ export const GITEA_PROVIDER = Object.freeze({
   prRefPrefix: '#',
   sharedIssuePrNumberSpace: true,
   defaultApiBase: 'https://codeberg.org/api/v1',
+  defaultWebHost: 'codeberg.org',
+  issueWebPathSegment: '/issues/',
+  selfHostedIssueWebPathSegment: null,
+  supportsAlphanumericIssueId: false,
+  closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITEA_TOKEN', 'FORGEJO_TOKEN', 'CODEBERG_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
     api: true,
@@ -333,6 +363,11 @@ export function registerHostingProvider(provider) {
     prRefPrefix: provider.prRefPrefix ?? '#',
     sharedIssuePrNumberSpace: provider.sharedIssuePrNumberSpace !== false,
     defaultApiBase: provider.defaultApiBase ?? null,
+    defaultWebHost: provider.defaultWebHost ?? null,
+    issueWebPathSegment: provider.issueWebPathSegment ?? null,
+    selfHostedIssueWebPathSegment: provider.selfHostedIssueWebPathSegment ?? null,
+    supportsAlphanumericIssueId: Boolean(provider.supportsAlphanumericIssueId),
+    closingKeyword: provider.closingKeyword ?? 'Fixes',
     capabilities: Object.freeze({
       ...NONE_CAPABILITIES,
       ...(provider.capabilities && typeof provider.capabilities === 'object' ? provider.capabilities : {}),
@@ -640,4 +675,79 @@ export function resolveRemoteTarget(remoteUrls = {}, {
     upstreamUrl,
     targetUrl,
   }
+}
+
+const VALID_ALNUM_ISSUE_IDENT_RE = /^[A-Za-z0-9_-]{3,24}$/
+
+function encodeWebUrlChars(rawUrl) {
+  return String(rawUrl ?? '').trim().replace(/[\s()<>]/g, (ch) => (
+    ch === '(' ? '%28' : ch === ')' ? '%29' : ch === '<' ? '%3C' : ch === '>' ? '%3E' : encodeURIComponent(ch)
+  ))
+}
+
+/**
+ * 跨 5 托管平台单源构造可点击工单 Web URL（严守协议/端口/自建路径与 Gitee ident 边界）：
+ * - 优先 `explicitUrl`（仅放行合法 `http(s)://`，排除 `local-issue://` 等非 Web 协议）；
+ * - 自建非默认主机若声明 `selfHostedIssueWebPathSegment` 则使用 `/issues/`（兼容旧版自建实例与新版 301）；
+ * - 仅当 `targetUrl` 为 `http(s)://` 时继承显式端口，绝不继承 `ssh://` 端口；
+ * - 字母数字工单平台缺 `explicitUrl` 与合法 `ident` 时返回 `null` 优雅降级，绝不合成 404 假数字链。
+ */
+export function buildIssueWebUrl({
+  providerId = null,
+  repoSlug = null,
+  targetRepo = null,
+  number = null,
+  ident = null,
+  host = null,
+  port = null,
+  targetUrl = null,
+  apiBaseUrl = null,
+  explicitUrl = null,
+} = {}) {
+  const rawExplicit = String(explicitUrl ?? '').trim()
+  if (rawExplicit && !/[\x00-\x1f\x7f]/.test(rawExplicit) && /^https?:\/\/[^/\s]+(?:\/.*)?$/i.test(rawExplicit)) {
+    return encodeWebUrlChars(rawExplicit)
+  }
+
+  const pid = String(providerId ?? '').trim().toLowerCase()
+  if (!pid || pid === 'none' || pid === 'generic-git') return null
+  const provider = getHostingProvider(pid)
+  if (!provider || !provider.issueWebPathSegment) return null
+
+  const cleanSlug = String(repoSlug ?? targetRepo ?? '').trim().replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '')
+  if (!cleanSlug || !cleanSlug.includes('/') || /\s/.test(cleanSlug)) return null
+
+  let issueSegment = ''
+  if (provider.supportsAlphanumericIssueId === true) {
+    const cleanIdent = String(ident ?? '').trim()
+    if (!VALID_ALNUM_ISSUE_IDENT_RE.test(cleanIdent)) return null
+    issueSegment = cleanIdent
+  } else {
+    const n = Number(number)
+    if (!Number.isInteger(n) || n <= 0) return null
+    issueSegment = String(n)
+  }
+
+  const rawTargetUrl = String(targetUrl ?? '').trim()
+  const rawApiBase = String(apiBaseUrl ?? '').trim()
+  const targetExt = rawTargetUrl ? extractHostAndPath(rawTargetUrl) : null
+  const apiExt = rawApiBase ? extractHostAndPath(rawApiBase) : null
+  const rawHost = String(host ?? '').trim() || targetExt?.host || apiExt?.host || provider.defaultWebHost || ''
+  const cleanHost = rawHost.toLowerCase().replace(/^(?:www\.|ssh\.|api\.)/, '')
+  if (!cleanHost) return null
+
+  const isHttpTarget = /^https?:\/\//i.test(rawTargetUrl)
+  const rawPort = isHttpTarget
+    ? String(port ?? targetExt?.port ?? '').trim()
+    : (!rawTargetUrl && apiExt?.port ? String(apiExt.port).trim() : '')
+  const scheme = isLanHost(cleanHost) && /^http:\/\//i.test(rawTargetUrl || rawApiBase) ? 'http' : 'https'
+  const cleanPort = /^\d+$/.test(rawPort) && !((scheme === 'http' && rawPort === '80') || (scheme === 'https' && rawPort === '443'))
+    ? rawPort
+    : ''
+  const hostWithPort = cleanPort ? `${cleanHost}:${cleanPort}` : cleanHost
+  const isDefaultHost = Boolean(provider.defaultWebHost && cleanHost === provider.defaultWebHost.toLowerCase())
+  const pathSeg = (!isDefaultHost && provider.selfHostedIssueWebPathSegment)
+    ? provider.selfHostedIssueWebPathSegment
+    : provider.issueWebPathSegment
+  return encodeWebUrlChars(`${scheme}://${hostWithPort}/${cleanSlug}${pathSeg}${issueSegment}`)
 }

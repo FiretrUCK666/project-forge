@@ -25,14 +25,14 @@ import { createGitHubClient, parseBodyRelations } from './github-client.mjs'
 import {
   BUILTIN_PROVIDER_IDS, CAPABILITY_KEYS, GENERIC_GIT_PROVIDER, GITCODE_PROVIDER, GITEA_PROVIDER,
   GITEE_PROVIDER, GITHUB_PROVIDER, GITLAB_PROVIDER, NONE_CAPABILITIES, REQUIRED_PROVIDER_METHODS,
-  getHostingProvider, listHostingProviders, normalizeMultiSegmentRepo, registerHostingProvider,
-  resolveRemoteDescriptor, resolveRemoteTarget, validateHostingProvider,
+  buildIssueWebUrl, getHostingProvider, listHostingProviders, normalizeMultiSegmentRepo,
+  registerHostingProvider, resolveRemoteDescriptor, resolveRemoteTarget, validateHostingProvider,
 } from './platform-registry.mjs'
 
 export {
   BUILTIN_PROVIDER_IDS, CAPABILITY_KEYS, GENERIC_GIT_PROVIDER, GITCODE_PROVIDER, GITEA_PROVIDER,
   GITEE_PROVIDER, GITHUB_PROVIDER, GITLAB_PROVIDER, NONE_CAPABILITIES, REQUIRED_PROVIDER_METHODS,
-  TEAM_PROBE_HINT, buildDialectAuthHeaders, buildMultipartBody, createProviderClient,
+  TEAM_PROBE_HINT, buildDialectAuthHeaders, buildIssueWebUrl, buildMultipartBody, createProviderClient,
   filterOpenPrsByBranch, getHostingProvider, githubRepoFull, githubRepoPath, isLanHost,
   listHostingProviders, normalizeGitHubRepo, normalizeMultiSegmentRepo, parseSshConfigHostMap,
   platformHttpRequest, probePlatformEnvCore, redactPlatformTokens, registerHostingProvider,

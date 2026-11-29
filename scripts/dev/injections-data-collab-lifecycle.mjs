@@ -43,11 +43,11 @@ export const INJECTIONS_COLLAB_LIFECYCLE = [
   },
   {
     id: 'I_E1_5',
-    what: 'pr-template-hydrate.mjs: updateChecklistByEvidence 解除 ## 自查 节限定误勾 ## 验收标准 复选框',
-    file: 'kit/skills/lib/pr-template-hydrate.mjs',
-    alsoDropIn: ['.agents/skills/lib/pr-template-hydrate.mjs'],
-    from: "    if (classifyManagedHeading(sec.heading) !== 'selfCheck') return sec.text",
-    to: "    if (false && classifyManagedHeading(sec.heading) !== 'selfCheck') return sec.text",
+    what: 'pr-selfcheck.mjs: projectDynamicSelfCheckSection 解除 ## 自查 节限定误勾 ## 验收标准 复选框',
+    file: 'kit/skills/lib/pr-selfcheck.mjs',
+    alsoDropIn: ['.agents/skills/lib/pr-selfcheck.mjs'],
+    from: "    if (classifyHeading(sec.heading) !== 'selfCheck') return sec.text",
+    to: "    if (false && classifyHeading(sec.heading) !== 'selfCheck') return sec.text",
     expect: '[E1-C4]',
   },
   {

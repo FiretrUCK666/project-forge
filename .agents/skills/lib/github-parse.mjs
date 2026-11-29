@@ -45,7 +45,7 @@ export function computeWriteBackFingerprint(body, statePayload = {}) {
   return sha256Text(JSON.stringify({ body: cleanBody, state: canonState }))
 }
 
-/** 解析 Issue / PR 正文中的依赖与引用关系（忽略代码块）。 */
+/** 解析 Issue / PR 正文中的依赖与引用关系（忽略代码块；保留含点号/多段群组 slug 并隔离富链接展示标题段）。 */
 export function parseBodyRelations(body) {
   const text = String(body ?? '')
   const out = { dependsOn: [], blocks: [], partOf: [], fixes: [], refs: [] }
@@ -56,19 +56,22 @@ export function parseBodyRelations(body) {
     if (!inFence) cleanLines.push(line)
   }
   const clean = cleanLines.join('\n')
+  const displaySplitRe = /(?:\s+—|（)/
   const extractNums = (re, bucket) => {
     for (const m of clean.matchAll(re)) {
-      for (const numMatch of m[1].matchAll(/#(\d+)/g)) {
+      const splitIdx = m[1].search(displaySplitRe)
+      const refSeg = splitIdx >= 0 ? m[1].slice(0, splitIdx) : m[1]
+      for (const numMatch of refSeg.matchAll(/#(\d+)/g)) {
         const n = Number(numMatch[1])
         if (Number.isInteger(n) && !bucket.includes(n)) bucket.push(n)
       }
     }
   }
-  extractNums(/\bdepends\s+on\s*:?\s*([^\n.;]+)/gi, out.dependsOn)
-  extractNums(/\bblocks\s*:?\s*([^\n.;]+)/gi, out.blocks)
-  extractNums(/\bpart\s+of\s*:?\s*([^\n.;]+)/gi, out.partOf)
-  extractNums(/\b(?:fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved)\s*:?\s*([^\n.;]+)/gi, out.fixes)
-  extractNums(/\brefs?\s*:?\s*([^\n.;]+)/gi, out.refs)
+  extractNums(/\bdepends\s+on\s*:?\s*((?:[^;\n.]|\.(?!\s|$))+)/gi, out.dependsOn)
+  extractNums(/\bblocks\s*:?\s*((?:[^;\n.]|\.(?!\s|$))+)/gi, out.blocks)
+  extractNums(/\bpart\s+of\s*:?\s*((?:[^;\n.]|\.(?!\s|$))+)/gi, out.partOf)
+  extractNums(/\b(?:fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved)\s*:?\s*((?:[^;\n.]|\.(?!\s|$))+)/gi, out.fixes)
+  extractNums(/\brefs?\s*:?\s*((?:[^;\n.]|\.(?!\s|$))+)/gi, out.refs)
   return out
 }
 

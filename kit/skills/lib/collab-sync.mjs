@@ -382,6 +382,8 @@ export async function refreshPrSurface({
   mustFixList = [],
   projection = null,
   fullPrHydrate = false,
+  remoteTarget = null,
+  issueContext = null,
 } = {}) {
   if (!backend || !prNumber || typeof backend.getPr !== 'function' || typeof backend.updatePrBody !== 'function') {
     return { ok: false, skipped: true, reason: 'backend-unsupported' }
@@ -443,6 +445,8 @@ export async function refreshPrSurface({
         reworkSummary,
         criteriaStage: stage,
         criteriaProjection: effProjection,
+        remoteTarget,
+        issueContext: issueContext ?? ledger?.issueContext ?? null,
       })
       const merged = mergeRefreshedPrBody(existingBody, freshBody)
       nextBody = merged.body

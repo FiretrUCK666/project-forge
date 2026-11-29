@@ -403,6 +403,9 @@ export function buildTargetRepoContext(role, remoteUrls = {}, declaredRepo, topo
   return {
     originFull, originLower, upstreamFull, upstreamLower, targetRepo, pushRemote,
     providerId: target.providerId,
+    repoSlug: target.repoSlug ?? targetRepo ?? null,
+    host: target.host ?? null,
+    targetUrl: target.targetUrl ?? null,
     apiBaseUrl: target.apiBaseUrl,
     mrRefPattern: target.mrRefPattern,
     capabilities: target.capabilities,

@@ -364,7 +364,8 @@ export async function syncReviewToGitHub({
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary,
       criteria, criteriaStatusText, projection, faultInjectionText, stopLoss, stopReasons,
       mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems,
-      prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#',
+      prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: issueNums,
+      issueContext: ledger.issueContext ?? [],
       artifacts: reviewArtifacts, visual: reviewVisual, securityScanSummary, reviewNotes,
       labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
     })
@@ -482,6 +483,7 @@ export async function syncReviewToGitHub({
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary, criteria, criteriaStatusText, projection,
       faultInjectionText, stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList,
       rebuttedItems, resolvedItems, prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: issueNums,
+      issueContext: ledger.issueContext ?? [], remoteTarget,
       artifacts: reviewArtifacts, visual: reviewVisual, securityScanSummary, reviewNotes,
       labelName, staleLabel, role: ledger.role, nextSteps, statePayload,
     })
@@ -563,6 +565,7 @@ export async function syncReviewToGitHub({
       reviewerDisplay, summary: reviewSummary, verifiedCmd: ledger?.verifiedCmd ?? '',
       criteria, mustFixList, projection, artifacts: reviewArtifacts, visual: reviewVisual,
       prefetchedIssueBodies: prefetchedRemoteBodies,
+      remoteTarget,
     })
     const prBodyRefresh = surfaceSync.prBodyRefresh
     const issueBodyRefresh = surfaceSync.issueBodyRefresh

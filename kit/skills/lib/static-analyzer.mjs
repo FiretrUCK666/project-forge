@@ -19,10 +19,20 @@ import { readGitIndexEntriesFast, readGitIndexPathsFast, readHeadFast, resolveCo
 import { isCleanWorktreeFast } from './git-status-fast.mjs'
 import { buildDirFileIndex, expandImportCandidates, extractImportsForArch, resolveGoModules, resolveLocalImportTarget } from './import-graph.mjs'
 import { extractSymbols, isSymbolCandidatePath } from './symbol-index.mjs'
+import { isToolOwnedPath } from './tool-owned.mjs'
 
 export const ANALYSIS_CACHE_SCHEMA_VERSION = 2
 export const MAX_ANALYZE_FILE_BYTES = 512 * 1024
 export const MAX_ANALYSIS_CACHE_BYTES = 128 * 1024 * 1024
+
+const MOCKS_DIR_RE = /(?:^|\/)__mocks__(?:\/|$)/i
+
+/** 单源判断路径是否应被静态分析排除（工具严格托管路径与 `__mocks__/`，放行用户自定义 `.agents/` 扩展）。 */
+export function isStaticAnalysisExcludedPath(rel) {
+  const p = posixPath(String(rel ?? '')).replace(/^(?:\.\/)+/, '')
+  if (!p) return false
+  return isToolOwnedPath(p) || MOCKS_DIR_RE.test(p)
+}
 
 /**
  * 解析仓外静态分析增量缓存路径：
@@ -153,7 +163,7 @@ function listFilesSync(root, { isGit = true, maxFiles = 50000 } = {}) {
   let truncated = false
   const pushFile = (relPath) => {
     const rel = posixPath(relPath).replace(/^(?:\.\/)+/, '')
-    if (!rel || isMacOsJunkPath(rel)) return
+    if (!rel || isMacOsJunkPath(rel) || isStaticAnalysisExcludedPath(rel)) return
     const segs = rel.split('/')
     if (segs.slice(0, -1).some((s) => COMMON_SKIP_DIRS.has(s))) return
     const full = join(root, rel)
@@ -190,7 +200,7 @@ function listFilesSync(root, { isGit = true, maxFiles = 50000 } = {}) {
       const full = join(dir, entry.name)
       const rel = posixPath(relative(root, full))
       if (entry.isDirectory()) {
-        if (!COMMON_SKIP_DIRS.has(entry.name)) queue.push(full)
+        if (!COMMON_SKIP_DIRS.has(entry.name) && !isStaticAnalysisExcludedPath(rel)) queue.push(full)
       } else if (entry.isFile()) {
         pushFile(rel)
         if (truncated) break
@@ -319,9 +329,13 @@ function buildEmptyAnalysis(root, cachePath, useCache) {
 }
 
 function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexState, history, useCache }) {
-  const validTextFiles = listedFiles.filter((f) => !f.isBinary && f.size <= MAX_ANALYZE_FILE_BYTES)
+  const validTextFiles = listedFiles.filter((f) => !f.isBinary && f.size <= MAX_ANALYZE_FILE_BYTES && !isStaticAnalysisExcludedPath(f.rel))
   const repoFiles = validTextFiles.map((f) => f.rel).sort()
   const codeFiles = validTextFiles.filter((f) => isCodeAnalyzable(f.rel))
+  const cleanChurn = {}
+  for (const [k, v] of Object.entries(history?.churn ?? {})) {
+    if (!isStaticAnalysisExcludedPath(k)) cleanChurn[k] = v
+  }
 
   const goModules = resolveGoModules(root)
   const cacheState = useCache ? loadAnalysisCache(cachePath) : { files: {}, existed: false, recovered: false }
@@ -384,14 +398,22 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
 
   let cacheTruncated = false
   let cacheBytes = 0
-  const prevKeysCount = Object.keys(prevCacheFiles).length
+  const prevKeys = Object.keys(prevCacheFiles)
+  const hasExcludedPrevKeys = prevKeys.some((k) => isStaticAnalysisExcludedPath(k))
+  const prevKeysCount = prevKeys.length
   const nextKeysCount = Object.keys(nextCacheFiles).length
-  const shouldWriteCache = useCache && (misses > 0 || cacheState.recovered || !cacheState.existed || prevKeysCount !== nextKeysCount)
-  if (shouldWriteCache && (nextKeysCount > 0 || cacheState.recovered)) {
+  const shouldWriteCache = useCache && (misses > 0 || cacheState.recovered || !cacheState.existed || prevKeysCount !== nextKeysCount || hasExcludedPrevKeys)
+  if (shouldWriteCache && (nextKeysCount > 0 || cacheState.recovered || hasExcludedPrevKeys)) {
     try {
       withFileLockSync(`${cachePath}.lock`, () => {
         const latest = cacheState.recovered ? {} : loadAnalysisCache(cachePath).files
-        const merged = { ...latest, ...nextCacheFiles }
+        const merged = {}
+        for (const [k, v] of Object.entries(latest)) {
+          if (!isStaticAnalysisExcludedPath(k)) merged[k] = v
+        }
+        for (const [k, v] of Object.entries(nextCacheFiles)) {
+          if (!isStaticAnalysisExcludedPath(k)) merged[k] = v
+        }
         const serialized = serializeBoundedCache(merged, MAX_ANALYSIS_CACHE_BYTES)
         cacheTruncated = serialized.truncated
         cacheBytes = serialized.bytes
@@ -451,7 +473,7 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     const inCycle = sccId !== null
     const fanIn = inDeg.get(rel) ?? 0
     const fanOut = outDeg.get(rel) ?? 0
-    const fileChurn = history.churn[rel] ?? { commits: 0, lastAt: null }
+    const fileChurn = cleanChurn[rel] ?? { commits: 0, lastAt: null }
     coupling[rel] = { fanIn, fanOut, inCycle, sccId }
     nodes.push({
       id: rel,
@@ -479,7 +501,7 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     edges,
     coupling,
     cycles,
-    churn: history.churn,
+    churn: cleanChurn,
     tags: history.tags,
     merges: history.merges,
     cacheStats: {

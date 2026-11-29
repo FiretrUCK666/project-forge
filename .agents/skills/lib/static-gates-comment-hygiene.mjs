@@ -14,7 +14,11 @@ import { CHANGELOG_VOICE_TOMBSTONE_RE } from './no-changelog-voice.mjs'
 import { buildLexedViews, detectCommentedDeadCodeBlocks } from './static-gates-lexer.mjs'
 import { extractSymbols } from './symbol-index.mjs'
 
-export const TEST_FILE_RE = /(?:^|\/)(?:test|tests|__tests__|spec|specs|e2e|src\/test|src\/it)\/|(?:\.(?:test|spec)\.[^/]+$)|_test\.[^/]+$|(?:^|\/)test_[^/]+\.py$|(?:Tests?|IT)\.(?:java|kt|cs|swift)$|_unittest\.(?:cc|cpp)$|\.Tests\//i
+export const TEST_PATH_CORE_SOURCE = '(?:^|\\/)(?:test|tests|__tests__|spec|specs|e2e|src\\/test|src\\/it)\\/|\\.(?:test|spec)\\.[^/]+$|_test\\.[^/]+$|(?:^|\\/)test_[^/]+\\.py$|(?:Tests?|IT)\\.(?:java|kt|cs|swift)$|_unittest\\.(?:cc|cpp)$|\\.Tests\\/'
+export const TEST_FILE_RE = new RegExp(
+  `^(?!(?:\\.\\/)?(?:.*\\/)?docs\\/(?:specs?|prd|todo|archive)\\/|.*\\.(?:md|mdx|rst|txt|adoc)$)(?:.*(?:${TEST_PATH_CORE_SOURCE}))`,
+  'i',
+)
 export const FIXTURE_FILE_RE = /(?:^|\/)(?:fixtures?|__fixtures__|testdata|__mocks__)\/|(?:\.(?:fixtures?|mocks?|testdata)\.[^/]+$)|(?:^|\/)fixtures(?:-[^/]+)?\.[^/]+$|(?:^|\/)injections-data(?:-[^/]+)?\.[^/]+$/i
 
 export function isTestOrFixtureFile(rel) {

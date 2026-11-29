@@ -9,7 +9,7 @@ import { basename, join } from 'node:path'
 
 import { validateExecutableCommandShape } from '../../lib/command-lex.mjs'
 import { isNonFeatureArtifactPath, matchTestsForSourceFile, slugifyFeatureId } from '../../lib/feature-map.mjs'
-import { normRelPath } from '../../lib/feature-map-graph.mjs'
+import { MAX_FEATURE_ENTRIES, normRelPath, selectFeatureClusters } from '../../lib/feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe } from '../../lib/git.mjs'
 import {
   buildDirFileIndex, extractImportsForArch, resolveGoModules, resolveLocalImportTarget,
@@ -101,30 +101,6 @@ function extractFeatureTableCellPaths(root, rawCell) {
   return { paths, symbols: [...new Set(symbols)] }
 }
 
-function resolveClusterForSource(relPath, packages = []) {
-  const norm = normRelPath(relPath)
-  const sortedPkgs = [...(Array.isArray(packages) ? packages : [])]
-    .filter((p) => p?.dirRel)
-    .sort((a, b) => b.dirRel.length - a.dirRel.length)
-  const hitPkg = sortedPkgs.find((p) => norm === p.dirRel || norm.startsWith(`${p.dirRel}/`))
-  if (hitPkg) {
-    return { key: hitPkg.dirRel, label: hitPkg.name || hitPkg.dirRel, pkg: hitPkg }
-  }
-  const segs = norm.split('/').filter(Boolean)
-  if (segs[0] === 'kit' && segs[1] === 'skills' && segs[2]) {
-    const key = `kit/skills/${segs[2]}`
-    return { key, label: segs[2] === 'lib' ? 'kit-lib' : segs[2], pkg: null }
-  }
-  if (segs.length >= 3) {
-    const key = `${segs[0]}/${segs[1]}`
-    return { key, label: key, pkg: null }
-  }
-  if (segs.length === 2) {
-    return { key: segs[0], label: segs[0], pkg: null }
-  }
-  return { key: 'root', label: basename(norm).replace(/\.[^.]+$/, '') || 'root', pkg: null }
-}
-
 export function buildFeatureMap(root, entrypoints, testFiles, profile, runners, packages, projectCodeFiles = []) {
   const features = []
   const seen = new Set()
@@ -157,43 +133,26 @@ export function buildFeatureMap(root, entrypoints, testFiles, profile, runners, 
     }
   }
 
-  // 按 Workspace 包或二级架构子目录聚类源码与入口，避免字母序截断碎片并汇总同域 testRefs
-  const entrySet = new Set((entrypoints ?? []).map((p) => normRelPath(p)).filter((p) => p && !isNonFeatureArtifactPath(p)))
-  const sourcePool = []
-  const seenPool = new Set()
-  for (const ep of entrySet) { seenPool.add(ep); sourcePool.push(ep) }
-  for (const item of Array.isArray(projectCodeFiles) ? projectCodeFiles : []) {
-    const rel = normRelPath(item?.rel ?? item)
-    if (!rel || seenPool.has(rel) || isNonFeatureArtifactPath(rel)) continue
-    seenPool.add(rel)
-    sourcePool.push(rel)
-  }
-
-  const clusters = new Map()
-  for (const rel of sourcePool) {
-    const info = resolveClusterForSource(rel, packages)
-    if (!clusters.has(info.key)) {
-      clusters.set(info.key, { key: info.key, label: info.label, pkg: info.pkg, entrypoints: [], modules: [], testRefs: new Set() })
-    }
-    const bucket = clusters.get(info.key)
-    if (entrySet.has(rel) && bucket.entrypoints.length < 10) bucket.entrypoints.push(rel)
-    if (bucket.modules.length < 30) bucket.modules.push(rel)
-  }
-
+  // 复用 L3 feature-map-graph 单源集群选路，统一计入 TDD 表占位与 `'root'` 入口上限
+  const tddFeatureCount = features.length
+  const quota = selectFeatureClusters({
+    entrypoints,
+    projectCodeFiles,
+    packages,
+    tddFeatureCount,
+    isExcludedFn: isNonFeatureArtifactPath,
+  })
   const normTests = (Array.isArray(testFiles) ? testFiles : []).map((t) => normRelPath(t)).filter(Boolean)
-  for (const bucket of clusters.values()) {
+  for (const bucket of quota.selectedClusters) {
+    const testRefs = new Set()
     const prefix = bucket.key === 'root' ? '' : `${bucket.key}/`
     for (const tf of normTests) {
-      if (prefix && tf.startsWith(prefix)) bucket.testRefs.add(tf)
+      if (prefix && tf.startsWith(prefix)) testRefs.add(tf)
     }
     const probeSources = [...new Set([...bucket.entrypoints, ...bucket.modules.slice(0, 12)])]
     for (const src of probeSources) {
-      for (const mt of matchTestsForSourceFile(src, normTests)) bucket.testRefs.add(mt)
+      for (const mt of matchTestsForSourceFile(src, normTests)) testRefs.add(mt)
     }
-  }
-
-  const sortedClusters = [...clusters.values()].sort((a, b) => (b.entrypoints.length - a.entrypoints.length) || (b.modules.length - a.modules.length) || a.key.localeCompare(b.key))
-  for (const bucket of sortedClusters.slice(0, 30)) {
     const primary = bucket.entrypoints[0] ?? bucket.modules[0]
     if (!primary) continue
     const pkgCmd = bucket.pkg ? Object.values(bucket.pkg.commands ?? {}).find((c) => c?.quickTest)?.quickTest : null
@@ -206,13 +165,24 @@ export function buildFeatureMap(root, entrypoints, testFiles, profile, runners, 
         feature: bucket.label,
         source: primary,
         ...(allSources.length > 1 ? { sources: allSources } : {}),
-        ...(bucket.testRefs.size > 0 ? { testRefs: [...bucket.testRefs].sort().slice(0, 20) } : {}),
+        ...(testRefs.size > 0 ? { testRefs: [...testRefs].sort().slice(0, 20) } : {}),
         verifyCmd: verifyCmd ?? (isProfileExplicitNone(profile, 'quick-test') ? 'none (explicit)' : '未配置（建议补充 smoke-verify）'),
         origin: 'detected-domain',
       })
     }
   }
-  return features.slice(0, 35)
+  const out = features.slice(0, MAX_FEATURE_ENTRIES)
+  Object.defineProperty(out, 'clusterQuota', {
+    value: {
+      selectedKeys: quota.selectedKeys,
+      rootEntrypoints: quota.rootEntrypoints,
+      omittedClusterCount: quota.omittedClusterCount,
+      tddFeatureCount,
+    },
+    enumerable: false,
+    configurable: true,
+  })
+  return out
 }
 
 export function buildPreferredVerifyCommands(profile, ciRunSteps, runners, packages) {
@@ -245,7 +215,12 @@ export function buildPreferredVerifyCommands(profile, ciRunSteps, runners, packa
 }
 
 export function buildBusinessFlows(root, files, entrypoints, cliEntrypoints) {
-  const nonTool = files.filter((f) => !isToolOwnedPath(f.rel) && !isTestOrFixtureFile(f.rel) && !/^(?:dist|build|coverage)\//i.test(f.rel))
+  const nonTool = files.filter((f) => (
+    !isToolOwnedPath(f.rel)
+    && !isTestOrFixtureFile(f.rel)
+    && !/^(?:dist|build|coverage)\//i.test(f.rel)
+    && !/(?:^|\/)__init__\.py$/i.test(f.rel)
+  ))
   const fileSet = new Set(files.map((f) => f.rel))
   const routes = nonTool
     .filter((f) => /(?:^|\/)(?:routes?|routers?|controllers?|handlers?|endpoints?|pages\/api)\//i.test(f.rel)
@@ -260,7 +235,7 @@ export function buildBusinessFlows(root, files, entrypoints, cliEntrypoints) {
     .map((f) => f.rel).slice(0, 15)
   const cli = cliEntrypoints.length > 0
     ? cliEntrypoints
-    : entrypoints.filter((ep) => /(?:^|\/)(?:cmd|bin|cli)\//i.test(ep) || ep === 'SKILL.md')
+    : entrypoints.filter((ep) => !/(?:^|\/)__init__\.py$/i.test(ep) && (/(?:^|\/)(?:cmd|bin|cli)\//i.test(ep) || ep === 'SKILL.md'))
         .map((ep) => ({ ecosystem: 'generic', name: basename(ep), file: ep }))
 
   const audienceCues = []

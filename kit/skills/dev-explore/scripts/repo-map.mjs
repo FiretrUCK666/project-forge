@@ -282,7 +282,7 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
   const visibleFiles = scan.files.filter((f) => !isHiddenAgentOrArtifactFile(f.rel))
   const discovery = discoverWorkspacePackages(root, visibleFiles.map((f) => f.rel))
   const projectCodeFiles = visibleFiles.filter(isSourceCodeFile)
-  const testFiles = visibleFiles.filter((f) => f.isText && TEST_FILE_RE.test(f.rel)).map((f) => f.rel)
+  const testFiles = visibleFiles.filter((f) => f.isText && !DOC_OR_DATA_EXT_RE.test(f.name) && TEST_FILE_RE.test(f.rel)).map((f) => f.rel)
   const { entrypoints, cliEntrypoints } = detectEntrypoints(root, visibleFiles, discovery.packages)
   const contextDocs = discoverContextDocs(root)
   const docs = detectDocsPresence(root, contextDocs)
@@ -351,9 +351,13 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
     hotspots,
   }
   const featureTopology = inferLayer1Topology(root, visibleFiles, featureMap, businessFlows.flows, discovery.packages)
+  const allCodeFiles = projectCodeFiles.map((f) => f.rel)
+  const featureClusterQuota = featureMap.clusterQuota ?? null
   Object.defineProperties(map, {
     featureTopology: { value: featureTopology, enumerable: false, configurable: true },
     allTestFiles: { value: testFiles, enumerable: false, configurable: true },
+    allCodeFiles: { value: allCodeFiles, enumerable: false, configurable: true },
+    featureClusterQuota: { value: featureClusterQuota, enumerable: false, configurable: true },
   })
   const fmSync = prefillFeatureMapFromRepoMap(root, map, { write: Boolean(writeFeatureMap), topology: featureTopology })
   const archSync = writeFeatureMap ? renderArchitectureMapFromRepo(root) : null
@@ -377,6 +381,16 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
     },
     featureTopology: {
       value: featureTopology,
+      enumerable: false,
+      configurable: true,
+    },
+    allCodeFiles: {
+      value: allCodeFiles,
+      enumerable: false,
+      configurable: true,
+    },
+    featureClusterQuota: {
+      value: featureClusterQuota,
       enumerable: false,
       configurable: true,
     },

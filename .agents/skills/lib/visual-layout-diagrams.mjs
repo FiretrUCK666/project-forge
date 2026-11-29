@@ -206,7 +206,7 @@ export function layoutErdDiagram(evidence, {
     const visFields = fields.slice(0, 12)
     const maxFieldPx = visFields.reduce((mx, f) => Math.max(mx, measureTextPx(f, 10.5, { mono: true })), 0)
     const namePx = measureTextPx(name, 13, { bold: true }) + 34 + diffReserve
-    const w = Math.round(Math.max(cardW, Math.min(360, Math.max(namePx, maxFieldPx + 28))))
+    const w = Math.ceil(Math.max(cardW, Math.min(360, Math.max(namePx, maxFieldPx + 28))))
     const titleLines = wrapTextToLines(name, w - 34 - diffReserve, { fontSize: 13, bold: true })
     const wrappedFields = visFields.flatMap((f) => wrapTextToLines(f, w - 26, { fontSize: 10.5, mono: true }))
     entMap.set(name, { id: name, label: name, shortLabel: name, titleLines, wrappedFields, w, source: String(e.source || ''), fields })
@@ -324,7 +324,7 @@ export function layoutClassDiagram(evidence, {
   }
 
   const maxNamePx = ids.reduce((mx, cls) => Math.max(mx, measureTextPx(cls, 13, { bold: true })), 0)
-  const effCardW = Math.round(Math.max(cardW, Math.min(340, maxNamePx + 36 + diffReserve)))
+  const effCardW = Math.ceil(Math.max(cardW, Math.min(340, maxNamePx + 36 + diffReserve)))
   const layers = [...byLayer.keys()].sort((a, b) => a - b), halfStep = roundCoord((effCardW + gapX) / 2), maxCols = 5
   const nodes = [], boxMap = new Map()
   let halfColStaggered = false, curY = pad
@@ -392,7 +392,7 @@ export function layoutSequenceDiagram(evidence, {
 
   const partPlans = partOrder.map((pid) => {
     const shortName = pid.includes('/') ? pid.split('/').pop() : pid
-    const w = Math.round(Math.max(headW, Math.min(280, measureTextPx(shortName, 12, { bold: true }) + 34 + diffReserve)))
+    const w = Math.ceil(Math.max(headW, Math.min(280, measureTextPx(shortName, 12, { bold: true }) + 34 + diffReserve)))
     const titleLines = wrapTextToLines(shortName, w - 34 - diffReserve, { fontSize: 12, bold: true })
     const h = Math.max(headH, titleLines.length * 16 + 20)
     return { pid, shortName, w, h, titleLines }

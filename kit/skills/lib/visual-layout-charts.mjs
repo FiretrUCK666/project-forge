@@ -56,7 +56,7 @@ export function layoutLifecycleDiagram(evidence, {
   const spineIndex = new Map(spineIds.map((s, i) => [s, i]))
   const offSpine = states.filter((s) => !spineIndex.has(s))
   const maxStatePx = states.reduce((mx, s) => Math.max(mx, measureTextPx(s, 12, { bold: true })), 0)
-  const effNodeW = Math.round(Math.max(nodeW, Math.min(280, maxStatePx + 34 + diffReserve)))
+  const effNodeW = Math.ceil(Math.max(nodeW, Math.min(280, maxStatePx + 34 + diffReserve)))
   const maxLblPx = transitions.reduce((mx, t) => {
     const lb = String(t?.label || '').trim()
     return lb ? Math.max(mx, Math.ceil(measureTextPx(lb, 10)) + 26) : mx
@@ -176,7 +176,7 @@ export function layoutDataflowDiagram(evidence, {
   const colPlans = cols.map((c) => {
     const sorted = byCol.get(c).sort((a, b) => a.id.localeCompare(b.id))
     const maxPx = sorted.reduce((mx, item) => Math.max(mx, measureTextPx(item.label, 12, { bold: true })), 0)
-    const w = Math.round(Math.max(nodeW, Math.min(320, maxPx + 34 + diffReserve)))
+    const w = Math.ceil(Math.max(nodeW, Math.min(320, maxPx + 34 + diffReserve)))
     const items = sorted.map((item) => {
       const titleLines = wrapTextToLines(item.label, w - 34 - diffReserve, { fontSize: 12, bold: true })
       return { item, titleLines, h: Math.max(nodeH, titleLines.length * 16 + 24) }
@@ -202,7 +202,7 @@ export function layoutDataflowDiagram(evidence, {
   })
 
   const edgeInputs = keptEdges.filter((e) => boxMap.has(e.from) && boxMap.has(e.to) && e.from !== e.to).map((e, idx) => ({ id: `df:${e.from}->${e.to}:${idx}`, fromId: e.from, toId: e.to, label: String(e.label || e.artifact || '') }))
-  const { edges } = routeEdgesOrthogonal(edgeInputs, boxMap, nodes, { clearance: 14, pad: 14 })
+  const { edges } = routeEdgesOrthogonal(edgeInputs, boxMap, nodes, { clearance: 14, pad: 14, maxGridAxis: 128 })
   for (const e of edges) {
     if (!e.label || !Array.isArray(e.points) || e.points.length < 2) continue
     const mid = e.points[Math.floor(e.points.length / 2)] || e.points[0]
@@ -303,7 +303,7 @@ export function layoutWaterfallDiagram(evidence, {
   }
 
   const maxLblPx = valid.reduce((mx, s) => Math.max(mx, measureTextPx(s.label, 12, { bold: true }) + s.depth * 12), 0)
-  const effLabelColW = Math.round(Math.max(labelColW, Math.min(340, maxLblPx + 16)))
+  const effLabelColW = Math.ceil(Math.max(labelColW, Math.min(340, maxLblPx + 16)))
   const totalMs = Math.max(1, ...valid.map((s) => s.endMs)), trackX = pad + effLabelColW + 16
   let curY = pad + headH
   const nodes = valid.map((sp) => {

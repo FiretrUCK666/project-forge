@@ -11,6 +11,9 @@ import { basename, join } from 'node:path'
 import { posixPath, readJsonSafe, readTextSafe, sha256Text } from './git-core.mjs'
 
 export const SUPPORTED_FEATURE_MAP_VERSIONS = Object.freeze([1, 2])
+export const MAX_FEATURE_CLUSTERS = 30
+export const MAX_FEATURE_ENTRIES = 35
+export const MAX_CLUSTER_ENTRYPOINTS = 10
 export const FORBIDDEN_TRACKED_KEYS = Object.freeze([
   'symbolHash', 'moduleTreeHash', 'verifiedSha', 'passedAtCommit',
   'lastVerifiedDate', 'verifiedAt', 'contentHash', 'treeHash', 'symbolsByFile',
@@ -651,4 +654,77 @@ export function matchTestsForSourceFile(srcPath, testFiles = []) {
     if (rawStem.length <= 2) return tStem === rawStem
     return tStem === rawStem || wordRe.test(tStem)
   })
+}
+
+/** 单源归属路径至 Workspace 包、内置技能或二级架构聚类键（供 `repo-map` 与 `verify-tools audit` 同构复用）。 */
+export function resolveClusterForSource(relPath, packages = []) {
+  const norm = normRelPath(relPath)
+  const sortedPkgs = [...(Array.isArray(packages) ? packages : [])]
+    .filter((p) => p?.dirRel)
+    .sort((a, b) => b.dirRel.length - a.dirRel.length)
+  const hitPkg = sortedPkgs.find((p) => norm === p.dirRel || norm.startsWith(`${p.dirRel}/`))
+  if (hitPkg) {
+    return { key: hitPkg.dirRel, label: hitPkg.name || hitPkg.dirRel, pkg: hitPkg }
+  }
+  const segs = norm.split('/').filter(Boolean)
+  if (segs[0] === 'kit' && segs[1] === 'skills' && segs[2]) {
+    const key = `kit/skills/${segs[2]}`
+    return { key, label: segs[2] === 'lib' ? 'kit-lib' : segs[2], pkg: null }
+  }
+  if (segs.length >= 3) {
+    const key = `${segs[0]}/${segs[1]}`
+    return { key, label: key, pkg: null }
+  }
+  if (segs.length === 2) {
+    return { key: segs[0], label: segs[0], pkg: null }
+  }
+  return { key: 'root', label: basename(norm).replace(/\.[^.]+$/, '') || 'root', pkg: null }
+}
+
+/** 单源同构集群选路与配额裁剪：统一计入 `projectCodeFiles`、TDD 表占位与 `'root'` 10 入口上限。 */
+export function selectFeatureClusters({
+  entrypoints = [],
+  projectCodeFiles = [],
+  packages = [],
+  tddFeatureCount = 0,
+  isExcludedFn = null,
+} = {}) {
+  const isExcluded = typeof isExcludedFn === 'function' ? isExcludedFn : () => false
+  const entrySet = new Set(
+    (Array.isArray(entrypoints) ? entrypoints : [])
+      .map((p) => normRelPath(p))
+      .filter((p) => p && !isExcluded(p)),
+  )
+  const sourcePool = []
+  const seenPool = new Set()
+  for (const ep of entrySet) { seenPool.add(ep); sourcePool.push(ep) }
+  for (const item of Array.isArray(projectCodeFiles) ? projectCodeFiles : []) {
+    const rel = normRelPath(item?.rel ?? item)
+    if (!rel || seenPool.has(rel) || isExcluded(rel)) continue
+    seenPool.add(rel)
+    sourcePool.push(rel)
+  }
+
+  const clusters = new Map()
+  for (const rel of sourcePool) {
+    const info = resolveClusterForSource(rel, packages)
+    if (!clusters.has(info.key)) {
+      clusters.set(info.key, { key: info.key, label: info.label, pkg: info.pkg, entrypoints: [], modules: [] })
+    }
+    const bucket = clusters.get(info.key)
+    if (entrySet.has(rel) && bucket.entrypoints.length < MAX_CLUSTER_ENTRYPOINTS) bucket.entrypoints.push(rel)
+    if (bucket.modules.length < 30) bucket.modules.push(rel)
+  }
+
+  const sortedClusters = [...clusters.values()].sort(
+    (a, b) => (b.entrypoints.length - a.entrypoints.length) || (b.modules.length - a.modules.length) || a.key.localeCompare(b.key),
+  )
+  const tddSlots = Math.max(0, Math.floor(Number(tddFeatureCount) || 0))
+  const maxClusters = Math.max(0, Math.min(MAX_FEATURE_CLUSTERS, MAX_FEATURE_ENTRIES - tddSlots))
+  const selectedClusters = sortedClusters.slice(0, maxClusters)
+  const selectedKeys = new Set(selectedClusters.map((c) => c.key))
+  const rootBucket = selectedClusters.find((c) => c.key === 'root')
+  const rootEntrypoints = rootBucket ? [...rootBucket.entrypoints] : []
+  const omittedClusterCount = Math.max(0, sortedClusters.length - selectedClusters.length)
+  return { selectedClusters, selectedKeys, rootEntrypoints, omittedClusterCount }
 }

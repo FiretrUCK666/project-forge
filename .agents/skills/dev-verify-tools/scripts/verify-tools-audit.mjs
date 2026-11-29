@@ -13,9 +13,10 @@ import { renderArchitectureMapFromRepo } from '../../lib/architecture-map.mjs'
 
 import {
   FEATURE_MAP_REL, destroyTaskScratchDir, detectScratchSolidificationHints,
-  evaluateToolStaleness, listTaskScratchDirs, readFeatureMap, readFeatureMapRaw,
+  evaluateToolStaleness, isNonFeatureArtifactPath, listTaskScratchDirs, readFeatureMap, readFeatureMapRaw,
   readFeatureMapStatus, validateFeatureMap, validateFeatureMapTopology, writeFeatureMap,
 } from '../../lib/feature-map.mjs'
+import { resolveClusterForSource, selectFeatureClusters } from '../../lib/feature-map-graph.mjs'
 import { listTaskLedgers, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { CODE_EXT_RE, isTestOrFixtureFile } from '../../lib/static-gates.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
@@ -111,14 +112,39 @@ export async function handleAudit(opts, roots) {
   }
 
   const repoMap = await generateRepoMap(workRoot)
+  const packages = Array.isArray(repoMap.packages) ? repoMap.packages : []
   const coveredPrefixes = [...new Set(map.features.flatMap((f) => [...f.entrypoints, ...f.modules])
     .map((p) => posixPath(p).replace(/^\.\//, '').replace(/\/+$/, ''))
     .filter(Boolean))]
+  const coveredClusters = new Set()
+  for (const cp of coveredPrefixes) {
+    const cl = resolveClusterForSource(cp, packages)
+    if (cl.key && cl.key !== 'root') coveredClusters.add(cl.key)
+  }
+  const clusterQuota = repoMap.featureClusterQuota ?? selectFeatureClusters({
+    entrypoints: repoMap.entrypoints ?? [],
+    projectCodeFiles: Array.isArray(repoMap.allCodeFiles) ? repoMap.allCodeFiles : [],
+    packages,
+    isExcludedFn: isNonFeatureArtifactPath,
+  })
+  const selectedKeys = clusterQuota.selectedKeys instanceof Set ? clusterQuota.selectedKeys : new Set(clusterQuota.selectedKeys ?? [])
+  const rootEntrySet = new Set((clusterQuota.rootEntrypoints ?? []).map((p) => posixPath(p).replace(/^\.\//, '')))
+  const omittedEntrypointClusters = Number(clusterQuota.omittedClusterCount) || 0
   const blindSpots = []
   for (const ep of repoMap.entrypoints ?? []) {
     if (!CODE_EXT_RE.test(ep) || isTestOrFixtureFile(ep)) continue
     const normEp = posixPath(ep).replace(/^\.\//, '')
-    if (!coveredPrefixes.some((cp) => normEp === cp || normEp.startsWith(`${cp}/`))) {
+    const cluster = resolveClusterForSource(normEp, packages)
+    if (!selectedKeys.has(cluster.key)) continue
+    if (cluster.key === 'root') {
+      if (!rootEntrySet.has(normEp)) continue
+      if (!coveredPrefixes.some((cp) => normEp === cp || normEp.startsWith(`${cp}/`))) {
+        blindSpots.push({ kind: 'unmapped-entrypoint', path: ep, reason: '核心入口未登记在 docs/feature-map.json' })
+      }
+      continue
+    }
+    const covered = coveredPrefixes.some((cp) => normEp === cp || normEp.startsWith(`${cp}/`)) || coveredClusters.has(cluster.key)
+    if (!covered) {
       blindSpots.push({ kind: 'unmapped-entrypoint', path: ep, reason: '核心入口未登记在 docs/feature-map.json' })
     }
   }
@@ -146,7 +172,8 @@ export async function handleAudit(opts, roots) {
     featureCount: map.features.length,
     toolCount,
     schema, topologyErrors: topology.errors, topologyCycles: topology.cycles,
-    zombies, anchorWarnings, staleTools, duplicateFlows, blindSpots, solidificationHints, scratchDirs, orphanScratchDirs,
+    zombies, anchorWarnings, staleTools, duplicateFlows, blindSpots, omittedEntrypointClusters,
+    solidificationHints, scratchDirs, orphanScratchDirs,
   }
   const lines = [
     `=== VERIFY-TOOLS AUDIT (${FEATURE_MAP_REL}) ===`,

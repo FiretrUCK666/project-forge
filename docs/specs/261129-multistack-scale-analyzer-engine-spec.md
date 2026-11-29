@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 跨多栈导入图、76k 规模流式备份、Feature Map 聚类与无截断定位根治
-status: draft
+status: approved
 tier: L3
 created: 2026-11-29
 updated: 2026-11-29
@@ -10,9 +10,9 @@ pr: null
 branch: feat/multistack-scale-analyzer-engine
 owner: plan-slice-c-engine
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: "rejected (reviewer=crit-slice-c-r1, round=1, sha=847712635c45, summary=Round 1 独立内审发现 5 项结构与兼容 Must-Fix（ERD totalFieldCount 管道断裂缺 visual-layout-diagrams.mjs、现有故障注入 I439/I123 与夹具 fixtures-w6b-kit-hygiene 冲突、流式 restoreBackup 半写原子性缺口与 ZIP32 阈值可测性、doc-locator 未跟踪文件丢失与 76k 扫描预算缺失、v3 缓存 .prisma 节点隔离与 extractErdEvidence 签名），请修订 SPEC/Todo 后复审。)"
+plan_critique: "passed (reviewer=crit-slice-c-r2, round=2, sha=edda292f08f9, summary=Round 2 独立复核通过：MF-1..MF-5 全部在 SPEC/Todo 闭环且零矛盾，audit 2/2 零告警，24 项 scope_files 与 Slice D 零重叠，arch-rules/SCC=0/800L 及 25 处既有故障注入锚点全部兼容。)"
 related_prd: null
 related_todo: ../todo/261129-multistack-scale-analyzer-engine-todo.md
 high_risk_paths: [scripts/lib/, kit/]
@@ -25,13 +25,13 @@ scope_files: [scripts/backup.mjs, scripts/lib/tar.mjs, scripts/zip.mjs, kit/skil
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块引擎重构与契约扩展，触及 `scripts/lib/` 与 `kit/` 高风险路径） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / Issue / PR | `feat/multistack-scale-analyzer-engine` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | plan-slice-c-engine / `pending` |
+| 负责人 / 内审状态 | plan-slice-c-engine / `passed` |
 | 规划态 | `autonomous`（需求边界与七项根因已由四仓盲测事实冻结，无未决业务歧义） |
-| 关联 PRD / Todo | 无（独立 L3 切片 C） / `docs/todo/261129-multistack-scale-analyzer-engine-todo.md` |
+| 关联 PRD / Todo | 无（独立 L3 切片 C） / `../todo/261129-multistack-scale-analyzer-engine-todo.md` |
 
 - **变更一句话**：治愈四仓超大型企业盲测暴露的 ZIP32 65535 崩盘、跨多栈导入图 0 边、50k/6k 截断、热渲染 3 遍读盘、ERD 假表与 SQL 串表、CI 误判、CJK Feature ID 碰撞及定位截断七类根因，全程零第三方依赖、所有 `.mjs <= 800L` 且 `SCC = 0`。
 

@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 跨多栈导入图、76k 规模流式备份、Feature Map 聚类与无截断定位根治
-status: draft
+status: active
 created: 2026-11-29
 updated: 2026-11-29
 issue: null
@@ -15,31 +15,7 @@ task_id: multistack-scale-analyzer-engine
 planned_at: 46547202b42cfc14cad20b6a802b35755966127c
 related_prd: null
 related_spec: ../specs/261129-multistack-scale-analyzer-engine-spec.md
-scope_files:
-  - scripts/backup.mjs
-  - scripts/lib/tar.mjs
-  - scripts/zip.mjs
-  - kit/skills/lib/tool-owned.mjs
-  - kit/skills/lib/git.mjs
-  - kit/skills/lib/import-graph.mjs
-  - kit/skills/lib/import-graph-workspace.mjs
-  - kit/skills/lib/static-analyzer.mjs
-  - kit/skills/lib/static-evidence-extractors.mjs
-  - kit/skills/lib/static-evidence.mjs
-  - kit/skills/lib/static-evidence-erd.mjs
-  - kit/skills/lib/visual-layout-diagrams.mjs
-  - kit/skills/lib/visual-render-svg.mjs
-  - kit/skills/lib/profile-sniffer.mjs
-  - kit/skills/lib/profile-sniffer-packages.mjs
-  - kit/skills/lib/profile-sniffer-ci.mjs
-  - kit/skills/dev-explore/scripts/repo-map.mjs
-  - kit/skills/dev-explore/scripts/repo-map-helpers.mjs
-  - kit/skills/lib/feature-map.mjs
-  - kit/skills/lib/feature-map-graph.mjs
-  - kit/skills/lib/feature-map-cluster.mjs
-  - kit/skills/lib/doc-locator.mjs
-  - kit/skills/lib/static-gates.mjs
-  - scripts/dev/fixtures-multistack-scale.mjs
+scope_files: [scripts/backup.mjs, scripts/lib/tar.mjs, scripts/zip.mjs, kit/skills/lib/tool-owned.mjs, kit/skills/lib/git.mjs, kit/skills/lib/import-graph.mjs, kit/skills/lib/import-graph-workspace.mjs, kit/skills/lib/static-analyzer.mjs, kit/skills/lib/static-evidence-extractors.mjs, kit/skills/lib/static-evidence.mjs, kit/skills/lib/static-evidence-erd.mjs, kit/skills/lib/visual-layout-diagrams.mjs, kit/skills/lib/visual-render-svg.mjs, kit/skills/lib/profile-sniffer.mjs, kit/skills/lib/profile-sniffer-packages.mjs, kit/skills/lib/profile-sniffer-ci.mjs, kit/skills/dev-explore/scripts/repo-map.mjs, kit/skills/dev-explore/scripts/repo-map-helpers.mjs, kit/skills/lib/feature-map.mjs, kit/skills/lib/feature-map-graph.mjs, kit/skills/lib/feature-map-cluster.mjs, kit/skills/lib/doc-locator.mjs, kit/skills/lib/static-gates.mjs, scripts/dev/fixtures-multistack-scale.mjs]
 ---
 
 # 跨多栈导入图、76k 规模流式备份、Feature Map 聚类与无截断定位根治
@@ -48,13 +24,13 @@ scope_files:
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / 基线 | `feat/multistack-scale-analyzer-engine` @ `4654720` |
 | 任务编号 | `multistack-scale-analyzer-engine` |
 | 负责人 / 审批 | plan-slice-c-engine / `false` |
 | 规划态 | `autonomous`（边界与验收条款已冻结，待独立 Critique 与批准后交实施者） |
-| 关联 Issue / PR / SPEC | 未关联 / 未关联 / `docs/specs/261129-multistack-scale-analyzer-engine-spec.md` |
+| 关联 Issue / PR / SPEC | 未关联 / 未关联 / `../specs/261129-multistack-scale-analyzer-engine-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与关联 SPEC 审批状态（未 `approved` 前禁改业务代码）。
 
@@ -106,7 +82,7 @@ scope_files:
 
 ## 断点与遗留决策
 
-- **当前状态**：`draft`（已按 Round 1 Critique MF-1..MF-5 修订落盘，待 Round 2 独立复审与批准）
+- **当前状态**：`进行中`（已按 Round 1 Critique MF-1..MF-5 修订落盘，待 Round 2 独立复审与批准）
 - **待拍板事项**：无
 - **下一步第一件事**：交全新 Round 2 独立 Critique 代理（排除 `plan-slice-c-engine` 与 `crit-slice-c-r1`）对 `docs/specs/261129-multistack-scale-analyzer-engine-spec.md` 执行 `doc-plan.mjs critique-scope --round 2` 与复审。
 

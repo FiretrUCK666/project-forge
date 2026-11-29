@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { emitBlockedOutput, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, printNextStep, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
 import { ARCHITECTURE_MAP_REL, renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import { FEATURE_MAP_REL } from '../../lib/feature-map.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
@@ -76,6 +76,7 @@ export async function handleFinalize(opts, roots) {
   const { taskId, ledger } = ctx
   const implRoot = ledger.worktreePath ? resolve(roots.mainRoot, ledger.worktreePath) : roots.mainRoot
   if (!existsSync(implRoot)) throw new Error(`实施工作区不存在：${implRoot}`)
+  const finalizeNote = resolveTextOrFileOption(implRoot, opts)
   const slotOk = checkTaskSlotBoundaryOrEmit(roots.mainRoot, implRoot, ledger, opts)
   if (!slotOk.ok) return { exitCode: slotOk.exitCode }
   const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, { ...opts, repoRoot: roots.mainRoot }, 'finalize')
@@ -155,7 +156,7 @@ export async function handleFinalize(opts, roots) {
     return emitBlockedOutput({ opts, code: 'BLOCKED_CRITERIA_DRIFT', reason: criteriaDrift.message, exitCode: EXIT.ACTION })
   }
   if (!isPlanBootstrapDocs) {
-    const specNoteCheck = ensureSpecImplNoteReady(implRoot, specRel, { currentHead, taskId, note: opts.note })
+    const specNoteCheck = ensureSpecImplNoteReady(implRoot, specRel, { currentHead, taskId, note: finalizeNote })
     if (!specNoteCheck.ok) {
       return emitBlockedOutput({ opts, code: specNoteCheck.code ?? 'BLOCKED_SPEC_IMPL_NOTE', reason: specNoteCheck.message, exitCode: EXIT.ACTION })
     }

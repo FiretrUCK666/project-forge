@@ -164,10 +164,10 @@ export function registerConvS1MergeCases(cases) {
         currentHead: 'abc1234',
         rawBody: 'Part of #169\nFixes #174\nPart of #200\nPart of #200\n补充描述',
       })
-      const matches174 = prBody.match(/Fixes #174\b/g) ?? []
-      const matches169 = prBody.match(/Part of #169\b/g) ?? []
+      const matches174 = prBody.match(/Fixes https:\/\/github\.com\/acme\/m827\/issues\/174\b/g) ?? []
+      const matches169 = prBody.match(/Part of https:\/\/github\.com\/acme\/m827\/issues\/169\b/g) ?? []
       const matches200 = prBody.match(/Part of #200\b/g) ?? []
-      if (matches174.length !== 1 || matches169.length !== 1 || matches200.length !== 1 || /Fixes #169\b/.test(prBody) || !prBody.includes('补充描述')) {
+      if (matches174.length !== 1 || matches169.length !== 1 || matches200.length !== 1 || /Fixes (?:#169\b|https:\/\/github\.com\/acme\/m827\/issues\/169\b)/.test(prBody) || !prBody.includes('补充描述')) {
         return `PR 正文未正确去重 Issue 引用：\n${prBody}`
       }
 

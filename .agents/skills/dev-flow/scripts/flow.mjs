@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 import { emitBlockedOutput, flushAndExit, hasSkillSupport, parseStandardCli, printNextStep, validateCrossRepoTarget, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines } from '../../lib/concurrency-radar.mjs'
-import { EXIT } from '../../lib/exit-codes.mjs'
+import { EXIT, exitCodeForBlocked } from '../../lib/exit-codes.mjs'
 import { isMainModule, resolveRepoRoots } from '../../lib/git.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
 import { detectGateWeakening } from '../../lib/static-gates.mjs'
@@ -50,12 +50,12 @@ function printHelp() {
     '  milestone <create|list|assign|close> [--milestone <N|标题|URL>] [--title "<标题>"] [--description "<描述>"] [--due <ISO>] [--issue <N>] [--pr <N>] [--task <id>] [--state open|closed|all] [--json]',
     '  claim     [--task <id>] [--issue <N>] [--agent <id>] [--takeover --reason "<原因>"] [--json]',
     '  release   [--task <id>] [--issue <N>] [--agent <id>] [--reason "<原因>"] [--json]',
-    '  finalize  [--task <id>] [--note <text>] [--strict-sync] [--no-tdd] [--include-master-prd] [--skip-govern] [--json]',
+    '  finalize  [--task <id>] [--note <text> | --note-file <path>] [--strict-sync] [--no-tdd] [--include-master-prd] [--skip-govern] [--json]',
     '  verify    [--task <id>] [--mode quick|smoke|full|gate] [--inner] [--timeout <ms>] [--target <file>] [--cmd <custom>] [--e2e-evidence <text>] [--visual-evidence <text>] [--artifact <path>] [--visual-checked] [--visual-blocked-reason <text>] [--human-approved] [--skip-edit-gate] [--skip-govern] [--json]',
-    '  submit    [--task <id>] [--agent <id>] [--note <text>] [--host-mode <multi-agent|single-session>] [--human-approved] [--draft] [--new-pr] [--offline] [--reset-review-slot] [--json]',
+    '  submit    [--task <id>] [--agent <id>] [--note <text> | --note-file <path>] [--host-mode <multi-agent|single-session>] [--human-approved] [--draft] [--new-pr] [--offline] [--reset-review-slot] [--json]',
     '  rework    [--task <id>] [--reopen --reason "<原因>"] [--rebut "<findingId>: <reason>"] [--json]',
     '  sync      [--task <id>] [--onto <branch>] [--probe-auth] [--json]',
-    '  merge     [--task <id>] [--reviewer-id <id>] [--method merge|squash|rebase] [--note <text>] [--human-approved] [--reason <text>] [--skip-govern] [--json]',
+    '  merge     [--task <id>] [--reviewer-id <id>] [--method merge|squash|rebase] [--note <text> | --note-file <path>] [--human-approved] [--reason <text>] [--skip-govern] [--json]',
     '  cleanup   [--task <id>] [--preview-hash <hash>] [--confirm] [--only-review-worktree|--keep-worktree] [--keep-local-branch] [--keep-remote-branch] [--keep-branch] [--force] [--allow-outbound <路径>] [--skip-govern] [--json]',
     '  status    [--task <id>] [--all] [--json]',
     '  abort     [--task <id>] [--confirm] [--keep-branch] [--force] [--allow-outbound <路径>] [--json]',
@@ -82,7 +82,7 @@ async function main(argv) {
       valueFlags: [
         'task', 'slug', 'case', 'files', 'external-pr', 'pr', 'issue', 'issues', 'base',
         'branch', 'clone-choice', 'fork-url', 'pr-ref', 'todo', 'spec', 'prd',
-        'agent', 'note', 'mode', 'timeout', 'target', 'cmd', 'e2e-evidence', 'visual-evidence', 'title', 'body', 'body-file', 'comment', 'state',
+        'agent', 'note', 'note-file', 'mode', 'timeout', 'target', 'cmd', 'e2e-evidence', 'visual-evidence', 'title', 'body', 'body-file', 'comment', 'state',
         'labels', 'method', 'reason', 'into', 'after', 'onto', 'tasks', 'enqueue', 'action', 'focus',
         'milestone', 'due', 'due-on', 'description',
         'feature-ref', 'decision', 'rationale', 'rationale-file', 'duplicate-of', 'context-basis',
@@ -125,12 +125,12 @@ async function main(argv) {
     return crossRepoCheck.exitCode
   }
 
-  // 按子命令收窄：提审与返工分支的正文由脚本生成，不接受调用方传入 --body/--body-file/--comment（submit 放行 --note 作为返工说明）。
-  if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || (sub !== 'submit' && opts.note !== undefined))) {
+  // 按子命令收窄：提审与返工分支的正文由脚本生成，不接受调用方传入 --body/--body-file/--comment（submit 放行 --note/--note-file 作为工程说明）。
+  if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || (sub !== 'submit' && (opts.note !== undefined || opts['note-file'] !== undefined)))) {
     return emitBlockedOutput({
       opts,
       code: 'BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER',
-      reason: 'submit/rework 的提案正文由账本、模板与实证记录确定性生成，不接受 --body / --comment（rework 亦不接受 --note）。想改正文里的事实，就去改账本与实证记录本身；想改标题，用 --title。',
+      reason: 'submit/rework 的提案正文由账本、模板与实证记录确定性生成，不接受 --body / --comment（rework 亦不接受 --note / --note-file）。想改正文里的事实，就去改账本与实证记录本身；想改标题，用 --title。',
       exitCode: EXIT.USAGE,
     }).exitCode
   }
@@ -258,6 +258,11 @@ async function main(argv) {
 
     throw new Error(`未知子命令：${sub}`)
   } catch (err) {
+    if (err?.code) {
+      const code = String(err.code)
+      const exitCode = Number.isInteger(err.exitCode) ? err.exitCode : exitCodeForBlocked(code)
+      return emitBlockedOutput({ opts, code, reason: err.message, exitCode }).exitCode
+    }
     process.stderr.write(`flow 错误：${err instanceof Error ? err.message : String(err)}\n`)
     return 1
   }

@@ -250,7 +250,7 @@ function resolveFaultInjectionSummary(opts = {}, ledger = {}) {
   if (fr && fr.restoredAt) {
     return `已通过两阶段故障注入与干净还原（round=${fr.round ?? '-'}, failed=${fr.failedCmd ?? 'injected'}, restoredAt=${fr.restoredAt}）`
   }
-  return '未触及高风险路径或未附额外故障注入摘要'
+  return '本次变更不触及高风险/单向门边界，免故障注入'
 }
 
 function collectReviewEvidenceArtifacts({ mainRoot, workTreeRoot = null, gitDir = null, ledger = {}, round = null, artifacts = [], opts = {} } = {}) {

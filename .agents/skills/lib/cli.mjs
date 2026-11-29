@@ -4,8 +4,8 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），供 kit/skills/ 下全部脚本共用。
  */
 
-import { existsSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { EXIT } from './exit-codes.mjs'
 import { canonicalPath, posixPath, readTextSafe, samePath, writeAtomic } from './git-core.mjs'
@@ -69,6 +69,67 @@ export function assertNoAsciiControlChars(value, fieldLabel = '文本内容') {
     throw err
   }
   return value
+}
+
+/**
+ * 统一读取成对的自由文本与 UTF-8 文件 CLI 参数（默认 `--note` / `--note-file`）：
+ * - 同时非空时 fail-closed 抛 `BLOCKED_CONFLICTING_TEXT_FLAGS`（退出码 2）；
+ * - 显式静态键读取点适配 `cli-parity.mjs`，全路径统一执行 `\r\n -> \n` 与 C0 控制字符校验。
+ */
+export function resolveTextOrFileOption(baseRoot, opts, {
+  textKey = 'note',
+  fileKey = 'note-file',
+  fallbackKeys = [],
+  label = '--note',
+} = {}) {
+  const rawText = textKey === 'note' ? opts?.note : opts?.[textKey]
+  const rawFile = fileKey === 'note-file' ? opts?.['note-file'] : opts?.[fileKey]
+  const hasText = rawText !== undefined && rawText !== null && String(rawText).trim() !== ''
+  const hasFile = rawFile !== undefined && rawFile !== null && String(rawFile).trim() !== ''
+  if (hasText && hasFile) {
+    throw Object.assign(new Error(`BLOCKED_CONFLICTING_TEXT_FLAGS: ${label} 与 --${fileKey} 互斥，请仅传入其中一项。`), {
+      code: 'BLOCKED_CONFLICTING_TEXT_FLAGS',
+      exitCode: EXIT.USAGE,
+    })
+  }
+  if (hasFile) {
+    const filePathStr = String(rawFile).trim()
+    const abs = isAbsolute(filePathStr) ? filePathStr : resolve(baseRoot || process.cwd(), filePathStr)
+    if (!existsSync(abs)) {
+      throw Object.assign(new Error(`FILE_NOT_FOUND: --${fileKey} 指定的文件不存在：${abs}`), {
+        code: 'FILE_NOT_FOUND',
+        exitCode: EXIT.ACTION,
+      })
+    }
+    let rawContent
+    try {
+      rawContent = readFileSync(abs, 'utf8')
+    } catch (cause) {
+      throw Object.assign(new Error(`FILE_UNREADABLE: 无法读取 --${fileKey} 指定的文件：${abs}（${cause?.message ?? cause}）`), {
+        code: 'FILE_UNREADABLE',
+        exitCode: EXIT.ACTION,
+      })
+    }
+    const normalized = rawContent.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+    assertNoAsciiControlChars(normalized, `--${fileKey}`)
+    return normalized.trim()
+  }
+  let chosen = hasText ? String(rawText) : ''
+  let chosenLabel = label
+  if (!chosen && Array.isArray(fallbackKeys)) {
+    for (const fk of fallbackKeys) {
+      const v = opts?.[fk]
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        chosen = String(v)
+        chosenLabel = `--${fk}`
+        break
+      }
+    }
+  }
+  if (!chosen) return ''
+  const normalized = chosen.replace(/\r\n/g, '\n')
+  assertNoAsciiControlChars(normalized, chosenLabel)
+  return normalized.trim()
 }
 
 export function getKnownKitSkills(kitDir) {

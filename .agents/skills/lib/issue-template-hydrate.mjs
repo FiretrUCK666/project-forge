@@ -268,19 +268,10 @@ function formatDocRefsValue(rawDocRefs) {
 }
 
 function buildSectionValues(fields = {}) {
-  const metaParts = [
-    fields.caseType ? `Case ${fields.caseType}` : null,
-    fields.source ? `source=${fields.source}` : null,
-    fields.tier ? `tier=${fields.tier}` : null,
-    fields.taskId ? `task=${fields.taskId}` : null,
-    fields.category ? `category=${fields.category}` : null,
-    fields.severity ? `severity=${String(fields.severity).toLowerCase()}` : null,
-  ].filter(Boolean)
-
   const summary = normalizeEscapedNewlines(
     fields.summary || fields.context || fields.problem || '',
   ).trim()
-  const actualLines = [metaParts.length > 0 ? metaParts.join(' | ') : null, summary || null].filter((x) => x !== null)
+  const actualLines = [summary || null].filter((x) => x !== null)
   if (fields.findingsSummary) actualLines.push('', normalizeEscapedNewlines(fields.findingsSummary).trim())
   if (fields.baseline) actualLines.push('', `- 已核实基线：${normalizeEscapedNewlines(fields.baseline).trim()}`)
   if (fields.limitations) actualLines.push(`- 已知局限：${normalizeEscapedNewlines(fields.limitations).trim()}`)
@@ -303,6 +294,9 @@ function buildSectionValues(fields = {}) {
 
   const impactLines = []
   if (fields.impact) impactLines.push(normalizeEscapedNewlines(fields.impact).trim())
+  if (fields.severity && !/(?:severity\s*[:：=]|严重度|严重级别|\b(?:critical|high|medium|low)\b)/i.test(impactLines.join('\n'))) {
+    impactLines.push(`- 严重度：${String(fields.severity).toLowerCase()}`)
+  }
   if (fields.severityBasis) impactLines.push(`- 严重度依据：${normalizeEscapedNewlines(fields.severityBasis).trim()}`)
   if (impactLines.length > 0 && files.length > 0 && !impactLines.some((l) => files.some((f) => l.includes(f)))) {
     impactLines.push(`- 涉及路径：${files.slice(0, 12).map((f) => `\`${f}\``).join('、')}`)

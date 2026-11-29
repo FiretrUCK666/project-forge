@@ -132,7 +132,9 @@ export function renderReviewSection({
         const crit = critIds.length > 0 ? ` · 标准: ${critIds.join(', ')}` : ''
         lines.push(`${idx + 1}. **[${m.id}] \`${formatBlockerLoc(m)}\`**（fp: \`${m.fingerprint}\`${crit}）`)
         lines.push(`   - **问题与实证**：${m.summary}`)
+        if (m.repro) lines.push(`   - **复现与漏测原因**：${m.repro}`)
         if (m.rootCause) lines.push(`   - **根因**：${m.rootCause}`)
+        if (m.impact) lines.push(`   - **影响**：${m.impact}`)
         if (m.fixHint) lines.push(`   - **建议修法**：${m.fixHint}`)
       })
     } else {

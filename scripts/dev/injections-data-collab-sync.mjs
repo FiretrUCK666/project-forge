@@ -110,8 +110,8 @@ export const INJECTIONS_COLLAB_SYNC = [
     what: 'doc-comments.mjs: 返工 submit 评论漏渲染返工说明',
     file: 'kit/skills/lib/doc-comments.mjs',
     alsoDropIn: ['.agents/skills/lib/doc-comments.mjs'],
-    from: '      ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),',
-    to: '      ...(false && cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),',
+    from: "    const rwNarr = splitNarrativeLines([\n      ['返工说明', '返工说明', cleanReworkSummary],",
+    to: "    const rwNarr = splitNarrativeLines([\n      ['返工说明', '返工说明', ''],",
     expect: 'C9 扩展：审查评论内联实证/安全扫描/人话补充、返工实证提交、PR 最新状态轮转与外部他人 PR 正文零篡改',
   },
   {
@@ -125,11 +125,11 @@ export const INJECTIONS_COLLAB_SYNC = [
   },
   {
     id: 'I_CS14',
-    what: 'flow.mjs: 对 submit 误拦 --note 导致返工说明经 CLI 不可达',
+    what: 'flow.mjs: 对 submit 误拦 --note/--note-file 导致工程说明经 CLI 不可达',
     file: 'kit/skills/dev-flow/scripts/flow.mjs',
     alsoDropIn: ['.agents/skills/dev-flow/scripts/flow.mjs'],
-    from: 'if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts[\'body-file\'] !== undefined || opts.comment !== undefined || (sub !== \'submit\' && opts.note !== undefined))) {',
-    to: 'if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts[\'body-file\'] !== undefined || opts.comment !== undefined || opts.note !== undefined)) {',
+    from: "if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || (sub !== 'submit' && (opts.note !== undefined || opts['note-file'] !== undefined)))) {",
+    to: "if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || opts.note !== undefined || opts['note-file'] !== undefined)) {",
     expect: 'C9 扩展：审查评论内联实证/安全扫描/人话补充、返工实证提交、PR 最新状态轮转与外部他人 PR 正文零篡改',
   },
   {

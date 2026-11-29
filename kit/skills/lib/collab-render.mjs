@@ -39,6 +39,15 @@ export function formatLinkedChangeLine({
   return `- **${label}**：${ref}`
 }
 
+/** 双形态自由叙事渲染单源：单行输出紧凑列表项，多行输出独立标题小节（供评论与 PR 最新状态共用）。 */
+export function renderNarrativeField(label, heading, text, headingPrefix = '####') {
+  const clean = String(text ?? '').replace(/\r\n/g, '\n').trim()
+  if (!clean) return []
+  if (!clean.includes('\n')) return [`- **${label}**：${clean}`]
+  const prefix = String(headingPrefix ?? '####').trim() || '####'
+  return ['', `${prefix} ${heading || label}`, '', clean]
+}
+
 /** 无损安全化 Markdown 表格单元格：仅折行并转义未转义竖线，零字符硬截断。 */
 export function sanitizeLosslessCell(raw) {
   return String(raw ?? '')

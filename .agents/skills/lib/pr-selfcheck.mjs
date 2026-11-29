@@ -94,7 +94,6 @@ export function sanitizeRichIssueTitle(rawTitle, { maxTitleLen = 80 } = {}) {
   if (!s.trim()) return ''
   s = s
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
-    .replace(/\\r\\n|\\r|\\n/g, ' ')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/<!--|-->/g, ' ')
     .replace(/<\/?(?:details|summary)\b[^>]*>/gi, ' ')
@@ -118,6 +117,10 @@ export function sanitizeRichIssueTitle(rawTitle, { maxTitleLen = 80 } = {}) {
       return ''
     }
   }
+
+  // 路径脱敏完成后再折叠残余字面量换行，防止 Windows 盘符路径内以 \r/\n 开头的目录段被提前拆碎。
+  s = s.replace(/\\r\\n|\\r|\\n/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!s) return ''
 
   s = balanceInlineBackticks(s).replace(/\s+/g, ' ').trim()
   if (!s) return ''
@@ -181,6 +184,12 @@ export function formatRichIssueRef({
     explicitUrl: url,
   })
   const safeTitle = sanitizeRichIssueTitle(title, { maxTitleLen })
+
+  if (provider?.unfurlsBareIssueUrl === true) {
+    if (webUrl) return cleanKw ? `${cleanKw} ${webUrl}` : webUrl
+    if (safeTitle) return `${prefix}（${safeTitle}）`
+    return prefix
+  }
 
   if (safeTitle && webUrl) return `${prefix} — [${safeTitle}](${webUrl})`
   if (webUrl) return `${prefix} — ${webUrl}`

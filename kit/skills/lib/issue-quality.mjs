@@ -228,6 +228,9 @@ export function extractPlanDocContext(repoRoot, docPaths = [], opts = {}) {
   const seenOutOfScope = new Set()
   let title = ''
   let summary = ''
+  const backgroundLines = []
+  const seenBackground = new Set()
+  let expected = ''
 
   for (const ref of list) {
     const resolved = resolveDocOnDisk(repoRoot, mainRoot, ref)
@@ -260,6 +263,46 @@ export function extractPlanDocContext(repoRoot, docPaths = [], opts = {}) {
           const firstLine = bgSec.text.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('|') && !l.startsWith('#'))
           if (firstLine) summary = firstLine.replace(/^[-*]\s+/, '').trim()
         }
+      }
+    }
+
+    if (backgroundLines.length === 0) {
+      const bgSecs = findMatchingSections(sections, ['真实业务痛点', '背景与边界声明', '要解决的问题', '背景', '要做什么'])
+      for (const sec of bgSecs) {
+        for (const info of scanLines(sec.text)) {
+          if (info.inFence) continue
+          const ln = info.line.trim()
+          if (!ln || ln.startsWith('|') || ln.startsWith('#') || /^(?:[-*_]\s*){3,}$/.test(ln)) continue
+          if (/^-\s+\*\*(?:本期不做|不改什么|不在本次范围|非目标)\*\*\s*[:：]/.test(ln)) continue
+          const stripped = ln.replace(/^(?:[-*+]|\d+\.)\s+/, '').trim()
+          if (stripped.length < 4 || isStubValue(stripped)) continue
+          const norm = stripped.replace(/\s+/g, ' ').toLowerCase()
+          if (seenBackground.has(norm)) continue
+          seenBackground.add(norm)
+          backgroundLines.push(`- ${stripped}`)
+          if (backgroundLines.length >= 4) break
+        }
+        if (backgroundLines.length >= 4) break
+      }
+      if (backgroundLines.length === 0) {
+        const whatMatch = /^-\s+\*\*要改什么\*\*\s*[:：]\s*(.+)$/m.exec(body)
+        if (whatMatch && !isStubValue(whatMatch[1])) backgroundLines.push(`- ${whatMatch[1].trim()}`)
+      }
+    }
+    if (!expected) {
+      const expSec = findMatchingSections(sections, ['设计方案与契约变更', '期望与方案', '方案概述', '方案'])[0]
+      if (expSec) {
+        const expLines = []
+        for (const info of scanLines(expSec.text)) {
+          if (info.inFence) continue
+          const ln = info.line.trim()
+          if (!ln || ln.startsWith('|') || ln.startsWith('#') || /^(?:[-*_]\s*){3,}$/.test(ln)) continue
+          const stripped = ln.replace(/^(?:[-*+]|\d+\.)\s+/, '').trim()
+          if (stripped.length < 4 || isStubValue(stripped)) continue
+          expLines.push(`- ${stripped}`)
+          if (expLines.length >= 3) break
+        }
+        if (expLines.length > 0) expected = expLines.join('\n')
       }
     }
 
@@ -313,6 +356,8 @@ export function extractPlanDocContext(repoRoot, docPaths = [], opts = {}) {
     invalidDocRefs,
     title,
     summary,
+    background: backgroundLines.join('\n'),
+    expected: expected || summary,
     files: [...filesSet],
     outOfScope: outOfScopeLines.slice(0, 6).join('\n'),
     criteria: [...criteria],

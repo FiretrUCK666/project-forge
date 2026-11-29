@@ -12,7 +12,8 @@
 import { existsSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-import { flushAndExit, formatNextStepLines, parseStandardCli, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, flushAndExit, formatNextStepLines, parseStandardCli, withNextSteps } from '../../lib/cli.mjs'
+import { exitCodeForBlocked } from '../../lib/exit-codes.mjs'
 import { projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { evaluateCoupledSync, parseCoupledSyncRules } from '../../lib/docs.mjs'
@@ -82,7 +83,7 @@ function printHelp() {
     '  --task <id> --round <N> --verdict pass|changes --reviewer-id <id> --review-token <token>',
     '  [--implementer-id <id>] [--must-fix <textOrJson>...] [--should-fix <text>...]',
     '  [--pre-existing <text>...] [--disposition "<idOrFp>:<outcome>"...]',
-    '  [--rebut-accepted <idOrFp>...] [--resolved <idOrFp>...] [--fault-injection <text>] [--summary <text>] [--note <text>] [--comment <text>]',
+    '  [--rebut-accepted <idOrFp>...] [--resolved <idOrFp>...] [--fault-injection <text>] [--summary <text>] [--note <text> | --note-file <path>] [--comment <text>]',
     '  [--enforce-gates] [--no-enforce-gates] [--evidence <text>] [--artifact <path>]... [--e2e-evidence <text>] [--visual-blocked-reason <text>] [--visual-checked] [--visual-evidence <text>] [--no-escalate --reason <text>] [--human-approved] [--reason <text>]',
     '',
     `Exit Codes: 0=ok, 1=error, 2=usage/self-review, ${EXIT.FACT}=BLOCKED_EMPIRICAL_FIRST/DIRTY_RESIDUE/UNTRUSTED_HAZARD, ${EXIT.HUMAN}=STOP_LOSS_ESCALATE`,
@@ -346,7 +347,7 @@ async function main(argv = process.argv.slice(2)) {
         'worktree', 'base', 'head', 'task', 'pr', 'external-pr', 'issue', 'round',
         'review-token', 'phase',
         'verdict', 'reviewer-id', 'implementer-id', 'fault-injection', 'criteria-status',
-        'summary', 'note', 'comment', 'reason', 'e2e-evidence', 'visual-evidence', 'visual-blocked-reason', 'agent', 'evidence',
+        'summary', 'note', 'note-file', 'comment', 'reason', 'e2e-evidence', 'visual-evidence', 'visual-blocked-reason', 'agent', 'evidence',
       ],
       multiFlags: ['cmd', 'artifact', 'must-fix', 'should-fix', 'pre-existing', 'disposition', 'rebut-accepted', 'resolved'],
       usageHint: `review-pack.mjs [${SUBCOMMANDS.join('|')}] [dir] [options]`,
@@ -689,6 +690,11 @@ async function main(argv = process.argv.slice(2)) {
     }
     return EXIT.OK
   } catch (err) {
+    if (err?.code) {
+      const code = String(err.code)
+      const exitCode = Number.isInteger(err.exitCode) ? err.exitCode : exitCodeForBlocked(code)
+      return emitBlockedOutput({ opts, code, reason: err.message, exitCode }).exitCode
+    }
     process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
     return EXIT.ACTION
   }

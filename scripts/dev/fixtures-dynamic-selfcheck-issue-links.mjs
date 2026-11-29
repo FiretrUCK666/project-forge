@@ -383,7 +383,7 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
         return `local-only 未从本地工单解析标题并降级：\n${localBody}`
       }
 
-      // 2) Fork 跨仓 + 含点号多段 slug 去重 rawBody 富链接
+      // 2) Fork 跨仓 + 含点号多段 slug 去重 rawBody 富链接（GitHub unfurlsBareIssueUrl 输出裸上游 URL，非 unfurl 远端保持富链接）
       const forkBody = hydratePrTemplateBody({
         repoRoot: dir,
         taskId: 'fork-t2',
@@ -400,21 +400,33 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
         changedFiles: ['src/x.mjs'],
         rawBody: 'Fixes my.org/my.repo#279 — [旧重复行](https://github.com/my.org/my.repo/issues/279)\n保留手写说明',
       })
-      const refMatches = forkBody.match(/Fixes my\.org\/my\.repo#279/g) ?? []
-      if (refMatches.length !== 1 || !forkBody.includes('Fixes my.org/my.repo#279 — [跨仓富链接标题](https://github.com/my.org/my.repo/issues/279)') || !forkBody.includes('保留手写说明')) {
-        return `Fork 跨仓富链接或 rawBody 去重异常：\n${forkBody}`
+      const refMatches = forkBody.match(/Fixes https:\/\/github\.com\/my\.org\/my\.repo\/issues\/279/g) ?? []
+      if (refMatches.length !== 1 || !forkBody.includes('保留手写说明')) {
+        return `GitHub Fork 跨仓裸 URL 卡片或 rawBody 去重异常：\n${forkBody}`
+      }
+      const glForkRef = formatRichIssueRef({
+        number: 279, title: '跨仓富链接标题', providerId: 'gitlab',
+        repoSlug: 'me/my.repo', crossRepoSlug: 'my.org/my.repo', keyword: 'Fixes',
+      })
+      if (glForkRef !== 'Fixes my.org/my.repo#279 — [跨仓富链接标题](https://gitlab.com/my.org/my.repo/-/issues/279)') {
+        return `非 unfurl 远端跨仓富链接退化异常：${glForkRef}`
       }
 
-      // 3) 四类评论：带上下文输出富链接，缺上下文向后兼容裸 #N
+      // 3) 四类评论：GitHub 输出裸 Issue URL 原生卡片、非 unfurl 远端输出富链接、缺上下文向后兼容裸 #N
       const issueContext = [{ number: 284, title: '动态自查与富链接' }]
       const remoteTarget = { providerId: 'github', repoSlug: 'acme/app', host: 'github.com' }
-      const expectedRich = '#284 — [动态自查与富链接](https://github.com/acme/app/issues/284)'
+      const expectedGhBare = 'https://github.com/acme/app/issues/284'
       const claimRich = buildClaimComments({ action: 'takeover', taskId: 't', issues: [284], issueContext, remoteTarget, prNumber: 10 })
       const submitRich = buildSubmitComments({ round: 1, shortHead: 'abc1234', branch: 'feat/a', verifiedCmd: 'npm test', linkedIssues: [284], issueContext, remoteTarget })
       const mergeRich = buildMergeComments({ prNumber: 10, branch: 'feat/a', baseBranch: 'main', linkedIssues: [284], issueContext, remoteTarget })
       const reviewRich = renderReviewSection({ round: 1, verdict: 'pass', headSha: 'abc1234', linkedIssues: [284], issueContext, remoteTarget })
       for (const [name, txt] of [['claim', claimRich.prCommentBody], ['submit', submitRich.prCommentBody], ['merge', mergeRich.prCommentBody], ['review', reviewRich]]) {
-        if (!txt.includes(`- **关联 Issue**：${expectedRich}`)) return `${name} 评论未渲染富链接：\n${txt}`
+        if (!txt.includes(`- **关联 Issue**：${expectedGhBare}`)) return `${name} GitHub 评论未渲染裸 URL 卡片：\n${txt}`
+      }
+      const glRemote = { providerId: 'gitlab', repoSlug: 'acme/app', host: 'gitlab.com' }
+      const glSubmit = buildSubmitComments({ round: 1, shortHead: 'abc1234', branch: 'feat/a', verifiedCmd: 'npm test', linkedIssues: [284], issueContext, remoteTarget: glRemote })
+      if (!glSubmit.prCommentBody.includes('- **关联 Issue**：#284 — [动态自查与富链接](https://gitlab.com/acme/app/-/issues/284)')) {
+        return `非 unfurl 远端评论未保留富链接：\n${glSubmit.prCommentBody}`
       }
       const compatList = formatRichIssueRefList([284, 285])
       if (compatList !== '#284, #285') return `无上下文向后兼容格式破坏：${compatList}`
@@ -438,8 +450,8 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
         prNumber: 10, actor: 'impl-a', branch: 'feat/a', takeover: true, reason: '交接',
       })
       const prPost = posted.find((p) => p.isPr === true)
-      if (!prPost || !prPost.body.includes(expectedRich)) {
-        return `RemoteApiBackend.claimTask takeover PR 评论未透传富链接：${JSON.stringify(prPost)}`
+      if (!prPost || !prPost.body.includes(expectedGhBare)) {
+        return `RemoteApiBackend.claimTask takeover PR 评论未透传裸 URL 卡片：${JSON.stringify(prPost)}`
       }
       return true
     } finally {

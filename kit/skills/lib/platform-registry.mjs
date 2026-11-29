@@ -97,6 +97,7 @@ export const GENERIC_GIT_PROVIDER = Object.freeze({
   label: 'Generic Git Remote',
   mrRefPattern: null,
   prRefPrefix: '#',
+  sharedIssuePrNumberSpace: true,
   defaultApiBase: null,
   capabilities: NONE_CAPABILITIES,
 })
@@ -177,6 +178,7 @@ export const GITHUB_PROVIDER = Object.freeze({
   label: 'GitHub',
   mrRefPattern: 'refs/pull/{n}/head',
   prRefPrefix: '#',
+  sharedIssuePrNumberSpace: true,
   defaultApiBase: 'https://api.github.com',
   tokenEnvVars: Object.freeze(['GH_TOKEN', 'GITHUB_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -206,6 +208,7 @@ export const GITLAB_PROVIDER = Object.freeze({
   label: 'GitLab',
   mrRefPattern: 'refs/merge-requests/{n}/head',
   prRefPrefix: '!',
+  sharedIssuePrNumberSpace: false,
   defaultApiBase: 'https://gitlab.com/api/v4',
   tokenEnvVars: Object.freeze(['GITLAB_TOKEN', 'GL_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -235,6 +238,7 @@ export const GITCODE_PROVIDER = Object.freeze({
   label: 'GitCode',
   mrRefPattern: 'refs/merge-requests/{n}/head',
   prRefPrefix: '#',
+  sharedIssuePrNumberSpace: false,
   defaultApiBase: 'https://gitcode.com/api/v4',
   tokenEnvVars: Object.freeze(['GITCODE_TOKEN', 'GITLAB_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -264,6 +268,7 @@ export const GITEE_PROVIDER = Object.freeze({
   label: 'Gitee',
   mrRefPattern: 'refs/pull/{n}/head',
   prRefPrefix: '#',
+  sharedIssuePrNumberSpace: true,
   defaultApiBase: 'https://gitee.com/api/v5',
   tokenEnvVars: Object.freeze(['GITEE_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -293,6 +298,7 @@ export const GITEA_PROVIDER = Object.freeze({
   label: 'Gitea',
   mrRefPattern: 'refs/pull/{n}/head',
   prRefPrefix: '#',
+  sharedIssuePrNumberSpace: true,
   defaultApiBase: 'https://codeberg.org/api/v1',
   tokenEnvVars: Object.freeze(['GITEA_TOKEN', 'FORGEJO_TOKEN', 'CODEBERG_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -325,6 +331,7 @@ export function registerHostingProvider(provider) {
     id,
     mrRefPattern: provider.mrRefPattern ?? null,
     prRefPrefix: provider.prRefPrefix ?? '#',
+    sharedIssuePrNumberSpace: provider.sharedIssuePrNumberSpace !== false,
     defaultApiBase: provider.defaultApiBase ?? null,
     capabilities: Object.freeze({
       ...NONE_CAPABILITIES,

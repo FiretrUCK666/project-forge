@@ -26,6 +26,7 @@ import {
   parsePfStateTags,
   summarizeCommitChecks,
 } from './github-parse.mjs'
+import { assertWellFormedMarkdownBody, normalizeEscapedNewlinesSafe } from './markdown-scan.mjs'
 import {
   buildMultipartBody,
   platformHttpRequest,
@@ -36,6 +37,13 @@ import {
 import { NONE_CAPABILITIES, getHostingProvider } from './platform-registry.mjs'
 
 const HEX_40_RE = /^([0-9a-f]{40})\s+/i
+
+function prepareWriteBody(raw, label, { trim = true } = {}) {
+  const norm = normalizeEscapedNewlinesSafe(raw)
+  const out = trim ? norm.trim() : norm
+  assertWellFormedMarkdownBody(out, label)
+  return out
+}
 
 /** 按平台方言构造标准鉴权与协议请求头（令牌绝不拼入 URL 查询串）。 */
 export function buildDialectAuthHeaders(providerId, token = null, { authType = 'pat' } = {}) {
@@ -299,7 +307,7 @@ export function createProviderClient({
     const slug = slugOf(repo)
     const cleanTitle = String(title ?? '').trim()
     if (!slug || !cleanTitle) return { ok: false, error: 'missing-repo-or-title' }
-    const normBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+    const normBody = prepareWriteBody(body, 'Issue 正文', { trim: true })
     const cleanLabels = Array.isArray(labels) ? labels.filter(Boolean).map(String) : []
     const msNum = Number(milestone)
     const payload = isGitLabLike
@@ -316,7 +324,7 @@ export function createProviderClient({
       : { repo: slugOf(arg1), number: maybeNumber, body: maybeBody }
     const num = Number(cfg.number)
     if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body == null) return { ok: false, error: 'missing-repo-number-or-body' }
-    const normBody = String(cfg.body).replace(/\r\n/g, '\n')
+    const normBody = prepareWriteBody(cfg.body, 'Issue 正文', { trim: false })
     const res = isGitLabLike
       ? await apiCall('PUT', `${basePathOf(cfg.repo)}/issues/${num}`, { body: { description: normBody } })
       : await apiCall('PATCH', `${basePathOf(cfg.repo)}/issues/${num}`, { body: { body: normBody } })
@@ -400,7 +408,7 @@ export function createProviderClient({
   const createPrImpl = async ({ targetRepo, repo, head, base, title, body = '', draft = false } = {}) => {
     const slug = slugOf(targetRepo ?? repo)
     if (!slug || !head || !base) return { ok: false, error: 'missing-pr-params' }
-    const normBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+    const normBody = prepareWriteBody(body, 'PR 正文', { trim: true })
     const res = isGitLabLike
       ? await apiCall('POST', `${basePathOf(slug)}/merge_requests`, {
           body: { source_branch: head, target_branch: base, title: draft ? `Draft: ${title}` : title, description: normBody },
@@ -434,7 +442,7 @@ export function createProviderClient({
       : { repo: slugOf(arg1), number: maybeNumber, body: maybeBody }
     const num = Number(cfg.number)
     if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body == null) return { ok: false, error: 'missing-repo-number-or-body' }
-    const normBody = String(cfg.body).replace(/\r\n/g, '\n')
+    const normBody = prepareWriteBody(cfg.body, 'PR 正文', { trim: false })
     const res = isGitLabLike
       ? await apiCall('PUT', `${basePathOf(cfg.repo)}/merge_requests/${num}`, { body: { description: normBody } })
       : await apiCall('PATCH', `${basePathOf(cfg.repo)}/pulls/${num}`, { body: { body: normBody } })
@@ -479,7 +487,7 @@ export function createProviderClient({
     const slug = slugOf(repo)
     const num = Number(number)
     if (!slug || !Number.isInteger(num) || num <= 0) return { ok: false, error: 'missing-repo-or-number' }
-    const normBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+    const normBody = prepareWriteBody(body, '评论正文', { trim: true })
     const hasState = statePayload && typeof statePayload === 'object' && Object.keys(statePayload).length > 0
     const fp = hasState ? computeWriteBackFingerprint(normBody, statePayload) : null
     const finalState = hasState ? { ...statePayload, writeBackFingerprint: statePayload.writeBackFingerprint ?? fp } : {}

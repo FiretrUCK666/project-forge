@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { execSafe } from './git.mjs'
 import { platformHttpRequest } from './platform-http.mjs'
-import { assertWellFormedMarkdownBody } from './markdown-scan.mjs'
+import { assertWellFormedMarkdownBody, normalizeEscapedNewlinesSafe } from './markdown-scan.mjs'
 import {
   DEFAULT_GITHUB_CONCURRENCY, addLabelsWithEnsureAndReadback, closePrViaRest,
   createLabelViaApi, mapWithConcurrency, normalizeLabelList,
@@ -246,7 +246,7 @@ export function createGitHubClient({
       if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body === undefined || cfg.body === null) {
         return { ok: false, error: 'missing-repo-number-or-body' }
       }
-      const normalizedBody = String(cfg.body).replace(/\r\n/g, '\n')
+      const normalizedBody = normalizeEscapedNewlinesSafe(cfg.body)
       assertWellFormedMarkdownBody(normalizedBody, 'Issue 正文')
       if (tier === 'gh-cli' || tier === 'node-https-token') {
         const res = tier === 'gh-cli'
@@ -337,7 +337,7 @@ export function createGitHubClient({
     },
 
     async postComment({ repo, number, body, statePayload = {}, deduplicate = true, existingComments = null } = {}) {
-      const normalizedBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+      const normalizedBody = normalizeEscapedNewlinesSafe(body).trim()
       assertWellFormedMarkdownBody(normalizedBody, '评论正文')
       const hasState = statePayload && typeof statePayload === 'object' && Object.keys(statePayload).length > 0
       const fp = hasState ? computeWriteBackFingerprint(normalizedBody, statePayload) : null
@@ -431,7 +431,7 @@ export function createGitHubClient({
     },
 
     async createPr({ targetRepo, head, base, title, body, draft = false } = {}) {
-      const normalizedBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+      const normalizedBody = normalizeEscapedNewlinesSafe(body).trim()
       assertWellFormedMarkdownBody(normalizedBody, 'PR 正文')
       const [headOwner, headBranch] = String(head ?? '').includes(':') ? String(head).split(':') : [undefined, String(head ?? '')]
       const tryReuseConcurrent = async () => {
@@ -536,7 +536,7 @@ export function createGitHubClient({
       if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body === undefined || cfg.body === null) {
         return { ok: false, error: 'missing-repo-number-or-body' }
       }
-      const normalizedBody = String(cfg.body).replace(/\r\n/g, '\n')
+      const normalizedBody = normalizeEscapedNewlinesSafe(cfg.body)
       assertWellFormedMarkdownBody(normalizedBody, 'PR 正文')
       if (tier === 'gh-cli' || tier === 'node-https-token') {
         const res = tier === 'gh-cli'
@@ -554,7 +554,7 @@ export function createGitHubClient({
     async createIssue({ repo, title, body = '', labels = [], milestone = null } = {}) {
       const cleanTitle = String(title ?? '').trim()
       if (!repo || !cleanTitle) return { ok: false, error: 'missing-repo-or-title' }
-      const normalizedBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+      const normalizedBody = normalizeEscapedNewlinesSafe(body).trim()
       assertWellFormedMarkdownBody(normalizedBody, 'Issue 正文')
       const cleanLabels = normalizeLabelList(labels)
       const msVal = milestone?.number ?? milestone?.title ?? milestone

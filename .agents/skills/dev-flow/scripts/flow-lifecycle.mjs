@@ -553,11 +553,13 @@ export async function handleSubmit(opts, roots) {
     const submitDisplay = formatAttribution({ ...submitLayers, capabilities: localBackend.capabilities })
     const submitActorId = submitLayers.agent || submitLayers.account || undefined
     const isReworkLocal = deriveReworkState(ledger).isRework
+    const isHeadUpdateLocal = !isReworkLocal && Boolean(ledger.lastSubmittedHead)
+    const submitNote = String(opts.note ?? opts.comment ?? '').trim()
     const recentRebuts = (ledger.rebuts ?? []).slice(-3).map((r) => `${r.findingId}: ${r.reason}`).join('；')
     const { issueCommentBodyFor } = buildSubmitComments({
-      isRework: isReworkLocal, round: nextRound, shortHead: currentHead?.slice(0, 7) ?? 'unknown', actorDisplay: submitDisplay,
+      isRework: isReworkLocal, isHeadUpdate: isHeadUpdateLocal, round: nextRound, shortHead: currentHead?.slice(0, 7) ?? 'unknown', actorDisplay: submitDisplay,
       branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: null, linkedIssues: ledger.linkedIssues ?? [], recentRebuts,
-      artifacts: evidence?.artifacts ?? [], visual: evidence?.visual ?? null,
+      reworkSummary: submitNote, note: submitNote, artifacts: evidence?.artifacts ?? [], visual: evidence?.visual ?? null,
     })
     const baseState = {
       taskId, action: isReworkLocal ? 'rework-submitted' : actionFallback, round: nextRound, headSha: currentHead,
@@ -734,7 +736,7 @@ export async function handleSubmit(opts, roots) {
       ledger.prNumber = prResult.number
       ledger.prUrl = prResult.url ?? null
       ledger.prState = 'OPEN'
-      const { issueCommentBodyFor } = buildSubmitComments({ isRework: false, round: 1, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: prResult.number, prUrl: prResult.url, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null })
+      const { issueCommentBodyFor } = buildSubmitComments({ isRework: false, round: 1, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: prResult.number, prUrl: prResult.url, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], note: String(opts.note ?? opts.comment ?? '').trim(), artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null })
       for (const iss of ledger.linkedIssues ?? []) {
         commentResults.push({ target: `Issue #${iss}`, res: await backend.postComment({ repo: targetRepo, number: iss, body: issueCommentBodyFor(iss), statePayload: { taskId, action: 'pr-created', ...submitStateIdentity, prNumber: prResult.number, headSha: currentHead } }) })
       }

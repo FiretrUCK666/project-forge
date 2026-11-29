@@ -53,6 +53,7 @@ export class RemoteApiBackend {
     this.mainRoot = mainRoot
     this.gitDir = gitDir
     this.prRefPrefix = provider?.prRefPrefix ?? '#'
+    this.sharedIssuePrNumberSpace = provider?.sharedIssuePrNumberSpace ?? true
     this.capabilities = capabilities ?? provider?.capabilities ?? NONE_CAPABILITIES
     this.client = client ?? (pid === 'github'
       ? createGitHubClient({ cwd: mainRoot, repo: targetRepo, token })

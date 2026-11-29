@@ -10,12 +10,18 @@ import { join } from 'node:path'
 
 import { assertNoAsciiControlChars } from './cli.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
-import { removeSectionIfPresent, replaceSectionIfPresent, stripHtmlCommentsOutsideFences } from './markdown-scan.mjs'
+import {
+  normalizeEscapedNewlinesSafe,
+  removeSectionIfPresent,
+  replaceSectionIfPresent,
+  stripHtmlCommentsOutsideFences,
+} from './markdown-scan.mjs'
 import { ISSUE_TEMPLATE_DIRS, ISSUE_TEMPLATE_FILES } from './platform-registry.mjs'
 
+export { normalizeEscapedNewlinesSafe }
+
 export function normalizeEscapedNewlines(text) {
-  const s = String(text ?? '').replace(/\r\n/g, '\n')
-  return s.replace(/(?<![A-Za-z]:)\\n/g, '\n')
+  return normalizeEscapedNewlinesSafe(text)
 }
 
 function stripYamlFrontmatter(md) {
@@ -276,7 +282,6 @@ function buildSectionValues(fields = {}) {
   const scopeLines = []
   if (fields.scope) scopeLines.push(normalizeEscapedNewlines(fields.scope).trim())
   if (fields.taskId) scopeLines.push(`- 任务标识：\`${fields.taskId}\``)
-  if (docRefsFormatted) scopeLines.push(`- 关联文档：${docRefsFormatted.replace(/\n+/g, '、')}`)
   if (files.length > 0) {
     scopeLines.push(`- 涉及路径：${files.slice(0, 12).map((f) => `\`${f}\``).join('、')}`)
   }
@@ -290,6 +295,7 @@ function buildSectionValues(fields = {}) {
   const combinedImpact = impactLines.length > 0
     ? [...impactLines, ...(fields.scope ? [normalizeEscapedNewlines(fields.scope).trim()] : [])].join('\n').trim()
     : scopeLines.join('\n').trim()
+  const standaloneScope = impactLines.length > 0 ? '' : scopeLines.join('\n').trim()
 
   const extraLines = []
   if (fields.rootCause) extraLines.push(`- 根因与影响：${normalizeEscapedNewlines(fields.rootCause).trim()}`)
@@ -310,7 +316,7 @@ function buildSectionValues(fields = {}) {
     actual: actualLines.join('\n').trim(),
     expected,
     repro: reproParts.join('\n').trim(),
-    scope: scopeLines.join('\n').trim(),
+    scope: standaloneScope,
     impact: combinedImpact,
     extra: extraLines.join('\n').trim(),
     criteria: formatCriteriaLines(fields),
@@ -385,7 +391,9 @@ export function hydrateIssueBody(repoRoot, kind = 'feature', fields = {}, opts =
   replaceOrRemove(['补充信息', 'Additional Context', 'Additional context', '根因与影响'], sec.extra)
   replaceOrRemove(['验收标准', 'Acceptance Criteria'], sec.criteria)
   replaceOrRemove(['不在本次范围', 'Out of Scope'], sec.outOfScope)
-  replaceOrRemove(['关联的设计产物', 'Related Docs', 'Related Issues'], sec.docRefs)
+  const docRefsMatched = sec.docRefs
+    ? applyReplace(['关联的设计产物', 'Related Docs', 'Related Issues'], sec.docRefs)
+    : (md = removeSectionIfPresent(md, ['关联的设计产物', 'Related Docs', 'Related Issues']).text, false)
 
   if (matchedCount === 0) {
     const fallback = buildFallbackIssueBody(effectiveFields, sec).trimEnd()
@@ -398,9 +406,18 @@ export function hydrateIssueBody(repoRoot, kind = 'feature', fields = {}, opts =
       parts.push(rawExplicit)
     }
     md = parts.join('\n\n')
-  } else if (rawExplicit && !md.includes(rawExplicit)) {
-    const stripped = md.trimEnd()
-    md = stripped ? `${stripped}\n\n${rawExplicit}` : rawExplicit
+  } else {
+    if (rawExplicit && !md.includes(rawExplicit)) {
+      const stripped = md.trimEnd()
+      md = stripped ? `${stripped}\n\n${rawExplicit}` : rawExplicit
+    }
+    if (sec.docRefs && !docRefsMatched) {
+      const nextStepIdx = md.search(/^##\s+\[NEXT STEP\]/m)
+      const docRefSec = `## 关联的设计产物\n\n${sec.docRefs}`
+      md = nextStepIdx >= 0
+        ? `${md.slice(0, nextStepIdx).trimEnd()}\n\n${docRefSec}\n\n${md.slice(nextStepIdx).trimStart()}`
+        : `${md.trimEnd()}\n\n${docRefSec}`
+    }
   }
 
   if (effectiveFields.nextStep && !/\[NEXT STEP\]/.test(md)) {

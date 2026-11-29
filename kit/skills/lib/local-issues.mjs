@@ -443,6 +443,13 @@ export async function claimLocalIssue({
       ...(takeover && reason ? { reason } : {}),
     }
     const fp = computeWriteBackFingerprint(body, statePayload)
+    const dup = item.comments.find((c) => commentMatchesFp(c, fp))
+    if (dup) {
+      return {
+        ok: true, local: true, deduplicated: true, skipped: true, issue: item.number, action, assignees: item.assignees,
+        labels: item.labels, comment: { ok: true, deduplicated: true, skipped: true, id: dup.id, url: dup.url, verifiedReadback: true },
+      }
+    }
     const enriched = { ...statePayload, writeBackFingerprint: fp }
     const fullBody = `${body}\n\n<!-- pf-state:${JSON.stringify(enriched)} -->`
     const nextCommentId = (item.comments.reduce((m, c) => Math.max(m, Number(c?.id) || 0), 0)) + 1
@@ -509,6 +516,13 @@ export async function releaseLocalIssue({
       ...(reason ? { reason } : {}),
     }
     const fp = computeWriteBackFingerprint(body, statePayload)
+    const dup = item.comments.find((c) => commentMatchesFp(c, fp))
+    if (dup) {
+      return {
+        ok: true, local: true, deduplicated: true, skipped: true, issue: item.number, assignees: item.assignees,
+        labels: item.labels, comment: { ok: true, deduplicated: true, skipped: true, id: dup.id, url: dup.url, verifiedReadback: true },
+      }
+    }
     const fullBody = `${body}\n\n<!-- pf-state:${JSON.stringify({ ...statePayload, writeBackFingerprint: fp })} -->`
     const nextCommentId = (item.comments.reduce((m, c) => Math.max(m, Number(c?.id) || 0), 0)) + 1
     const now = new Date().toISOString()

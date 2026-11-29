@@ -136,7 +136,6 @@ export function buildClaimComments({
     ...(cleanTask ? [`- **任务**：\`${cleanTask}\``] : []),
     ...(cleanBranch ? [`- **分支**：\`${cleanBranch}\``] : []),
     ...(normAction === 'takeover' && prevText ? [`- **原认领人**：${prevText}`] : []),
-    ...(linkedChangeLine ? [linkedChangeLine] : []),
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
     ...(cleanReason ? [`- **原因**：${cleanReason}`] : []),
     `- **下一步**：${nextStepMap[normAction]}`,
@@ -152,10 +151,14 @@ export function buildClaimComments({
 export function buildSubmitComments({
   isRework = false, isHeadUpdate = false, round = 1, shortHead = 'HEAD', actorDisplay = '', branch,
   verifiedCmd, prNumber = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], recentRebuts = '',
-  reworkSummary = '', artifacts = [], visual = null,
+  reworkSummary = '', note = '', artifacts = [], visual = null,
 } = {}) {
   const cleanActor = String(actorDisplay ?? '').trim()
-  const cleanReworkSummary = sanitizeExternalCommentText(reworkSummary)
+  const rawRework = String(reworkSummary ?? '').trim()
+  const rawNote = String(note ?? '').trim()
+  const cleanReworkSummary = sanitizeExternalCommentText(rawRework || rawNote)
+  const cleanExtraReworkNote = (rawRework && rawNote && rawRework !== rawNote) ? sanitizeExternalCommentText(rawNote) : ''
+  const cleanNote = sanitizeExternalCommentText(rawNote || rawRework)
   const artList = Array.isArray(artifacts) ? artifacts : []
   const artLines = artList.length > 0 ? formatArtifactEvidenceLines({ records: artList, visual }) : []
   const artBlock = artLines.length > 0 ? ['', '#### 最新实证附件与对比', ...artLines, ''] : []
@@ -174,8 +177,8 @@ export function buildSubmitComments({
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
       ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
+      ...(cleanExtraReworkNote ? [`- **补充说明**：${cleanExtraReworkNote}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
-      ...(linkedChangeLine ? [linkedChangeLine] : []),
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
       ...artBlock,
       `- **下一步**：请新建独立审查上下文复核 Round ${round}（更新同一 PR）。`,
@@ -187,6 +190,7 @@ export function buildSubmitComments({
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
       ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
+      ...(cleanExtraReworkNote ? [`- **补充说明**：${cleanExtraReworkNote}`] : []),
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
       ...(linkedChangeLine ? [linkedChangeLine] : []),
       ...artBlock,
@@ -202,7 +206,7 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-      ...(linkedChangeLine ? [linkedChangeLine] : []),
+      ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
       ...artBlock,
       `- **下一步**：请独立审查上下文按最新 HEAD \`${shortHead}\` 复核 Round ${round}。`,
@@ -213,6 +217,7 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+      ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
       ...(linkedChangeLine ? [linkedChangeLine] : []),
       ...artBlock,
       `- **下一步**：等待 Round ${round} 独立审查复核（同轮 HEAD 已更新）。`,
@@ -225,7 +230,7 @@ export function buildSubmitComments({
     ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
     branchLine,
     `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-    ...(linkedChangeLine ? [linkedChangeLine] : []),
+    ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
     ...artBlock,
     '- **下一步**：请独立审查上下文执行双门核验与故障注入复核。',
@@ -239,6 +244,7 @@ export function buildSubmitComments({
     ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
     branchLine,
     `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
+    ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
     ...(linkedChangeLine ? [linkedChangeLine] : []),
     ...artBlock,
     '- **下一步**：等待 Round 1 独立审查复核。',
@@ -251,13 +257,14 @@ export function buildMergeComments({
   prNumber = null, prUrl = null, prRefPrefix = '#', branch, baseBranch, headSha = '', mergeCommit = '',
   reviewerId = null, reviewerDisplay = null,
   implementerDisplay = '', linkedIssues = [], humanApprovedReason = null,
-  bypassed = [],
+  bypassed = [], mergeNotes = '', note = '',
 } = {}) {
   const shortHead = headSha ? String(headSha).slice(0, 7) : ''
   const shortMerge = mergeCommit ? String(mergeCommit).slice(0, 7) : ''
   const issuesText = linkedIssues.map((n) => `#${n}`).join(', ')
   const cleanImpl = String(implementerDisplay ?? '').trim()
   const cleanReviewer = String(reviewerDisplay ?? (reviewerId ? formatAttribution({ agent: reviewerId }) : '')).trim()
+  const cleanMergeNote = sanitizeExternalCommentText(mergeNotes || note)
   const skipped = (Array.isArray(bypassed) ? bypassed : []).filter(Boolean)
   const cleanPrUrl = String(prUrl ?? '').trim()
   const branchText = branch ? `\`${branch}\`` : '`HEAD`'
@@ -281,7 +288,7 @@ export function buildMergeComments({
     cleanImpl
       ? `- **来源分支 / 实施人**：${branchText}${shortHead ? ` @ \`${shortHead}\`` : ''} · ${cleanImpl}`
       : `- **来源分支**：${branchText}${shortHead ? ` @ \`${shortHead}\`` : ''}`,
-    ...(linkedChangeLine ? [linkedChangeLine] : []),
+    ...(cleanMergeNote ? [`- **合并说明**：${cleanMergeNote}`] : []),
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
     '- **下一步**：核对待清理 Worktree 与分支清单，经维护者确认后执行清理收尾。',
   ].join('\n')
@@ -294,10 +301,38 @@ export function buildMergeComments({
     conclusion('并合并'),
     ...(shortMerge ? [`- **合并提交**：\`${shortMerge}\``] : []),
     ...(cleanImpl ? [`- **实施人**：${cleanImpl}`] : []),
+    ...(cleanMergeNote ? [`- **合并说明**：${cleanMergeNote}`] : []),
     ...(linkedChangeLine ? [linkedChangeLine] : []),
     '- **下一步**：主干已更新，按收尾清单清理工作区。',
   ].join('\n')
   return { prCommentBody, issueCommentBody }
+}
+
+/** 渲染 E2E 升级工单随主分支合并自动关闭的结构化多行 Markdown 评论。 */
+export function buildEscalatedResolvedComment({
+  taskId = null,
+  baseBranch = 'main',
+  prNumber = null,
+  prUrl = null,
+  prRefPrefix = '#',
+  branch = null,
+  mergeNotes = '',
+  note = '',
+} = {}) {
+  const cleanTask = String(taskId ?? '').trim()
+  const cleanBase = String(baseBranch ?? 'main').trim() || 'main'
+  const cleanBranch = String(branch ?? '').trim()
+  const linkedChangeLine = formatLinkedChangeLine({ prNumber, prUrl, prRefPrefix })
+  const cleanMergeNote = sanitizeExternalCommentText(mergeNotes || note)
+  return [
+    `### 升级工单已随合并解决（-> \`${cleanBase}\`）`,
+    '',
+    ...(cleanTask ? [`- **关联任务**：\`${cleanTask}\``] : []),
+    ...(cleanBranch ? [`- **来源分支**：\`${cleanBranch}\``] : []),
+    ...(linkedChangeLine ? [linkedChangeLine] : []),
+    ...(cleanMergeNote ? [`- **合并说明**：${cleanMergeNote}`] : []),
+    '- **处理结果**：关联变更已合入目标分支，自动关闭本升级工单并移除滞留状态标签。',
+  ].join('\n')
 }
 
 const INTAKE_DECISION_LABELS = Object.freeze({

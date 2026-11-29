@@ -313,7 +313,7 @@ export function extractPlanDocContext(repoRoot, docPaths = [], opts = {}) {
     summary,
     files: [...filesSet],
     outOfScope: outOfScopeLines.slice(0, 6).join('\n'),
-    criteria: criteria.slice(0, 8),
+    criteria: [...criteria],
     docRefsText: verifiedDocRefs.map((p) => `- \`${p}\``).join('\n'),
   }
 }

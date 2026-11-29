@@ -555,3 +555,51 @@ export function displayWidth(str) {
   }
   return w
 }
+
+function expandEscapedNewlinesOutsideInlineCode(line) {
+  if (!line.includes('\\n')) return line
+  let out = ''
+  let i = 0
+  const len = line.length
+  while (i < len) {
+    if (line[i] === '`') {
+      let tickEnd = i
+      while (tickEnd < len && line[tickEnd] === '`') tickEnd += 1
+      const tickLen = tickEnd - i
+      let closeIdx = -1
+      let j = tickEnd
+      while (j < len) {
+        if (line[j] === '`') {
+          let cEnd = j
+          while (cEnd < len && line[cEnd] === '`') cEnd += 1
+          if (cEnd - j === tickLen) { closeIdx = cEnd; break }
+          j = cEnd
+        } else {
+          j += 1
+        }
+      }
+      if (closeIdx >= 0) {
+        out += line.slice(i, closeIdx)
+        i = closeIdx
+        continue
+      }
+      out += line.slice(i, tickEnd)
+      i = tickEnd
+      continue
+    }
+    let nextTick = line.indexOf('`', i)
+    if (nextTick < 0) nextTick = len
+    out += line.slice(i, nextTick).replace(/(?<![A-Za-z]:)\\n/g, '\n')
+    i = nextTick
+  }
+  return out
+}
+
+/** 围栏与行内反引号安全换行归一化：仅在代码围栏与行内反引号外将 `\n` 展开为真实换行，保护 Windows 盘符路径（如 `C:\new`）。 */
+export function normalizeEscapedNewlinesSafe(text) {
+  const src = String(text ?? '').replace(/\r\n/g, '\n')
+  if (!src.includes('\\n')) return src
+  return scanLines(src)
+    .map((info) => (info.inFence ? info.line : expandEscapedNewlinesOutsideInlineCode(info.line)))
+    .join('\n')
+}

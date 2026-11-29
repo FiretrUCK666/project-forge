@@ -3,7 +3,7 @@ kind: todo
 title: 对外协作产物单出口结构不变量、路径隐私脱敏与提审态同步闭环
 status: done
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 issue: 275
 pr: 277
 branch: feat/collab-output-invariants-and-submit-sync
@@ -24,7 +24,7 @@ related_spec: ../specs/261129-issue275-collab-output-invariants-and-submit-sync-
 | 项目 | 内容 |
 | --- | --- |
 | 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
-| 建单 / 更新 | `2026-11-29` / `2026-11-29` |
+| 建单 / 更新 | `2026-11-29` / `2026-11-30` |
 | 分支 / 基线 | `feat/collab-output-invariants-and-submit-sync` @ `8ba19be` |
 | 任务编号 | `collab-output-invariants-and-submit-sync` |
 | 负责人 / 审批 | plan-slice-e3 / `false` |

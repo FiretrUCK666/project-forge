@@ -4,7 +4,7 @@ title: 对外协作产物单出口结构不变量、路径隐私脱敏与提审�
 status: implemented
 tier: L3
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 issue: 275
 pr: 277
 branch: feat/collab-output-invariants-and-submit-sync
@@ -26,7 +26,7 @@ high_risk_paths: [kit/]
 | --- | --- |
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块契约加固与 `kit/` 高风险路径改造；未 `approved` 前不编码） |
-| 创建 / 更新 | `2026-11-29` / `2026-11-29` |
+| 创建 / 更新 | `2026-11-29` / `2026-11-30` |
 | 分支 / Issue / PR | `feat/collab-output-invariants-and-submit-sync` / #275 / #277 |
 | 负责人 / 内审状态 | plan-slice-e3 / `passed` |
 | 规划态 | `interactive`（全部设计项与 R1 复审意见已按源码核实收敛，独立 Critique 后交维护者批准） |

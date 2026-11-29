@@ -9,9 +9,11 @@ import { existsSync, lstatSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { syncCollaborationSurfaces } from '../../lib/collab-sync.mjs'
 import { computeMainDriftIntersection } from '../../lib/concurrency-radar.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
 import { buildSubmitComments, docIsoDate, formatAttribution } from '../../lib/docs.mjs'
+import { cmdContainsSubcommand, resolveMergeGateDeduction } from '../../lib/gate-receipt.mjs'
 import {
   computeWorktreeEnv, detectInProgressGitOp, execShellCommand, gitDiffNameStatusZ, gitRun, gitStatusPorcelainZ, posixPath, readTextSafe, sha256Text,
 } from '../../lib/git.mjs'
@@ -30,7 +32,6 @@ import {
   readVerificationEvidence, redactDiagnosticText, resolveEffectiveBaseSha, resolveReadablePrTitleWithSource,
   runLowRiskDocStaticCheck, validateVerificationEvidence, verificationEvidencePath,
 } from '../../lib/workflow-policy.mjs'
-import { syncIssuePlanSummaryOnSubmit } from './flow-context.mjs'
 import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
@@ -40,7 +41,6 @@ import {
 } from './flow-lifecycle-hooks.mjs'
 import {
   applySubmitPostActions,
-  cmdContainsSubcommand,
   collectTaskRuntimeSnapshot,
   emitFlowSignal,
   emitVerifyOutcomeOutput,
@@ -243,18 +243,20 @@ export async function handleVerify(opts, roots) {
     return { exitCode: EXIT.OK }
   }
 
-  let reusedSmokeGate = null
+  let gateDeduct = null
   let preRunSnap = null
-  if (mode === 'smoke' && !opts.cmd && !rawTarget && hasVisualCheckFlag) {
+  if (!opts.cmd && !rawTarget && (mode === 'gate' || mode === 'full' || mode === 'smoke')) {
     preRunSnap = await computeVerifyPolicy()
-    const prevEv = readVerificationEvidence(roots.gitDir, taskId)
-    if (prevEv && prevEv.headSha === preRunSnap.currentHead && !preRunSnap.dirty && !prevEv.dirty && prevEv.gates?.smoke?.exitCode === 0 && prevEv.smokeVerifiedOnHead) {
-      reusedSmokeGate = prevEv.gates.smoke
-    }
+    gateDeduct = resolveMergeGateDeduction({
+      implRoot, profile, mode, prevEvidence: readVerificationEvidence(roots.gitDir, taskId),
+      currentHead: preRunSnap.currentHead, dirty: preRunSnap.dirty, isInner: sbVerify.inner,
+      hasExplicitCmd: Boolean(opts.cmd), hasTarget: Boolean(rawTarget), hasVisualCheckFlag,
+    })
   }
+  const reusedGate = gateDeduct?.deduct ? gateDeduct.reusedGate : null
 
   let hostArtifactVerified = false
-  if (!cmd && !reusedSmokeGate && mode === 'smoke' && !isExplicitNone && artifactsInput.length > 0) {
+  if (!cmd && !reusedGate && mode === 'smoke' && !isExplicitNone && artifactsInput.length > 0) {
     preRunSnap = preRunSnap ?? await computeVerifyPolicy()
     const artNorm = normalizeArtifactRecords({ repoRoot: implRoot, artifacts: artifactsInput })
     const artVis = validateArtifactsAndVisual({
@@ -267,7 +269,7 @@ export async function handleVerify(opts, roots) {
     }
   }
 
-  if (!cmd && !reusedSmokeGate) {
+  if (!cmd && !reusedGate) {
     if (mode === 'smoke' && !isExplicitNone) {
       const { policy } = preRunSnap ?? await computeVerifyPolicy()
       if (policy.smokeRequired) {
@@ -278,7 +280,7 @@ export async function handleVerify(opts, roots) {
     await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: `verify.${mode}.no-cmd`, severity: 'medium', source: 'flow-verify', message: `no verify command for ${mode}`, taskId })
     return emitBlockedOutput({ opts, code: 'NO_VERIFY_COMMAND', reason: `未从 AGENTS.md Dev Profile 或项目清单识别到 ${mode} 验证命令，请通过 --cmd "<命令>" 显式传入（纯文档仓请配 \`${profileKey}: none\`）。`, exitCode: EXIT.ACTION })
   }
-  if (!reusedSmokeGate && (mode === 'full' || mode === 'gate') && !profile.smokeVerify && !isProfileExplicitNone(profile, 'smoke-verify') && !opts.cmd && !e2eEvidenceInput) {
+  if (!reusedGate && (mode === 'full' || mode === 'gate') && !profile.smokeVerify && !isProfileExplicitNone(profile, 'smoke-verify') && !opts.cmd && !e2eEvidenceInput) {
     const pre = preRunSnap ?? await computeVerifyPolicy()
     preRunSnap = pre
     const prevEv = readVerificationEvidence(roots.gitDir, taskId)
@@ -290,8 +292,10 @@ export async function handleVerify(opts, roots) {
   }
 
   let targetTip = null
-  if (reusedSmokeGate) {
-    cmd = reusedSmokeGate.cmd ?? (cmd || 'smoke (reused-on-head)')
+  if (reusedGate) {
+    cmd = mode === 'smoke'
+      ? (gateDeduct?.reusedFrom === 'gate' ? (profile.smokeVerify || reusedGate.cmd) : (reusedGate.cmd ?? (cmd || 'smoke (reused-on-head)')))
+      : (mode === 'full' ? (profile.fullTest || reusedGate.cmd) : reusedGate.cmd)
   } else if (TARGET_PLACEHOLDER_RE.test(cmd)) {
     const applied = applyTargetPlaceholder(cmd, rawTarget, { stripIfMissing: mode === 'quick' })
     if (applied === null) {
@@ -332,27 +336,34 @@ export async function handleVerify(opts, roots) {
     return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: preRunPrecheck }, finalExit: preRunPrecheck.exitCode ?? EXIT.FACT, updateTaskLedger })
   }
   const tRunStart = Date.now()
-  const runRes = (reusedSmokeGate || hostArtifactVerified)
+  const runRes = (reusedGate || hostArtifactVerified)
     ? { ok: true, code: 0, stdout: '', stderr: '' }
     : await execShellCommand(cmd, implRoot, { timeout: timeoutMs, env: envForCmd(cmd) })
-  const runDurationMs = reusedSmokeGate ? (reusedSmokeGate.durationMs ?? 0) : (hostArtifactVerified ? 0 : (Date.now() - tRunStart))
-  const { currentHead, dirty, stStdout, changedFiles, policy, diffText } = (reusedSmokeGate || hostArtifactVerified)
+  const runDurationMs = reusedGate ? (reusedGate.durationMs ?? 0) : (hostArtifactVerified ? 0 : (Date.now() - tRunStart))
+  const { currentHead, dirty, stStdout, changedFiles, policy, diffText } = (reusedGate || hostArtifactVerified)
     ? prePolicySnap
     : await computeVerifyPolicy()
+  const postGateDeduct = mode === 'gate'
+    ? (!dirty && currentHead === prePolicySnap.currentHead && gateDeduct
+        ? gateDeduct
+        : resolveMergeGateDeduction({ implRoot, profile, mode, prevEvidence: null, currentHead, dirty, isInner: sbVerify.inner, hasExplicitCmd: Boolean(opts.cmd), hasTarget: Boolean(rawTarget), hasVisualCheckFlag }))
+    : gateDeduct
   let smokeCmdUsed = mode === 'smoke' ? cmd : null
   let smokeRunRes = mode === 'smoke' ? runRes : null
   let smokeExecuted = mode === 'smoke'
   let smokeDurationMs = mode === 'smoke' ? runDurationMs : null
-  if (mode === 'gate' && policy.smokeRequired && profile.smokeVerify && !isProfileExplicitNone(profile, 'smoke-verify') && !profile.smokeVerify.includes('{target}')) {
+  let smokeDeductedFromGate = false
+  if (mode === 'gate' && profile.smokeVerify && !isProfileExplicitNone(profile, 'smoke-verify') && !profile.smokeVerify.includes('{target}')) {
     const prevEv = readVerificationEvidence(roots.gitDir, taskId)
     const alreadySmokeOk = Boolean(prevEv && prevEv.headSha === currentHead && !dirty && !prevEv.dirty && prevEv.gates?.smoke?.exitCode === 0 && prevEv.smokeVerifiedOnHead)
     if (!alreadySmokeOk) {
-      if (cmdContainsSubcommand(cmd, profile.smokeVerify)) {
+      if (runRes.ok && (postGateDeduct?.coversSmoke || cmdContainsSubcommand(cmd, profile.smokeVerify))) {
         smokeCmdUsed = profile.smokeVerify
         smokeRunRes = runRes
         smokeExecuted = true
         smokeDurationMs = runDurationMs
-      } else if (runRes.ok) {
+        smokeDeductedFromGate = Boolean(postGateDeduct?.coversSmoke)
+      } else if (policy.smokeRequired && runRes.ok) {
         smokeCmdUsed = profile.smokeVerify
         const tSmokeStart = Date.now()
         smokeRunRes = await execShellCommand(profile.smokeVerify, implRoot, { timeout: timeoutMs, env: envForCmd(profile.smokeVerify) })
@@ -365,19 +376,24 @@ export async function handleVerify(opts, roots) {
     ? runLowRiskDocStaticCheck(implRoot, changedFiles, { diffText })
     : null
   const execOk = runRes.ok && (!smokeRunRes || smokeRunRes.ok)
-  const allOk = execOk && (!docStaticRes || docStaticRes.ok)
+  const deductFullOnGate = Boolean(mode === 'gate' && runRes.ok && !dirty && postGateDeduct?.coversFull)
   const evRec = recordVerifyEvidenceForFlow({
     roots, implRoot, taskId, ledger, profileKey, currentHead, dirty, policy, modeName: mode, targetVal: rawTarget,
-    cmdStr: cmd, customCmd: reusedSmokeGate ? Boolean(reusedSmokeGate.customCmd) : Boolean(opts.cmd), exitCode: runRes.code,
+    cmdStr: cmd, customCmd: reusedGate ? Boolean(reusedGate.customCmd) : Boolean(opts.cmd), exitCode: runRes.code,
     explicitNoneSkipped: false, docStaticRes, executed: true, errorOnly: false, inner: sbVerify.inner,
     e2eObservationText: e2eEvidenceInput, durationMs: runDurationMs, smokeDurationMs,
     smokeCmd: smokeCmdUsed, smokeExitCode: smokeRunRes?.code ?? null, smokeExecuted, smokeErrorOnly: false,
+    gateConfigHash: mode === 'gate' && runRes.ok && !dirty ? (postGateDeduct?.gateConfigHash ?? null) : null,
+    deductedFromGate: Boolean(reusedGate && gateDeduct?.reusedFrom === 'gate' && mode !== 'gate'),
+    smokeDeductedFromGate, fullCmd: deductFullOnGate ? profile.fullTest : null,
+    fullExitCode: deductFullOnGate ? runRes.code : null, fullDeductedFromGate: deductFullOnGate,
     artifacts: artifactsInput,
     visualCheckedRaw: visualCheckedRawInput,
     visualBlockedReason: visualBlockedReasonInput,
     precheckResult: preRunPrecheck,
   })
   const finalExit = !execOk && runRes.ok && smokeRunRes && !smokeRunRes.ok ? (smokeRunRes.code || 1) : evRec.overallExit
+  const allOk = execOk && (!docStaticRes || docStaticRes.ok) && finalExit === 0
   // 前置预检拦下时，实证已经写不进去，剩下的 ledger 收尾与输出都按「未通过」走。
   if (evRec.precheck?.blocked) {
     return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit, updateTaskLedger })
@@ -571,7 +587,7 @@ export async function handleSubmit(opts, roots) {
       await localBackend.postComment({ taskId, number: iss, body: issueCommentBodyFor(iss), author: submitActorId, statePayload: baseState })
       if (typeof localBackend.syncStateLabel === 'function') await Promise.resolve(localBackend.syncStateLabel({ taskId, number: iss, state: 'in-review' })).catch(() => null)
     }
-    await syncIssuePlanSummaryOnSubmit({ backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })
+    await syncCollaborationSurfaces({ stage: isReworkLocal ? 'reworked' : 'submitted', backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound, headSha: currentHead })
   }
 
   if (ledger.role === 'local-only') {
@@ -732,7 +748,7 @@ export async function handleSubmit(opts, roots) {
   } else {
     const { title, titleSource } = resolveReadablePrTitleWithSource(implRoot, ledger, opts.title)
     ledger.prTitleSource = titleSource
-    const body = hydratePrTemplateBody({ repoRoot: implRoot, taskId, ledger, policy, evidence: submitEvidence, actorDisplay: submitDisplay, implementerDisplay: submitDisplay, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual })
+    const body = hydratePrTemplateBody({ repoRoot: implRoot, taskId, ledger, policy, evidence: submitEvidence, actorDisplay: submitDisplay, implementerDisplay: submitDisplay, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual, criteriaStage: 'submitted', round: nextRound })
     prResult = await backend.createPr({ targetRepo, head: headSpec, base: ledger.baseBranch, title, body, draft: Boolean(opts.draft) })
     if (prResult.ok && prResult.number) {
       ledger.prNumber = prResult.number
@@ -746,7 +762,7 @@ export async function handleSubmit(opts, roots) {
     }
   }
   const issuePlanSync = (hasExistingPr || prResult?.ok)
-    ? await syncIssuePlanSummaryOnSubmit({ backend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })
+    ? (await syncCollaborationSurfaces({ stage: isRework ? 'reworked' : 'submitted', backend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound, headSha: currentHead })).issueBodyRefresh
     : null
 
   if (ledger.planBootstrap === true && (ledger.linkedIssues ?? []).length > 0) {

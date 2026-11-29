@@ -679,6 +679,7 @@
         "kit/skills/lib/worktree-dep-pool.mjs",
         "kit/skills/lib/master-criteria-sync.mjs",
         "kit/skills/lib/collab-render.mjs",
+        "kit/skills/lib/collab-sync.mjs",
         "kit/skills/lib/doc-comments.mjs",
         "kit/skills/lib/empirical-artifacts.mjs",
         "kit/skills/lib/github-client.mjs",

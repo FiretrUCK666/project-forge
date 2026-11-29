@@ -72,6 +72,17 @@ function wrapDetailsTable(summaryText, tableLines) {
  */
 export function renderCriteriaProgressChecklist(input = [], opts = {}) {
   const isObjArg = Boolean(input && !Array.isArray(input) && typeof input === 'object')
+  if (isObjArg && Array.isArray(input.rows) && typeof input.checklistBlock === 'string') {
+    const doneCount = input.rows.filter((r) => Boolean(r?.checkboxChecked)).length
+    return {
+      doneCount,
+      total: input.rows.length,
+      folded: Boolean(input.folded),
+      summaryLine: input.summaryLine,
+      lines: Array.isArray(input.checklistLines) ? input.checklistLines : [],
+      block: input.checklistBlock,
+    }
+  }
   const rawList = Array.isArray(input) ? input : (Array.isArray(input?.criteria) ? input.criteria : [])
   const cfg = isObjArg ? input : (opts && typeof opts === 'object' ? opts : {})
   const foldRowThreshold = Number.isFinite(Number(cfg.foldRowThreshold)) ? Number(cfg.foldRowThreshold) : 5
@@ -81,7 +92,7 @@ export function renderCriteriaProgressChecklist(input = [], opts = {}) {
   const list = rawList
     .map((c) => ({
       id: String(c?.id ?? '').trim().toUpperCase(),
-      checked: Boolean(c?.checked),
+      checked: Boolean(c?.checkboxChecked ?? c?.checked),
       text: String(c?.text ?? '').replace(/\r?\n+/g, ' ').trim(),
     }))
     .filter((c) => c.id)
@@ -91,13 +102,16 @@ export function renderCriteriaProgressChecklist(input = [], opts = {}) {
     return { doneCount: 0, total: 0, folded: false, summaryLine: '未定义 C1..Cn', lines: [], block: '' }
   }
   const doneCount = list.filter((c) => c.checked).length
-  const summaryLine = `${doneCount}/${list.length} 已完成（${list.map((c) => `${c.checked ? '[x]' : '[ ]'} ${c.id}`).join('、')}）`
+  const summaryLine = typeof cfg.summaryLine === 'string' && cfg.summaryLine.trim()
+    ? cfg.summaryLine.trim()
+    : `${doneCount}/${list.length} 已完成（${list.map((c) => `${c.checked ? '[x]' : '[ ]'} ${c.id}`).join('、')}）`
+  const foldTitle = typeof cfg.foldSummaryTitle === 'string' && cfg.foldSummaryTitle.trim()
+    ? cfg.foldSummaryTitle.trim()
+    : `验收标准（${doneCount}/${list.length} 已完成，点击展开）`
   const lines = list.map((c) => `- [${c.checked ? 'x' : ' '}] ${c.id}: ${c.text || '-'}`)
   const rawBlock = lines.join('\n')
   const shouldFold = forceFold || list.length > foldRowThreshold || rawBlock.length > foldCharThreshold
-  const block = shouldFold
-    ? wrapDetailsTable(`验收标准（${doneCount}/${list.length} 已完成，点击展开）`, lines)
-    : rawBlock
+  const block = shouldFold ? wrapDetailsTable(foldTitle, lines) : rawBlock
   return { doneCount, total: list.length, folded: shouldFold, summaryLine, lines, block }
 }
 
@@ -425,4 +439,333 @@ export function truncateAtSemanticBoundary(text, maxLen = 180) {
   let cut = stripTrailingUnclosedLink(s.slice(0, limit))
   cut = balanceInlineBackticks(cut)
   return `${cut.replace(/[\s、，,;；:：(\[（-]+$/, '').trimEnd()}...`
+}
+
+export const CRITERIA_LIFECYCLE_STAGES = Object.freeze([
+  'planning',
+  'implementing',
+  'submitted',
+  'reworked',
+  'changes_requested',
+  'review_passed',
+  'merged',
+])
+
+const STRICT_CRITERIA_STRING_RE = /^C\d+(?:\s*[,，;；、\s]\s*C\d+)*$/i
+const SINGLE_CRITERION_ID_RE = /^C\d+$/i
+const CRITERIA_SPLIT_RE = /[\s,，;；、]+/
+
+function formatProjectionBlockerLoc(m) {
+  if (!m?.file) return '全局/门禁项'
+  return m.line ? `${m.file}:${m.line}${m.endLine && m.endLine > m.line ? `-${m.endLine}` : ''}` : m.file
+}
+
+/** 仅解析结构化 `C<N>` 编号数组或纯编号列表串；严禁对自由自然语言执行正文正则猜条款。 */
+export function parseStructuredCriterionIds(raw) {
+  const out = new Set()
+  const consumeStr = (s) => {
+    const clean = String(s ?? '').trim()
+    if (!clean || !STRICT_CRITERIA_STRING_RE.test(clean)) return
+    for (const part of clean.split(CRITERIA_SPLIT_RE)) {
+      const token = part.trim().toUpperCase()
+      if (SINGLE_CRITERION_ID_RE.test(token)) out.add(token)
+    }
+  }
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (typeof entry === 'string') consumeStr(entry)
+    }
+  } else if (typeof raw === 'string') {
+    consumeStr(raw)
+  }
+  return [...out].sort(compareCriterionId)
+}
+
+/** 一次性结构化归一化单条 Must-Fix 关联条款（`criteria` > `criterion` > `id` 严格匹配 `C<N>`），绝不扫描自由正文。 */
+export function normalizeMustFixCriteria(item) {
+  if (!item || typeof item !== 'object') return []
+  const merged = new Set([
+    ...parseStructuredCriterionIds(item.criteria),
+    ...parseStructuredCriterionIds(item.criterion),
+  ])
+  if (merged.size === 0 && typeof item.id === 'string' && SINGLE_CRITERION_ID_RE.test(item.id.trim())) {
+    merged.add(item.id.trim().toUpperCase())
+  }
+  return [...merged].sort(compareCriterionId)
+}
+
+/**
+ * 验收标准全生命周期唯一状态投影纯函数（Issue 正文、PR 上下两节、审查评论上行与下表同源消费）：
+ * - 单切片按七态确定性输出 `rows`、`criteriaStatusText`、`summaryLine`、`checklistBlock`、`reviewTableBlock`、`latestStatusText`；
+ * - `changes_requested` 严格区分命中条款阻塞、纯全局阻塞、混合阻塞、越界 `C*` 与 `criteria.length === 0`；
+ * - `criteria.length > 0` 时严禁 `explicitCriteriaStatus` 覆盖投影结果，从构造上消除上下分裂。
+ */
+export function projectCriteriaLifecycleState({
+  stage = 'planning',
+  criteria = [],
+  mustFixList = [],
+  round = 1,
+  headSha = '',
+  mergeCommit = null,
+  isMasterPrd = false,
+  explicitCriteriaStatus = '',
+  foldRowThreshold = 5,
+  foldCharThreshold = 1200,
+  forceFold = false,
+} = {}) {
+  const effStage = CRITERIA_LIFECYCLE_STAGES.includes(stage) ? stage : 'planning'
+  const r = Number.isInteger(Number(round)) && Number(round) > 0 ? Number(round) : 1
+  const shortHead = String(headSha ?? '').trim().slice(0, 7) || 'HEAD'
+  const shortMerge = String(mergeCommit ?? headSha ?? '').trim().slice(0, 7) || 'HEAD'
+
+  const byId = new Map()
+  for (const raw of Array.isArray(criteria) ? criteria : []) {
+    const id = String(raw?.id ?? '').trim().toUpperCase()
+    if (!id) continue
+    const selfChecked = Boolean(raw?.checked ?? raw?.checkboxChecked)
+    const text = String(raw?.text ?? '').replace(/\r?\n+/g, ' ').trim()
+    const prev = byId.get(id)
+    if (!prev) {
+      byId.set(id, { id, text, selfChecked, status: raw?.status ?? null, unverified: raw?.unverified === true })
+    } else if (selfChecked && !prev.selfChecked) {
+      byId.set(id, { ...prev, selfChecked: true })
+    }
+  }
+  const normCriteria = [...byId.values()].sort((a, b) => compareCriterionId(a.id, b.id))
+  const total = normCriteria.length
+  const selfCheckedCount = normCriteria.filter((c) => c.selfChecked).length
+  const definedIdSet = new Set(normCriteria.map((c) => c.id))
+
+  const blockersById = new Map()
+  const unmappedBlockers = []
+  const unmappedIdSet = new Set()
+  const activeMustFix = effStage === 'changes_requested' && Array.isArray(mustFixList) ? mustFixList : []
+  for (let i = 0; i < activeMustFix.length; i += 1) {
+    const m = activeMustFix[i]
+    if (!m || typeof m !== 'object') continue
+    const ids = normalizeMustFixCriteria(m)
+    const matched = ids.filter((id) => definedIdSet.has(id))
+    const outOfBounds = ids.filter((id) => !definedIdSet.has(id))
+    for (const id of matched) {
+      if (!blockersById.has(id)) blockersById.set(id, [])
+      blockersById.get(id).push(m)
+    }
+    if (matched.length === 0 || outOfBounds.length > 0) {
+      unmappedBlockers.push(m)
+      if (outOfBounds.length > 0) {
+        for (const oid of outOfBounds) unmappedIdSet.add(oid)
+      } else {
+        unmappedIdSet.add(String(m.id ?? '').trim() || `MF-${i + 1}`)
+      }
+    }
+  }
+  const unmappedIds = [...unmappedIdSet]
+
+  const rows = normCriteria.map((c) => {
+    if (isMasterPrd) {
+      return {
+        id: c.id,
+        text: c.text,
+        checkboxChecked: c.selfChecked,
+        reviewStatus: c.selfChecked ? 'PASS' : 'PENDING',
+        blockers: [],
+        note: sanitizeLosslessCell(c.text || '-'),
+      }
+    }
+    if (effStage === 'review_passed' || effStage === 'merged') {
+      return {
+        id: c.id,
+        text: c.text,
+        checkboxChecked: true,
+        reviewStatus: 'PASS',
+        blockers: [],
+        note: sanitizeLosslessCell(c.text || '-'),
+      }
+    }
+    if (effStage === 'changes_requested') {
+      if (blockersById.size === 0) {
+        return {
+          id: c.id,
+          text: c.text,
+          checkboxChecked: false,
+          reviewStatus: 'PENDING',
+          blockers: [],
+          note: `${sanitizeLosslessCell(c.text || '-')}（待核验）`,
+        }
+      }
+      const hits = blockersById.get(c.id) ?? []
+      if (hits.length > 0) {
+        return {
+          id: c.id,
+          text: c.text,
+          checkboxChecked: false,
+          reviewStatus: 'FAIL',
+          blockers: hits,
+          note: hits.map((h) => `[${h.id}] \`${formatProjectionBlockerLoc(h)}\`: ${sanitizeLosslessCell(h.summary)}`).join('；'),
+        }
+      }
+      if (c.status === 'pending' || c.unverified === true) {
+        return {
+          id: c.id,
+          text: c.text,
+          checkboxChecked: false,
+          reviewStatus: 'PENDING',
+          blockers: [],
+          note: `${sanitizeLosslessCell(c.text || '-')}（待核验）`,
+        }
+      }
+      return {
+        id: c.id,
+        text: c.text,
+        checkboxChecked: true,
+        reviewStatus: 'PASS',
+        blockers: [],
+        note: sanitizeLosslessCell(c.text || '-'),
+      }
+    }
+    return {
+      id: c.id,
+      text: c.text,
+      checkboxChecked: false,
+      reviewStatus: 'PENDING',
+      blockers: [],
+      note: sanitizeLosslessCell(c.text || '-'),
+    }
+  })
+
+  const failIds = rows.filter((x) => x.reviewStatus === 'FAIL').map((x) => x.id)
+  const passIds = rows.filter((x) => x.reviewStatus === 'PASS').map((x) => x.id)
+  const pendingIds = rows.filter((x) => x.reviewStatus === 'PENDING').map((x) => x.id)
+  const failCount = failIds.length
+  const passCount = passIds.length
+  const pendingCount = pendingIds.length
+
+  let criteriaStatusText = ''
+  if (total === 0) {
+    const cleanExplicit = String(explicitCriteriaStatus ?? '').trim()
+    if (cleanExplicit) criteriaStatusText = cleanExplicit
+    else if (effStage === 'review_passed' || effStage === 'merged') {
+      criteriaStatusText = `fail: 无 / pass: 全部已核验项 (HEAD ${shortHead})`
+    } else if (effStage === 'changes_requested') {
+      criteriaStatusText = `fail: ${unmappedIds.length > 0 ? unmappedIds.join(', ') : '未满足全部验收条件'}`
+    } else {
+      criteriaStatusText = 'pending: 未定义 C1..Cn'
+    }
+  } else if (effStage === 'review_passed' || effStage === 'merged') {
+    criteriaStatusText = `fail: 无 / pass: ${passIds.join(', ')}`
+  } else if (effStage === 'changes_requested') {
+    if (failCount === 0 && unmappedBlockers.length > 0) {
+      criteriaStatusText = `fail: ${unmappedIds.join(', ')} / pending: ${pendingIds.join(', ')}`
+    } else if (failCount > 0 && unmappedBlockers.length > 0) {
+      const combinedFail = [...new Set([...failIds, ...unmappedIds])]
+      const tail = [
+        passCount > 0 ? `pass: ${passIds.join(', ')}` : '',
+        pendingCount > 0 ? `pending: ${pendingIds.join(', ')}` : '',
+      ].filter(Boolean)
+      criteriaStatusText = `fail: ${combinedFail.join(', ')}${tail.length > 0 ? ` / ${tail.join(' / ')}` : ''}`
+    } else if (failCount > 0) {
+      const tail = [
+        passCount > 0 ? `pass: ${passIds.join(', ')}` : '',
+        pendingCount > 0 ? `pending: ${pendingIds.join(', ')}` : '',
+      ].filter(Boolean)
+      criteriaStatusText = `fail: ${failIds.join(', ')}${tail.length > 0 ? ` / ${tail.join(' / ')}` : ''}`
+    } else {
+      criteriaStatusText = `fail: 未满足全部验收条件${pendingCount > 0 ? ` / pending: ${pendingIds.join(', ')}` : ''}`
+    }
+  } else if (isMasterPrd) {
+    criteriaStatusText = `pass: ${passCount > 0 ? passIds.join(', ') : '无'} / pending: ${pendingCount > 0 ? pendingIds.join(', ') : '无'}`
+  } else {
+    criteriaStatusText = `pending: ${pendingIds.join(', ')}`
+  }
+
+  let summaryLine = '未定义 C1..Cn'
+  let foldSummaryTitle = ''
+  if (total > 0) {
+    if (isMasterPrd) {
+      const doneCount = rows.filter((x) => x.checkboxChecked).length
+      summaryLine = `${doneCount}/${total} 已完成（${rows.map((x) => `${x.checkboxChecked ? '[x]' : '[ ]'} ${x.id}`).join('、')}）`
+      foldSummaryTitle = `验收标准（${doneCount}/${total} 已完成，点击展开）`
+    } else if (effStage === 'planning') {
+      summaryLine = `规划中（0/${total}）`
+      foldSummaryTitle = `验收标准（规划中 0/${total}，点击展开）`
+    } else if (effStage === 'implementing') {
+      summaryLine = `实施中（0/${total}）`
+      foldSummaryTitle = `验收标准（实施中 0/${total}，点击展开）`
+    } else if (effStage === 'submitted') {
+      summaryLine = `实施自检 ${selfCheckedCount}/${total} · 待独立审查`
+      foldSummaryTitle = `验收标准（实施自检 ${selfCheckedCount}/${total} · 待独立审查，点击展开）`
+    } else if (effStage === 'reworked') {
+      summaryLine = `实施自检 ${selfCheckedCount}/${total} · 待独立复审（Round ${r}）`
+      foldSummaryTitle = `验收标准（实施自检 ${selfCheckedCount}/${total} · 待独立复审 Round ${r}，点击展开）`
+    } else if (effStage === 'changes_requested') {
+      if (failCount === 0 && unmappedBlockers.length > 0) {
+        summaryLine = `独立审查退回（Round ${r}）：待全局阻塞修复（${unmappedBlockers.length} 项阻塞：${unmappedIds.join(', ')}）`
+        foldSummaryTitle = `验收标准（Round ${r} 待全局阻塞修复，点击展开）`
+      } else if (failCount > 0 && unmappedBlockers.length > 0) {
+        const allBlockIds = [...new Set([...failIds, ...unmappedIds])]
+        summaryLine = `独立审查退回（Round ${r}：${passCount}/${total} 通过，${failCount} 项条款待修 + ${unmappedBlockers.length} 项全局阻塞：${allBlockIds.join(', ')}）`
+        foldSummaryTitle = `验收标准（Round ${r}：${passCount}/${total} 通过，${failCount} 项待修，点击展开）`
+      } else if (failCount > 0) {
+        summaryLine = `独立审查退回（Round ${r}：${passCount}/${total} 通过，${failCount} 项待修：${failIds.join(', ')}）`
+        foldSummaryTitle = `验收标准（Round ${r}：${passCount}/${total} 通过，${failCount} 项待修，点击展开）`
+      } else {
+        summaryLine = `独立审查退回（Round ${r}：待核验修订）`
+        foldSummaryTitle = `验收标准（Round ${r} 退回修改，点击展开）`
+      }
+    } else if (effStage === 'review_passed') {
+      summaryLine = `独立审查通过 ${passCount}/${total} · 待合入`
+      foldSummaryTitle = `验收标准（独立审查通过 ${passCount}/${total} · 待合入，点击展开）`
+    } else {
+      summaryLine = `已验收合入 ${total}/${total}（${total}/${total} 已完成：${rows.map((x) => `[x] ${x.id}`).join('、')}）`
+      foldSummaryTitle = `验收标准（已验收合入 ${total}/${total}，点击展开）`
+    }
+  }
+
+  let latestStatusText = `Round ${r} 待审`
+  if (effStage === 'planning') latestStatusText = '规划中'
+  else if (effStage === 'implementing') latestStatusText = '实施中'
+  else if (effStage === 'reworked') latestStatusText = `Round ${r} 返工待审`
+  else if (effStage === 'changes_requested') latestStatusText = `Round ${r} 退回修改（CHANGES_REQUESTED）`
+  else if (effStage === 'review_passed') latestStatusText = `Round ${r} 审核通过（PASS）`
+  else if (effStage === 'merged') latestStatusText = `已合并（MERGED @ \`${shortMerge}\`）`
+
+  const checklistView = renderCriteriaProgressChecklist({
+    criteria: rows.map((x) => ({ id: x.id, checked: x.checkboxChecked, text: x.text })),
+    summaryLine,
+    foldSummaryTitle,
+    foldRowThreshold,
+    foldCharThreshold,
+    forceFold,
+  })
+  const reviewTableView = total > 0
+    ? renderLosslessCriteriaTable({
+        criteria: rows.map((x) => ({ id: x.id, status: x.reviewStatus, note: x.note })),
+        mode: 'review',
+        foldRowThreshold,
+        foldCharThreshold,
+      })
+    : { block: '' }
+
+  return {
+    stage: effStage,
+    total,
+    selfCheckedCount,
+    passCount,
+    failCount,
+    pendingCount,
+    rows,
+    failIds,
+    passIds,
+    pendingIds,
+    unmappedBlockers,
+    unmappedIds,
+    criteriaStatusText,
+    summaryLine,
+    foldSummaryTitle,
+    checklistLines: checklistView.lines,
+    checklistBlock: checklistView.block,
+    folded: checklistView.folded,
+    reviewTableBlock: reviewTableView.block,
+    latestStatusText,
+  }
 }

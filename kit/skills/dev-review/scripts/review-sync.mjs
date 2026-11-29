@@ -5,6 +5,8 @@
  * 显式汇总评论与标签同步状态，并对 PR 审查单中的验收标准逐条核对表做无损 Markdown 表格安全化。
  */
 
+import { projectCriteriaLifecycleState } from '../../lib/collab-render.mjs'
+import { syncCollaborationSurfaces } from '../../lib/collab-sync.mjs'
 import { buildReviewComments, formatAttribution } from '../../lib/docs.mjs'
 import { mergeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
 import { buildEscalationIssuePayload, classifyEscalationTier } from '../../lib/escalation.mjs'
@@ -15,7 +17,6 @@ import {
   parsePrNumber, parseRemoteUrls, probeForWrite, resolveIdentityLayers, resolveRemoteTarget,
 } from '../../lib/platform.mjs'
 import { extractCriteriaFromBodyText } from '../../lib/plan-sync.mjs'
-import { buildLatestReviewStatusSection, canRefreshPrBodyByOwnership, mergeRefreshedPrBody } from '../../lib/pr-template-hydrate.mjs'
 import { computeSignalFingerprint, inferDefectClass, inferSignalModule } from '../../lib/signals.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
@@ -212,38 +213,29 @@ export function collectNormalReviewEscalations({
   return { items, payloads }
 }
 
-export function buildCriteriaStatusSummary({ workTreeRoot, mainRoot, ledger, verdict, headSha, mustFixList, explicitStatus, parsedCriteria }) {
-  if (explicitStatus && String(explicitStatus).trim()) return String(explicitStatus).trim()
+export function buildCriteriaStatusSummary({
+  workTreeRoot, mainRoot, ledger, verdict, headSha, mustFixList = [], explicitStatus = '', parsedCriteria = null, round = 1,
+}) {
   const criteria = parsedCriteria ?? parseAcceptanceCriteria(workTreeRoot, mainRoot, ledger)
-  const allIds = criteria.map((c) => c.id)
-  if (verdict === 'pass') {
-    return allIds.length > 0
-      ? `fail: 无 / pass: ${allIds.join(', ')}`
-      : `fail: 无 / pass: 全部已核验项 (HEAD ${String(headSha ?? '').slice(0, 7)})`
-  }
-  const failIds = new Set()
-  for (const m of mustFixList) {
-    if (m.criterion) failIds.add(m.criterion.toUpperCase())
-    else {
-      for (const cm of String(m.summary ?? '').matchAll(/\b(C\d+)\b/gi)) {
-        failIds.add(cm[1].toUpperCase())
-      }
-    }
-  }
-  const passIds = allIds.filter((id) => !failIds.has(id))
-  const failList = failIds.size > 0
-    ? [...failIds]
-    : (mustFixList.length > 0 ? mustFixList.map((m) => m.id) : ['未满足全部验收条件'])
-  return `fail: ${failList.join(', ')}${passIds.length > 0 ? ` / pass: ${passIds.join(', ')}` : ''}`
+  const projection = projectCriteriaLifecycleState({
+    stage: verdict === 'pass' ? 'review_passed' : 'changes_requested',
+    criteria,
+    mustFixList,
+    round,
+    headSha,
+    explicitCriteriaStatus: criteria.length === 0 ? explicitStatus : '',
+  })
+  return projection.criteriaStatusText
 }
 
-async function hydrateCriteriaFromBackend(criteria, { backend, repo = null, issueNums = [] } = {}) {
+async function hydrateCriteriaFromBackend(criteria, { backend, repo = null, issueNums = [], prefetchedIssueBodies = null } = {}) {
   if (criteria.length > 0 || !backend || typeof backend.getIssue !== 'function') return criteria
   const out = [...criteria]
   const seen = new Set(out.map((c) => c.id))
   for (const num of issueNums) {
     const res = await Promise.resolve(backend.getIssue({ ...(repo ? { repo } : {}), number: num })).catch(() => null)
     if (!res?.ok || !res.body) continue
+    if (prefetchedIssueBodies instanceof Map) prefetchedIssueBodies.set(num, res.body)
     for (const item of extractCriteriaFromBodyText(res.body, `issue#${num}`, { seen, allowUnnumbered: true })) {
       out.push(item)
     }
@@ -308,32 +300,6 @@ function resolveSecurityScanSummary(opts = {}, ledger = {}) {
   return ''
 }
 
-async function refreshPrLatestReviewStatusBody({
-  backend, targetRepo, prNum, ledger, currentLogin = null, round, verdict, headSha, reviewerDisplay, summary, verifiedCmd, artifacts, visual,
-} = {}) {
-  if (!backend || !prNum || typeof backend.getPr !== 'function' || typeof backend.updatePrBody !== 'function') {
-    return { ok: false, skipped: true, reason: 'backend-unsupported' }
-  }
-  const preOwner = canRefreshPrBodyByOwnership({ ledger, currentLogin, targetRepo })
-  if (!preOwner.allowed) return { ok: true, skipped: true, reason: preOwner.reason }
-  try {
-    const curPr = await Promise.resolve(backend.getPr(targetRepo, prNum))
-    if (!curPr?.ok) return { ok: false, skipped: true, reason: curPr?.reason ?? curPr?.error ?? 'get-pr-failed' }
-    const owner = canRefreshPrBodyByOwnership({ ledger, pr: curPr, currentLogin, targetRepo })
-    if (!owner.allowed) return { ok: true, skipped: true, reason: owner.reason }
-    const section = buildLatestReviewStatusSection({
-      phase: verdict === 'pass' ? 'review-pass' : 'review-changes',
-      round, verdict, headSha, reviewerDisplay, summary, verifiedCmd, artifacts, visual,
-    })
-    const merged = mergeRefreshedPrBody(curPr.body ?? '', section)
-    if (!merged.changed) return { ok: true, skipped: true, reason: merged.skippedReason ?? 'unchanged' }
-    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNum, body: merged.body, baselineBody: curPr.body ?? '' }))
-    return { ok: Boolean(upd?.ok), updated: Boolean(upd?.ok), skipped: Boolean(upd?.skipped), ...(upd?.ok ? {} : { warning: upd?.error ?? upd?.reason ?? 'update-pr-body-failed' }) }
-  } catch (err) {
-    return { ok: false, skipped: true, warning: err instanceof Error ? err.message : String(err) }
-  }
-}
-
 export async function syncReviewToGitHub({
   mainRoot, workTreeRoot, ledger, round, verdict, headSha, reviewerId, implementerId,
   empiricalSummary: empiricalSummaryArg = '', summary: summaryArg = '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList = [],
@@ -375,12 +341,18 @@ export async function syncReviewToGitHub({
     })
     const reviewerDisplay = formatAttribution({ ...revLayers, capabilities: backend.capabilities })
     const implementerDisplay = formatAttribution({ ...implLayers, capabilities: backend.capabilities })
+    const prefetchedLocalBodies = new Map()
     const parsedCriteria = parseAcceptanceCriteria(workTreeRoot, mainRoot, ledger, { gitDir: opts.gitDir })
-    const criteria = await hydrateCriteriaFromBackend(parsedCriteria, { backend, issueNums })
-    const criteriaStatusText = buildCriteriaStatusSummary({
-      workTreeRoot, mainRoot, ledger, verdict, headSha, mustFixList,
-      explicitStatus: opts['criteria-status'], parsedCriteria: criteria,
+    const criteria = await hydrateCriteriaFromBackend(parsedCriteria, { backend, issueNums, prefetchedIssueBodies: prefetchedLocalBodies })
+    const projection = projectCriteriaLifecycleState({
+      stage: verdict === 'pass' ? 'review_passed' : 'changes_requested',
+      criteria,
+      mustFixList,
+      round,
+      headSha,
+      explicitCriteriaStatus: criteria.length === 0 ? opts['criteria-status'] : '',
     })
+    const criteriaStatusText = projection.criteriaStatusText
     const faultInjectionText = resolveFaultInjectionSummary(opts, ledger)
     const labelName = verdict === 'changes' ? 'changes-requested' : 'reviewed'
     const staleLabel = verdict === 'changes' ? 'reviewed' : 'changes-requested'
@@ -390,7 +362,7 @@ export async function syncReviewToGitHub({
     const builtLocal = buildReviewComments({
       round, verdict, baseSha: ledger.baseSha, headSha,
       reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary,
-      criteria, criteriaStatusText, faultInjectionText, stopLoss, stopReasons,
+      criteria, criteriaStatusText, projection, faultInjectionText, stopLoss, stopReasons,
       mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems,
       prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#',
       artifacts: reviewArtifacts, visual: reviewVisual, securityScanSummary, reviewNotes,
@@ -421,6 +393,13 @@ export async function syncReviewToGitHub({
         syncFailures.push({ target: `issue#${num}`, phase: 'review', error: msg })
       }
     }
+    const localSurface = await syncCollaborationSurfaces({
+      stage: projection.stage, backend, targetRepo: null, mainRoot, workTreeRoot, ledger,
+      linkedIssues: issueNums, prNumber: null, round, verdict, headSha,
+      reviewerDisplay, summary: reviewSummary, verifiedCmd: ledger?.verifiedCmd ?? '',
+      criteria, mustFixList, projection, artifacts: reviewArtifacts, visual: reviewVisual,
+      prefetchedIssueBodies: prefetchedLocalBodies,
+    })
     const synced = results.length > 0 && results.every((r) => r.comment?.ok)
     const { labelSynced, labelDegraded, labelWarnings } = summarizeLabelSyncStatus(results)
     return {
@@ -433,6 +412,7 @@ export async function syncReviewToGitHub({
       local: true,
       label: labelName,
       results,
+      ...(localSurface.issueBodyRefresh ? { issueBodyRefresh: localSurface.issueBodyRefresh } : {}),
       ...(!labelSynced ? { hint: `评论已写但标签同步失败或降级：${labelWarnings.join('；')}` } : {}),
     }
   }
@@ -474,14 +454,20 @@ export async function syncReviewToGitHub({
 
     const hasApiSupport = Boolean(opts._ghClient || providerCaps?.api === true || remoteTarget.capabilities?.api === true)
     const canFetchRemoteIssue = Boolean(hasRemote && targetRepo && hasApiSupport && isVerifiedTier(tier))
+    const prefetchedRemoteBodies = new Map()
     const parsedCriteria = parseAcceptanceCriteria(workTreeRoot, mainRoot, ledger, { gitDir: opts.gitDir })
     const criteria = canFetchRemoteIssue
-      ? await hydrateCriteriaFromBackend(parsedCriteria, { backend, repo: targetRepo, issueNums })
+      ? await hydrateCriteriaFromBackend(parsedCriteria, { backend, repo: targetRepo, issueNums, prefetchedIssueBodies: prefetchedRemoteBodies })
       : parsedCriteria
-    const criteriaStatusText = buildCriteriaStatusSummary({
-      workTreeRoot, mainRoot, ledger, verdict, headSha, mustFixList,
-      explicitStatus: opts['criteria-status'], parsedCriteria: criteria,
+    const projection = projectCriteriaLifecycleState({
+      stage: verdict === 'pass' ? 'review_passed' : 'changes_requested',
+      criteria,
+      mustFixList,
+      round,
+      headSha,
+      explicitCriteriaStatus: criteria.length === 0 ? opts['criteria-status'] : '',
     })
+    const criteriaStatusText = projection.criteriaStatusText
     const faultInjectionText = resolveFaultInjectionSummary(opts, ledger)
     const labelName = verdict === 'changes' ? 'changes-requested' : 'reviewed'
     const staleLabel = verdict === 'changes' ? 'reviewed' : 'changes-requested'
@@ -493,7 +479,7 @@ export async function syncReviewToGitHub({
 
     const built = buildReviewComments({
       round, verdict, baseSha: ledger.baseSha, headSha,
-      reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary, criteria, criteriaStatusText,
+      reviewerDisplay, implementerDisplay, empiricalSummary, summary: reviewSummary, criteria, criteriaStatusText, projection,
       faultInjectionText, stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList,
       rebuttedItems, resolvedItems, prNum, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: issueNums,
       artifacts: reviewArtifacts, visual: reviewVisual, securityScanSummary, reviewNotes,
@@ -569,14 +555,17 @@ export async function syncReviewToGitHub({
       }
     }
 
-    const prBodyRefresh = prNum
-      ? await refreshPrLatestReviewStatusBody({
-          backend, targetRepo, prNum, ledger, currentLogin: ghLogin ?? null,
-          round, verdict, headSha, reviewerDisplay,
-          summary: reviewSummary, verifiedCmd: ledger?.verifiedCmd ?? '',
-          artifacts: reviewArtifacts, visual: reviewVisual,
-        })
-      : null
+    const surfaceSync = await syncCollaborationSurfaces({
+      stage: projection.stage,
+      backend, targetRepo, mainRoot, workTreeRoot, ledger,
+      linkedIssues: issueNums, prNumber: prNum,
+      round, verdict, headSha, currentLogin: ghLogin ?? null,
+      reviewerDisplay, summary: reviewSummary, verifiedCmd: ledger?.verifiedCmd ?? '',
+      criteria, mustFixList, projection, artifacts: reviewArtifacts, visual: reviewVisual,
+      prefetchedIssueBodies: prefetchedRemoteBodies,
+    })
+    const prBodyRefresh = surfaceSync.prBodyRefresh
+    const issueBodyRefresh = surfaceSync.issueBodyRefresh
 
     const synced = results.length > 0 && results.every((r) => r.comment?.ok)
     const { labelSynced, labelDegraded, labelWarnings } = summarizeLabelSyncStatus(results)
@@ -595,6 +584,7 @@ export async function syncReviewToGitHub({
       delegatedPayloads,
       results,
       ...(prBodyRefresh ? { prBodyRefresh } : {}),
+      ...(issueBodyRefresh ? { issueBodyRefresh } : {}),
       ...(!synced ? { offlineOrNoCreds: true } : {}),
       ...(hints.length > 0 ? { hint: hints.join(' ') } : {}),
     }

@@ -6,12 +6,13 @@
  */
 
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { extname, join, relative, resolve } from 'node:path'
 
 import { ARCHITECTURE_MAP_REL } from './architecture-map.mjs'
 import { FEATURE_MAP_REL } from './feature-map.mjs'
+import { deriveMergeGate, GATE_VERDICT } from './gate-truth.mjs'
 import {
-  canonicalPath, gitRun, gitStatusPorcelainZ, posixPath, readJsonSafe,
+  canonicalPath, gitRun, gitStatusPorcelainZ, posixPath, readJsonSafe, readTextSafe,
   sha256File, sha256Text, updateJsonLockedSync,
 } from './git.mjs'
 import {
@@ -21,6 +22,7 @@ import { isCleanWorktreeFast } from './git-status-fast.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
 import { parseDevProfile } from './profile.mjs'
 import { gitDiffRawEntriesAndText } from './static-gates.mjs'
+import { buildLexedViews } from './static-gates-lexer.mjs'
 import { resolveEffectiveBaseSha } from './workflow-helpers.mjs'
 
 const SHA_HEX_RE = /^[0-9a-f]{40,64}$/i
@@ -366,4 +368,226 @@ export function shouldAutoEscalateFailure({ stage, mode = null, ledger = null, o
     return { escalate: true, reason: `outer-review:${mode}` }
   }
   return { escalate: false, reason: 'default-silent' }
+}
+
+/** 精确判断复合命令是否链式包含指定子命令（`&&` / `;` / `\n` 切分，严禁子串误判）。 */
+export function cmdContainsSubcommand(fullCmd, subCmd) {
+  const target = String(subCmd ?? '').replace(/\s+/g, ' ').trim()
+  const full = String(fullCmd ?? '').replace(/\s+/g, ' ').trim()
+  if (!target || !full) return false
+  if (full === target) return true
+  return full.split(/\s*(?:&&|;|\n)\s*/).map((s) => s.trim()).includes(target)
+}
+
+const SHELL_META_RE = /(?:&&|\|\||[;|`<>]|\$\(|\r|\n)/
+const DERIVE_IMPORT_RE = /\bimport\s*\{[^}]*\bderiveMergeGate\b[^}]*\}\s*from\s*['"][^'"]*gate-truth\.mjs['"]/
+const DERIVE_CALL_RE = /(?:^|[^\w$.])deriveMergeGate\s*\(/
+
+function tokenizeSimpleShellCmd(raw) {
+  const tokens = []
+  let cur = ''
+  let quote = ''
+  const s = String(raw ?? '').trim()
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+      else cur += ch
+      continue
+    }
+    if (ch === '"' || ch === '\'') { quote = ch; continue }
+    if (/\s/.test(ch)) {
+      if (cur) { tokens.push(cur); cur = '' }
+      continue
+    }
+    cur += ch
+  }
+  if (quote) return null
+  if (cur) tokens.push(cur)
+  return tokens
+}
+
+function validateDerivedGateArgsWhitelist(extraArgs) {
+  for (let i = 0; i < extraArgs.length; i += 1) {
+    const arg = extraArgs[i]
+    if (arg === '--json') continue
+    if (/^--jobs=[1-9]\d*$/.test(arg)) continue
+    if (arg === '--jobs') {
+      const next = extraArgs[i + 1]
+      if (!next || !/^[1-9]\d*$/.test(next)) return { ok: false, reason: 'invalid-jobs-arg' }
+      i += 1
+      continue
+    }
+    return { ok: false, reason: `disallowed-arg:${arg}` }
+  }
+  return { ok: true }
+}
+
+/**
+ * 静态验真 `profile.mergeGate` 是否为本地受检 `deriveMergeGate` 编排脚本：
+ * - 仅接受单条 `node <localScript>` + 白名单参数（`--json` / `--jobs <N>`），硬拒 `-h`/`--dir`/`--only`/`--dry-run`/`--skip` 与复合元字符；
+ * - 经词法剥离注释与字面量后确认真实导入并调用 `gate-truth.mjs` 的 `deriveMergeGate(`。
+ */
+export function verifyMergeGateRunsDerivedPipeline(implRoot, mergeGateCmd) {
+  const raw = String(mergeGateCmd ?? '').trim()
+  if (!implRoot || !raw) return { ok: false, reason: 'empty-cmd-or-root' }
+  if (SHELL_META_RE.test(raw)) return { ok: false, reason: 'compound-or-shell-meta' }
+  const tokens = tokenizeSimpleShellCmd(raw)
+  if (!tokens || tokens.length < 2) return { ok: false, reason: 'unparseable-or-too-short' }
+  if (!/^node(?:\.exe)?$/i.test(tokens[0])) return { ok: false, reason: 'not-node-script' }
+  const scriptArg = tokens[1]
+  if (!scriptArg || scriptArg.startsWith('-')) return { ok: false, reason: 'missing-script-path' }
+
+  const argCheck = validateDerivedGateArgsWhitelist(tokens.slice(2))
+  if (!argCheck.ok) return { ok: false, reason: argCheck.reason }
+
+  const rootCan = canonicalPath(implRoot)
+  const scriptAbs = resolve(implRoot, scriptArg)
+  const scriptCan = canonicalPath(scriptAbs)
+  const rel = posixPath(relative(rootCan, scriptCan))
+  if (!rel || rel.startsWith('..') || rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) {
+    return { ok: false, reason: 'script-outside-repo' }
+  }
+  if (!existsSync(scriptAbs)) return { ok: false, reason: 'script-not-found' }
+  const src = readTextSafe(scriptAbs)
+  if (!src) return { ok: false, reason: 'script-unreadable' }
+
+  const ext = extname(scriptAbs).slice(1) || 'mjs'
+  const lexed = buildLexedViews(src, ext)
+  const codeText = lexed.codeLines.join('\n')
+  const noLitText = lexed.codeNoLiteralLines.join('\n')
+  if (!DERIVE_IMPORT_RE.test(codeText) || !DERIVE_CALL_RE.test(noLitText)) {
+    return { ok: false, reason: 'does-not-call-derive-merge-gate' }
+  }
+  const scriptSha256 = sha256File(scriptAbs)
+  if (!scriptSha256) return { ok: false, reason: 'script-hash-failed' }
+  return { ok: true, scriptRel: rel, scriptSha256 }
+}
+
+/** 判断 `merge-gate` 是否通过显式链式或受检派生流水线精确覆盖目标验证命令（零白嫖绕过）。 */
+export function gateCoversCommand({
+  implRoot = null, mergeGateCmd = '', derivedGate = null, targetCmd = '', verifiedGateScript = null,
+} = {}) {
+  if (!mergeGateCmd || !targetCmd) return false
+  if (cmdContainsSubcommand(mergeGateCmd, targetCmd)) return true
+  const verified = verifiedGateScript ?? verifyMergeGateRunsDerivedPipeline(implRoot, mergeGateCmd)
+  if (!verified?.ok) return false
+  const gate = derivedGate ?? (implRoot ? deriveMergeGate(implRoot) : null)
+  if (!gate || gate.verdict === GATE_VERDICT.FAILED || gate.verdict === GATE_VERDICT.NOT_APPLICABLE) return false
+  if (!Array.isArray(gate.steps) || gate.steps.length === 0) return false
+  return gate.steps.some((step) => cmdContainsSubcommand(step?.cmd, targetCmd))
+}
+
+/** 计算包含门禁命令、受检脚本 SHA-256、派生步骤与 `evidenceEnv` 的多维配置哈希。 */
+export function computeMergeGateConfigHash({
+  implRoot, profile = null, verifiedGateScript = null, derivedGate = null,
+} = {}) {
+  return computeProfileReceiptHash({
+    workTreeRoot: implRoot,
+    profile,
+    extraHashes: {
+      mergeGate: profile?.mergeGate ?? null,
+      fullTest: profile?.fullTest ?? null,
+      smokeVerify: profile?.smokeVerify ?? null,
+      verifiedGateScriptSha: verifiedGateScript?.ok ? verifiedGateScript.scriptSha256 : null,
+      derivedStepCmds: Array.isArray(derivedGate?.steps) ? derivedGate.steps.map((s) => s.cmd) : [],
+      derivedEvidenceEnv: derivedGate?.evidenceEnv ?? null,
+    },
+  })
+}
+
+/**
+ * 统一判定 `flow.mjs verify` 在干净 HEAD 下的受检门禁同源抵扣：
+ * - 保留无 `mergeGate` 场景下 `mode === 'smoke' && hasVisualCheckFlag` 同 HEAD 复用；
+ * - 脏树、UNBORN、内环 `inner: true`、显式 `--cmd`、`--target` 或哈希漂移一律强制实跑。
+ */
+export function resolveMergeGateDeduction({
+  implRoot,
+  profile = null,
+  mode = 'quick',
+  prevEvidence = null,
+  currentHead = null,
+  dirty = false,
+  isInner = false,
+  hasExplicitCmd = false,
+  hasTarget = false,
+  hasVisualCheckFlag = false,
+} = {}) {
+  const empty = {
+    deduct: false,
+    reason: 'precondition-unmet',
+    reusedGate: null,
+    reusedFrom: null,
+    gateConfigHash: null,
+    verifiedGateScript: null,
+    derivedGate: null,
+    coversSmoke: false,
+    coversFull: false,
+  }
+  if (dirty === true || !currentHead || currentHead === 'UNBORN' || isInner === true || hasExplicitCmd === true || hasTarget === true) {
+    return empty
+  }
+  if (mode === 'smoke' && hasVisualCheckFlag && prevEvidence
+    && prevEvidence.headSha === currentHead && !prevEvidence.dirty && !prevEvidence.inner
+    && prevEvidence.gates?.smoke?.exitCode === 0 && prevEvidence.gates?.smoke?.succeeded !== false
+    && prevEvidence.smokeVerifiedOnHead) {
+    return {
+      ...empty,
+      deduct: true,
+      reason: 'reused-smoke-on-head',
+      reusedGate: prevEvidence.gates.smoke,
+      reusedFrom: 'smoke',
+      coversSmoke: true,
+    }
+  }
+  if (!profile?.mergeGate) {
+    return { ...empty, reason: 'no-merge-gate' }
+  }
+  const verifiedGateScript = verifyMergeGateRunsDerivedPipeline(implRoot, profile.mergeGate)
+  const derivedGate = verifiedGateScript.ok && implRoot ? deriveMergeGate(implRoot) : null
+  const gateConfigHash = computeMergeGateConfigHash({ implRoot, profile, verifiedGateScript, derivedGate })
+  const coversSmoke = Boolean(
+    profile.smokeVerify && gateCoversCommand({
+      implRoot, mergeGateCmd: profile.mergeGate, derivedGate, targetCmd: profile.smokeVerify, verifiedGateScript,
+    }),
+  )
+  const coversFull = Boolean(
+    profile.fullTest && gateCoversCommand({
+      implRoot, mergeGateCmd: profile.mergeGate, derivedGate, targetCmd: profile.fullTest, verifiedGateScript,
+    }),
+  )
+  const prevGate = prevEvidence?.gates?.gate
+  const prevGateValid = Boolean(
+    prevEvidence && prevGate
+    && prevEvidence.headSha === currentHead && prevGate.headSha === currentHead
+    && !prevEvidence.dirty && !prevGate.dirty
+    && !prevEvidence.inner && !prevGate.inner
+    && prevGate.exitCode === 0 && prevGate.succeeded === true
+    && !prevGate.customCmd && prevGate.cmd === profile.mergeGate
+    && prevGate.gateConfigHash && prevGate.gateConfigHash === gateConfigHash,
+  )
+  if (prevGateValid) {
+    if (mode === 'gate') {
+      return {
+        deduct: true, reason: 'reused-gate-on-head', reusedGate: prevGate, reusedFrom: 'gate',
+        gateConfigHash, verifiedGateScript, derivedGate, coversSmoke, coversFull,
+      }
+    }
+    if (mode === 'full' && coversFull) {
+      return {
+        deduct: true, reason: 'deducted-from-gate-full', reusedGate: prevGate, reusedFrom: 'gate',
+        gateConfigHash, verifiedGateScript, derivedGate, coversSmoke, coversFull,
+      }
+    }
+    if (mode === 'smoke' && coversSmoke) {
+      return {
+        deduct: true, reason: 'deducted-from-gate-smoke', reusedGate: prevGate, reusedFrom: 'gate',
+        gateConfigHash, verifiedGateScript, derivedGate, coversSmoke, coversFull,
+      }
+    }
+  }
+  return {
+    deduct: false, reason: 'execute-required', reusedGate: null, reusedFrom: null,
+    gateConfigHash, verifiedGateScript, derivedGate, coversSmoke, coversFull,
+  }
 }

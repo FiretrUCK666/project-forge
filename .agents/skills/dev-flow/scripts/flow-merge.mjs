@@ -31,15 +31,15 @@ import {
   hasRepoCiWorkflow,
   resolveEffectiveBaseSha, validatePreMergeShaAndWorktree, validateReviewRecordClosure,
 } from '../../lib/workflow-policy.mjs'
-import { collectPlanSummaryMeta, syncIssueSummaryBody } from '../../lib/plan-sync.mjs'
+import { collectMergedArchivedRenames, syncCollaborationSurfaces } from '../../lib/collab-sync.mjs'
+import { syncIssueSummaryBody } from '../../lib/plan-sync.mjs'
 import { syncVerifyCacheOnMerge } from '../../lib/verify-state.mjs'
 import { buildCleanupChecklist, handleAbort, handleCleanup, handleStatus, printCleanupChecklistText } from './flow-cleanup.mjs'
-import { collectMergedArchivedRenames } from './flow-context.mjs'
 import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { collectTaskRuntimeSnapshot } from './flow-lifecycle-helpers.mjs'
 import { runLifecycleGovernHook, runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
 import {
-  analyzeIssueClaimState, assertClaimOrMergeProvenance, collectMasterIssueCriteriaState,
+  analyzeIssueClaimState, assertClaimOrMergeProvenance,
   evaluateMasterIssueCloseGuard, handleClaim, handleRelease, releaseGitClaimLease,
 } from './flow-merge-claim.mjs'
 import { runTrialMerge } from './flow-trial-merge.mjs'
@@ -64,13 +64,12 @@ async function removeLabelsBestEffort(backend, { repo = null, taskId = null, num
 }
 
 export async function syncMergedIssuesAndEscalations({
-  backend, repo = null, mainRoot, implRoot, ledger, taskId, baseBranch,
+  backend, repo = null, mainRoot, implRoot, ledger, taskId, baseBranch, currentHead = '', mergeCommit = null,
   issueCommentBody, statePayload, mergeComments, syncFailures, issueCloseDecisions, mergeNotes = '',
 }) {
   const uniqueLinked = [...new Set(
     (ledger?.linkedIssues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0),
   )]
-  const docRoot = existsSync(implRoot) ? implRoot : mainRoot
   const isBootstrap = ledger?.planBootstrap === true
   const terminalFiles = [
     ledger?.archivedSpecFile ?? ledger?.specFile,
@@ -100,40 +99,27 @@ export async function syncMergedIssuesAndEscalations({
         : MERGE_STALE_LABELS.filter((l) => l !== 'planning')
       await removeLabelsBestEffort(backend, { repo, taskId, number: iss, labels: labelsToRemove })
 
-      if (closeGuard.shouldClose) {
-        if (!isBootstrap) {
-          let bodyOk = null
-          if (terminalFiles.length > 0) {
-            const summaryMeta = collectPlanSummaryMeta({
-              repoRoot: docRoot,
-              mainRoot,
-              ledger,
-              files: terminalFiles,
-              phase: 'merge',
-              round: 0,
-              metaLabel: 'merged',
-              targetIssueNumber: iss,
-            })
-            bodyOk = await syncIssueSummaryBody(backend, {
-              repo,
-              number: iss,
-              summaryBlock: summaryMeta.summaryBlock,
-              renamedPaths,
-              criteria: summaryMeta.critList,
-              markAllCriteriaDone: summaryMeta.critList.length > 0 && summaryMeta.critList.every((c) => c.checked),
-            })
-          } else {
-            bodyOk = await syncIssueSummaryBody(backend, {
-              repo,
-              number: iss,
-              summaryBlock: null,
-              renamedPaths,
-              criteria: [],
-              markAllCriteriaDone: true,
-            })
-          }
-          if (bodyOk === false) syncFailures.push({ target: `Issue #${iss}`, phase: 'merge', error: 'issue_body_sync_failed' })
+      if (!isBootstrap && (closeGuard.shouldClose || closeGuard.masterPrd)) {
+        const surfaceRes = await syncCollaborationSurfaces({
+          stage: 'merged',
+          backend,
+          targetRepo: repo,
+          mainRoot,
+          implRoot,
+          ledger,
+          linkedIssues: [iss],
+          prNumber: null,
+          headSha: currentHead,
+          mergeCommit,
+          renamedPaths,
+          closeGuardByIssue: new Map([[iss, closeGuard]]),
+        })
+        if (surfaceRes.issueBodyRefresh?.ok === false) {
+          syncFailures.push({ target: `Issue #${iss}`, phase: 'merge', error: 'issue_body_sync_failed' })
         }
+      }
+
+      if (closeGuard.shouldClose) {
         await backend.closeIssue({
           ...(repo ? { repo } : {}),
           number: iss,
@@ -141,37 +127,6 @@ export async function syncMergedIssuesAndEscalations({
         })
         issueCloseDecisions.push({ issue: iss, action: 'closed', reason: closeGuard.reason ?? 'merged' })
       } else {
-        if (!isBootstrap && closeGuard.masterPrd) {
-          const criteria = collectMasterIssueCriteriaState({
-            mainRoot,
-            implRoot,
-            masterPrdRel: closeGuard.masterPrd,
-            ledger,
-            taskId,
-            includeSelf: true,
-          })
-          const summaryMeta = collectPlanSummaryMeta({
-            repoRoot: docRoot,
-            mainRoot,
-            ledger,
-            files: [closeGuard.masterPrd],
-            onlyFiles: true,
-            criteriaOverride: criteria,
-            phase: 'merge',
-            round: 0,
-            metaLabel: 'planning',
-            targetIssueNumber: iss,
-          })
-          const bodyOk = await syncIssueSummaryBody(backend, {
-            repo,
-            number: iss,
-            summaryBlock: summaryMeta.summaryBlock,
-            renamedPaths,
-            criteria,
-            markAllCriteriaDone: false,
-          })
-          if (bodyOk === false) syncFailures.push({ target: `Issue #${iss}`, phase: 'merge', error: 'issue_body_sync_failed' })
-        }
         issueCloseDecisions.push({
           issue: iss,
           action: 'kept-open',
@@ -292,6 +247,25 @@ export async function syncPostMergeTargets({
       mergeComments.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, ...prCmt })
       if (!prCmt.ok) syncFailures.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, phase: 'merge', error: prCmt.reason || prCmt.error || 'comment_failed' })
       await removeLabelsBestEffort(backend, { repo, number: ledger.prNumber, labels: MERGE_STALE_LABELS, isPr: true })
+      const prSurface = await syncCollaborationSurfaces({
+        stage: 'merged',
+        backend,
+        targetRepo: repo,
+        mainRoot,
+        implRoot,
+        ledger,
+        linkedIssues: [],
+        prNumber: ledger.prNumber,
+        headSha: currentHead,
+        mergeCommit: mergeCommitSha,
+        currentLogin: ghLogin ?? null,
+        reviewerDisplay,
+        summary: mergeNotes,
+        verifiedCmd: ledger?.verifiedCmd ?? '',
+      })
+      if (prSurface.prBodyRefresh && !prSurface.prBodyRefresh.ok && !prSurface.prBodyRefresh.skipped) {
+        syncFailures.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, phase: 'merge', error: prSurface.prBodyRefresh.warning || 'pr_body_sync_failed' })
+      }
     } catch (err) {
       const msg = err?.message ?? String(err)
       mergeComments.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, ok: false, reason: msg })
@@ -308,6 +282,8 @@ export async function syncPostMergeTargets({
       ledger,
       taskId,
       baseBranch,
+      currentHead,
+      mergeCommit: mergeCommitSha,
       issueCommentBody,
       statePayload: baseStatePayload,
       mergeComments,

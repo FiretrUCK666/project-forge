@@ -446,9 +446,10 @@ export function registerCollabInvariantsCases(cases) {
       if (!r1.ok || commentCalls !== 0) return `submit 刷新异常或发了多余评论：r1=${JSON.stringify(r1)}, comments=${commentCalls}`
       const sliceBody = bodies.get(101)
       const masterBody = bodies.get(100)
-      if (!sliceBody.includes('- [x] C1: 切片一完成') || !sliceBody.includes('docs/archive/specs/261129-issue101-s1-spec.md')
-        || !sliceBody.includes('1/1 已完成') || sliceBody.includes('`docs/specs/261129-issue101-s1-spec.md`')) {
-        return `切片 Issue #101 未在 submit 阶段正确刷新归档路径与勾选：\n${sliceBody}`
+      if (!sliceBody.includes('- [ ] C1: 切片一完成') || sliceBody.includes('- [x] C1: 切片一完成')
+        || !sliceBody.includes('docs/archive/specs/261129-issue101-s1-spec.md')
+        || !sliceBody.includes('实施自检 1/1 · 待独立审查') || sliceBody.includes('`docs/specs/261129-issue101-s1-spec.md`')) {
+        return `切片 Issue #101 未在 submit 阶段正确刷新归档路径并保持待审态：\n${sliceBody}`
       }
       if (masterBody.includes('- [x] C1') || masterBody.includes('261129-issue101-s1') || !masterBody.includes('0/2 已完成')) {
         return `1:N 总控 PRD Issue #100 被单切片覆写或误勾：\n${masterBody}`
@@ -492,9 +493,10 @@ export function registerCollabInvariantsCases(cases) {
       })
       const subRes = await handleSubmit({ task: 's1', agent: 'impl-s1', json: true }, { ...roots, workTreeRoot: implDir })
       const afterLoc = getLocalIssue({ mainRoot: dir, number: locIss.number })
-      if (subRes.exitCode !== 0 || !afterLoc.body.includes('- [x] C1: 切片一完成')
+      if (subRes.exitCode !== 0 || !afterLoc.body.includes('- [ ] C1: 切片一完成')
+        || !afterLoc.body.includes('实施自检 1/1 · 待独立审查')
         || !afterLoc.body.includes('docs/archive/specs/261129-issue101-s1-spec.md')) {
-        return `handleSubmit 本地模式未同步更新 Issue 正文：exit=${subRes.exitCode}\n${afterLoc.body}`
+        return `handleSubmit 本地模式未同步更新 Issue 正文：\nexit=${subRes.exitCode}\n${afterLoc.body}`
       }
       if (afterLoc.comments.some((c) => c.body.includes('[Plan Sync]'))) {
         return `handleSubmit 不应额外发送 [Plan Sync] 评论：${JSON.stringify(afterLoc.comments)}`
@@ -704,9 +706,10 @@ export function registerCollabInvariantsCases(cases) {
       if (sub.status !== 0) return `submit 失败：${sub.stderr || sub.stdout}`
       assertLocalIssuesWellFormed(dir, 'C6 after-submit')
       const afterSubmit = getLocalIssue({ mainRoot: dir, number: issNum })
-      if (!afterSubmit.body.includes('- [x] C1:') || !afterSubmit.body.includes('- [x] C2:')
+      if (!afterSubmit.body.includes('- [ ] C1:') || !afterSubmit.body.includes('- [ ] C2:')
+        || !afterSubmit.body.includes('实施自检 2/2 · 待独立审查')
         || !afterSubmit.body.includes('docs/archive/specs/')) {
-        return `submit 后 Issue 正文未立即同步勾选与归档路径：\n${afterSubmit.body}`
+        return `submit 后 Issue 正文未立即同步归档路径与待审态：\n${afterSubmit.body}`
       }
       const postLedger = readTaskLedger(dir, 'e3flow')
       const prBody = hydratePrTemplateBody({
@@ -738,13 +741,20 @@ export function registerCollabInvariantsCases(cases) {
       if (!revEmp.includes('e3-c6-proof.png(') || findHostAbsolutePathLeaks(revEmp).length > 0) {
         return `review-pack record 泄漏宿主机路径：${revEmp}`
       }
+      const afterRecord = getLocalIssue({ mainRoot: dir, number: issNum })
+      if (!afterRecord.body.includes('- [x] C1:') || !afterRecord.body.includes('- [x] C2:')
+        || !afterRecord.body.includes('独立审查通过 2/2 · 待合入')) {
+        return `review-pack record pass 后 Issue 正文未同步变 [x] 与审核通过态：\n${afterRecord.body}`
+      }
       assertLocalIssuesWellFormed(dir, 'C6 after-review-record')
 
       // 7) flow merge + 最终全量回读
       const mrg = await runAbsAsync(flowScript, ['merge', '--task', 'e3flow', '--reviewer-id', 'rev-e3'], { cwd: dir })
       if (mrg.status !== 0) return `merge 失败：${mrg.stderr || mrg.stdout}`
       const afterMerge = getLocalIssue({ mainRoot: dir, number: issNum })
-      if (afterMerge.state !== 'CLOSED') return `merge 后本地工单未关闭：state=${afterMerge.state}`
+      if (afterMerge.state !== 'CLOSED' || !afterMerge.body.includes('- [x] C1:') || !afterMerge.body.includes('已验收合入 2/2')) {
+        return `merge 后本地工单未关闭或终态未同步：state=${afterMerge.state}\n${afterMerge.body}`
+      }
       assertLocalIssuesWellFormed(dir, 'C6 after-merge')
       return true
     } finally {

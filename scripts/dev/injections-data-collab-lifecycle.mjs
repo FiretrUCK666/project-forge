@@ -115,11 +115,11 @@ export const INJECTIONS_COLLAB_LIFECYCLE = [
   },
   {
     id: 'I_E3_5',
-    what: 'flow-lifecycle.mjs: 绕过 handleSubmit 本地收口调用 syncIssuePlanSummaryOnSubmit',
+    what: 'flow-lifecycle.mjs: 绕过 handleSubmit 本地收口调用 syncCollaborationSurfaces',
     file: 'kit/skills/dev-flow/scripts/flow-lifecycle.mjs',
     alsoDropIn: ['.agents/skills/dev-flow/scripts/flow-lifecycle.mjs'],
-    from: '    await syncIssuePlanSummaryOnSubmit({ backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })',
-    to: '    if (false) await syncIssuePlanSummaryOnSubmit({ backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })',
+    from: "    await syncCollaborationSurfaces({ stage: isReworkLocal ? 'reworked' : 'submitted', backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound, headSha: currentHead })",
+    to: "    if (false) await syncCollaborationSurfaces({ stage: isReworkLocal ? 'reworked' : 'submitted', backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound, headSha: currentHead })",
     expect: '[E3-C4]',
   },
   {

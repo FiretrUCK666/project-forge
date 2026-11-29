@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { hasSkillSupport } from '../../lib/cli.mjs'
+import { normalizeMustFixCriteria, parseStructuredCriterionIds } from '../../lib/collab-render.mjs'
 import { evaluateStoredVisualEvidence } from '../../lib/empirical-artifacts.mjs'
 import { DEFAULT_ENFORCE_GATES } from '../../lib/gate-enforcement.mjs'
 import { collectGateReceiptKey, hasReusableGateCheck, writeGateReceipt } from '../../lib/gate-receipt.mjs'
@@ -118,7 +119,7 @@ function normalizePathSeparators(text) {
 function normSummaryText(s) {
   return String(s ?? '')
     .toLowerCase()
-    .replace(/^(?:c\d+\s*[:：-]\s*)/i, '')
+    .replace(/^(?:c\d+(?:\s*[,，;；、]\s*c\d+)*\s*[:：-]\s*)/i, '')
     .replace(/:\d+(?:-\d+)?(?::\d+)?/g, '')
     .replace(/\bline\s+\d+\b/g, '')
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
@@ -155,7 +156,8 @@ export function extractFileAndLines(text) {
 }
 
 export function normalizeMustFixObj(obj, idx) {
-  const criterion = obj.criterion || (/^C\d+$/i.test(String(obj.id ?? '')) ? String(obj.id).toUpperCase() : undefined)
+  const criteria = normalizeMustFixCriteria(obj)
+  const criterion = criteria[0]
   const summary = String(obj.summary ?? obj.message ?? obj.text ?? obj.id ?? '').trim()
   const extracted = extractFileAndLines(summary)
   const file = normRel(obj.file ?? '') || extracted.file
@@ -163,10 +165,12 @@ export function normalizeMustFixObj(obj, idx) {
   const line = Number.isInteger(rawLine) && rawLine > 0 ? rawLine : null
   const rawEnd = obj.endLine !== undefined && obj.endLine !== null ? Number(obj.endLine) : extracted.endLine
   const endLine = line ? (Number.isInteger(rawEnd) && rawEnd >= line ? rawEnd : line) : null
-  const fp = obj.fingerprint ? String(obj.fingerprint).trim() : computeFingerprint(criterion, file, summary)
+  const fpKey = criteria.length > 1 ? criteria.join(',') : criterion
+  const fp = obj.fingerprint ? String(obj.fingerprint).trim() : computeFingerprint(fpKey, file, summary)
   return {
     id: String(obj.id ?? criterion ?? `MF-${idx + 1}`),
     criterion,
+    criteria,
     file,
     line,
     endLine,
@@ -187,14 +191,17 @@ export function parseMustFixItem(raw, idx) {
     } catch { /* fall back to text */ }
   }
   const text = String(raw ?? '').trim()
-  const cMatch = /^(C\d+)\s*[:：-]\s*(.+)$/i.exec(text)
-  const criterion = cMatch ? cMatch[1].toUpperCase() : undefined
+  const cMatch = /^(C\d+(?:\s*[,，;；、]\s*C\d+)*)\s*[:：-]\s*(.+)$/i.exec(text)
+  const criteria = cMatch ? parseStructuredCriterionIds(cMatch[1]) : []
+  const criterion = criteria[0]
   const body = cMatch ? cMatch[2].trim() : text
   const { file, line, endLine } = extractFileAndLines(body)
-  const fp = computeFingerprint(criterion, file, body)
+  const fpKey = criteria.length > 1 ? criteria.join(',') : criterion
+  const fp = computeFingerprint(fpKey, file, body)
   return {
     id: criterion ?? `MF-${idx + 1}`,
     criterion,
+    criteria,
     file,
     line,
     endLine,

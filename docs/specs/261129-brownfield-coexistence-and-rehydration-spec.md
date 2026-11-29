@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 存量企业仓无损共存去噪、多平台模板水合与协调者全量机械重注入
-status: draft
+status: approved
 tier: L3
 created: 2026-11-29
 updated: 2026-11-29
@@ -10,9 +10,9 @@ pr: null
 branch: feat/brownfield-coexistence-and-rehydration
 owner: plan-slice-d-coexistence
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: "rejected (reviewer=crit-slice-d-r1, round=1, sha=4392aa81b218, summary=发现5类会触发preflight硬拦截或运行时死路径的真实设计缺陷，退回修订后再复审)"
+plan_critique: "passed (reviewer=crit-slice-d-r2, round=2, sha=1c299b020c54, summary=Round 1 全部5项Must-Fix已逐项实查闭合，arch-rules/SCC=0/800L/Slice C零重叠均验真通过，准予进入approve与实施)"
 related_prd: null
 related_todo: ../todo/261129-brownfield-coexistence-and-rehydration-todo.md
 high_risk_paths: [scripts/lib/, templates/, kit/, .github/workflows/]
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/session-orient.mjs, kit/skills/dev-flow/scripts/flo
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft` |
+| 当前状态 | `approved` |
 | 规划级别 | `L3`（跨模块治理引擎、协作流与多平台模板契约改造；经独立 Critique 与 `approve` 后实施） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / Issue / PR | `feat/brownfield-coexistence-and-rehydration` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | plan-slice-d-coexistence / `pending` |
+| 负责人 / 内审状态 | plan-slice-d-coexistence / `passed` |
 | 规划态 | `autonomous`（需求边界、根因行号与 C1–C8 判据已全部冻结，无待拍板问题） |
-| 关联 PRD / Todo | 无（独立 L3 切片 D） / `docs/todo/261129-brownfield-coexistence-and-rehydration-todo.md` |
+| 关联 PRD / Todo | 无（独立 L3 切片 D） / `../todo/261129-brownfield-coexistence-and-rehydration-todo.md` |
 
 - **变更一句话**：系统性消除存量企业仓（多栈 Monorepo、76k 文件超大型仓、百级自有技能仓、GitLab/GitHub/Gitea/Forgejo 混合托管仓）在勘察、装配、治理审计、多平台模板水合与多任务协调重注入上的高误报、性能瓶颈与上下文断层，并坚持减法单源、零精简阉割、零第三方依赖、所有 `.mjs <= 800` 行与 `SCC = 0`。
 

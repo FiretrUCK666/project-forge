@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 存量企业仓无损共存去噪、多平台模板水合与协调者全量机械重注入
-status: draft
+status: active
 created: 2026-11-29
 updated: 2026-11-29
 issue: null
@@ -23,13 +23,13 @@ related_spec: ../specs/261129-brownfield-coexistence-and-rehydration-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft` |
+| 当前状态 | `active` |
 | 建单 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / 基线 | `feat/brownfield-coexistence-and-rehydration` @ `4654720` |
 | 任务编号 | `brownfield-coexistence-and-rehydration` |
 | 负责人 / 审批 | plan-slice-d-coexistence / `false` |
 | 规划态 | `autonomous`（需求、源码锚点与 C1–C8 已全部锁定，待独立 Critique 与 `approve` 后实施） |
-| 关联 Issue / PR / SPEC | 未关联 / 未关联 / `docs/specs/261129-brownfield-coexistence-and-rehydration-spec.md` |
+| 关联 Issue / PR / SPEC | 未关联 / 未关联 / `../specs/261129-brownfield-coexistence-and-rehydration-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交，再运行 `node .agents/skills/dev-plan/scripts/doc-plan.mjs audit --file docs/specs/261129-brownfield-coexistence-and-rehydration-spec.md`。
 
@@ -79,7 +79,7 @@ related_spec: ../specs/261129-brownfield-coexistence-and-rehydration-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`draft`（已闭环 Round 1 独立 Critique 全部 5 项 Must-Fix 并重过 `doc-plan.mjs audit`，等待 Round 2 独立 Critique）
+- **当前状态**：`进行中`（已闭环 Round 1 独立 Critique 全部 5 项 Must-Fix 并重过 `doc-plan.mjs audit`，等待 Round 2 独立 Critique）
 - **待拍板事项**：无
 - **下一步第一件事**：在规划工作树运行 `node .agents/skills/dev-plan/scripts/doc-plan.mjs audit . --json` 核验后移交新会话 Round 2 Critic 执行 `critique-scope` 与 `critique-pass`。
 

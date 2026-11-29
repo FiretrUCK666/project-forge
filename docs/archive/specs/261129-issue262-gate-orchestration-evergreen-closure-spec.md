@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-29
 updated: 2026-11-29
 issue: 262
-pr: null
+pr: 264
 branch: feat/gate-orchestration-evergreen-closure
 owner: plan-slice-b-gates
 plan_mode: autonomous
@@ -27,7 +27,7 @@ high_risk_paths: [scripts/lib/, templates/, kit/, SKILL.md, .github/workflows/]
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、接口/契约变更或高风险改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
-| 分支 / Issue / PR | `feat/gate-orchestration-evergreen-closure` / #262 / 未关联 |
+| 分支 / Issue / PR | `feat/gate-orchestration-evergreen-closure` / #262 / #264 |
 | 负责人 / 内审状态 | plan-slice-b-gates / `passed` |
 | 规划态 | `autonomous`（需求已由全仓与三仓盲测一手取证冻结） |
 | 关联 PRD / Todo | 无总控 PRD（独立切片 B） / `docs/archive/todo/261129-issue262-gate-orchestration-evergreen-closure-todo.md` |

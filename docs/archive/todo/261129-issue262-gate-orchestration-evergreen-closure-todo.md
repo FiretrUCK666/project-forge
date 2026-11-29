@@ -5,7 +5,7 @@ status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 262
-pr: null
+pr: 264
 branch: feat/gate-orchestration-evergreen-closure
 owner: plan-slice-b-gates
 plan_mode: autonomous
@@ -29,7 +29,7 @@ related_spec: ../specs/261129-issue262-gate-orchestration-evergreen-closure-spec
 | 任务编号 | `gate-orchestration-evergreen-closure` |
 | 负责人 / 审批 | plan-slice-b-gates / `false` |
 | 规划态 | `autonomous`（需求已由全仓审计、三仓盲测与并发压测取证冻结） |
-| 关联 Issue / PR / SPEC | #262 / 未关联 / `docs/archive/specs/261129-issue262-gate-orchestration-evergreen-closure-spec.md` |
+| 关联 Issue / PR / SPEC | #262 / #264 / `docs/archive/specs/261129-issue262-gate-orchestration-evergreen-closure-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 

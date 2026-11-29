@@ -92,7 +92,7 @@ function renderWaveNavigationHtml(childLinks = [], childSlices = []) {
       + `<div class="pf-wave-foot"><span class="pf-wave-meta">${scopeCount > 0 ? `${scopeCount} 文件 · ` : ''}${escapeHtml(depText)}</span><span class="pf-wave-arr" aria-hidden="true">-&gt;</span></div>`
       + '</a>'
   }).join('')
-  return `<section class="pf-wave-panel" aria-label="1:N 子切片与波次导航"><div class="pf-wave-head"><h2 class="pf-sec-h2">1:N 子切片与波次导航</h2><span class="mono-id">已完成 ${doneCount} / 共 ${childLinks.length} 个切片</span></div><div class="pf-wave-grid">${cards}</div></section>`
+  return `<section class="pf-wave-panel" data-walk-sec="waves" aria-label="1:N 子切片与波次导航"><div class="pf-wave-head"><h2 class="pf-sec-h2">1:N 子切片与波次导航</h2><span class="mono-id">已完成 ${doneCount} / 共 ${childLinks.length} 个切片</span></div><div class="pf-wave-grid">${cards}</div></section>`
 }
 
 function collectDownstreamChain(nodes = [], edges = []) {
@@ -248,7 +248,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
       })()
     : ''
 
-  const heroHtml = `<section class="pf-hero-strip"><div>`
+  const heroHtml = `<section class="pf-hero-strip" data-walk-sec="hero"><div>`
     + `<div class="pf-eyebrow-row"><span class="pf-eyebrow">${escapeHtml(eyebrow)}</span>${critiquePillHtml}</div>`
     + `<h2 class="pf-h1">${escapeHtml(model?.briefTitle || model?.title || model?.repoName || '变更蓝图')}</h2>`
     + `<p class="pf-subtitle">${escapeHtml(headline)}</p>`
@@ -270,7 +270,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
   const topDecisions = allDecisions.slice(0, 3)
   const restDecisions = allDecisions.slice(3)
   const decisionsHtml = topDecisions.length > 0
-    ? '<section class="pf-decision-panel" aria-label="核心架构决策">'
+    ? '<section class="pf-decision-panel" data-walk-sec="decisions" aria-label="核心架构决策">'
       + `<div class="pf-wave-head"><h2 class="pf-sec-h2">核心已拍板决策</h2><span class="mono-id">共 ${allDecisions.length} 项</span></div>`
       + `<div class="pf-decision-row">${topDecisions.map((txt, i) => renderDecisionCardHtml(txt, i)).join('')}</div>`
       + (restDecisions.length > 0 ? `<details class="pf-more-fold pf-dec-extra"><summary>展开其余 ${restDecisions.length} 项已拍板决策</summary><div class="pf-decision-row pf-decision-extra-grid">${restDecisions.map((txt, i) => renderDecisionCardHtml(txt, i + 3)).join('')}</div></details>` : '')
@@ -279,7 +279,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
 
   // 3. Downstream propagation chain BEFORE domain cards
   const chainHtml = chain.length > 0
-    ? `<section class="pf-chain-panel"><div class="pf-chain-top"><h2 class="pf-sec-h2">下游波及与依赖传播链</h2><span class="pf-chain-hint">点击任意节点跳入空间画布并高亮多跳波及范围</span></div><div class="pf-chain-strip">`
+    ? `<section class="pf-chain-panel" data-walk-sec="chain"><div class="pf-chain-top"><h2 class="pf-sec-h2">下游波及与依赖传播链</h2><span class="pf-chain-hint">点击任意节点跳入空间画布并高亮多跳波及范围</span></div><div class="pf-chain-strip">`
       + chain.map((c, idx) => `<button type="button" class="pf-chain-node" data-jump-node="${escapeXml(c.node.id)}" data-hover-node="${escapeXml(c.node.id)}"><span class="pf-chain-head"><span class="pf-chain-hop">H${c.hop}</span><span>${escapeHtml(c.role)}</span></span><strong class="pf-chain-id">${escapeHtml(c.node.id)}</strong><span class="pf-chain-rel">${escapeHtml(c.node.shortTitle || c.node.title)}</span></button>${idx < chain.length - 1 ? '<span class="pf-chain-arrow" aria-hidden="true">-&gt;</span>' : ''}`).join('')
       + '</div></section>'
     : ''
@@ -326,7 +326,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
   const ledgerSecs = []
   if ((bd.goals?.length || 0) > 0 || (bd.nonGoals?.length || 0) > 0) {
     ledgerSecs.push(
-      '<section class="pf-brief-sec"><h3>核心目标与不做边界</h3>'
+      '<section class="pf-brief-sec" data-walk-sec="goals"><h3>核心目标与不做边界</h3>'
       + (bd.goals?.length ? `<div class="pp-sec-title">目标</div>${renderListItems(bd.goals)}` : '')
       + (bd.nonGoals?.length ? `<div class="pp-sec-title">不做边界</div>${renderListItems(bd.nonGoals)}` : '')
       + '</section>',
@@ -334,13 +334,13 @@ export function renderBlueprintLandingHtml(model, verdict) {
   }
   const openItems = [...(bd.mergedOpen || []), ...(bd.pendingDecisions || []).map((p) => `${p.file}:${p.line} ${p.text}`)]
   if (openItems.length > 0) {
-    ledgerSecs.push(`<section class="pf-brief-sec"><h3>待确认问题 (${openItems.length})</h3>${renderListItems(openItems)}</section>`)
+    ledgerSecs.push(`<section class="pf-brief-sec" data-walk-sec="open"><h3>待确认问题 (${openItems.length})</h3>${renderListItems(openItems)}</section>`)
   }
   if ((bd.flowDeltas?.length || 0) > 0) {
-    ledgerSecs.push(`<section class="pf-brief-sec"><h3>流程变化</h3>${renderListItems(bd.flowDeltas)}</section>`)
+    ledgerSecs.push(`<section class="pf-brief-sec" data-walk-sec="flow"><h3>流程变化</h3>${renderListItems(bd.flowDeltas)}</section>`)
   }
   const prSummaryHtml = prDiff && !prDiff.degraded && (prDiff.hunks?.files?.length || 0) > 0
-    ? `<section class="pf-brief-sec"><h3>3-dot PR 实质差分 (${escapeHtml(prDiff.range || 'merge-base...HEAD')})</h3>${prDiff.hunks.files.slice(0, 6).map((h) => `<details class="pf-hunk-fold"><summary>${escapeHtml(toRelPath(h.file))} (+${h.addedCount || 0} / -${h.removedCount || 0})</summary><pre class="pf-hunk-pre">${escapeHtml((h.lines || []).slice(0, 24).join('\n'))}</pre></details>`).join('')}</section>`
+    ? `<section class="pf-brief-sec" data-walk-sec="pr-diff"><h3>3-dot PR 实质差分 (${escapeHtml(prDiff.range || 'merge-base...HEAD')})</h3>${prDiff.hunks.files.slice(0, 6).map((h) => `<details class="pf-hunk-fold"><summary>${escapeHtml(toRelPath(h.file))} (+${h.addedCount || 0} / -${h.removedCount || 0})</summary><pre class="pf-hunk-pre">${escapeHtml((h.lines || []).slice(0, 24).join('\n'))}</pre></details>`).join('')}</section>`
     : ''
 
   const criteriaList = Array.isArray(bd.criteria) ? bd.criteria : []
@@ -354,7 +354,7 @@ export function renderBlueprintLandingHtml(model, verdict) {
           const stLbl = c.checked ? '已完成' : '待实现'
           return `<li class="pf-crit-row"><span class="pf-tag-crit">${escapeHtml(c.id)}</span><span class="${stCls}">${stLbl}</span><span class="pf-crit-txt">${escapeHtml(c.text)}</span></li>`
         }).join('')
-        return `<section class="pf-brief-sec pf-criteria-sec"><details class="pf-criteria-fold"${openAttr}><summary class="pf-criteria-sum"><span>冻结验收标准清单</span><span class="pf-crit-meta"><span class="pf-crit-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="mono-id">已完成 ${doneCount} / 共 ${criteriaList.length} 条</span></span></summary><ul class="pf-criteria-list">${rows}</ul></details></section>`
+        return `<section class="pf-brief-sec pf-criteria-sec" data-walk-sec="criteria"><details class="pf-criteria-fold"${openAttr}><summary class="pf-criteria-sum"><span>冻结验收标准清单</span><span class="pf-crit-meta"><span class="pf-crit-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="mono-id">已完成 ${doneCount} / 共 ${criteriaList.length} 条</span></span></summary><ul class="pf-criteria-list">${rows}</ul></details></section>`
       })()
     : ''
 

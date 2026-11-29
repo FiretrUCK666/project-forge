@@ -756,8 +756,14 @@ export function buildVisualModel({ featureMap = {}, diffOverlay = {}, mode = 'ar
   const scopeChips = normArray(briefSpec?.scopeChips).length > 0 ? normArray(briefSpec.scopeChips) : [`schema:${featureMap?.version >= 2 ? 'v2' : 'v1-compat'}`, `域:${tree.domains.length}`, `模块:${tree.nodes.length}`, `依赖:${tree.edges.length}`]
   const metrics = Array.isArray(briefSpec?.metrics) && briefSpec.metrics.length > 0 ? briefSpec.metrics : [{ label: '域', value: String(tree.domains.length) }, { label: '模块', value: String(tree.nodes.length) }, { label: '依赖', value: String(tree.edges.length) }, { label: '新增', value: String(overlay.counts.added) }, { label: '修改', value: String(overlay.counts.modified) }, { label: '拟移除', value: String(overlay.counts.removed) }, { label: '受波及', value: String(overlay.counts.impacted) }]
   const walkthrough = Array.isArray(briefSpec?.walkthrough) && briefSpec.walkthrough.length > 0
-    ? briefSpec.walkthrough.map((step, idx) => ({ index: idx, targetId: String(step.targetId || tree.nodes[idx]?.id || '').trim(), title: String(step.title || `步骤 ${idx + 1}`).trim(), detail: String(step.detail || '').trim() }))
-    : tree.nodes.map((n, idx) => ({ index: idx, targetId: n.id, title: n.title, detail: n.description || `${n.domainTitle || n.domain}（${n.modules.length} 个模块，${n.tests.length} 个测试）` }))
+    ? briefSpec.walkthrough.map((step, idx) => {
+        const tab = String(step?.tab || 'architecture').trim() || 'architecture'
+        const kind = String(step?.kind || '').trim()
+        const rawTarget = String(step?.targetId || '').trim()
+        const targetId = rawTarget || (tab === 'architecture' ? String(tree.nodes[idx]?.id || '').trim() : '')
+        return { index: idx, targetId, tab, ...(kind ? { kind } : {}), title: String(step?.title || `步骤 ${idx + 1}`).trim(), detail: String(step?.detail || '').trim() }
+      })
+    : tree.nodes.map((n, idx) => ({ index: idx, targetId: n.id, tab: 'architecture', title: n.title, detail: n.description || `${n.domainTitle || n.domain}（${n.modules.length} 个模块，${n.tests.length} 个测试）` }))
   return {
     schemaVersion: 2, mode: resolvedMode, repoName, treeRepoName, ...(briefTitle ? { briefTitle } : {}), title: resolvedTitle, verdict, scopeChips, metrics,
     overlayCounts: overlay.counts, hasActiveDiff: overlay.hasActiveDiff, tree, flow, walkthrough,

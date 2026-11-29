@@ -532,25 +532,39 @@ function resolveUploadedImageMarkdown(rec, base) {
 const HOST_ARTIFACT_PATH_RE = /(?:^|\/)(?:Users|home|WINDOWS|Windows|Temp|tmp|ProgramData|AppData|private\/tmp|var\/folders)\//i
 const WIN_DRIVE_PATH_RE = /^[A-Za-z]:\//
 const PLACEHOLDER_OBS_SEG_RE = /^(?:\.{2,}|…|\*|<[^>\s]+>)$/
+const GENERIC_SYS_SUBDIR_RE = /^(?:temp|tmp|local|roaming|system32)$/i
+
+function isPlaceholderObsSeg(seg) {
+  const clean = String(seg ?? '').replace(/[,，。、;；:：]+$/, '')
+  return !clean || PLACEHOLDER_OBS_SEG_RE.test(clean)
+}
 
 function isPlaceholderPathTail(tail) {
-  const segs = String(tail ?? '').replace(/\\/g, '/').split('/').map((s) => s.replace(/[,，。、;；:：]+$/, '')).filter(Boolean)
+  const segs = String(tail ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
   if (segs.length === 0) return true
-  return PLACEHOLDER_OBS_SEG_RE.test(segs[0]) || PLACEHOLDER_OBS_SEG_RE.test(segs[segs.length - 1])
+  if (isPlaceholderObsSeg(segs[0])) return true
+  if (segs.length === 2 && GENERIC_SYS_SUBDIR_RE.test(segs[0]) && isPlaceholderObsSeg(segs[1])) return true
+  return segs.every((seg) => isPlaceholderObsSeg(seg))
 }
 
 /**
  * 将实证附件路径收敛为可安全写入公开 PR/Issue/评论的显示名：
- * - 仓外路径（`external === true`）、绝对路径、Windows 盘符路径或命中宿主机路径特征时，一律收敛为安全 basename；
+ * - 仓外路径（`external === true`）、`file:///` URI、绝对路径、Windows 盘符路径或命中宿主机路径特征时，一律收敛为安全 basename；
  * - 仓库内相对路径原样返回；本地 `evidence.json` 仍保留完整路径供文件校验使用。
  */
 export function formatPublicArtifactPath(recOrPath) {
   const isObj = recOrPath && typeof recOrPath === 'object'
   const raw = isObj ? (recOrPath.relPath ?? recOrPath.path ?? '') : recOrPath
-  const norm = posixPath(String(raw ?? '')).trim()
+  const rawStr = posixPath(String(raw ?? '')).trim()
+  if (!rawStr) return 'artifact'
+  const isFileUri = /^file:\/\//i.test(rawStr)
+  const norm = /^file:\/\/\/[A-Za-z]:\//i.test(rawStr)
+    ? rawStr.replace(/^file:\/\/\//i, '')
+    : (isFileUri ? rawStr.replace(/^file:\/\//i, '') : rawStr)
   if (!norm) return 'artifact'
   const external = isObj && recOrPath.external === true
   const looksHostAbs = external
+    || isFileUri
     || isAbsolute(norm)
     || WIN_DRIVE_PATH_RE.test(norm)
     || norm.startsWith('/')
@@ -564,20 +578,20 @@ export function formatPublicArtifactPath(recOrPath) {
   return base
 }
 
-/** 剥离对外文本中的仓库绝对前缀、宿主机主目录及跨平台真实绝对路径（保留占位写法如 `C:/Users/...` 与 `/tmp/...`）。 */
+/** 剥离对外文本中的仓库绝对前缀、宿主机主目录及跨平台真实绝对路径/file URI（保留占位写法如 `C:/Users/...` 与 `/tmp/...`）。 */
 export function sanitizePublicPathText(raw, repoRoot = null) {
   let out = String(raw ?? '')
   if (repoRoot) {
     const fwd = posixPath(resolve(repoRoot)).replace(/\/+$/, '')
     const bwd = fwd.replace(/\//g, '\\')
-    for (const prefix of [`file:///${fwd}/`, `${fwd}/`, `${bwd}\\`, `file:///${fwd}`, fwd, bwd]) {
+    for (const prefix of [`file:///${fwd}/`, `file://${fwd}/`, `${fwd}/`, `${bwd}\\`, `file:///${fwd}`, `file://${fwd}`, fwd, bwd]) {
       if (prefix && out.includes(prefix)) out = out.split(prefix).join('')
     }
   }
   out = stripHomedirLeaks(out)
-  out = out.replace(/(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
-  out = out.replace(/(?<![A-Za-z0-9_.:/-])\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g, (m, u, tail) => (isPlaceholderPathTail(`${u}/${tail}`) ? m : formatPublicArtifactPath(m)))
-  out = out.replace(/(?<![A-Za-z0-9_.:/-])\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
+  out = out.replace(/(?:file:\/\/\/?)?(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
+  out = out.replace(/(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g, (m, u) => (isPlaceholderObsSeg(u) ? m : formatPublicArtifactPath(m)))
+  out = out.replace(/(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
   return out
 }
 

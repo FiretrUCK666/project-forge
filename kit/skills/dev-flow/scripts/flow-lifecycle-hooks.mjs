@@ -720,7 +720,7 @@ export async function refreshExistingPrBodyForSubmit({
     if (!merged.changed) {
       return { ok: true, skipped: true, reason: merged.skippedReason ?? 'unchanged' }
     }
-    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNumber, body: merged.body }))
+    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNumber, body: merged.body, baselineBody: curPr.body ?? '' }))
     if (upd?.skipped || upd?.delegated) {
       return { ok: Boolean(upd?.ok), skipped: Boolean(upd?.skipped), delegated: Boolean(upd?.delegated), reason: upd?.reason ?? null }
     }

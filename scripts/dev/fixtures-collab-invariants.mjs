@@ -12,7 +12,9 @@ import {
   formatArtifactEvidenceLines,
   formatPublicArtifactPath,
   precheckVisualAndArtifacts,
+  sanitizePublicPathText,
 } from '../../kit/skills/lib/empirical-artifacts.mjs'
+import { buildEscalationIssuePayload } from '../../kit/skills/lib/escalation.mjs'
 import { resolveRepoRoots, writeJsonAtomic } from '../../kit/skills/lib/git.mjs'
 import { createGitHubClient } from '../../kit/skills/lib/github-client.mjs'
 import { extractPlanDocContext } from '../../kit/skills/lib/issue-quality.mjs'
@@ -90,6 +92,8 @@ export function registerCollabInvariantsCases(cases) {
       ['/Users/secretdev/work/ui.png', 'ui.png'],
       ['/home/dev/tmp/view.png', 'view.png'],
       ['/tmp/e2e-1/shot.png', 'shot.png'],
+      ['file:///C:/Users/alice/win-uri.png', 'win-uri.png'],
+      ['file:///tmp/e2e-1/posix-uri.png', 'posix-uri.png'],
       [`${hostHome}/Desktop/private.png`, 'private.png'],
       [{ relPath: 'docs/shots/after.png', external: false }, 'docs/shots/after.png'],
       ['shots/before.png', 'shots/before.png'],
@@ -99,6 +103,13 @@ export function registerCollabInvariantsCases(cases) {
       const got = formatPublicArtifactPath(input)
       if (got !== want) return `formatPublicArtifactPath(${JSON.stringify(input)}) 期望 ${want} 实际 ${got}`
     }
+    const sanUri = sanitizePublicPathText('见 file:///C:/Users/alice/win-uri.png 与 file:///tmp/e2e/posix-uri.png')
+    if (sanUri !== '见 win-uri.png 与 posix-uri.png') return `sanitizePublicPathText 残留 file:/// URI：${sanUri}`
+    const escPayload = buildEscalationIssuePayload({
+      title: 'structured', body: '## Evidence\n\n细节',
+      criteria: ['修复 file:///tmp/e2e-1/broken.mjs:4:2 报错'],
+    })
+    if (findHostAbsolutePathLeaks(escPayload.body).length > 0) return `escalation enrichStructuredEscalationBody criteria 仍泄漏路径：\n${escPayload.body}`
 
     const dir = tmpProject({ 'README.md': '# c1\n', 'src/app.mjs': 'export const x = 1\n' })
     gitInit(dir, { branch: 'main' })
@@ -159,6 +170,12 @@ export function registerCollabInvariantsCases(cases) {
       ['POSIX home 真实路径', '文件 /home/dev/app.png'],
       ['POSIX Users 真实路径', '目录 /Users/secretdev/proj'],
       ['POSIX tmp 真实路径', '附件 `/tmp/e2e-1/shot.png`'],
+      ['POSIX file:///tmp URI', '见 file:///tmp/e2e-1/shot.png'],
+      ['POSIX file:///Users URI', '见 file:///Users/alice/shot.png'],
+      ['Windows file:/// URI', '见 file:///C:/Users/alice/shot.png'],
+      ['含真实用户名尾段省略号 Windows', '见 C:/Users/alice/...'],
+      ['含真实用户名尾段省略号 POSIX', '见 /Users/alice/...'],
+      ['含真实子目录尾段省略号 tmp', '见 /tmp/e2e-1/...'],
       ['围栏外双列表前缀', '## 不在本次范围\n\n- - 不改旧接口'],
       ['围栏外未闭合单反引号', '修改 `kit/skills/lib/a.mjs 后验证'],
       ['围栏外未闭合双反引号', '示例 ``a`b 未闭合'],
@@ -241,6 +258,26 @@ export function registerCollabInvariantsCases(cases) {
         statePayload: { taskId: 't-c2', action: 'note', reason: 'line1\nline2' },
       })
       if (!okCmt.ok) return 'addLocalIssueComment 带含换行 pf-state 评论被误拦'
+
+      // MF-1 增量校验：历史旧单含未改动的旧 `- - ` 与旧反引号时不阻断托管刷新；但新增畸形或 homedir 仍硬拦
+      const legacyBase = '## 背景\n\n历史遗留 `unclosed\n\n## 不在本次范围\n\n- - 历史双横杠\n\n## 验收标准\n\n- [ ] C1: 项一'
+      const legacyNext = `${legacyBase.replace('- [ ] C1:', '- [x] C1:')}\n\n<!-- pf:plan-summary:start -->\n### 规划摘要（自动同步）\n- **验收进度**：1/1 已完成\n<!-- pf:plan-summary:end -->`
+      assertWellFormedMarkdownBody(legacyNext, 'MF-1 历史增量刷新', { baselineBody: legacyBase })
+      const m1Err1 = expectMalformedBlocked(
+        () => assertWellFormedMarkdownBody(`${legacyBase}\n- - 新增畸形`, 'MF-1 新增双横杠', { baselineBody: legacyBase }),
+        'MF-1 baseline 新增双横杠',
+      )
+      if (m1Err1) return m1Err1
+      const m1Err2 = expectMalformedBlocked(
+        () => assertWellFormedMarkdownBody(`${legacyBase}\n<!-- pf:plan-summary:start -->\n见 /tmp/e2e/leak.png\n<!-- pf:plan-summary:end -->`, 'MF-1 托管块泄漏', { baselineBody: legacyBase }),
+        'MF-1 baseline 托管块路径泄漏',
+      )
+      if (m1Err2) return m1Err2
+      const m1Err3 = expectMalformedBlocked(
+        () => assertWellFormedMarkdownBody(`${legacyBase}\n${hostHome}/secret.png`, 'MF-1 homedir 零豁免', { baselineBody: `${legacyBase}\n${hostHome}/secret.png` }),
+        'MF-1 baseline homedir 零豁免',
+      )
+      if (m1Err3) return m1Err3
       return true
     } finally {
       rmTree(dir)
@@ -309,6 +346,17 @@ export function registerCollabInvariantsCases(cases) {
           return `truncateAtSemanticBoundary(${maxLen}) 产出畸形反引号：${cut} -> ${err.message}`
         }
       }
+      // MF-2 + SF-1 回归：行内代码 "[E3-" 与正文 foo[0] 绝不被 lastIndexOf('[') 误切；句中 ） 后接正文不主语后断句
+      const todoL89 = '**实际验证命令与结果**：`fixtures.mjs --only "[E3-"` 6/6、`fixtures.mjs --only "trace-sync-C1b"` 1/1、`fixtures.mjs --domain collab-lifecycle` 8/8、`verify-injections.mjs --only "I_E3_1..6,I416,I904,I_E1_4"` 9/9、`equip.mjs . --check` 0 错。'
+      const cutL89 = truncateAtSemanticBoundary(todoL89, 180)
+      if (!cutL89.includes('`fixtures.mjs --only "[E3-"`') || cutL89.length < 80) {
+        return `MF-2 回归失败：Todo L89 被截成残缺标题：${cutL89}`
+      }
+      assertWellFormedMarkdownBody(cutL89, 'MF-2 Todo L89')
+      const cutArr = truncateAtSemanticBoundary('处理数组边界 foo[0] 越界与空值回退逻辑并在多平台写出口验证零回归测试覆盖场景补充说明', 26)
+      if (!cutArr.includes('foo[0]')) return `MF-2 回归失败：foo[0] 被误切：${cutArr}`
+      const cutParen = truncateAtSemanticBoundary('review-ledger.mjs（L406）在 artifactText 直接拼接 r.relPath，导致仓外临时路径与用户名写入公开评论', 48)
+      if (cutParen.endsWith('（L406）...')) return `SF-1 回归失败：句中 ） 导致主语后断句：${cutParen}`
       return true
     } finally {
       rmTree(dir)

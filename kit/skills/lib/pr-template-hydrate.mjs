@@ -752,7 +752,7 @@ export function mergeRefreshedPrBody(existingBody, freshBody) {
   if (mergedBody === canonicalExisting) {
     return { body: normExisting, changed: false, skippedReason: 'unchanged' }
   }
-  assertWellFormedMarkdownBody(mergedBody, 'PR 刷新正文')
+  assertWellFormedMarkdownBody(mergedBody, 'PR 刷新正文', { baselineBody: normExisting })
   return { body: mergedBody, changed: true, skippedReason: null }
 }
 

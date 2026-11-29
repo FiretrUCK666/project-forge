@@ -16,8 +16,9 @@ import { resolveCommonGitDir } from './git-fast.mjs'
 import { computeWriteBackFingerprint, parseBodyRelations, parsePfStateTags } from './github-parse.mjs'
 import { assertWellFormedMarkdownBody, normalizeEscapedNewlinesSafe } from './markdown-scan.mjs'
 
-function prepareLocalWriteBody(raw, label) {
+function prepareLocalWriteBody(raw, label, opts = null) {
   const out = normalizeEscapedNewlinesSafe(raw).trim()
+  if (opts?.baselineBody !== undefined) { assertWellFormedMarkdownBody(out, label, opts); return out }
   assertWellFormedMarkdownBody(out, label)
   return out
 }
@@ -243,11 +244,11 @@ async function mutateLocalIssue(mainRoot, gitDir, number, fn) {
 }
 
 /** 原子更新本地工单字段。 */
-export async function updateLocalIssue({ mainRoot = process.cwd(), gitDir = null, number, patch = {} } = {}) {
+export async function updateLocalIssue({ mainRoot = process.cwd(), gitDir = null, number, patch = {}, baselineBody } = {}) {
   return mutateLocalIssue(mainRoot, gitDir, number, (item) => {
     if (patch.title !== undefined) item.title = String(patch.title).trim()
     if (patch.body !== undefined) {
-      item.body = prepareLocalWriteBody(patch.body, '本地工单正文')
+      item.body = prepareLocalWriteBody(patch.body, '本地工单正文', baselineBody !== undefined ? { baselineBody } : null)
       item.relations = parseBodyRelations(item.body)
     }
     if (patch.labels !== undefined) item.labels = normalizeLabels(patch.labels)

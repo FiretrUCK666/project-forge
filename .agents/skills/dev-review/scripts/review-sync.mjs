@@ -327,7 +327,7 @@ async function refreshPrLatestReviewStatusBody({
     })
     const merged = mergeRefreshedPrBody(curPr.body ?? '', section)
     if (!merged.changed) return { ok: true, skipped: true, reason: merged.skippedReason ?? 'unchanged' }
-    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNum, body: merged.body }))
+    const upd = await Promise.resolve(backend.updatePrBody({ repo: targetRepo, number: prNum, body: merged.body, baselineBody: curPr.body ?? '' }))
     return { ok: Boolean(upd?.ok), updated: Boolean(upd?.ok), skipped: Boolean(upd?.skipped), ...(upd?.ok ? {} : { warning: upd?.error ?? upd?.reason ?? 'update-pr-body-failed' }) }
   } catch (err) {
     return { ok: false, skipped: true, warning: err instanceof Error ? err.message : String(err) }

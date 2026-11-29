@@ -399,12 +399,14 @@ export function extractHeadingSlugs(text) {
 }
 
 const PLACEHOLDER_PATH_SEG_RE = /^(?:\.{2,}|…|\*|<[^>\s]+>)$/
-const WIN_HOST_ABS_PATH_RE = /(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi
-const POSIX_HOME_ABS_PATH_RE = /(?<![A-Za-z0-9_.:/-])\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g
-const POSIX_TMP_ABS_PATH_RE = /(?<![A-Za-z0-9_.:/-])\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g
+const GENERIC_SYSTEM_SUBDIR_RE = /^(?:temp|tmp|local|roaming|system32)$/i
+const WIN_HOST_ABS_PATH_RE = /(?:file:\/\/\/?)?(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi
+const POSIX_HOME_ABS_PATH_RE = /(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g
+const POSIX_TMP_ABS_PATH_RE = /(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g
 const DOUBLE_BULLET_PREFIX_RE = /^\s*-\s+-\s+(?!-\s*(?:-\s*)*$)\S/
 const LITERAL_ESCAPED_NL_RE = /(?<![A-Za-z]:)\\n/
 const DETAILS_TAG_RE = /<(\/?)details(?:\s[^>]*)?>/gi
+const MANAGED_PLAN_SUMMARY_RE = /<!--\s*pf:plan-summary:start\s*-->([\s\S]*?)<!--\s*pf:plan-summary:end\s*-->/g
 
 function isPlaceholderPathSeg(seg) {
   const clean = String(seg ?? '').replace(/[,，。、;；:：]+$/, '')
@@ -414,7 +416,9 @@ function isPlaceholderPathSeg(seg) {
 function isPlaceholderPathTail(tail) {
   const segs = String(tail ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
   if (segs.length === 0) return true
-  return isPlaceholderPathSeg(segs[0]) || isPlaceholderPathSeg(segs[segs.length - 1])
+  if (isPlaceholderPathSeg(segs[0])) return true
+  if (segs.length === 2 && GENERIC_SYSTEM_SUBDIR_RE.test(segs[0]) && isPlaceholderPathSeg(segs[1])) return true
+  return segs.every((seg) => isPlaceholderPathSeg(seg))
 }
 
 function redactLeakTail(prefix, tail) {
@@ -426,8 +430,8 @@ function redactLeakTail(prefix, tail) {
 /**
  * 检测文本中是否包含宿主机绝对路径泄漏（返回脱敏诊断摘要列表，不含原始用户名/盘符全路径）：
  * - 全文（含围栏与 HTML 注释内外）零豁免拦截当前宿主机 `os.homedir()`；
- * - 围栏外（含行内反引号内部）拦截具名非占位段的跨平台 Windows/POSIX 绝对路径，
- *   同时放行文档示例占位写法（如 `C:/Users/...`、`/tmp/...`）与 URL 路径。
+ * - 围栏外（含行内反引号与 `file:///` URI）拦截具名非占位段的跨平台 Windows/POSIX 绝对路径，
+ *   同时放行文档示例占位写法（如 `C:/Users/...`、`C:/WINDOWS/TEMP/...`、`/tmp/...`）与普通 URL 路径。
  */
 export function findHostAbsolutePathLeaks(text) {
   const src = String(text ?? '')
@@ -442,9 +446,7 @@ export function findHostAbsolutePathLeaks(text) {
       if (!isPlaceholderPathTail(m[1])) addLeak(redactLeakTail('win-host-path', m[1]))
     }
     for (const m of line.matchAll(POSIX_HOME_ABS_PATH_RE)) {
-      if (!isPlaceholderPathSeg(m[1]) && !isPlaceholderPathTail(m[2])) {
-        addLeak(redactLeakTail('posix-home-path', m[2]))
-      }
+      if (!isPlaceholderPathSeg(m[1])) addLeak(redactLeakTail('posix-home-path', m[2]))
     }
     for (const m of line.matchAll(POSIX_TMP_ABS_PATH_RE)) {
       if (!isPlaceholderPathTail(m[1])) addLeak(redactLeakTail('posix-tmp-path', m[1]))
@@ -460,9 +462,7 @@ function scanInlineBackticks(line) {
   let outside = ''
   while (i < len) {
     if (src[i] === '\\' && i + 1 < len && (src[i + 1] === '`' || src[i + 1] === '\\')) {
-      outside += src.slice(i, i + 2)
-      i += 2
-      continue
+      outside += src.slice(i, i + 2); i += 2; continue
     }
     if (src[i] === '`') {
       let tickEnd = i
@@ -476,14 +476,9 @@ function scanInlineBackticks(line) {
           while (cEnd < len && src[cEnd] === '`') cEnd += 1
           if (cEnd - j === tickLen) { closeIdx = cEnd; break }
           j = cEnd
-        } else {
-          j += 1
-        }
+        } else { j += 1 }
       }
-      if (closeIdx >= 0) {
-        i = closeIdx
-        continue
-      }
+      if (closeIdx >= 0) { i = closeIdx; continue }
       return { ok: false, unclosedIdx: i, outside }
     }
     outside += src[i]
@@ -499,56 +494,92 @@ function throwMalformedBody(label, detail) {
   throw err
 }
 
+function collectBaselineStats(baselineBody) {
+  const withoutManaged = String(baselineBody ?? '').replace(/\r\n/g, '\n').replace(MANAGED_PLAN_SUMMARY_RE, '')
+  const clean = stripHtmlCommentsOutsideFences(withoutManaged)
+  const lineCounts = new Map()
+  let fenceOpen = false
+  let detailsDepth = 0
+  let detailsUnderflow = false
+  for (const info of scanLines(clean)) {
+    if (info.fenceEvent === 'open') { fenceOpen = true; continue }
+    if (info.fenceEvent === 'close') { fenceOpen = false; continue }
+    if (info.inFence) continue
+    const k = info.line.trimEnd()
+    if (k) lineCounts.set(k, (lineCounts.get(k) ?? 0) + 1)
+    for (const dm of scanInlineBackticks(info.line).outside.matchAll(DETAILS_TAG_RE)) {
+      detailsDepth += dm[1] === '/' ? -1 : 1
+      if (detailsDepth < 0) detailsUnderflow = true
+    }
+  }
+  return { lineCounts, fenceOpen, detailsDepth, detailsUnderflow }
+}
+
 /**
  * 校验待发送到远端平台或本地工单的 Markdown 正文满足结构与隐私四不变量：
  * (a) 零宿主机绝对路径泄漏；(b) 零围栏外双列表前缀 `- - `；(c) 零围栏外未闭合行内反引号；
  * (d) 零围栏外字面量 `\n`、零未闭合围栏/`<details>` 与零单行折叠多节标题。
- * 任一不变量违背均抛出 `BLOCKED_MALFORMED_MARKDOWN_BODY`（`EXIT.FACT`）。
+ * 传入 `opts.baselineBody` 时启用增量校验：`os.homedir()` 仍全文零豁免硬拦，托管块与新增/改动行严守四不变量，
+ * 未改动的历史遗留行不阻断既有工单/PR 的受管刷新。
  */
-export function assertWellFormedMarkdownBody(body, label = 'markdown正文') {
+export function assertWellFormedMarkdownBody(body, label = 'markdown正文', opts = {}) {
   const text = String(body ?? '').replace(/\r\n/g, '\n').trim()
   if (!text) return
+  const hasBaseline = typeof opts?.baselineBody === 'string' && opts.baselineBody.trim().length > 0
+  if (hasBaseline) {
+    if (containsHomedirLeak(text)) throwMalformedBody(label, '包含宿主机绝对路径泄漏（homedir-path），请收敛为仓库相对路径或安全文件名。')
+    for (const mm of text.matchAll(MANAGED_PLAN_SUMMARY_RE)) {
+      if (mm[1]?.trim()) assertWellFormedMarkdownBody(mm[1], `${label}（托管摘要块）`)
+    }
+  }
   const hostLeaks = findHostAbsolutePathLeaks(text)
   if (hostLeaks.length > 0) {
-    throwMalformedBody(label, `包含宿主机绝对路径泄漏（${hostLeaks.slice(0, 3).join(', ')}），请收敛为仓库相对路径或安全文件名。`)
+    if (!hasBaseline) throwMalformedBody(label, `包含宿主机绝对路径泄漏（${hostLeaks.slice(0, 3).join(', ')}），请收敛为仓库相对路径或安全文件名。`)
   }
+  const baseStats = hasBaseline ? collectBaselineStats(opts.baselineBody) : null
   const cleanText = stripHtmlCommentsOutsideFences(text)
   const scanned = scanLines(cleanText)
   const nonEmptyLines = cleanText.split('\n').filter((l) => l.trim().length > 0)
   let fenceOpen = false
   let headingCount = 0
   let detailsDepth = 0
+  let detailsUnderflow = false
   for (const info of scanned) {
     if (info.fenceEvent === 'open') { fenceOpen = true; continue }
     if (info.fenceEvent === 'close') { fenceOpen = false; continue }
     if (info.inFence) continue
-    if (DOUBLE_BULLET_PREFIX_RE.test(info.line)) {
-      throwMalformedBody(label, `第 ${info.index + 1} 行出现冗余双列表前缀（- - ），请清洗列表格式。`)
+    const k = info.line.trimEnd()
+    let isLegacy = false
+    if (baseStats && k && (baseStats.lineCounts.get(k) ?? 0) > 0) {
+      baseStats.lineCounts.set(k, baseStats.lineCounts.get(k) - 1)
+      isLegacy = true
     }
     const bt = scanInlineBackticks(info.line)
-    if (!bt.ok) {
-      throwMalformedBody(label, `第 ${info.index + 1} 行存在未闭合的行内反引号，请保持反引号配对。`)
-    }
-    const hMatches = bt.outside.match(/(?:^|\s)#{2,6}\s+\S/g)
-    if (hMatches) {
-      headingCount += hMatches.length
-      if (hMatches.length >= 2) {
-        throwMalformedBody(label, ' 出现同多行标题折叠到单行，请保留正常换行。')
-      }
-    }
-    if (LITERAL_ESCAPED_NL_RE.test(bt.outside)) {
-      throwMalformedBody(label, `第 ${info.index + 1} 行围栏外残留字面量 \\n，请转换为真实换行。`)
-    }
     for (const dm of bt.outside.matchAll(DETAILS_TAG_RE)) {
       detailsDepth += dm[1] === '/' ? -1 : 1
       if (detailsDepth < 0) {
-        throwMalformedBody(label, `第 ${info.index + 1} 行出现未匹配的多余 </details> 标签。`)
+        detailsUnderflow = true
+        if (!hasBaseline) throwMalformedBody(label, `第 ${info.index + 1} 行出现未匹配的多余 </details> 标签。`)
       }
     }
+    if (isLegacy) continue
+    if (hasBaseline) {
+      const lineLeaks = findHostAbsolutePathLeaks(info.line)
+      if (lineLeaks.length > 0) throwMalformedBody(label, `第 ${info.index + 1} 行新增/修改内容包含宿主机绝对路径泄漏（${lineLeaks.slice(0, 3).join(', ')}），请收敛为仓库相对路径或安全文件名。`)
+    }
+    if (DOUBLE_BULLET_PREFIX_RE.test(info.line)) throwMalformedBody(label, `第 ${info.index + 1} 行出现冗余双列表前缀（- - ），请清洗列表格式。`)
+    if (!bt.ok) throwMalformedBody(label, `第 ${info.index + 1} 行存在未闭合的行内反引号，请保持反引号配对。`)
+    const hMatches = bt.outside.match(/(?:^|\s)#{2,6}\s+\S/g)
+    if (hMatches) {
+      headingCount += hMatches.length
+      if (hMatches.length >= 2) throwMalformedBody(label, ' 出现同多行标题折叠到单行，请保留正常换行。')
+    }
+    if (LITERAL_ESCAPED_NL_RE.test(bt.outside)) throwMalformedBody(label, `第 ${info.index + 1} 行围栏外残留字面量 \\n，请转换为真实换行。`)
   }
-  if (fenceOpen) throwMalformedBody(label, '存在未闭合的代码围栏（``` 或 ~~~）。')
-  if (detailsDepth > 0) throwMalformedBody(label, '存在未闭合的 <details> 折叠块。')
-  if (headingCount >= 2 && nonEmptyLines.length <= 2) {
+  if (fenceOpen && (!baseStats || !baseStats.fenceOpen)) throwMalformedBody(label, '存在未闭合的代码围栏（``` 或 ~~~）。')
+  if (detailsUnderflow && baseStats && !baseStats.detailsUnderflow) throwMalformedBody(label, '新增内容出现未匹配的多余 </details> 标签。')
+  if (detailsDepth > 0 && (!baseStats || detailsDepth > baseStats.detailsDepth)) throwMalformedBody(label, '存在未闭合的 <details> 折叠块。')
+  if (!hasBaseline && headingCount >= 2 && nonEmptyLines.length <= 2) {
     throwMalformedBody(label, ` 存在 ${headingCount} 个章节标题但有效行数仅 ${nonEmptyLines.length} 行，疑似换行丢失。`)
   }
 }

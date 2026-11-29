@@ -244,6 +244,7 @@ export function buildEscalationIssuePayload(item = {}, opts = {}) {
   const nextStep = String(item.nextStep ?? 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --touches-contract --summary "Escalation follow-up"').trim()
   const repoRoot = opts?.repoRoot ?? item.repoRoot ?? item.mainRoot ?? null
   const cleanPublic = (v) => (v ? sanitizePublicPathText(v, repoRoot) : v)
+  const safeCriteria = criteria.map((c) => cleanPublic(c))
   const safeRepro = cleanPublic(reproEvidence)
   const safePoc = cleanPublic(pocCommand)
   const safeRootCause = cleanPublic(rootCause)
@@ -287,7 +288,7 @@ export function buildEscalationIssuePayload(item = {}, opts = {}) {
       reproEvidence: safeRepro,
       pocCommand: safePoc,
       stopLossPacket: item.stopLossPacket,
-      criteria: criteria.map((c) => cleanPublic(c)),
+      criteria: safeCriteria,
       outOfScope: outOfScopeText,
       docRefs: item.docRefs,
       nextStep,
@@ -297,7 +298,7 @@ export function buildEscalationIssuePayload(item = {}, opts = {}) {
     rawHydrated = enrichStructuredEscalationBody(rawHydrated, {
       impactText,
       severityBasis,
-      criteria,
+      criteria: safeCriteria,
       outOfScopeText,
     })
   }

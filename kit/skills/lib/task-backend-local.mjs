@@ -261,10 +261,10 @@ function buildLocalBackendMixins(kind, mainRoot, gitDir) {
     createLocalIssue({ mainRoot, gitDir, title, body, labels, assignees, milestone })
   )
   const localGetIssue = async (arg, maybeNumber) => getLocalIssue({ mainRoot, gitDir, number: normalizeIssueArgs(arg, maybeNumber).number })
-  const localUpdateIssueBody = async ({ taskId, repo, number, body } = {}) => {
+  const localUpdateIssueBody = async ({ taskId, repo, number, body, baselineBody } = {}) => {
     const num = number !== undefined && number !== null ? Number(number) : null
     if (num && Number.isInteger(num) && num > 0 && getLocalIssue({ mainRoot, gitDir, number: num }).ok) {
-      return updateLocalIssue({ mainRoot, gitDir, number: num, patch: { body } })
+      return updateLocalIssue({ mainRoot, gitDir, number: num, patch: { body }, ...(baselineBody !== undefined ? { baselineBody } : {}) })
     }
     const eventPath = await appendBackendEvent(mainRoot, gitDir, taskId ?? (num ? `ref-${num}` : 'shared'), {
       backend: kind, action: 'update-issue-body', repo: repo ?? null, number: num, body,

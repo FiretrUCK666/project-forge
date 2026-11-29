@@ -351,6 +351,22 @@ function isInsideSpan(pos, spans) {
   return spans.some(([a, b]) => pos > a && pos < b)
 }
 
+function stripTrailingUnclosedLink(cut) {
+  const { spans: btSpans } = scanBacktickSpans(cut)
+  const insideBt = (pos) => btSpans.some(([a, b]) => pos >= a && pos < b)
+  for (let i = cut.length - 1; i >= 0; i -= 1) {
+    if (cut[i] !== '[' || insideBt(i)) continue
+    const closeBracket = cut.indexOf(']', i + 1)
+    const linkStart = (i > 0 && cut[i - 1] === '!') ? i - 1 : i
+    if (closeBracket < 0) return cut.slice(0, linkStart)
+    if (cut[closeBracket + 1] === '(') {
+      if (cut.indexOf(')', closeBracket + 2) < 0) return cut.slice(0, linkStart)
+    }
+    break
+  }
+  return cut
+}
+
 /** 语义边界截断：优先在句末/分句标点截断，绝不截断行内代码反引号或 Markdown 链接，全路径保证反引号配平。 */
 export function truncateAtSemanticBoundary(text, maxLen = 180) {
   const s = String(text ?? '').trim()
@@ -367,39 +383,46 @@ export function truncateAtSemanticBoundary(text, maxLen = 180) {
 
   const minPos = Math.max(16, Math.floor(maxLen * 0.4))
   let bestCut = -1
+  let commaCut = -1
   let terminalPunct = false
   for (let i = Math.min(limit, s.length - 1); i >= minPos; i -= 1) {
     if (isInsideSpan(i, spans)) continue
     const ch = s[i]
+    const nextCh = i + 1 < s.length ? s[i + 1] : ''
     if (ch === '。' || ch === '！' || ch === '？') {
       bestCut = i + 1
       terminalPunct = true
       break
     }
-    if (ch === '；' || ch === ';' || ch === '）' || ch === ')') {
+    if (ch === '；' || ch === ';') {
       bestCut = i + 1
       terminalPunct = false
       break
     }
-    if (ch === '.' && (i + 1 >= s.length || /\s/.test(s[i + 1]))) {
+    if ((ch === '）' || ch === ')') && (!nextCh || /[\s，,。；;！!？?：:、]/.test(nextCh))) {
+      bestCut = i + 1
+      terminalPunct = false
+      break
+    }
+    if (ch === '.' && (!nextCh || /\s/.test(nextCh))) {
       bestCut = i + 1
       terminalPunct = true
       break
     }
+    if (commaCut < 0 && (ch === '，' || (ch === ',' && (!nextCh || /\s/.test(nextCh))))) {
+      commaCut = i + 1
+    }
   }
 
-  if (bestCut > 0) {
-    const rawPiece = s.slice(0, bestCut).trimEnd()
+  const chosenCut = bestCut > 0 ? bestCut : commaCut
+  if (chosenCut > 0) {
+    const rawPiece = s.slice(0, chosenCut).trimEnd()
     const piece = balanceInlineBackticks(rawPiece)
     const modified = piece !== rawPiece
-    return (terminalPunct && !modified) ? piece : `${piece.replace(/[;；]+$/, '').trimEnd()}...`
+    return (bestCut > 0 && terminalPunct && !modified) ? piece : `${piece.replace(/[;；,，]+$/, '').trimEnd()}...`
   }
 
-  let cut = s.slice(0, limit)
-  const lastOpenBracket = cut.lastIndexOf('[')
-  if (lastOpenBracket >= 0 && !cut.slice(lastOpenBracket).includes(')')) {
-    cut = cut.slice(0, lastOpenBracket)
-  }
+  let cut = stripTrailingUnclosedLink(s.slice(0, limit))
   cut = balanceInlineBackticks(cut)
   return `${cut.replace(/[\s、，,;；:：(\[（-]+$/, '').trimEnd()}...`
 }

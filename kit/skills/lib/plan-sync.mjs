@@ -486,7 +486,7 @@ export async function syncIssueSummaryBody(backend, {
   }
   const nextBody = effectiveSummary ? mergeManagedPlanSummary(baseBody, effectiveSummary) : baseBody
   if (nextBody.trimEnd() === curNorm.trimEnd()) return true
-  const upd = await Promise.resolve(backend.updateIssueBody({ repo, number, body: nextBody })).catch(() => null)
+  const upd = await Promise.resolve(backend.updateIssueBody({ repo, number, body: nextBody, baselineBody: curNorm })).catch(() => null)
   return upd?.ok === true
 }
 

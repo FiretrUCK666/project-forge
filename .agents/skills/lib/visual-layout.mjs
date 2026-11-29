@@ -3,7 +3,7 @@ import { buildFallbackDomains } from './feature-map-graph.mjs'
 import { verifyMultiDiagramGeometry } from './visual-geometry-check.mjs'
 import { layoutDataflowDiagram, layoutLifecycleDiagram, layoutTimelineDiagram, layoutWaterfallDiagram } from './visual-layout-charts.mjs'
 import { layoutClassDiagram, layoutErdDiagram, layoutSequenceDiagram, layoutTreeDiagram } from './visual-layout-diagrams.mjs'
-import { fitTextToBoxWidth, kahnTopoSort, measureTextPx, roundCoord, routeEdgesOrthogonal, roundedOrthogonalPath, truncateLabel, wrapTextToLines } from './visual-router.mjs'
+import { fitTextToBoxWidth, kahnTopoSort, measureTextPx, mergeAcyclicEdgePairs, roundCoord, routeEdgesOrthogonal, roundedOrthogonalPath, truncateLabel, wrapTextToLines } from './visual-router.mjs'
 import { buildFeatureDependencyEdges, buildRoleLegend, classifyFeatureRole, extractEdgeSemantics, placeEdgeLabels } from './visual-semantics.mjs'
 
 export { roundedOrthogonalPath, truncateLabel }
@@ -488,8 +488,15 @@ export function layoutFlowDag(featureMap, overlay, { analysis = null } = {}) {
   if (laneSpecs.length === 0) for (const d of domains) laneSpecs.push({ id: d.id, title: d.title, palette: d.palette })
   if (laneSpecs.length === 0) laneSpecs.push({ id: 'core', title: '核心管线', palette: DOMAIN_PALETTES[0] })
 
-  const featureIds = new Set(features.map((f) => f.id)), edgePairs = []
-  for (const f of features) for (const dep of f.dependsOn) if (featureIds.has(dep) && dep !== f.id) edgePairs.push([dep, f.id])
+  const featureIds = new Set(features.map((f) => f.id)), flowEdgePairs = [], depEdgePairs = []
+  for (const fl of flowSummaries) {
+    for (let i = 0; i + 1 < fl.steps.length; i += 1) {
+      const u = fl.steps[i].feature, v = fl.steps[i + 1].feature
+      if (featureIds.has(u) && featureIds.has(v) && u !== v) flowEdgePairs.push([u, v])
+    }
+  }
+  for (const f of features) for (const dep of f.dependsOn) if (featureIds.has(dep) && dep !== f.id) depEdgePairs.push([dep, f.id])
+  const edgePairs = mergeAcyclicEdgePairs(flowEdgePairs, depEdgePairs)
   const { rank: ranks } = kahnTopoSort(features.map((f) => f.id), edgePairs, (a, b) => a.localeCompare(b))
   const maxRank = Math.max(0, ...Array.from(ranks.values()))
 
@@ -499,7 +506,15 @@ export function layoutFlowDag(featureMap, overlay, { analysis = null } = {}) {
   const laneBuckets = new Map(laneSpecs.map((l) => [l.id, []])), fallbackLaneId = laneSpecs[0].id
   for (const f of features) {
     const preferredActor = f.actors[0] || stepActorByFeature.get(f.id) || ''
-    laneBuckets.get((preferredActor && laneBuckets.has(preferredActor)) ? preferredActor : (laneBuckets.has(f.domain) ? f.domain : fallbackLaneId)).push(f)
+    let targetLane = (preferredActor && laneBuckets.has(preferredActor)) ? preferredActor : (laneBuckets.has(f.domain) ? f.domain : '')
+    if (!targetLane && rawFlows.length > 0) {
+      targetLane = 'other'
+      if (!laneBuckets.has('other')) {
+        laneSpecs.push({ id: 'other', title: '其他模块', palette: pickDomainPalette('other') })
+        laneBuckets.set('other', [])
+      }
+    }
+    laneBuckets.get(targetLane || fallbackLaneId).push(f)
   }
   const stages = Array.from({ length: maxRank + 1 }, (_, r) => ({ index: r, title: `阶段 ${r + 1}`, x: pad + labelColW + 24 + r * (nodeW + colGap), y: pad, w: nodeW }))
   const lanes = [], flowNodes = [], flowNodeMap = new Map()
@@ -632,7 +647,7 @@ function synthesizeFeatureMapFromEvidence(featureMap, evidence) {
     }
   }
 
-  if (!hasFlows && evWf && !evWf.empty && Array.isArray(evWf.steps) && evWf.steps.length > 0) {
+  if (!hasFlows && evWf && !evWf.empty && Array.isArray(evWf.steps) && evWf.steps.length > 0 && (!hasFeatures || evWf.source === 'feature-map')) {
     const steps = evWf.steps
       .map((s) => ({
         feature: String(s.feature || s.id || '').trim(),

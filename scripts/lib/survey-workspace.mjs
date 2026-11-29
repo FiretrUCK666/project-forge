@@ -754,17 +754,19 @@ export async function detectIgnoredGovernancePathsAsync(root, paths = GOVERNANCE
   if (!root || !Array.isArray(paths) || paths.length === 0) return []
   const dotFast = inspectDotGitFast(root)
   if (!dotFast && !existsSync(join(root, '.git')) && !hasDotGitInAncestors(root)) return []
-  if (dotFast && !dotFast.useReftable && !hasNestedGitignoreForPaths(dotFast.workTreeRoot, paths)) {
+  const normPaths = paths.map((p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean)
+  if (normPaths.length === 0) return []
+  if (dotFast?.isRepoRoot && !dotFast.useReftable && !hasNestedGitignoreForPaths(dotFast.workTreeRoot, normPaths)) {
     const userScopeMap = readUserScopeConfigFast(dotFast.commonDir)
     if (userScopeMap) {
       const sysEntries = await getSystemGitConfigEntriesAsync()
-      if (hasIgnoredTrackedImpossibleFast(dotFast.workTreeRoot, dotFast.commonDir, paths, mergeScopeConfigFast(sysEntries, userScopeMap))) {
+      if (hasIgnoredTrackedImpossibleFast(dotFast.workTreeRoot, dotFast.commonDir, normPaths, mergeScopeConfigFast(sysEntries, userScopeMap))) {
         return []
       }
     }
   }
   const res = await git(root, ['check-ignore', '-v', '-z', '--stdin'], {
-    input: `${paths.join('\0')}\0`,
+    input: `${normPaths.join('\0')}\0`,
     timeout: 5000,
     rawStdout: true,
   })

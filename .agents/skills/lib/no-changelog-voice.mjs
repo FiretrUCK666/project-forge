@@ -51,6 +51,11 @@ export const CHANGELOG_VOICE_TOMBSTONE_RE = new RegExp(
 /** 只有同时出现新旧对照才算履历的弱信号。 */
 const WEAK = ['现在改成', '改成这样', '不再是', '已经不']
 
+const CHANGELOG_PRECHECK_RE = new RegExp(
+  `${ENGLISH_TOMBSTONE_RE.source}|(?:${[...STRONG, ...WEAK].map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`,
+  'i',
+)
+
 /** 同一行里出现这些，说明是在做新旧对照。 */
 const CONTRAST = /(?:现在|改成|换成|改为|变成)/
 
@@ -75,11 +80,13 @@ const LEGIT_LINE = [
  */
 export function findChangelogVoice(text, opts = {}) {
   const out = []
+  const raw = String(text ?? '')
+  if (!raw || !CHANGELOG_PRECHECK_RE.test(raw)) return out
   const fileRel = String(opts.file ?? '')
   const codeMatch = CODE_FILE_EXT_RE.exec(fileRel)
-  const rawLines = String(text ?? '').split('\n')
+  const rawLines = raw.split('\n')
   const scanLines = codeMatch
-    ? buildLexedViews(String(text ?? ''), codeMatch[1].toLowerCase()).commentLines
+    ? buildLexedViews(raw, codeMatch[1].toLowerCase()).commentLines
     : rawLines
 
   for (let i = 0; i < scanLines.length; i += 1) {

@@ -472,7 +472,9 @@ export function scanKitPrivateLeaks(ROOT, readTextFn = null) {
     const text = readRaw(abs).replace(/\r\n/g, '\n')
     const lines = text.split('\n')
     const isMjs = name.endsWith('.mjs')
-    const codeLines = isMjs ? buildLexedViews(text, 'mjs').codeLines : lines
+    const hasSurveyCall = KIT_SURVEY_CALL_RE.test(text)
+    if (!KIT_PRIVATE_SYMBOL_RE.test(text) && !hasSurveyCall) continue
+    const codeLines = (isMjs && hasSurveyCall) ? buildLexedViews(text, 'mjs').codeLines : lines
     for (let i = 0; i < lines.length; i += 1) {
       const m = KIT_PRIVATE_SYMBOL_RE.exec(lines[i])
       if (m) {

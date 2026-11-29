@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: PR动态场景自查与跨平台富链接工单关联
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-30
 updated: 2026-11-30
@@ -11,7 +11,7 @@ branch: feat/dynamic-pr-selfcheck-and-rich-issue-links
 owner: plan-slice-e8
 plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=crit-slice-e8-r2, round=1, sha=45832e532689, summary=Round 2 独立只读内审通过：MF-1(I_E1_5/I_CS7迁移与I414保签联跑)、MF-2(5平台URL/自建GitLab/SSH端口隔离/Gitee ident降级)、MF-3(E3标题全量清洗与含点多段slug)、MF-4(13前缀无嵌套/围栏感知合并/复合条款安全优先/visualView合并)、MF-5(claim+merge全透传/<=800L/SCC=0/零E6E7重叠)全部核实闭环，audit与critique-scope均为0错，Must Fix=0。)"
 related_prd: null
 related_todo: ../todo/261130-issue284-dynamic-pr-selfcheck-and-rich-issue-links-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [kit/]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、接口/契约变更或高风险改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-30` / `2026-11-30` |
 | 分支 / Issue / PR | `feat/dynamic-pr-selfcheck-and-rich-issue-links` / #284 / 未关联 |
 | 负责人 / 内审状态 | plan-slice-e8 / `passed` |
 | 规划态 | `autonomous`（按仓内既有最佳模式与任务契约自主定案，零未决待拍板项） |
-| 关联 PRD / Todo | 无 / `docs/todo/261130-issue284-dynamic-pr-selfcheck-and-rich-issue-links-todo.md` |
+| 关联 PRD / Todo | 无 / `docs/archive/todo/261130-issue284-dynamic-pr-selfcheck-and-rich-issue-links-todo.md` |
 
 - **变更一句话**：将 PR/MR `## 自查` 从静态勾选改为「目标仓真实能力 + 三轴正交策略与实证」动态投影（下沉至独立叶模块 `kit/skills/lib/pr-selfcheck.mjs (new)` 消除 800 行红线与重复追加风险），并在 `kit/skills/lib/platform-registry.mjs` 声明 5 平台 Web URL 规则，与 `pr-selfcheck.mjs (new)` 单源富链接清洗原语配合，让 PR 正文与全生命周期评论展示带安全清洗标题与可点击 URL 的工单引用且 100% 保留原生自动关单语义。
 

@@ -345,7 +345,7 @@ export function registerMultistackScaleCases(cases) {
       throw new Error('isTestFixturePath must exclude *.stories.* / *.story.*')
     }
     if (isTestFixturePath('src/Button.tsx')) throw new Error('isTestFixturePath must not exclude src/Button.tsx')
-    if (ANALYSIS_CACHE_SCHEMA_VERSION !== 3) throw new Error(`expected v3 cache schema, got ${ANALYSIS_CACHE_SCHEMA_VERSION}`)
+    if (ANALYSIS_CACHE_SCHEMA_VERSION !== 4) throw new Error(`expected v4 cache schema, got ${ANALYSIS_CACHE_SCHEMA_VERSION}`)
 
     const dir = tmpProject({
       'src/base.ts': 'export class BaseRepo {}\nexport class OrderRepo extends BaseRepo {}\nexport class UserRepo extends BaseRepo {}\nexport class CartRepo extends BaseRepo {}\n',
@@ -359,10 +359,10 @@ export function registerMultistackScaleCases(cases) {
     try {
       const cachePath = resolveAnalysisCachePath(dir)
       mkdirSync(join(cachePath, '..'), { recursive: true })
-      writeFileSync(cachePath, JSON.stringify({ schemaVersion: 2, files: { 'src/base.ts': { size: 1 } } }), 'utf8')
+      writeFileSync(cachePath, JSON.stringify({ schemaVersion: 3, files: { 'src/base.ts': { size: 1 } } }), 'utf8')
 
       const cold = await analyzeRepoStatic(dir, { useCache: true })
-      if (!cold.cacheStats.recovered) throw new Error('v2 cache should trigger recovered=true upgrade to v3')
+      if (!cold.cacheStats.recovered) throw new Error('v3 cache should trigger recovered=true upgrade to v4')
       if (cold.nodes.some((n) => n.id.endsWith('.prisma'))) {
         throw new Error('.prisma must NOT pollute analysis.nodes')
       }

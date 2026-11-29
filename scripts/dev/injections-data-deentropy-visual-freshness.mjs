@@ -6,9 +6,9 @@
 export const INJECTIONS_DEENTROPY_VISUAL_FRESHNESS = [
   {
     id: 'I1201',
-    what: 'C1 static-analyzer: 破坏 >30 文件大批量提交过滤导致噪声污染 churn/coChanges',
-    file: 'kit/skills/lib/static-analyzer.mjs',
-    alsoDropIn: ['.agents/skills/lib/static-analyzer.mjs'],
+    what: 'C1 static-analyzer-git: 破坏 >30 文件大批量提交过滤导致噪声污染 churn/coChanges',
+    file: 'kit/skills/lib/static-analyzer-git.mjs',
+    alsoDropIn: ['.agents/skills/lib/static-analyzer-git.mjs'],
     from: '      if (curFiles.size > MAX_COCHANGE_COMMIT_FILES) {',
     to: '      if (curFiles.size > 999999) {',
     expect: '[SliceE2-C1]',

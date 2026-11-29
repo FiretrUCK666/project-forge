@@ -329,16 +329,37 @@ function compactDiagramData(kind, d, treeNodeById = null) {
     }
   }
   if (kind === 'timeline') {
+    const meta = d.meta || {}
+    const ns = d.nodes || []
+    const cw = rInt(ns[0]?.w) || 248
+    const ch = ns.length > 0 ? Math.min(...ns.map((n) => rInt(n.h) || 62)) : 62
+    const breaks = (d.quietBreaks || []).map((b) => ({ x: rInt(b.x), y: rInt(b.y), l: b.label }))
     return {
       ...base,
+      ...(cw !== 248 ? { cw } : {}),
+      ...(ch !== 62 ? { ch } : {}),
+      ...(meta.windowSummary ? { sum: meta.windowSummary } : {}),
+      ...(Number.isFinite(meta.totalCount) && meta.totalCount !== ns.length ? { tot: meta.totalCount } : {}),
+      ...(meta.omittedCount > 0 ? { om: meta.omittedCount } : {}),
+      ...(meta.sourceMode && meta.sourceMode !== 'merge' ? { md: meta.sourceMode } : {}),
       axis: d.axis ? { x1: rInt(d.axis.x1), x2: rInt(d.axis.x2), y: rInt(d.axis.y) } : null,
-      breaks: (d.quietBreaks || []).map((b) => ({ x: rInt(b.x), y: rInt(b.y), l: b.label })),
-      nodes: (d.nodes || []).map((n) => ({
-        id: n.id, t: mlVal(n.titleLines, n.label || n.shortLabel),
-        dt: String(n.date || '').slice(0, 10),
-        ...(n.sha ? { sha: String(n.sha).slice(0, 10) } : {}),
-        ...(n.kind && n.kind !== 'event' ? { k: n.kind } : {}), x: rInt(n.x), y: rInt(n.y), w: rInt(n.w), h: rInt(n.h),
-      })),
+      ...(breaks.length > 0 ? { breaks } : {}),
+      nodes: ns.map((n) => {
+        const nw = rInt(n.w)
+        const nh = rInt(n.h)
+        const sha = n.sha ? String(n.sha).slice(0, 10) : ''
+        const sameIdSha = sha && String(n.id || '').toLowerCase().startsWith(sha.toLowerCase())
+        return {
+          id: n.id, t: mlVal(n.titleLines, n.label || n.shortLabel),
+          dt: String(n.date || '').slice(0, 10),
+          ...(sha && !sameIdSha ? { sha } : {}),
+          ...(n.commitSubject ? { sub: n.commitSubject } : {}),
+          ...(n.kind === 'tag' ? { k: 'tag' } : {}),
+          x: rInt(n.x), y: rInt(n.y),
+          ...(nw !== cw ? { w: nw } : {}),
+          ...(nh !== ch ? { h: nh } : {}),
+        }
+      }),
     }
   }
   if (kind === 'waterfall') {

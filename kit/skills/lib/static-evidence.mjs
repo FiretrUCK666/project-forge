@@ -415,18 +415,107 @@ function extractDataflowEvidence(repoRoot, repoFiles) {
   }
 }
 
-function extractTimelineEvidence(analysis) {
-  const events = [
-    ...(analysis.tags ?? []).map((t) => ({ kind: 'tag', id: t.name, date: t.date, sha: t.sha, label: t.subject || t.name })),
-    ...(analysis.merges ?? []).map((m) => ({ kind: 'merge', id: m.sha, date: m.date, sha: m.sha, label: m.subject || `merge ${m.sha}` })),
-  ].sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')) || a.id.localeCompare(b.id))
+function normHexSha(sha) {
+  const s = String(sha ?? '').trim().toLowerCase()
+  return /^[0-9a-f]{7,40}$/.test(s) ? s : ''
+}
+
+function isSameCommitSha(a, b) {
+  if (!a || !b) return false
+  return a === b || (a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a)))
+}
+
+function compareChronoEvents(a, b) {
+  const ta = a?.date ? Date.parse(String(a.date)) : NaN
+  const tb = b?.date ? Date.parse(String(b.date)) : NaN
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb
+  return String(a?.date ?? '').localeCompare(String(b?.date ?? ''))
+    || (a.kind === 'tag' ? 0 : 1) - (b.kind === 'tag' ? 0 : 1)
+    || String(a?.id ?? '').localeCompare(String(b?.id ?? ''))
+}
+
+export function extractTimelineEvidence(analysis) {
+  const hasMainline = Boolean(analysis?.mainline && Array.isArray(analysis.mainline.milestones))
+  const sourceMode = hasMainline ? String(analysis.mainline.mode || 'merge') : 'merge'
+  const rawMilestones = hasMainline ? analysis.mainline.milestones : (Array.isArray(analysis?.merges) ? analysis.merges : [])
+  const rawTags = Array.isArray(analysis?.tags) ? analysis.tags : []
+
+  const milestoneShas = rawMilestones.map((m) => normHexSha(m?.sha))
+  const absorbedMilestoneIdx = new Set()
+  const events = []
+
+  for (let i = 0; i < rawTags.length; i += 1) {
+    const t = rawTags[i]
+    const tagName = String(t?.name || '').trim()
+    if (!tagName) continue
+    const tagSha = normHexSha(t?.sha)
+    let matchedIdx = -1
+    if (tagSha) {
+      for (let j = 0; j < rawMilestones.length; j += 1) {
+        if (isSameCommitSha(tagSha, milestoneShas[j])) {
+          matchedIdx = j
+          break
+        }
+      }
+    }
+    const matched = matchedIdx >= 0 ? rawMilestones[matchedIdx] : null
+    if (matchedIdx >= 0) absorbedMilestoneIdx.add(matchedIdx)
+    const tagSub = String(t?.subject || '').trim()
+    const mSub = String(matched?.subject || '').trim()
+    const baseSub = tagSub || mSub
+    const label = !baseSub
+      ? tagName
+      : (baseSub.startsWith(tagName) ? baseSub : `${tagName} · ${baseSub}`)
+    const commitSubject = mSub || (tagSub && tagSub !== tagName ? tagSub : '')
+    events.push({
+      kind: 'tag',
+      id: tagName,
+      date: t?.date || matched?.date || '',
+      sha: matched?.sha || t?.sha || '',
+      label,
+      ...(commitSubject ? { commitSubject } : {}),
+    })
+  }
+
+  const msKind = sourceMode === 'first-parent' ? 'commit' : 'merge'
+  for (let j = 0; j < rawMilestones.length; j += 1) {
+    if (absorbedMilestoneIdx.has(j)) continue
+    const m = rawMilestones[j]
+    const sha = String(m?.sha || '').trim()
+    const id = sha || `ms-${j + 1}`
+    const sub = String(m?.subject || '').trim()
+    events.push({
+      kind: msKind,
+      id,
+      date: m?.date || '',
+      sha,
+      label: sub || `${msKind} ${id}`,
+    })
+  }
+
+  events.sort(compareChronoEvents)
+  const totalMainlineCommits = hasMainline ? Number(analysis.mainline.totalCommits ?? rawMilestones.length) : rawMilestones.length
+  const totalMainlineMerges = hasMainline ? Number(analysis.mainline.totalMerges ?? 0) : rawMilestones.length
+  const totalMainlineMilestones = hasMainline ? Number(analysis.mainline.totalMilestones ?? rawMilestones.length) : rawMilestones.length
+  const mergedSameShaCount = absorbedMilestoneIdx.size
+  const unshownOlder = Math.max(0, totalMainlineMilestones - rawMilestones.length)
+  const stats = {
+    totalMainlineMilestones,
+    totalMainlineCommits,
+    totalMainlineMerges,
+    totalTags: rawTags.length,
+    mergedSameShaCount,
+    totalEvents: events.length + unshownOlder,
+  }
 
   const active = events.length >= 2
   return {
     active,
-    reason: active ? `发现 ${events.length} 条标签与合并里程碑` : `仅发现 ${events.length} 条标签/合并记录（低于阈值 >=2）`,
-    threshold: 'tags.length + merges.length >= 2',
-    data: { id: 'timeline', tier: 2, events },
+    reason: active
+      ? `发现 ${stats.totalEvents} 条主线里程碑与版本标签（去重后 ${events.length} 条）`
+      : `仅发现 ${events.length} 条标签/主线记录（低于阈值 >=2）`,
+    threshold: 'deduped timeline events >= 2',
+    data: { id: 'timeline', tier: 2, sourceMode, stats, events },
   }
 }
 

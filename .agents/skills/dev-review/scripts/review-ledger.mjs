@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { printNextStep, resolveAvailableSkills, withNextSteps } from '../../lib/cli.mjs'
+import { printNextStep, resolveAvailableSkills, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
 import { artifactPathsOf, formatPublicArtifactPath, mergeArtifactRecords, normalizeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
 import { autoEscalateBlockingFindings, buildEscalationIssuePayload, evaluateNoEscalateExemption } from '../../lib/escalation.mjs'
@@ -38,6 +38,7 @@ import { collectNormalReviewEscalations, syncReviewToGitHub } from './review-syn
 
 export async function handleRecord(opts, roots) {
   const { mainRoot, workTreeRoot } = roots
+  const preResolvedNote = resolveTextOrFileOption(workTreeRoot || mainRoot, opts, { fallbackKeys: ['comment'] })
   const noEscalateExemption = evaluateNoEscalateExemption({
     noEscalate: Boolean(opts['no-escalate']),
     reason: opts.reason ?? '',
@@ -560,7 +561,7 @@ export async function handleRecord(opts, roots) {
   const nextSteps = resolveRecordNextSteps({ taskId, verdict, round, role: updated.role, providerId: updated.providerId, mainRoot, excludedReviewers })
   const githubSync = await syncReviewToGitHub({
     mainRoot, workTreeRoot: targetRoot, ledger: updated, round, verdict, headSha, reviewerId, implementerId,
-    empiricalSummary: reviewEmpirical, summary: opts.summary ?? '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems, nextSteps, artifacts: roundEntry.artifacts ?? [], opts,
+    empiricalSummary: reviewEmpirical, summary: opts.summary ?? '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems, nextSteps, artifacts: roundEntry.artifacts ?? [], opts: { ...opts, reviewNotes: preResolvedNote },
   })
   if (Array.isArray(githubSync.syncFailures) && githubSync.syncFailures.length > 0) {
     await updateTaskLedger(mainRoot, taskId, (cur) => ({

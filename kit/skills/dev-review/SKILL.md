@@ -78,13 +78,15 @@ node .agents/skills/dev-review/scripts/review-pack.mjs (--task <id> | --pr <M> |
    - Round 1 审 `base...head`；Round 2+ 必新建独立 `review` 子代理并由 `review-locks.mjs` 拦截——复用历史审稿人报 `BLOCKED_SAME_REVIEWER_REREVIEW`（`3`，`next` 输出 `excludedReviewers`），同 `HEAD` 报 `BLOCKED_SAME_HEAD_REREVIEW`，代码指纹未变报 `BLOCKED_NO_REWORK_CHANGES`（`3`）；
    - `flow.mjs sync` 变基后自动用 `git range-diff` 提取 `!`/`>` 新提交限定视野；Round 2+ 只核未关 `Must Fix`、`prevHead..HEAD` 增量 hunk（±3 行）及 `rebuts`，越界报 `BLOCKED_OUT_OF_SCOPE_MUST_FIX`；`pass` 前核门禁阻断 `BLOCKED_PASS_WITH_OPEN_BLOCKERS`。
 5. **独立性与指纹硬锁**：`--reviewer-id ∈ implementers[]` 或等于 `implementerId` 报 `SELF_REVIEW_REJECTED`（`3`）；未决比对按 `(file, summary)` 完整 `fingerprint`，不因不同文件同标 `C*` 误触发停损。
-6. **停损熔断与记账双写**：历史已触发停损未解锁时禁 Round 4+ 绕过（退出码 `4` `STOP_LOSS_ESCALATE`，写 `stopLossPacket` 并经 `escalation.mjs` 建追踪单），仅人类 `override` 解锁；支持 `--disposition` 记四类处置统计：
+6. **停损熔断与记账双写**：历史已触发停损未解锁时禁 Round 4+ 绕过（退出码 `4` `STOP_LOSS_ESCALATE`，写 `stopLossPacket` 并经 `escalation.mjs` 建追踪单），仅人类 `override` 解锁；支持 `--disposition` 记四类处置统计。
+7. **审查评语人话写作准则**：`record` 支持 `--note <短句>` 或 `--note-file <UTF-8路径>`（互斥，退出码 `2`）、结构化 `--must-fix`（JSON 支持 `file`/`line`/`summary`/`repro`/`rootCause`/`impact`/`fixHint`）与自然语言 `--fault-injection`（写清「破坏点 -> 变红用例 -> 还原变绿」）；打回讲清错在哪、复现与漏测原因、影响面及修法，通过简明交代核验的关键路径与边界。
 
 ```sh
 node .agents/skills/dev-review/scripts/review-pack.mjs record \
   [--task <id>] [--round <N>] --verdict pass|changes --reviewer-id <id> \
   --review-token <由 flow next 现场签发、绑定 round+reviewerId+headSha 的令牌> \
   [--evidence "<命令与输出摘要；省略时自动复用同 HEAD 有效 check-empirical 回执>"] \
+  [--fault-injection "<破坏点->变红用例->还原变绿>"] [--note <text> | --note-file <path>] \
   [--must-fix <textOrJson>...] [--should-fix <text>...] [--pre-existing <text>...] \
   [--disposition "<idOrFp>:fixed|rebutted-wrong|intentional|deferred"...] \
   [--rebut-accepted <idOrFp>...] [--resolved <idOrFp>...] [--no-enforce-gates] [--visual-checked]

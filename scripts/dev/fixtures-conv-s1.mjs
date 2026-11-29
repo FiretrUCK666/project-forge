@@ -319,8 +319,8 @@ export function registerConvS1Cases(cases) {
         repoRoot: join(dir, '.worktrees/impl-boot-p'), taskId: 'boot-p',
         ledger: lAfterFinBoot, currentHead: 'abc1234', changedFiles: [lAfterFinBoot.specFile],
       })
-      if (!prBody.includes('Part of #169') || prBody.includes('Fixes #169')) {
-        return `planBootstrap PR 正文应输出 Part of #169 而非 Fixes #169：\n${prBody}`
+      if (!prBody.includes('Part of https://github.com/acme/boot-demo/issues/169') || prBody.includes('Fixes #169') || prBody.includes('Fixes https://github.com/acme/boot-demo/issues/169')) {
+        return `planBootstrap PR 正文应输出 Part of 裸 Issue URL 而非 Fixes：\n${prBody}`
       }
       const closeGuard = evaluateMasterIssueCloseGuard({ mainRoot: dir, implRoot: join(dir, '.worktrees/impl-boot-p'), issueNumber: 169, ledger: lAfterFinBoot, taskId: 'boot-p' })
       if (closeGuard.shouldClose !== false) {

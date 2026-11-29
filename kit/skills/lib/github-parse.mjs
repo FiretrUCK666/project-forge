@@ -57,12 +57,13 @@ export function parseBodyRelations(body) {
   }
   const clean = cleanLines.join('\n')
   const displaySplitRe = /(?:\s+—|（)/
+  const refTokenRe = /https?:\/\/[^/\s]+\/[^\s]+\/(?:-\/)?issues\/(\d+)(?:[/?#][^\s]*)?|#(\d+)/gi
   const extractNums = (re, bucket) => {
     for (const m of clean.matchAll(re)) {
       const splitIdx = m[1].search(displaySplitRe)
       const refSeg = splitIdx >= 0 ? m[1].slice(0, splitIdx) : m[1]
-      for (const numMatch of refSeg.matchAll(/#(\d+)/g)) {
-        const n = Number(numMatch[1])
+      for (const numMatch of refSeg.matchAll(refTokenRe)) {
+        const n = Number(numMatch[1] ?? numMatch[2])
         if (Number.isInteger(n) && !bucket.includes(n)) bucket.push(n)
       }
     }

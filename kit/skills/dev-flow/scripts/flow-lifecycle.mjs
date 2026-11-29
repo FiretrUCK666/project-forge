@@ -8,7 +8,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync, lstatSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
 import { syncCollaborationSurfaces } from '../../lib/collab-sync.mjs'
 import { computeMainDriftIntersection } from '../../lib/concurrency-radar.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
@@ -459,6 +459,7 @@ export async function handleSubmit(opts, roots) {
   const { taskId, ledger } = ctx
   const implRoot = ledger.worktreePath ? resolve(roots.mainRoot, ledger.worktreePath) : roots.mainRoot
   if (!existsSync(implRoot)) throw new Error(`工作区目录不存在：${implRoot}`)
+  const submitNote = resolveTextOrFileOption(implRoot, opts, { fallbackKeys: ['comment'] })
   const slotOk = checkTaskSlotBoundaryOrEmit(roots.mainRoot, implRoot, ledger, opts)
   if (!slotOk.ok) return { exitCode: slotOk.exitCode }
   const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, { ...opts, repoRoot: roots.mainRoot }, 'submit')
@@ -571,7 +572,6 @@ export async function handleSubmit(opts, roots) {
     const submitActorId = submitLayers.agent || submitLayers.account || undefined
     const isReworkLocal = deriveReworkState(ledger).isRework
     const isHeadUpdateLocal = !isReworkLocal && Boolean(ledger.lastSubmittedHead)
-    const submitNote = String(opts.note ?? opts.comment ?? '').trim()
     const recentRebuts = (ledger.rebuts ?? []).slice(-3).map((r) => `${r.findingId}: ${r.reason}`).join('；')
     const { issueCommentBodyFor } = buildSubmitComments({
       isRework: isReworkLocal, isHeadUpdate: isHeadUpdateLocal, round: nextRound, shortHead: currentHead?.slice(0, 7) ?? 'unknown', actorDisplay: submitDisplay,
@@ -734,9 +734,8 @@ export async function handleSubmit(opts, roots) {
   const isRework = reworkState.isRework
   if (hasExistingPr) {
     const recentRebuts = (ledger.rebuts ?? []).slice(-3).map((r) => `${r.findingId}: ${r.reason}`).join('；')
-    const reworkSummary = String(opts.note ?? opts.comment ?? '').trim()
-    const { prCommentBody, issueCommentBodyFor } = buildSubmitComments({ isRework, isHeadUpdate: !isRework && hasExistingPr, round: nextRound, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: ledger.prNumber, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], recentRebuts, reworkSummary, artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null, issueContext: ledger.issueContext ?? [], remoteTarget: targetCtx })
-    const bodyRefresh = await refreshExistingPrBodyForSubmit({ backend, targetRepo, prNumber: ledger.prNumber, implRoot, taskId, ledger, policy, evidence: submitEvidence, submitDisplay, currentLogin: submitLayers.account ?? null, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual, isRework, round: nextRound, reworkSummary, remoteTarget: targetCtx, issueContext: ledger.issueContext ?? [] })
+    const { prCommentBody, issueCommentBodyFor } = buildSubmitComments({ isRework, isHeadUpdate: !isRework && hasExistingPr, round: nextRound, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: ledger.prNumber, prUrl: ledger.prUrl ?? null, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], recentRebuts, reworkSummary: submitNote, note: submitNote, artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null, issueContext: ledger.issueContext ?? [], remoteTarget: targetCtx })
+    const bodyRefresh = await refreshExistingPrBodyForSubmit({ backend, targetRepo, prNumber: ledger.prNumber, implRoot, taskId, ledger, policy, evidence: submitEvidence, submitDisplay, currentLogin: submitLayers.account ?? null, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual, isRework, round: nextRound, reworkSummary: submitNote, authorNote: submitNote, remoteTarget: targetCtx, issueContext: ledger.issueContext ?? [] })
     prResult = { reusedPr: ledger.prNumber, head: shortHead, bodyRefresh }
     const reuseAction = isRework ? 'rework-submitted' : 'submitted-existing-pr'
     const changeTargetLabel = `${(backend.prRefPrefix ?? '#') === '!' ? 'MR !' : 'PR #'}${ledger.prNumber}`
@@ -748,13 +747,13 @@ export async function handleSubmit(opts, roots) {
   } else {
     const { title, titleSource } = resolveReadablePrTitleWithSource(implRoot, ledger, opts.title)
     ledger.prTitleSource = titleSource
-    const body = hydratePrTemplateBody({ repoRoot: implRoot, taskId, ledger, policy, evidence: submitEvidence, actorDisplay: submitDisplay, implementerDisplay: submitDisplay, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual, criteriaStage: 'submitted', round: nextRound, remoteTarget: targetCtx, issueContext: ledger.issueContext ?? [], gitDir: roots.gitDir })
+    const body = hydratePrTemplateBody({ repoRoot: implRoot, taskId, ledger, policy, evidence: submitEvidence, actorDisplay: submitDisplay, implementerDisplay: submitDisplay, visualFilesChanged, visualVerifiedOnHead, currentHead, changedFiles: changedForVisual, authorNote: submitNote, criteriaStage: 'submitted', round: nextRound, remoteTarget: targetCtx, issueContext: ledger.issueContext ?? [], gitDir: roots.gitDir })
     prResult = await backend.createPr({ targetRepo, head: headSpec, base: ledger.baseBranch, title, body, draft: Boolean(opts.draft) })
     if (prResult.ok && prResult.number) {
       ledger.prNumber = prResult.number
       ledger.prUrl = prResult.url ?? null
       ledger.prState = 'OPEN'
-      const { issueCommentBodyFor } = buildSubmitComments({ isRework: false, round: 1, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: prResult.number, prUrl: prResult.url, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], note: String(opts.note ?? opts.comment ?? '').trim(), artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null, issueContext: ledger.issueContext ?? [], remoteTarget: targetCtx })
+      const { issueCommentBodyFor } = buildSubmitComments({ isRework: false, round: 1, shortHead, actorDisplay: submitDisplay, branch: ledger.branch, verifiedCmd: ledger.verifiedCmd, prNumber: prResult.number, prUrl: prResult.url, prRefPrefix: backend.prRefPrefix ?? '#', linkedIssues: ledger.linkedIssues ?? [], note: submitNote, artifacts: submitEvidence?.artifacts ?? [], visual: submitEvidence?.visual ?? null, issueContext: ledger.issueContext ?? [], remoteTarget: targetCtx })
       for (const iss of ledger.linkedIssues ?? []) {
         commentResults.push({ target: `Issue #${iss}`, res: await backend.postComment({ repo: targetRepo, number: iss, body: issueCommentBodyFor(iss), statePayload: { taskId, action: 'pr-created', ...submitStateIdentity, prNumber: prResult.number, headSha: currentHead } }) })
       }

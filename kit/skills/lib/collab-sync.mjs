@@ -21,6 +21,7 @@ import { collectPlanSummaryMeta, syncIssueSummaryBody } from './plan-sync.mjs'
 import {
   buildLatestReviewStatusSection,
   canRefreshPrBodyByOwnership,
+  extractAuthorProseBlock,
   hydratePrTemplateBody,
   mergeRefreshedPrBody,
 } from './pr-template-hydrate.mjs'
@@ -372,6 +373,7 @@ export async function refreshPrSurface({
   mergeCommit = null,
   summary = '',
   reworkSummary = '',
+  authorNote = '',
   verifiedCmd = '',
   visualFilesChanged = [],
   visualVerifiedOnHead = false,
@@ -427,6 +429,10 @@ export async function refreshPrSurface({
     let skippedReason = 'unchanged'
 
     if (fullPrHydrate) {
+      const existingProse = extractAuthorProseBlock(existingBody)
+      const resolvedAuthorNote = stage === 'reworked'
+        ? existingProse
+        : (existingProse || authorNote)
       const freshBody = hydratePrTemplateBody({
         repoRoot: docRoot,
         taskId: taskId || ledger?.taskId || '',
@@ -439,6 +445,7 @@ export async function refreshPrSurface({
         visualVerifiedOnHead,
         currentHead: headSha,
         changedFiles,
+        authorNote: resolvedAuthorNote,
         includeLatestStatus: true,
         latestStatusPhase: stage === 'reworked' ? 'rework-submit' : 'head-update',
         round,

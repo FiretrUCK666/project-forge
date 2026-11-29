@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assertNoAsciiControlChars } from './cli.mjs'
-import { projectCriteriaLifecycleState, renderCriteriaProgressChecklist, truncateAtSemanticBoundary } from './collab-render.mjs'
+import { projectCriteriaLifecycleState, renderCriteriaProgressChecklist, renderNarrativeField } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
@@ -91,10 +91,50 @@ function extractMeaningfulBullets(text, maxItems = 4) {
     const cleaned = t.replace(/^(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s*)?/, '').trim()
     if (cleaned.length < 4 || EMPTY_PARENT_LABEL_RE.test(cleaned)) continue
     if (/^(?:\*\*)?在合并之前写完/.test(cleaned) || /待实施后补全|TBD|FIXME/i.test(cleaned)) continue
-    out.push(truncateAtSemanticBoundary(cleaned, 180))
+    out.push(cleaned)
     if (out.length >= maxItems) break
   }
   return out
+}
+
+/** PR 正文作者自由工程表达块起止锚点（仅在非空 authorNote 时写入，空值零注释输出）。 */
+export const AUTHOR_PROSE_START = '<!-- pf:author-prose:start -->'
+export const AUTHOR_PROSE_END = '<!-- pf:author-prose:end -->'
+
+const AUTHOR_PROSE_TAG_RE = /<!--\s*pf:author-prose:(?:start|end)\s*-->/gi
+const AUTHOR_PROSE_START_LINE_RE = /^\s*<!--\s*pf:author-prose:start\s*-->\s*$/i
+const AUTHOR_PROSE_END_LINE_RE = /^\s*<!--\s*pf:author-prose:end\s*-->\s*$/i
+
+function sanitizeAuthorProse(raw) {
+  const norm = String(raw ?? '').replace(/\r\n/g, '\n').trim()
+  if (!norm) return ''
+  const out = []
+  for (const info of scanLines(norm)) {
+    if (info.inFence) {
+      out.push(info.raw)
+      continue
+    }
+    const stripped = info.raw.replace(AUTHOR_PROSE_TAG_RE, '')
+    out.push(stripped.replace(/^(\s*)#{1,2}(\s+)/, '$1###$2'))
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/** 围栏感知提取 PR 正文中最外层成对 `pf:author-prose` 注释块内容（跳过代码围栏内伪标记）。 */
+export function extractAuthorProseBlock(md) {
+  const scanned = scanLines(String(md ?? '').replace(/\r\n/g, '\n'))
+  let startIdx = -1
+  let endIdx = -1
+  for (let i = 0; i < scanned.length; i += 1) {
+    if (scanned[i].inFence) continue
+    if (startIdx < 0 && AUTHOR_PROSE_START_LINE_RE.test(scanned[i].line)) {
+      startIdx = i
+    } else if (startIdx >= 0 && AUTHOR_PROSE_END_LINE_RE.test(scanned[i].line)) {
+      endIdx = i
+    }
+  }
+  if (startIdx < 0 || endIdx <= startIdx) return ''
+  return scanned.slice(startIdx + 1, endIdx).map((s) => s.raw).join('\n').trim()
 }
 
 /**
@@ -143,14 +183,16 @@ export function buildLatestReviewStatusSection({
   const cleanSummary = String(summary ?? '').trim()
   const cleanRework = String(reworkSummary ?? '').trim()
   const cleanCmd = String(verifiedCmd ?? '').trim()
+  const narrativeSummary = renderNarrativeField('审查结论', '审查结论', cleanSummary, '###')
+  const narrativeRework = renderNarrativeField('返工说明', '返工说明', cleanRework, '###')
   const lines = [
     `## ${LATEST_REVIEW_STATUS_HEADING}`,
     '',
     `- **当前状态**：${stateText}`,
     ...(shortHead ? [`- **最新 HEAD**：\`${shortHead}\``] : []),
     ...(cleanReviewer ? [`- **最新审查人**：${cleanReviewer}`] : []),
-    ...(cleanSummary ? [`- **审查结论**：${cleanSummary}`] : []),
-    ...(cleanRework ? [`- **返工说明**：${cleanRework}`] : []),
+    ...(narrativeSummary.length === 1 ? narrativeSummary : []),
+    ...(narrativeRework.length === 1 ? narrativeRework : []),
     ...(cleanCmd ? [`- **最新验证命令**：\`${cleanCmd}\``] : []),
   ]
   const artList = Array.isArray(artifacts) ? artifacts : []
@@ -162,6 +204,8 @@ export function buildLatestReviewStatusSection({
         : (visual.satisfiedBy === 'blocked' ? `环境阻塞（${visual.blockedReason}）` : '待补充实证附件或观察记录'))
     lines.push(`- **视觉与交互核验**：${visStatus}`)
   }
+  if (narrativeSummary.length > 1) lines.push(...narrativeSummary)
+  if (narrativeRework.length > 1) lines.push(...narrativeRework)
   return `${lines.join('\n')}\n`
 }
 
@@ -301,9 +345,9 @@ function dedupRawBodyIssueRefs(rawBody, knownIssueNums = []) {
   const seen = new Set(knownIssueNums.map(Number).filter((n) => Number.isInteger(n) && n > 0))
   const out = []
   for (const line of String(rawBody ?? '').replace(/\r\n/g, '\n').split('\n')) {
-    const m = /^\s*(?:fixes|closes|resolves|part\s+of)\s+(?:[^\s#]+)?#(\d+)(?:\s*(?:—|（)[\s\S]*)?$/i.exec(line)
+    const m = /^\s*(?:fixes|closes|resolves|part\s+of)\s+(?:https?:\/\/[^/\s]+\/[^\s]+\/(?:-\/)?issues\/(\d+)(?:[/?#][^\s]*)?|(?:[^\s#]+)?#(\d+))(?:\s*(?:—|（)[\s\S]*)?$/i.exec(line)
     if (m) {
-      const n = Number(m[1])
+      const n = Number(m[1] ?? m[2])
       if (seen.has(n)) continue
       seen.add(n)
     }
@@ -326,6 +370,7 @@ export function hydratePrTemplateBody({
   currentHead = '',
   changedFiles = [],
   rawBody = '',
+  authorNote = '',
   includeLatestStatus = false,
   latestStatusPhase = '',
   round = 1,
@@ -338,6 +383,7 @@ export function hydratePrTemplateBody({
   profile = null,
 } = {}) {
   if (rawBody) assertNoAsciiControlChars(String(rawBody), 'PR rawBody')
+  if (authorNote) assertNoAsciiControlChars(String(authorNote), 'PR authorNote')
   const shortHead = String(currentHead ?? '').slice(0, 7) || 'unknown'
   const specRel = ledger?.specFile ?? ledger?.archivedSpecFile
   const todoRel = ledger?.todoFile ?? ledger?.archivedTodoFile
@@ -411,22 +457,34 @@ export function hydratePrTemplateBody({
   const criteriaProj = criteriaProjection ?? projectCriteriaLifecycleState({ stage: resolvedStage, criteria: primaryCriteria, round, headSha: currentHead })
   const criteriaProgress = renderCriteriaProgressChecklist(criteriaProj)
   const effectiveImpl = String(implementerDisplay ?? actorDisplay ?? '').trim()
-  const implFragment = effectiveImpl ? `，实施人：${effectiveImpl}` : ''
+  const cleanAuthorProse = sanitizeAuthorProse(authorNote)
+  const summaryBodyLines = cleanAuthorProse
+    ? [AUTHOR_PROSE_START, cleanAuthorProse, AUTHOR_PROSE_END]
+    : (todoOutcomeBullets.length > 0
+        ? todoOutcomeBullets.map((b) => `- ${b}`)
+        : (effectiveGoalBullets.length > 0 ? effectiveGoalBullets.map((b) => `- ${b}`) : [`- ${readableTitle}`]))
   const summaryText = [
-    `- **${readableTitle}**（任务 \`${taskId}\`${implFragment}，涉及 ${changedFiles.length} 个文件）`,
-    ...todoOutcomeBullets.map((b) => `- ${b}`),
-    ...(todoOutcomeBullets.length === 0 ? effectiveGoalBullets.map((b) => `- ${b}`) : []),
+    ...summaryBodyLines,
     ...(criteriaProgress.block ? ['', `- **验收进度**：${criteriaProgress.summaryLine}`, '', criteriaProgress.block] : []),
   ].join('\n')
-  const whyText = effectiveGoalBullets.length > 0
-    ? effectiveGoalBullets.slice(0, 2).map((b) => `- ${b}`).join('\n')
-    : `- 完成任务 \`${taskId}\` 并对齐工程契约与文档。`
+  const whyBullets = extractMeaningfulBullets(
+    extractMarkdownSectionText(primaryGoalDoc, [/(?:痛点|背景与边界声明|要解决的问题|背景|动机|为什么|motivation|why|background|context|problem)/i]),
+    3,
+  )
+  const effectiveWhyBullets = whyBullets.length > 0 ? whyBullets : effectiveGoalBullets.slice(0, 2)
+  const whyFallback = changedFiles.length > 0
+    ? `- 围绕「${readableTitle}」完成 ${formatFileSample(changedFiles, 3, '个文件')} 的改动与验证。`
+    : `- 围绕「${readableTitle}」完成变更与验证。`
+  const whyText = effectiveWhyBullets.length > 0
+    ? effectiveWhyBullets.map((b) => `- ${b}`).join('\n')
+    : whyFallback
   const basisText = [
     `- 档位与风险：Case ${ledger?.caseType ?? 3} / risk=\`${policy?.riskTier ?? 'medium'}\``,
     `- 分支与隔离：\`${ledger?.branch ?? 'unknown'}\`（${ledger?.worktreePath ?? 'branch'}）`,
     `- 关联文档：${docSummary}`,
   ].join('\n')
   const riskLines = [
+    effectiveImpl ? `- 实施人：${effectiveImpl}` : null,
     `- 风险等级：\`${policy?.riskTier ?? 'medium'}\`（变更文件 ${changedFiles.length} 个）`,
     policy?.highRiskHits?.length ? `- 命中高风险路径：${formatFileSample(policy.highRiskHits, 6, '项')}` : null,
     policy?.oneWayBoundaryHits?.length ? `- 触及 one-way 边界：${formatFileSample(policy.oneWayBoundaryHits, 6, '项')}` : null,

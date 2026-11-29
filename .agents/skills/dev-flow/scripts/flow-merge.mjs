@@ -8,7 +8,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
 import { buildEscalatedResolvedComment } from '../../lib/doc-comments.mjs'
 import { buildMergeComments, formatAttribution } from '../../lib/docs.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
@@ -533,6 +533,8 @@ export async function handleMerge(opts, roots) {
 async function runHandleMergeLocked(opts, roots) {
   const ctx = await resolveTaskContext(roots, opts)
   const { taskId, ledger } = ctx
+  const mergeNoteBase = ledger.worktreePath ? resolve(roots.mainRoot, ledger.worktreePath) : roots.mainRoot
+  const mergeNotes = resolveTextOrFileOption(mergeNoteBase, opts)
 
   const fastCfg = roots.gitDir ? readGitConfigFast(roots.gitDir) : null
   const remoteRes = fastCfg ? { ok: true, stdout: fastCfg.remoteText } : await gitRun(roots.mainRoot, ['remote', '-v'])
@@ -624,7 +626,7 @@ async function runHandleMergeLocked(opts, roots) {
     await syncPostMergeTargets({
       backend, repo: originFull, mainRoot: roots.mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
       effectiveReviewer, stopLossActive, gateFindings, ghLogin: ghProbe?.env?.trackB?.login, ghTier: ghProbe?.env?.trackB?.tier,
-      includePrComment: true, mergeComments, syncFailures, issueCloseDecisions, mergeNotes: String(opts.note ?? '').trim(),
+      includePrComment: true, mergeComments, syncFailures, issueCloseDecisions, mergeNotes,
       remoteTarget: targetCtx,
     })
   } else if (ledger.branch || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || backend?.kind === 'generic-git' || backend?.kind === 'local-only') {
@@ -650,7 +652,7 @@ async function runHandleMergeLocked(opts, roots) {
     if (((ledger.linkedIssues ?? []).length > 0 || (ledger.escalatedIssues ?? []).length > 0) && mergedConfirmed) {
       await syncPostMergeTargets({
         backend, mainRoot: roots.mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
-        effectiveReviewer, stopLossActive, gateFindings, includePrComment: false, mergeComments, syncFailures, issueCloseDecisions, mergeNotes: String(opts.note ?? '').trim(),
+        effectiveReviewer, stopLossActive, gateFindings, includePrComment: false, mergeComments, syncFailures, issueCloseDecisions, mergeNotes,
         remoteTarget: targetCtx,
       })
     }

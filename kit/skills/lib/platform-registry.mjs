@@ -103,6 +103,7 @@ export const GENERIC_GIT_PROVIDER = Object.freeze({
   issueWebPathSegment: null,
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: false,
+  unfurlsBareIssueUrl: false,
   closingKeyword: 'Fixes',
   capabilities: NONE_CAPABILITIES,
 })
@@ -189,6 +190,7 @@ export const GITHUB_PROVIDER = Object.freeze({
   issueWebPathSegment: '/issues/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: false,
+  unfurlsBareIssueUrl: true,
   closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GH_TOKEN', 'GITHUB_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -224,6 +226,7 @@ export const GITLAB_PROVIDER = Object.freeze({
   issueWebPathSegment: '/-/issues/',
   selfHostedIssueWebPathSegment: '/issues/',
   supportsAlphanumericIssueId: false,
+  unfurlsBareIssueUrl: false,
   closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITLAB_TOKEN', 'GL_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -259,6 +262,7 @@ export const GITCODE_PROVIDER = Object.freeze({
   issueWebPathSegment: '/issues/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: false,
+  unfurlsBareIssueUrl: false,
   closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITCODE_TOKEN', 'GITLAB_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -294,6 +298,7 @@ export const GITEE_PROVIDER = Object.freeze({
   issueWebPathSegment: '/issues/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: true,
+  unfurlsBareIssueUrl: false,
   closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITEE_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -329,6 +334,7 @@ export const GITEA_PROVIDER = Object.freeze({
   issueWebPathSegment: '/issues/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: false,
+  unfurlsBareIssueUrl: false,
   closingKeyword: 'Fixes',
   tokenEnvVars: Object.freeze(['GITEA_TOKEN', 'FORGEJO_TOKEN', 'CODEBERG_TOKEN', 'PF_PLATFORM_TOKEN']),
   capabilities: Object.freeze({
@@ -367,6 +373,7 @@ export function registerHostingProvider(provider) {
     issueWebPathSegment: provider.issueWebPathSegment ?? null,
     selfHostedIssueWebPathSegment: provider.selfHostedIssueWebPathSegment ?? null,
     supportsAlphanumericIssueId: Boolean(provider.supportsAlphanumericIssueId),
+    unfurlsBareIssueUrl: Boolean(provider.unfurlsBareIssueUrl),
     closingKeyword: provider.closingKeyword ?? 'Fixes',
     capabilities: Object.freeze({
       ...NONE_CAPABILITIES,

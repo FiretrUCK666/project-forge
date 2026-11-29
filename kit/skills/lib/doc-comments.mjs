@@ -4,7 +4,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 doc-templates.mjs / docs.mjs / shared.mjs 汇总导出。
  */
 
-import { formatChangeRef, formatLinkedChangeLine } from './collab-render.mjs'
+import { formatChangeRef, formatLinkedChangeLine, renderNarrativeField } from './collab-render.mjs'
 import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 import { formatRichIssueRefList } from './pr-selfcheck.mjs'
 import { buildReviewComments, cleanMdCell, renderReviewSection } from './review-comment-render.mjs'
@@ -148,6 +148,17 @@ export function buildClaimComments({
   }
 }
 
+function splitNarrativeLines(entries) {
+  const inline = []
+  const sections = []
+  for (const [label, heading, text] of entries) {
+    const rendered = renderNarrativeField(label, heading, text, '####')
+    if (rendered.length === 1) inline.push(rendered[0])
+    else if (rendered.length > 1) sections.push(...rendered, '')
+  }
+  return { inline, sections }
+}
+
 /** 渲染 `flow.mjs submit`（首次提审 / 同轮 HEAD 更新 / 返工更新）结构化多行评论（零平台名硬编码、零 `PR #null`、单次裸 `prUrl` 原生富展开）。 */
 export function buildSubmitComments({
   isRework = false, isHeadUpdate = false, round = 1, shortHead = 'HEAD', actorDisplay = '', branch,
@@ -171,16 +182,20 @@ export function buildSubmitComments({
   const branchText = branch ? `\`${branch}\`` : '`HEAD`'
   const branchLine = `- **分支**：${branchText}（HEAD \`${shortHead}\`）`
   if (isRework && validPrNum) {
+    const rwNarr = splitNarrativeLines([
+      ['返工说明', '返工说明', cleanReworkSummary],
+      ['补充说明', '补充说明', cleanExtraReworkNote],
+    ])
     const prCommentBody = [
       `### 返工已提交（Round ${round} @ \`${shortHead}\`）`,
       '',
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-      ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
-      ...(cleanExtraReworkNote ? [`- **补充说明**：${cleanExtraReworkNote}`] : []),
+      ...rwNarr.inline,
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+      ...rwNarr.sections,
       ...artBlock,
       `- **下一步**：请新建独立审查上下文复核 Round ${round}（更新同一 PR）。`,
     ].join('\n')
@@ -190,15 +205,16 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-      ...(cleanReworkSummary ? [`- **返工说明**：${cleanReworkSummary}`] : []),
-      ...(cleanExtraReworkNote ? [`- **补充说明**：${cleanExtraReworkNote}`] : []),
+      ...rwNarr.inline,
       ...(recentRebuts ? [`- **反驳与说明**：${recentRebuts}`] : []),
       ...(linkedChangeLine ? [linkedChangeLine] : []),
+      ...rwNarr.sections,
       ...artBlock,
       `- **下一步**：等待 Round ${round} 独立审查复核。`,
     ].join('\n')
     return { prCommentBody, issueCommentBodyFor }
   }
+  const noteNarr = splitNarrativeLines([['补充说明', '补充说明', cleanNote]])
   if (!isRework && isHeadUpdate) {
     const heading = `### 提交更新（Round ${round} · HEAD 更新 @ \`${shortHead}\`）`
     const prCommentBody = [
@@ -207,8 +223,9 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-      ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
+      ...noteNarr.inline,
       ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+      ...noteNarr.sections,
       ...artBlock,
       `- **下一步**：请独立审查上下文按最新 HEAD \`${shortHead}\` 复核 Round ${round}。`,
     ].join('\n')
@@ -218,8 +235,9 @@ export function buildSubmitComments({
       ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
       branchLine,
       `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-      ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
+      ...noteNarr.inline,
       ...(linkedChangeLine ? [linkedChangeLine] : []),
+      ...noteNarr.sections,
       ...artBlock,
       `- **下一步**：等待 Round ${round} 独立审查复核（同轮 HEAD 已更新）。`,
     ].join('\n')
@@ -231,8 +249,9 @@ export function buildSubmitComments({
     ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
     branchLine,
     `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-    ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
+    ...noteNarr.inline,
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+    ...noteNarr.sections,
     ...artBlock,
     '- **下一步**：请独立审查上下文执行双门核验与故障注入复核。',
   ].join('\n')
@@ -245,8 +264,9 @@ export function buildSubmitComments({
     ...(cleanActor ? [`- **实施人**：${cleanActor}`] : []),
     branchLine,
     `- **验证命令**：\`${verifiedCmd}\`（退出码 0）`,
-    ...(cleanNote ? [`- **补充说明**：${cleanNote}`] : []),
+    ...noteNarr.inline,
     ...(linkedChangeLine ? [linkedChangeLine] : []),
+    ...noteNarr.sections,
     ...artBlock,
     '- **下一步**：等待 Round 1 独立审查复核。',
   ].join('\n')
@@ -266,6 +286,7 @@ export function buildMergeComments({
   const cleanImpl = String(implementerDisplay ?? '').trim()
   const cleanReviewer = String(reviewerDisplay ?? (reviewerId ? formatAttribution({ agent: reviewerId }) : '')).trim()
   const cleanMergeNote = sanitizeExternalCommentText(mergeNotes || note)
+  const mergeNarr = splitNarrativeLines([['合并说明', '合并说明', cleanMergeNote]])
   const skipped = (Array.isArray(bypassed) ? bypassed : []).filter(Boolean)
   const cleanPrUrl = String(prUrl ?? '').trim()
   const branchText = branch ? `\`${branch}\`` : '`HEAD`'
@@ -289,8 +310,9 @@ export function buildMergeComments({
     cleanImpl
       ? `- **来源分支 / 实施人**：${branchText}${shortHead ? ` @ \`${shortHead}\`` : ''} · ${cleanImpl}`
       : `- **来源分支**：${branchText}${shortHead ? ` @ \`${shortHead}\`` : ''}`,
-    ...(cleanMergeNote ? [`- **合并说明**：${cleanMergeNote}`] : []),
+    ...mergeNarr.inline,
     ...(issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
+    ...mergeNarr.sections,
     '- **下一步**：核对待清理 Worktree 与分支清单，经维护者确认后执行清理收尾。',
   ].join('\n')
   const issueHeading = cleanPrUrl
@@ -302,8 +324,9 @@ export function buildMergeComments({
     conclusion('并合并'),
     ...(shortMerge ? [`- **合并提交**：\`${shortMerge}\``] : []),
     ...(cleanImpl ? [`- **实施人**：${cleanImpl}`] : []),
-    ...(cleanMergeNote ? [`- **合并说明**：${cleanMergeNote}`] : []),
+    ...mergeNarr.inline,
     ...(linkedChangeLine ? [linkedChangeLine] : []),
+    ...mergeNarr.sections,
     '- **下一步**：主干已更新，按收尾清单清理工作区。',
   ].join('\n')
   return { prCommentBody, issueCommentBody }
@@ -325,13 +348,15 @@ export function buildEscalatedResolvedComment({
   const cleanBranch = String(branch ?? '').trim()
   const linkedChangeLine = formatLinkedChangeLine({ prNumber, prUrl, prRefPrefix })
   const cleanMergeNote = sanitizeExternalCommentText(mergeNotes || note)
+  const mergeNarr = splitNarrativeLines([['合并说明', '合并说明', cleanMergeNote]])
   return [
     `### 升级工单已随合并解决（-> \`${cleanBase}\`）`,
     '',
     ...(cleanTask ? [`- **关联任务**：\`${cleanTask}\``] : []),
     ...(cleanBranch ? [`- **来源分支**：\`${cleanBranch}\``] : []),
     ...(linkedChangeLine ? [linkedChangeLine] : []),
-    ...(cleanMergeNote ? [`- **合并说明**：${cleanMergeNote}`] : []),
+    ...mergeNarr.inline,
+    ...mergeNarr.sections,
     '- **处理结果**：关联变更已合入目标分支，自动关闭本升级工单并移除滞留状态标签。',
   ].join('\n')
 }

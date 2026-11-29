@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-29T03:11:52.775Z",
+  "installedAt": "2026-11-29T03:42:07.634Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -37,7 +37,7 @@
       "sha256": "3e39303db8f09af674a22b42251d817a0b8348c18a2371b27bdd9f783aefab50"
     },
     "dev-flow/scripts/flow-inspect.mjs": {
-      "sha256": "3c258131fe681aaa0100df0bbeb6db8336e471ae5c253ea20b7efc6448dc1c5e"
+      "sha256": "d98d967e12ebc40c37ef0a42a0150b390ceeff14ab29941d784fe9182e01b43b"
     },
     "dev-flow/scripts/flow-intake.mjs": {
       "sha256": "16fd20c5e9fe3adda570c64d89428081f54d80e5e6dcb4321cba216798bc6897"
@@ -217,7 +217,7 @@
       "sha256": "065864dc8e7d2128b1fbd8c32b8cab7447653ba4b392b147e527e5bad832d477"
     },
     "lib/concurrency-radar.mjs": {
-      "sha256": "f43dd57963655133dd79a3ad096e845f5d45c9a7867aa1e9e103b386aace8d66"
+      "sha256": "a0121e0d7fdbfa410d26b47d525e30503de5cd37282302db6a59b8d3efeb92ef"
     },
     "lib/context-brief.mjs": {
       "sha256": "2f8b366c6cf50a982fb31eaf884b48d9984fd2d8235ea9ac16dbdfea1e11fb34"
@@ -331,10 +331,10 @@
       "sha256": "3def57f8aa209a91c0453841c66af2ddf74b57be87207f1343934f2b9d2701c5"
     },
     "lib/git-index-fast.mjs": {
-      "sha256": "abae30e4f9a6947823c2ac2912fab0e5801f11b75c5932cf9959d379ffa5c24f"
+      "sha256": "e1cacb37ad7355059eff875c38b00c75d6bf4556103658f6844cecb860aa2228"
     },
     "lib/git-status-fast.mjs": {
-      "sha256": "028f2229be63e0de53d040f19c39ad4708128ea591cedb3be1c9e18c6c3d9f1b"
+      "sha256": "22fc0d6d935e9eb4ee9e4a4f3cd9c19387e099df71d316365e6da8d725cd198a"
     },
     "lib/git-worktree-env.mjs": {
       "sha256": "80f86d18f6b6d1c57090067cc73e06ca9cc42fac8e42a61bf73ac577e6cb0086"

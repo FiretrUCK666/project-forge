@@ -630,7 +630,6 @@ function globPatternToRegex(pat, anchored) {
 
 function compileGlobIgnoreRules(repoRoot, commonDir) {
   const rules = []
-  let hasNestedNegation = false
   for (const file of [join(repoRoot, '.gitignore'), join(commonDir, 'info', 'exclude')]) {
     const txt = readTextSafe(file)
     if (!txt) continue
@@ -645,7 +644,6 @@ function compileGlobIgnoreRules(repoRoot, commonDir) {
       if (!trimmed) continue
       const anchored = trimmed.startsWith('/') || trimmed.includes('/')
       const clean = trimmed.replace(/^\/+/, '')
-      if (negate && anchored) hasNestedNegation = true
       try {
         rules.push({ negate, dirOnly, re: globPatternToRegex(clean, anchored) })
       } catch {
@@ -654,7 +652,6 @@ function compileGlobIgnoreRules(repoRoot, commonDir) {
     }
   }
   return {
-    hasNestedNegation,
     isIgnored: (rel, isDir) => {
       let ignored = false
       for (const r of rules) {
@@ -783,7 +780,10 @@ export function scanWorktreeDirtyFilesFast(repoRoot, { maxEntries = 4000 } = {})
         continue
       }
       if (de.isDirectory()) {
-        if (!trackedDirs.has(rel) && !ig.hasNestedNegation && ig.isIgnored(rel, true)) continue
+        if (ig.isIgnored(rel, true)) {
+          if (trackedDirs.has(rel)) return null
+          continue
+        }
         stack.push({ abs: join(cur.abs, de.name), rel })
       } else if (de.isFile()) {
         if (cur.rel && de.name === '.gitignore') return null

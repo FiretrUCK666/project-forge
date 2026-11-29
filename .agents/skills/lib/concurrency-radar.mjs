@@ -198,6 +198,43 @@ function resolveGitProbeSummary(mainRoot) {
   return out
 }
 
+function computeRadarOverlaps(siblings, currentScope) {
+  const overlaps = []
+  const warnings = []
+  if (!Array.isArray(currentScope) || currentScope.length === 0) return { overlaps, warnings }
+  for (const entry of siblings ?? []) {
+    const effectiveSibScope = normalizeWriteScope([...(entry.writeScope ?? []), ...(entry.changedFiles ?? [])])
+    if (effectiveSibScope.length === 0) continue
+    const ov = checkScopeListsOverlap(currentScope, effectiveSibScope)
+    if (!ov.overlap) continue
+    overlaps.push({
+      siblingTaskId: entry.taskId,
+      siblingBranch: entry.branch ?? null,
+      siblingWorktree: entry.worktreePath,
+      conflicts: ov.conflicts,
+    })
+    const pairDesc = ov.conflicts.slice(0, 3).map((c) => `${c.a}<->${c.b}`).join('、')
+    const hint = entry.branch
+      ? `建议基于其分支堆叠（--base ${entry.branch}）或拆开 --write-scope`
+      : '建议错开 --write-scope 或串行合入'
+    warnings.push({
+      code: 'WARN_CONCURRENT_SCOPE_OVERLAP',
+      siblingTaskId: entry.taskId,
+      message: `并发雷达提醒：与活跃兄弟任务 ${entry.taskId}（${entry.status ?? 'active'}）存在写域重叠（${pairDesc}）；${hint}。`,
+    })
+  }
+  return { overlaps, warnings }
+}
+
+/** 单源纯内存补算并发雷达重叠与预警（供异步 I/O 并发预扫描兄弟后注入当前工作区脏文件复用）。 */
+export function applyRadarCurrentOverlap(radar, { currentFiles = [], currentWriteScope = [] } = {}) {
+  if (!radar || typeof radar !== 'object') return radar
+  const currentScope = normalizeWriteScope([...(currentWriteScope ?? []), ...(currentFiles ?? [])])
+  if (currentScope.length === 0) return radar
+  const { overlaps, warnings } = computeRadarOverlaps(radar.siblings, currentScope)
+  return { ...radar, hasOverlap: overlaps.length > 0, overlaps, warnings }
+}
+
 function resolveMainHeadShaFast(gitDir, baseBranch) {
   if (!gitDir || !baseBranch) return null
   return resolveRefShaFast(gitDir, `refs/heads/${baseBranch}`)
@@ -255,8 +292,6 @@ export function projectConcurrencyRadar(mainRoot, {
     : []
   const currentScope = normalizeWriteScope([...declaredCurrentScope, ...currentChangedFiles])
   const siblings = []
-  const overlaps = []
-  const warnings = []
 
   for (const ldg of allLedgers) {
     if (!ldg || typeof ldg !== 'object' || !ldg.taskId) continue
@@ -267,8 +302,7 @@ export function projectConcurrencyRadar(mainRoot, {
     const sibScope = collectTaskDeclaredScope(ldg)
     const sibExists = sibAbs ? existsSync(sibAbs) : false
     const sibChangedFiles = sibExists ? collectWorktreeChangedFilesSync(sibAbs, ldg.baseSha ?? null) : []
-    const effectiveSibScope = normalizeWriteScope([...sibScope, ...sibChangedFiles])
-    const entry = {
+    siblings.push({
       taskId: ldg.taskId,
       status: ldg.status ?? 'unknown',
       branch: ldg.branch ?? null,
@@ -277,31 +311,9 @@ export function projectConcurrencyRadar(mainRoot, {
       writeScope: sibScope,
       changedFiles: sibChangedFiles,
       sandboxMode: Boolean(ldg.sandboxMode),
-    }
-    siblings.push(entry)
-
-    if (currentScope.length > 0 && effectiveSibScope.length > 0) {
-      const ov = checkScopeListsOverlap(currentScope, effectiveSibScope)
-      if (ov.overlap) {
-        const hit = {
-          siblingTaskId: ldg.taskId,
-          siblingBranch: ldg.branch ?? null,
-          siblingWorktree: entry.worktreePath,
-          conflicts: ov.conflicts,
-        }
-        overlaps.push(hit)
-        const pairDesc = ov.conflicts.slice(0, 3).map((c) => `${c.a}<->${c.b}`).join('、')
-        const hint = ldg.branch
-          ? `建议基于其分支堆叠（--base ${ldg.branch}）或拆开 --write-scope`
-          : '建议错开 --write-scope 或串行合入'
-        warnings.push({
-          code: 'WARN_CONCURRENT_SCOPE_OVERLAP',
-          siblingTaskId: ldg.taskId,
-          message: `并发雷达提醒：与活跃兄弟任务 ${ldg.taskId}（${ldg.status ?? 'active'}）存在写域重叠（${pairDesc}）；${hint}。`,
-        })
-      }
-    }
+    })
   }
+  const { overlaps, warnings } = computeRadarOverlaps(siblings, currentScope)
 
   let mainDrift = null
   if (gitInfo.isGit && !gitInfo.unbornHead && baseBranch && baseSha) {

@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
-import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
+import { applyRadarCurrentOverlap, formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { parseDocFrontmatter, slugify } from '../../lib/docs.mjs'
 import {
   ackInboundExternalPr, applyLocalAutoClaim, backfillCriteriaFingerprint, buildStartReuseNextSteps, calibrateLedgerBaseBranch, checkStartAuthorSeparation,
@@ -95,12 +95,13 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
         hasLinkedWorktrees && !fastWtList ? gitRun(mainRoot, ['--no-optional-locks', 'worktree', 'list', '--porcelain']) : Promise.resolve(null),
       ])
     : Promise.resolve([{ ok: false, stdout: '' }, { ok: false, stdout: '' }, null, null, { ok: false, stdout: '' }, null, null])
-  const concurrencyRadar = projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: [] })
+  const radarPre = projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: [] })
   const [statusRes, remoteRes, configRes, sysCfgMap, logRes, refsRes, wtRes] = await gitBatchPromise
 
   const stParsed = canFastStatus
-    ? { head: fastHead.oid, branch: fastHead.detached ? '(detached)' : fastHead.branch, dirty: null, conflicts: [] }
+    ? { head: fastHead.oid, branch: fastHead.detached ? '(detached)' : fastHead.branch, dirty: null, conflicts: [], files: [] }
     : parsePorcelainV2BranchZ(statusRes?.ok ? statusRes.stdout : '')
+  const concurrencyRadar = applyRadarCurrentOverlap(radarPre, { currentFiles: stParsed.files ?? [] })
   const head = stParsed.head
   const branch = stParsed.branch ?? (head ? '(detached)' : null)
   const remoteUrls = parseRemoteUrls(remoteRes.stdout)

@@ -252,8 +252,70 @@ export function registerGateOrchestrationClosureCases(cases) {
         return `flow inspect 文本模式未透出并发雷达活跃兄弟：status=${insp.status} stdout=${insp.stdout}`
       }
 
-      // 验证零子进程 scanWorktreeDirtyFilesFast 同时覆盖 staged / unstaged / untracked 与否定忽略规则
+      // MF-1 回归：主仓也修改共享文件 src/shared.mjs 时，flow inspect --json 必须检出 hasOverlap=true 与 WARN_CONCURRENT_SCOPE_OVERLAP；不重叠时为 false
+      writeFileSync(join(dir, 'src/other.mjs'), 'export const y = 20\n', 'utf8')
+      const inspNoOv = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['inspect', '--dir', dir, '--json'])
+      const noOvData = JSON.parse(inspNoOv.stdout)
+      if (inspNoOv.status !== 0 || noOvData.concurrencyRadar?.hasOverlap !== false) {
+        return `flow inspect 仅改不重叠文件不应误报 hasOverlap=true：${JSON.stringify(noOvData.concurrencyRadar)}`
+      }
+      writeFileSync(join(dir, 'src/shared.mjs'), 'export const x = 42\n', 'utf8')
+      const inspOv = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['inspect', '--dir', dir, '--json'])
+      const ovData = JSON.parse(inspOv.stdout)
+      if (inspOv.status !== 0 || ovData.concurrencyRadar?.hasOverlap !== true
+        || !(ovData.concurrencyRadar?.warnings ?? []).some((w) => w.code === 'WARN_CONCURRENT_SCOPE_OVERLAP')) {
+        return `flow inspect 未检出当前工作树与兄弟工作树共享文件重叠：${JSON.stringify(ovData.concurrencyRadar)}`
+      }
+
+      // MF-2 回归：5 类 .gitignore 目录忽略与否定规则组合 + 正向 !keep 必须与真实 git status --porcelain -z -uall 严格一致
       const { scanWorktreeDirtyFilesFast } = await import('../../kit/skills/lib/git-status-fast.mjs')
+      const { collectWorktreeChangedFilesSync } = await import('../../kit/skills/lib/concurrency-radar.mjs')
+      const parseGitStatusPaths = (repoDir) => {
+        const raw = gitSync(repoDir, ['--no-optional-locks', 'status', '--porcelain', '-z', '-uall'], { encoding: 'utf8' }).stdout
+        const out = []
+        const toks = raw.split('\0')
+        for (let i = 0; i < toks.length; i += 1) {
+          const t = toks[i]
+          if (!t || t.length < 4) continue
+          out.push(t.slice(3))
+          if (/[RC]/.test(t.slice(0, 2))) i += 1
+        }
+        return [...new Set(out)].sort()
+      }
+      const igMatrix = [
+        ['node_modules/ + !docs/keep.md', '.gitignore', 'node_modules/\n!docs/keep.md\n', { 'node_modules/pkg/index.js': 'x', 'docs/keep.md': 'ok' }, null],
+        ['build/ + !build/keep.txt', '.gitignore', 'build/\n!build/keep.txt\n', { 'build/keep.txt': 'x', 'build/out.js': 'y' }, null],
+        ['out/* + !out/keep.txt', '.gitignore', 'out/*\n!out/keep.txt\n', { 'out/keep.txt': 'ok', 'out/drop.js': 'x', 'out/sub/deep.js': 'y' }, null],
+        ['dist + !src/keep.txt', '.gitignore', 'dist\n!src/keep.txt\n', { 'dist/a.js': 'x', 'src/keep.txt': 'ok' }, null],
+        ['dist/ + git add -f dist/tracked.js + dist/untracked.js', '.gitignore', 'dist/\n', { 'dist/tracked.js': 't', 'dist/untracked.js': 'u' }, 'dist/tracked.js'],
+      ]
+      for (const [label, igFile, igContent, extraFiles, forceTrack] of igMatrix) {
+        const caseDir = tmpProject({ [igFile]: igContent, 'README.md': '# ig\n' })
+        gitInit(caseDir, { branch: 'main' })
+        try {
+          for (const [rel, val] of Object.entries(extraFiles)) {
+            const abs = join(caseDir, rel)
+            mkdirSync(join(abs, '..'), { recursive: true })
+            writeFileSync(abs, val, 'utf8')
+          }
+          if (forceTrack) gitSync(caseDir, ['add', '-f', forceTrack])
+          const expected = parseGitStatusPaths(caseDir)
+          const fast = scanWorktreeDirtyFilesFast(caseDir)
+          if (forceTrack) {
+            if (fast !== null) return `${label} 含强制跟踪忽略目录应返回 null 回退 git status，实为 ${JSON.stringify(fast)}`
+          } else if (!fast?.ok || JSON.stringify(fast.dirtyFiles) !== JSON.stringify(expected)) {
+            return `${label} scanWorktreeDirtyFilesFast 与 git status 不一致：fast=${JSON.stringify(fast?.dirtyFiles)} expected=${JSON.stringify(expected)}`
+          }
+          const combined = collectWorktreeChangedFilesSync(caseDir)
+          if (JSON.stringify(combined) !== JSON.stringify(expected)) {
+            return `${label} collectWorktreeChangedFilesSync 与 git status 不一致：got=${JSON.stringify(combined)} expected=${JSON.stringify(expected)}`
+          }
+        } finally {
+          rmTree(caseDir)
+        }
+      }
+
+      // 验证零子进程 scanWorktreeDirtyFilesFast 同时覆盖 staged / unstaged / untracked 与否定忽略规则
       writeFileSync(join(wtAbs, '.gitignore'), '.worktrees/\n.env.*\n!.env.example\n', 'utf8')
       writeFileSync(join(wtAbs, '.env.local'), 'SECRET=1\n', 'utf8')
       writeFileSync(join(wtAbs, '.env.example'), 'SECRET=placeholder\n', 'utf8')

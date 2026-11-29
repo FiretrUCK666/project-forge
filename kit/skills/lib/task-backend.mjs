@@ -183,8 +183,8 @@ export class RemoteApiBackend {
     const norm = normalizeIssueArgs(arg, maybeNumber)
     return this._call('getIssue', [norm.repo ?? this.targetRepo, norm.number])
   }
-  updateIssueBody({ repo, number, body } = {}) {
-    return this._call('updateIssueBody', [{ repo: repo ?? this.targetRepo, number, body }])
+  updateIssueBody({ repo, number, body, baselineBody } = {}) {
+    return this._call('updateIssueBody', [{ repo: repo ?? this.targetRepo, number, body, ...(baselineBody !== undefined ? { baselineBody } : {}) }])
   }
   listIssues({ repo, state = 'open', perPage = 30 } = {}) {
     return this._call('listIssues', [{ repo: repo ?? this.targetRepo, state, perPage }], { ok: false, issues: [], skipped: true, reason: 'client-unsupported' })
@@ -203,8 +203,8 @@ export class RemoteApiBackend {
   updatePrBase({ repo, number, base } = {}) {
     return this._call('updatePrBase', [{ repo: repo ?? this.targetRepo, number, base }])
   }
-  updatePrBody({ repo, number, body } = {}) {
-    return this._call('updatePrBody', [{ repo: repo ?? this.targetRepo, number, body }], { ok: false, skipped: true, reason: 'client-unsupported' })
+  updatePrBody({ repo, number, body, baselineBody } = {}) {
+    return this._call('updatePrBody', [{ repo: repo ?? this.targetRepo, number, body, ...(baselineBody !== undefined ? { baselineBody } : {}) }], { ok: false, skipped: true, reason: 'client-unsupported' })
   }
   getPr(repoOrOpts, number) {
     const parsed = normalizeGetPrArgs(repoOrOpts, number)

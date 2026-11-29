@@ -206,6 +206,7 @@ export function registerStageBLoopCases(cases) {
       const tdRel = JSON.parse(tdInit.stdout).file
       if (tdRel) {
         writeFileSync(join(dir, tdRel), readFileSync(join(dir, tdRel), 'utf8')
+          .replace(/`<[^>]+>`/g, '`src/app.mjs`')
           .replace(/<[^>]+>/g, '修改 `src/app.mjs`'), 'utf8')
       }
       gitCommitFast(dir, 'docs: add pre-created custom-slug spec and todo')

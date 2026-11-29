@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 function startMockGitHubHttpServer(sandbox) {
   const srvJs = join(sandbox, 'mock-gh-server.mjs')
@@ -679,6 +680,20 @@ async function runScenarioJ(pkgRoot, sandbox, env, helpers) {
   const jTip = String(runGit(wtJ, ['rev-parse', 'HEAD']).stdout).trim()
   runGit(bareJ, ['update-ref', 'refs/heads/main', jTip])
   assertOk(runNodeScript(flowJ, ['merge', '--task', 'j1'], repoJ, env), 'Scenario J generic-git merge')
+
+  // 真包解压场景回读校验：确保全部本地工单正文与评论满足单出口四不变量
+  const { listLocalIssues } = await import(pathToFileURL(join(repoJ, '.agents/skills/lib/local-issues.mjs')).href)
+  const { assertWellFormedMarkdownBody } = await import(pathToFileURL(join(repoJ, '.agents/skills/lib/markdown-scan.mjs')).href)
+  const listedJ = listLocalIssues({ mainRoot: repoJ, state: 'all' })
+  if (!listedJ?.ok || (listedJ.issues ?? []).length === 0) {
+    throw new Error(`Scenario J expected persisted local issues for readback check: ${JSON.stringify(listedJ)}`)
+  }
+  for (const iss of listedJ.issues) {
+    assertWellFormedMarkdownBody(iss.body, `Scenario J Issue #${iss.number}`)
+    for (const c of iss.comments ?? []) {
+      assertWellFormedMarkdownBody(c.body, `Scenario J Issue #${iss.number} comment #${c.id}`)
+    }
+  }
 }
 
 export const STAGE_B_SCENARIOS = {

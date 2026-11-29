@@ -14,6 +14,7 @@ import {
   normalizeEscapedNewlinesSafe,
   removeSectionIfPresent,
   replaceSectionIfPresent,
+  scanLines,
   stripHtmlCommentsOutsideFences,
 } from './markdown-scan.mjs'
 import { ISSUE_TEMPLATE_DIRS, ISSUE_TEMPLATE_FILES } from './platform-registry.mjs'
@@ -22,6 +23,20 @@ export { normalizeEscapedNewlinesSafe }
 
 export function normalizeEscapedNewlines(text) {
   return normalizeEscapedNewlinesSafe(text)
+}
+
+const DOUBLE_BULLET_LINE_RE = /^(\s*)(?:[-*+]\s+){2,}(?!-\s*(?:-\s*)*$)(\S.*)$/
+
+/** 清洗围栏外冗余的多重列表前缀（如 `- - foo` -> `- foo`），保留代码围栏、单前缀复选框与 `- - -` 分隔线。 */
+export function normalizeBulletLines(raw) {
+  const text = String(raw ?? '')
+  if (!text) return ''
+  return scanLines(text).map((info) => {
+    if (info.inFence) return info.line
+    if (/^\s*[-*+]\s+\[[ xX]\]/.test(info.line)) return info.line
+    const m = DOUBLE_BULLET_LINE_RE.exec(info.line)
+    return m ? `${m[1]}- ${m[2]}` : info.line
+  }).join('\n')
 }
 
 function stripYamlFrontmatter(md) {
@@ -313,16 +328,16 @@ function buildSectionValues(fields = {}) {
   }
 
   return {
-    actual: actualLines.join('\n').trim(),
+    actual: normalizeBulletLines(actualLines.join('\n').trim()),
     expected,
-    repro: reproParts.join('\n').trim(),
-    scope: standaloneScope,
-    impact: combinedImpact,
-    extra: extraLines.join('\n').trim(),
+    repro: normalizeBulletLines(reproParts.join('\n').trim()),
+    scope: normalizeBulletLines(standaloneScope),
+    impact: normalizeBulletLines(combinedImpact),
+    extra: normalizeBulletLines(extraLines.join('\n').trim()),
     criteria: formatCriteriaLines(fields),
     environment: normalizeEscapedNewlines(fields.environment || '').trim(),
     alternatives: normalizeEscapedNewlines(fields.alternatives || fields.rootCause || '').trim(),
-    outOfScope: normalizeEscapedNewlines(fields.outOfScope || '').trim(),
+    outOfScope: normalizeBulletLines(normalizeEscapedNewlines(fields.outOfScope || '').trim()),
     docRefs: docRefsFormatted,
   }
 }

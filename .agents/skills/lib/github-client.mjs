@@ -240,14 +240,14 @@ export function createGitHubClient({
 
     async updateIssueBody(arg1, maybeNumber, maybeBody) {
       const cfg = (arg1 && typeof arg1 === 'object')
-        ? { repo: arg1.repo ?? defaultRepo, number: arg1.number ?? arg1.issue, body: arg1.body }
-        : { repo: arg1 ?? defaultRepo, number: maybeNumber, body: maybeBody }
+        ? { repo: arg1.repo ?? defaultRepo, number: arg1.number ?? arg1.issue, body: arg1.body, baselineBody: arg1.baselineBody }
+        : { repo: arg1 ?? defaultRepo, number: maybeNumber, body: maybeBody, baselineBody: undefined }
       const num = Number(cfg.number)
       if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body === undefined || cfg.body === null) {
         return { ok: false, error: 'missing-repo-number-or-body' }
       }
       const normalizedBody = normalizeEscapedNewlinesSafe(cfg.body)
-      assertWellFormedMarkdownBody(normalizedBody, 'Issue 正文')
+      assertWellFormedMarkdownBody(normalizedBody, 'Issue 正文', cfg.baselineBody !== undefined ? { baselineBody: cfg.baselineBody } : undefined)
       if (tier === 'gh-cli' || tier === 'node-https-token') {
         const res = tier === 'gh-cli'
           ? await withUtf8TempFile('pf-issue-patch', JSON.stringify({ body: normalizedBody }), (tmp) => (
@@ -530,14 +530,14 @@ export function createGitHubClient({
 
     async updatePrBody(arg1, maybeNumber, maybeBody) {
       const cfg = (arg1 && typeof arg1 === 'object')
-        ? { repo: arg1.repo ?? defaultRepo, number: arg1.number ?? arg1.prNumber, body: arg1.body }
-        : { repo: arg1 ?? defaultRepo, number: maybeNumber, body: maybeBody }
+        ? { repo: arg1.repo ?? defaultRepo, number: arg1.number ?? arg1.prNumber, body: arg1.body, baselineBody: arg1.baselineBody }
+        : { repo: arg1 ?? defaultRepo, number: maybeNumber, body: maybeBody, baselineBody: undefined }
       const num = Number(cfg.number)
       if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body === undefined || cfg.body === null) {
         return { ok: false, error: 'missing-repo-number-or-body' }
       }
       const normalizedBody = normalizeEscapedNewlinesSafe(cfg.body)
-      assertWellFormedMarkdownBody(normalizedBody, 'PR 正文')
+      assertWellFormedMarkdownBody(normalizedBody, 'PR 正文', cfg.baselineBody !== undefined ? { baselineBody: cfg.baselineBody } : undefined)
       if (tier === 'gh-cli' || tier === 'node-https-token') {
         const res = tier === 'gh-cli'
           ? await withUtf8TempFile('pf-pr-patch', JSON.stringify({ body: normalizedBody }), (tmp) => (

@@ -30,6 +30,7 @@ import {
   readVerificationEvidence, redactDiagnosticText, resolveEffectiveBaseSha, resolveReadablePrTitleWithSource,
   runLowRiskDocStaticCheck, validateVerificationEvidence, verificationEvidencePath,
 } from '../../lib/workflow-policy.mjs'
+import { syncIssuePlanSummaryOnSubmit } from './flow-context.mjs'
 import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
@@ -570,6 +571,7 @@ export async function handleSubmit(opts, roots) {
       await localBackend.postComment({ taskId, number: iss, body: issueCommentBodyFor(iss), author: submitActorId, statePayload: baseState })
       if (typeof localBackend.syncStateLabel === 'function') await Promise.resolve(localBackend.syncStateLabel({ taskId, number: iss, state: 'in-review' })).catch(() => null)
     }
+    await syncIssuePlanSummaryOnSubmit({ backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })
   }
 
   if (ledger.role === 'local-only') {
@@ -743,6 +745,9 @@ export async function handleSubmit(opts, roots) {
       await applySubmitPostActions({ backend, targetRepo, prNumber: prResult.number, linkedIssues: ledger.linkedIssues ?? [], ledger, roots, isRework: false })
     }
   }
+  const issuePlanSync = (hasExistingPr || prResult?.ok)
+    ? await syncIssuePlanSummaryOnSubmit({ backend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })
+    : null
 
   if (ledger.planBootstrap === true && (ledger.linkedIssues ?? []).length > 0) {
     await syncBootstrapMasterIssueArtifacts({
@@ -763,9 +768,10 @@ export async function handleSubmit(opts, roots) {
   }), { createIfMissing: true, defaults: ledger })
   const submitBrief = await runLifecycleVisualBriefHook({ stage: 'submit', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
   const submitNext = buildSubmitNextSteps({ taskId, role: ledger.role, policy, nextRound, hasDevReview })
-  if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, status: ledger.status, head: currentHead, prResult, commentResults, reviewSlotSync, ...(submitBrief.visualBrief ? { visualBrief: submitBrief.visualBrief } : {}), ...(submitBrief.showUserNotice ? { showUserNotice: submitBrief.showUserNotice } : {}) }, submitNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+  if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, status: ledger.status, head: currentHead, prResult, commentResults, reviewSlotSync, ...(issuePlanSync ? { issuePlanSync } : {}), ...(submitBrief.visualBrief ? { visualBrief: submitBrief.visualBrief } : {}), ...(submitBrief.showUserNotice ? { showUserNotice: submitBrief.showUserNotice } : {}) }, submitNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   else {
     process.stdout.write(`submit 完成：已推分支 ${pushRemote}/${ledger.branch} @ ${shortHead}，状态=${ledger.status}\n`)
+    if (issuePlanSync?.ok === false) process.stderr.write(`[WARN] submit 刷新关联 Issue 正文未全部成功：${JSON.stringify(issuePlanSync.results)}\n`)
     if (prResult?.oneClickPrUrl) process.stdout.write(`- 一键创建 PR 链接：${prResult.oneClickPrUrl}\n`)
     if (prResult?.delegated) process.stdout.write(`- 待宿主 MCP 代理执行 PR 载荷：${JSON.stringify(prResult.jsonPayload)}\n`)
     printNextStep(submitNext, { repoRoot: roots.mainRoot })

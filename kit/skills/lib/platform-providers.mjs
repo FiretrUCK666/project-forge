@@ -38,9 +38,10 @@ import { NONE_CAPABILITIES, getHostingProvider } from './platform-registry.mjs'
 
 const HEX_40_RE = /^([0-9a-f]{40})\s+/i
 
-function prepareWriteBody(raw, label, { trim = true } = {}) {
+function prepareWriteBody(raw, label, { trim = true, baselineBody } = {}) {
   const norm = normalizeEscapedNewlinesSafe(raw)
   const out = trim ? norm.trim() : norm
+  if (baselineBody !== undefined) { assertWellFormedMarkdownBody(out, label, { baselineBody }); return out }
   assertWellFormedMarkdownBody(out, label)
   return out
 }
@@ -320,11 +321,11 @@ export function createProviderClient({
 
   const updateIssueBodyImpl = async (arg1, maybeNumber, maybeBody) => {
     const cfg = (arg1 && typeof arg1 === 'object')
-      ? { repo: slugOf(arg1.repo), number: arg1.number ?? arg1.issue, body: arg1.body }
-      : { repo: slugOf(arg1), number: maybeNumber, body: maybeBody }
+      ? { repo: slugOf(arg1.repo), number: arg1.number ?? arg1.issue, body: arg1.body, baselineBody: arg1.baselineBody }
+      : { repo: slugOf(arg1), number: maybeNumber, body: maybeBody, baselineBody: undefined }
     const num = Number(cfg.number)
     if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body == null) return { ok: false, error: 'missing-repo-number-or-body' }
-    const normBody = prepareWriteBody(cfg.body, 'Issue 正文', { trim: false })
+    const normBody = prepareWriteBody(cfg.body, 'Issue 正文', { trim: false, baselineBody: cfg.baselineBody })
     const res = isGitLabLike
       ? await apiCall('PUT', `${basePathOf(cfg.repo)}/issues/${num}`, { body: { description: normBody } })
       : await apiCall('PATCH', `${basePathOf(cfg.repo)}/issues/${num}`, { body: { body: normBody } })
@@ -438,11 +439,11 @@ export function createProviderClient({
 
   const updatePrBodyImpl = async (arg1, maybeNumber, maybeBody) => {
     const cfg = (arg1 && typeof arg1 === 'object')
-      ? { repo: slugOf(arg1.repo), number: arg1.number ?? arg1.prNumber, body: arg1.body }
-      : { repo: slugOf(arg1), number: maybeNumber, body: maybeBody }
+      ? { repo: slugOf(arg1.repo), number: arg1.number ?? arg1.prNumber, body: arg1.body, baselineBody: arg1.baselineBody }
+      : { repo: slugOf(arg1), number: maybeNumber, body: maybeBody, baselineBody: undefined }
     const num = Number(cfg.number)
     if (!cfg.repo || !Number.isInteger(num) || num <= 0 || cfg.body == null) return { ok: false, error: 'missing-repo-number-or-body' }
-    const normBody = prepareWriteBody(cfg.body, 'PR 正文', { trim: false })
+    const normBody = prepareWriteBody(cfg.body, 'PR 正文', { trim: false, baselineBody: cfg.baselineBody })
     const res = isGitLabLike
       ? await apiCall('PUT', `${basePathOf(cfg.repo)}/merge_requests/${num}`, { body: { description: normBody } })
       : await apiCall('PATCH', `${basePathOf(cfg.repo)}/pulls/${num}`, { body: { body: normBody } })

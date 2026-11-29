@@ -5,16 +5,17 @@
  */
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { parseDocFilename, parseDocFrontmatter, syncDocsLifecycle } from '../../lib/docs.mjs'
 import { gitDiffNameStatusZ, gitRun, gitRunBuffer, gitStatusPorcelainZ, posixPath, readTextSafe } from '../../lib/git.mjs'
-import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { NON_API_CLIENT_TIERS } from '../../lib/github-client.mjs'
 import { getLocalIssue, listLocalIssues } from '../../lib/local-issues.mjs'
-import { syncPlanPhaseToBackend } from '../../lib/plan-sync.mjs'
-import { probePlatformEnv, resolveRemoteDescriptor, resolveRemoteTarget } from '../../lib/platform.mjs'
+import {
+  parseRemoteUrls, probeForWrite, probePlatformEnv, resolveRemoteDescriptor, resolveRemoteTarget,
+} from '../../lib/platform.mjs'
 
 /** 将远端读取失败归一为可追踪的稳定错误码（`no-api-channel` / `not-found` / `forbidden` 等）。 */
 export function normalizeContextFetchReason(res, error = null) {
@@ -480,6 +481,157 @@ export async function resolveStartBaseAndStack(roots, state, opts, { effectiveEx
   return { blocked: false, baseBranch, baseSha, stackFields }
 }
 
+/** 收集归档重命名对（`ledger.archivedDocRenames` + 账本字段差异 + `docs/archive/*` 推导），供 submit 与 merge 共用。 */
+export function collectMergedArchivedRenames(ledger, terminalFiles = []) {
+  const raw = [
+    ...(Array.isArray(ledger?.archivedDocRenames) ? ledger.archivedDocRenames : []),
+    ...(ledger?.specFile && ledger?.archivedSpecFile && ledger.specFile !== ledger.archivedSpecFile ? [{ from: ledger.specFile, to: ledger.archivedSpecFile }] : []),
+    ...(ledger?.todoFile && ledger?.archivedTodoFile && ledger.todoFile !== ledger.archivedTodoFile ? [{ from: ledger.todoFile, to: ledger.archivedTodoFile }] : []),
+    ...(ledger?.prdFile && ledger?.archivedPrdFile && ledger.prdFile !== ledger.archivedPrdFile ? [{ from: ledger.prdFile, to: ledger.archivedPrdFile }] : []),
+  ]
+  for (const p of terminalFiles) {
+    const m = /^docs\/archive\/(prd|specs|todo)\/(.+)$/.exec(String(p ?? '').trim())
+    if (m) raw.push({ from: `docs/${m[1]}/${m[2]}`, to: p })
+  }
+  const seen = new Set()
+  return raw.filter((it) => {
+    if (!it?.from || !it?.to || it.from === it.to) return false
+    const k = `${it.from}->${it.to}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+}
+
+async function resolveSilentIssueBackend({ workRoot, mainRoot, gitDir, ledger, overrides = {} }) {
+  if (overrides._backend) return { backend: overrides._backend, targetRepo: overrides.targetRepo ?? null }
+  const [{ deriveEffectivePlanRemoteRole }, { createTaskBackend }] = await Promise.all([
+    import('../../lib/plan-sync.mjs'),
+    import('../../lib/task-backend.mjs'),
+  ])
+  const effMain = mainRoot ?? workRoot
+  const { role, providerId, commonGitDir, target } = deriveEffectivePlanRemoteRole({
+    repoRoot: workRoot, mainRoot: effMain, gitDir: gitDir ?? null,
+    ledgerRole: ledger?.role ?? null, ledgerProviderId: ledger?.providerId ?? null,
+  })
+  const effGitDir = gitDir ?? commonGitDir ?? null
+  if (role === 'local-only' || role === 'generic-git' || target?.capabilities?.api !== true || !target?.repoSlug) {
+    return {
+      backend: createTaskBackend({ role, providerId: role === 'local-only' ? 'none' : providerId, targetRepo: target?.repoSlug ?? null, mainRoot: effMain, gitDir: effGitDir }),
+      targetRepo: target?.repoSlug ?? null,
+    }
+  }
+  const cfg = effGitDir ? readGitConfigFast(effGitDir) : null
+  const remoteUrls = cfg?.remoteText ? parseRemoteUrls(cfg.remoteText) : {}
+  let client = overrides._ghClient ?? null
+  if (!client && overrides._ghProbe) {
+    const tier = overrides._ghProbe.env?.trackB?.tier
+    if (!tier || !NON_API_CLIENT_TIERS.has(tier)) client = overrides._ghProbe.client ?? null
+  }
+  if (!client) {
+    const probe = await probeForWrite({ cwd: effMain, remoteUrls, providerHint: providerId }).catch(() => null)
+    const tier = probe?.env?.trackB?.tier
+    if (!probe?.client || (tier && NON_API_CLIENT_TIERS.has(tier))) return null
+    client = probe.client
+  }
+  if (!isUsableApiClient(client)) return null
+  return {
+    backend: createTaskBackend({ role, providerId, targetRepo: target.repoSlug, client, mainRoot: effMain, gitDir: effGitDir }),
+    targetRepo: target.repoSlug,
+  }
+}
+
+function resolveMasterPrdForSubmit(docRoot, mainRoot, ledger) {
+  let prdRel = ledger?.archivedPrdFile ?? ledger?.prdFile ?? null
+  if (!prdRel) {
+    const specRel = ledger?.archivedSpecFile ?? ledger?.specFile ?? null
+    if (specRel) {
+      const specRaw = readTextSafe(resolve(docRoot, specRel)) ?? readTextSafe(resolve(mainRoot, specRel)) ?? ''
+      const relPrd = String(parseDocFrontmatter(specRaw)?.data?.related_prd ?? '').trim()
+      if (relPrd && relPrd !== 'null') prdRel = posixPath(join(dirname(specRel), relPrd))
+    }
+  }
+  if (!prdRel) return { prdRel: null, isMaster: false, masterIssueNum: null }
+  const prdRaw = readTextSafe(resolve(docRoot, prdRel)) ?? readTextSafe(resolve(mainRoot, prdRel)) ?? ''
+  if (!prdRaw) return { prdRel: posixPath(prdRel), isMaster: false, masterIssueNum: null }
+  const fm = parseDocFrontmatter(prdRaw)?.data ?? {}
+  const issNum = Number(fm.issue)
+  return { prdRel: posixPath(prdRel), isMaster: fm.multi_spec === true, masterIssueNum: Number.isInteger(issNum) && issNum > 0 ? issNum : null }
+}
+
+function collectMergedSliceCriteria(docRoot, mainRoot, files = [], extractCriteriaFn = null) {
+  const byId = new Map()
+  if (typeof extractCriteriaFn !== 'function') return []
+  for (const rel of files) {
+    const raw = readTextSafe(resolve(docRoot, rel)) ?? readTextSafe(resolve(mainRoot, rel)) ?? ''
+    if (!raw) continue
+    for (const c of extractCriteriaFn(raw)) {
+      const id = String(c.id ?? '').trim().toUpperCase()
+      if (!id) continue
+      const prev = byId.get(id)
+      if (!prev) byId.set(id, { ...c, id, checked: Boolean(c.checked) })
+      else if (c.checked && !prev.checked) byId.set(id, { ...prev, checked: true })
+    }
+  }
+  return [...byId.values()]
+}
+
+/** 提审态静默分治刷新关联 Issue 正文：1:N 总控仅聚合 mainRoot 已合入态，常规切片传 onlyFiles + renamedPaths，零评论 Fail-Soft 幂等。 */
+export async function syncIssuePlanSummaryOnSubmit({
+  backend, targetRepo = null, mainRoot, implRoot = null, ledger = {}, linkedIssues = [], round = 1,
+} = {}) {
+  const uniqueIssues = [...new Set((linkedIssues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+  if (ledger?.planBootstrap === true || !backend || uniqueIssues.length === 0) return { ok: true, skipped: true, results: [] }
+  const [{ extractCriteria }, { collectMasterIssueCriteriaState }, { collectPlanSummaryMeta, syncIssueSummaryBody }] = await Promise.all([
+    import('../../lib/criteria-lock.mjs'),
+    import('../../lib/master-criteria-sync.mjs'),
+    import('../../lib/plan-sync.mjs'),
+  ])
+  const docRoot = (implRoot && existsSync(implRoot)) ? implRoot : mainRoot
+  const masterInfo = resolveMasterPrdForSubmit(docRoot, mainRoot, ledger)
+  const nonMasterPrd = (!masterInfo.isMaster && (ledger?.archivedPrdFile ?? ledger?.prdFile)) ? (ledger.archivedPrdFile ?? ledger.prdFile) : null
+  const sliceFiles = [ledger?.archivedSpecFile ?? ledger?.specFile, ledger?.archivedTodoFile ?? ledger?.todoFile, nonMasterPrd].filter(Boolean)
+  const renamedPaths = collectMergedArchivedRenames(ledger, sliceFiles)
+  const mergedSliceCriteria = sliceFiles.length > 0 ? collectMergedSliceCriteria(docRoot, mainRoot, sliceFiles, extractCriteria) : []
+  const results = []
+  for (const iss of uniqueIssues) {
+    try {
+      const isMasterTarget = Boolean(masterInfo.isMaster && masterInfo.prdRel && masterInfo.masterIssueNum === iss)
+      if (isMasterTarget) {
+        const criteria = collectMasterIssueCriteriaState({
+          mainRoot, implRoot: null, masterPrdRel: masterInfo.prdRel, ledger, taskId: ledger?.taskId ?? null, includeSelf: false,
+        })
+        const summaryMeta = collectPlanSummaryMeta({
+          repoRoot: mainRoot, mainRoot, ledger, files: [masterInfo.prdRel], onlyFiles: true,
+          criteriaOverride: criteria, phase: 'submit', round, metaLabel: 'planning', targetIssueNumber: iss,
+        })
+        const updated = await syncIssueSummaryBody(backend, {
+          repo: targetRepo, number: iss, summaryBlock: summaryMeta.summaryBlock,
+          renamedPaths: [], criteria, markAllCriteriaDone: false, preserveChecked: true,
+        })
+        results.push({ issue: iss, kind: 'master', ok: updated !== false })
+      } else {
+        if (sliceFiles.length === 0 && renamedPaths.length === 0) { results.push({ issue: iss, kind: 'slice', ok: true, skipped: true }); continue }
+        const summaryMeta = sliceFiles.length > 0
+          ? collectPlanSummaryMeta({
+              repoRoot: docRoot, mainRoot, ledger, files: sliceFiles, onlyFiles: true,
+              ...(mergedSliceCriteria.length > 0 ? { criteriaOverride: mergedSliceCriteria } : {}),
+              phase: 'submit', round, metaLabel: 'in-review', targetIssueNumber: iss,
+            })
+          : null
+        const updated = await syncIssueSummaryBody(backend, {
+          repo: targetRepo, number: iss, summaryBlock: summaryMeta?.summaryBlock ?? null,
+          renamedPaths, criteria: summaryMeta?.critList ?? [], markAllCriteriaDone: false, preserveChecked: true,
+        })
+        results.push({ issue: iss, kind: 'slice', ok: updated !== false })
+      }
+    } catch (err) {
+      results.push({ issue: iss, ok: false, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+  return { ok: results.every((r) => r.ok !== false), results }
+}
+
 export async function syncTaskDocsSafe(workRoot, ledger, overrides = {}) {
   const seed = ledger.specFile ?? ledger.todoFile ?? ledger.prdFile ?? ledger.slug
   if (!seed) return null
@@ -506,10 +658,18 @@ export async function syncTaskDocsSafe(workRoot, ledger, overrides = {}) {
       .filter((m) => m?.from && m?.to && m.from !== m.to)
       .map((m) => ({ from: posixPath(m.from), to: posixPath(m.to) }))
     const postFiles = [ledger.prdFile, ledger.specFile, ledger.todoFile].filter(Boolean)
-    const targetSyncIssues = renamedPaths.length > 0
+    const rawTargetSyncIssues = renamedPaths.length > 0
       ? [...new Set([...postHocIssues, ...(ledger.linkedIssues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0)])]
       : postHocIssues
+    const createdIssueSet = new Set(
+      ledger?.issueBinding?.mode === 'created'
+        ? (ledger.issueBinding.issues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0)
+        : [],
+    )
+    const createdOnlyIssues = rawTargetSyncIssues.filter((n) => createdIssueSet.has(n))
+    const targetSyncIssues = rawTargetSyncIssues.filter((n) => !createdIssueSet.has(n))
     if (targetSyncIssues.length > 0 && postFiles.length > 0 && !overrides.skipPlanBackfill) {
+      const { syncPlanPhaseToBackend } = await import('../../lib/plan-sync.mjs')
       const syncRes = await syncPlanPhaseToBackend({
         repoRoot: workRoot,
         mainRoot: overrides.mainRoot ?? workRoot,
@@ -533,6 +693,44 @@ export async function syncTaskDocsSafe(workRoot, ledger, overrides = {}) {
         ledger.syncFailures = [...(ledger.syncFailures ?? []), ...syncRes.syncFailures]
       }
       res.planSync = syncRes
+    }
+    if (createdOnlyIssues.length > 0 && postFiles.length > 0 && !overrides.skipPlanBackfill) {
+      const effMain = overrides.mainRoot ?? workRoot
+      const silentTarget = await resolveSilentIssueBackend({
+        workRoot,
+        mainRoot: effMain,
+        gitDir: overrides.gitDir ?? null,
+        ledger,
+        overrides,
+      }).catch(() => null)
+      if (silentTarget?.backend) {
+        const { collectPlanSummaryMeta, syncIssueSummaryBody } = await import('../../lib/plan-sync.mjs')
+        const silentResults = []
+        for (const iss of createdOnlyIssues) {
+          const summaryMeta = collectPlanSummaryMeta({
+            repoRoot: workRoot,
+            mainRoot: effMain,
+            ledger,
+            files: postFiles,
+            onlyFiles: true,
+            phase: 'init',
+            round: 0,
+            metaLabel: 'planning',
+            targetIssueNumber: iss,
+          })
+          const ok = await syncIssueSummaryBody(silentTarget.backend, {
+            repo: silentTarget.targetRepo,
+            number: iss,
+            summaryBlock: summaryMeta.summaryBlock,
+            renamedPaths,
+            criteria: summaryMeta.critList,
+            markAllCriteriaDone: false,
+            preserveChecked: true,
+          }).catch(() => false)
+          silentResults.push({ issue: iss, ok: ok !== false })
+        }
+        res.silentCreatedSync = silentResults
+      }
     }
     return res
   } catch {

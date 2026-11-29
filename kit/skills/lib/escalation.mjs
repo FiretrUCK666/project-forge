@@ -7,6 +7,7 @@
  */
 
 import { EXIT } from './exit-codes.mjs'
+import { sanitizePublicPathText } from './empirical-artifacts.mjs'
 import { gitRun, posixPath, sha256Text } from './git.mjs'
 import { validateIssueBodyQuality } from './issue-quality.mjs'
 import { hydrateIssueBody } from './issue-template-hydrate.mjs'
@@ -242,35 +243,41 @@ export function buildEscalationIssuePayload(item = {}, opts = {}) {
   const rootCause = String(item.rootCause ?? item.reason ?? '同一阻塞或跨边界问题已超出局部热修承受上限，须拆出独立契约/架构根治。').trim()
   const nextStep = String(item.nextStep ?? 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --touches-contract --summary "Escalation follow-up"').trim()
   const repoRoot = opts?.repoRoot ?? item.repoRoot ?? item.mainRoot ?? null
-  const impactText = String(item.impact ?? '').trim()
+  const cleanPublic = (v) => (v ? sanitizePublicPathText(v, repoRoot) : v)
+  const safeCriteria = criteria.map((c) => cleanPublic(c))
+  const safeRepro = cleanPublic(reproEvidence)
+  const safePoc = cleanPublic(pocCommand)
+  const safeRootCause = cleanPublic(rootCause)
+  const safeSummary = cleanPublic(item.summary ?? safeRootCause)
+  const impactText = cleanPublic(String(item.impact ?? '').trim())
     || `- 受影响范围：${fileScopeText}（${inferBoundaryImpact(item.category, files, item)}）`
   const severityBasis = String(item.severityBasis ?? '').trim()
     || `severity=${sevLabel}${item.stopLoss ? '（触发停损熔断）' : ''}${item.e2eBlocking ? '（阻断 E2E 实证）' : ''}`
   const explicitOutOfScope = typeof item.outOfScope === 'string' && item.outOfScope.trim()
     ? item.outOfScope.trim()
     : (typeof item.outOfScopeText === 'string' && item.outOfScopeText.trim() ? item.outOfScopeText.trim() : '')
-  const outOfScopeText = explicitOutOfScope
+  const outOfScopeText = cleanPublic(explicitOutOfScope)
     || `- 排除 ${fileScopeText} 与 \`${item.category ?? item.taskId ?? '本升级单'}\` 之外的无关模块重构与历史文档改写。`
-  const expectedText = String(item.expected ?? '').trim()
-    || (pocCommand
-      ? `修复 ${fileScopeText} 根因后重放 \`${pocCommand}\` 返回退出码 0。`
-      : `围绕 ${fileScopeText} 按根因收敛：${rootCause}`)
+  const expectedText = cleanPublic(String(item.expected ?? '').trim())
+    || (safePoc
+      ? `修复 ${fileScopeText} 根因后重放 \`${safePoc}\` 返回退出码 0。`
+      : `围绕 ${fileScopeText} 按根因收敛：${safeRootCause}`)
 
   const isBareRawBody = typeof item.body === 'string' && item.body.trim().length > 0
     && !STRUCTURED_ESCALATION_BODY_RE.test(item.body)
     && !item.impact && !item.outOfScopeText && !(Array.isArray(item.criteria) && item.criteria.length > 0)
   let rawHydrated = (typeof item.body === 'string' && item.body.trim())
-    ? hydrateIssueBody(repoRoot, caseType === 2 ? 'bug' : 'feature', { rawBody: item.body }).trim()
+    ? hydrateIssueBody(repoRoot, caseType === 2 ? 'bug' : 'feature', { rawBody: cleanPublic(item.body) }).trim()
     : hydrateIssueBody(repoRoot, caseType === 2 ? 'bug' : 'feature', {
-      title: item.title ?? item.summary ?? '未命名升级问题',
-      summary: item.summary ?? rootCause,
-      findingsSummary: item.findingsSummary,
-      baseline: item.baseline,
-      limitations: item.limitations,
+      title: cleanPublic(item.title ?? item.summary ?? '未命名升级问题'),
+      summary: safeSummary,
+      findingsSummary: cleanPublic(item.findingsSummary),
+      baseline: cleanPublic(item.baseline),
+      limitations: cleanPublic(item.limitations),
       impact: impactText,
       severityBasis,
       expected: expectedText,
-      rootCause,
+      rootCause: safeRootCause,
       caseType,
       source: item.source ?? 'escalation',
       tier: escalationTier,
@@ -278,10 +285,10 @@ export function buildEscalationIssuePayload(item = {}, opts = {}) {
       category: item.category,
       severity: sevLabel,
       files,
-      reproEvidence,
-      pocCommand,
+      reproEvidence: safeRepro,
+      pocCommand: safePoc,
       stopLossPacket: item.stopLossPacket,
-      criteria,
+      criteria: safeCriteria,
       outOfScope: outOfScopeText,
       docRefs: item.docRefs,
       nextStep,
@@ -291,7 +298,7 @@ export function buildEscalationIssuePayload(item = {}, opts = {}) {
     rawHydrated = enrichStructuredEscalationBody(rawHydrated, {
       impactText,
       severityBasis,
-      criteria,
+      criteria: safeCriteria,
       outOfScopeText,
     })
   }

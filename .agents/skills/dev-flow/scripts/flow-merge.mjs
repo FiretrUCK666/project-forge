@@ -34,6 +34,7 @@ import {
 import { collectPlanSummaryMeta, syncIssueSummaryBody } from '../../lib/plan-sync.mjs'
 import { syncVerifyCacheOnMerge } from '../../lib/verify-state.mjs'
 import { buildCleanupChecklist, handleAbort, handleCleanup, handleStatus, printCleanupChecklistText } from './flow-cleanup.mjs'
+import { collectMergedArchivedRenames } from './flow-context.mjs'
 import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { collectTaskRuntimeSnapshot } from './flow-lifecycle-helpers.mjs'
 import { runLifecycleGovernHook, runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
@@ -60,27 +61,6 @@ async function removeLabelsBestEffort(backend, { repo = null, taskId = null, num
       ...(isPr ? { isPr: true } : {}),
     })).catch(() => ({ ok: false }))
   }
-}
-
-function collectMergedArchivedRenames(ledger, terminalFiles = []) {
-  const raw = [
-    ...(Array.isArray(ledger?.archivedDocRenames) ? ledger.archivedDocRenames : []),
-    ...(ledger?.specFile && ledger?.archivedSpecFile && ledger.specFile !== ledger.archivedSpecFile ? [{ from: ledger.specFile, to: ledger.archivedSpecFile }] : []),
-    ...(ledger?.todoFile && ledger?.archivedTodoFile && ledger.todoFile !== ledger.archivedTodoFile ? [{ from: ledger.todoFile, to: ledger.archivedTodoFile }] : []),
-    ...(ledger?.prdFile && ledger?.archivedPrdFile && ledger.prdFile !== ledger.archivedPrdFile ? [{ from: ledger.prdFile, to: ledger.archivedPrdFile }] : []),
-  ]
-  for (const p of terminalFiles) {
-    const m = /^docs\/archive\/(prd|specs|todo)\/(.+)$/.exec(String(p ?? '').trim())
-    if (m) raw.push({ from: `docs/${m[1]}/${m[2]}`, to: p })
-  }
-  const seen = new Set()
-  return raw.filter((it) => {
-    if (!it?.from || !it?.to || it.from === it.to) return false
-    const k = `${it.from}->${it.to}`
-    if (seen.has(k)) return false
-    seen.add(k)
-    return true
-  })
 }
 
 export async function syncMergedIssuesAndEscalations({

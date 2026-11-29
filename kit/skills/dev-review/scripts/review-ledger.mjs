@@ -10,7 +10,7 @@ import { resolve } from 'node:path'
 
 import { printNextStep, resolveAvailableSkills, withNextSteps } from '../../lib/cli.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
-import { artifactPathsOf, mergeArtifactRecords, normalizeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
+import { artifactPathsOf, formatPublicArtifactPath, mergeArtifactRecords, normalizeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
 import { autoEscalateBlockingFindings, buildEscalationIssuePayload, evaluateNoEscalateExemption } from '../../lib/escalation.mjs'
 import { posixPath } from '../../lib/git.mjs'
 import {
@@ -403,7 +403,7 @@ export async function handleRecord(opts, roots) {
     return EXIT.FACT
   }
   const artifactRecords = artifactInput.records
-  const artifactText = artifactRecords.map((r) => `${r.relPath}(${r.bytes}B,${r.sha256Prefix})`).join('、')
+  const artifactText = artifactRecords.map((r) => `${formatPublicArtifactPath(r)}(${r.bytes}B,${r.sha256Prefix})`).join('、')
   const empParts = []
   const seenEmpBodies = new Set()
   const pushEmpPart = (prefix, body) => {

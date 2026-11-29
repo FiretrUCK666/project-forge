@@ -67,6 +67,8 @@ export function extractMarkdownSectionText(text, headingPatterns = []) {
   return buf.join('\n').trim()
 }
 
+const EMPTY_PARENT_LABEL_RE = /^(?:\*\*[^*\n]+\*\*|__[^_\n]+__|[^:`\n]{2,40})\s*[:：]\s*$/
+
 function extractMeaningfulBullets(text, maxItems = 4) {
   if (!text) return []
   const lines = stripHtmlCommentsOutsideFences(text).split('\n')
@@ -78,7 +80,7 @@ function extractMeaningfulBullets(text, maxItems = 4) {
     const t = line.trim()
     if (!t || /^#/.test(t) || /^\|/.test(t) || /^[-*_]{3,}$/.test(t)) continue
     const cleaned = t.replace(/^(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s*)?/, '').trim()
-    if (cleaned.length < 4) continue
+    if (cleaned.length < 4 || EMPTY_PARENT_LABEL_RE.test(cleaned)) continue
     if (/^(?:\*\*)?在合并之前写完/.test(cleaned) || /待实施后补全|TBD|FIXME/i.test(cleaned)) continue
     out.push(truncateAtSemanticBoundary(cleaned, 180))
     if (out.length >= maxItems) break

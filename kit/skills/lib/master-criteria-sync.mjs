@@ -179,6 +179,12 @@ export function collectMasterIssueCriteriaState({
   const ledgerSpecNorm = ledger?.specFile
     ? posixPath(ledger.specFile)
     : (ledger?.archivedSpecFile ? posixPath(ledger.archivedSpecFile) : null)
+  const ledgerTodoNorm = ledger?.todoFile
+    ? posixPath(ledger.todoFile)
+    : (ledger?.archivedTodoFile ? posixPath(ledger.archivedTodoFile) : null)
+  const mainSliceMap = new Map(
+    (graph.slices ?? []).map((s) => [`${s.kind}:${s.key || posixPath(s.rel)}`, s]),
+  )
   const completedIds = new Set()
   const seenKeys = new Set()
   const allSlices = [...(graph.slices ?? []), ...(implGraph?.slices ?? [])]
@@ -190,13 +196,18 @@ export function collectMasterIssueCriteriaState({
     seenKeys.add(dedupKey)
 
     const implOverlay = (sib.kind === 'spec' && sib.key) ? implSliceState.get(sib.key) : null
-    const effective = implOverlay ?? sib
-    const st = String(effective?.status ?? sib.status ?? '').toLowerCase()
-    const isSelf = (taskId && (sib.key === taskId || effective?.key === taskId))
+    const isSelf = Boolean(
+      (taskId && (sib.key === taskId || implOverlay?.key === taskId))
       || (ledgerSpecNorm && (posixPath(sib.rel) === ledgerSpecNorm || basename(posixPath(sib.rel)) === basename(ledgerSpecNorm)))
-    const isActuallyTerminal = Boolean(
-      sib.done || sib.archived || implOverlay?.done || implOverlay?.archived || TERMINAL_SLICE_STATUSES.has(st),
+      || (ledgerTodoNorm && (posixPath(sib.rel) === ledgerTodoNorm || basename(posixPath(sib.rel)) === basename(ledgerTodoNorm))),
     )
+    const mainSib = mainSliceMap.get(dedupKey) ?? null
+    if (isSelf && includeSelf !== true && !mainSib) continue
+    const effective = (isSelf && includeSelf !== true) ? mainSib : (implOverlay ?? sib)
+    const st = String(effective?.status ?? (isSelf && includeSelf !== true ? mainSib?.status : sib.status) ?? '').toLowerCase()
+    const isActuallyTerminal = (isSelf && includeSelf !== true)
+      ? Boolean(mainSib.done || mainSib.archived || TERMINAL_SLICE_STATUSES.has(st))
+      : Boolean(sib.done || sib.archived || implOverlay?.done || implOverlay?.archived || TERMINAL_SLICE_STATUSES.has(st))
     const isTerminal = isActuallyTerminal || (includeSelf === true && isSelf)
     if (!isTerminal) continue
 

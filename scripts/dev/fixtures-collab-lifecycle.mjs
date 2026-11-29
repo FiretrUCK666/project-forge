@@ -42,6 +42,7 @@ import { ackInboundExternalPr } from '../../kit/skills/dev-flow/scripts/flow-sta
 import { syncReviewToGitHub } from '../../kit/skills/dev-review/scripts/review-sync.mjs'
 import { resolveRepoRoots, writeJsonAtomic } from '../../kit/skills/lib/git.mjs'
 import { verificationEvidencePath } from '../../kit/skills/lib/workflow-policy.mjs'
+import { assertLocalIssuesWellFormed } from './fixtures-collab-invariants.mjs'
 import { gitInit, gitSync, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 export function registerCollabLifecycleCases(cases) {
@@ -613,6 +614,7 @@ export function registerCollabLifecycleCases(cases) {
       if (subRes.exitCode !== 0 || !lastCmt.includes('HEAD 更新') || !lastCmt.includes('- **补充说明**：本地同轮补充说明')) {
         return `flow-lifecycle 本地模式未透传 isHeadUpdate 或 note：exit=${subRes.exitCode}, body=\n${lastCmt}`
       }
+      assertLocalIssuesWellFormed(dir, 'E1-C7 local-submit')
     } finally {
       rmTree(dir)
     }

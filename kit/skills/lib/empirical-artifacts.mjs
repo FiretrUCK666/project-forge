@@ -13,6 +13,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { posixPath, readTextSafe, sha256File, updateJsonLockedSync } from './git.mjs'
+import { containsHomedirLeak, stripHomedirLeaks } from './git-core.mjs'
 import { SYNTHETIC_OBSERVATION_TEXTS, evaluateTextSubstance, isSyntheticObservationText } from './evidence-substance.mjs'
 import { isNonUiVisualAsset, isUiVisualFileCandidate } from './static-gates.mjs'
 import { stageTaskArtifact, validateE2eEvidenceText } from './verify-state.mjs'
@@ -528,6 +529,49 @@ function resolveUploadedImageMarkdown(rec, base) {
   return null
 }
 
+const HOST_ARTIFACT_PATH_RE = /(?:^|\/)(?:Users|home|WINDOWS|Windows|Temp|tmp|ProgramData|AppData|private\/tmp|var\/folders)\//i
+const WIN_DRIVE_PATH_RE = /^[A-Za-z]:\//
+const PLACEHOLDER_OBS_SEG_RE = /^(?:\.{2,}|…|\*|<[^>\s]+>)$/
+
+function isPlaceholderPathTail(tail) {
+  const segs = String(tail ?? '').replace(/\\/g, '/').split('/').map((s) => s.replace(/[,，。、;；:：]+$/, '')).filter(Boolean)
+  if (segs.length === 0) return true
+  return PLACEHOLDER_OBS_SEG_RE.test(segs[0]) || PLACEHOLDER_OBS_SEG_RE.test(segs[segs.length - 1])
+}
+
+/**
+ * 将实证附件路径收敛为可安全写入公开 PR/Issue/评论的显示名：
+ * - 仓外路径（`external === true`）、绝对路径、Windows 盘符路径或命中宿主机路径特征时，一律收敛为安全 basename；
+ * - 仓库内相对路径原样返回；本地 `evidence.json` 仍保留完整路径供文件校验使用。
+ */
+export function formatPublicArtifactPath(recOrPath) {
+  const isObj = recOrPath && typeof recOrPath === 'object'
+  const raw = isObj ? (recOrPath.relPath ?? recOrPath.path ?? '') : recOrPath
+  const norm = posixPath(String(raw ?? '')).trim()
+  if (!norm) return 'artifact'
+  const external = isObj && recOrPath.external === true
+  const looksHostAbs = external
+    || isAbsolute(norm)
+    || WIN_DRIVE_PATH_RE.test(norm)
+    || norm.startsWith('/')
+    || containsHomedirLeak(norm)
+    || HOST_ARTIFACT_PATH_RE.test(norm)
+  if (!looksHostAbs) return norm
+  const base = basename(norm.replace(/\/+$/, ''))
+  if (!base || base === '.' || base === '..' || WIN_DRIVE_PATH_RE.test(base) || /[\\/]/.test(base)) {
+    return 'artifact'
+  }
+  return base
+}
+
+function sanitizePublicObsText(raw) {
+  let out = stripHomedirLeaks(String(raw ?? ''))
+  out = out.replace(/(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
+  out = out.replace(/(?<![A-Za-z0-9_.:/-])\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g, (m, u, tail) => (isPlaceholderPathTail(`${u}/${tail}`) ? m : formatPublicArtifactPath(m)))
+  out = out.replace(/(?<![A-Za-z0-9_.:/-])\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
+  return out
+}
+
 export function formatArtifactEvidenceLines({ records = [], visual = null } = {}) {
   const lines = []
   const list = Array.isArray(records) ? records : []
@@ -538,11 +582,11 @@ export function formatArtifactEvidenceLines({ records = [], visual = null } = {}
     const beforeImages = []
     const afterImages = []
     for (const rec of list) {
-      const name = posixPath(String(rec.relPath ?? '(unknown)'))
-      const base = basename(name)
+      const publicName = formatPublicArtifactPath(rec)
+      const base = basename(publicName)
       const stage = normStage(rec.stage)
       const stageLabel = stage === 'before' ? '改前' : '改后'
-      const obsCell = escapeMdCell(rec.observation || defaultObs, 80)
+      const obsCell = escapeMdCell(sanitizePublicObsText(rec.observation || defaultObs), 80)
       const imgMd = resolveUploadedImageMarkdown(rec, base)
       let displayCell = `仅本地元数据（${stageLabel} · \`${base}\`）`
       if (imgMd) {
@@ -554,7 +598,7 @@ export function formatArtifactEvidenceLines({ records = [], visual = null } = {}
       } else if (rec.uploaded?.url) {
         displayCell = `${stageLabel} · [${base}](${rec.uploaded.url})`
       }
-      lines.push(`| ${stageLabel} · \`${name}\` | ${Number(rec.bytes ?? 0)} | \`${String(rec.sha256Prefix ?? '')}\` | ${obsCell} | ${displayCell} |`)
+      lines.push(`| ${stageLabel} · \`${publicName}\` | ${Number(rec.bytes ?? 0)} | \`${String(rec.sha256Prefix ?? '')}\` | ${obsCell} | ${displayCell} |`)
     }
     lines.push('', `- **实证附件合计**：${list.length} 个（元数据登记在仓外 \`evidence.json\`，不改动被跟踪文件）`)
 

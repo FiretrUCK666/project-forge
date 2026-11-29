@@ -30,6 +30,7 @@ import {
   readVerificationEvidence, redactDiagnosticText, resolveEffectiveBaseSha, resolveReadablePrTitleWithSource,
   runLowRiskDocStaticCheck, validateVerificationEvidence, verificationEvidencePath,
 } from '../../lib/workflow-policy.mjs'
+import { syncIssuePlanSummaryOnSubmit } from './flow-context.mjs'
 import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
@@ -570,6 +571,7 @@ export async function handleSubmit(opts, roots) {
       await localBackend.postComment({ taskId, number: iss, body: issueCommentBodyFor(iss), author: submitActorId, statePayload: baseState })
       if (typeof localBackend.syncStateLabel === 'function') await Promise.resolve(localBackend.syncStateLabel({ taskId, number: iss, state: 'in-review' })).catch(() => null)
     }
+    await syncIssuePlanSummaryOnSubmit({ backend: localBackend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })
   }
 
   if (ledger.role === 'local-only') {
@@ -743,6 +745,7 @@ export async function handleSubmit(opts, roots) {
       await applySubmitPostActions({ backend, targetRepo, prNumber: prResult.number, linkedIssues: ledger.linkedIssues ?? [], ledger, roots, isRework: false })
     }
   }
+  if (hasExistingPr || prResult?.ok) await syncIssuePlanSummaryOnSubmit({ backend, targetRepo, mainRoot: roots.mainRoot, implRoot, ledger, linkedIssues: ledger.linkedIssues ?? [], round: nextRound })
 
   if (ledger.planBootstrap === true && (ledger.linkedIssues ?? []).length > 0) {
     await syncBootstrapMasterIssueArtifacts({

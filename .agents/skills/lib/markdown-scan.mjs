@@ -6,6 +6,7 @@
  */
 
 import { EXIT } from './exit-codes.mjs'
+import { containsHomedirLeak } from './git-core.mjs'
 
 /**
  * 逐行扫描，同时给出偏移量、围栏状态与标题。所有结构判据都从这里取。
@@ -397,37 +398,158 @@ export function extractHeadingSlugs(text) {
   return slugs
 }
 
+const PLACEHOLDER_PATH_SEG_RE = /^(?:\.{2,}|…|\*|<[^>\s]+>)$/
+const WIN_HOST_ABS_PATH_RE = /(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi
+const POSIX_HOME_ABS_PATH_RE = /(?<![A-Za-z0-9_.:/-])\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g
+const POSIX_TMP_ABS_PATH_RE = /(?<![A-Za-z0-9_.:/-])\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g
+const DOUBLE_BULLET_PREFIX_RE = /^\s*-\s+-\s+(?!-\s*(?:-\s*)*$)\S/
+const LITERAL_ESCAPED_NL_RE = /(?<![A-Za-z]:)\\n/
+const DETAILS_TAG_RE = /<(\/?)details(?:\s[^>]*)?>/gi
+
+function isPlaceholderPathSeg(seg) {
+  const clean = String(seg ?? '').replace(/[,，。、;；:：]+$/, '')
+  return !clean || PLACEHOLDER_PATH_SEG_RE.test(clean)
+}
+
+function isPlaceholderPathTail(tail) {
+  const segs = String(tail ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
+  if (segs.length === 0) return true
+  return isPlaceholderPathSeg(segs[0]) || isPlaceholderPathSeg(segs[segs.length - 1])
+}
+
+function redactLeakTail(prefix, tail) {
+  const segs = String(tail ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
+  const last = (segs[segs.length - 1] ?? 'file').replace(/[,，。、;；:：]+$/, '')
+  return `${prefix}:${last || 'file'}`
+}
+
 /**
- * 校验待发送到远端平台的多节 Markdown 正文未被折叠成单行/双行。
- * 若发现同一行内出现段中标题或总行数过少的多节标题，抛出 `BLOCKED_MALFORMED_MARKDOWN_BODY`。
+ * 检测文本中是否包含宿主机绝对路径泄漏（返回脱敏诊断摘要列表，不含原始用户名/盘符全路径）：
+ * - 全文（含围栏与 HTML 注释内外）零豁免拦截当前宿主机 `os.homedir()`；
+ * - 围栏外（含行内反引号内部）拦截具名非占位段的跨平台 Windows/POSIX 绝对路径，
+ *   同时放行文档示例占位写法（如 `C:/Users/...`、`/tmp/...`）与 URL 路径。
+ */
+export function findHostAbsolutePathLeaks(text) {
+  const src = String(text ?? '')
+  if (!src) return []
+  const leaks = []
+  const addLeak = (tag) => { if (!leaks.includes(tag)) leaks.push(tag) }
+  if (containsHomedirLeak(src)) addLeak('homedir-path')
+  for (const info of scanLines(src)) {
+    if (info.inFence) continue
+    const line = info.line
+    for (const m of line.matchAll(WIN_HOST_ABS_PATH_RE)) {
+      if (!isPlaceholderPathTail(m[1])) addLeak(redactLeakTail('win-host-path', m[1]))
+    }
+    for (const m of line.matchAll(POSIX_HOME_ABS_PATH_RE)) {
+      if (!isPlaceholderPathSeg(m[1]) && !isPlaceholderPathTail(m[2])) {
+        addLeak(redactLeakTail('posix-home-path', m[2]))
+      }
+    }
+    for (const m of line.matchAll(POSIX_TMP_ABS_PATH_RE)) {
+      if (!isPlaceholderPathTail(m[1])) addLeak(redactLeakTail('posix-tmp-path', m[1]))
+    }
+  }
+  return leaks
+}
+
+function scanInlineBackticks(line) {
+  const src = String(line ?? '')
+  const len = src.length
+  let i = 0
+  let outside = ''
+  while (i < len) {
+    if (src[i] === '\\' && i + 1 < len && (src[i + 1] === '`' || src[i + 1] === '\\')) {
+      outside += src.slice(i, i + 2)
+      i += 2
+      continue
+    }
+    if (src[i] === '`') {
+      let tickEnd = i
+      while (tickEnd < len && src[tickEnd] === '`') tickEnd += 1
+      const tickLen = tickEnd - i
+      let closeIdx = -1
+      let j = tickEnd
+      while (j < len) {
+        if (src[j] === '`') {
+          let cEnd = j
+          while (cEnd < len && src[cEnd] === '`') cEnd += 1
+          if (cEnd - j === tickLen) { closeIdx = cEnd; break }
+          j = cEnd
+        } else {
+          j += 1
+        }
+      }
+      if (closeIdx >= 0) {
+        i = closeIdx
+        continue
+      }
+      return { ok: false, unclosedIdx: i, outside }
+    }
+    outside += src[i]
+    i += 1
+  }
+  return { ok: true, unclosedIdx: -1, outside }
+}
+
+function throwMalformedBody(label, detail) {
+  const err = new Error(`BLOCKED_MALFORMED_MARKDOWN_BODY: ${label}${detail}`)
+  err.code = 'BLOCKED_MALFORMED_MARKDOWN_BODY'
+  err.exitCode = EXIT.FACT
+  throw err
+}
+
+/**
+ * 校验待发送到远端平台或本地工单的 Markdown 正文满足结构与隐私四不变量：
+ * (a) 零宿主机绝对路径泄漏；(b) 零围栏外双列表前缀 `- - `；(c) 零围栏外未闭合行内反引号；
+ * (d) 零围栏外字面量 `\n`、零未闭合围栏/`<details>` 与零单行折叠多节标题。
+ * 任一不变量违背均抛出 `BLOCKED_MALFORMED_MARKDOWN_BODY`（`EXIT.FACT`）。
  */
 export function assertWellFormedMarkdownBody(body, label = 'markdown正文') {
   const text = String(body ?? '').replace(/\r\n/g, '\n').trim()
   if (!text) return
-  const lines = text.split('\n')
-  const nonEmptyLines = lines.filter((l) => l.trim().length > 0)
-  let inFence = false
+  const hostLeaks = findHostAbsolutePathLeaks(text)
+  if (hostLeaks.length > 0) {
+    throwMalformedBody(label, `包含宿主机绝对路径泄漏（${hostLeaks.slice(0, 3).join(', ')}），请收敛为仓库相对路径或安全文件名。`)
+  }
+  const cleanText = stripHtmlCommentsOutsideFences(text)
+  const scanned = scanLines(cleanText)
+  const nonEmptyLines = cleanText.split('\n').filter((l) => l.trim().length > 0)
+  let fenceOpen = false
   let headingCount = 0
-  for (const rawLine of lines) {
-    if (/^\s*(?:```|~~~)/.test(rawLine)) { inFence = !inFence; continue }
-    if (inFence) continue
-    const lineNoCode = rawLine.replace(/`[^`\n]*`/g, '')
-    const hMatches = lineNoCode.match(/(?:^|\s)#{2,6}\s+\S/g)
+  let detailsDepth = 0
+  for (const info of scanned) {
+    if (info.fenceEvent === 'open') { fenceOpen = true; continue }
+    if (info.fenceEvent === 'close') { fenceOpen = false; continue }
+    if (info.inFence) continue
+    if (DOUBLE_BULLET_PREFIX_RE.test(info.line)) {
+      throwMalformedBody(label, `第 ${info.index + 1} 行出现冗余双列表前缀（- - ），请清洗列表格式。`)
+    }
+    const bt = scanInlineBackticks(info.line)
+    if (!bt.ok) {
+      throwMalformedBody(label, `第 ${info.index + 1} 行存在未闭合的行内反引号，请保持反引号配对。`)
+    }
+    const hMatches = bt.outside.match(/(?:^|\s)#{2,6}\s+\S/g)
     if (hMatches) {
       headingCount += hMatches.length
       if (hMatches.length >= 2) {
-        const err = new Error(`BLOCKED_MALFORMED_MARKDOWN_BODY: ${label} 出现同多行标题折叠到单行，请保留正常换行。`)
-        err.code = 'BLOCKED_MALFORMED_MARKDOWN_BODY'
-        err.exitCode = EXIT.FACT
-        throw err
+        throwMalformedBody(label, ' 出现同多行标题折叠到单行，请保留正常换行。')
+      }
+    }
+    if (LITERAL_ESCAPED_NL_RE.test(bt.outside)) {
+      throwMalformedBody(label, `第 ${info.index + 1} 行围栏外残留字面量 \\n，请转换为真实换行。`)
+    }
+    for (const dm of bt.outside.matchAll(DETAILS_TAG_RE)) {
+      detailsDepth += dm[1] === '/' ? -1 : 1
+      if (detailsDepth < 0) {
+        throwMalformedBody(label, `第 ${info.index + 1} 行出现未匹配的多余 </details> 标签。`)
       }
     }
   }
+  if (fenceOpen) throwMalformedBody(label, '存在未闭合的代码围栏（``` 或 ~~~）。')
+  if (detailsDepth > 0) throwMalformedBody(label, '存在未闭合的 <details> 折叠块。')
   if (headingCount >= 2 && nonEmptyLines.length <= 2) {
-    const err = new Error(`BLOCKED_MALFORMED_MARKDOWN_BODY: ${label} 存在 ${headingCount} 个章节标题但有效行数仅 ${nonEmptyLines.length} 行，疑似换行丢失。`)
-    err.code = 'BLOCKED_MALFORMED_MARKDOWN_BODY'
-    err.exitCode = EXIT.FACT
-    throw err
+    throwMalformedBody(label, ` 存在 ${headingCount} 个章节标题但有效行数仅 ${nonEmptyLines.length} 行，疑似换行丢失。`)
   }
 }
 
@@ -443,25 +565,53 @@ export function stripHtmlCommentsOutsideFences(md) {
       continue
     }
     if (inFence) { out.push(line); continue }
-    let cur = line
-    if (inComment) {
-      const endIdx = cur.indexOf('-->')
-      if (endIdx < 0) continue
-      cur = cur.slice(endIdx + 3)
-      inComment = false
-    }
-    while (cur.includes('<!--')) {
-      const start = cur.indexOf('<!--')
-      const end = cur.indexOf('-->', start + 4)
-      if (end >= 0) {
-        cur = `${cur.slice(0, start)}${cur.slice(end + 3)}`
-      } else {
-        cur = cur.slice(0, start)
+    let i = 0
+    const len = line.length
+    let buf = ''
+    while (i < len) {
+      if (inComment) {
+        const endIdx = line.indexOf('-->', i)
+        if (endIdx < 0) { i = len; break }
+        inComment = false
+        i = endIdx + 3
+        continue
+      }
+      if (line[i] === '\\' && i + 1 < len && (line[i + 1] === '`' || line[i + 1] === '\\')) {
+        buf += line.slice(i, i + 2)
+        i += 2
+        continue
+      }
+      if (line[i] === '`') {
+        let tickEnd = i
+        while (tickEnd < len && line[tickEnd] === '`') tickEnd += 1
+        const tickLen = tickEnd - i
+        let closeIdx = -1
+        let j = tickEnd
+        while (j < len) {
+          if (line[j] === '`') {
+            let cEnd = j
+            while (cEnd < len && line[cEnd] === '`') cEnd += 1
+            if (cEnd - j === tickLen) { closeIdx = cEnd; break }
+            j = cEnd
+          } else {
+            j += 1
+          }
+        }
+        const spanEnd = closeIdx >= 0 ? closeIdx : tickEnd
+        buf += line.slice(i, spanEnd)
+        i = spanEnd
+        continue
+      }
+      if (line.startsWith('<!--', i)) {
+        const end = line.indexOf('-->', i + 4)
+        if (end >= 0) { i = end + 3; continue }
         inComment = true
         break
       }
+      buf += line[i]
+      i += 1
     }
-    out.push(cur.trimEnd())
+    if (!inComment || buf.trim().length > 0) out.push(buf.trimEnd())
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n')
 }

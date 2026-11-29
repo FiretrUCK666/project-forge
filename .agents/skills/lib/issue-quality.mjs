@@ -266,16 +266,18 @@ export function extractPlanDocContext(repoRoot, docPaths = [], opts = {}) {
     // 仅从第一个产出实质非目标的规划文档（SPEC 优先）采纳 Out of Scope，避免 SPEC 与 Todo 重复拼接
     if (outOfScopeLines.length === 0) {
       const pushOutOfScope = (lineText) => {
-        const clean = String(lineText ?? '').trim()
-        const norm = clean.replace(/^[-*]\s*/, '').replace(/\s+/g, ' ').toLowerCase()
-        if (!clean || !norm || seenOutOfScope.has(norm)) return
+        const rawLine = String(lineText ?? '').trim()
+        if (!rawLine || /^(?:[-*_]\s*){3,}$/.test(rawLine)) return
+        const stripped = rawLine.replace(/^(?:[-*+]\s+)+/, '').trim()
+        const norm = stripped.replace(/\s+/g, ' ').toLowerCase()
+        if (!stripped || !norm || seenOutOfScope.has(norm)) return
         seenOutOfScope.add(norm)
-        outOfScopeLines.push(clean)
+        outOfScopeLines.push(`- ${stripped}`)
       }
       const nonGoalInline = /^-\s+\*\*(?:本期不做|不改什么|不在本次范围|非目标)\*\*\s*[:：]\s*(.+)$/gm
       for (const m of body.matchAll(nonGoalInline)) {
         const v = m[1].trim()
-        if (v && !isStubValue(v)) pushOutOfScope(`- ${v}`)
+        if (v && !isStubValue(v)) pushOutOfScope(v)
       }
       const nonGoalSec = findMatchingSections(sections, ['不在本次范围', '本期不做', '非目标', 'Out of Scope'])[0]
       if (nonGoalSec && outOfScopeLines.length === 0) {

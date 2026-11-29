@@ -14,6 +14,13 @@ import { buildClaimComments, formatAttribution } from './doc-comments.mjs'
 import { resolveFlowStateRoot, withFileLock, writeJsonAtomic } from './git.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 import { computeWriteBackFingerprint, parseBodyRelations, parsePfStateTags } from './github-parse.mjs'
+import { assertWellFormedMarkdownBody, normalizeEscapedNewlinesSafe } from './markdown-scan.mjs'
+
+function prepareLocalWriteBody(raw, label) {
+  const out = normalizeEscapedNewlinesSafe(raw).trim()
+  assertWellFormedMarkdownBody(out, label)
+  return out
+}
 
 /** 解析跨主仓与全部 worktree 共享的 effectiveGitDir。 */
 export function resolveEffectiveCommonGitDir(mainRoot, gitDir = null) {
@@ -133,7 +140,7 @@ export async function createLocalIssue({
 } = {}) {
   const cleanTitle = String(title ?? '').trim()
   if (!cleanTitle) return { ok: false, error: 'missing-title' }
-  const normalizedBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+  const normalizedBody = prepareLocalWriteBody(body, '本地工单正文')
   const cleanLabels = normalizeLabels(labels)
   const cleanAssignees = normalizeLabels(assignees)
   const paths = issuePaths(mainRoot, gitDir)
@@ -240,7 +247,7 @@ export async function updateLocalIssue({ mainRoot = process.cwd(), gitDir = null
   return mutateLocalIssue(mainRoot, gitDir, number, (item) => {
     if (patch.title !== undefined) item.title = String(patch.title).trim()
     if (patch.body !== undefined) {
-      item.body = String(patch.body).replace(/\r\n/g, '\n').trim()
+      item.body = prepareLocalWriteBody(patch.body, '本地工单正文')
       item.relations = parseBodyRelations(item.body)
     }
     if (patch.labels !== undefined) item.labels = normalizeLabels(patch.labels)
@@ -286,12 +293,13 @@ export async function addLocalIssueComment({
   statePayload = {},
   deduplicate = true,
 } = {}) {
-  const normalizedBody = String(body ?? '').replace(/\r\n/g, '\n').trim()
+  const normalizedBody = normalizeEscapedNewlinesSafe(body).trim()
   const hasState = statePayload && typeof statePayload === 'object' && Object.keys(statePayload).length > 0
   const fp = hasState ? computeWriteBackFingerprint(normalizedBody, statePayload) : null
   const finalState = hasState ? { ...statePayload, writeBackFingerprint: statePayload.writeBackFingerprint ?? fp } : null
   const tag = hasState ? `<!-- pf-state:${JSON.stringify(finalState)} -->` : ''
   const fullBody = hasState ? `${normalizedBody}\n\n${tag}` : normalizedBody
+  assertWellFormedMarkdownBody(fullBody, '本地工单评论')
 
   return mutateLocalIssue(mainRoot, gitDir, number, (item) => {
     if (!Array.isArray(item.comments)) item.comments = []
@@ -451,7 +459,8 @@ export async function claimLocalIssue({
       }
     }
     const enriched = { ...statePayload, writeBackFingerprint: fp }
-    const fullBody = `${body}\n\n<!-- pf-state:${JSON.stringify(enriched)} -->`
+    const fullBody = `${normalizeEscapedNewlinesSafe(body).trim()}\n\n<!-- pf-state:${JSON.stringify(enriched)} -->`
+    assertWellFormedMarkdownBody(fullBody, '本地工单认领评论')
     const nextCommentId = (item.comments.reduce((m, c) => Math.max(m, Number(c?.id) || 0), 0)) + 1
     const now = new Date().toISOString()
     const pfStates = parsePfStateTags(fullBody)
@@ -523,7 +532,8 @@ export async function releaseLocalIssue({
         labels: item.labels, comment: { ok: true, deduplicated: true, skipped: true, id: dup.id, url: dup.url, verifiedReadback: true },
       }
     }
-    const fullBody = `${body}\n\n<!-- pf-state:${JSON.stringify({ ...statePayload, writeBackFingerprint: fp })} -->`
+    const fullBody = `${normalizeEscapedNewlinesSafe(body).trim()}\n\n<!-- pf-state:${JSON.stringify({ ...statePayload, writeBackFingerprint: fp })} -->`
+    assertWellFormedMarkdownBody(fullBody, '本地工单释放评论')
     const nextCommentId = (item.comments.reduce((m, c) => Math.max(m, Number(c?.id) || 0), 0)) + 1
     const now = new Date().toISOString()
     const pfStates = parsePfStateTags(fullBody)
@@ -668,7 +678,7 @@ export async function closeLocalPr({
   const num = Number(number)
   if (!Number.isInteger(num) || num <= 0) return { ok: false, error: 'invalid-pr-number' }
   const { rootDir, lockPath, filePath } = localPrPath(mainRoot, gitDir, num)
-  const cleanComment = String(comment ?? '').replace(/\r\n/g, '\n').trim()
+  const cleanComment = normalizeEscapedNewlinesSafe(comment).trim()
   const addLabels = normalizeLabels(labels)
 
   return withFileLock(lockPath, () => {
@@ -700,6 +710,7 @@ export async function closeLocalPr({
       const finalState = hasState ? { ...statePayload, writeBackFingerprint: statePayload.writeBackFingerprint ?? fp } : null
       const tag = hasState ? `<!-- pf-state:${JSON.stringify(finalState)} -->` : ''
       const fullBody = hasState && !cleanComment.includes('<!-- pf-state:') ? `${cleanComment}\n\n${tag}` : cleanComment
+      assertWellFormedMarkdownBody(fullBody, '本地 PR 关闭评论')
       const dup = fp ? item.comments.find((c) => commentMatchesFp(c, fp)) : null
       if (dup) {
         commentResult = { ok: true, local: true, deduplicated: true, skipped: true, id: dup.id, url: dup.url, verifiedReadback: true }

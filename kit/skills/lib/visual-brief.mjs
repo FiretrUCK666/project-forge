@@ -178,8 +178,8 @@ function buildPerStepWalkthrough({ norm, mergedDecisions, mergedOpen, livePendin
     arr.push(step)
   }
   const rawSteps = []
-  for (const detail of norm.goals) pushStep(rawSteps, { title: '目标', detail, tab: 'architecture' })
-  for (const detail of norm.flowDeltas) pushStep(rawSteps, { title: '流程变化', detail, tab: 'workflow' })
+  for (const detail of norm.goals) pushStep(rawSteps, { title: '目标', detail, tab: 'architecture', kind: 'goal' })
+  for (const detail of norm.flowDeltas) pushStep(rawSteps, { title: '流程变化', detail, tab: 'workflow', kind: 'flow-delta' })
   let modSteps = 0
   for (const fid of candidates) {
     if (modSteps >= 8) break
@@ -192,25 +192,20 @@ function buildPerStepWalkthrough({ norm, mergedDecisions, mergedOpen, livePendin
       cd.after || (Array.isArray(cd.noteItems) && cd.noteItems[0]) || cd.note || cd.reason
       || addedMap.get(fid)?.summary || removedMap.get(fid)?.reason || feat?.description || feat?.summary || `${label}（${fid}）`,
     ).trim()
-    pushStep(rawSteps, { title: `${verb}：${label}`, detail, tab: 'architecture', preferredId: fid })
+    pushStep(rawSteps, { title: `${verb}：${label}`, detail, tab: 'architecture', kind: 'module', preferredId: fid })
     modSteps += 1
   }
-  for (const detail of mergedDecisions) pushStep(rawSteps, { title: '已拍板决策', detail, tab: 'architecture' })
-  for (const sl of childSlices) pushStep(rawSteps, { title: `切片：${sl.key}`, detail: `${sl.rel}（${sl.status}）`, tab: 'architecture', preferredId: sl.key })
-  for (const detail of mergedOpen) pushStep(rawSteps, { title: '待确认问题', detail, tab: 'brief' })
-  for (const pd of livePendingDecisions) pushStep(rawSteps, { title: `待拍板（${pd.file}）`, detail: pd.text, tab: 'architecture' })
-  return rawSteps.map((step, idx) => ({
-    targetId: resolveWalkthroughTarget({
-      text: `${step.title} ${step.detail}`,
-      stepIdx: idx,
-      candidateIds: candidates,
-      featureList: allFeat,
-      preferredId: step.preferredId || '',
-    }),
-    tab: step.tab || 'architecture',
-    title: step.title,
-    detail: step.detail,
-  }))
+  for (const detail of mergedDecisions) pushStep(rawSteps, { title: '已拍板决策', detail, tab: 'architecture', kind: 'decision' })
+  for (const sl of childSlices) pushStep(rawSteps, { title: `切片：${sl.key}`, detail: `${sl.rel}（${sl.status}）`, tab: 'architecture', kind: 'slice', preferredId: sl.key })
+  for (const detail of mergedOpen) pushStep(rawSteps, { title: '待确认问题', detail, tab: 'brief', kind: 'open' })
+  for (const pd of livePendingDecisions) pushStep(rawSteps, { title: `待拍板（${pd.file}）`, detail: pd.text, tab: 'architecture', kind: 'pending' })
+  return rawSteps.map((step, idx) => {
+    const tab = step.tab || 'architecture'
+    const targetId = tab === 'brief' || tab === 'prototypes'
+      ? ''
+      : resolveWalkthroughTarget({ text: `${step.title} ${step.detail}`, stepIdx: idx, candidateIds: candidates, featureList: allFeat, preferredId: step.preferredId || '' })
+    return { targetId, tab, ...(step.kind ? { kind: step.kind } : {}), title: step.title, detail: step.detail }
+  })
 }
 
 /** Single-Truth Live Projection：`workRoot` 优先读 `feature-map.json`，聚合 1:N PRD、切片、Worktree、账本、3-dot diff 与 Critique。 */

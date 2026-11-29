@@ -463,9 +463,14 @@ export function buildIndexedVisualPayload(model, {
     },
     diagrams,
     ...(Array.isArray(model?.walkthrough) && model.walkthrough.length > 0 && mode !== 'architecture-map' ? {
-      walkthrough: model.walkthrough.map((w, idx) => (
-        { index: idx, targetId: w.targetId || '', tab: w.tab || 'architecture', title: w.title || `步骤 ${idx + 1}`, detail: w.detail || '' }
-      )),
+      walkthrough: model.walkthrough.map((w, idx) => ({
+        index: idx,
+        targetId: w.targetId || '',
+        tab: w.tab || 'architecture',
+        ...(w.kind ? { kind: w.kind } : {}),
+        title: w.title || `步骤 ${idx + 1}`,
+        detail: w.detail || '',
+      })),
     } : {}),
   }
 }

@@ -107,7 +107,10 @@ export function renderVisualHtml({ visualModel, featureMapSha256 = '', mode = 'a
   const tree = model.tree || { width: 680, height: 400, domains: [], nodes: [], edges: [] }
   const prototypes = Array.isArray(model.prototypes) ? model.prototypes : []
   const showProtoTab = prototypes.length > 0
-  const hasWalkthrough = Array.isArray(model.walkthrough) && model.walkthrough.length > 0
+  const hasWalkthrough = (Array.isArray(model.walkthrough) && model.walkthrough.length > 0)
+    || isBrief
+    || showProtoTab
+    || Object.values(model.diagrams || {}).some((d) => Array.isArray(d?.nodes) && d.nodes.length > 0)
 
   const couplingMap = computeNodeCouplingMap(tree.nodes, tree.edges, model.analysis || null)
   const parentBriefHref = model.briefData?.parentBriefHref || null
@@ -148,10 +151,10 @@ export function renderVisualHtml({ visualModel, featureMapSha256 = '', mode = 'a
     : '<span class="mono-id">1:N 上下文导航</span>'
 
   const hasDiff = isBrief || Boolean(model.hasActiveDiff) || (tree?.edges || []).some((e) => e.edgeState && e.edgeState !== 'context')
-  const compactJs = (src) => String(src || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//')).join('\n')
+  const compactJs = (src) => String(src || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//')).join('')
   const allTabIds = activeTabs.map((t) => t.id)
   const lazyTabIds = allTabIds.filter((id) => isBrief || !LAZY_TAB_RENDER || id !== 'architecture')
-  const clientJs = `(()=>{\n${compactJs(buildClientDiagramsScript(lazyTabIds, allTabIds, hasDiff))}\n${compactJs(buildClientCoreScript({ isBrief, hasDiff, hasWalkthrough, activeTabs: allTabIds, cameraJs: buildClientCameraScript() }))}\n})();`
+  const clientJs = `(()=>{\n${compactJs(buildClientDiagramsScript(lazyTabIds, allTabIds, hasDiff))}\n${compactJs(buildClientCoreScript({ isBrief, showProto: showProtoTab, hasDiff, hasWalkthrough, activeTabs: allTabIds, cameraJs: buildClientCameraScript() }))}\n})();`
 
   const roleSet = new Set((tree.roleLegend || []).map((r) => r.id))
   const diags = model.diagrams || {}
@@ -172,8 +175,8 @@ export function renderVisualHtml({ visualModel, featureMapSha256 = '', mode = 'a
     `<title>${title}</title><style>${buildStylesCss({ isBrief, showProto: showProtoTab, hasDiff, hasWaterfall, activeRoles })}</style></head>`,
     `<body data-mode-canvas="${isBrief ? '0' : '1'}"><div class="pf-shell">`,
     isBrief || parentBriefHref ? `<div id="pf-parent-bar" class="pf-parent-bar"${parentBarHidden}><a id="pf-parent-link" class="pf-parent-link" href="${parentHrefAttr}">&lt;- 返回总控 PRD</a>${siblingRailHtml}</div>` : '',
-    `<header class="pf-topbar"><div class="pf-brand"><span class="pf-mark" aria-hidden="true"></span><h1 class="pf-title" title="${title}">${title}</h1><span class="pf-verdict-pill" data-tone="${escapeHtml(verdict.tone || 'pass')}">${verdictLabel}</span></div>${topTabsHtml}<div class="pf-controls"><button id="btn-cmdk" class="pf-btn-sec" type="button">搜索 ⌘K</button>${hasWalkthrough ? '<button id="btn-walk-start" class="pf-btn-icon" type="button" title="导览">导览</button>' : ''}<button id="btn-help" class="pf-btn-icon" type="button" data-act="toggle-help" title="帮助 (?)">?</button><button id="btn-theme" class="pf-btn-icon" type="button" title="主题" aria-label="主题">${themeSvg}</button><button id="btn-followup-ctx" class="pf-btn-primary" type="button" data-followup-panel="${defaultFollowup}">向 AI 提问</button></div></header>`,
-    '<div id="walk-bar" class="walk-bar" hidden><div class="walk-bar-inner"><span id="walk-step-badge" class="walk-badge">1 / 1</span><span id="walk-step-label" class="walk-bar-text"></span><div class="walk-actions"><button id="walk-prev" class="pf-btn-sec pf-btn-sm" type="button">上一步</button><button id="walk-next" class="pf-btn-primary pf-btn-sm" type="button">下一步</button><span class="pf-hud-sep"></span><button id="walk-close" class="pf-btn-ghost pf-btn-sm" type="button">退出</button></div></div></div>',
+    `<div class="pf-chrome-top"><header class="pf-topbar"><div class="pf-brand"><span class="pf-mark" aria-hidden="true"></span><h1 class="pf-title" title="${title}">${title}</h1><span class="pf-verdict-pill" data-tone="${escapeHtml(verdict.tone || 'pass')}">${verdictLabel}</span></div>${topTabsHtml}<div class="pf-controls"><button id="btn-cmdk" class="pf-btn-sec" type="button">搜索 ⌘K</button>${hasWalkthrough ? '<button id="btn-walk-start" class="pf-btn-icon" type="button" title="导览">导览</button>' : ''}<button id="btn-help" class="pf-btn-icon" type="button" data-act="toggle-help" title="帮助 (?)">?</button><button id="btn-theme" class="pf-btn-icon" type="button" title="主题" aria-label="主题">${themeSvg}</button><button id="btn-followup-ctx" class="pf-btn-primary" type="button" data-followup-panel="${defaultFollowup}">向 AI 提问</button></div></header>`
+    + '<div id="walk-bar" class="walk-bar" hidden><div class="walk-bar-inner"><span id="walk-step-badge" class="walk-badge">1 / 1</span><span id="walk-step-label" class="walk-bar-text"></span><div class="walk-actions"><button id="walk-prev" class="pf-btn-sec pf-btn-sm" type="button">上一步</button><button id="walk-next" class="pf-btn-primary pf-btn-sm" type="button">下一步</button><span class="pf-hud-sep"></span><button id="walk-close" class="pf-btn-ghost pf-btn-sm" type="button">退出</button></div></div></div></div>',
     '<main class="pf-workspace">',
     isBrief ? `<section id="panel-brief" class="pf-panel" data-tab-panel="brief">${renderBlueprintLandingHtml(model, verdict)}</section>` : '',
     `<section id="panel-canvas" class="pf-panel" data-tab-panel="architecture"${isBrief ? ' hidden' : ''}><div class="pf-canvas-shell">${buildSharedSvgDefsHtml(Boolean(model.hasActiveDiff) || (tree?.edges || []).some((e) => e.edgeState && e.edgeState !== 'context'), defsRoleLegend, allTabIds.includes('class'))}<div class="pf-hud-top-left"><div class="pf-hud-lens" role="tablist">${renderDiagramLensTabs(activeTabs)}</div><div class="pf-hud-status" id="route-status-text">拖动平移 · 双击聚焦 · 按 R 探测</div></div><div id="pf-canvas-stage" class="pf-canvas-stage">${renderSvgHostsHtml(activeTabs, tree, couplingMap, isBrief)}</div><div class="pf-hud-bottom">${renderRoleLegendHtml(tree.roleLegend)}${renderCanvasDockHtml(Boolean(model.hasActiveDiff))}</div>${renderInspectorShellHtml()}</div></section>`,

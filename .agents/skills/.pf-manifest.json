@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-29T15:07:04.056Z",
+  "installedAt": "2026-11-29T15:19:47.430Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -31,7 +31,7 @@
       "sha256": "e2f3cd39c45b0d97cc99dc7b7ba7b59356764738fca14dabaee33891218d20a3"
     },
     "dev-flow/scripts/flow-context.mjs": {
-      "sha256": "7d2792d48991b64ed289f19ba421e6d7376a59d58ecf9328a1522bbbc48f75e6"
+      "sha256": "8ff566c8be25f07f57b8596966a4f3ad621d46af9859c47f3ed69d61089e9c7c"
     },
     "dev-flow/scripts/flow-explore.mjs": {
       "sha256": "3e39303db8f09af674a22b42251d817a0b8348c18a2371b27bdd9f783aefab50"

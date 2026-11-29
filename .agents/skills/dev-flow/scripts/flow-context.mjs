@@ -7,21 +7,15 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-import { extractCriteria } from '../../lib/criteria-lock.mjs'
 import { parseDocFilename, parseDocFrontmatter, syncDocsLifecycle } from '../../lib/docs.mjs'
 import { gitDiffNameStatusZ, gitRun, gitRunBuffer, gitStatusPorcelainZ, posixPath, readTextSafe } from '../../lib/git.mjs'
 import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { NON_API_CLIENT_TIERS } from '../../lib/github-client.mjs'
 import { getLocalIssue, listLocalIssues } from '../../lib/local-issues.mjs'
-import { collectMasterIssueCriteriaState } from '../../lib/master-criteria-sync.mjs'
-import {
-  collectPlanSummaryMeta, deriveEffectivePlanRemoteRole, syncIssueSummaryBody, syncPlanPhaseToBackend,
-} from '../../lib/plan-sync.mjs'
 import {
   parseRemoteUrls, probeForWrite, probePlatformEnv, resolveRemoteDescriptor, resolveRemoteTarget,
 } from '../../lib/platform.mjs'
-import { createTaskBackend } from '../../lib/task-backend.mjs'
 
 /** 将远端读取失败归一为可追踪的稳定错误码（`no-api-channel` / `not-found` / `forbidden` 等）。 */
 export function normalizeContextFetchReason(res, error = null) {
@@ -511,6 +505,10 @@ export function collectMergedArchivedRenames(ledger, terminalFiles = []) {
 
 async function resolveSilentIssueBackend({ workRoot, mainRoot, gitDir, ledger, overrides = {} }) {
   if (overrides._backend) return { backend: overrides._backend, targetRepo: overrides.targetRepo ?? null }
+  const [{ deriveEffectivePlanRemoteRole }, { createTaskBackend }] = await Promise.all([
+    import('../../lib/plan-sync.mjs'),
+    import('../../lib/task-backend.mjs'),
+  ])
   const effMain = mainRoot ?? workRoot
   const { role, providerId, commonGitDir, target } = deriveEffectivePlanRemoteRole({
     repoRoot: workRoot, mainRoot: effMain, gitDir: gitDir ?? null,
@@ -561,12 +559,13 @@ function resolveMasterPrdForSubmit(docRoot, mainRoot, ledger) {
   return { prdRel: posixPath(prdRel), isMaster: fm.multi_spec === true, masterIssueNum: Number.isInteger(issNum) && issNum > 0 ? issNum : null }
 }
 
-function collectMergedSliceCriteria(docRoot, mainRoot, files = []) {
+function collectMergedSliceCriteria(docRoot, mainRoot, files = [], extractCriteriaFn = null) {
   const byId = new Map()
+  if (typeof extractCriteriaFn !== 'function') return []
   for (const rel of files) {
     const raw = readTextSafe(resolve(docRoot, rel)) ?? readTextSafe(resolve(mainRoot, rel)) ?? ''
     if (!raw) continue
-    for (const c of extractCriteria(raw)) {
+    for (const c of extractCriteriaFn(raw)) {
       const id = String(c.id ?? '').trim().toUpperCase()
       if (!id) continue
       const prev = byId.get(id)
@@ -583,12 +582,17 @@ export async function syncIssuePlanSummaryOnSubmit({
 } = {}) {
   const uniqueIssues = [...new Set((linkedIssues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
   if (ledger?.planBootstrap === true || !backend || uniqueIssues.length === 0) return { ok: true, skipped: true, results: [] }
+  const [{ extractCriteria }, { collectMasterIssueCriteriaState }, { collectPlanSummaryMeta, syncIssueSummaryBody }] = await Promise.all([
+    import('../../lib/criteria-lock.mjs'),
+    import('../../lib/master-criteria-sync.mjs'),
+    import('../../lib/plan-sync.mjs'),
+  ])
   const docRoot = (implRoot && existsSync(implRoot)) ? implRoot : mainRoot
   const masterInfo = resolveMasterPrdForSubmit(docRoot, mainRoot, ledger)
   const nonMasterPrd = (!masterInfo.isMaster && (ledger?.archivedPrdFile ?? ledger?.prdFile)) ? (ledger.archivedPrdFile ?? ledger.prdFile) : null
   const sliceFiles = [ledger?.archivedSpecFile ?? ledger?.specFile, ledger?.archivedTodoFile ?? ledger?.todoFile, nonMasterPrd].filter(Boolean)
   const renamedPaths = collectMergedArchivedRenames(ledger, sliceFiles)
-  const mergedSliceCriteria = sliceFiles.length > 0 ? collectMergedSliceCriteria(docRoot, mainRoot, sliceFiles) : []
+  const mergedSliceCriteria = sliceFiles.length > 0 ? collectMergedSliceCriteria(docRoot, mainRoot, sliceFiles, extractCriteria) : []
   const results = []
   for (const iss of uniqueIssues) {
     try {
@@ -665,6 +669,7 @@ export async function syncTaskDocsSafe(workRoot, ledger, overrides = {}) {
     const createdOnlyIssues = rawTargetSyncIssues.filter((n) => createdIssueSet.has(n))
     const targetSyncIssues = rawTargetSyncIssues.filter((n) => !createdIssueSet.has(n))
     if (targetSyncIssues.length > 0 && postFiles.length > 0 && !overrides.skipPlanBackfill) {
+      const { syncPlanPhaseToBackend } = await import('../../lib/plan-sync.mjs')
       const syncRes = await syncPlanPhaseToBackend({
         repoRoot: workRoot,
         mainRoot: overrides.mainRoot ?? workRoot,
@@ -699,6 +704,7 @@ export async function syncTaskDocsSafe(workRoot, ledger, overrides = {}) {
         overrides,
       }).catch(() => null)
       if (silentTarget?.backend) {
+        const { collectPlanSummaryMeta, syncIssueSummaryBody } = await import('../../lib/plan-sync.mjs')
         const silentResults = []
         for (const iss of createdOnlyIssues) {
           const summaryMeta = collectPlanSummaryMeta({

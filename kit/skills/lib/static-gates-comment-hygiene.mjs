@@ -5,11 +5,16 @@
  * 支持仅校验新增/变更文件并对比 `HEAD` 基线棘轮（只拦本次新引入的失效路径，零存量误报）。
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { dirname, posix, resolve } from 'node:path'
 
+import { findSccs } from './doc-graph.mjs'
 import { matchGlob } from './git-core.mjs'
-import { isInsideDir, posixPath } from './git.mjs'
+import { isInsideDir, posixPath, readTextSafe } from './git.mjs'
+import {
+  buildDirFileIndex, expandImportCandidates, extractImportsForArch,
+  resolveLocalImportTarget, resolveWorkspaceImportContext,
+} from './import-graph.mjs'
 import { CHANGELOG_VOICE_TOMBSTONE_RE } from './no-changelog-voice.mjs'
 import { buildLexedViews, detectCommentedDeadCodeBlocks } from './static-gates-lexer.mjs'
 import { extractSymbols } from './symbol-index.mjs'
@@ -414,82 +419,196 @@ export function checkMechanicalSplitName(fileRel) {
   }
 }
 
-const JS_TS_IMPORT_EXT_RE = /\.(?:m?[jt]sx?|c[jt]s)$/i
-const REL_IMPORT_RE = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"](\.[^'"]+)['"]|\b(?:import|require)\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g
-const TYPE_ONLY_STMT_RE = /^\s*(?:import|export)\s+type\s+/
+const MULTI_LANG_IMPORT_EXT_RE = /\.(?:m?[jt]sx?|c[jt]s|py|go|java|kts?|rs)$/i
+const TYPE_ONLY_IMPORT_LINE_RE = /^\s*(?:import|export)\s+type\b/
+const DISK_FALLBACK_EXTS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.mts', '.cts', '.py', '.rs', '.go', '.java', '.kt', '.kts']
+const DISK_INDEX_FILES = ['index.ts', 'index.tsx', 'index.js', 'index.mjs', 'index.cjs', 'index.jsx', '__init__.py', 'mod.rs']
 
-function extractLocalRelativeTargets(relFile, text, knownFilesSet) {
-  const ext = posixPath(relFile).toLowerCase().split('.').pop() ?? ''
-  const codeLines = buildLexedViews(String(text ?? ''), ext).codeLines
-  const stripped = codeLines.join('\n')
-  const curDir = posix.dirname(posixPath(relFile))
-  const targets = []
-  REL_IMPORT_RE.lastIndex = 0
-  let m
-  while ((m = REL_IMPORT_RE.exec(stripped)) !== null) {
-    const stmt = m[0]
-    if (TYPE_ONLY_STMT_RE.test(stmt)) continue
-    const spec = (m[1] ?? m[2] ?? '').trim()
-    if (!spec || !spec.startsWith('.')) continue
-    const line = stripped.slice(0, m.index ?? 0).split('\n').length
-    const base = posix.normalize(curDir === '.' ? spec : `${curDir}/${spec}`)
-    const cands = [
-      base, `${base}.mjs`, `${base}.js`, `${base}.ts`, `${base}.tsx`, `${base}.jsx`,
-      `${base}.mts`, `${base}.cts`, `${base}.cjs`,
-      `${base}/index.mjs`, `${base}/index.js`, `${base}/index.ts`, `${base}/index.tsx`,
-    ]
-    const resolved = cands.find((c) => knownFilesSet.has(c))
-    if (resolved && resolved !== relFile) targets.push({ target: resolved, line, specifier: spec })
+function createDiskAwareResolver(repoRoot, knownSet) {
+  const dirIndex = buildDirFileIndex(knownSet)
+  if (!repoRoot) return { resolveTarget: (cands) => resolveLocalImportTarget(cands, knownSet, { dirIndex }) }
+  const dirEntries = new Map()
+  const readDirFiles = (dirRel) => {
+    const key = dirRel || '.'
+    if (dirEntries.has(key)) return dirEntries.get(key)
+    const absDir = key === '.' ? repoRoot : resolve(repoRoot, key)
+    let names = null
+    if (isInsideDir(absDir, repoRoot) && existsSync(absDir)) {
+      try {
+        names = new Set(readdirSync(absDir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name))
+      } catch { names = null }
+    }
+    dirEntries.set(key, names)
+    return names
   }
-  return targets
+  const hasFile = (rel) => {
+    if (knownSet.has(rel)) return true
+    const idx = rel.lastIndexOf('/')
+    const dir = idx >= 0 ? rel.slice(0, idx) : '.'
+    const base = idx >= 0 ? rel.slice(idx + 1) : rel
+    const files = readDirFiles(dir)
+    if (files?.has(base)) { knownSet.add(rel); return true }
+    return false
+  }
+  const lookupGoDir = (pkgDir) => {
+    const files = pkgDir && !pkgDir.startsWith('..') ? readDirFiles(pkgDir) : null
+    if (!files) return null
+    const goNames = [...files].filter((n) => n.endsWith('.go')).sort()
+    const picked = goNames.find((n) => !n.endsWith('_test.go')) ?? goNames[0]
+    if (!picked) return null
+    const rel = `${pkgDir}/${picked}`
+    knownSet.add(rel)
+    return rel
+  }
+  const resolveTarget = (candidates) => {
+    const inMem = resolveLocalImportTarget(candidates, knownSet, { dirIndex })
+    if (inMem) return inMem
+    for (const raw of Array.isArray(candidates) ? candidates : []) {
+      const c = posixPath(String(raw ?? '').trim()).replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/+$/, '')
+      if (!c || c === '.' || c === '..' || c.startsWith('../')) continue
+      if (hasFile(c)) return c
+      if (c.endsWith('/_.go')) { const g = lookupGoDir(c.slice(0, -5)); if (g) return g; continue }
+      if (/\.(?:js|mjs|cjs)$/i.test(c)) {
+        const stem = c.replace(/\.(?:js|mjs|cjs)$/i, '')
+        for (const alt of ['.ts', '.tsx', '.mts', '.cts', '.jsx']) if (hasFile(`${stem}${alt}`)) return `${stem}${alt}`
+      }
+      for (const ext of DISK_FALLBACK_EXTS) if (hasFile(`${c}${ext}`)) return `${c}${ext}`
+      for (const idx of DISK_INDEX_FILES) if (hasFile(`${c}/${idx}`)) return `${c}/${idx}`
+      const g = lookupGoDir(c)
+      if (g) return g
+    }
+    return null
+  }
+  return { resolveTarget }
 }
 
-/** 解析变更 JS/TS 文件间本地相对导入，阻断新引入的 2 节点双向循环依赖（`A -> B -> A`）。 */
-export function detectNewCircularImports({ changedFilesMap, baseTextMap = new Map() } = {}) {
-  if (!(changedFilesMap instanceof Map) || changedFilesMap.size < 2) return []
-  const jsFiles = [...changedFilesMap.keys()].filter((f) => JS_TS_IMPORT_EXT_RE.test(f)).sort()
-  if (jsFiles.length < 2) return []
-  const knownSet = new Set(jsFiles)
-  const curEdges = new Map()
-  for (const f of jsFiles) {
-    const list = extractLocalRelativeTargets(f, changedFilesMap.get(f), knownSet)
-    const map = new Map()
-    for (const item of list) if (!map.has(item.target)) map.set(item.target, item)
-    curEdges.set(f, map)
+function extractResolvedTargets(relFile, text, wsCtx, resolver) {
+  const raw = String(text ?? '')
+  if (!raw) return []
+  const rawLines = raw.replace(/\r\n/g, '\n').split('\n')
+  const imps = extractImportsForArch(relFile, raw, wsCtx)
+  const out = []
+  const seen = new Set()
+  for (const imp of imps) {
+    if (imp.line && TYPE_ONLY_IMPORT_LINE_RE.test(rawLines[imp.line - 1] ?? '')) continue
+    const cands = Array.isArray(imp.candidates)
+      ? imp.candidates
+      : expandImportCandidates(relFile, imp.specifier, { workspaceCtx: wsCtx, kind: imp.kind })
+    const target = resolver.resolveTarget(cands)
+    if (!target || target === relFile || seen.has(target)) continue
+    seen.add(target)
+    out.push({ target, line: imp.line || 1, specifier: imp.specifier })
+  }
+  return out
+}
+
+/**
+ * 解析 5 语言（JS/TS、Python、Go、Java/Kotlin、Rust）静态导入并用 Tarjan SCC 棘轮阻断新引入的 N 节点循环依赖：
+ * 传入 `repoRoot` 时取消 `changedFilesMap.size < 2` 限制，覆盖单文件改码闭合 3+ 节点既有链成环的场景；
+ * 基线图中已包含同/超集环时绝不误报。
+ */
+export function detectNewCircularImports({ changedFilesMap, baseTextMap = new Map(), repoRoot = null, workspaceCtx = null } = {}) {
+  if (!(changedFilesMap instanceof Map) || changedFilesMap.size === 0) return []
+  if (!repoRoot && changedFilesMap.size < 2) return []
+
+  const normChanged = new Map()
+  for (const [k, v] of changedFilesMap.entries()) {
+    const rel = posixPath(k).replace(/^\.\//, '')
+    if (MULTI_LANG_IMPORT_EXT_RE.test(rel)) normChanged.set(rel, String(v ?? ''))
+  }
+  if (normChanged.size === 0 || (!repoRoot && normChanged.size < 2)) return []
+
+  const normBase = new Map()
+  for (const [k, v] of baseTextMap instanceof Map ? baseTextMap.entries() : []) {
+    const rel = posixPath(k).replace(/^\.\//, '')
+    if (typeof v === 'string') normBase.set(rel, v)
   }
 
-  const baseEdges = new Map()
-  const getBaseTargets = (f) => {
-    if (baseEdges.has(f)) return baseEdges.get(f)
-    const bt = baseTextMap.get(f)
-    const set = bt ? new Set(extractLocalRelativeTargets(f, bt, knownSet).map((x) => x.target)) : new Set()
-    baseEdges.set(f, set)
-    return set
+  const wsCtx = workspaceCtx ?? (repoRoot ? resolveWorkspaceImportContext(repoRoot, [...normChanged.keys()]) : null)
+  const knownSet = new Set(normChanged.keys())
+  const resolver = createDiskAwareResolver(repoRoot, knownSet)
+  const diskTextCache = new Map()
+  const readDiskText = (rel) => {
+    if (diskTextCache.has(rel)) return diskTextCache.get(rel)
+    const txt = repoRoot ? (readTextSafe(resolve(repoRoot, rel), 512 * 1024) ?? '') : ''
+    diskTextCache.set(rel, txt)
+    return txt
   }
+
+  const visited = new Set()
+  const queue = [...normChanged.keys()].sort()
+  const curAdj = new Map()
+  const curEdgeInfo = new Map()
+  const MAX_VISITED = 250
+
+  while (queue.length > 0 && visited.size < MAX_VISITED) {
+    const cur = queue.shift()
+    if (visited.has(cur)) continue
+    visited.add(cur)
+    const text = normChanged.has(cur) ? normChanged.get(cur) : readDiskText(cur)
+    const targets = extractResolvedTargets(cur, text, wsCtx, resolver)
+    const edgeSet = new Set()
+    const infoMap = new Map()
+    for (const t of targets) {
+      edgeSet.add(t.target)
+      infoMap.set(t.target, t)
+      if (!visited.has(t.target) && MULTI_LANG_IMPORT_EXT_RE.test(t.target)) {
+        knownSet.add(t.target)
+        queue.push(t.target)
+      }
+    }
+    curAdj.set(cur, edgeSet)
+    curEdgeInfo.set(cur, infoMap)
+  }
+
+  const curSccs = findSccs(visited, curAdj)
+  if (curSccs.length === 0) return []
+
+  const baseAdj = new Map()
+  for (const node of visited) {
+    const baseText = normBase.has(node)
+      ? normBase.get(node)
+      : (normChanged.has(node) ? '' : readDiskText(node))
+    if (!baseText) {
+      baseAdj.set(node, new Set())
+      continue
+    }
+    const targets = extractResolvedTargets(node, baseText, wsCtx, resolver)
+    baseAdj.set(node, new Set(targets.map((t) => t.target).filter((t) => visited.has(t))))
+  }
+  const baseSccs = findSccs(visited, baseAdj).map((comp) => new Set(comp))
 
   const blockers = []
-  for (let i = 0; i < jsFiles.length; i += 1) {
-    const a = jsFiles[i]
-    const aMap = curEdges.get(a)
-    for (let j = i + 1; j < jsFiles.length; j += 1) {
-      const b = jsFiles[j]
-      const bMap = curEdges.get(b)
-      const ab = aMap.get(b)
-      const ba = bMap.get(a)
-      if (!ab || !ba) continue
-      if (getBaseTargets(a).has(b) && getBaseTargets(b).has(a)) continue
-      blockers.push({
-        ruleId: 'edit.circular-import',
-        defectClass: 'arch-boundary',
-        severity: 'high',
-        file: a,
-        line: ab.line,
-        peerFile: b,
-        peerLine: ba.line,
-        message: `检测到新引入的双向循环导入：${a}:${ab.line} <-> ${b}:${ba.line}`,
-        fixHint: `将 ${a} 与 ${b} 的共享契约/原语下沉到独立底层模块，保持单向依赖，禁止拆出循环互导模块。`,
-      })
+  for (const comp of curSccs) {
+    if (!comp.some((n) => normChanged.has(n))) continue
+    if (baseSccs.some((bs) => comp.every((n) => bs.has(n)))) continue
+    const compSet = new Set(comp)
+    const primary = comp.find((n) => normChanged.has(n)) ?? comp[0]
+    const primaryTargets = curEdgeInfo.get(primary)
+    let edgeToPeer = null
+    for (const [tgt, info] of primaryTargets?.entries() ?? []) {
+      if (compSet.has(tgt)) { edgeToPeer = info; break }
     }
+    const peer = edgeToPeer?.target ?? comp.find((n) => n !== primary) ?? primary
+    let peerLine = 1
+    for (const [tgt, info] of curEdgeInfo.get(peer)?.entries() ?? []) {
+      if (compSet.has(tgt)) { peerLine = info.line; break }
+    }
+    const chain = `${comp.join(' -> ')} -> ${comp[0]}`
+    blockers.push({
+      ruleId: 'edit.circular-import',
+      defectClass: 'arch-boundary',
+      severity: 'high',
+      file: primary,
+      line: edgeToPeer?.line ?? 1,
+      peerFile: peer,
+      peerLine,
+      cycleNodes: comp,
+      message: comp.length === 2
+        ? `检测到新引入的双向循环导入：${primary}:${edgeToPeer?.line ?? 1} <-> ${peer}:${peerLine}`
+        : `检测到新引入的 ${comp.length} 节点循环导入（Tarjan SCC）：${chain}`,
+      fixHint: `将循环环路（${comp.join(', ')}）的共享契约/原语下沉到独立底层模块，保持单向依赖，禁止引入循环互导。`,
+    })
   }
   return blockers
 }

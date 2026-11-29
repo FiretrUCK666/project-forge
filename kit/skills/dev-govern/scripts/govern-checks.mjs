@@ -20,6 +20,7 @@ import {
   evaluateFileHygiene, extractLineCommentInfo, isTestOrFixtureFile, looksLikeCommentedCode,
 } from '../../lib/static-gates.mjs'
 import { scanBrokenCommentPaths } from '../../lib/static-gates-comment-hygiene.mjs'
+import { analyzeRepoStatic } from '../../lib/static-analyzer.mjs'
 import {
   ENV_FILE_RE, NPMRC_FILE_RE, PEM_OR_CERT_EXT_RE, SAFE_ENV_RE, SECRET_FILE_RE, TEST_FIXTURE_PATH_RE,
   isNonSecretReportOrCorpusPath, isSensitiveSecretFile, matchSecretContentLine,
@@ -629,34 +630,20 @@ async function finalizeHygieneRepoLevel(workRoot, mainRoot, isGit, defaultBranch
   }
 
   if (isGit && oversizedNonExemptFiles.length > 0) {
-    const targetPaths = oversizedNonExemptFiles.map((x) => x.rel)
-    const logRes = await gitRun(workRoot, ['log', '-n', '60', '--name-only', '--format=format:__COMMIT__', '--', ...targetPaths.slice(0, 40)])
-    if (logRes.ok && logRes.stdout) {
-      const touchesByFile = new Map(targetPaths.map((p) => [p, 0]))
-      let seenInCommit = new Set()
-      for (const rawLine of logRes.stdout.split('\n')) {
-        const line = rawLine.trim()
-        if (!line) continue
-        if (line === '__COMMIT__') { seenInCommit = new Set(); continue }
-        const clean = posixPath(line)
-        if (touchesByFile.has(clean) && !seenInCommit.has(clean)) {
-          seenInCommit.add(clean)
-          touchesByFile.set(clean, touchesByFile.get(clean) + 1)
-        }
-      }
-      for (const item of oversizedNonExemptFiles) {
-        const touches = touchesByFile.get(item.rel) ?? 0
-        if (touches >= 3) {
-          addFinding(findings, {
-            id: `hygiene.god-file-churn-escalation.${item.rel}`,
-            category: 'hygiene',
-            severity: 'high',
-            file: item.rel,
-            title: `High-churn oversized brownfield file (${item.lines} lines, touched ${touches}x in recent git log): ${item.rel}`,
-            detail: `File exceeds ${GOD_FILE_WARN_LINES} lines and changed ${touches} times across recent commits without decomposition.`,
-            action: `Tier 1 architecture cleanup: decompose ${item.rel} into cohesive responsibility modules before adding more changes.`,
-          })
-        }
+    const analysis = opts.analysis ?? await analyzeRepoStatic(workRoot, { useCache: true })
+    const churnMap = analysis?.churn ?? {}
+    for (const item of oversizedNonExemptFiles) {
+      const touches = Number(churnMap[item.rel]?.commits ?? 0)
+      if (touches >= 3) {
+        addFinding(findings, {
+          id: `hygiene.god-file-churn-escalation.${item.rel}`,
+          category: 'hygiene',
+          severity: 'high',
+          file: item.rel,
+          title: `High-churn oversized brownfield file (${item.lines} lines, touched ${touches}x in recent git log): ${item.rel}`,
+          detail: `File exceeds ${GOD_FILE_WARN_LINES} lines and changed ${touches} times across recent commits without decomposition.`,
+          action: `Tier 1 architecture cleanup: decompose ${item.rel} into cohesive responsibility modules before adding more changes.`,
+        })
       }
     }
   }

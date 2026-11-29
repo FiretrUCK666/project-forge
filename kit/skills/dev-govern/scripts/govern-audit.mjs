@@ -20,6 +20,9 @@ import {
 } from '../../lib/git.mjs'
 import { readGitIndexPathsFast, readHeadFast } from '../../lib/git-fast.mjs'
 import { parseDevProfile, readDecisions } from '../../lib/profile.mjs'
+import { buildDeEntropyPool } from '../../lib/entropy-signals.mjs'
+import { buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
+import { analyzeRepoStatic } from '../../lib/static-analyzer.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.mjs'
 import {
   addFinding, auditFilesStreaming, readTextStrictInfo, walkFiles,
@@ -313,6 +316,14 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
   let testsMeta = { ciRunSteps: [], testInventory: null }
 
   const skipFullForEmptyChanged = fastChangedMode && opts.quiet && preChangedSet && preChangedSet.size === 0
+  const interactiveGovernMode = Boolean(
+    runLiveAudit && !opts.quiet && !opts.changed
+    && (!opts.sub || ['audit', 'reconcile', 'plan'].includes(opts.sub)),
+  )
+  let sharedAnalysis = null
+  if (interactiveGovernMode) {
+    try { sharedAnalysis = await analyzeRepoStatic(workTreeRoot, { useCache: true }) } catch { sharedAnalysis = null }
+  }
   let hygieneMeta = { worktrees: { total: 0, counts: {}, entries: [], stale: [] }, manifest: { present: false, status: 'not-checked', issues: [] }, archViolations: [] }
   if (runLiveAudit && !skipFullForEmptyChanged) {
     const streamCats = new Set()
@@ -339,7 +350,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
           defaultBranch,
           devProfile,
           findings: rawFindings,
-          opts: { secretsArePlaceholders, changedFilesSet: hygChangedSet, trackedSet },
+          opts: { secretsArePlaceholders, changedFilesSet: hygChangedSet, trackedSet, analysis: sharedAnalysis },
         })
         : Promise.resolve(hygieneMeta),
     ])
@@ -351,15 +362,30 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
     verifyToolsAudit = await runReconcileVerifyToolsAudit(workTreeRoot, mainRoot, gitDir, rawFindings, addFinding)
   }
 
+  let rehydration = null
+  let refactoringPool = null
+  if (interactiveGovernMode) {
+    try {
+      rehydration = buildCoordinatorRehydration(mainRoot, { profile: devProfile })
+    } catch { rehydration = null }
+    try {
+      refactoringPool = buildDeEntropyPool(workTreeRoot, {
+        analysis: sharedAnalysis, mainRoot, gitDir, isGit, topN: 5,
+      }).refactoringPool
+    } catch { refactoringPool = [] }
+  }
+
   return await finishAudit({
     opts, roots, workTreeRoot, mainRoot, gitDir, isGit, defaultBranch, headSha,
     scopeRel, categories, runLiveAudit, devProfile, rawFindings, testsMeta, hygieneMeta, verifyToolsAudit, preChangedSet, files,
+    rehydration, refactoringPool,
   })
 }
 
 async function finishAudit({
   opts, roots, workTreeRoot, mainRoot, gitDir, isGit, defaultBranch, headSha,
   scopeRel, categories, runLiveAudit, devProfile, rawFindings, testsMeta, hygieneMeta, verifyToolsAudit = null, preChangedSet = null, files = [],
+  rehydration = null, refactoringPool = null,
 }) {
 
   let baselineSavedInfo = null
@@ -655,6 +681,8 @@ async function finishAudit({
     issues,
     applyResult,
     loop,
+    ...(rehydration ? { rehydration } : {}),
+    ...(Array.isArray(refactoringPool) ? { refactoringPool } : {}),
     nextSteps,
   }
 

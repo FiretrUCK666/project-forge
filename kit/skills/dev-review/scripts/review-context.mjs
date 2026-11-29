@@ -9,6 +9,7 @@ import { existsSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
+import { summarizeTargetEntropy } from '../../lib/entropy-signals.mjs'
 import { resolveExecutable } from '../../lib/exec.mjs'
 import {
   FEATURE_MAP_REL, detectScratchSolidificationHints, evaluateToolStaleness,
@@ -341,6 +342,16 @@ export async function assembleReviewContext({ reviewRoot, mainRoot, gitDir, diff
   }
   for (const w of docGraphWarnings) warnings.push(w)
 
+  const diffAddedByFile = {}
+  for (const item of Array.isArray(diff?.hunkIndex) ? diff.hunkIndex : []) {
+    if (item?.file) diffAddedByFile[posixPath(item.file)] = Number(item.addedLines ?? 0)
+  }
+  const entropySummary = runtimeChanged.length > 0
+    ? summarizeTargetEntropy(reviewRoot, runtimeChanged, {
+        diffAddedByFile, mainRoot, gitDir, isGit: true,
+      })
+    : { coordsByFile: {}, signals: [], factsLines: [], missedCompanions: [], hotspots: [], newCycles: [], cacheHit: false }
+
   return {
     featureMapSource,
     warnings,
@@ -348,6 +359,7 @@ export async function assembleReviewContext({ reviewRoot, mainRoot, gitDir, diff
     changedFilesCount: changedFiles.length,
     runtimeFilesCount: runtimeChanged.length,
     contextBrief,
+    entropySummary,
     matchedFeatures: matchedFeatures.map((f) => ({
       id: f.id,
       name: f.name,
@@ -409,6 +421,10 @@ export function formatReviewContextLines(rc) {
   if ((rc.docGraphWarnings?.length ?? 0) > 0) {
     lines.push(`  Doc Graph Alerts (${rc.docGraphWarnings.length}):`)
     for (const w of rc.docGraphWarnings.slice(0, 6)) lines.push(`    - ${w}`)
+  }
+  if ((rc.entropySummary?.factsLines?.length ?? 0) > 0) {
+    lines.push('  Structural Entropy Facts:')
+    for (const fl of rc.entropySummary.factsLines.slice(0, 4)) lines.push(`    - ${fl}`)
   }
   const brief = rc.contextBrief ?? rc.evergreenContext
   const topoFm = brief?.featureMap

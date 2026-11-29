@@ -9,7 +9,8 @@ import { join, resolve } from 'node:path'
 
 import { resolveDocAnchor } from '../../lib/doc-graph.mjs'
 import { isInsideDir, posixPath } from '../../lib/git.mjs'
-import { renderArchitectureMapFromRepo } from '../../lib/architecture-map.mjs'
+import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
+import { isMechanicalPlaceholderDescription } from '../../lib/module-doc-extract.mjs'
 
 import {
   FEATURE_MAP_REL, destroyTaskScratchDir, detectScratchSolidificationHints,
@@ -58,11 +59,15 @@ export async function handleAudit(opts, roots) {
   const anchorWarnings = []
   const staleTools = []
   const duplicateFlows = []
+  const placeholderDescriptions = []
   const flowOwner = new Map()
   const slugCache = new Map()
 
   const selfRefreshId = String(process.env.PF_VERIFY_SELF_REFRESH_TOOL_ID ?? '').trim()
   for (const f of map.features) {
+    if (typeof f.description === 'string' && f.description.trim() && isMechanicalPlaceholderDescription(f.description)) {
+      placeholderDescriptions.push({ featureId: f.id, field: 'description', text: f.description.trim() })
+    }
     for (const p of [...f.entrypoints, ...f.modules, ...f.testRefs]) {
       if (!p.endsWith('/') && !existsSync(join(workRoot, p))) {
         zombies.push({ kind: 'missing-path', featureId: f.id, path: p })
@@ -77,6 +82,9 @@ export async function handleAudit(opts, roots) {
       }
     }
     for (const fl of f.businessFlows ?? []) {
+      if (isMechanicalPlaceholderDescription(fl)) {
+        placeholderDescriptions.push({ featureId: f.id, field: 'businessFlows', text: fl })
+      }
       const k = fl.trim().toLowerCase()
       if (flowOwner.has(k) && flowOwner.get(k) !== f.id) {
         duplicateFlows.push({ flow: fl, features: [flowOwner.get(k), f.id] })
@@ -188,18 +196,19 @@ export async function handleAudit(opts, roots) {
     featureCount: map.features.length,
     toolCount,
     schema, topologyErrors: topology.errors, topologyCycles: topology.cycles,
-    zombies, anchorWarnings, staleTools, duplicateFlows, blindSpots, omittedEntrypointClusters,
+    zombies, anchorWarnings, staleTools, duplicateFlows, placeholderDescriptions, blindSpots, omittedEntrypointClusters,
     solidificationHints, scratchDirs, orphanScratchDirs,
   }
   const lines = [
     `=== VERIFY-TOOLS AUDIT (${FEATURE_MAP_REL}) ===`,
     `Status: ${status} | Features: ${payload.featureCount} | Tools: ${payload.toolCount} | SchemaOk: ${schema.ok}`,
-    `Zombies: ${zombies.length} | AnchorWarnings: ${anchorWarnings.length} | StaleTools: ${staleTools.length} | BlindSpots: ${blindSpots.length} | OrphanScratch: ${orphanScratchDirs.length}`,
+    `Zombies: ${zombies.length} | AnchorWarnings: ${anchorWarnings.length} | StaleTools: ${staleTools.length} | Placeholders: ${placeholderDescriptions.length} | BlindSpots: ${blindSpots.length} | OrphanScratch: ${orphanScratchDirs.length}`,
   ]
   for (const err of schema.errors) lines.push(`  - [SCHEMA_ERR] ${err}`)
   for (const z of zombies.slice(0, 12)) lines.push(`  - [ZOMBIE:${z.kind}] ${z.featureId}: ${z.path}`)
   for (const aw of anchorWarnings.slice(0, 12)) lines.push(`  - [ANCHOR_WARN:${aw.kind}] ${aw.featureId}: ${aw.path}`)
   for (const s of staleTools.slice(0, 12)) lines.push(`  - [STALE:${s.riskLevel}/${s.code}] ${s.featureId}/${s.toolId}: ${s.reasons.join('; ')}`)
+  for (const pd of placeholderDescriptions.slice(0, 10)) lines.push(`  - [PLACEHOLDER_DESC:${pd.field}] ${pd.featureId}: ${pd.text}`)
   for (const b of blindSpots.slice(0, 10)) lines.push(`  - [BLIND_SPOT:${b.kind}] ${b.path ?? b.featureId}: ${b.reason}`)
   for (const h of solidificationHints) lines.push(`  - [${h.code}] ${h.suggestion}`)
   for (const o of orphanScratchDirs) lines.push(`  - [ORPHAN_SCRATCH] task=${o.taskId} (${o.fileCount} files): ${o.posixDir}`)
@@ -265,7 +274,7 @@ export async function handleClean(opts, roots) {
   if (nextMap && (removedZombiePaths.length > 0 || removedZombieTools.length > 0)) {
     writeFeatureMap(workRoot, nextMap)
     mapUpdated = true
-    architectureMap = renderArchitectureMapFromRepo(workRoot)
+    architectureMap = await renderArchitectureMapAsync(workRoot)
   }
   const destroyedScratch = []
   for (const s of scratchTargets) {

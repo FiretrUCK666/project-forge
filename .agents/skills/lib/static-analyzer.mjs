@@ -24,6 +24,7 @@ import {
 import {
   extractFileClassEvidence, extractFileErdEvidence, extractFileLifecycleEvidence,
 } from './static-evidence-extractors.mjs'
+import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
 import { extractSymbols, isSymbolCandidatePath } from './symbol-index.mjs'
 import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 
@@ -32,6 +33,10 @@ export { isNonRuntimeArtifactPath }
 export const ANALYSIS_CACHE_SCHEMA_VERSION = 3
 export const MAX_ANALYZE_FILE_BYTES = 512 * 1024
 export const MAX_ANALYSIS_CACHE_BYTES = 128 * 1024 * 1024
+export const MAX_COCHANGE_COMMIT_FILES = 30
+export const COCHANGE_MIN_SHARED = 4
+export const COCHANGE_MIN_RATIO = 0.5
+const MAX_COCHANGE_PAIRS = 100
 
 /** 单源判断路径是否应被静态分析排除（委托 `isNonRuntimeArtifactPath`，放行用户自定义 `.agents/` 扩展与 `.github/workflows/`）。 */
 export function isStaticAnalysisExcludedPath(rel) {
@@ -64,19 +69,24 @@ function isCodeAnalyzable(rel) {
 }
 
 function loadAnalysisCache(cachePath) {
-  if (!existsSync(cachePath)) return { files: {}, existed: false, recovered: false }
+  if (!existsSync(cachePath)) return { files: {}, gitMeta: null, existed: false, recovered: false }
   const raw = readJsonSafe(cachePath, MAX_ANALYSIS_CACHE_BYTES)
   if (!raw || typeof raw !== 'object' || raw.schemaVersion !== ANALYSIS_CACHE_SCHEMA_VERSION || !raw.files || typeof raw.files !== 'object') {
-    return { files: {}, existed: true, recovered: true }
+    return { files: {}, gitMeta: null, existed: true, recovered: true }
   }
-  return { files: raw.files, existed: true, recovered: false }
+  const gitMeta = raw.gitMeta && typeof raw.gitMeta === 'object' ? raw.gitMeta : null
+  return { files: raw.files, gitMeta, existed: true, recovered: false }
 }
 
-function serializeBoundedCache(filesMap, maxBytes = MAX_ANALYSIS_CACHE_BYTES) {
-  const fullPayload = JSON.stringify({ schemaVersion: ANALYSIS_CACHE_SCHEMA_VERSION, files: filesMap })
+function serializeBoundedCache(filesMap, maxBytes = MAX_ANALYSIS_CACHE_BYTES, gitMeta = null) {
+  const payloadObj = gitMeta
+    ? { schemaVersion: ANALYSIS_CACHE_SCHEMA_VERSION, gitMeta, files: filesMap }
+    : { schemaVersion: ANALYSIS_CACHE_SCHEMA_VERSION, files: filesMap }
+  const fullPayload = JSON.stringify(payloadObj)
   const fullBytes = Buffer.byteLength(fullPayload, 'utf8')
   if (fullBytes <= maxBytes) return { payload: fullPayload, bytes: fullBytes, truncated: false }
-  const header = `{"schemaVersion":${ANALYSIS_CACHE_SCHEMA_VERSION},"files":{`
+  const metaPart = gitMeta ? `"gitMeta":${JSON.stringify(gitMeta)},` : ''
+  const header = `{"schemaVersion":${ANALYSIS_CACHE_SCHEMA_VERSION},${metaPart}"files":{`
   const footer = '}}'
   let curBytes = Buffer.byteLength(header, 'utf8') + Buffer.byteLength(footer, 'utf8')
   const parts = []
@@ -233,17 +243,55 @@ function isCacheEntryFresh(cached, { blobSha, mtimeMs, size }) {
 
 function parseGitHistoryOutputs(logRes, tagRes) {
   const churn = {}
+  const commitCounts = {}
+  const pairCounts = new Map()
   const merges = []
   const tags = []
+  let skippedBulkCommits = 0
   let degradedReason = null
   if (!logRes.ok) {
     degradedReason = 'git-log-unavailable'
   } else if (logRes.stdout) {
     let curDate = null
+    let curFiles = new Set()
+    const flushCommit = () => {
+      if (curFiles.size === 0) return
+      if (curFiles.size > MAX_COCHANGE_COMMIT_FILES) {
+        skippedBulkCommits += 1
+        curFiles = new Set()
+        return
+      }
+      const eligibleForCoChange = []
+      for (const rel of curFiles) {
+        if (!churn[rel]) {
+          churn[rel] = { commits: 1, lastAt: curDate }
+        } else {
+          churn[rel].commits += 1
+          if (!churn[rel].lastAt && curDate) churn[rel].lastAt = curDate
+        }
+        commitCounts[rel] = (commitCounts[rel] ?? 0) + 1
+        if (!isStaticAnalysisExcludedPath(rel) && !isTestOrFixtureFile(rel)) {
+          eligibleForCoChange.push(rel)
+        }
+      }
+      if (eligibleForCoChange.length >= 2) {
+        eligibleForCoChange.sort()
+        for (let i = 0; i < eligibleForCoChange.length; i += 1) {
+          const a = eligibleForCoChange[i]
+          for (let j = i + 1; j < eligibleForCoChange.length; j += 1) {
+            const key = `${a}\0${eligibleForCoChange[j]}`
+            pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1)
+          }
+        }
+      }
+      curFiles = new Set()
+    }
+
     for (const rawLine of logRes.stdout.replace(/\r\n/g, '\n').split('\n')) {
       const line = rawLine.trim()
       if (!line) continue
       if (line.startsWith('__PF_C__')) {
+        flushCommit()
         const [sha, date, parentsRaw, subject] = line.slice(8).split('\x1f')
         curDate = date || null
         const parents = String(parentsRaw || '').trim().split(/\s+/).filter(Boolean)
@@ -258,14 +306,9 @@ function parseGitHistoryOutputs(logRes, tagRes) {
         continue
       }
       const rel = posixPath(line).replace(/^\.\//, '')
-      if (!rel) continue
-      if (!churn[rel]) {
-        churn[rel] = { commits: 1, lastAt: curDate }
-      } else {
-        churn[rel].commits += 1
-        if (!churn[rel].lastAt && curDate) churn[rel].lastAt = curDate
-      }
+      if (rel) curFiles.add(rel)
     }
+    flushCommit()
   }
 
   if (tagRes.ok && tagRes.stdout) {
@@ -282,43 +325,58 @@ function parseGitHistoryOutputs(logRes, tagRes) {
     }
   }
 
-  return { churn, merges, tags, degradedReason }
+  return { churn, commitCounts, pairCounts, skippedBulkCommits, merges, tags, degradedReason }
+}
+
+function buildGitHistoryArgs(maxChurnCommits) {
+  const limit = Math.max(1, Math.min(2000, Number(maxChurnCommits) || 200))
+  return {
+    logArgs: ['--no-optional-locks', 'log', '-n', String(limit), '--name-only', '--format=__PF_C__%H%x1f%aI%x1f%P%x1f%s'],
+    tagArgs: ['--no-optional-locks', 'for-each-ref', '--sort=-creatordate', '--format=%(refname:short)%09%(creatordate:iso-strict)%09%(objectname:short)%09%(subject)', 'refs/tags'],
+  }
 }
 
 async function collectGitHistory(repoRoot, maxChurnCommits) {
-  const limit = Math.max(1, Math.min(2000, Number(maxChurnCommits) || 200))
-  const [logRes, tagRes] = await Promise.all([
-    gitRun(repoRoot, [
-      '--no-optional-locks', 'log', '-n', String(limit),
-      '--name-only', '--format=__PF_C__%H%x1f%aI%x1f%P%x1f%s',
-    ]),
-    gitRun(repoRoot, [
-      '--no-optional-locks', 'for-each-ref', '--sort=-creatordate',
-      '--format=%(refname:short)%09%(creatordate:iso-strict)%09%(objectname:short)%09%(subject)',
-      'refs/tags',
-    ]),
-  ])
+  const { logArgs, tagArgs } = buildGitHistoryArgs(maxChurnCommits)
+  const [logRes, tagRes] = await Promise.all([gitRun(repoRoot, logArgs), gitRun(repoRoot, tagArgs)])
   return parseGitHistoryOutputs(logRes, tagRes)
 }
 
 function collectGitHistorySync(repoRoot, maxChurnCommits) {
-  const limit = Math.max(1, Math.min(2000, Number(maxChurnCommits) || 200))
-  const logRes = gitExecSyncSafe(repoRoot, [
-    '--no-optional-locks', 'log', '-n', String(limit),
-    '--name-only', '--format=__PF_C__%H%x1f%aI%x1f%P%x1f%s',
-  ], false)
-  const tagRes = gitExecSyncSafe(repoRoot, [
-    '--no-optional-locks', 'for-each-ref', '--sort=-creatordate',
-    '--format=%(refname:short)%09%(creatordate:iso-strict)%09%(objectname:short)%09%(subject)',
-    'refs/tags',
-  ], false)
-  return parseGitHistoryOutputs(logRes, tagRes)
+  const { logArgs, tagArgs } = buildGitHistoryArgs(maxChurnCommits)
+  return parseGitHistoryOutputs(gitExecSyncSafe(repoRoot, logArgs, false), gitExecSyncSafe(repoRoot, tagArgs, false))
 }
 
-function buildEmptyAnalysis(root, cachePath, useCache) {
+function buildDegradedHistory(isGit, isUnborn) {
+  return {
+    churn: {},
+    commitCounts: {},
+    pairCounts: new Map(),
+    skippedBulkCommits: 0,
+    merges: [],
+    tags: [],
+    degradedReason: !isGit ? 'non-git-repo' : (isUnborn ? 'unborn-head' : null),
+  }
+}
+
+function resolveAnalysisContext(repoRoot, cacheRoot) {
+  const root = resolve(String(repoRoot || process.cwd()))
+  const cachePath = resolveAnalysisCachePath(root, cacheRoot)
+  if (!existsSync(root)) return { root, cachePath, missing: true }
+  const wtGitDir = resolveGitDirFast(root)
+  const commonDir = resolveCommonGitDir(root)
+  const isGit = Boolean(wtGitDir && existsSync(wtGitDir))
+  const headInfo = isGit ? readHeadFast(wtGitDir, commonDir) : null
+  const currentHeadSha = headInfo?.oid ?? null
+  const isUnborn = Boolean(isGit && headInfo && !currentHeadSha)
+  return { root, cachePath, missing: false, isGit, currentHeadSha, isUnborn }
+}
+
+function buildEmptyAnalysis(root, cachePath, useCache, { cacheOnly = false } = {}) {
   return {
     repoRoot: root,
     isGit: false,
+    cacheHit: false,
     degradedReason: 'missing-repo-root',
     repoFiles: [],
     nodes: [],
@@ -326,14 +384,119 @@ function buildEmptyAnalysis(root, cachePath, useCache) {
     coupling: {},
     cycles: [],
     churn: {},
+    coChanges: [],
+    skippedBulkCommits: 0,
     tags: [],
     merges: [],
     evidenceCache: {},
-    cacheStats: { hits: 0, misses: 0, total: 0, cachePath, useCache, recovered: false },
+    cacheStats: { hits: 0, misses: 0, total: 0, cachePath, useCache, cacheOnly, recovered: false },
   }
 }
 
-function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexState, history, useCache }) {
+function computeCoChangePairs({ fileSet, edges, history, cleanChurn }) {
+  const pairCounts = history?.pairCounts
+  if (!(pairCounts instanceof Map) || pairCounts.size === 0) return []
+  const directEdgeSet = new Set()
+  for (const e of edges) {
+    const key = e.from < e.to ? `${e.from}\0${e.to}` : `${e.to}\0${e.from}`
+    directEdgeSet.add(key)
+  }
+  const commitCounts = history.commitCounts ?? {}
+  const out = []
+  for (const [key, shared] of pairCounts.entries()) {
+    if (shared < COCHANGE_MIN_SHARED) continue
+    if (directEdgeSet.has(key)) continue
+    const sep = key.indexOf('\0')
+    if (sep <= 0) continue
+    const a = key.slice(0, sep)
+    const b = key.slice(sep + 1)
+    if (!fileSet.has(a) || !fileSet.has(b)) continue
+    if (isStaticAnalysisExcludedPath(a) || isStaticAnalysisExcludedPath(b)) continue
+    if (isTestOrFixtureFile(a) || isTestOrFixtureFile(b)) continue
+    const commitsA = Number(commitCounts[a] ?? cleanChurn[a]?.commits ?? 0)
+    const commitsB = Number(commitCounts[b] ?? cleanChurn[b]?.commits ?? 0)
+    const denom = Math.max(commitsA, commitsB)
+    if (denom <= 0) continue
+    const ratio = Number((shared / denom).toFixed(3))
+    if (ratio < COCHANGE_MIN_RATIO) continue
+    out.push({ a, b, shared, ratio, commitsA, commitsB })
+  }
+  out.sort((x, y) => y.shared - x.shared || y.ratio - x.ratio || x.a.localeCompare(y.a) || x.b.localeCompare(y.b))
+  return out.slice(0, MAX_COCHANGE_PAIRS)
+}
+
+function buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn) {
+  const fileSet = new Set(analyzedByRel.keys())
+  const dirIndex = buildDirFileIndex(fileSet)
+  const adj = new Map()
+  const inDeg = new Map()
+  const outDeg = new Map()
+  for (const rel of fileSet) {
+    adj.set(rel, new Set())
+    inDeg.set(rel, 0)
+    outDeg.set(rel, 0)
+  }
+
+  const edges = []
+  const seenEdgeKeys = new Set()
+  for (const rel of [...fileSet].sort()) {
+    const info = analyzedByRel.get(rel)
+    for (const imp of info?.imports ?? []) {
+      const candidates = Array.isArray(imp.candidates)
+        ? imp.candidates
+        : expandImportCandidates(rel, imp.specifier, { workspaceCtx, kind: imp.kind })
+      const target = resolveLocalImportTarget(candidates, fileSet, { dirIndex })
+      if (!target || target === rel) continue
+      const key = `${rel}\0${target}`
+      if (seenEdgeKeys.has(key)) continue
+      seenEdgeKeys.add(key)
+      adj.get(rel).add(target)
+      outDeg.set(rel, (outDeg.get(rel) ?? 0) + 1)
+      inDeg.set(target, (inDeg.get(target) ?? 0) + 1)
+      edges.push({ from: rel, to: target, specifier: imp.specifier, line: imp.line })
+    }
+  }
+
+  const rawSccs = findSccs(fileSet, adj)
+  const cycles = rawSccs.map((comp, idx) => ({ id: `scc-${idx + 1}`, nodes: comp }))
+  const sccByNode = new Map()
+  for (const cyc of cycles) {
+    for (const n of cyc.nodes) sccByNode.set(n, cyc.id)
+  }
+
+  const coupling = {}
+  const nodes = []
+  for (const rel of [...fileSet].sort()) {
+    const info = analyzedByRel.get(rel)
+    const sccId = sccByNode.get(rel) ?? null
+    const inCycle = sccId !== null
+    const fanIn = inDeg.get(rel) ?? 0
+    const fanOut = outDeg.get(rel) ?? 0
+    const fileChurn = cleanChurn[rel] ?? { commits: 0, lastAt: null }
+    coupling[rel] = { fanIn, fanOut, inCycle, sccId }
+    nodes.push({
+      id: rel,
+      relPath: rel,
+      lang: info.lang,
+      lines: info.metrics?.lines ?? 0,
+      bytes: info.metrics?.bytes ?? info.size ?? 0,
+      symbols: info.symbols ?? [],
+      symbolCount: (info.symbols ?? []).length,
+      fanIn,
+      fanOut,
+      inCycle,
+      sccId,
+      churnCommits: fileChurn.commits,
+      lastCommitAt: fileChurn.lastAt,
+    })
+  }
+  return { fileSet, nodes, edges, coupling, cycles }
+}
+
+function finalizeAnalysisGraph({
+  root, cachePath, isGit, listedFiles, gitIndexState, history, useCache,
+  includeGitChurn = true, currentHeadSha = null,
+}) {
   const validTextFiles = listedFiles.filter((f) => !f.isBinary && f.size <= MAX_ANALYZE_FILE_BYTES && !isStaticAnalysisExcludedPath(f.rel))
   const repoFiles = validTextFiles.map((f) => f.rel).sort()
   const codeFiles = validTextFiles.filter((f) => isCodeAnalyzable(f.rel))
@@ -344,7 +507,7 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
   }
 
   const workspaceCtx = resolveWorkspaceImportContext(root, repoFiles)
-  const cacheState = useCache ? loadAnalysisCache(cachePath) : { files: {}, existed: false, recovered: false }
+  const cacheState = useCache ? loadAnalysisCache(cachePath) : { files: {}, gitMeta: null, existed: false, recovered: false }
   const prevCacheFiles = cacheState.files
   const nextCacheFiles = {}
   const evidenceCache = {}
@@ -454,25 +617,34 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     evidenceCache[f.rel] = toEvidenceSlice(entry)
   }
 
+  const { fileSet, nodes, edges, coupling, cycles } = buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn)
+  const coChanges = computeCoChangePairs({ fileSet, edges, history, cleanChurn })
+  const skippedBulkCommits = Number(history?.skippedBulkCommits ?? 0)
+
   let cacheTruncated = false
   let cacheBytes = 0
   const prevKeys = Object.keys(prevCacheFiles)
   const hasExcludedPrevKeys = prevKeys.some((k) => isStaticAnalysisExcludedPath(k))
   const prevKeysCount = prevKeys.length
   const nextKeysCount = Object.keys(nextCacheFiles).length
-  const shouldWriteCache = useCache && (misses > 0 || cacheState.recovered || !cacheState.existed || prevKeysCount !== nextKeysCount || hasExcludedPrevKeys)
-  if (shouldWriteCache && (nextKeysCount > 0 || cacheState.recovered || hasExcludedPrevKeys)) {
+  const nextGitMeta = (isGit && includeGitChurn && currentHeadSha)
+    ? { headSha: currentHeadSha, churn: cleanChurn, coChanges, skippedBulkCommits, cachedAt: new Date().toISOString() }
+    : null
+  const needGitMetaWrite = Boolean(nextGitMeta && (!cacheState.gitMeta || cacheState.gitMeta.headSha !== currentHeadSha))
+  const shouldWriteCache = useCache && (misses > 0 || cacheState.recovered || !cacheState.existed || prevKeysCount !== nextKeysCount || hasExcludedPrevKeys || needGitMetaWrite)
+  if (shouldWriteCache && (nextKeysCount > 0 || cacheState.recovered || hasExcludedPrevKeys || needGitMetaWrite)) {
     try {
       withFileLockSync(`${cachePath}.lock`, () => {
-        const latest = cacheState.recovered ? {} : loadAnalysisCache(cachePath).files
+        const latestState = cacheState.recovered ? { files: {}, gitMeta: null } : loadAnalysisCache(cachePath)
         const merged = {}
-        for (const [k, v] of Object.entries(latest)) {
+        for (const [k, v] of Object.entries(latestState.files)) {
           if (!isStaticAnalysisExcludedPath(k)) merged[k] = v
         }
         for (const [k, v] of Object.entries(nextCacheFiles)) {
           if (!isStaticAnalysisExcludedPath(k)) merged[k] = v
         }
-        const serialized = serializeBoundedCache(merged, MAX_ANALYSIS_CACHE_BYTES)
+        const effectiveGitMeta = nextGitMeta ?? latestState.gitMeta ?? null
+        const serialized = serializeBoundedCache(merged, MAX_ANALYSIS_CACHE_BYTES, effectiveGitMeta)
         cacheTruncated = serialized.truncated
         cacheBytes = serialized.bytes
         if (serialized.payload !== null) {
@@ -485,74 +657,10 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     try { cacheBytes = statSync(cachePath).size } catch { cacheBytes = 0 }
   }
 
-  const fileSet = new Set(analyzedByRel.keys())
-  const dirIndex = buildDirFileIndex(fileSet)
-  const adj = new Map()
-  const inDeg = new Map()
-  const outDeg = new Map()
-  for (const rel of fileSet) {
-    adj.set(rel, new Set())
-    inDeg.set(rel, 0)
-    outDeg.set(rel, 0)
-  }
-
-  const edges = []
-  const seenEdgeKeys = new Set()
-  for (const rel of [...fileSet].sort()) {
-    const info = analyzedByRel.get(rel)
-    for (const imp of info?.imports ?? []) {
-      const candidates = Array.isArray(imp.candidates)
-        ? imp.candidates
-        : expandImportCandidates(rel, imp.specifier, { workspaceCtx, kind: imp.kind })
-      const target = resolveLocalImportTarget(candidates, fileSet, { dirIndex })
-      if (!target || target === rel) continue
-      const key = `${rel}\0${target}`
-      if (seenEdgeKeys.has(key)) continue
-      seenEdgeKeys.add(key)
-      adj.get(rel).add(target)
-      outDeg.set(rel, (outDeg.get(rel) ?? 0) + 1)
-      inDeg.set(target, (inDeg.get(target) ?? 0) + 1)
-      edges.push({ from: rel, to: target, specifier: imp.specifier, line: imp.line })
-    }
-  }
-
-  const rawSccs = findSccs(fileSet, adj)
-  const cycles = rawSccs.map((comp, idx) => ({ id: `scc-${idx + 1}`, nodes: comp }))
-  const sccByNode = new Map()
-  for (const cyc of cycles) {
-    for (const n of cyc.nodes) sccByNode.set(n, cyc.id)
-  }
-
-  const coupling = {}
-  const nodes = []
-  for (const rel of [...fileSet].sort()) {
-    const info = analyzedByRel.get(rel)
-    const sccId = sccByNode.get(rel) ?? null
-    const inCycle = sccId !== null
-    const fanIn = inDeg.get(rel) ?? 0
-    const fanOut = outDeg.get(rel) ?? 0
-    const fileChurn = cleanChurn[rel] ?? { commits: 0, lastAt: null }
-    coupling[rel] = { fanIn, fanOut, inCycle, sccId }
-    nodes.push({
-      id: rel,
-      relPath: rel,
-      lang: info.lang,
-      lines: info.metrics?.lines ?? 0,
-      bytes: info.metrics?.bytes ?? info.size ?? 0,
-      symbols: info.symbols ?? [],
-      symbolCount: (info.symbols ?? []).length,
-      fanIn,
-      fanOut,
-      inCycle,
-      sccId,
-      churnCommits: fileChurn.commits,
-      lastCommitAt: fileChurn.lastAt,
-    })
-  }
-
   return {
     repoRoot: root,
     isGit,
+    cacheHit: misses === 0 && hits > 0,
     degradedReason: history.degradedReason,
     repoFiles,
     nodes,
@@ -560,6 +668,8 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     coupling,
     cycles,
     churn: cleanChurn,
+    coChanges,
+    skippedBulkCommits,
     tags: history.tags,
     merges: history.merges,
     evidenceCache,
@@ -577,70 +687,94 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
 }
 
 /**
- * 统一零 Token 增量静态分析入口（异步）：
- * 输出 `{ nodes, edges, coupling, cycles, churn, tags, merges, cacheStats, repoFiles, isGit, degradedReason }`。
+ * 零子进程纯缓存读取入口（`<5ms`）：仅读 `<gitCommonDir>/project-forge-flow/analysis-cache.json`
+ * 并内存重建模块图与 `gitMeta`（`churn`/`coChanges`），缓存缺失时安全返回 `cacheHit: false`。
  */
-export async function analyzeRepoStatic(repoRoot, {
-  useCache = true,
-  cacheRoot = null,
-  includeGitChurn = true,
-  maxChurnCommits = 200,
-} = {}) {
+export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null } = {}) {
   const root = resolve(String(repoRoot || process.cwd()))
   const cachePath = resolveAnalysisCachePath(root, cacheRoot)
-  if (!existsSync(root)) return buildEmptyAnalysis(root, cachePath, useCache)
+  const cacheState = loadAnalysisCache(cachePath)
+  const entries = Object.entries(cacheState.files ?? {}).filter(([rel, info]) => (
+    info && typeof info === 'object' && !info.schemaOnly && !isStaticAnalysisExcludedPath(rel)
+  ))
+  if (!cacheState.existed || cacheState.recovered || entries.length === 0) {
+    return {
+      repoRoot: root,
+      cacheHit: false,
+      nodes: [],
+      edges: [],
+      coupling: {},
+      cycles: [],
+      churn: {},
+      coChanges: [],
+      skippedBulkCommits: 0,
+      cacheStats: { hits: 0, misses: 0, total: 0, cachePath, useCache: true, cacheOnly: true, recovered: cacheState.recovered },
+    }
+  }
+  const analyzedByRel = new Map(entries)
+  const cleanChurn = {}
+  for (const [k, v] of Object.entries(cacheState.gitMeta?.churn ?? {})) {
+    if (!isStaticAnalysisExcludedPath(k)) cleanChurn[k] = v
+  }
+  const workspaceCtx = resolveWorkspaceImportContext(root, [])
+  const { nodes, edges, coupling, cycles } = buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn)
+  const coChanges = Array.isArray(cacheState.gitMeta?.coChanges) ? cacheState.gitMeta.coChanges : []
+  return {
+    repoRoot: root,
+    cacheHit: true,
+    nodes,
+    edges,
+    coupling,
+    cycles,
+    churn: cleanChurn,
+    coChanges,
+    skippedBulkCommits: Number(cacheState.gitMeta?.skippedBulkCommits ?? 0),
+    headSha: cacheState.gitMeta?.headSha ?? null,
+    cacheStats: { hits: analyzedByRel.size, misses: 0, total: analyzedByRel.size, cachePath, useCache: true, cacheOnly: true, recovered: false },
+  }
+}
 
-  const wtGitDir = resolveGitDirFast(root)
-  const commonDir = resolveCommonGitDir(root)
-  const isGit = Boolean(wtGitDir && existsSync(wtGitDir))
-  const headInfo = isGit ? readHeadFast(wtGitDir, commonDir) : null
-  const isUnborn = Boolean(isGit && headInfo && !headInfo.oid)
-
+/**
+ * 统一零 Token 增量静态分析入口（异步）：
+ * 输出 `{ nodes, edges, coupling, cycles, churn, coChanges, skippedBulkCommits, tags, merges, cacheStats, repoFiles, isGit, degradedReason }`。
+ */
+export async function analyzeRepoStatic(repoRoot, {
+  useCache = true, cacheRoot = null, includeGitChurn = true, maxChurnCommits = 200, cacheOnly = false,
+} = {}) {
+  if (cacheOnly) return readAnalysisCacheOnlySync(repoRoot, { cacheRoot })
+  const ctx = resolveAnalysisContext(repoRoot, cacheRoot)
+  if (ctx.missing) return buildEmptyAnalysis(ctx.root, ctx.cachePath, useCache)
+  const { root, cachePath, isGit, currentHeadSha, isUnborn } = ctx
   const [listed, gitIndexState, history] = await Promise.all([
     gitLsFilesTextAndCode(root, { isGit, probeBinary: true, maxFiles: Infinity, excludeFn: isStaticAnalysisExcludedPath }),
     isGit ? readGitIndexBlobShas(root) : Promise.resolve({ shaMap: new Map(), dirtySet: new Set() }),
     (isGit && includeGitChurn && !isUnborn)
       ? collectGitHistory(root, maxChurnCommits)
-      : Promise.resolve({
-          churn: {},
-          merges: [],
-          tags: [],
-          degradedReason: !isGit ? 'non-git-repo' : (isUnborn ? 'unborn-head' : null),
-        }),
+      : Promise.resolve(buildDegradedHistory(isGit, isUnborn)),
   ])
-
-  return finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles: listed.files, gitIndexState, history, useCache })
+  return finalizeAnalysisGraph({
+    root, cachePath, isGit, listedFiles: listed.files, gitIndexState, history, useCache,
+    includeGitChurn, currentHeadSha,
+  })
 }
 
 /**
- * 同步零 Token 增量静态分析入口（与 `analyzeRepoStatic` 共享同一缓存与构图管线，供同步投影复用）。
+ * 同步零 Token 增量静态分析入口（与 `analyzeRepoStatic` 共享同一缓存与构图管线，供同步投影与 `<5ms` `cacheOnly` 复用）。
  */
 export function analyzeRepoStaticSync(repoRoot, {
-  useCache = true,
-  cacheRoot = null,
-  includeGitChurn = true,
-  maxChurnCommits = 200,
+  useCache = true, cacheRoot = null, includeGitChurn = true, maxChurnCommits = 200, cacheOnly = false,
 } = {}) {
-  const root = resolve(String(repoRoot || process.cwd()))
-  const cachePath = resolveAnalysisCachePath(root, cacheRoot)
-  if (!existsSync(root)) return buildEmptyAnalysis(root, cachePath, useCache)
-
-  const wtGitDir = resolveGitDirFast(root)
-  const commonDir = resolveCommonGitDir(root)
-  const isGit = Boolean(wtGitDir && existsSync(wtGitDir))
-  const headInfo = isGit ? readHeadFast(wtGitDir, commonDir) : null
-  const isUnborn = Boolean(isGit && headInfo && !headInfo.oid)
-
+  if (cacheOnly) return readAnalysisCacheOnlySync(repoRoot, { cacheRoot })
+  const ctx = resolveAnalysisContext(repoRoot, cacheRoot)
+  if (ctx.missing) return buildEmptyAnalysis(ctx.root, ctx.cachePath, useCache)
+  const { root, cachePath, isGit, currentHeadSha, isUnborn } = ctx
   const listed = listFilesSync(root, { isGit, maxFiles: Infinity })
   const gitIndexState = isGit ? readGitIndexBlobShasSync(root) : { shaMap: new Map(), dirtySet: new Set() }
   const history = (isGit && includeGitChurn && !isUnborn)
     ? collectGitHistorySync(root, maxChurnCommits)
-    : {
-        churn: {},
-        merges: [],
-        tags: [],
-        degradedReason: !isGit ? 'non-git-repo' : (isUnborn ? 'unborn-head' : null),
-      }
-
-  return finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles: listed.files, gitIndexState, history, useCache })
+    : buildDegradedHistory(isGit, isUnborn)
+  return finalizeAnalysisGraph({
+    root, cachePath, isGit, listedFiles: listed.files, gitIndexState, history, useCache,
+    includeGitChurn, currentHeadSha,
+  })
 }

@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { flushAndExit, parseStandardCli } from '../../lib/cli.mjs'
 import { buildPreEditEnrichment, formatPreEditEnrichmentLines } from '../../lib/concurrency-radar.mjs'
+import { summarizeTargetEntropy } from '../../lib/entropy-signals.mjs'
 import { execSafe, resolveExecutable } from '../../lib/exec.mjs'
 import {
   LIKELY_DEFAULT_BRANCHES, gitDiffNameStatusZ, gitRun, gitRunBuffer, gitStatusPorcelainZ, isDefaultBranch, isMacOsJunkPath, isMainModule,
@@ -429,10 +430,14 @@ export async function runEditGate(opts = {}) {
       }
     }
     const preExtra = buildPreEditEnrichment({ workTreeRoot, mainRoot, checkedFiles, taskId, taskLedger, isWorktree: roots.isWorktree })
+    const entropySummary = summarizeTargetEntropy(workTreeRoot, checkedFiles, {
+      cacheOnly: true, mainRoot, gitDir, isGit,
+    })
     const ok = blockers.length === 0
     return {
       ok, mode, exitCode: ok ? EXIT.OK : EXIT.FACT, repoRoot: posixPath(workTreeRoot),
       checkedFiles, blockers, violations: blockers, warnings, nearLimitFiles, highRiskHits, reuseHints, splitGuidance, nativeCheckers,
+      entropySummary,
       ...preExtra,
       summary: { checked: checkedFiles.length, blockers: blockers.length, warnings: warnings.length },
     }
@@ -584,7 +589,7 @@ export async function runEditGate(opts = {}) {
     }
   }
 
-  for (const cyc of detectNewCircularImports({ changedFilesMap, baseTextMap })) {
+  for (const cyc of detectNewCircularImports({ changedFilesMap, baseTextMap, repoRoot: workTreeRoot })) {
     blockers.push(cyc)
   }
 
@@ -697,20 +702,19 @@ function formatText(res) {
       lines.push(`  - ${h.dir}: ${h.siblings.map((s) => `${s.file} (${s.symbols.slice(0, 4).join(', ')})`).join(' | ')}`)
     }
   }
+  if (res.entropySummary?.factsLines?.length > 0) {
+    lines.push('', '--- Structural Entropy Hints ---', ...res.entropySummary.factsLines.slice(0, 3).map((fl) => `  - ${fl}`))
+  }
   lines.push(...formatPreEditEnrichmentLines(res))
   return lines.join('\n')
 }
 
 export async function runCli(argv = process.argv.slice(2)) {
-  if (argv.includes('--help') || argv.includes('-h')) {
-    printHelp()
-    return EXIT.OK
-  }
+  if (argv.includes('--help') || argv.includes('-h')) { printHelp(); return EXIT.OK }
   let parsed
   try {
     parsed = parseStandardCli(argv, {
-      allowPositionalWithoutSubcommand: true,
-      positionalDir: 'auto',
+      allowPositionalWithoutSubcommand: true, positionalDir: 'auto',
       booleanFlags: ['changed', 'with-native', 'skip-edit-gate', 'final', 'emit-signals', 'pre-edit'],
       valueFlags: ['mode', 'files', 'task', 'reason', 'base'],
       usageHint: 'edit-gate.mjs [--mode verify|pre-edit|standalone] [--pre-edit] [--files a,b] [--changed] [--base <ref>] [--with-native] [--json]',
@@ -722,16 +726,9 @@ export async function runCli(argv = process.argv.slice(2)) {
   const { opts, targetDir } = parsed
   const res = await runEditGate({
     mode: opts.mode ?? (opts['pre-edit'] ? 'pre-edit' : (opts.task ? 'verify' : 'standalone')),
-    dir: targetDir,
-    files: opts.files,
-    changed: Boolean(opts.changed),
-    base: opts.base,
-    withNative: Boolean(opts['with-native']),
-    task: opts.task,
-    skipEditGate: Boolean(opts['skip-edit-gate']),
-    final: Boolean(opts.final),
-    reason: opts.reason,
-    emitSignals: Boolean(opts['emit-signals']),
+    dir: targetDir, files: opts.files, changed: Boolean(opts.changed), base: opts.base,
+    withNative: Boolean(opts['with-native']), task: opts.task, skipEditGate: Boolean(opts['skip-edit-gate']),
+    final: Boolean(opts.final), reason: opts.reason, emitSignals: Boolean(opts['emit-signals']),
   })
   if (opts.json) process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
   else process.stdout.write(`${formatText(res)}\n`)

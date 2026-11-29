@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assertNoAsciiControlChars } from './cli.mjs'
-import { truncateAtSemanticBoundary } from './collab-render.mjs'
+import { renderCriteriaProgressChecklist, truncateAtSemanticBoundary } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
@@ -25,7 +25,6 @@ import {
   stripHtmlCommentsOutsideFences,
 } from './markdown-scan.mjs'
 import {
-  renderCriteriaProgressTable,
   resolvePrimaryPlanDocCandidates,
   resolvePrimaryPlanDocOrder,
 } from './master-criteria-sync.mjs'
@@ -142,8 +141,13 @@ export function buildLatestReviewStatusSection({
     ...(cleanCmd ? [`- **最新验证命令**：\`${cleanCmd}\``] : []),
   ]
   const artList = Array.isArray(artifacts) ? artifacts : []
-  if (artList.length > 0 || visual?.required) {
-    lines.push(...formatArtifactEvidenceLines({ records: artList, visual }))
+  if (artList.length > 0) lines.push(`- **实证附件**：${artList.length} 个（详见「${PR_SECTION_TITLES.verify}」节）`)
+  if (visual?.required) {
+    const visStatus = visual.satisfiedBy === 'artifacts' && artList.length > 0
+      ? '已附真实非空实证附件'
+      : (visual.satisfiedBy === 'observation' ? visual.observation
+        : (visual.satisfiedBy === 'blocked' ? `环境阻塞（${visual.blockedReason}）` : '待补充实证附件或观察记录'))
+    lines.push(`- **视觉与交互核验**：${visStatus}`)
   }
   return `${lines.join('\n')}\n`
 }
@@ -324,7 +328,7 @@ function updateChecklistByEvidence(md, {
   ].filter(Boolean))]
   const caseType = Number(ledger?.caseType ?? 3)
 
-  return md.replace(/^- \[ \] (.+)$/gm, (full, label) => {
+  const rewriteSelfCheckLine = (full, label) => {
     const t = String(label).trim()
     if (/(?:弱化.*门禁|跳过测试|weaken.*gate|skip.*test)/i.test(t)) {
       if (gateWeakened) return `- [ ] ${t}（检出疑似弱化门禁或跳过测试项，须人工审阅确认）`
@@ -354,7 +358,19 @@ function updateChecklistByEvidence(md, {
       return full
     }
     return full
+  }
+
+  const { head, sections } = splitSections(md)
+  if (sections.length === 0) return md
+  const nextSections = sections.map((sec) => {
+    if (classifyManagedHeading(sec.heading) !== 'selfCheck') return sec.text
+    return scanLines(sec.text).map((info) => {
+      if (info.inFence) return info.raw
+      const m = /^- \[ \] (.+)$/.exec(info.line)
+      return m ? rewriteSelfCheckLine(info.line, m[1]) : info.raw
+    }).join('\n')
   })
+  return (sections[0].start > 0 ? [head, ...nextSections] : nextSections).join('\n')
 }
 
 function dedupRawBodyIssueRefs(rawBody, knownIssueNums = []) {
@@ -447,7 +463,7 @@ export function hydratePrTemplateBody({
     }
     return []
   })()
-  const criteriaProgress = renderCriteriaProgressTable(primaryCriteria)
+  const criteriaProgress = renderCriteriaProgressChecklist(primaryCriteria)
   const effectiveImpl = String(implementerDisplay ?? actorDisplay ?? '').trim()
   const implFragment = effectiveImpl ? `，实施人：${effectiveImpl}` : ''
   const summaryText = [

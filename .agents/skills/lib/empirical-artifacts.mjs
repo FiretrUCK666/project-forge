@@ -574,6 +574,9 @@ export function formatArtifactEvidenceLines({ records = [], visual = null } = {}
     }
   }
   if (visual?.required) {
+    if (lines.length > 0 && lines[lines.length - 1] !== '' && !lines[lines.length - 1].startsWith('- ')) {
+      lines.push('')
+    }
     const touch = `涉及界面资源 ${visual.uiFiles.slice(0, 5).join(', ')}${visual.uiFiles.length > 5 ? ' 等' : ''}`
     const byArtifacts = visual.satisfiedBy === 'artifacts' && list.length > 0
     if (byArtifacts) lines.push(`- **视觉与交互核验**：${touch}；已附真实非空实证附件`)

@@ -66,6 +66,42 @@ function wrapDetailsTable(summaryText, tableLines) {
 }
 
 /**
+ * 原生验收复选框单源渲染器（兼容 `(critList, opts)` 与 `{ criteria, ... }` 两种调用方式）：
+ * - 输出原生 `- [ ] C1: ...` / `- [x] C1: ...`（零字符截断，折叠多行为空格）；
+ * - 超过阈值或 `forceFold === true` 时折入前后留空行的 `<details>` 块。
+ */
+export function renderCriteriaProgressChecklist(input = [], opts = {}) {
+  const isObjArg = Boolean(input && !Array.isArray(input) && typeof input === 'object')
+  const rawList = Array.isArray(input) ? input : (Array.isArray(input?.criteria) ? input.criteria : [])
+  const cfg = isObjArg ? input : (opts && typeof opts === 'object' ? opts : {})
+  const foldRowThreshold = Number.isFinite(Number(cfg.foldRowThreshold)) ? Number(cfg.foldRowThreshold) : 5
+  const foldCharThreshold = Number.isFinite(Number(cfg.foldCharThreshold)) ? Number(cfg.foldCharThreshold) : 1200
+  const forceFold = Boolean(cfg.forceFold)
+
+  const list = rawList
+    .map((c) => ({
+      id: String(c?.id ?? '').trim().toUpperCase(),
+      checked: Boolean(c?.checked),
+      text: String(c?.text ?? '').replace(/\r?\n+/g, ' ').trim(),
+    }))
+    .filter((c) => c.id)
+    .sort((a, b) => compareCriterionId(a.id, b.id))
+
+  if (list.length === 0) {
+    return { doneCount: 0, total: 0, folded: false, summaryLine: '未定义 C1..Cn', lines: [], block: '' }
+  }
+  const doneCount = list.filter((c) => c.checked).length
+  const summaryLine = `${doneCount}/${list.length} 已完成（${list.map((c) => `${c.checked ? '[x]' : '[ ]'} ${c.id}`).join('、')}）`
+  const lines = list.map((c) => `- [${c.checked ? 'x' : ' '}] ${c.id}: ${c.text || '-'}`)
+  const rawBlock = lines.join('\n')
+  const shouldFold = forceFold || list.length > foldRowThreshold || rawBlock.length > foldCharThreshold
+  const block = shouldFold
+    ? wrapDetailsTable(`验收标准（${doneCount}/${list.length} 已完成，点击展开）`, lines)
+    : rawBlock
+  return { doneCount, total: list.length, folded: shouldFold, summaryLine, lines, block }
+}
+
+/**
  * 三端唯一无损验收条款表格渲染器：
  * - `mode: 'progress'`（Issue `pf:plan-summary` 与 PR/MR 正文）：表头 `| 条款 | 状态 | 说明 |`，首列带反引号 `` `C1` ``；
  * - `mode: 'review'`（PR/Issue 审查评论）：表头 `| 标准 | 状态 | 核对内容与阻塞定位 |`，首列无反引号 `| C1 | FAIL |`；

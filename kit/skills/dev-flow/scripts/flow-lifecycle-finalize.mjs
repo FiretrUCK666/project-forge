@@ -221,6 +221,20 @@ export async function handleFinalize(opts, roots) {
       }
     }
     if (archivedGroup.byKind.todo) { ledger.todoFile = archivedGroup.byKind.todo; ledger.archivedTodoFile = archivedGroup.byKind.todo }
+    const movedRenames = (Array.isArray(archivedGroup.moved) ? archivedGroup.moved : [])
+      .filter((m) => m?.from && m?.to && m.from !== m.to)
+      .map((m) => ({ from: posixPath(m.from), to: posixPath(m.to) }))
+    if (movedRenames.length > 0) {
+      const seen = new Set()
+      ledger.archivedDocRenames = [...(Array.isArray(ledger.archivedDocRenames) ? ledger.archivedDocRenames : []), ...movedRenames]
+        .filter((it) => {
+          if (!it?.from || !it?.to || it.from === it.to) return false
+          const k = `${it.from}->${it.to}`
+          if (seen.has(k)) return false
+          seen.add(k)
+          return true
+        })
+    }
     syncSpecStatusTableOnDisk(implRoot, archivedGroup.byKind.spec ?? specRel, {
       today,
       prdRel: archivedGroup.byKind.prd ?? prdRel,
@@ -274,6 +288,20 @@ export async function handleFinalize(opts, roots) {
   ledger.finalizedHead = currentHead
   ledger.status = 'finalized'
   await updateTaskLedger(roots.mainRoot, taskId, (cur) => {
+    const mergedRenames = (() => {
+      const raw = [
+        ...(Array.isArray(cur?.archivedDocRenames) ? cur.archivedDocRenames : []),
+        ...(Array.isArray(ledger.archivedDocRenames) ? ledger.archivedDocRenames : []),
+      ]
+      const seen = new Set()
+      return raw.filter((it) => {
+        if (!it?.from || !it?.to || it.from === it.to) return false
+        const k = `${it.from}->${it.to}`
+        if (seen.has(k)) return false
+        seen.add(k)
+        return true
+      })
+    })()
     const next = {
       ...cur,
       ...(archivedGroup.byKind.prd ? { prdFile: ledger.prdFile, archivedPrdFile: ledger.archivedPrdFile } : {}),
@@ -282,6 +310,7 @@ export async function handleFinalize(opts, roots) {
         ...(ledger.criteriaFrozenFrom ? { criteriaFrozenFrom: ledger.criteriaFrozenFrom } : {}),
       } : {}),
       ...(archivedGroup.byKind.todo ? { todoFile: ledger.todoFile, archivedTodoFile: ledger.archivedTodoFile } : {}),
+      ...(mergedRenames.length > 0 ? { archivedDocRenames: mergedRenames } : {}),
       finalized: true,
       finalizedHead: currentHead,
       status: 'finalized',

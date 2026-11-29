@@ -72,7 +72,7 @@ export function renderReviewSection({
   criteria = [], criteriaStatusText = '',
   faultInjectionText = '', stopLoss = false, stopReasons = [], mustFixList = [],
   shouldFixList = [], preExistingList = [], rebuttedItems = [], resolvedItems = [],
-  prNum = null, prUrl = null, prRefPrefix = '#', labelName = '', staleLabel = '', role = null, nextSteps = [],
+  prNum = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], labelName = '', staleLabel = '', role = null, nextSteps = [],
   artifacts = [], visual = null, securityScanSummary = '', reviewNotes = '',
 } = {}) {
   const shortBase = baseSha ? String(baseSha).slice(0, 7) : ''
@@ -91,6 +91,9 @@ export function renderReviewSection({
   const cleanReviewNotes = sanitizeFreeformNote(reviewNotes)
   const changeRef = formatChangeRef({ prNumber: prNum, prUrl, prRefPrefix })
   const linkedChangeLine = formatLinkedChangeLine({ prNumber: prNum, prUrl, prRefPrefix })
+  const issuesText = Array.isArray(linkedIssues) && linkedIssues.length > 0
+    ? [...new Set(linkedIssues.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0))].map((n) => `#${n}`).join(', ')
+    : ''
 
   const heading = isIssue
     ? `### ${cnVerdict} · Round ${round} @ \`${shortHead}\``
@@ -99,7 +102,8 @@ export function renderReviewSection({
   const lines = [
     heading,
     '',
-    ...(linkedChangeLine ? [linkedChangeLine] : []),
+    ...(isIssue && linkedChangeLine ? [linkedChangeLine] : []),
+    ...(!isIssue && issuesText ? [`- **关联 Issue**：${issuesText}`] : []),
     ...(cleanReviewer ? [`- **审查人**：${cleanReviewer}`] : []),
     ...(isFull && cleanImplementer ? [`- **实施人**：${cleanImplementer}`] : []),
     ...(cleanSummary ? [`- **审查结论**：${cleanSummary}`] : []),
@@ -163,7 +167,9 @@ export function renderReviewSection({
     const artList = Array.isArray(artifacts) ? artifacts : []
     if (artList.length > 0 || visual?.required) {
       const artLines = formatArtifactEvidenceLines({ records: artList, visual })
-      if (artLines.length > 0) lines.push('', '#### 实证附件与对比', ...artLines)
+      if (artLines.length > 0) {
+        lines.push('', '#### 实证附件与对比', ...(artLines[0] === '' ? artLines : ['', ...artLines]))
+      }
     }
     if (cleanReviewNotes) {
       lines.push('', '#### 审查补充说明', '', cleanReviewNotes)

@@ -9,7 +9,8 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
-import { buildMergeComments, formatAttribution, formatChangeRef } from '../../lib/docs.mjs'
+import { buildEscalatedResolvedComment } from '../../lib/doc-comments.mjs'
+import { buildMergeComments, formatAttribution } from '../../lib/docs.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { evaluateRemoteChecks } from '../../lib/gate-truth.mjs'
 import { detectInProgressGitOp, gitRun, gitStatusPorcelainZ, resolveDefaultBranch, samePath, withMergeLock } from '../../lib/git.mjs'
@@ -61,9 +62,30 @@ async function removeLabelsBestEffort(backend, { repo = null, taskId = null, num
   }
 }
 
+function collectMergedArchivedRenames(ledger, terminalFiles = []) {
+  const raw = [
+    ...(Array.isArray(ledger?.archivedDocRenames) ? ledger.archivedDocRenames : []),
+    ...(ledger?.specFile && ledger?.archivedSpecFile && ledger.specFile !== ledger.archivedSpecFile ? [{ from: ledger.specFile, to: ledger.archivedSpecFile }] : []),
+    ...(ledger?.todoFile && ledger?.archivedTodoFile && ledger.todoFile !== ledger.archivedTodoFile ? [{ from: ledger.todoFile, to: ledger.archivedTodoFile }] : []),
+    ...(ledger?.prdFile && ledger?.archivedPrdFile && ledger.prdFile !== ledger.archivedPrdFile ? [{ from: ledger.prdFile, to: ledger.archivedPrdFile }] : []),
+  ]
+  for (const p of terminalFiles) {
+    const m = /^docs\/archive\/(prd|specs|todo)\/(.+)$/.exec(String(p ?? '').trim())
+    if (m) raw.push({ from: `docs/${m[1]}/${m[2]}`, to: p })
+  }
+  const seen = new Set()
+  return raw.filter((it) => {
+    if (!it?.from || !it?.to || it.from === it.to) return false
+    const k = `${it.from}->${it.to}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+}
+
 export async function syncMergedIssuesAndEscalations({
   backend, repo = null, mainRoot, implRoot, ledger, taskId, baseBranch,
-  issueCommentBody, statePayload, mergeComments, syncFailures, issueCloseDecisions,
+  issueCommentBody, statePayload, mergeComments, syncFailures, issueCloseDecisions, mergeNotes = '',
 }) {
   const uniqueLinked = [...new Set(
     (ledger?.linkedIssues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0),
@@ -75,12 +97,7 @@ export async function syncMergedIssuesAndEscalations({
     ledger?.archivedTodoFile ?? ledger?.todoFile,
     ledger?.archivedPrdFile ?? ledger?.prdFile,
   ].filter(Boolean)
-  const renamedPaths = [
-    ledger?.specFile && ledger?.archivedSpecFile && ledger.specFile !== ledger.archivedSpecFile
-      ? { from: ledger.specFile, to: ledger.archivedSpecFile } : null,
-    ledger?.todoFile && ledger?.archivedTodoFile && ledger.todoFile !== ledger.archivedTodoFile
-      ? { from: ledger.todoFile, to: ledger.archivedTodoFile } : null,
-  ].filter(Boolean)
+  const renamedPaths = collectMergedArchivedRenames(ledger, terminalFiles)
 
   for (const iss of uniqueLinked) {
     try {
@@ -200,13 +217,15 @@ export async function syncMergedIssuesAndEscalations({
         const curIss = await Promise.resolve(backend.getIssue({ ...(repo ? { repo } : {}), number: escNum })).catch(() => null)
         if (curIss?.ok && String(curIss.state ?? '').toUpperCase() === 'CLOSED') continue
       }
-      const escChangeRef = formatChangeRef({
-        prNumber: ledger?.prNumber,
+      const escBody = buildEscalatedResolvedComment({
+        taskId,
+        baseBranch,
+        prNumber: ledger?.prNumber ?? null,
         prUrl: ledger?.prUrl ?? null,
         prRefPrefix: backend?.prRefPrefix ?? '#',
         branch: ledger?.branch ?? null,
-      }) || `分支 \`${ledger?.branch ?? '-'}\``
-      const escBody = `已在 ${escChangeRef}（合入 \`${baseBranch}\`，任务 \`${taskId}\`）合并后解决，自动关闭关联 E2E 升级工单。`
+        mergeNotes,
+      })
       const escCmt = judgeCommentOutcome(await backend.postComment({
         ...(repo ? { repo } : {}),
         ...(taskId ? { taskId } : {}),
@@ -241,7 +260,7 @@ export async function syncMergedIssuesAndEscalations({
 export async function syncPostMergeTargets({
   backend, repo = null, mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
   effectiveReviewer = null, stopLossActive = false, gateFindings = [], ghLogin = null, ghTier = null,
-  includePrComment = false, mergeComments = [], syncFailures = [], issueCloseDecisions = [],
+  includePrComment = false, mergeComments = [], syncFailures = [], issueCloseDecisions = [], mergeNotes = '',
 }) {
   const mergeImplLayers = resolveIdentityLayers({
     ...(ghLogin !== undefined && ghLogin !== null ? { ghLogin } : {}),
@@ -273,6 +292,7 @@ export async function syncPostMergeTargets({
     linkedIssues: ledger.linkedIssues ?? [],
     humanApprovedReason: ledger.humanApprovedReason ?? null,
     bypassed: mergeBypassed,
+    mergeNotes,
   })
   const baseStatePayload = ledger.prNumber && includePrComment
     ? { taskId, action: 'merged', prNumber: ledger.prNumber, reviewerId: effectiveReviewer ?? null }
@@ -313,6 +333,7 @@ export async function syncPostMergeTargets({
       mergeComments,
       syncFailures,
       issueCloseDecisions,
+      mergeNotes,
     })
   }
   return { mergeComments, syncFailures, issueCloseDecisions }
@@ -643,7 +664,7 @@ async function runHandleMergeLocked(opts, roots) {
     await syncPostMergeTargets({
       backend, repo: originFull, mainRoot: roots.mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
       effectiveReviewer, stopLossActive, gateFindings, ghLogin: ghProbe?.env?.trackB?.login, ghTier: ghProbe?.env?.trackB?.tier,
-      includePrComment: true, mergeComments, syncFailures, issueCloseDecisions,
+      includePrComment: true, mergeComments, syncFailures, issueCloseDecisions, mergeNotes: String(opts.note ?? '').trim(),
     })
   } else if (ledger.branch || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || backend?.kind === 'generic-git' || backend?.kind === 'local-only') {
     const isGenericRemote = ledger.role === 'generic-git' || backend?.kind === 'generic-git'
@@ -668,7 +689,7 @@ async function runHandleMergeLocked(opts, roots) {
     if (((ledger.linkedIssues ?? []).length > 0 || (ledger.escalatedIssues ?? []).length > 0) && mergedConfirmed) {
       await syncPostMergeTargets({
         backend, mainRoot: roots.mainRoot, implRoot, ledger, taskId, baseBranch, currentHead, mergeRes,
-        effectiveReviewer, stopLossActive, gateFindings, includePrComment: false, mergeComments, syncFailures, issueCloseDecisions,
+        effectiveReviewer, stopLossActive, gateFindings, includePrComment: false, mergeComments, syncFailures, issueCloseDecisions, mergeNotes: String(opts.note ?? '').trim(),
       })
     }
   }

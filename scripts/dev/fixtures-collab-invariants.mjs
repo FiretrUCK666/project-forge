@@ -259,9 +259,9 @@ export function registerCollabInvariantsCases(cases) {
       })
       if (!okCmt.ok) return 'addLocalIssueComment 带含换行 pf-state 评论被误拦'
 
-      // MF-1 增量校验：历史旧单含未改动的旧 `- - ` 与旧反引号时不阻断托管刷新；但新增畸形或 homedir 仍硬拦
-      const legacyBase = '## 背景\n\n历史遗留 `unclosed\n\n## 不在本次范围\n\n- - 历史双横杠\n\n## 验收标准\n\n- [ ] C1: 项一'
-      const legacyNext = `${legacyBase.replace('- [ ] C1:', '- [x] C1:')}\n\n<!-- pf:plan-summary:start -->\n### 规划摘要（自动同步）\n- **验收进度**：1/1 已完成\n<!-- pf:plan-summary:end -->`
+      // MF-1 增量校验：历史旧单含未改动的旧 `- - ` 与旧反引号（含仅翻 `[ ]` -> `[x]` 的历史验收行）时不阻断托管刷新；但新增畸形或 homedir 仍硬拦
+      const legacyBase = '## 背景\n\n历史遗留 `unclosed\n\n## 不在本次范围\n\n- - 历史双横杠\n\n## 验收标准\n\n- [ ] C1: 项一\n- [ ] C2: 历史反引号 `` 注释、`` ``a`\\n`b`` `` 校验'
+      const legacyNext = `${legacyBase.replace(/- \[ \]/g, '- [x]')}\n\n<!-- pf:plan-summary:start -->\n### 规划摘要（自动同步）\n- **验收进度**：2/2 已完成\n<!-- pf:plan-summary:end -->`
       assertWellFormedMarkdownBody(legacyNext, 'MF-1 历史增量刷新', { baselineBody: legacyBase })
       const m1Err1 = expectMalformedBlocked(
         () => assertWellFormedMarkdownBody(`${legacyBase}\n- - 新增畸形`, 'MF-1 新增双横杠', { baselineBody: legacyBase }),

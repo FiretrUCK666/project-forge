@@ -494,6 +494,10 @@ function throwMalformedBody(label, detail) {
   throw err
 }
 
+function normalizeLegacyLineKey(line) {
+  return String(line ?? '').trimEnd().replace(/^(\s*-\s+\[)[xX](\]\s+)/, '$1 $2')
+}
+
 function collectBaselineStats(baselineBody) {
   const withoutManaged = String(baselineBody ?? '').replace(/\r\n/g, '\n').replace(MANAGED_PLAN_SUMMARY_RE, '')
   const clean = stripHtmlCommentsOutsideFences(withoutManaged)
@@ -505,7 +509,7 @@ function collectBaselineStats(baselineBody) {
     if (info.fenceEvent === 'open') { fenceOpen = true; continue }
     if (info.fenceEvent === 'close') { fenceOpen = false; continue }
     if (info.inFence) continue
-    const k = info.line.trimEnd()
+    const k = normalizeLegacyLineKey(info.line)
     if (k) lineCounts.set(k, (lineCounts.get(k) ?? 0) + 1)
     for (const dm of scanInlineBackticks(info.line).outside.matchAll(DETAILS_TAG_RE)) {
       detailsDepth += dm[1] === '/' ? -1 : 1
@@ -548,7 +552,7 @@ export function assertWellFormedMarkdownBody(body, label = 'markdown正文', opt
     if (info.fenceEvent === 'open') { fenceOpen = true; continue }
     if (info.fenceEvent === 'close') { fenceOpen = false; continue }
     if (info.inFence) continue
-    const k = info.line.trimEnd()
+    const k = normalizeLegacyLineKey(info.line)
     let isLegacy = false
     if (baseStats && k && (baseStats.lineCounts.get(k) ?? 0) > 0) {
       baseStats.lineCounts.set(k, baseStats.lineCounts.get(k) - 1)

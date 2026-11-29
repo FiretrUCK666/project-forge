@@ -5,7 +5,13 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
-import { formatChangeRef, formatLinkedChangeLine, renderLosslessCriteriaTable, sanitizeLosslessCell } from './collab-render.mjs'
+import {
+  formatChangeRef,
+  formatLinkedChangeLine,
+  normalizeMustFixCriteria,
+  projectCriteriaLifecycleState,
+  sanitizeLosslessCell,
+} from './collab-render.mjs'
 import { formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 
 const INTERNAL_CLI_RE = /(?:node\s+["']?\.agents\/|\b(?:flow|review-pack|doc-plan|edit-gate|verify-tools|govern-audit|iterate)\.mjs\b)/i
@@ -22,16 +28,6 @@ export function cleanMdCell(s) {
 function formatBlockerLoc(m) {
   if (!m?.file) return '全局/门禁项'
   return m.line ? `${m.file}:${m.line}${m.endLine && m.endLine > m.line ? `-${m.endLine}` : ''}` : m.file
-}
-
-function blockerMatchesCriterion(m, criterionId) {
-  const cid = String(criterionId ?? '').toUpperCase()
-  if (!cid) return false
-  if (m?.criterion && String(m.criterion).toUpperCase() === cid) return true
-  for (const cm of String(m?.summary ?? '').matchAll(/\b(C\d+)\b/gi)) {
-    if (cm[1].toUpperCase() === cid) return true
-  }
-  return false
 }
 
 function sanitizeExternalNextSteps(nextSteps = []) {
@@ -69,7 +65,7 @@ export function renderReviewSection({
   isIssue = false,
   round, verdict, baseSha, headSha,
   reviewerDisplay = '', implementerDisplay = '', empiricalSummary = '', summary = '',
-  criteria = [], criteriaStatusText = '',
+  criteria = [], criteriaStatusText = '', projection = null,
   faultInjectionText = '', stopLoss = false, stopReasons = [], mustFixList = [],
   shouldFixList = [], preExistingList = [], rebuttedItems = [], resolvedItems = [],
   prNum = null, prUrl = null, prRefPrefix = '#', linkedIssues = [], labelName = '', staleLabel = '', role = null, nextSteps = [],
@@ -82,6 +78,15 @@ export function renderReviewSection({
   const cnVerdict = verdict === 'pass' ? '审核通过' : '审核不通过（退回）'
   const stopLossText = `已触发（${stopReasons.join('；')}）`
   const labelNote = labelName ? `（标签：\`${labelName}\`${staleLabel ? `，移除 \`${staleLabel}\`` : ''}）` : ''
+  const effProjection = projection ?? projectCriteriaLifecycleState({
+    stage: verdict === 'pass' ? 'review_passed' : 'changes_requested',
+    criteria,
+    mustFixList,
+    round,
+    headSha,
+    explicitCriteriaStatus: Array.isArray(criteria) && criteria.length > 0 ? '' : criteriaStatusText,
+  })
+  const resolvedCriteriaStatus = effProjection.criteriaStatusText
 
   const cleanReviewer = String(reviewerDisplay ?? '').trim()
   const cleanImplementer = String(implementerDisplay ?? '').trim()
@@ -108,33 +113,24 @@ export function renderReviewSection({
     ...(isFull && cleanImplementer ? [`- **实施人**：${cleanImplementer}`] : []),
     ...(cleanSummary ? [`- **审查结论**：${cleanSummary}`] : []),
     isFull
-      ? `- **逐条标准状态**：${criteriaStatusText}${isIssue ? labelNote : ''}`
-      : `- **逐条状态与标签**：${criteriaStatusText}${labelNote}`,
+      ? `- **逐条标准状态**：${resolvedCriteriaStatus}${isIssue ? labelNote : ''}`
+      : `- **逐条状态与标签**：${resolvedCriteriaStatus}${labelNote}`,
     ...(isFull ? [`- **故障注入记录**：${faultInjectionText}`] : []),
     ...(stopLoss ? [`- **止损记录**：${stopLossText}`] : []),
     ...(cleanEmpirical ? [`- **实证核验**：${cleanEmpirical}`] : []),
     ...(cleanSecurityScan ? [`- **安全与供应链扫描**：${cleanSecurityScan}`] : []),
   ]
 
-  if (isFull && Array.isArray(criteria) && criteria.length > 0) {
-    const rows = criteria.map((c) => {
-      const hits = verdict === 'changes' ? mustFixList.filter((m) => blockerMatchesCriterion(m, c.id)) : []
-      const isPending = hits.length === 0 && (c.status === 'pending' || c.unverified === true)
-      const stLabel = hits.length > 0 ? 'FAIL' : (isPending ? 'PENDING' : 'PASS')
-      const note = hits.length > 0
-        ? hits.map((h) => `[${h.id}] \`${formatBlockerLoc(h)}\`: ${sanitizeLosslessCell(h.summary)}`).join('；')
-        : (isPending ? `${sanitizeLosslessCell(c.text)}（待核验）` : sanitizeLosslessCell(c.text))
-      return { id: c.id, status: stLabel, note }
-    })
-    const tableView = renderLosslessCriteriaTable({ criteria: rows, mode: 'review' })
-    if (tableView.block) lines.push('', '#### 验收标准逐条核对', '', tableView.block)
+  if (isFull && effProjection.total > 0 && effProjection.reviewTableBlock) {
+    lines.push('', '#### 验收标准逐条核对', '', effProjection.reviewTableBlock)
   }
 
   if (mustFixList.length > 0) {
     if (isFull) {
       lines.push('', '#### Must Fix（阻塞合入）', '')
       mustFixList.forEach((m, idx) => {
-        const crit = m.criterion ? ` · 标准: ${m.criterion}` : ''
+        const critIds = normalizeMustFixCriteria(m)
+        const crit = critIds.length > 0 ? ` · 标准: ${critIds.join(', ')}` : ''
         lines.push(`${idx + 1}. **[${m.id}] \`${formatBlockerLoc(m)}\`**（fp: \`${m.fingerprint}\`${crit}）`)
         lines.push(`   - **问题与实证**：${m.summary}`)
         if (m.rootCause) lines.push(`   - **根因**：${m.rootCause}`)

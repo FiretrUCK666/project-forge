@@ -35,7 +35,7 @@ import { join } from 'node:path'
 import { readTextSafe, sha256Text } from './git.mjs'
 
 /** 认出一条验收标准：`- [ ] C3: 内容` 或 `- [x] C3: 内容`。 */
-const CRITERIA_LINE_RE = /^\s*-\s*\[[ xX]\]\s*(C\d+)\s*[:：]\s*(.*)$/
+const CRITERIA_LINE_RE = /^\s*-\s*\[([ xX])\]\s*(C\d+)\s*[:：]\s*(.*)$/
 
 /**
  * 抽出文档里所有验收标准。
@@ -56,9 +56,9 @@ export function extractCriteria(text) {
     const m = CRITERIA_LINE_RE.exec(line)
     if (!m) continue
     out.push({
-      id: m[1].toUpperCase(),
-      text: m[2].trim(),
-      checked: /\[[xX]\]/.test(line),
+      id: m[2].toUpperCase(),
+      text: m[3].trim(),
+      checked: m[1].toLowerCase() === 'x',
       line: i + 1,
     })
   }

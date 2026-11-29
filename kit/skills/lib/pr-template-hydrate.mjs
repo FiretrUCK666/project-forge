@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assertNoAsciiControlChars } from './cli.mjs'
-import { renderCriteriaProgressChecklist, truncateAtSemanticBoundary } from './collab-render.mjs'
+import { projectCriteriaLifecycleState, renderCriteriaProgressChecklist, truncateAtSemanticBoundary } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
@@ -114,6 +114,7 @@ export function buildLatestReviewStatusSection({
   round = 1,
   verdict = null,
   headSha = '',
+  mergeCommit = null,
   reviewerDisplay = '',
   summary = '',
   reworkSummary = '',
@@ -124,7 +125,8 @@ export function buildLatestReviewStatusSection({
   const r = Number.isInteger(Number(round)) && Number(round) > 0 ? Number(round) : 1
   const shortHead = String(headSha ?? '').slice(0, 7)
   let stateText = `Round ${r} 待审`
-  if (phase === 'review-pass' || verdict === 'pass') stateText = `Round ${r} 审核通过（PASS）`
+  if (phase === 'merged') stateText = `已合并（MERGED @ \`${String(mergeCommit || headSha || '').slice(0, 7) || 'HEAD'}\`）`
+  else if (phase === 'review-pass' || verdict === 'pass') stateText = `Round ${r} 审核通过（PASS）`
   else if (phase === 'review-changes' || verdict === 'changes') stateText = `Round ${r} 退回修改（CHANGES_REQUESTED）`
   else if (phase === 'rework-submit') stateText = `Round ${r} 返工待审`
   else if (phase === 'head-update') stateText = `Round ${r} 提交更新待审`
@@ -408,6 +410,8 @@ export function hydratePrTemplateBody({
   latestStatusPhase = '',
   round = 1,
   reworkSummary = '',
+  criteriaStage = '',
+  criteriaProjection = null,
 } = {}) {
   if (rawBody) assertNoAsciiControlChars(String(rawBody), 'PR rawBody')
   const shortHead = String(currentHead ?? '').slice(0, 7) || 'unknown'
@@ -465,7 +469,9 @@ export function hydratePrTemplateBody({
     }
     return []
   })()
-  const criteriaProgress = renderCriteriaProgressChecklist(primaryCriteria)
+  const resolvedStage = criteriaStage || (ledger?.status === 'merged' ? 'merged' : (ledger?.reviewPassed === true ? 'review_passed' : (latestStatusPhase === 'rework-submit' ? 'reworked' : 'submitted')))
+  const criteriaProj = criteriaProjection ?? projectCriteriaLifecycleState({ stage: resolvedStage, criteria: primaryCriteria, round, headSha: currentHead })
+  const criteriaProgress = renderCriteriaProgressChecklist(criteriaProj)
   const effectiveImpl = String(implementerDisplay ?? actorDisplay ?? '').trim()
   const implFragment = effectiveImpl ? `，实施人：${effectiveImpl}` : ''
   const summaryText = [

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-29T11:23:52.527Z",
+  "installedAt": "2026-11-29T11:46:03.878Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -376,7 +376,7 @@
       "sha256": "b7b4f1f871094fbd2b2ab3777522bef4534e4562844e998091dbdf37abd6e942"
     },
     "lib/issue-template-hydrate.mjs": {
-      "sha256": "1d345509185e3efc453c58701d51a604643ee62bbd47494f4a6fc4a78c3995fa"
+      "sha256": "f370f6f513e6dd6153b31a00e6d656b6581e0d4deb75dc3623e3689f4e3cf3ba"
     },
     "lib/ledger.mjs": {
       "sha256": "271e955fea060592ce5054dc7b258cf40c2eaff2c49b25b92f1c7563079d47b4"

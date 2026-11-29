@@ -406,18 +406,17 @@ export function hydrateIssueBody(repoRoot, kind = 'feature', fields = {}, opts =
       parts.push(rawExplicit)
     }
     md = parts.join('\n\n')
-  } else {
-    if (rawExplicit && !md.includes(rawExplicit)) {
-      const stripped = md.trimEnd()
-      md = stripped ? `${stripped}\n\n${rawExplicit}` : rawExplicit
-    }
-    if (sec.docRefs && !docRefsMatched) {
-      const nextStepIdx = md.search(/^##\s+\[NEXT STEP\]/m)
-      const docRefSec = `## 关联的设计产物\n\n${sec.docRefs}`
-      md = nextStepIdx >= 0
-        ? `${md.slice(0, nextStepIdx).trimEnd()}\n\n${docRefSec}\n\n${md.slice(nextStepIdx).trimStart()}`
-        : `${md.trimEnd()}\n\n${docRefSec}`
-    }
+  } else if (rawExplicit && !md.includes(rawExplicit)) {
+    const stripped = md.trimEnd()
+    md = stripped ? `${stripped}\n\n${rawExplicit}` : rawExplicit
+  }
+
+  if (matchedCount > 0 && sec.docRefs && !docRefsMatched) {
+    const nextStepIdx = md.search(/^##\s+\[NEXT STEP\]/m)
+    const docRefSec = `## 关联的设计产物\n\n${sec.docRefs}`
+    md = nextStepIdx >= 0
+      ? `${md.slice(0, nextStepIdx).trimEnd()}\n\n${docRefSec}\n\n${md.slice(nextStepIdx).trimStart()}`
+      : `${md.trimEnd()}\n\n${docRefSec}`
   }
 
   if (effectiveFields.nextStep && !/\[NEXT STEP\]/.test(md)) {

@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { posixPath, readTextSafe } from './git.mjs'
-import { CUSTOM_DECL_REL } from './doc-frontmatter.mjs'
+import { CUSTOM_DECL_REL, stripDocFrontmatter } from './doc-frontmatter.mjs'
 import { resolveDocRequirements } from './doc-requirements.mjs'
 import { formatDocShapeSkippedBlock, resolveDocShapePolicy } from './doc-shape.mjs'
 import { renderDocTemplate } from './doc-template-render.mjs'
@@ -233,7 +233,7 @@ export function checkMermaidLabelWidth(text) {
 const CUSTOM_TEMPLATE_REL_CANDIDATES = CUSTOM_DECL_REL
 
 function extractCustomDocSections(rawTemplate, standardContent, { title, safeSlug, taskId }) {
-  const cleanRaw = String(rawTemplate ?? '').replace(/^---\n[\s\S]*?\n---\n*/m, '')
+  const cleanRaw = stripDocFrontmatter(rawTemplate)
   const existingH2 = new Set(
     [...String(standardContent ?? '').matchAll(/^##\s+(.+)$/gm)].map((m) => m[1].trim().toLowerCase()),
   )

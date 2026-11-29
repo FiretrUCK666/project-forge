@@ -13,8 +13,43 @@ export const ENV_FILE_RE = /^\.env(?:\..+)?$/i
 export const NPMRC_CREDENTIAL_RE = /(?:_authToken|_auth|_password|\/\/[^/\s]+\/:|\btoken\s*=|\bsecret\s*=)/i
 
 export const TEST_FIXTURE_PATH_RE = /(?:^|\/)(?:tests?|specs?|__tests__|fixtures?|examples?|__mocks__|testdata)(?:\/|$)/i
+export const COLOCATED_TEST_FILE_RE = /\.(?:test|spec)\.[A-Za-z0-9]+$/i
 const ENV_PLACEHOLDER_VAL_RE = /^(?:$|""|''|<[^>\n]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|(?:x+|dummy|mock|fake|placeholder|example|sample|test|changeme|replace_me|todo|none|null|true|false|\d+|localhost|127\.0\.0\.1)|(?:https?|postgres(?:ql)?|mysql|redis|mongodb):\/\/(?:[^@/\s]+@)?(?:localhost|127\.0\.0\.1|example\.com)\b[^\s]*|(?:your|my|test|demo|sample|fake|dummy|placeholder|example|mock|changeme|local|dev)[_-][a-z0-9_.-]+|[a-z0-9_.-]+[_-](?:placeholder|example|sample|dummy|mock|fake|test))$/i
 const ENV_SENSITIVE_KEY_RE = /(?:secret|token|password|passwd|pwd|api[_-]?key|private[_-]?key|auth|credential|access[_-]?key)/i
+const PEM_BEGIN_RE = /-----BEGIN (?:RSA |EC |OPENSSH |DSA |[A-Z ]*)?PRIVATE KEY-----/
+const PEM_END_RE = /-----END (?:RSA |EC |OPENSSH |DSA |[A-Z ]*)?PRIVATE KEY-----/
+
+/** 判定相对路径是否属于测试目录、夹具目录或并置单测文件（`*.test.*`/`*.spec.*`）。 */
+export function isTestFixturePath(relPath) {
+  const norm = String(relPath ?? '').replace(/\\/g, '/')
+  return TEST_FIXTURE_PATH_RE.test(norm) || COLOCATED_TEST_FILE_RE.test(norm)
+}
+
+function isTruncatedPlaceholderPem(contentText, line, relPath) {
+  if (typeof contentText !== 'string' || !contentText) return false
+  const norm = String(relPath ?? '').replace(/\\/g, '/')
+  const base = norm.split('/').pop() ?? ''
+  const isFixtureOrDevEnv = isTestFixturePath(norm) || /^\.env\.(?:test|mock|fixture|development|dev)(?:\..+)?$/i.test(base)
+  if (!isFixtureOrDevEnv) return false
+  if (PEM_END_RE.test(contentText)) return false
+  const expanded = contentText.replace(/\r\n/g, '\n').replace(/\\n/g, '\n')
+  const match = PEM_BEGIN_RE.exec(expanded)
+  if (!match) return false
+  const tail = expanded.slice(match.index + match[0].length)
+  const tailLines = tail.split('\n')
+  let bodyLen = 0
+  for (const raw of tailLines) {
+    const clean = raw.trim().replace(/^['"`+,\s]+|['"`,;\s]+$/g, '')
+    if (!clean) {
+      if (bodyLen > 0) break
+      continue
+    }
+    if (!/^[A-Za-z0-9+/=]+$/.test(clean)) break
+    bodyLen += clean.length
+    if (bodyLen >= 64) return false
+  }
+  return bodyLen < 64 && PEM_BEGIN_RE.test(String(line ?? ''))
+}
 
 export const SECRET_CONTENT_PATTERNS = Object.freeze([
   { label: 'GitHub classic token', zhLabel: 'GitHub 令牌', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/ },
@@ -40,26 +75,27 @@ export function isDynamicPemTemplateLine(line) {
   return /-----BEGIN\b[^\n]*PRIVATE KEY-----/.test(s) && /\$\{[^}]+\}/.test(s)
 }
 
-/** 匹配单行凭据正文，自动豁免含 `${...}` 插值的动态 PEM 模板表达。 */
-export function matchSecretContentLine(line) {
+/** 匹配单行凭据正文，自动豁免含 `${...}` 插值的动态 PEM 模板表达与测试夹具中的截断 mock PEM 占位头。 */
+export function matchSecretContentLine(line, { contentText, relPath } = {}) {
   const s = String(line ?? '')
   const hits = []
   const dynPem = isDynamicPemTemplateLine(s)
   for (const pat of SECRET_CONTENT_PATTERNS) {
     if (pat.label === 'PEM private key block' && dynPem) continue
+    if (pat.label === 'PEM private key block' && isTruncatedPlaceholderPem(contentText, s, relPath)) continue
     if (pat.re.test(s)) hits.push(pat)
   }
   return hits
 }
 
 /**
- * 判定 `.env*` 测试夹具是否为无害占位文件：
- * 仅当位于测试/夹具路径（或 `.env.test`）且正文可读、未命中真实秘钥并均为占位值时返回 `harmless: true`。
+ * 判定 `.env*` 测试夹具或本地开发环境文件是否为无害占位文件：
+ * 仅当位于测试/夹具/并置单测路径（或 `.env.test`/`.env.development`）且正文可读、未命中真实秘钥并均为占位值时返回 `harmless: true`。
  */
 export function classifyEnvFixture(relPath, contentText) {
   const norm = String(relPath ?? '').replace(/\\/g, '/')
   const base = norm.split('/').pop() ?? ''
-  const isTestFixture = TEST_FIXTURE_PATH_RE.test(norm) || /^\.env\.(?:test|mock|fixture)(?:\..+)?$/i.test(base)
+  const isTestFixture = isTestFixturePath(norm) || /^\.env\.(?:test|mock|fixture|development|dev)(?:\..+)?$/i.test(base)
   if (!isTestFixture || typeof contentText !== 'string') {
     return { isTestFixture, harmless: false }
   }
@@ -67,7 +103,7 @@ export function classifyEnvFixture(relPath, contentText) {
   for (const raw of lines) {
     const line = raw.trim()
     if (!line || line.startsWith('#')) continue
-    if (matchSecretContentLine(line).length > 0) {
+    if (matchSecretContentLine(line, { contentText, relPath: norm }).length > 0) {
       return { isTestFixture: true, harmless: false }
     }
     const eq = line.indexOf('=')

@@ -8,7 +8,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync, rmSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
-import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import {
   DOC_FRONTMATTER_KEY_ORDER, docIsoDate, isSharedMasterPrd,
   parseDocFrontmatter, serializeDocFrontmatter, syncPlanDocBodyMeta, updateDocFrontmatter,
@@ -24,7 +24,7 @@ import {
 import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { collectTaskLivenessBuckets, resolveTaskContext, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import {
-  detectDeclaredRepo, isVerifiedTier, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveRemoteTarget,
+  detectDeclaredRepo, isVerifiedTier, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveProviderHint, resolveRemoteTarget,
 } from '../../lib/platform.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { markTriageConsumed } from '../../lib/session-state.mjs'
@@ -308,17 +308,14 @@ export async function handleCleanup(opts, roots) {
   }
   const hasTrackedRemotePr = Boolean(cl.needGhApi || ledger.prNumber != null)
   if (ledger.role === 'contributor-fork' && hasTrackedRemotePr && cl.prState === 'OPEN' && (!keepRemoteBr || !keepLocalBr)) {
-    process.stderr.write(`BLOCKED_OPEN_FORK_PR: contributor-fork 关联上游 PR #${ledger.prNumber ?? '?'} 仍为 OPEN，硬锁拒绝删除 Fork 分支。\n`)
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_OPEN_FORK_PR', reason: `contributor-fork 关联上游 PR #${ledger.prNumber ?? '?'} 仍为 OPEN，硬锁拒绝删除 Fork 分支。`, exitCode: EXIT.FACT })
   }
   if (cl.downstreamStackedPrs.length > 0 && (!keepRemoteBr || !keepLocalBr)) {
-    process.stderr.write(`BLOCKED_STACKED_PR: 存在以 ${ledger.branch} 为 base 的下游开放 PR，拒绝删除分支。\n`)
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_STACKED_PR', reason: `存在以 ${ledger.branch} 为 base 的下游开放 PR，拒绝删除分支。`, exitCode: EXIT.FACT })
   }
   const dirtyWt = worktreesToRemove.find((w) => w.dirty)
   if (dirtyWt && !opts.force) {
-    process.stderr.write(`BLOCKED_DIRTY_WORKTREE: 工作树 ${dirtyWt.path} 存在未提交改动，拒绝自动移除。\n`)
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_DIRTY_WORKTREE', reason: `工作树 ${dirtyWt.path} 存在未提交改动，拒绝自动移除。`, exitCode: EXIT.FACT })
   }
 
   const resolvedBase = ledger.baseBranch || await resolveDefaultBranch(roots.mainRoot, { strict: true })
@@ -400,8 +397,8 @@ export async function handleStatus(opts, roots) {
     const readySlices = scanUnstartedReadySlices(roots.mainRoot, active)
     const wavePlan = buildMultiTaskWavePlan([...active, ...readySlices])
     const fastCfg = roots.isGit ? readGitConfigFast(roots.gitDir, { systemMap: false }) : null
-    const topo = parseRemotesTopology(fastCfg?.remoteText ?? '')
     const first = active[0] ?? null
+    const topo = parseRemotesTopology(fastCfg?.remoteText ?? '', { providerHint: resolveProviderHint({ ledger: first }) })
     const inferredProvider = first?.providerId ?? (topo.origin ? topo.providerId : 'none')
     const inferredRole = first?.role ?? (topo.origin
       ? (topo.upstream && topo.upstream.repoSlug !== topo.origin.repoSlug

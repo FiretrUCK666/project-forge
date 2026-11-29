@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 
 import { EXIT } from '../../lib/exit-codes.mjs'
-import { assertNoAsciiControlChars } from '../../lib/cli.mjs'
+import { assertNoAsciiControlChars, emitBlockedOutput } from '../../lib/cli.mjs'
 import { slugify } from '../../lib/docs.mjs'
 import { formatWorkTitle } from '../../lib/escalation.mjs'
 import { extractPlanDocContext, validateIssueBodyQuality } from '../../lib/issue-quality.mjs'
@@ -143,8 +143,14 @@ export async function createIssueForStart({
   roots, state, role, providerId, prelimTaskId, caseType, opts = {},
 }) {
   if (!['maintainer', 'local-only', 'generic-git'].includes(role)) {
-    process.stderr.write(`BLOCKED_CREATE_ISSUE_ROLE: --create-issue 仅支持 maintainer、local-only 或 generic-git 创建新工单（当前 role=${role}）。\n`)
-    return { exitCode: EXIT.FACT, blocked: true }
+    const blk = emitBlockedOutput({
+      opts,
+      code: 'BLOCKED_CREATE_ISSUE_ROLE',
+      reason: `--create-issue 仅支持 maintainer、local-only 或 generic-git 创建新工单（当前 role=${role}）。`,
+      exitCode: EXIT.FACT,
+      extra: { role },
+    })
+    return { ...blk, blocked: true }
   }
   const targetCtx = buildTargetRepoContext(role, state.remoteUrls ?? {}, state.declaredRepo, null, { cwd: roots.mainRoot, providerHint: providerId })
   const { targetRepo } = targetCtx

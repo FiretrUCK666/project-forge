@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { buildContextBrief, extractDocBriefSeeds, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { formatAttribution } from '../../lib/docs.mjs'
 import { buildSliceGraph } from '../../lib/doc-slice-graph.mjs'
@@ -369,8 +369,7 @@ export async function handleClaim(opts, roots) {
   const isTakeover = Boolean(opts.takeover)
   const takeoverReason = String(opts.reason ?? '').trim()
   if (isTakeover && !takeoverReason) {
-    process.stderr.write('BLOCKED_TAKEOVER_REASON_REQUIRED: --takeover 必须同时传入 --reason "<接管原因>"。\n')
-    return { exitCode: EXIT.FACT }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_TAKEOVER_REASON_REQUIRED', reason: '--takeover 必须同时传入 --reason "<接管原因>"。', exitCode: EXIT.FACT })
   }
   if (isTakeover && !isValidActorName(opts.agent)) {
     const msg = 'BLOCKED_MISSING_ACTOR: --takeover 接管认领必须显式指定合法 --agent <id>，禁止匿名回退旧实施者。'

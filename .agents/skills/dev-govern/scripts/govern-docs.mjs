@@ -10,6 +10,10 @@ import { dirname, join, resolve } from 'node:path'
 
 import { resolveAvailableSkills } from '../../lib/cli.mjs'
 import {
+  OPTIONAL_PATH_PREFIX_RE, OPTIONAL_PATH_SUFFIX_RE, isPlaceholderRepoPath, splitClaimWords,
+} from '../../lib/doc-facts.mjs'
+import { stripDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
+import {
   buildDocFilename, checkMermaidLabelWidth, docDateTag, isManagedPlanDoc, parseDocFilename,
   parseDocFrontmatter, renderStandardDocTemplate,
 } from '../../lib/docs.mjs'
@@ -18,6 +22,7 @@ import { collectAncestorsDagFast, readHeadFast, resolveGitDirFast } from '../../
 import { readDecisions, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import { CODE_EXT_RE, isTestOrFixtureFile, matchGlob } from '../../lib/static-gates.mjs'
 import { checkTddStructure } from '../../lib/tdd-structure.mjs'
+import { measureAgentsManagedBreakdown } from '../../lib/tool-owned.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, addFinding, readTextStrictInfo } from './govern-checks.mjs'
 import {
   checkEvergreenAuthorityDocs, discoverCodeModules, discoverEvergreenAuthorityDocs, markdownTargetExists,
@@ -67,31 +72,33 @@ function findPrimaryReadmeRel(repoRoot) {
   }
 }
 
-function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch, findings) {
+function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch, findings, decisions = new Set()) {
   const paths = new Set()
   const branches = new Set()
+  const exemptTddDefault = decisions instanceof Set && (decisions.has('tdd-authority') || decisions.has('no-tdd'))
 
   const extractRepoPath = (token) => {
-    const raw = String(token ?? '').trim().replace(/^['"]|['"]$/g, '')
+    const raw = String(token ?? '').trim().replace(/^['"]|['"]$/g, '').replace(/^(?:\.\/)+/, '')
     if (!raw || !raw.includes('/')) return undefined
     if (/^(?:https?:|mailto:|\/|[A-Za-z]:[\\/]|<.*>$)/.test(raw)) return undefined
     if (/[<>*?]/.test(raw) || raw.endsWith('/')) return undefined
+    if (isPlaceholderRepoPath(raw)) return undefined
     if (!REPO_PATH_EXT_RE.test(raw)) return undefined
     return raw
   }
 
-  const optionalSuffixRe = /^\s*[（(]\s*(?:若存在|如存在|如果存在|可选|按需|if\s+(?:it\s+)?exists?|optional)[^）)]*[）)]/i
-  const optionalPrefixRe = /(?:若存在|如存在|如果存在|可选|optional|if\s+exists?)\s*[:：]?\s*$/i
+  const decisionsHeadingIdx = agentsText.search(/^##\s+取舍\b/m)
   const requiredPaths = new Set()
   const optionalPaths = new Set()
 
   for (const m of agentsText.matchAll(/`([^`\n]+)`/g)) {
     const tok = m[1].trim()
     const matchIdx = m.index ?? 0
+    if (decisionsHeadingIdx >= 0 && matchIdx >= decisionsHeadingIdx) continue
     const before = agentsText.slice(Math.max(0, matchIdx - 24), matchIdx)
     const after = agentsText.slice(matchIdx + m[0].length, matchIdx + m[0].length + 28)
-    const isOptional = optionalSuffixRe.test(after) || optionalPrefixRe.test(before)
-    for (const word of tok.split(/\s+/)) {
+    const isOptional = OPTIONAL_PATH_SUFFIX_RE.test(after) || OPTIONAL_PATH_PREFIX_RE.test(before)
+    for (const word of splitClaimWords(tok)) {
       const p = extractRepoPath(word)
       if (!p) continue
       if (isOptional) optionalPaths.add(p)
@@ -103,11 +110,12 @@ function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch
   for (const p of optionalPaths) if (requiredPaths.has(p)) paths.add(p)
 
   for (const block of agentsText.matchAll(/```[a-zA-Z]*\n([\s\S]*?)```/g)) {
+    if (decisionsHeadingIdx >= 0 && (block.index ?? 0) >= decisionsHeadingIdx) continue
     for (const line of block[1].split('\n')) {
       const clean = line.replace(/\s+#.*$/, '').trim()
       if (!clean || clean.startsWith('#')) continue
       for (const bm of clean.matchAll(/\bgit\s+(?:switch|checkout)\s+([A-Za-z0-9][A-Za-z0-9._/-]*)/g)) branches.add(bm[1])
-      for (const word of clean.split(/\s+/)) {
+      for (const word of splitClaimWords(clean)) {
         const p = extractRepoPath(word)
         if (p) paths.add(p)
       }
@@ -115,6 +123,7 @@ function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch
   }
 
   for (const p of [...paths].sort()) {
+    if (exemptTddDefault && p === 'docs/TDD.md') continue
     if (!existsSync(join(repoRoot, p))) {
       addFinding(findings, {
         id: `docs.agents-stale-path.${p}`,
@@ -365,7 +374,7 @@ function tddShellReasons(text) {
     reasons.push(`还留着 ${placeholders.length} 个未填的模板占位符（${placeholders.slice(0, 3).join('、')}）`)
   }
   // 去掉前置 frontmatter 与空行后再数：模板的前几行大多是 YAML，不算正文。
-  const body = raw.replace(/^---\n[\s\S]*?\n---\n/, '')
+  const body = stripDocFrontmatter(raw)
   const meaningful = body.split('\n').filter((line) => line.trim() && !/^\s*<!--/.test(line))
   if (meaningful.length <= 4) {
     reasons.push(`正文只有 ${meaningful.length} 行非空内容`)
@@ -404,12 +413,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
       action: 'Create AGENTS.md with Dev Profile and repository invariants.',
     })
   } else {
-    const bytes = Buffer.byteLength(agentsInfo.text, 'utf8')
-    let managedBytes = 0
-    for (const mb of agentsInfo.text.matchAll(/<!--\s*project-forge:\s*begin\b[^>]*-->[\s\S]*?<!--\s*project-forge:\s*end\b[^>]*-->/g)) {
-      managedBytes += Buffer.byteLength(mb[0], 'utf8')
-    }
-    const customBytes = Math.max(0, bytes - managedBytes)
+    const { bytes, managedBytes, customBytes } = measureAgentsManagedBreakdown(agentsInfo.text)
     if (managedBytes > AGENTS_WARN_BYTES) {
       addFinding(findings, {
         id: 'docs.agents-over-30kb',
@@ -438,7 +442,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
         action: 'Keep AGENTS.md compact by trimming obsolete notes and linking to docs/TDD.md.',
       })
     }
-    checkAgentsPathsAndRefs(repoRoot, agentsInfo.text, devProfile, defaultBranch, findings)
+    checkAgentsPathsAndRefs(repoRoot, agentsInfo.text, devProfile, defaultBranch, findings, decisions)
     if (!scopeRel && rawAgentsMeta.hasHighRiskKey && Array.isArray(devProfile['high-risk']) && devProfile['high-risk'].length > 0) {
       for (const rawPat of devProfile['high-risk']) {
         const pat = String(rawPat ?? '').trim()

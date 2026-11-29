@@ -8,18 +8,19 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { buildMergeComments, formatAttribution, formatChangeRef } from '../../lib/docs.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { evaluateRemoteChecks } from '../../lib/gate-truth.mjs'
 import { detectInProgressGitOp, gitRun, gitStatusPorcelainZ, resolveDefaultBranch, samePath, withMergeLock } from '../../lib/git.mjs'
 import { enforceSlotBoundary, resolveHostMode } from '../../lib/harness-context.mjs'
 import { readGitConfigFast, readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
-import { collectImplementerHistory, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
+import { resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
 import {
-  detectDeclaredRepo, parseRemoteUrls, parseRemotesTopology, probeForWrite, resolveIdentityLayers,
+  detectDeclaredRepo, parseRemoteUrls, parseRemotesTopology, probeForWrite, resolveIdentityLayers, resolveProviderHint,
 } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
+import { collectAllImplementerActors } from '../../lib/sandbox-scope.mjs'
 import { classifyDoorType, detectGateWeakening, gitDiffRawEntriesAndText, matchGlob } from '../../lib/static-gates.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { syncLocalDefaultBranchAfterMerge } from '../../lib/task-backend-local.mjs'
@@ -94,8 +95,8 @@ export async function syncMergedIssuesAndEscalations({
         body: issBody,
         statePayload,
       }))
-      mergeComments.push({ target: `Issue #${iss}`, ...issCmt })
-      if (!issCmt.ok) syncFailures.push({ target: `Issue #${iss}`, phase: 'merge', error: issCmt.reason || issCmt.error || 'comment_failed' })
+      mergeComments.push({ target: `Issue #${iss}`, targetKind: 'issue', number: iss, ...issCmt })
+      if (!issCmt.ok) syncFailures.push({ target: `Issue #${iss}`, targetKind: 'issue', number: iss, phase: 'merge', error: issCmt.reason || issCmt.error || 'comment_failed' })
 
       const labelsToRemove = closeGuard.shouldClose
         ? MERGE_STALE_LABELS
@@ -184,8 +185,8 @@ export async function syncMergedIssuesAndEscalations({
       }
     } catch (err) {
       const msg = err?.message ?? String(err)
-      mergeComments.push({ target: `Issue #${iss}`, ok: false, reason: msg })
-      syncFailures.push({ target: `Issue #${iss}`, phase: 'merge', error: msg })
+      mergeComments.push({ target: `Issue #${iss}`, targetKind: 'issue', number: iss, ok: false, reason: msg })
+      syncFailures.push({ target: `Issue #${iss}`, targetKind: 'issue', number: iss, phase: 'merge', error: msg })
     }
   }
 
@@ -213,7 +214,7 @@ export async function syncMergedIssuesAndEscalations({
         body: escBody,
         statePayload: { ...statePayload, escalatedResolved: true },
       }))
-      mergeComments.push({ target: `Escalated Issue #${escNum}`, ...escCmt })
+      mergeComments.push({ target: `Escalated Issue #${escNum}`, targetKind: 'issue', number: escNum, ...escCmt })
       await removeLabelsBestEffort(backend, { repo, taskId, number: escNum, labels: MERGE_STALE_LABELS })
       const escBodyOk = await syncIssueSummaryBody(backend, {
         repo,
@@ -230,8 +231,8 @@ export async function syncMergedIssuesAndEscalations({
       issueCloseDecisions.push({ issue: escNum, action: 'closed', reason: 'escalated-e2e-resolved' })
     } catch (err) {
       const msg = err?.message ?? String(err)
-      mergeComments.push({ target: `Escalated Issue #${escNum}`, ok: false, reason: msg })
-      syncFailures.push({ target: `Escalated Issue #${escNum}`, phase: 'merge', error: msg })
+      mergeComments.push({ target: `Escalated Issue #${escNum}`, targetKind: 'issue', number: escNum, ok: false, reason: msg })
+      syncFailures.push({ target: `Escalated Issue #${escNum}`, targetKind: 'issue', number: escNum, phase: 'merge', error: msg })
     }
   }
 }
@@ -278,6 +279,8 @@ export async function syncPostMergeTargets({
     : { taskId, action: 'merged', branch: ledger.branch, reviewerId: effectiveReviewer ?? null }
 
   if (includePrComment && ledger.prNumber) {
+    const prPrefix = backend?.prRefPrefix ?? '#'
+    const prTargetLabel = `${prPrefix === '!' ? 'MR' : 'PR'} ${prPrefix}${ledger.prNumber}`
     try {
       const prCmt = judgeCommentOutcome(await backend.postComment({
         repo,
@@ -286,13 +289,13 @@ export async function syncPostMergeTargets({
         body: prCommentBody,
         statePayload: baseStatePayload,
       }))
-      mergeComments.push({ target: `PR #${ledger.prNumber}`, ...prCmt })
-      if (!prCmt.ok) syncFailures.push({ target: `PR #${ledger.prNumber}`, phase: 'merge', error: prCmt.reason || prCmt.error || 'comment_failed' })
+      mergeComments.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, ...prCmt })
+      if (!prCmt.ok) syncFailures.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, phase: 'merge', error: prCmt.reason || prCmt.error || 'comment_failed' })
       await removeLabelsBestEffort(backend, { repo, number: ledger.prNumber, labels: MERGE_STALE_LABELS, isPr: true })
     } catch (err) {
       const msg = err?.message ?? String(err)
-      mergeComments.push({ target: `PR #${ledger.prNumber}`, ok: false, reason: msg })
-      syncFailures.push({ target: `PR #${ledger.prNumber}`, phase: 'merge', error: msg })
+      mergeComments.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, ok: false, reason: msg })
+      syncFailures.push({ target: prTargetLabel, targetKind: 'pr', number: ledger.prNumber, phase: 'merge', error: msg })
     }
   }
 
@@ -337,14 +340,12 @@ export async function assertPreMergeGates({
   mainRoot, gitDir, taskId, ledger, opts = {}, profile: preProfile = null, backend = null, targetRepo = null,
 } = {}) {
   if (ledger.role === 'contributor-fork') {
-    process.stderr.write('BLOCKED_FORK_CANNOT_MERGE: contributor-fork 无权合并上游仓库 PR，请等待上游维护者合并。\n')
-    return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_FORK_CANNOT_MERGE' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_FORK_CANNOT_MERGE', reason: 'contributor-fork 无权合并上游仓库 PR，请等待上游维护者合并。', exitCode: EXIT.FACT })
   }
   if (ledger.role === 'clone-readonly' || ledger.role === 'undetermined') {
-    process.stderr.write(`BLOCKED_ROLE_CANNOT_MERGE: 当前身份为 ${ledger.role}，不允许执行合并。\n`)
-    return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_ROLE_CANNOT_MERGE' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_ROLE_CANNOT_MERGE', reason: `当前身份为 ${ledger.role}，不允许执行合并。`, exitCode: EXIT.FACT })
   }
-  const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, opts, 'merge')
+  const sbGuard = guardSandboxPreSubmitOrFinalize(ledger, { ...opts, repoRoot: mainRoot }, 'merge')
   if (!sbGuard.ok) return { ok: false, exitCode: sbGuard.exitCode, code: sbGuard.code }
 
   const implRoot = ledger.worktreePath ? resolve(mainRoot, ledger.worktreePath) : mainRoot
@@ -372,20 +373,15 @@ export async function assertPreMergeGates({
   const op = await detectInProgressGitOp(implRoot, { statusEntries: stZ.entries })
   if (op.inProgress) throw new Error(`BLOCKED_GIT_CONFLICT_IN_PROGRESS: 工作区正处于 ${op.op} 冲突状态，请先解决冲突`)
   if (stZ.entries.length > 0) {
-    process.stderr.write('BLOCKED_DIRTY_WORKTREE: 实施工作区存在未提交改动，请先提交并验证后再执行 merge。\n')
-    return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_DIRTY_WORKTREE' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_DIRTY_WORKTREE', reason: '实施工作区存在未提交改动，请先提交并验证后再执行 merge。', exitCode: EXIT.FACT })
   }
   if (ledger.planning === true || ledger.status === 'planning') {
-    const msg = `BLOCKED_PLAN_NOT_READY: 任务 ${taskId} 仍处于规划阶段（planning），请先批准规划并运行 flow.mjs start --task ${taskId} 转入实施后再合并。`
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_PLAN_NOT_READY', taskId }, null, 2)}\n`)
-    process.stderr.write(`${msg}\n`)
-    return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_PLAN_NOT_READY' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_PLAN_NOT_READY', reason: `任务 ${taskId} 仍处于规划阶段（planning），请先批准规划并运行 flow.mjs start --task ${taskId} 转入实施后再合并。`, exitCode: EXIT.FACT, extra: { taskId } })
   }
 
   const currentHead = headRes.ok ? headRes.stdout.trim() : null
   if (!ledger.verifiedHead || (currentHead && ledger.verifiedHead !== currentHead) || ledger.lastVerifyExitCode !== 0) {
-    process.stderr.write('BLOCKED_NOT_VERIFIED: 合并前必须有匹配当前 HEAD 的实证通过记录。\n')
-    return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_NOT_VERIFIED' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_NOT_VERIFIED', reason: '合并前必须有匹配当前 HEAD 的实证通过记录。', exitCode: EXIT.FACT })
   }
 
   const stackDefault = ledger.stackTargetBase || ledger.baseBranch || await resolveDefaultBranch(mainRoot, { strict: true })
@@ -447,8 +443,7 @@ export async function assertPreMergeGates({
   const stopLossActive = Boolean(ledger.lastReview?.stopLossTriggered || lastRound?.stopLossTriggered)
   const humanApprovedUnlock = Boolean(opts['human-approved'] || ledger.humanApprovedStopLoss)
   if (stopLossActive && !humanApprovedUnlock) {
-    process.stderr.write('BLOCKED_STOP_LOSS_ESCALATE: 独立审查已触发停损升级（STOP_LOSS_ESCALATE），须人类裁决后带 --human-approved --reason "..." 放行。\n')
-    return { ok: false, exitCode: EXIT.HUMAN, code: 'BLOCKED_STOP_LOSS_ESCALATE' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_STOP_LOSS_ESCALATE', reason: '独立审查已触发停损升级（STOP_LOSS_ESCALATE），须人类裁决后带 --human-approved --reason "..." 放行。', exitCode: EXIT.HUMAN })
   }
   if (stopLossActive && opts['human-approved']) {
     // 解锁停损是放行点里最重的一个：它让「连续两轮同一阻塞项」或「三轮未收口」的结论
@@ -478,43 +473,31 @@ export async function assertPreMergeGates({
   }
 
   const normActor = (v) => String(v ?? '').trim().toLowerCase().replace(/^@/, '')
-  const implementerSet = new Set([
-    ...collectImplementerHistory(ledger),
-    ledger.claimedBy,
-    ledger.agent,
-    ledger.implementerId,
-  ].map(normActor).filter(Boolean))
+  const implementerSet = new Set(collectAllImplementerActors(ledger).map(normActor).filter(Boolean))
   const callerActor = normActor(opts['reviewer-id'] ?? opts.agent ?? opts.actor ?? opts.reviewer)
   const allowSingleSessionSelf = resolveHostMode(opts) === 'single-session' && Boolean(opts['human-approved'])
   const requiresReview = hasDevReview && (policy.independentReviewRequired || (policy.riskTier !== 'low' && (rounds.length > 0 || Boolean(ledger.lastReview))))
   if (callerActor && !allowSingleSessionSelf && (requiresReview || (hasDevReview && Number(ledger.caseType ?? 3) >= 2) || Boolean(opts['reviewer-id'])) && implementerSet.has(callerActor)) {
-    const msg = `BLOCKED_SELF_MERGE: 实施者（${callerActor}）禁止自合并自己实施或认领的任务，须由独立审查者或调度者执行 flow.mjs merge。`
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_SELF_MERGE', actor: callerActor, taskId }, null, 2)}\n`)
-    process.stderr.write(`${msg}\n`)
-    return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_SELF_MERGE' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_SELF_MERGE', reason: `实施者（${callerActor}）禁止自合并自己实施或认领的任务，须由独立审查者或调度者执行 flow.mjs merge。`, exitCode: EXIT.FACT, extra: { actor: callerActor, taskId } })
   }
   if (requiresReview) {
     const revNorm = normActor(effectiveReviewer)
     if (!revNorm || implementerSet.has(revNorm)) {
-      process.stderr.write(`BLOCKED_REQUIRES_INDEPENDENT_REVIEW: 触碰高风险路径或需要独立审查（hits=${highRiskHits.join(',') || `case ${ledger.caseType}`}），必须存在 reviewerId !== implementerId 的独立审查 PASS 记录。\n`)
-      return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_REQUIRES_INDEPENDENT_REVIEW' }
+      return emitBlockedOutput({ opts, code: 'BLOCKED_REQUIRES_INDEPENDENT_REVIEW', reason: `触碰高风险路径或需要独立审查（hits=${highRiskHits.join(',') || `case ${ledger.caseType}`}），必须存在 reviewerId !== implementerId 的独立审查 PASS 记录。`, exitCode: EXIT.FACT })
     }
     if (!stopLossActive) {
       if (ledger.reviewPassed !== true) {
-        process.stderr.write(`BLOCKED_REVIEW_NOT_PASSED: 独立审查未通过（reviewPassed=${ledger.reviewPassed}）。\n`)
-        return { ok: false, exitCode: EXIT.FACT, code: 'BLOCKED_REVIEW_NOT_PASSED' }
+        return emitBlockedOutput({ opts, code: 'BLOCKED_REVIEW_NOT_PASSED', reason: `独立审查未通过（reviewPassed=${ledger.reviewPassed}）。`, exitCode: EXIT.FACT })
       }
       const closureCheck = validateReviewRecordClosure({ ledger, lastRound, policy, hasDevReview, stopLossActive })
       if (!closureCheck.ok) {
-        process.stderr.write(`${closureCheck.code}: ${closureCheck.reason}\n`)
-        return { ok: false, exitCode: closureCheck.exitCode ?? EXIT.FACT, code: closureCheck.code }
+        return emitBlockedOutput({ opts, code: closureCheck.code, reason: closureCheck.reason, exitCode: closureCheck.exitCode ?? EXIT.FACT })
       }
     }
   }
 
   if (profile.mergeAuthority === 'human' && !opts['human-approved']) {
-    process.stderr.write('BLOCKED_HUMAN_MERGE_AUTHORITY: 项目「取舍」声明了 merge-authority: human，请经人类确认后附加 --human-approved。\n')
-    return { ok: false, exitCode: EXIT.HUMAN, code: 'BLOCKED_HUMAN_MERGE_AUTHORITY' }
+    return emitBlockedOutput({ opts, code: 'BLOCKED_HUMAN_MERGE_AUTHORITY', reason: '项目「取舍」声明了 merge-authority: human，请经人类确认后附加 --human-approved。', exitCode: EXIT.HUMAN })
   }
 
   const shaGate = validatePreMergeShaAndWorktree({
@@ -573,7 +556,7 @@ async function runHandleMergeLocked(opts, roots) {
   const fastCfg = roots.gitDir ? readGitConfigFast(roots.gitDir) : null
   const remoteRes = fastCfg ? { ok: true, stdout: fastCfg.remoteText } : await gitRun(roots.mainRoot, ['remote', '-v'])
   const remoteUrls = parseRemoteUrls(remoteRes.stdout)
-  const topology = parseRemotesTopology(remoteRes.stdout)
+  const topology = parseRemotesTopology(remoteRes.stdout, { providerHint: resolveProviderHint({ ledger }) })
   const declaredRepo = detectDeclaredRepo(roots.mainRoot)
   const targetCtx = buildTargetRepoContext(ledger.role, remoteUrls, declaredRepo, topology, { cwd: roots.mainRoot, providerHint: ledger.providerId })
   const originFull = targetCtx.targetRepo ?? targetCtx.originFull
@@ -638,7 +621,7 @@ async function runHandleMergeLocked(opts, roots) {
       const delNext = ['请在宿主 MCP 完成合并并回读 state=MERGED 后，再向人展示待清理清单。']
       if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, mergeDelegated: mergeRes }, delNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
       else {
-        process.stdout.write(`无直连 GitHub 凭据，已生成合并代理载荷：${JSON.stringify(mergeRes.jsonPayload)}\n`)
+        process.stdout.write(`无直连远端托管平台 API 凭据（provider=${effectiveProviderId}），已生成合并代理载荷：${JSON.stringify(mergeRes.jsonPayload)}\n`)
         printNextStep(delNext, { repoRoot: roots.mainRoot })
       }
       return { exitCode: EXIT.OK }
@@ -646,7 +629,9 @@ async function runHandleMergeLocked(opts, roots) {
     if (!mergeRes.ok || !mergeRes.merged) {
       const detail = mergeRes.headMismatch ? `409 HEAD 漂移(${mergeRes.error ?? ''})`
         : (mergeRes.mergeBlocked ? `405 合并受阻(${mergeRes.error ?? ''})` : (mergeRes.state ?? mergeRes.error))
-      throw new Error(`PR #${ledger.prNumber} 合并或回读确认 MERGED 失败（${detail}）`)
+      const prPrefix = backend?.prRefPrefix ?? '#'
+      const prLabel = `${prPrefix === '!' ? 'MR' : 'PR'} ${prPrefix}${ledger.prNumber}`
+      throw new Error(`${prLabel} 合并或回读确认 MERGED 失败（${detail}）`)
     }
     if (!opts._ghProbe) {
       await syncLocalDefaultBranchAfterMerge({ mainRoot: roots.mainRoot, gitDir: roots.gitDir, remote: pushRemote, baseBranch, fetch: true })
@@ -742,8 +727,13 @@ async function runHandleMergeLocked(opts, roots) {
     // 回告没发出去必须看得见：静默吞掉等于对外部提案人一声不吭地合了单。
     for (const u of unreported) {
       process.stdout.write(`回告未发出：${u.target}（${u.reason}）\n`)
-      const num = String(u.target).replace(/^[^#]*#/, '')
-      process.stdout.write(`  补发命令：node .agents/skills/dev-flow/scripts/flow.mjs issue comment --issue ${num} --body "<回告正文>"\n`)
+      const isPrTarget = u.targetKind === 'pr' || /^(?:PR|MR)\s*[#!]/i.test(String(u.target ?? ''))
+      if (isPrTarget) {
+        process.stdout.write(`  补发提示：请在远端托管平台页面为 ${u.target} 补发合并回告评论。\n`)
+      } else {
+        const num = u.number ?? String(u.target).replace(/^[^#]*#/, '')
+        process.stdout.write(`  补发命令：node .agents/skills/dev-flow/scripts/flow.mjs issue comment --issue ${num} --body "<回告正文>"\n`)
+      }
     }
     printCleanupChecklistText(checklist)
     printNextStep(mergeNext, { repoRoot: roots.mainRoot })

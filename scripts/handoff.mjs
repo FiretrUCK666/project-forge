@@ -102,10 +102,15 @@ function isLockfileName(name) {
 }
 
 function isNonEngineeringLargeAsset(rel) {
-  const norm = String(rel ?? '').replace(/\\/g, '/')
+  const norm = String(rel ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!norm) return false
+  if (isForgeOwnedPath(norm) || /^AGENTS\.md$/i.test(norm) || /^(?:docs|references|templates|\.github)\//i.test(norm)) {
+    return false
+  }
   if (/\.(?:svg|map|min\.[^/]+|geojson|topojson|sarif|har|jsonl|ndjson|snap)$/i.test(norm)) return true
+  if (/(?:^|\/)(?:openapi|swagger)[^/]*\.ya?ml$/i.test(norm) || /\.generated\.[^/]+$/i.test(norm)) return true
   if (/(?:^|\/)(?:assets|static|public|data|locales|i18n|fixtures|testdata|__snapshots__|snapshots|schemas)(?:\/|$)/i.test(norm)
-    && /\.(?:json|txt|ya?ml)$/i.test(norm)) {
+    && /\.(?:json|txt|ya?ml|csv|xml|html|css|sql)$/i.test(norm)) {
     return true
   }
   return /\.json$/i.test(norm) && !/(?:^|\/)\.pf-manifest\.json$/i.test(norm)
@@ -492,7 +497,20 @@ export function toText(result) {
   }
 
   if (result.clean) {
-    lines.push('没找到任何本 skill 留下的东西。这个项目是干净的。')
+    if (result.truncated) {
+      const cov = result.scanCoverage ?? {}
+      lines.push('已扫到的范围里没找到本 skill 痕迹，但**这一趟未扫全（`truncated=true`）**——`--verify` 会因此返回 3，不可视为完全干净。')
+      const details = [
+        cov.skippedLarge ? `超大工程文件=${cov.skippedLarge}` : null,
+        cov.unreadable ? `不可读=${cov.unreadable}` : null,
+        cov.depthLimited ? `超深度目录=${cov.depthLimited}` : null,
+        cov.skippedLargeAssets ? `非工程大资产已跳过=${cov.skippedLargeAssets}` : null,
+        cov.skippedVendoredLarge ? `第三方大文件已跳过=${cov.skippedVendoredLarge}` : null,
+      ].filter(Boolean)
+      if (details.length > 0) lines.push(`扫描覆盖明细：${details.join('，')}。`)
+    } else {
+      lines.push('没找到任何本 skill 留下的东西。这个项目是干净的。')
+    }
     if (result.kitManifest) {
       const km = result.kitManifest
       lines.push('')

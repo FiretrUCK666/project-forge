@@ -105,8 +105,14 @@ const ECOSYSTEM_SPECS = [
       const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {}
       s.packageScripts = [...new Set([...(s.packageScripts ?? []), ...Object.keys(scripts)])]
       const runPrefix = s.packageManager === 'npm' ? 'npm run' : s.packageManager
-      s.commands.install = s.packageManager === 'npm' && existsSync(join(root, 'package-lock.json'))
-        ? 'npm ci' : `${s.packageManager} install`
+      const hasNodeLockfile = ECOSYSTEM_MANIFEST_BY_KIND.node.lockfiles.some((lf) => existsSync(join(root, lf)))
+      const hasNodeDeps = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(
+        (k) => pkg[k] && typeof pkg[k] === 'object' && Object.keys(pkg[k]).length > 0,
+      ) || Boolean(pkg.workspaces && (Array.isArray(pkg.workspaces) ? pkg.workspaces.length > 0 : Object.keys(pkg.workspaces).length > 0))
+      if (hasNodeDeps || hasNodeLockfile) {
+        s.commands.install = s.packageManager === 'npm' && existsSync(join(root, 'package-lock.json'))
+          ? 'npm ci' : `${s.packageManager} install`
+      }
       if (scripts.build) s.commands.build = `${runPrefix} build`
       if (scripts.typecheck) s.commands.typecheck = `${runPrefix} typecheck`
       if (scripts.lint) s.commands.lint = `${runPrefix} lint`

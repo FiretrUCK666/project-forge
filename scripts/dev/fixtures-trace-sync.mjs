@@ -382,7 +382,7 @@ export function registerTraceSyncCases(cases) {
       return `有 prUrl 时标题应省略重复 #N 且正文仅出现一次裸 prUrl 供原生富展开：\n${firstIssueBody}`
     }
     const noUrlIssueBody = headUpdate.issueCommentBodyFor(10)
-    if (!noUrlIssueBody.includes('· #77') || noUrlIssueBody.includes('[#77](')) {
+    if (!noUrlIssueBody.includes('- **关联 PR**：#77') || noUrlIssueBody.includes('[#77](')) {
       return `无 prUrl 时应渲染纯 #N：\n${noUrlIssueBody}`
     }
     const gitlabSubmit = buildSubmitComments({

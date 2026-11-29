@@ -10,6 +10,7 @@ import { join } from 'node:path'
 
 import { hasDotGitInAncestors } from '../../kit/skills/lib/git-fast.mjs'
 import { DEFAULT_HIGH_RISK_PATHS, defaultHighRiskPaths } from '../../kit/skills/lib/profile.mjs'
+import { summarizeSkillDescription } from '../../kit/skills/lib/skill-discovery.mjs'
 import * as protocol from './protocol.mjs'
 import { ECO_COMMANDS_SHOWN_PER_KIND } from './render.mjs'
 
@@ -243,7 +244,7 @@ export function customSkillsBlock(facts) {
   if (custom.length === 0) return ''
   return custom
     .map((s) => {
-      const detail = s.description || s.summary
+      const detail = summarizeSkillDescription(s.description || s.summary || '', 120)
       const skillMdPath = s.path.endsWith('/SKILL.md') ? s.path : `${s.path}/SKILL.md`
       return detail
         ? `- \`${skillMdPath}\`（\`${s.name}\`）：${detail}`

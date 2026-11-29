@@ -219,7 +219,7 @@ export function auditSecurity(files, trackedSet, findings, opts = {}) {
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx]
       if (!secretsArePlaceholders) {
-        for (const pat of matchSecretContentLine(line)) {
+        for (const pat of matchSecretContentLine(line, { contentText: info.text, relPath: f.rel })) {
           addFinding(findings, {
             id: `sec.token.${f.rel}:${idx + 1}`,
             category: 'security',

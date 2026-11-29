@@ -148,6 +148,15 @@ export function hasUnmergedIndexFast(wtGitDir) {
   return parsed ? parsed.unmerged : null
 }
 
+function extractPorcelainV2Path(tok, spaceCount) {
+  let pos = -1
+  for (let s = 0; s < spaceCount; s += 1) {
+    pos = tok.indexOf(' ', pos + 1)
+    if (pos < 0) return ''
+  }
+  return tok.slice(pos + 1)
+}
+
 /** 解析 `git status --porcelain=v2 --branch -z` 输出。 */
 export function parsePorcelainV2BranchZ(buf) {
   const tokens = Buffer.isBuffer(buf) ? buf.toString('utf8').split('\0') : String(buf ?? '').split('\0')
@@ -155,6 +164,7 @@ export function parsePorcelainV2BranchZ(buf) {
   let branch = null
   let dirty = 0
   const conflicts = []
+  const files = []
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i]
     if (!tok) continue
@@ -166,14 +176,23 @@ export function parsePorcelainV2BranchZ(buf) {
       branch = val || null
     } else if (!tok.startsWith('#')) {
       dirty += 1
-      if (tok.startsWith('u ')) {
-        const parts = tok.split(' ')
-        const file = parts.slice(10).join(' ')
-        if (file) conflicts.push(file)
+      if (tok.startsWith('1 ')) {
+        const file = extractPorcelainV2Path(tok, 8)
+        if (file) files.push(file)
+      } else if (tok.startsWith('2 ')) {
+        const file = extractPorcelainV2Path(tok, 9)
+        if (file) files.push(file)
+        if (i + 1 < tokens.length && tokens[i + 1]) files.push(tokens[i + 1])
+        i += 1
+      } else if (tok.startsWith('u ')) {
+        const file = extractPorcelainV2Path(tok, 10)
+        if (file) { conflicts.push(file); files.push(file) }
+      } else if (tok.startsWith('? ')) {
+        const file = tok.slice(2)
+        if (file) files.push(file)
       }
-      if (tok.startsWith('2 ')) i += 1
     }
   }
   if (branch === '(detached)' && !head) branch = null
-  return { head, branch, dirty, conflicts }
+  return { head, branch, dirty, conflicts, files }
 }

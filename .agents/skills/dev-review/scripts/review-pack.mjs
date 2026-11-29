@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-import { flushAndExit, parseStandardCli, withNextSteps } from '../../lib/cli.mjs'
+import { flushAndExit, formatNextStepLines, parseStandardCli, withNextSteps } from '../../lib/cli.mjs'
 import { projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { evaluateCoupledSync, parseCoupledSyncRules } from '../../lib/docs.mjs'
@@ -179,8 +179,8 @@ async function prepareReviewTargetContext(roots, opts, { syncSlot = true } = {})
             nextSteps: dirtyCheck.nextSteps, error: dirtyCheck.message,
           },
           textLines: [
-            dirtyCheck.code, `Worktree : ${dirtyCheck.targetRoot}`, `Reason   : ${dirtyCheck.message}`, '',
-            '[NEXT STEP]', ...dirtyCheck.nextSteps.map((s) => `  - ${s}`),
+            dirtyCheck.code, `Worktree : ${dirtyCheck.targetRoot}`, `Reason   : ${dirtyCheck.message}`,
+            ...formatNextStepLines(dirtyCheck.nextSteps, { repoRoot: mainRoot }),
           ],
         }),
       }
@@ -463,11 +463,11 @@ async function main(argv = process.argv.slice(2)) {
               `  - [${h.category}] ${h.file}: ${h.reason}`,
               ...h.excerpt.map((e) => `      ${e}`),
             ]),
-            '',
-            '[NEXT STEP]',
-            '  1. Read-only inspect the flagged diff above; DO NOT mount deps or execute tests/scripts.',
-            '  2. Ask a human maintainer for explicit sign-off.',
-            '  3. Only if approved, re-run with `--human-approved-exec --reason "<原因>"` and isolate installs using `--ignore-scripts`.',
+            ...formatNextStepLines([
+              '1. Read-only inspect the flagged diff above; DO NOT mount deps or execute tests/scripts.',
+              '2. Ask a human maintainer for explicit sign-off.',
+              '3. Only if approved, re-run with `--human-approved-exec --reason "<原因>"` and isolate installs using `--ignore-scripts`.',
+            ], { repoRoot: mainRoot }),
           ]
           process.stdout.write(`${lines.join('\n')}\n`)
         }
@@ -588,8 +588,8 @@ async function main(argv = process.argv.slice(2)) {
         `Missing  : ${empiricalGate.missingSteps.length > 0 ? empiricalGate.missingSteps.join(', ') : (empiricalGate.artifactBlock ? empiricalGate.artifactBlock.code : 'restore verification required')}`,
         ...(reviewContext.affectedBusinessFlows.length > 0 ? [`Flows    : ${reviewContext.affectedBusinessFlows.slice(0, 4).join(' ; ')}`] : []),
         `Strategy : ${reviewContext.empiricalTaskOrder.strategy}`,
-        `Exit Code: ${EXIT.FACT}`, '', '[NEXT STEP]',
-        ...empiricalGate.unblockCommands.map((c, idx) => `  ${idx + 1}. ${c}`),
+        `Exit Code: ${EXIT.FACT}`,
+        ...formatNextStepLines(empiricalGate.unblockCommands.map((c, idx) => `${idx + 1}. ${c}`), { repoRoot: mainRoot }),
       ]
       return emitGateBlock({ opts, code: blockCode, payload, textLines })
     }

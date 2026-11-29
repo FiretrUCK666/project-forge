@@ -10,7 +10,7 @@ import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { resolveAvailableSkills } from '../../lib/cli.mjs'
+import { formatNextStepLines, resolveAvailableSkills } from '../../lib/cli.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { artifactPathsOf, evaluateObservationSubstance, validateArtifactsAndVisual } from '../../lib/empirical-artifacts.mjs'
@@ -20,13 +20,50 @@ import {
   posixPath, readJsonSafe, samePath, sha256File, sha256Text, updateJsonLockedSync,
 } from '../../lib/git.mjs'
 import { nextReviewRound, sanitizeTaskId } from '../../lib/ledger.mjs'
-import { applyTargetPlaceholder } from '../../lib/profile.mjs'
+import { applyTargetPlaceholder, isProfileExplicitNone } from '../../lib/profile.mjs'
 import { appendGovernSignal } from '../../lib/signals.mjs'
 import { buildE2eDiagnosticPacket, scoreExecutionResult, validateE2eEvidenceText } from '../../lib/workflow-policy.mjs'
 import { EXIT } from './review-diff.mjs'
 
 export function sanitizeCmdTemplate(rawCmd) {
   return applyTargetPlaceholder(String(rawCmd ?? '').trim(), null, { stripIfMissing: true }) ?? ''
+}
+
+/** 判定 Dev Profile 或自动探测命令中是否存在真实可执行测试命令（非 `none`），供故障注入门禁与终审单源共用。 */
+export function hasRealTestCommandsInProfile(profile = {}, autoCommands = []) {
+  if (Array.isArray(autoCommands) && autoCommands.some((c) => Boolean(sanitizeCmdTemplate(c)))) return true
+  if (!profile || typeof profile !== 'object') return false
+  const pairs = [
+    ['full-test', 'fullTest'],
+    ['merge-gate', 'mergeGate'],
+    ['quick-test', 'quickTest'],
+  ]
+  for (const [kebab, camel] of pairs) {
+    if (isProfileExplicitNone(profile, kebab)) continue
+    const arr = Array.isArray(profile[kebab]) ? profile[kebab] : []
+    if (arr.some((raw) => Boolean(sanitizeCmdTemplate(raw)) && !/^none$/i.test(String(raw).trim()))) return true
+    const scalar = profile[camel]
+    if (typeof scalar === 'string' && scalar.trim() && !/^none$/i.test(scalar.trim())) return true
+  }
+  return false
+}
+
+/** 单源解析故障注入豁免原因，杜绝对高风险变更误报 `'low-risk-no-runtime-checks'`。 */
+export function resolveFaultExemptReason({
+  isEmptyDiff = false,
+  isLowRiskPureDoc = false,
+  policyFaultRequired = false,
+  smokeExplicitNone = false,
+  hasTestableRuntimeChecks = false,
+  runtimeTouched = false,
+  smokeRequired = false,
+} = {}) {
+  if (isEmptyDiff) return 'empty-diff'
+  if (isLowRiskPureDoc) return 'low-risk-pure-doc'
+  if (!policyFaultRequired) return 'policy-fault-not-required'
+  if (!(runtimeTouched || smokeRequired)) return 'no-runtime-files-touched'
+  if (smokeExplicitNone && !hasTestableRuntimeChecks) return 'smoke-explicit-none-no-test-commands'
+  return null
 }
 
 export function collectDevProfileEmpiricalCmds(devProfile = {}, { scopedGate = null } = {}) {
@@ -579,10 +616,10 @@ export function checkUntrustedBeforeExec({ opts, task, mode, headSha, prNo, rece
         'BLOCKED_UNTRUSTED_HAZARD',
         `Scope    : ${headSha}`,
         ...hazards.map((h) => `  - [${h.category}] ${h.file}: ${h.reason}`),
-        '',
-        '[NEXT STEP]',
-        '  1. Inspect flagged diff read-only before running any commands.',
-        '  2. Ask a human maintainer for explicit approval (--human-approved-exec).',
+        ...formatNextStepLines([
+          '1. Inspect flagged diff read-only before running any commands.',
+          '2. Ask a human maintainer for explicit approval (--human-approved-exec).',
+        ], { repoRoot: reviewRoot }),
       ],
     }
   }
@@ -607,9 +644,7 @@ export function checkUntrustedBeforeExec({ opts, task, mode, headSha, prNo, rece
         'BLOCKED_UNTRUSTED_HAZARD',
         `PR       : #${prDisplay} (HEAD ${headSha})`,
         `Reason   : ${msg}`,
-        '',
-        '[NEXT STEP]',
-        `  - node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${prDisplay} --untrusted-scan`,
+        ...formatNextStepLines([`node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${prDisplay} --untrusted-scan`], { repoRoot: reviewRoot }),
       ],
     }
   }

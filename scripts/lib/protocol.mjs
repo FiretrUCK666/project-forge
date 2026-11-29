@@ -52,6 +52,7 @@ import {
   AGENTS_MANAGED_MAX_BYTES as _AGENTS_MANAGED_MAX_BYTES,
   AGENTS_MAX_BYTES as _AGENTS_MAX_BYTES,
   AGENTS_WARN_BYTES as _AGENTS_WARN_BYTES,
+  measureAgentsManagedBreakdown,
 } from '../../kit/skills/lib/tool-owned.mjs'
 
 export {
@@ -61,10 +62,12 @@ export {
   AGENTS_WARN_BYTES,
   KIT_SKILL_MAX_BYTES,
   KIT_SKILL_WARN_BYTES,
+  USER_FILL_REGION_IDS,
   hasRealContent,
   isToolOwnedPath,
   isToolSkeletonFile,
   isUserExtensionSlot,
+  measureAgentsManagedBreakdown,
   normalizeRelPath,
   projectOwnedPaths,
   TOOL_OWNED_PREFIXES,
@@ -273,18 +276,9 @@ export function parseBeginMark(rest) {
   return { id: m[1].trim(), customized: true }
 }
 
-/** 统一分解 `AGENTS.md` 受管区字节与用户自定义正文字节（单源供 survey/compose/review 共享）。 */
-export function measureAgentsBytes(text, fileName = 'AGENTS.md') {
-  const raw = String(text ?? '').replace(/\r\n/g, '\n')
-  const bytes = Buffer.byteLength(raw, 'utf8')
-  const { regions } = markerRegions(raw, fileName)
-  const lines = raw.split('\n')
-  let managedBytes = 0
-  for (const r of regions) {
-    if (r.customized) continue
-    managedBytes += Buffer.byteLength(lines.slice(r.start, r.end + 1).join('\n'), 'utf8')
-  }
-  const customBytes = Math.max(0, bytes - managedBytes)
+/** 统一分解 `AGENTS.md` 受管区字节与用户自定义正文字节（单源供 survey/compose/review/govern 共享）。 */
+export function measureAgentsBytes(text) {
+  const { bytes, managedBytes, customBytes } = measureAgentsManagedBreakdown(text)
   const totalOversize = bytes > _AGENTS_MAX_BYTES
   const managedOversize = managedBytes > _AGENTS_MANAGED_MAX_BYTES
   const customOversize = !managedOversize && totalOversize
@@ -296,7 +290,7 @@ export function measureAgentsBytes(text, fileName = 'AGENTS.md') {
     managedOversize,
     customOversize,
     oversize: managedOversize,
-    warn: !managedOversize && !customOversize && bytes >= _AGENTS_WARN_BYTES && bytes <= _AGENTS_MAX_BYTES,
+    warn: !managedOversize && !customOversize && (managedBytes >= 22528 || (bytes >= _AGENTS_WARN_BYTES && managedBytes >= 20480)),
   }
 }
 
@@ -348,7 +342,7 @@ export { isMacMetadataName as isMacOsMetadata, isMacOsJunkPath as isMacOsMetadat
 /** 受管套件清单相对路径。 */
 export const PF_MANIFEST_REL = '.agents/skills/.pf-manifest.json'
 
-/** 对外产物层严禁出现的非 GitHub 托管平台或旧式版本库字样。 */
+/** 对外产物层严禁出现的非 GitHub 托管平台或旧式版本库字样（多方言内核路径按 `MULTI_FORGE_CORE_RE` 隔离豁免）。 */
 export const FORBIDDEN_PLATFORM_RE = new RegExp(
   '\\b(?:' + [
     'Git' + 'Lab',

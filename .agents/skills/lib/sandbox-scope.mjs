@@ -175,6 +175,44 @@ export function registerImplementer(ledger, { actor, writeScope = [], phase = 's
   }
 }
 
+/** 单源聚合任务声明的全部写域（`files`/`scopeFiles`/`writeScope`/`implementers[].writeScope`）。 */
+export function collectTaskDeclaredScope(task) {
+  if (!task || typeof task !== 'object') return []
+  const scopes = []
+  if (Array.isArray(task.files)) scopes.push(...task.files)
+  if (Array.isArray(task.scopeFiles)) scopes.push(...task.scopeFiles)
+  if (Array.isArray(task.writeScope)) scopes.push(...task.writeScope)
+  else if (typeof task.writeScope === 'string' && task.writeScope.trim()) scopes.push(task.writeScope)
+  if (Array.isArray(task.implementers)) {
+    for (const imp of task.implementers) {
+      if (imp && Array.isArray(imp.writeScope)) scopes.push(...imp.writeScope)
+    }
+  }
+  return normalizeWriteScope(scopes)
+}
+
+/** 单源聚合任务历史与当前全部实施者标识（`previousImplementers`/`implementers[]`/`claimedBy`/`agent`/`implementerId`）。 */
+export function collectAllImplementerActors(ledger) {
+  if (!ledger || typeof ledger !== 'object') return []
+  const out = []
+  const seen = new Set()
+  const push = (val) => {
+    const clean = String(val ?? '').trim()
+    const key = normActorKey(clean)
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    out.push(clean)
+  }
+  for (const prev of Array.isArray(ledger.previousImplementers) ? ledger.previousImplementers : []) push(prev)
+  for (const imp of Array.isArray(ledger.implementers) ? ledger.implementers : []) {
+    push(typeof imp === 'string' ? imp : imp?.actor)
+  }
+  push(ledger.claimedBy)
+  push(ledger.agent)
+  push(ledger.implementerId)
+  return out
+}
+
 /**
  * 判定当前调用是否属于沙箱/内环快检：
  * 仅在 verify 阶段且满足 sandboxMode === true 或 opts.inner === true 时返回 true；

@@ -4,6 +4,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块与 ../../lib/）。
  */
 
+import { formatNextStepLines } from '../../lib/cli.mjs'
 import { updateTaskLedgerSync } from '../../lib/ledger.mjs'
 import { gitRun } from '../../lib/git.mjs'
 import { readGitConfigFast } from '../../lib/git-fast.mjs'
@@ -132,9 +133,7 @@ export function emitIntakeRejectedBlock({ opts, exitCode, guard }) {
       `Sources  : ${guard.sources.map((s) => s.kind).join(', ')}`,
       `Reason   : ${guard.reason}`,
       `Exit Code: ${exitCode}`,
-      '',
-      '[NEXT STEP]',
-      `  - ${overrideHint}`,
+      ...formatNextStepLines([overrideHint], { repoRoot: opts?.repoRoot ?? null }),
     ]
     process.stdout.write(`${lines.join('\n')}\n`)
   }

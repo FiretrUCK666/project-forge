@@ -29,7 +29,7 @@ node "<本 skill 目录>/scripts/survey.mjs" <目标目录> [--probe-auth] [--ve
 | --- | --- |
 | `target` | 目标目录、规范名、是否可写；所有产物路径相对此根目录计算 |
 | `scale` | `effectiveFiles`（排除忽略与系统杂项后的真实文件数）；为 0 时触发空目录起步流程 |
-| `git` | `isRepoRoot`、`isBare`、`isShallow`、`commitsState`、`providerId`（`github` 或降级 `generic-git`）、`topology`（`0`/单/Fork/多远端 `remotes[]` 模型）与 `.git/pf-{local,fork,standalone}-mode` 标志 |
+| `git` | `isRepoRoot`、`isBare`、`isShallow`、`commitsState`、`providerId`（`HostingProvider` 注册表 5 方言适配器或降级 `generic-git`）、`topology`（`0`/单/Fork/多远端 `remotes[]` 模型）与 `.git/pf-{local,fork,standalone}-mode` 标志 |
 | `git.role` | 双轴五态身份：`local-only`（无远端或 `pf-local-mode`）、`maintainer`（与声明源一致且有写权限，或 `generic-git` 通用降级放行本地全流程）、`contributor-fork`（存在不同 `upstream` / Fork 仓 / `pf-fork-mode`）、`clone-readonly`（克隆他人正本且无写权限，**绝不误判为 maintainer**）、`undetermined`（缺依据，按保守贡献者处理） |
 | `git.auth` | `https`、`ssh`（含 443 回退与指纹未收录提示）、`apiChannel`、`details`、`remediationCmd`（协议错配修复命令；缺凭据时渲染三路线认证指引） |
 | `docs` | `readmes`（含双语及 `.rst`/无后缀 README）、`agents`、`agentsBytes`（超 `30720` 报异常、`24576` 预警）、`tdd`、`existingDesignDocs`（配合单源 `discoverEvergreenDocs` 支持可选 `evergreen-docs:`、Frontmatter `evergreen: true` 与入口链接三层纳管常青文档，避免双轨）、`nonStandardDocs`、`preservedForeignPlanDocs`（原样保留目标仓原生 `docs/{specs,todo}/*`）、`workflowFacts`（含 `.github/workflows` 与中立 CI `neutralCiConfigs`，明确拆分 `checkWorkflows` 与 `releaseWorkflows`）、`contributing`、`releasing`、`license` |

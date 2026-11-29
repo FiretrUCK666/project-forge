@@ -409,10 +409,10 @@ cases.push(['compose-agents.mjs：受管区超 24KB 硬阻断、自定义超 30K
 
     // 3. 分层预算反例（兼守护 I24）：受管区本身超 24576 字节时刷新必须退出 1 阻断写入
     const managedOversized = original.replace(
-      '<!-- project-forge: end 项目定位 -->',
-      `\n${'m'.repeat(26000)}\n<!-- project-forge: end 项目定位 -->`,
+      '<!-- project-forge: end 意图路由 -->',
+      `\n${'m'.repeat(26000)}\n<!-- project-forge: end 意图路由 -->`,
     )
-    if (managedOversized === original) return '测试前置替换未命中 项目定位 受管区末尾标记'
+    if (managedOversized === original) return '测试前置替换未命中 意图路由 受管区末尾标记'
     writeFileSync(agentsFile, managedOversized, 'utf8')
     const g3 = await runAbsAsync('scripts/compose-agents.mjs', [dir])
     if (g3.status === 0) return 'AGENTS.md 受管区超过 24576 字节时 compose-agents 没有报错阻断'

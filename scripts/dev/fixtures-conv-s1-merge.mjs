@@ -218,7 +218,11 @@ export function registerConvS1MergeCases(cases) {
       if (ver.res.exitCode !== 0) return `verify 失败：${ver.stderr}`
       await runAbsAsync('kit/skills/dev-review/scripts/review-pack.mjs', ['--task', 'm827', '--round', '1', '--reviewer-id', 'rev-m', '--json'], { cwd: dir })
       await runAbsAsync('kit/skills/dev-review/scripts/review-pack.mjs', ['check-empirical', '--task', 'm827', '--round', '1', '--json'], { cwd: dir })
+      const revWtApp = join(dir, '.worktrees/review-m827/src/app.mjs')
+      const origRevApp = readFileSync(revWtApp, 'utf8')
+      writeFileSync(revWtApp, 'export const val = 999\n', 'utf8')
       await runAbsAsync('kit/skills/dev-review/scripts/review-pack.mjs', ['check-fault', '--phase', 'fail', '--task', 'm827', '--round', '1', '--cmd', 'node -e "process.exit(1)"', '--json'], { cwd: dir })
+      writeFileSync(revWtApp, origRevApp, 'utf8')
       await runAbsAsync('kit/skills/dev-review/scripts/review-pack.mjs', ['check-fault', '--phase', 'restore', '--task', 'm827', '--round', '1', '--cmd', 'exit 0', '--json'], { cwd: dir })
       const revTok = await issueTokenFor(dir, 'm827', 1)
       const rec = await withQuietIo(() => handleRecord({

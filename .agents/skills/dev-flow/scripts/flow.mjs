@@ -9,7 +9,8 @@
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { flushAndExit, hasSkillSupport, parseStandardCli, printNextStep, validateCrossRepoTarget, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, flushAndExit, hasSkillSupport, parseStandardCli, printNextStep, validateCrossRepoTarget, withNextSteps } from '../../lib/cli.mjs'
+import { formatConcurrencyRadarLines } from '../../lib/concurrency-radar.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { isMainModule, resolveRepoRoots } from '../../lib/git.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
@@ -126,14 +127,20 @@ async function main(argv) {
 
   // 按子命令收窄：提审与返工分支的正文由脚本生成，不接受调用方传入 --body/--body-file/--comment（submit 放行 --note 作为返工说明）。
   if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || (sub !== 'submit' && opts.note !== undefined))) {
-    process.stderr.write('BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER: submit/rework 的提案正文由账本、模板与实证记录确定性生成，'
-      + '不接受 --body / --comment（rework 亦不接受 --note）。想改正文里的事实，就去改账本与实证记录本身；'
-      + '想改标题，用 --title。\n')
-    return EXIT.USAGE
+    return emitBlockedOutput({
+      opts,
+      code: 'BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER',
+      reason: 'submit/rework 的提案正文由账本、模板与实证记录确定性生成，不接受 --body / --comment（rework 亦不接受 --note）。想改正文里的事实，就去改账本与实证记录本身；想改标题，用 --title。',
+      exitCode: EXIT.USAGE,
+    }).exitCode
   }
   if (!CONTENT_BODY_SUBCOMMANDS.has(sub) && !GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined)) {
-    process.stderr.write(`BLOCKED_BODY_PARAM_ON_${String(sub ?? 'unknown').toUpperCase()}: 子命令 ${sub} 不写正文，不接受 --body。\n`)
-    return EXIT.USAGE
+    return emitBlockedOutput({
+      opts,
+      code: `BLOCKED_BODY_PARAM_ON_${String(sub ?? 'unknown').toUpperCase()}`,
+      reason: `子命令 ${sub} 不写正文，不接受 --body。`,
+      exitCode: EXIT.USAGE,
+    }).exitCode
   }
 
   const roots = await resolveRepoRoots(cli.targetDir)
@@ -174,6 +181,7 @@ async function main(argv) {
         if (data.inputs.issues.length > 1) process.stdout.write(`- 多 Issue 拓扑排序: ${data.inputs.issueGraph.orderedIssues.map((n) => `#${n}`).join(' -> ')}\n`)
         if ((data.inputs.milestones?.length ?? 0) > 0) process.stdout.write(`- 识别里程碑: ${data.inputs.milestones.map((m) => `#${m.number}`).join(', ')}\n`)
         for (const dw of data.driftWarnings ?? []) process.stdout.write(`- [提醒] ${dw.message}\n`)
+        for (const rl of formatConcurrencyRadarLines(data.concurrencyRadar)) process.stdout.write(`${rl}\n`)
         // 认不出来的输入不许静默丢弃：JSON 里有 `inputs.unknown`，正文这边也得说，
         // 否则不看 JSON 的人会以为「传了就用上了」。
         const unknownInputs = data.inputs?.unknown ?? []

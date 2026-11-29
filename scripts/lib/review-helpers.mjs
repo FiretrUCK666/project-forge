@@ -232,15 +232,22 @@ export function collectUnfilledReleaseNotes(root) {
   return empty
 }
 
+function normalizeEquivalentPkgDirFlags(text) {
+  return String(text ?? '')
+    .replace(/\bpnpm\s+(?:-C|--dir)(?:=|\s+)(\S+)/g, 'pnpm --dir $1')
+    .replace(/\bnpm\s+--prefix(?:=|\s+)(\S+)/g, 'npm --prefix $1')
+    .replace(/\byarn\s+--cwd(?:=|\s+)(\S+)/g, 'yarn --cwd $1')
+}
+
 export function collectStaleCommandsInfo(agentsText, facts) {
   if (!agentsText || !facts.commands || Object.keys(facts.commands).length === 0) return null
-  const agentsNorm = String(agentsText).replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ')
+  const agentsNorm = normalizeEquivalentPkgDirFlags(String(agentsText).replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' '))
   const declared = Object.values(facts.commands).filter((v) => typeof v === 'string' && v.trim())
   const missing = declared.filter((cmd) => {
     if (agentsText.includes(cmd)) return false
-    const normCmd = cmd.replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim()
+    const normCmd = normalizeEquivalentPkgDirFlags(cmd.replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim())
     if (agentsNorm.includes(normCmd)) return false
-    const segments = splitCommandSegments(cmd).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    const segments = splitCommandSegments(cmd).map((s) => normalizeEquivalentPkgDirFlags(s.replace(/\s+/g, ' ').trim())).filter(Boolean)
     if (segments.length > 1 && segments.every((seg) => agentsText.includes(seg) || agentsNorm.includes(seg))) return false
     return true
   })

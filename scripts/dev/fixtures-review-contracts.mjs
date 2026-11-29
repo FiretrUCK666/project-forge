@@ -491,7 +491,7 @@ cases.push(['Case 2 条款截断/全角/跨端回退与单源评论瘦身去噪�
       || remoteIssBody.includes('详见 PR #50')
       || remoteIssBody.includes('（待确认勾选）')
       || remoteIssBody.includes('PR #50')
-      || !remoteIssBody.includes('- **关联变更**：#50')) {
+      || !remoteIssBody.includes('- **关联 PR**：#50')) {
       return `远端 backend.getIssue 回退或 PR/Issue 全量证据对等断言失败：calls=${getIssueCalls}\nPR:\n${remotePrBody}\nISS:\n${remoteIssBody}`
     }
 

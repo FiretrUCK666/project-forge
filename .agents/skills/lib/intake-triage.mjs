@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { readPlanCritiqueEntrySync } from './critique-rounds.mjs'
 import { buildIntakeDecisionComments } from './doc-comments.mjs'
-import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
+import { parseDocFilename, parseDocFrontmatter, stripDocFrontmatter } from './doc-frontmatter.mjs'
 import { resolveApprovalBasis } from './plan-exit-gate.mjs'
 import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLock, writeJsonAtomic } from './git.mjs'
 import { parseBodyRelations, parsePfStateTags } from './github-parse.mjs'
@@ -412,7 +412,7 @@ function evaluateDuplicateCheck(repoRoot, { title, body, gitDir, closedIssues = 
   }).filter((d) => d.archived)
   for (const doc of archivedDocs) {
     const raw = doc.text ?? ''
-    const firstPara = raw.replace(/^---[\s\S]*?---\s*/, '').split(/\n\s*\n/).slice(0, 2).join(' ').slice(0, 300)
+    const firstPara = stripDocFrontmatter(raw).split(/\n\s*\n/).slice(0, 2).join(' ').slice(0, 300)
     candidates.push({ ref: doc.rel, path: doc.rel, title: String(doc.title ?? '').trim(), summary: firstPara, status: String(doc.data?.status ?? 'archived') })
   }
 

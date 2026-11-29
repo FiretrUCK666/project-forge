@@ -51,6 +51,15 @@ export {
   resolveIdentityLayers, summarizeCommitChecks,
 } from './github-client.mjs'
 
+/** 从账本/选中任务/环境变量单源提取有效托管方言提示（过滤 `none` 与 `generic-git`）。 */
+export function resolveProviderHint({ ledger = null, selectedTask = null, env = process.env } = {}) {
+  for (const raw of [ledger?.providerId, selectedTask?.providerId, env?.PF_PLATFORM_PROVIDER]) {
+    const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+    if (clean && clean !== 'none' && clean !== 'generic-git') return clean
+  }
+  return null
+}
+
 /** 兼容旧版远端 URL 映射视图（origin / upstream -> fetchUrl）。 */
 export function parseRemoteUrls(remoteOutput) {
   const urls = {}

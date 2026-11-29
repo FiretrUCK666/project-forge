@@ -249,17 +249,39 @@ export function checkCoreSubstantiveness(bodyText, docType) {
     const id = matchSectionId(blk.title)
     if (!id) continue
 
-    // 若同一章节内打包了 `- **本期不做**：...` 等子条目，先逐条核对子条目防躲避
-    for (const ln of blk.lines) {
+    // 若同一章节内打包了 `- **本期不做**：...` 等子条目，先逐条核对子条目防躲避（支持下方多行缩进子列表）
+    for (let li = 0; li < blk.lines.length; li += 1) {
+      const ln = blk.lines[li]
       if (ln.inFence) continue
       for (const itemSpec of INLINE_CHECK_LABELS) {
         const m = itemSpec.re.exec(ln.text.trim())
         if (!m) continue
         const tail = m[1].trim()
-        const tailClean = tail.replace(/<!--[\s\S]*?-->/g, '').trim()
+        let tailClean = tail.replace(/<!--[\s\S]*?-->/g, '').trim()
+        if (!tailClean) {
+          const parentIndent = ln.text.length - ln.text.trimStart().length
+          const childLines = []
+          for (let j = li + 1; j < blk.lines.length; j += 1) {
+            const sub = blk.lines[j]
+            if (sub.inFence) break
+            const subTrim = sub.text.trim()
+            if (!subTrim) {
+              if (childLines.length > 0) break
+              continue
+            }
+            const subIndent = sub.text.length - sub.text.trimStart().length
+            if (subIndent <= parentIndent) break
+            const cleanedChild = subTrim.replace(/<!--[\s\S]*?-->/g, '').trim()
+            if (cleanedChild) childLines.push(cleanedChild)
+          }
+          if (childLines.length > 0) tailClean = childLines.join('\n')
+        }
         const tailNoCode = stripMarkdownCodeSpans(tailClean)
         if (ANGLE_PLACEHOLDER_SINGLE_RE.test(tailNoCode) && !PLACEHOLDER_TEXT_RE.test(tailNoCode)) continue
-        if (isStubValue(tailClean)) {
+        const isMultilineStub = tailClean.includes('\n')
+          ? tailClean.split('\n').every((cl) => isStubValue(cl))
+          : isStubValue(tailClean)
+        if (isMultilineStub) {
           errors.push({
             code: 'DOC_STUB_PLACEHOLDER',
             line: ln.lineNo,

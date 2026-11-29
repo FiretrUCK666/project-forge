@@ -661,10 +661,19 @@ async function main(argv) {
       const docKindLow = String(fm.data?.kind ?? '').toLowerCase()
       const isSpecDoc = docKindLow === 'spec' || (!docKindLow && posixPath(res.file).includes('docs/specs/'))
       const specFlag = isSpecDoc ? ` --spec "${res.file}"` : ''
-      const startHint = `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case ${docKindLow === 'todo' ? 3 : 4}${specFlag}${issueNum ? ` --issue ${issueNum}` : ' [--issue <N> | --create-issue --title "<标题>"]'} --agent <agentId>`
+      const taskLedger = taskKey ? readTaskLedger(mainRoot, sanitizeTaskId(taskKey)) : null
+      const isSandboxPromote = Boolean(taskLedger?.sandboxMode === true || taskLedger?.status === 'sandbox-needs-spec')
+      const startHint = isSandboxPromote
+        ? `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${taskLedger.taskId ?? fm.data?.task_id ?? slugVal}${specFlag}`
+        : `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case ${docKindLow === 'todo' ? 3 : 4}${specFlag}${issueNum ? ` --issue ${issueNum}` : ' [--issue <N> | --create-issue --title "<标题>"]'} --agent <agentId>`
       if (res.status === 'approved' || res.status === 'active') res.nextStep = startHint
       const approveNext = res.nextStep
-        ? [{ skill: 'dev-flow', text: `规划已批准，移交 dev-flow 启动隔离工作区【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：${startHint}` }]
+        ? [{
+            skill: 'dev-flow',
+            text: isSandboxPromote
+              ? `沙箱 PoC 关联规划已批准，请执行晋升转入外环：${startHint}`
+              : `规划已批准，移交 dev-flow 启动隔离工作区【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：${startHint}`,
+          }]
         : []
       if (res.visualBrief?.htmlUri) res.showUserNotice = formatShowUserNotice({ stage: 'approve', brief: res.visualBrief })
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, approveNext, { repoRoot: mainRoot }), null, 2)}\n`)

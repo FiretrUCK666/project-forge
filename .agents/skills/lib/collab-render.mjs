@@ -2,7 +2,7 @@
  * collab-render.mjs —— PR / MR / Issue 单源协同渲染纯函数叶模块。
  *
  * 零内部依赖、零外部依赖（0 import，天然保证 SCC = 0），统一收口：
- * - `formatChangeRef`：五远端变更引用（裸 prUrl > 方言 #N/!N > 分支名，严禁 `PR #N` / `PR #null`）；
+ * - `formatChangeRef` / `formatLinkedChangeLine`：五远端变更引用（裸 prUrl > 方言 #N/!N > 分支名，严禁 `PR #N` / `PR #null`）与独立 `关联 PR` / `关联 MR` 行；
  * - `sanitizeLosslessCell` / `renderLosslessCriteriaTable`：两态（progress / review）无损条款表与原生 `<details>` 折叠；
  * - `formatStructuredCritique`：结构化解析 `plan_critique` 元数据；
  * - `truncateAtSemanticBoundary`：句末/分句语义截断（绝不截断行内代码反引号与 Markdown 链接）。
@@ -25,6 +25,18 @@ export function formatChangeRef({
   const cleanBranch = String(branch ?? '').trim()
   if (cleanBranch) return `分支 \`${cleanBranch}\``
   return ''
+}
+
+/** 唯一独立变更关联行原语：方言前缀 `!` 输出 `- **关联 MR**：${ref}`，其余输出 `- **关联 PR**：${ref}`；无有效引用返回空串，行尾零紧贴标点。 */
+export function formatLinkedChangeLine({
+  prNumber = null,
+  prUrl = null,
+  prRefPrefix = '#',
+} = {}) {
+  const ref = formatChangeRef({ prNumber, prUrl, prRefPrefix })
+  if (!ref) return ''
+  const label = String(prRefPrefix ?? '#').trim() === '!' ? '关联 MR' : '关联 PR'
+  return `- **${label}**：${ref}`
 }
 
 /** 无损安全化 Markdown 表格单元格：仅折行并转义未转义竖线，零字符硬截断。 */

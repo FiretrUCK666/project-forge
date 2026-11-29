@@ -85,14 +85,14 @@ function readCoreSettingsFast(commonDir, targetBranch) {
   }
 }
 
-function parseIndexFullFast(idxPath) {
+function parseIndexFullFast(idxPath, maxEntries = FAST_STATUS_MAX_ENTRIES) {
   let buf
   try { buf = readFileSync(idxPath) } catch { return null }
   if (buf.length < 32 || buf.toString('ascii', 0, 4) !== 'DIRC') return null
   const ver = buf.readUInt32BE(4)
   if (ver !== 2 && ver !== 3) return null
   const count = buf.readUInt32BE(8)
-  if (count > FAST_STATUS_MAX_ENTRIES) return null
+  if (count > maxEntries) return null
 
   const entries = []
   let off = 12
@@ -118,10 +118,24 @@ function parseIndexFullFast(idxPath) {
     const len = nul - off + 1
     off += (len + 7) & ~7
   }
+  while (off + 8 <= buf.length - 20) {
+    const sig = buf.toString('ascii', off, off + 4)
+    const extLen = buf.readUInt32BE(off + 4)
+    if (sig === 'TREE' && off + 8 + extLen <= buf.length - 20) {
+      const ext = buf.subarray(off + 8, off + 8 + extLen)
+      const nul = ext.indexOf(0)
+      const nl = nul === 0 ? ext.indexOf(10, 1) : -1
+      if (nl > 1 && !ext.subarray(1, nl).toString('ascii').startsWith('-') && nl + 21 <= ext.length) {
+        entries.rootTreeOid = ext.subarray(nl + 1, nl + 21).toString('hex')
+      }
+      break
+    }
+    off += 8 + extLen
+  }
   return entries
 }
 
-function collectHeadTreeMap(commonDir, treeSha, prefix = '', out = new Map()) {
+function collectHeadTreeMap(commonDir, treeSha, prefix = '', out = new Map(), maxEntries = FAST_STATUS_MAX_ENTRIES) {
   const obj = readGitObjectFast(commonDir, treeSha)
   if (!obj || obj.type !== 'tree') return null
   const buf = obj.bodyBuf
@@ -137,10 +151,10 @@ function collectHeadTreeMap(commonDir, treeSha, prefix = '', out = new Map()) {
     off = nul + 21
     const rel = prefix ? `${prefix}/${name}` : name
     if (mode === 0o40000) {
-      if (!collectHeadTreeMap(commonDir, shaHex, rel, out)) return null
+      if (!collectHeadTreeMap(commonDir, shaHex, rel, out, maxEntries)) return null
     } else {
       out.set(rel, { mode, shaHex })
-      if (out.size > FAST_STATUS_MAX_ENTRIES) return null
+      if (out.size > maxEntries) return null
     }
   }
   return out
@@ -580,4 +594,202 @@ export function readWorktreeListFast(mainRoot, gitCommonDir = null) {
     })
   }
   return items
+}
+
+function globPatternToRegex(pat, anchored) {
+  let out = ''
+  for (let i = 0; i < pat.length; i += 1) {
+    const ch = pat[i]
+    if (ch === '\\' && i + 1 < pat.length) {
+      out += pat[++i].replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    } else if (ch === '*') {
+      if (pat[i + 1] === '*') {
+        if (pat[i + 2] === '/') { out += '(?:.*/)?'; i += 2 }
+        else { out += '.*'; i += 1 }
+      } else {
+        out += '[^/]*'
+      }
+    } else if (ch === '?') {
+      out += '[^/]'
+    } else if (ch === '[') {
+      const close = pat.indexOf(']', i + 1)
+      if (close > i + 1) {
+        let cls = pat.slice(i + 1, close)
+        if (cls.startsWith('!')) cls = `^${cls.slice(1)}`
+        out += `[${cls}]`
+        i = close
+      } else {
+        out += '\\['
+      }
+    } else {
+      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    }
+  }
+  return new RegExp(anchored ? `^${out}$` : `(?:^|/)${out}$`)
+}
+
+function compileGlobIgnoreRules(repoRoot, commonDir) {
+  const rules = []
+  for (const file of [join(repoRoot, '.gitignore'), join(commonDir, 'info', 'exclude')]) {
+    const txt = readTextSafe(file)
+    if (!txt) continue
+    for (const rawLine of txt.split('\n')) {
+      const line = rawLine.replace(/\r$/, '').trim()
+      if (!line || line.startsWith('#')) continue
+      const negate = line.startsWith('!')
+      const body = negate ? line.slice(1) : line
+      if (!body) continue
+      const dirOnly = body.endsWith('/')
+      const trimmed = body.replace(/\/+$/, '')
+      if (!trimmed) continue
+      const anchored = trimmed.startsWith('/') || trimmed.includes('/')
+      const clean = trimmed.replace(/^\/+/, '')
+      try {
+        rules.push({ negate, dirOnly, re: globPatternToRegex(clean, anchored) })
+      } catch {
+        return null
+      }
+    }
+  }
+  return {
+    isIgnored: (rel, isDir) => {
+      let ignored = false
+      for (const r of rules) {
+        if (r.dirOnly && !isDir) continue
+        if (r.re.test(rel)) ignored = !r.negate
+      }
+      return ignored
+    },
+  }
+}
+
+/**
+ * 零子进程纯 Node 扫描工作树全部脏文件（覆盖 staged、unstaged 与 untracked），供并发雷达等热路径使用。
+ * 遇不支持的仓库特性（reftable/sha256/合并态/子模块/子目录 `.gitignore`/超大索引等）返回 `null` 交由 `git status` 回退。
+ */
+export function scanWorktreeDirtyFilesFast(repoRoot, { maxEntries = 4000 } = {}) {
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE) return null
+  const wtGitDir = resolveGitDirFast(repoRoot)
+  if (!wtGitDir) return null
+  const idxPath = join(wtGitDir, 'index')
+  const hasIndex = existsSync(idxPath)
+  if (hasIndex) {
+    const idxCount = readIndexEntryCountFast(idxPath)
+    if (idxCount === null || idxCount > maxEntries) return null
+  }
+  const cdTxt = readTextSafe(join(wtGitDir, 'commondir'))
+  const commonDir = cdTxt ? resolve(wtGitDir, cdTxt.trim()) : wtGitDir
+
+  if (existsSync(join(commonDir, 'reftable'))
+    || existsSync(join(wtGitDir, 'index.lock'))
+    || existsSync(join(wtGitDir, 'MERGE_HEAD'))
+    || existsSync(join(wtGitDir, 'REBASE_HEAD'))
+    || existsSync(join(wtGitDir, 'rebase-merge'))
+    || existsSync(join(wtGitDir, 'rebase-apply'))
+    || existsSync(join(wtGitDir, 'CHERRY_PICK_HEAD'))
+    || existsSync(join(wtGitDir, 'REVERT_HEAD'))
+    || existsSync(join(wtGitDir, 'BISECT_LOG'))
+    || existsSync(join(repoRoot, '.gitmodules'))) {
+    return null
+  }
+  const gaRule = readBlockingGitAttributes(repoRoot)
+  if (!gaRule || gaRule.alwaysBlock) return null
+  const infoAttrs = readTextSafe(join(commonDir, 'info', 'attributes'))
+  if (infoAttrs && infoAttrs.split('\n').some((l) => l.trim() && !l.trim().startsWith('#'))) return null
+
+  const headInfo = readHeadFast(wtGitDir, commonDir)
+  if (!headInfo) return null
+  const core = readCoreSettingsFast(commonDir, null)
+  if (!core) return null
+  const cfgTxt = readTextSafe(join(commonDir, 'config')) ?? ''
+  if (/^\s*objectformat\s*=\s*sha256\b/im.test(cfgTxt)) return null
+
+  const entries = hasIndex ? parseIndexFullFast(idxPath, maxEntries) : []
+  if (!entries) return null
+  if (gaRule.matchesAny(entries)) return null
+  let idxMtimeS = Math.floor(Date.now() / 1000)
+  if (hasIndex) {
+    try { idxMtimeS = Math.floor(lstatSync(idxPath).mtimeMs / 1000) } catch { return null }
+  }
+
+  let headMap = null
+  if (headInfo.oid) {
+    const headCommit = readGitObjectFast(commonDir, headInfo.oid)
+    if (!headCommit || headCommit.type !== 'commit') return null
+    const treeM = /^tree ([0-9a-f]{40})$/m.exec(headCommit.bodyBuf.toString('ascii', 0, Math.min(headCommit.bodyBuf.length, 128)))
+    if (!treeM) return null
+    if (!entries.rootTreeOid || entries.rootTreeOid !== treeM[1]) {
+      headMap = collectHeadTreeMap(commonDir, treeM[1], '', new Map(), maxEntries)
+      if (!headMap) return null
+    }
+  } else {
+    headMap = new Map()
+  }
+
+  const dirty = new Set()
+  const indexSet = new Set()
+  const trackedDirs = new Set()
+  for (const e of entries) {
+    if (e.path.includes('/') && e.path.endsWith('/.gitignore')) return null
+    indexSet.add(e.path)
+    let slash = e.path.indexOf('/')
+    while (slash > 0) {
+      trackedDirs.add(e.path.slice(0, slash))
+      slash = e.path.indexOf('/', slash + 1)
+    }
+    if (headMap) {
+      const he = headMap.get(e.path)
+      if (!he || he.mode !== e.mode || he.shaHex !== e.shaHex) { dirty.add(e.path); continue }
+    }
+    const abs = join(repoRoot, e.path)
+    let st
+    try { st = lstatSync(abs) } catch { dirty.add(e.path); continue }
+    if (!st.isFile() || st.isSymbolicLink() || st.size !== e.size) { dirty.add(e.path); continue }
+    if (core.filemode && ((st.mode & 0o111) ? 0o100755 : 0o100644) !== e.mode) { dirty.add(e.path); continue }
+    const safeCachedStat = Math.floor(st.mtimeMs / 1000) === e.mtimeS && Math.floor(st.ctimeMs / 1000) === e.ctimeS && e.mtimeS + 2 < idxMtimeS
+    if (!safeCachedStat) {
+      let fBuf
+      try { fBuf = readFileSync(abs) } catch { dirty.add(e.path); continue }
+      if (sha1Blob(fBuf) !== e.shaHex) {
+        if (!core.autocrlf || fBuf.subarray(0, 8192).includes(0) || !fBuf.includes(13)) { dirty.add(e.path); continue }
+        const blobObj = readGitObjectFast(commonDir, e.shaHex)
+        if (!blobObj || blobObj.type !== 'blob' || blobObj.bodyBuf.includes(13) || sha1Blob(stripCrLfBytes(fBuf)) !== e.shaHex) dirty.add(e.path)
+      }
+    }
+  }
+  if (headMap) {
+    for (const hp of headMap.keys()) if (!indexSet.has(hp)) dirty.add(hp)
+  }
+
+  const ig = compileGlobIgnoreRules(repoRoot, commonDir)
+  if (!ig) return null
+
+  const visitCap = maxEntries * 2
+  let visited = 0
+  const stack = [{ abs: repoRoot, rel: '' }]
+  while (stack.length > 0) {
+    const cur = stack.pop()
+    let dirEntries
+    try { dirEntries = readdirSync(cur.abs, { withFileTypes: true }) } catch { return null }
+    for (const de of dirEntries) {
+      if (de.name === '.git') { if (cur.rel !== '') return null; continue }
+      if (++visited > visitCap) return null
+      const rel = posixPath(cur.rel ? `${cur.rel}/${de.name}` : de.name)
+      if (de.isSymbolicLink()) {
+        if (!indexSet.has(rel) && !ig.isIgnored(rel, true)) dirty.add(rel)
+        continue
+      }
+      if (de.isDirectory()) {
+        if (ig.isIgnored(rel, true)) {
+          if (trackedDirs.has(rel)) return null
+          continue
+        }
+        stack.push({ abs: join(cur.abs, de.name), rel })
+      } else if (de.isFile()) {
+        if (cur.rel && de.name === '.gitignore') return null
+        if (!indexSet.has(rel) && !ig.isIgnored(rel, false)) dirty.add(rel)
+      }
+    }
+  }
+  return { ok: true, dirtyFiles: [...dirty].sort() }
 }

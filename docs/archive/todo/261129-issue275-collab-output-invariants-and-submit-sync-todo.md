@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 对外协作产物单出口结构不变量、路径隐私脱敏与提审态同步闭环
-status: active
+status: done
 created: 2026-11-29
 updated: 2026-11-29
 issue: 275
@@ -10,7 +10,7 @@ branch: feat/collab-output-invariants-and-submit-sync
 owner: plan-slice-e3
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-11-29
 task_id: collab-output-invariants-and-submit-sync
 planned_at: 8ba19be06c7dc3cf6ed63cb26d7a5f5b52ffeee4
 related_prd: null
@@ -23,13 +23,13 @@ related_spec: ../specs/261129-issue275-collab-output-invariants-and-submit-sync-
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / 基线 | `feat/collab-output-invariants-and-submit-sync` @ `8ba19be` |
 | 任务编号 | `collab-output-invariants-and-submit-sync` |
 | 负责人 / 审批 | plan-slice-e3 / `false` |
 | 规划态 | `autonomous`（跟随主 SPEC 经独立 Critique 后由维护者审批） |
-| 关联 Issue / PR / SPEC | #275 / 未关联 / `docs/specs/261129-issue275-collab-output-invariants-and-submit-sync-spec.md` |
+| 关联 Issue / PR / SPEC | #275 / 未关联 / `docs/archive/specs/261129-issue275-collab-output-invariants-and-submit-sync-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 
@@ -74,7 +74,7 @@ related_spec: ../specs/261129-issue275-collab-output-invariants-and-submit-sync-
 
 ## 断点与遗留决策
 
-- **当前状态**：`已完成实现与自验，待 finalize 归档与提审`
+- **当前状态**：`已完成 (done)`
 - **待拍板事项**：无
 - **下一步第一件事**：执行 `flow.mjs finalize`、`flow.mjs verify --mode gate/full/smoke` 与 `flow.mjs submit --agent impl-slice-e3`。
 

@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 对外协作产物单出口结构不变量、路径隐私脱敏与提审态同步闭环
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-29
 updated: 2026-11-29
@@ -11,7 +11,7 @@ branch: feat/collab-output-invariants-and-submit-sync
 owner: plan-slice-e3
 plan_mode: interactive
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=crit-slice-e3-r2, round=1, sha=c1c1d86e53bf, summary=Round 2 independent read-only critique passed (Must Fix=0): verified SPEC/Todo audit=0 errors, MF-1 placeholder-safe findHostAbsolutePathLeaks + homedir zero-exemption + stripHtmlCommentsOutsideFences (0 self-lock on E3 Todo/C1-C7), MF-2 slice vs 1:N master PRD isolation + master-criteria-sync L192-201 guard, MF-3 resolveSilentIssueBackend DAG (simulated SCC=0 across all 9 new edges) + I416/I904/I_E1_4 anchor preservation, and SF1-SF3 (flow-lifecycle <=779L, normalizeBulletLines HR exclusion, 0 unclosed backticks).)"
 related_prd: null
 related_todo: ../todo/261129-issue275-collab-output-invariants-and-submit-sync-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [kit/]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块契约加固与 `kit/` 高风险路径改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / Issue / PR | `feat/collab-output-invariants-and-submit-sync` / #275 / 未关联 |
 | 负责人 / 内审状态 | plan-slice-e3 / `passed` |
 | 规划态 | `interactive`（全部设计项与 R1 复审意见已按源码核实收敛，独立 Critique 后交维护者批准） |
-| 关联 PRD / Todo | 无 / `docs/todo/261129-issue275-collab-output-invariants-and-submit-sync-todo.md` |
+| 关联 PRD / Todo | 无 / `docs/archive/todo/261129-issue275-collab-output-invariants-and-submit-sync-todo.md` |
 
 - **变更一句话**：建立全生命周期对外协作产物的「源头隐私脱敏 + 单出口四不变量硬拦 + 渲染畸形根治 + 提审态静默同步与新建单去噪 + 逐阶回读 E2E 门禁」闭环，彻底终结局部单测绿但线上 Issue/PR 正文与评论格式或隐私翻车的问题。
 

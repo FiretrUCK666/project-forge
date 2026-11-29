@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 协作面统一状态投影与全生命周期实时同步闭环
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-30
 updated: 2026-11-30
@@ -11,7 +11,7 @@ branch: feat/criteria-state-single-projection
 owner: plan-slice-e5
 plan_mode: interactive
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=crit-slice-e5-r2, round=1, sha=381bb05789ab, summary=Round 2 独立复核通过（Must Fix=0，因 R1 未落账 critique-reject 按账本序号以 round=1 落盘）：MF-1 零环依赖(SCC=0)与 I_E1_4 保活成立；MF-2 静态派生脚本验真与脚本哈希/evidenceEnv 防绕过闭环；MF-3 行预算对拍 E3 实测全 <=800L；MF-4 纯全局/混合/越界/空条款语义无自相矛盾；MF-5 C7 精确注入 ID、merged 兼容断言、E3 夹具/锚点及 E6 零触碰全部完备。)"
 related_prd: null
 related_todo: ../todo/261130-issue279-criteria-state-single-projection-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [kit/skills/lib/collab-render.mjs, kit/skills/lib/collab-sync.m
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved` |
+| 当前状态 | `implemented` |
 | 规划级别 | `L3`（跨 `dev-flow` / `dev-review` / `kit/skills/lib` 协作契约重构与高风险路径改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-30` / `2026-11-30` |
 | 分支 / Issue / PR | `feat/criteria-state-single-projection` / #279 / 未关联 |
 | 负责人 / 内审状态 | plan-slice-e5 / `passed` |
 | 规划态 | `interactive`（无未决待拍板问题，已完整吸收 Round 1 独立 Critique 全部 5 项 Must Fix 并基于前置切片 E3 定案） |
-| 关联 PRD / Todo | 无 / `docs/todo/261130-issue279-criteria-state-single-projection-todo.md` |
+| 关联 PRD / Todo | 无 / `docs/archive/todo/261130-issue279-criteria-state-single-projection-todo.md` |
 
 - **变更一句话**：收口验收标准状态投影为 `kit/skills/lib/collab-render.mjs` 的零正则纯函数，收口多端协作面刷新为 `kit/skills/lib/collab-sync.mjs` 单一 L3 编排入口（并下沉共用工具消除跨层环依赖），根治审查评论自相矛盾、PR/MR 未审先全勾与上下分裂、Issue 正文漏刷，并基于受检门禁脚本与配置哈希安全收口 `flow.mjs verify --mode gate` 同干净 HEAD 重复执行问题。
 

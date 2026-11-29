@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 协作面统一状态投影与全生命周期实时同步闭环
-status: active
+status: done
 created: 2026-11-30
 updated: 2026-11-30
 issue: 279
@@ -10,7 +10,7 @@ branch: feat/criteria-state-single-projection
 owner: plan-slice-e5
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-11-30
 task_id: criteria-state-single-projection
 planned_at: 59a2f81ee17cf64def08a42219abda8bd1b10592
 related_prd: null
@@ -23,13 +23,13 @@ related_spec: ../specs/261130-issue279-criteria-state-single-projection-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-11-30` / `2026-11-30` |
 | 分支 / 基线 | `feat/criteria-state-single-projection` @ `59a2f81` |
 | 任务编号 | `criteria-state-single-projection` |
 | 负责人 / 审批 | plan-slice-e5 / `false` |
 | 规划态 | `autonomous`（跟随已修订 L3 SPEC） |
-| 关联 Issue / PR / SPEC | #279 / 未关联 / `docs/specs/261130-issue279-criteria-state-single-projection-spec.md` |
+| 关联 Issue / PR / SPEC | #279 / 未关联 / `docs/archive/specs/261130-issue279-criteria-state-single-projection-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交；实施前须确认前置切片 E3 已合入 `main` 并基于最新 `main` 同步工作树。
 
@@ -81,7 +81,7 @@ related_spec: ../specs/261130-issue279-criteria-state-single-projection-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`进行中`（已完成 Round 1 独立 Critique 全部 5 项 Must Fix 修订，待 Round 2 复核）
+- **当前状态**：`已完成 (done)`（已完成 Round 1 独立 Critique 全部 5 项 Must Fix 修订，待 Round 2 复核）
 - **待拍板事项**：无
 - **下一步第一件事**：完成 `doc-plan.mjs audit` 与 `critique-scope` 复核后移交 Round 2 独立 Critique。
 

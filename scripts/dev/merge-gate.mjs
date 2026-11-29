@@ -146,7 +146,7 @@ function runStepAsync(step, cwd, extraEnv = {}, stage = 'fast-readonly') {
       windowsHide: true,
       env: { ...process.env, ...extraEnv },
     })
-    if (child.pid) applyLowPriority(child.pid)
+    if (child.pid && stage !== 'exclusive-bench') applyLowPriority(child.pid)
     let stdout = ''
     let stderr = ''
     let settled = false

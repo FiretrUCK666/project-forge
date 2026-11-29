@@ -14,6 +14,7 @@ import {
 
 export const QUIET_GAP_RATIO = 4
 export const MAX_DATAFLOW_NODES = 60
+export const TIMELINE_MAX_EVENTS = 32
 
 function findLongestAcyclicSpine(states, transitions) {
   const adj = new Map(states.map((s) => [s, []])), indeg = new Map(states.map((s) => [s, 0]))
@@ -222,22 +223,137 @@ function medianPositive(values) {
   return pos.length % 2 === 1 ? pos[mid] : (pos[mid - 1] + pos[mid]) / 2
 }
 
-/** Timeline 演进时间线布局：当相邻间隔超过中位间隔 4x 时自动压缩并插入视觉断口标记。 */
-export function layoutTimelineDiagram(evidence, {
-  cardW = 248, cardH = 66, minStepX = 148, maxStepX = 248, compressedGapX = 160, stemH = 26, pad = 44,
-} = {}) {
-  const rawEvents = Array.isArray(evidence?.events) ? evidence.events : []
-  if (rawEvents.length === 0) {
-    return { id: 'timeline', kind: 'timeline', width: 420, height: 260, nodes: [], edges: [], axis: null, quietBreaks: [], groups: [], meta: { eventCount: 0 } }
+function compareTimelineEvents(a, b) {
+  const ta = a?.date ? Date.parse(String(a.date)) : NaN
+  const tb = b?.date ? Date.parse(String(b.date)) : NaN
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb
+  return String(a?.date ?? '').localeCompare(String(b?.date ?? ''))
+    || (a?.kind === 'tag' ? 0 : 1) - (b?.kind === 'tag' ? 0 : 1)
+    || String(a?.id ?? '').localeCompare(String(b?.id ?? ''))
+}
+
+function buildTimelineWindowSummary({ totalCount, displayedTags, displayedMilestones, totalTags, omittedCount, sampledTags }) {
+  if (omittedCount === 0) {
+    const parts = []
+    if (displayedTags > 0) parts.push(`${displayedTags} 个版本标签`)
+    if (displayedMilestones > 0) parts.push(`${displayedMilestones} 条里程碑`)
+    const detail = parts.length > 0 ? `（${parts.join(' + ')}）` : ''
+    return `主线共 ${totalCount} 条 · 已全量展示${detail}`
+  }
+  if (sampledTags) {
+    const msPart = displayedMilestones > 0 ? ` + 最近 ${displayedMilestones} 条` : ''
+    return `主线共 ${totalCount} 条 · 抽样展示 ${displayedTags}/${totalTags} 个版本标签${msPart}，已省略 ${omittedCount} 条`
+  }
+  if (displayedTags > 0 && displayedMilestones > 0) {
+    return `主线共 ${totalCount} 条 · 展示 ${displayedTags} 个版本标签 + 最近 ${displayedMilestones} 条，已省略早期 ${omittedCount} 条`
+  }
+  if (displayedTags > 0) {
+    return `主线共 ${totalCount} 条 · 展示 ${displayedTags} 个版本标签，已省略早期 ${omittedCount} 条`
+  }
+  return `主线共 ${totalCount} 条 · 展示最近 ${displayedMilestones} 条里程碑，已省略早期 ${omittedCount} 条`
+}
+
+/**
+ * 无损保标签有界时间线窗口选择：
+ * - 永远优先保留全部版本标签；标签自身超上限时首尾 + 等距抽样；
+ * - 剩余槽位配给最新主线里程碑并输出诚实 `windowSummary`（零项自动省略）。
+ */
+export function selectTimelineWindow(events, stats = null, maxEvents = TIMELINE_MAX_EVENTS) {
+  const list = (Array.isArray(events) ? events : []).filter(Boolean).slice().sort(compareTimelineEvents)
+  const effMax = Math.max(2, Math.floor(Number(maxEvents) || TIMELINE_MAX_EVENTS))
+  const tagEvents = list.filter((e) => e.kind === 'tag')
+  const milestoneEvents = list.filter((e) => e.kind !== 'tag')
+  const rawTotal = Number(stats?.totalEvents)
+  const totalCount = Number.isFinite(rawTotal) && rawTotal >= list.length ? rawTotal : list.length
+
+  let kept
+  let displayedTags
+  let displayedMilestones
+  let sampledTags = false
+  let omittedTags = 0
+
+  if (list.length <= effMax) {
+    kept = list
+    displayedTags = tagEvents.length
+    displayedMilestones = milestoneEvents.length
+  } else if (tagEvents.length <= effMax) {
+    const rem = effMax - tagEvents.length
+    const keptMilestones = rem > 0 ? milestoneEvents.slice(-rem) : []
+    kept = [...tagEvents, ...keptMilestones].sort(compareTimelineEvents)
+    displayedTags = tagEvents.length
+    displayedMilestones = keptMilestones.length
+  } else {
+    const n = tagEvents.length
+    const pickedIdx = new Set()
+    const keptTags = []
+    for (let i = 0; i < effMax; i += 1) {
+      const idx = Math.round((i * (n - 1)) / (effMax - 1))
+      if (!pickedIdx.has(idx)) {
+        pickedIdx.add(idx)
+        keptTags.push(tagEvents[idx])
+      }
+    }
+    kept = keptTags
+    displayedTags = keptTags.length
+    displayedMilestones = 0
+    sampledTags = true
+    omittedTags = tagEvents.length - keptTags.length
   }
 
-  const events = rawEvents.map((ev, idx) => {
+  const omittedCount = Math.max(0, totalCount - kept.length)
+  const windowSummary = buildTimelineWindowSummary({
+    totalCount,
+    displayedTags,
+    displayedMilestones,
+    totalTags: tagEvents.length,
+    omittedCount,
+    sampledTags,
+  })
+  return {
+    events: kept,
+    windowSummary,
+    totalCount,
+    displayedCount: kept.length,
+    displayedTags,
+    displayedMilestones,
+    totalTags: tagEvents.length,
+    omittedCount,
+    omittedTags,
+    sampledTags,
+  }
+}
+
+/** Timeline 演进时间线布局：全量保标签有界窗口 + 相邻间隔超过中位间隔 4x 自动压缩并插入视觉断口标记。 */
+export function layoutTimelineDiagram(evidence, {
+  cardW = 248, cardH = 62, minStepX = 148, maxStepX = 236, compressedGapX = 160, stemH = 32, pad = 28, maxEvents = TIMELINE_MAX_EVENTS,
+} = {}) {
+  const rawEvents = Array.isArray(evidence?.events) ? evidence.events : []
+  const sourceMode = String(evidence?.sourceMode || 'merge')
+  if (rawEvents.length === 0) {
+    return {
+      id: 'timeline', kind: 'timeline', width: 420, height: 220, nodes: [], edges: [], axis: null, quietBreaks: [], groups: [],
+      meta: { eventCount: 0, quietBreakCount: 0, totalCount: 0, displayedTags: 0, displayedMilestones: 0, omittedCount: 0, omittedTags: 0, windowSummary: '', sourceMode },
+    }
+  }
+
+  const win = selectTimelineWindow(rawEvents, evidence?.stats ?? null, maxEvents)
+  const events = win.events.map((ev, idx) => {
     const ts = ev?.date ? Date.parse(String(ev.date)) : NaN
     const rawLbl = String(ev?.label || ev?.id || `event ${idx + 1}`).trim()
     const cleanLbl = rawLbl.replace(/^Merge pull request #(\d+) from [^/]+\/(?:feat\/|fix\/|chore\/|docs\/)?(.+)$/i, 'PR #$1 $2')
     const titleLines = wrapTextToLines(cleanLbl, cardW - 22, { fontSize: 12, bold: true })
-    const nh = Math.max(cardH, 34 + titleLines.length * 16 + 10)
-    return { id: String(ev?.id || `ev-${idx + 1}`), kind: String(ev?.kind || 'event'), date: String(ev?.date || ''), ts: Number.isFinite(ts) ? ts : null, sha: String(ev?.sha || ''), label: cleanLbl, titleLines, nh }
+    const nh = Math.max(cardH, 32 + titleLines.length * 16 + 8)
+    return {
+      id: String(ev?.id || `ev-${idx + 1}`),
+      kind: String(ev?.kind || 'event'),
+      date: String(ev?.date || ''),
+      ts: Number.isFinite(ts) ? ts : null,
+      sha: String(ev?.sha || ''),
+      commitSubject: String(ev?.commitSubject || '').trim(),
+      label: cleanLbl,
+      titleLines,
+      nh,
+    }
   }).sort((a, b) => ((a.ts !== null && b.ts !== null && a.ts !== b.ts) ? a.ts - b.ts : (a.date.localeCompare(b.date) || a.id.localeCompare(b.id))))
 
   const rawDeltas = []
@@ -245,7 +361,7 @@ export function layoutTimelineDiagram(evidence, {
   const medDelta = medianPositive(rawDeltas)
 
   const maxTopH = Math.max(cardH, ...events.filter((_, i) => i % 2 === 0).map((e) => e.nh))
-  const axisY = roundCoord(pad + maxTopH + stemH + 16), quietBreaks = [], anchorXs = [roundCoord(pad + cardW / 2)]
+  const axisY = roundCoord(pad + maxTopH + stemH + 8), quietBreaks = [], anchorXs = [roundCoord(pad + cardW / 2)]
   for (let i = 1; i < events.length; i += 1) {
     const delta = rawDeltas[i - 1], prevX = anchorXs[i - 1]
     const isQuietGap = medDelta > 0 && delta > medDelta * QUIET_GAP_RATIO
@@ -276,14 +392,35 @@ export function layoutTimelineDiagram(evidence, {
     const nh = ev.nh
     const x = roundCoord(ax - cardW / 2), y = side === 'top' ? roundCoord(axisY - stemH - nh) : roundCoord(axisY + stemH)
     lastRightBySide[side] = x + cardW
-    nodes.push({ id: ev.id, kind: ev.kind, date: ev.date, sha: ev.sha, label: ev.label, shortLabel: ev.label, titleLines: ev.titleLines, side, anchorX: ax, anchorY: axisY, x, y, w: cardW, h: nh, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + nh / 2) })
+    nodes.push({
+      id: ev.id, kind: ev.kind, date: ev.date, sha: ev.sha,
+      ...(ev.commitSubject ? { commitSubject: ev.commitSubject } : {}),
+      label: ev.label, shortLabel: ev.label, titleLines: ev.titleLines,
+      side, anchorX: ax, anchorY: axisY, x, y, w: cardW, h: nh, cx: roundCoord(x + cardW / 2), cy: roundCoord(y + nh / 2),
+    })
     const stemPts = normalizeOrthogonalPoints([{ x: ax, y: side === 'top' ? roundCoord(y + nh) : y }, { x: ax, y: axisY }])
     edges.push({ id: `tl-stem:${ev.id}`, fromId: ev.id, toId: `axis:${ev.id}`, points: stemPts, pathD: roundedOrthogonalPath(stemPts, 4) })
   })
 
   const axis = { x1: roundCoord(Math.max(pad, anchorXs[0] - 24)), x2: roundCoord(anchorXs[anchorXs.length - 1] + 24), y: axisY }
-  const dims = expandLayoutBounds(nodes, edges, [], pad, 460)
-  return { id: 'timeline', kind: 'timeline', width: Math.max(dims.width, roundCoord(axis.x2 + pad)), height: dims.height, nodes, edges, axis, quietBreaks, groups: [], meta: { eventCount: nodes.length, quietBreakCount: quietBreaks.length } }
+  const dims = expandLayoutBounds(nodes, edges, [], pad, 460, 220)
+  return {
+    id: 'timeline', kind: 'timeline',
+    width: Math.max(dims.width, roundCoord(axis.x2 + pad)),
+    height: dims.height,
+    nodes, edges, axis, quietBreaks, groups: [],
+    meta: {
+      eventCount: nodes.length,
+      quietBreakCount: quietBreaks.length,
+      totalCount: win.totalCount,
+      displayedTags: win.displayedTags,
+      displayedMilestones: win.displayedMilestones,
+      omittedCount: win.omittedCount,
+      omittedTags: win.omittedTags,
+      windowSummary: win.windowSummary,
+      sourceMode,
+    },
+  }
 }
 
 /** Waterfall 实测耗时甘特条布局：仅消费真实非负有限 telemetrySpans，绝不伪造耗时。 */

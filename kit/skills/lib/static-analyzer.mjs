@@ -6,13 +6,12 @@
  * 增量缓存落盘至 `<gitCommonDir>/project-forge-flow/analysis-cache.json`（零工作区污染）。
  */
 
-import { execFileSync } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { findSccs } from './doc-graph.mjs'
 import {
-  BROAD_CODE_EXT_RE, COMMON_SKIP_DIRS, gitLsFilesTextAndCode, gitRun, gitRunBuffer,
+  BROAD_CODE_EXT_RE, COMMON_SKIP_DIRS, gitLsFilesTextAndCode, gitRunBuffer,
   isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe, withFileLockSync, writeAtomic,
 } from './git.mjs'
 import { readGitIndexEntriesFast, readGitIndexPathsFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
@@ -22,18 +21,22 @@ import {
   resolveLocalImportTarget, resolveWorkspaceImportContext,
 } from './import-graph.mjs'
 import {
+  MAINLINE_MILESTONE_CACHE_LIMIT, MAINLINE_SCAN_LIMIT, MAX_COCHANGE_COMMIT_FILES, TAG_CACHE_LIMIT,
+  buildDegradedHistory, buildEmptyMainline, clampMainlineScanLimit, collectGitHistory, collectGitHistorySync,
+  gitExecSyncSafe,
+} from './static-analyzer-git.mjs'
+import {
   extractFileClassEvidence, extractFileErdEvidence, extractFileLifecycleEvidence,
 } from './static-evidence-extractors.mjs'
 import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
 import { extractSymbols, isSymbolCandidatePath } from './symbol-index.mjs'
 import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 
-export { isNonRuntimeArtifactPath }
+export { MAINLINE_SCAN_LIMIT, MAX_COCHANGE_COMMIT_FILES, isNonRuntimeArtifactPath }
 
-export const ANALYSIS_CACHE_SCHEMA_VERSION = 3
+export const ANALYSIS_CACHE_SCHEMA_VERSION = 4
 export const MAX_ANALYZE_FILE_BYTES = 512 * 1024
 export const MAX_ANALYSIS_CACHE_BYTES = 128 * 1024 * 1024
-export const MAX_COCHANGE_COMMIT_FILES = 30
 export const COCHANGE_MIN_SHARED = 4
 export const COCHANGE_MIN_RATIO = 0.5
 const MAX_COCHANGE_PAIRS = 100
@@ -137,22 +140,6 @@ async function readGitIndexBlobShas(repoRoot) {
   return parseGitIndexBlobShas(lsRes.ok ? lsRes.stdout : null, diffRes.ok ? diffRes.stdout : null)
 }
 
-function gitExecSyncSafe(cwd, args, asBuffer = false) {
-  try {
-    const out = execFileSync('git', args, {
-      cwd,
-      encoding: asBuffer ? 'buffer' : 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 8000,
-      maxBuffer: 32 * 1024 * 1024,
-      windowsHide: true,
-    })
-    return { ok: true, stdout: out }
-  } catch {
-    return { ok: false, stdout: asBuffer ? Buffer.alloc(0) : '' }
-  }
-}
-
 function probeBinarySync(filePath) {
   let fd
   try {
@@ -241,124 +228,6 @@ function isCacheEntryFresh(cached, { blobSha, mtimeMs, size }) {
   return !cached.blobSha && cached.mtimeMs === mtimeMs
 }
 
-function parseGitHistoryOutputs(logRes, tagRes) {
-  const churn = {}
-  const commitCounts = {}
-  const pairCounts = new Map()
-  const merges = []
-  const tags = []
-  let skippedBulkCommits = 0
-  let degradedReason = null
-  if (!logRes.ok) {
-    degradedReason = 'git-log-unavailable'
-  } else if (logRes.stdout) {
-    let curDate = null
-    let curFiles = new Set()
-    const flushCommit = () => {
-      if (curFiles.size === 0) return
-      if (curFiles.size > MAX_COCHANGE_COMMIT_FILES) {
-        skippedBulkCommits += 1
-        curFiles = new Set()
-        return
-      }
-      const eligibleForCoChange = []
-      for (const rel of curFiles) {
-        if (!churn[rel]) {
-          churn[rel] = { commits: 1, lastAt: curDate }
-        } else {
-          churn[rel].commits += 1
-          if (!churn[rel].lastAt && curDate) churn[rel].lastAt = curDate
-        }
-        commitCounts[rel] = (commitCounts[rel] ?? 0) + 1
-        if (!isStaticAnalysisExcludedPath(rel) && !isTestOrFixtureFile(rel)) {
-          eligibleForCoChange.push(rel)
-        }
-      }
-      if (eligibleForCoChange.length >= 2) {
-        eligibleForCoChange.sort()
-        for (let i = 0; i < eligibleForCoChange.length; i += 1) {
-          const a = eligibleForCoChange[i]
-          for (let j = i + 1; j < eligibleForCoChange.length; j += 1) {
-            const key = `${a}\0${eligibleForCoChange[j]}`
-            pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1)
-          }
-        }
-      }
-      curFiles = new Set()
-    }
-
-    for (const rawLine of logRes.stdout.replace(/\r\n/g, '\n').split('\n')) {
-      const line = rawLine.trim()
-      if (!line) continue
-      if (line.startsWith('__PF_C__')) {
-        flushCommit()
-        const [sha, date, parentsRaw, subject] = line.slice(8).split('\x1f')
-        curDate = date || null
-        const parents = String(parentsRaw || '').trim().split(/\s+/).filter(Boolean)
-        if (parents.length >= 2) {
-          merges.push({
-            sha: (sha || '').slice(0, 12),
-            date: curDate,
-            subject: (subject || '').trim(),
-            parents: parents.map((p) => p.slice(0, 12)),
-          })
-        }
-        continue
-      }
-      const rel = posixPath(line).replace(/^\.\//, '')
-      if (rel) curFiles.add(rel)
-    }
-    flushCommit()
-  }
-
-  if (tagRes.ok && tagRes.stdout) {
-    for (const rawLine of tagRes.stdout.replace(/\r\n/g, '\n').split('\n')) {
-      if (!rawLine.trim()) continue
-      const [name, date, sha, ...rest] = rawLine.split('\t')
-      if (!name) continue
-      tags.push({
-        name: name.trim(),
-        date: (date || '').trim() || null,
-        sha: (sha || '').trim() || null,
-        subject: rest.join('\t').trim(),
-      })
-    }
-  }
-
-  return { churn, commitCounts, pairCounts, skippedBulkCommits, merges, tags, degradedReason }
-}
-
-function buildGitHistoryArgs(maxChurnCommits) {
-  const limit = Math.max(1, Math.min(2000, Number(maxChurnCommits) || 200))
-  return {
-    logArgs: ['--no-optional-locks', 'log', '-n', String(limit), '--name-only', '--format=__PF_C__%H%x1f%aI%x1f%P%x1f%s'],
-    tagArgs: ['--no-optional-locks', 'for-each-ref', '--sort=-creatordate', '--format=%(refname:short)%09%(creatordate:iso-strict)%09%(objectname:short)%09%(subject)', 'refs/tags'],
-  }
-}
-
-async function collectGitHistory(repoRoot, maxChurnCommits) {
-  const { logArgs, tagArgs } = buildGitHistoryArgs(maxChurnCommits)
-  const [logRes, tagRes] = await Promise.all([gitRun(repoRoot, logArgs), gitRun(repoRoot, tagArgs)])
-  return parseGitHistoryOutputs(logRes, tagRes)
-}
-
-function collectGitHistorySync(repoRoot, maxChurnCommits) {
-  const { logArgs, tagArgs } = buildGitHistoryArgs(maxChurnCommits)
-  return parseGitHistoryOutputs(gitExecSyncSafe(repoRoot, logArgs, false), gitExecSyncSafe(repoRoot, tagArgs, false))
-}
-
-function buildDegradedHistory(isGit, isUnborn) {
-  return {
-    churn: {},
-    commitCounts: {},
-    pairCounts: new Map(),
-    skippedBulkCommits: 0,
-    merges: [],
-    tags: [],
-    degradedReason: !isGit ? 'non-git-repo' : (isUnborn ? 'unborn-head' : null),
-  }
-}
-
 function resolveAnalysisContext(repoRoot, cacheRoot) {
   const root = resolve(String(repoRoot || process.cwd()))
   const cachePath = resolveAnalysisCachePath(root, cacheRoot)
@@ -388,6 +257,7 @@ function buildEmptyAnalysis(root, cachePath, useCache, { cacheOnly = false } = {
     skippedBulkCommits: 0,
     tags: [],
     merges: [],
+    mainline: buildEmptyMainline(),
     evidenceCache: {},
     cacheStats: { hits: 0, misses: 0, total: 0, cachePath, useCache, cacheOnly, recovered: false },
   }
@@ -495,7 +365,7 @@ function buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn) {
 
 function finalizeAnalysisGraph({
   root, cachePath, isGit, listedFiles, gitIndexState, history, useCache,
-  includeGitChurn = true, currentHeadSha = null,
+  includeGitChurn = true, currentHeadSha = null, preloadedCacheState = null,
 }) {
   const validTextFiles = listedFiles.filter((f) => !f.isBinary && f.size <= MAX_ANALYZE_FILE_BYTES && !isStaticAnalysisExcludedPath(f.rel))
   const repoFiles = validTextFiles.map((f) => f.rel).sort()
@@ -507,7 +377,7 @@ function finalizeAnalysisGraph({
   }
 
   const workspaceCtx = resolveWorkspaceImportContext(root, repoFiles)
-  const cacheState = useCache ? loadAnalysisCache(cachePath) : { files: {}, gitMeta: null, existed: false, recovered: false }
+  const cacheState = preloadedCacheState ?? (useCache ? loadAnalysisCache(cachePath) : { files: {}, gitMeta: null, existed: false, recovered: false })
   const prevCacheFiles = cacheState.files
   const nextCacheFiles = {}
   const evidenceCache = {}
@@ -627,12 +497,28 @@ function finalizeAnalysisGraph({
   const hasExcludedPrevKeys = prevKeys.some((k) => isStaticAnalysisExcludedPath(k))
   const prevKeysCount = prevKeys.length
   const nextKeysCount = Object.keys(nextCacheFiles).length
+  const nextMainline = history?.mainline ?? buildEmptyMainline()
+  const nextTags = Array.isArray(history?.tags) ? history.tags.slice(0, TAG_CACHE_LIMIT) : []
+  const nextMerges = Array.isArray(history?.merges) ? history.merges.slice(0, MAINLINE_MILESTONE_CACHE_LIMIT) : []
   const nextGitMeta = (isGit && includeGitChurn && currentHeadSha)
-    ? { headSha: currentHeadSha, churn: cleanChurn, coChanges, skippedBulkCommits, cachedAt: new Date().toISOString() }
+    ? {
+        headSha: currentHeadSha,
+        churn: cleanChurn,
+        coChanges,
+        skippedBulkCommits,
+        mainline: nextMainline,
+        tags: nextTags,
+        merges: nextMerges,
+        cachedAt: new Date().toISOString(),
+      }
     : null
   const needGitMetaWrite = Boolean(nextGitMeta && (!cacheState.gitMeta || cacheState.gitMeta.headSha !== currentHeadSha))
-  const shouldWriteCache = useCache && (misses > 0 || cacheState.recovered || !cacheState.existed || prevKeysCount !== nextKeysCount || hasExcludedPrevKeys || needGitMetaWrite)
-  if (shouldWriteCache && (nextKeysCount > 0 || cacheState.recovered || hasExcludedPrevKeys || needGitMetaWrite)) {
+  const needMainlineMetaWrite = Boolean(
+    nextGitMeta && cacheState.gitMeta && cacheState.gitMeta.headSha === currentHeadSha
+    && cacheState.gitMeta.mainline?.scanLimit !== nextGitMeta.mainline?.scanLimit,
+  )
+  const shouldWriteCache = useCache && (misses > 0 || cacheState.recovered || !cacheState.existed || prevKeysCount !== nextKeysCount || hasExcludedPrevKeys || needGitMetaWrite || needMainlineMetaWrite)
+  if (shouldWriteCache && (nextKeysCount > 0 || cacheState.recovered || hasExcludedPrevKeys || needGitMetaWrite || needMainlineMetaWrite)) {
     try {
       withFileLockSync(`${cachePath}.lock`, () => {
         const latestState = cacheState.recovered ? { files: {}, gitMeta: null } : loadAnalysisCache(cachePath)
@@ -670,8 +556,9 @@ function finalizeAnalysisGraph({
     churn: cleanChurn,
     coChanges,
     skippedBulkCommits,
-    tags: history.tags,
-    merges: history.merges,
+    tags: nextTags,
+    merges: nextMerges,
+    mainline: nextMainline,
     evidenceCache,
     cacheStats: {
       hits,
@@ -688,7 +575,7 @@ function finalizeAnalysisGraph({
 
 /**
  * 零子进程纯缓存读取入口（`<5ms`）：仅读 `<gitCommonDir>/project-forge-flow/analysis-cache.json`
- * 并内存重建模块图与 `gitMeta`（`churn`/`coChanges`），缓存缺失时安全返回 `cacheHit: false`。
+ * 并内存重建模块图与 `gitMeta`（`churn`/`coChanges`/`mainline`/`tags`/`merges`），缓存缺失时安全返回 `cacheHit: false`。
  */
 export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null } = {}) {
   const root = resolve(String(repoRoot || process.cwd()))
@@ -708,6 +595,9 @@ export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null } = {}) {
       churn: {},
       coChanges: [],
       skippedBulkCommits: 0,
+      tags: [],
+      merges: [],
+      mainline: buildEmptyMainline(),
       cacheStats: { hits: 0, misses: 0, total: 0, cachePath, useCache: true, cacheOnly: true, recovered: cacheState.recovered },
     }
   }
@@ -730,31 +620,54 @@ export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null } = {}) {
     coChanges,
     skippedBulkCommits: Number(cacheState.gitMeta?.skippedBulkCommits ?? 0),
     headSha: cacheState.gitMeta?.headSha ?? null,
+    tags: Array.isArray(cacheState.gitMeta?.tags) ? cacheState.gitMeta.tags : [],
+    merges: Array.isArray(cacheState.gitMeta?.merges) ? cacheState.gitMeta.merges : [],
+    mainline: cacheState.gitMeta?.mainline && Array.isArray(cacheState.gitMeta.mainline.milestones)
+      ? cacheState.gitMeta.mainline
+      : buildEmptyMainline(),
     cacheStats: { hits: analyzedByRel.size, misses: 0, total: analyzedByRel.size, cachePath, useCache: true, cacheOnly: true, recovered: false },
+  }
+}
+
+function resolveCachedMainlineOpts(cacheState, useCache, currentHeadSha, maxMainlineCommits) {
+  const scanLimit = clampMainlineScanLimit(maxMainlineCommits)
+  const canReuse = Boolean(
+    useCache
+    && currentHeadSha
+    && cacheState?.gitMeta?.headSha === currentHeadSha
+    && cacheState.gitMeta.mainline?.scanLimit === scanLimit
+    && Array.isArray(cacheState.gitMeta.mainline.milestones),
+  )
+  return {
+    scanLimit,
+    cachedMainline: canReuse ? cacheState.gitMeta.mainline : null,
+    cachedMerges: canReuse && Array.isArray(cacheState.gitMeta.merges) ? cacheState.gitMeta.merges : null,
   }
 }
 
 /**
  * 统一零 Token 增量静态分析入口（异步）：
- * 输出 `{ nodes, edges, coupling, cycles, churn, coChanges, skippedBulkCommits, tags, merges, cacheStats, repoFiles, isGit, degradedReason }`。
+ * 输出 `{ nodes, edges, coupling, cycles, churn, coChanges, skippedBulkCommits, tags, merges, mainline, cacheStats, repoFiles, isGit, degradedReason }`。
  */
 export async function analyzeRepoStatic(repoRoot, {
-  useCache = true, cacheRoot = null, includeGitChurn = true, maxChurnCommits = 200, cacheOnly = false,
+  useCache = true, cacheRoot = null, includeGitChurn = true, maxChurnCommits = 200, maxMainlineCommits = MAINLINE_SCAN_LIMIT, cacheOnly = false,
 } = {}) {
   if (cacheOnly) return readAnalysisCacheOnlySync(repoRoot, { cacheRoot })
   const ctx = resolveAnalysisContext(repoRoot, cacheRoot)
   if (ctx.missing) return buildEmptyAnalysis(ctx.root, ctx.cachePath, useCache)
   const { root, cachePath, isGit, currentHeadSha, isUnborn } = ctx
+  const preloadedCacheState = useCache ? loadAnalysisCache(cachePath) : { files: {}, gitMeta: null, existed: false, recovered: false }
+  const { scanLimit, cachedMainline, cachedMerges } = resolveCachedMainlineOpts(preloadedCacheState, useCache, currentHeadSha, maxMainlineCommits)
   const [listed, gitIndexState, history] = await Promise.all([
     gitLsFilesTextAndCode(root, { isGit, probeBinary: true, maxFiles: Infinity, excludeFn: isStaticAnalysisExcludedPath }),
     isGit ? readGitIndexBlobShas(root) : Promise.resolve({ shaMap: new Map(), dirtySet: new Set() }),
     (isGit && includeGitChurn && !isUnborn)
-      ? collectGitHistory(root, maxChurnCommits)
-      : Promise.resolve(buildDegradedHistory(isGit, isUnborn)),
+      ? collectGitHistory(root, { maxChurnCommits, maxMainlineCommits: scanLimit, cachedMainline, cachedMerges })
+      : Promise.resolve(buildDegradedHistory(isGit, isUnborn, scanLimit)),
   ])
   return finalizeAnalysisGraph({
     root, cachePath, isGit, listedFiles: listed.files, gitIndexState, history, useCache,
-    includeGitChurn, currentHeadSha,
+    includeGitChurn, currentHeadSha, preloadedCacheState,
   })
 }
 
@@ -762,19 +675,21 @@ export async function analyzeRepoStatic(repoRoot, {
  * 同步零 Token 增量静态分析入口（与 `analyzeRepoStatic` 共享同一缓存与构图管线，供同步投影与 `<5ms` `cacheOnly` 复用）。
  */
 export function analyzeRepoStaticSync(repoRoot, {
-  useCache = true, cacheRoot = null, includeGitChurn = true, maxChurnCommits = 200, cacheOnly = false,
+  useCache = true, cacheRoot = null, includeGitChurn = true, maxChurnCommits = 200, maxMainlineCommits = MAINLINE_SCAN_LIMIT, cacheOnly = false,
 } = {}) {
   if (cacheOnly) return readAnalysisCacheOnlySync(repoRoot, { cacheRoot })
   const ctx = resolveAnalysisContext(repoRoot, cacheRoot)
   if (ctx.missing) return buildEmptyAnalysis(ctx.root, ctx.cachePath, useCache)
   const { root, cachePath, isGit, currentHeadSha, isUnborn } = ctx
+  const preloadedCacheState = useCache ? loadAnalysisCache(cachePath) : { files: {}, gitMeta: null, existed: false, recovered: false }
+  const { scanLimit, cachedMainline, cachedMerges } = resolveCachedMainlineOpts(preloadedCacheState, useCache, currentHeadSha, maxMainlineCommits)
   const listed = listFilesSync(root, { isGit, maxFiles: Infinity })
   const gitIndexState = isGit ? readGitIndexBlobShasSync(root) : { shaMap: new Map(), dirtySet: new Set() }
   const history = (isGit && includeGitChurn && !isUnborn)
-    ? collectGitHistorySync(root, maxChurnCommits)
-    : buildDegradedHistory(isGit, isUnborn)
+    ? collectGitHistorySync(root, { maxChurnCommits, maxMainlineCommits: scanLimit, cachedMainline, cachedMerges })
+    : buildDegradedHistory(isGit, isUnborn, scanLimit)
   return finalizeAnalysisGraph({
     root, cachePath, isGit, listedFiles: listed.files, gitIndexState, history, useCache,
-    includeGitChurn, currentHeadSha,
+    includeGitChurn, currentHeadSha, preloadedCacheState,
   })
 }

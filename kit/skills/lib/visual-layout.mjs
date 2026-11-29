@@ -724,8 +724,6 @@ function buildMultiDiagrams(tree, flow, evidence, { treeRepoName = '', hasDiff =
       if (!evDiagrams[kind]) continue
       if (kind === 'tree') {
         diagrams[kind] = layouter(prepareTreeEvidence(evDiagrams[kind], treeRepoName), { hasDiff })
-      } else if (kind === 'timeline' && Array.isArray(evDiagrams[kind].events) && evDiagrams[kind].events.length > 24) {
-        diagrams[kind] = layouter({ ...evDiagrams[kind], events: evDiagrams[kind].events.slice(-24) }, { hasDiff })
       } else {
         diagrams[kind] = layouter(evDiagrams[kind], { hasDiff })
       }

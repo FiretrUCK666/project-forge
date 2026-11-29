@@ -17,21 +17,25 @@ import {
 } from './git.mjs'
 import { readGitIndexEntriesFast, readGitIndexPathsFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import { isCleanWorktreeFast } from './git-status-fast.mjs'
-import { buildDirFileIndex, expandImportCandidates, extractImportsForArch, resolveGoModules, resolveLocalImportTarget } from './import-graph.mjs'
+import {
+  buildDirFileIndex, expandImportCandidates, extractImportsForArch,
+  resolveLocalImportTarget, resolveWorkspaceImportContext,
+} from './import-graph.mjs'
+import {
+  extractFileClassEvidence, extractFileErdEvidence, extractFileLifecycleEvidence,
+} from './static-evidence-extractors.mjs'
 import { extractSymbols, isSymbolCandidatePath } from './symbol-index.mjs'
-import { isToolOwnedPath } from './tool-owned.mjs'
+import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 
-export const ANALYSIS_CACHE_SCHEMA_VERSION = 2
+export { isNonRuntimeArtifactPath }
+
+export const ANALYSIS_CACHE_SCHEMA_VERSION = 3
 export const MAX_ANALYZE_FILE_BYTES = 512 * 1024
 export const MAX_ANALYSIS_CACHE_BYTES = 128 * 1024 * 1024
 
-const MOCKS_DIR_RE = /(?:^|\/)__mocks__(?:\/|$)/i
-
-/** 单源判断路径是否应被静态分析排除（工具严格托管路径与 `__mocks__/`，放行用户自定义 `.agents/` 扩展）。 */
+/** 单源判断路径是否应被静态分析排除（委托 `isNonRuntimeArtifactPath`，放行用户自定义 `.agents/` 扩展与 `.github/workflows/`）。 */
 export function isStaticAnalysisExcludedPath(rel) {
-  const p = posixPath(String(rel ?? '')).replace(/^(?:\.\/)+/, '')
-  if (!p) return false
-  return isToolOwnedPath(p) || MOCKS_DIR_RE.test(p)
+  return isNonRuntimeArtifactPath(rel, { preserveUserExtensions: true })
 }
 
 /**
@@ -158,7 +162,7 @@ function probeBinarySync(filePath) {
   }
 }
 
-function listFilesSync(root, { isGit = true, maxFiles = 50000 } = {}) {
+function listFilesSync(root, { isGit = true, maxFiles = Infinity } = {}) {
   const files = []
   let truncated = false
   const pushFile = (relPath) => {
@@ -200,7 +204,7 @@ function listFilesSync(root, { isGit = true, maxFiles = 50000 } = {}) {
       const full = join(dir, entry.name)
       const rel = posixPath(relative(root, full))
       if (entry.isDirectory()) {
-        if (!COMMON_SKIP_DIRS.has(entry.name) && !isStaticAnalysisExcludedPath(rel)) queue.push(full)
+        if (!COMMON_SKIP_DIRS.has(entry.name) && !isStaticAnalysisExcludedPath(`${rel}/`)) queue.push(full)
       } else if (entry.isFile()) {
         pushFile(rel)
         if (truncated) break
@@ -324,6 +328,7 @@ function buildEmptyAnalysis(root, cachePath, useCache) {
     churn: {},
     tags: [],
     merges: [],
+    evidenceCache: {},
     cacheStats: { hits: 0, misses: 0, total: 0, cachePath, useCache, recovered: false },
   }
 }
@@ -332,19 +337,27 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
   const validTextFiles = listedFiles.filter((f) => !f.isBinary && f.size <= MAX_ANALYZE_FILE_BYTES && !isStaticAnalysisExcludedPath(f.rel))
   const repoFiles = validTextFiles.map((f) => f.rel).sort()
   const codeFiles = validTextFiles.filter((f) => isCodeAnalyzable(f.rel))
+  const schemaOnlyFiles = validTextFiles.filter((f) => !isCodeAnalyzable(f.rel) && f.rel.toLowerCase().endsWith('.prisma'))
   const cleanChurn = {}
   for (const [k, v] of Object.entries(history?.churn ?? {})) {
     if (!isStaticAnalysisExcludedPath(k)) cleanChurn[k] = v
   }
 
-  const goModules = resolveGoModules(root)
+  const workspaceCtx = resolveWorkspaceImportContext(root, repoFiles)
   const cacheState = useCache ? loadAnalysisCache(cachePath) : { files: {}, existed: false, recovered: false }
   const prevCacheFiles = cacheState.files
   const nextCacheFiles = {}
+  const evidenceCache = {}
 
   let hits = 0
   let misses = 0
   const analyzedByRel = new Map()
+
+  const toEvidenceSlice = (entry) => ({
+    classEdges: Array.isArray(entry.classEdges) ? entry.classEdges : [],
+    lifecycle: entry.lifecycle ?? null,
+    erd: entry.erd ?? null,
+  })
 
   for (const f of codeFiles) {
     let mtimeMs = 0
@@ -364,6 +377,7 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
       hits += 1
       nextCacheFiles[f.rel] = prev
       analyzedByRel.set(f.rel, prev)
+      evidenceCache[f.rel] = toEvidenceSlice(prev)
       continue
     }
 
@@ -371,13 +385,16 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     const text = readTextSafe(f.full, MAX_ANALYZE_FILE_BYTES)
     if (text === undefined) continue
     const ext = f.rel.includes('.') ? f.rel.split('.').pop().toLowerCase() : ''
-    const rawImports = extractImportsForArch(f.rel, text, goModules)
+    const rawImports = extractImportsForArch(f.rel, text, workspaceCtx)
     const compactImports = rawImports.map((imp) => (
       imp.kind && imp.kind !== 'import'
         ? { specifier: imp.specifier, line: imp.line, kind: imp.kind }
         : { specifier: imp.specifier, line: imp.line }
     ))
     const symInfo = extractSymbols(text, ext)
+    const classEdges = extractFileClassEvidence(f.rel, text, ext)
+    const lifecycle = extractFileLifecycleEvidence(f.rel, text, ext)
+    const erd = extractFileErdEvidence(f.rel, text, ext)
     const entry = {
       blobSha,
       mtimeMs,
@@ -391,9 +408,50 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
         bytes: size,
         ext,
       },
+      ...(classEdges.length > 0 ? { classEdges } : {}),
+      ...(lifecycle ? { lifecycle } : {}),
+      ...(erd ? { erd } : {}),
     }
     nextCacheFiles[f.rel] = entry
     analyzedByRel.set(f.rel, entry)
+    evidenceCache[f.rel] = toEvidenceSlice(entry)
+  }
+
+  // `.prisma` 不属于代码图节点，仅写入缓存与 `evidenceCache` 供 ERD 增量复用，绝不污染 `nodes`/`coupling`/`cycles`
+  for (const f of schemaOnlyFiles) {
+    let mtimeMs = 0
+    let size = f.size
+    try {
+      const st = statSync(f.full)
+      mtimeMs = Math.trunc(st.mtimeMs)
+      size = st.size
+    } catch { continue }
+
+    const blobSha = isGit && !gitIndexState.dirtySet.has(f.rel)
+      ? (gitIndexState.shaMap.get(f.rel) ?? null)
+      : null
+    const prev = useCache ? prevCacheFiles[f.rel] : null
+
+    if (useCache && isCacheEntryFresh(prev, { blobSha, mtimeMs, size })) {
+      hits += 1
+      nextCacheFiles[f.rel] = prev
+      evidenceCache[f.rel] = toEvidenceSlice(prev)
+      continue
+    }
+
+    misses += 1
+    const text = readTextSafe(f.full, MAX_ANALYZE_FILE_BYTES)
+    if (text === undefined) continue
+    const erd = extractFileErdEvidence(f.rel, text, 'prisma')
+    const entry = {
+      blobSha,
+      mtimeMs,
+      size,
+      schemaOnly: true,
+      ...(erd ? { erd } : {}),
+    }
+    nextCacheFiles[f.rel] = entry
+    evidenceCache[f.rel] = toEvidenceSlice(entry)
   }
 
   let cacheTruncated = false
@@ -445,7 +503,7 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     for (const imp of info?.imports ?? []) {
       const candidates = Array.isArray(imp.candidates)
         ? imp.candidates
-        : expandImportCandidates(rel, imp.specifier, { goModules, kind: imp.kind })
+        : expandImportCandidates(rel, imp.specifier, { workspaceCtx, kind: imp.kind })
       const target = resolveLocalImportTarget(candidates, fileSet, { dirIndex })
       if (!target || target === rel) continue
       const key = `${rel}\0${target}`
@@ -504,6 +562,7 @@ function finalizeAnalysisGraph({ root, cachePath, isGit, listedFiles, gitIndexSt
     churn: cleanChurn,
     tags: history.tags,
     merges: history.merges,
+    evidenceCache,
     cacheStats: {
       hits,
       misses,
@@ -538,7 +597,7 @@ export async function analyzeRepoStatic(repoRoot, {
   const isUnborn = Boolean(isGit && headInfo && !headInfo.oid)
 
   const [listed, gitIndexState, history] = await Promise.all([
-    gitLsFilesTextAndCode(root, { isGit, probeBinary: true, maxFiles: 50000 }),
+    gitLsFilesTextAndCode(root, { isGit, probeBinary: true, maxFiles: Infinity, excludeFn: isStaticAnalysisExcludedPath }),
     isGit ? readGitIndexBlobShas(root) : Promise.resolve({ shaMap: new Map(), dirtySet: new Set() }),
     (isGit && includeGitChurn && !isUnborn)
       ? collectGitHistory(root, maxChurnCommits)
@@ -572,7 +631,7 @@ export function analyzeRepoStaticSync(repoRoot, {
   const headInfo = isGit ? readHeadFast(wtGitDir, commonDir) : null
   const isUnborn = Boolean(isGit && headInfo && !headInfo.oid)
 
-  const listed = listFilesSync(root, { isGit, maxFiles: 50000 })
+  const listed = listFilesSync(root, { isGit, maxFiles: Infinity })
   const gitIndexState = isGit ? readGitIndexBlobShasSync(root) : { shaMap: new Map(), dirtySet: new Set() }
   const history = (isGit && includeGitChurn && !isUnborn)
     ? collectGitHistorySync(root, maxChurnCommits)

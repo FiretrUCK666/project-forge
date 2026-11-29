@@ -518,8 +518,8 @@ export function registerR8BugfixesCases(cases) {
       })
       if (geoCross.ok || geoCross.stats.crossings !== 1) return `C9 Sweep-Line 漏报边穿盒：${JSON.stringify(geoCross)}`
 
-      // C9: cache v2 (128 MB 上限) 精简不含 candidates + 缓存命中保真 Rust mod 边
-      if (ANALYSIS_CACHE_SCHEMA_VERSION !== 2 || MAX_ANALYSIS_CACHE_BYTES !== 128 * 1024 * 1024) {
+      // C9: cache v2+ (128 MB 上限) 精简不含 candidates + 缓存命中保真 Rust mod 边
+      if (ANALYSIS_CACHE_SCHEMA_VERSION < 2 || MAX_ANALYSIS_CACHE_BYTES !== 128 * 1024 * 1024) {
         return `C9 cache 常量异常：v=${ANALYSIS_CACHE_SCHEMA_VERSION} bytes=${MAX_ANALYSIS_CACHE_BYTES}`
       }
       const a1 = await analyzeRepoStatic(dir, { useCache: true, cacheRoot: cacheDir, includeGitChurn: false })

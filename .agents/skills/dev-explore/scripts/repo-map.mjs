@@ -23,7 +23,7 @@ import { recordTopicAnchors } from '../../lib/session-state.mjs'
 import { refreshVisualBriefForTopic } from '../../lib/visual-brief.mjs'
 import { TEST_FILE_RE, isTestOrFixtureFile } from '../../lib/static-gates.mjs'
 import { extractSymbols, summarizeSymbolCoverage } from '../../lib/symbol-index.mjs'
-import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
+import { isNonRuntimeArtifactPath, isToolOwnedPath } from '../../lib/tool-owned.mjs'
 import {
   buildBusinessFlows, buildFeatureMap, buildPreferredVerifyCommands,
   extractCiRunSteps, extractTaskRunners, formatRepoMapText, inferLayer1Topology,
@@ -31,7 +31,6 @@ import {
 
 const CODE_RE = /\.(?:js|mjs|cjs|mts|cts|ts|tsx|jsx|vue|svelte|py|rs|go|java|kt|kts|scala|groovy|rb|php|cs|fs|vb|c|cc|cpp|cxx|h|hpp|m|mm|swift|dart|ex|exs|erl|sh|bash|zsh|ps1|sql|lua|r|zig|nim|hs)$/i
 const DOC_OR_DATA_EXT_RE = /\.(?:md|mdx|txt|rst|json|ya?ml|toml|xml|csv|tsv|ini|cfg|lock|lockb|svg|png|jpg|jpeg|gif|webp|ico|pdf|woff2?)$/i
-const HIDDEN_NON_GITHUB_DIR_RE = /(?:^|\/)\.(?!github(?:\/|$))[^/]+\//
 const STORYBOOK_OR_SNAPSHOT_RE = /\.(?:stories|story)\.[^/]+$|\.mdx$|\.snap$|(?:^|\/)__snapshots__\//i
 const ENTRY_NAMES = new Set([
   'index.js', 'index.mjs', 'index.ts', 'index.tsx', 'main.js', 'main.mjs', 'main.ts', 'main.tsx',
@@ -42,7 +41,7 @@ const ENTRY_NAMES = new Set([
 
 function isHiddenAgentOrArtifactFile(rel) {
   const norm = posixPath(rel).replace(/^\.\//, '')
-  return isToolOwnedPath(norm) || HIDDEN_NON_GITHUB_DIR_RE.test(norm) || STORYBOOK_OR_SNAPSHOT_RE.test(norm)
+  return isNonRuntimeArtifactPath(norm) || STORYBOOK_OR_SNAPSHOT_RE.test(norm)
 }
 
 function isSourceCodeFile(f) {
@@ -129,6 +128,50 @@ function resolvePkgEntryRel(root, dirRel, rawTarget) {
   return null
 }
 
+/** 解析 Cargo.toml 声明的 `[lib].path`、`[[bin]].path` 及默认库/二进制源码入口。 */
+export function parseCargoTomlEntrypoints(cargoText, dirRel, root) {
+  const norm = String(cargoText ?? '').replace(/\r\n/g, '\n')
+  const libs = []
+  const bins = []
+  const prefix = dirRel ? `${dirRel}/` : ''
+  const resolveRel = (raw) => {
+    const clean = posixPath(String(raw ?? '').trim()).replace(/^\.\//, '').replace(/^\/+/, '')
+    if (!clean || clean.includes('..')) return null
+    const combined = posix.normalize(`${prefix}${clean}`)
+    return isRegularFileRel(root, combined) ? combined : null
+  }
+
+  let pkgName = ''
+  const pkgM = /(?:^|\n)\s*\[package\]\s*\n([\s\S]*?)(?=\n\s*\[|$)/.exec(norm)
+  if (pkgM) {
+    pkgName = /^\s*name\s*=\s*["']([^"']+)["']/m.exec(pkgM[1])?.[1]?.trim() ?? ''
+  }
+
+  const libM = /(?:^|\n)\s*\[lib\]\s*\n([\s\S]*?)(?=\n\s*\[|$)/.exec(norm)
+  if (libM) {
+    const rawPath = /^\s*path\s*=\s*["']([^"']+)["']/m.exec(libM[1])?.[1]
+    const resolved = resolveRel(rawPath || 'src/lib.rs')
+    if (resolved) libs.push(resolved)
+  } else if (pkgM) {
+    const defLib = resolveRel('src/lib.rs')
+    if (defLib) libs.push(defLib)
+  }
+
+  let hasExplicitBin = false
+  for (const bm of norm.matchAll(/(?:^|\n)\s*\[\[bin\]\]\s*\n([\s\S]*?)(?=\n\s*\[|$)/g)) {
+    hasExplicitBin = true
+    const bName = /^\s*name\s*=\s*["']([^"']+)["']/m.exec(bm[1])?.[1]?.trim() || pkgName || basename(dirRel || root)
+    const rawPath = /^\s*path\s*=\s*["']([^"']+)["']/m.exec(bm[1])?.[1]
+    const resolved = resolveRel(rawPath || `src/bin/${bName}.rs`) ?? resolveRel('src/main.rs')
+    if (resolved) bins.push({ name: bName, file: resolved })
+  }
+  if (!hasExplicitBin && pkgM) {
+    const defMain = resolveRel('src/main.rs')
+    if (defMain) bins.push({ name: pkgName || basename(dirRel || root), file: defMain })
+  }
+  return { libs: [...new Set(libs)], bins }
+}
+
 function detectEntrypoints(root, files, packages) {
   const entries = new Set()
   const cliEntrypoints = []
@@ -188,11 +231,21 @@ function detectEntrypoints(root, files, packages) {
         cliEntrypoints.push({ ecosystem: 'python', name: sc.name, target: sc.target, file: modRel ?? manifestRel })
       }
     }
+    const cargoPath = dirRel ? join(root, dirRel, 'Cargo.toml') : join(root, 'Cargo.toml')
+    const cargoText = existsSync(cargoPath) ? readTextSafe(cargoPath) : undefined
+    if (cargoText) {
+      const cargoEntries = parseCargoTomlEntrypoints(cargoText, dirRel, root)
+      for (const libFile of cargoEntries.libs) addEntry(libFile)
+      for (const binItem of cargoEntries.bins) {
+        addEntry(binItem.file)
+        cliEntrypoints.push({ ecosystem: 'rust', name: binItem.name, file: binItem.file })
+      }
+    }
   }
 
   addPkgEntries('')
   for (const pkg of packages) {
-    if (pkg.dirRel && (pkg.manifests.includes('package.json') || pkg.manifests.includes('pyproject.toml'))) {
+    if (pkg.dirRel && (pkg.manifests.includes('package.json') || pkg.manifests.includes('pyproject.toml') || pkg.manifests.includes('Cargo.toml'))) {
       addPkgEntries(pkg.dirRel)
     }
   }

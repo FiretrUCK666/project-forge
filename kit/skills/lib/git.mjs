@@ -181,7 +181,13 @@ function isBinaryProbe(absPath) {
  * 无深度限制全仓库文件枚举（Git 仓走 `ls-files -z`，非 Git 仓走无深度上限流式遍历），
  * 通过前 4KB NUL 探测识别文本/二进制文件并过滤 macOS 元数据（`._*` / `__MACOSX` / `.DS_Store`）。
  */
-export async function gitLsFilesTextAndCode(root, { isGit = true, focus, probeBinary = true, maxFiles = 50000 } = {}) {
+export async function gitLsFilesTextAndCode(root, {
+  isGit = true,
+  focus,
+  probeBinary = true,
+  maxFiles = Infinity,
+  excludeFn = null,
+} = {}) {
   const absRoot = canonicalPath(root)
   const focusParts = focus
     ? posixPath(focus).replace(/^\/+|\/+$/g, '').split('/').filter((s) => s && s !== '.')
@@ -198,6 +204,7 @@ export async function gitLsFilesTextAndCode(root, { isGit = true, focus, probeBi
     const segs = rel.split('/')
     const firstSeg = segs[0]
     if (segs.slice(0, -1).some((s) => COMMON_SKIP_DIRS.has(s))) return
+    if (typeof excludeFn === 'function' && excludeFn(rel)) return
     const full = join(absRoot, rel)
     const probe = probeBinary ? isBinaryProbe(full) : { exists: existsSync(full), isBinary: false, size: 0 }
     if (!probe.exists) return
@@ -247,7 +254,9 @@ export async function gitLsFilesTextAndCode(root, { isGit = true, focus, probeBi
       const full = join(dir, entry.name)
       const rel = posixPath(relative(absRoot, full))
       if (entry.isDirectory()) {
-        if (!COMMON_SKIP_DIRS.has(entry.name)) queue.push(full)
+        if (!COMMON_SKIP_DIRS.has(entry.name) && !(typeof excludeFn === 'function' && excludeFn(`${rel}/`))) {
+          queue.push(full)
+        }
       } else if (entry.isFile()) {
         pushFile(rel)
         if (truncated) break

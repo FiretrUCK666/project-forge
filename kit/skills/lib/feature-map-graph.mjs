@@ -6,7 +6,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, posix } from 'node:path'
 
 import { posixPath, readJsonSafe, readTextSafe, sha256Text } from './git-core.mjs'
 
@@ -26,11 +26,7 @@ const ARCH_HEADER_SHA_RE = /^<!--\s*@generated\b[^>]*\bfeature-map-sha256=([0-9a
 export function normRelPath(p) {
   let s = posixPath(String(p ?? '').trim()).replace(/^['"`]+/, '')
   const m = PATH_WITH_SYMBOL_RE.exec(s)
-  if (m && (m[1].includes('/') || /\.[A-Za-z0-9]{1,12}$/.test(m[1]))) {
-    s = m[1]
-  } else {
-    s = s.replace(/['"`]+$/, '')
-  }
+  s = (m && (m[1].includes('/') || /\.[A-Za-z0-9]{1,12}$/.test(m[1]))) ? m[1] : s.replace(/['"`]+$/, '')
   return s.replace(/^\.\//, '').replace(/^\/+/, '')
 }
 
@@ -62,12 +58,7 @@ export function uniqPaths(arr, { strictFeaturePath = false } = {}) {
 }
 
 export function slugifyFeatureId(raw) {
-  return String(raw ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64) || 'feature'
+  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'feature'
 }
 
 function scanForbiddenKeysOnObject(obj, label, errors) {
@@ -439,9 +430,7 @@ export function buildFallbackDomains(mapOrFeatures) {
     ]
     const bucket = inferTopDirBucket(paths[0] ?? '')
     const domId = slugifyFeatureId(bucket)
-    if (!groups.has(domId)) {
-      groups.set(domId, { id: domId, name: bucket, synthetic: true, featureIds: [], featureCount: 0 })
-    }
+    if (!groups.has(domId)) groups.set(domId, { id: domId, name: bucket, synthetic: true, featureIds: [], featureCount: 0 })
     const g = groups.get(domId)
     g.featureIds.push(fid)
     g.featureCount += 1
@@ -634,7 +623,51 @@ function testBaseStemOf(relPath) {
     .toLowerCase()
 }
 
-/** 按同生态边界与文件名/路径词边界匹配源码对应的测试文件。 */
+const GENERIC_TEST_STEMS = new Set(['index', 'main', 'mod', 'lib', 'util', 'utils', 'types', 'config', 'helpers'])
+const SUBPKG_SCOPE_RE = /^(packages|apps|crates|services|modules|libs|plugins|workspaces)\/([^/]+)\//i
+const KIT_SKILL_SCOPE_RE = /^kit\/skills\/([^/]+)\//i
+const ROOT_TEST_SCOPE_RE = /^(?:test|tests|__tests__|spec|specs)(?:\/|$)/i
+const ROOT_SRC_SCOPE_RE = /^(?:src|lib|app|pkg|cmd|internal)(?:\/|$)/i
+
+function extractPathScope(norm) {
+  const subM = SUBPKG_SCOPE_RE.exec(norm)
+  if (subM) return { kind: 'subpkg', scope: `${subM[1].toLowerCase()}/${subM[2].toLowerCase()}`, name: subM[2].toLowerCase(), relInPkg: norm.slice(subM[0].length) }
+  const kitM = KIT_SKILL_SCOPE_RE.exec(norm)
+  if (kitM) return { kind: 'subpkg', scope: `kit/skills/${kitM[1].toLowerCase()}`, name: kitM[1].toLowerCase(), relInPkg: norm.slice(kitM[0].length) }
+  const segs = norm.split('/').filter(Boolean)
+  if (segs.length <= 1) return { kind: 'root', scope: '', name: '', relInPkg: norm }
+  if (ROOT_TEST_SCOPE_RE.test(norm)) return { kind: 'root-test', scope: segs[0].toLowerCase(), name: segs[1]?.toLowerCase() ?? '', relInPkg: segs.slice(1).join('/') }
+  if (ROOT_SRC_SCOPE_RE.test(norm)) return { kind: 'root-src', scope: segs[0].toLowerCase(), name: '', relInPkg: segs.slice(1).join('/') }
+  return { kind: 'top', scope: segs[0].toLowerCase(), name: segs[0].toLowerCase(), relInPkg: segs.slice(1).join('/') }
+}
+
+function stripSymDir(relInPkg) {
+  const dir = posix.dirname(relInPkg)
+  if (!dir || dir === '.') return ''
+  return dir.replace(/^(?:src|lib|app|tests?|__tests__|specs?)(?:\/|$)/i, '').replace(/(?:^|\/)(?:__tests__|tests?)(?:\/|$)/i, '/').replace(/^\/+|\/+$/g, '').toLowerCase()
+}
+
+function isTestDirProximate(srcNorm, tNorm, rawStem) {
+  if (posix.dirname(srcNorm).toLowerCase() === posix.dirname(tNorm).toLowerCase()) return true
+  const s = extractPathScope(srcNorm)
+  const t = extractPathScope(tNorm)
+  if (GENERIC_TEST_STEMS.has(rawStem)) {
+    if (s.kind === 'subpkg') return t.kind === 'subpkg' && t.scope === s.scope && stripSymDir(s.relInPkg) === stripSymDir(t.relInPkg)
+    if (t.kind === 'subpkg') return false
+    if (s.kind === 'root-src' && (t.kind === 'root-test' || t.kind === 'root-src')) return stripSymDir(s.relInPkg) === stripSymDir(t.relInPkg)
+    return s.scope === t.scope && stripSymDir(s.relInPkg) === stripSymDir(t.relInPkg)
+  }
+  if (s.kind === 'subpkg') {
+    if (t.kind === 'subpkg') return t.scope === s.scope
+    return t.kind === 'root-test' && (t.relInPkg.toLowerCase().startsWith(`${s.name}/`) || t.name === s.name)
+  }
+  if (t.kind === 'subpkg') return false
+  if (s.kind === 'root-src' || s.kind === 'root') return t.kind === 'root-src' || t.kind === 'root-test' || t.kind === 'root'
+  if (s.kind === 'top') return t.kind === 'root-test' || (t.kind === 'top' && t.scope === s.scope)
+  return true
+}
+
+/** 按同生态边界、分层目录邻近约束与文件名/路径词边界匹配源码对应的测试文件。 */
 export function matchTestsForSourceFile(srcPath, testFiles = []) {
   const srcNorm = normRelPath(srcPath)
   if (!srcNorm) return []
@@ -651,50 +684,33 @@ export function matchTestsForSourceFile(srcPath, testFiles = []) {
     if (srcEco && testEco && srcEco !== testEco) return false
     const tStem = testBaseStemOf(tNorm)
     if (!tStem) return false
-    if (rawStem.length <= 2) return tStem === rawStem
-    return tStem === rawStem || wordRe.test(tStem)
+    const stemHit = rawStem.length <= 2 ? (tStem === rawStem) : (tStem === rawStem || wordRe.test(tStem))
+    if (!stemHit) return false
+    return isTestDirProximate(srcNorm, tNorm, rawStem)
   })
 }
 
 /** 单源归属路径至 Workspace 包、内置技能或二级架构聚类键（供 `repo-map` 与 `verify-tools audit` 同构复用）。 */
 export function resolveClusterForSource(relPath, packages = []) {
   const norm = normRelPath(relPath)
-  const sortedPkgs = [...(Array.isArray(packages) ? packages : [])]
-    .filter((p) => p?.dirRel)
-    .sort((a, b) => b.dirRel.length - a.dirRel.length)
+  const sortedPkgs = [...(Array.isArray(packages) ? packages : [])].filter((p) => p?.dirRel).sort((a, b) => b.dirRel.length - a.dirRel.length)
   const hitPkg = sortedPkgs.find((p) => norm === p.dirRel || norm.startsWith(`${p.dirRel}/`))
-  if (hitPkg) {
-    return { key: hitPkg.dirRel, label: hitPkg.name || hitPkg.dirRel, pkg: hitPkg }
-  }
+  if (hitPkg) return { key: hitPkg.dirRel, label: hitPkg.name || hitPkg.dirRel, pkg: hitPkg }
   const segs = norm.split('/').filter(Boolean)
   if (segs[0] === 'kit' && segs[1] === 'skills' && segs[2]) {
-    const key = `kit/skills/${segs[2]}`
-    return { key, label: segs[2] === 'lib' ? 'kit-lib' : segs[2], pkg: null }
+    return { key: `kit/skills/${segs[2]}`, label: segs[2] === 'lib' ? 'kit-lib' : segs[2], pkg: null }
   }
-  if (segs.length >= 3) {
-    const key = `${segs[0]}/${segs[1]}`
-    return { key, label: key, pkg: null }
-  }
-  if (segs.length === 2) {
-    return { key: segs[0], label: segs[0], pkg: null }
-  }
+  if (segs.length >= 3) { const key = `${segs[0]}/${segs[1]}`; return { key, label: key, pkg: null } }
+  if (segs.length === 2) return { key: segs[0], label: segs[0], pkg: null }
   return { key: 'root', label: basename(norm).replace(/\.[^.]+$/, '') || 'root', pkg: null }
 }
 
 /** 单源同构集群选路与配额裁剪：统一计入 `projectCodeFiles`、TDD 表占位与 `'root'` 10 入口上限。 */
 export function selectFeatureClusters({
-  entrypoints = [],
-  projectCodeFiles = [],
-  packages = [],
-  tddFeatureCount = 0,
-  isExcludedFn = null,
+  entrypoints = [], projectCodeFiles = [], packages = [], tddFeatureCount = 0, isExcludedFn = null,
 } = {}) {
   const isExcluded = typeof isExcludedFn === 'function' ? isExcludedFn : () => false
-  const entrySet = new Set(
-    (Array.isArray(entrypoints) ? entrypoints : [])
-      .map((p) => normRelPath(p))
-      .filter((p) => p && !isExcluded(p)),
-  )
+  const entrySet = new Set((Array.isArray(entrypoints) ? entrypoints : []).map(normRelPath).filter((p) => p && !isExcluded(p)))
   const sourcePool = []
   const seenPool = new Set()
   for (const ep of entrySet) { seenPool.add(ep); sourcePool.push(ep) }
@@ -708,9 +724,7 @@ export function selectFeatureClusters({
   const clusters = new Map()
   for (const rel of sourcePool) {
     const info = resolveClusterForSource(rel, packages)
-    if (!clusters.has(info.key)) {
-      clusters.set(info.key, { key: info.key, label: info.label, pkg: info.pkg, entrypoints: [], modules: [] })
-    }
+    if (!clusters.has(info.key)) clusters.set(info.key, { key: info.key, label: info.label, pkg: info.pkg, entrypoints: [], modules: [] })
     const bucket = clusters.get(info.key)
     if (entrySet.has(rel) && bucket.entrypoints.length < MAX_CLUSTER_ENTRYPOINTS) bucket.entrypoints.push(rel)
     if (bucket.modules.length < 30) bucket.modules.push(rel)
@@ -724,7 +738,10 @@ export function selectFeatureClusters({
   const selectedClusters = sortedClusters.slice(0, maxClusters)
   const selectedKeys = new Set(selectedClusters.map((c) => c.key))
   const rootBucket = selectedClusters.find((c) => c.key === 'root')
-  const rootEntrypoints = rootBucket ? [...rootBucket.entrypoints] : []
-  const omittedClusterCount = Math.max(0, sortedClusters.length - selectedClusters.length)
-  return { selectedClusters, selectedKeys, rootEntrypoints, omittedClusterCount }
+  return {
+    selectedClusters,
+    selectedKeys,
+    rootEntrypoints: rootBucket ? [...rootBucket.entrypoints] : [],
+    omittedClusterCount: Math.max(0, sortedClusters.length - selectedClusters.length),
+  }
 }

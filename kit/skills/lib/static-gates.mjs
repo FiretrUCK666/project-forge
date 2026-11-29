@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path'
 import { verifyArchitectureMapHeader } from './feature-map-graph.mjs'
 import { CODE_EXT_RE, matchGlob } from './git-core.mjs'
 import { gitRun, gitRunBuffer, posixPath, readTextSafe, unescapeGitPath } from './git.mjs'
-import { extractImportsForArch, resolveGoModules } from './import-graph.mjs'
+import { extractImportsForArch, resolveGoModules, resolveWorkspaceImportContext } from './import-graph.mjs'
 import {
   EXCUSE_COMMENT_RE, EXCUSE_HACK_RE, EXCUSE_TEMP_RE, FIXTURE_FILE_RE, ISSUE_REF_RE,
   JUSTIFICATION_ANCHOR_RE, NEAR_LIMIT_LINES, RUST_ALLOW_RE, TEST_FILE_RE, TEST_PATH_CORE_SOURCE,
@@ -164,7 +164,7 @@ export function countTextLines(text) {
   return lines.length
 }
 
-export { extractImportsForArch, parseArchRuleItem, resolveGoModules }
+export { extractImportsForArch, parseArchRuleItem, resolveGoModules, resolveWorkspaceImportContext }
 
 /**
  * 依据 Dev Profile 中的 arch-rules（fromGlob -> toGlob）静态解析改动文件引用边界。
@@ -175,7 +175,7 @@ export function evaluateArchRules(repoRoot, fileRelList = [], archRules = []) {
     return { ok: true, checkedFiles: 0, ruleCount: rules.length, violations: [] }
   }
 
-  const goModules = resolveGoModules(repoRoot)
+  const workspaceCtx = resolveWorkspaceImportContext(repoRoot)
   const violations = []
   let checkedFiles = 0
 
@@ -190,7 +190,7 @@ export function evaluateArchRules(repoRoot, fileRelList = [], archRules = []) {
     checkedFiles += 1
     const rawLines = text.split('\n')
 
-    for (const imp of extractImportsForArch(rel, text, goModules)) {
+    for (const imp of extractImportsForArch(rel, text, workspaceCtx)) {
       for (const rule of matchedRules) {
         const hit = imp.candidates.find((c) => matchGlob(c, rule.to))
         if (hit) {

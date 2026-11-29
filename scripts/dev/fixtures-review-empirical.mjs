@@ -169,7 +169,7 @@ export function registerReviewEmpiricalCases(cases) {
       } finally { fakeGh501.cleanup() }
       return true
     } finally { rmTree(dir) }
-  }])
+  }, 15000])
 
   cases.push(['实证与故障注入解锁闭环：拦截空突变、套话命令、脏残留并完整解锁 --include-diff', async () => {
     const highRiskYaml = [
@@ -312,9 +312,84 @@ export function registerReviewEmpiricalCases(cases) {
 
       return true
     } finally { rmTree(dir) }
-  }])
+  }, 16000])
 
-  cases.push(['多轮失效、Slot 保护、纯文档免死锁与外部 PR 未扫阻断', async () => {
+  cases.push(['多轮失效、Slot 保护：外部 PR 未扫或未批准高危项阻断与理由校验', async () => {
+    const { handleStart } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
+    const { resolveRepoRoots } = await import('./test-shared.mjs')
+    const extDir = makeTestRepo({
+      extraFiles: { 'src/app.mjs': 'export const computeVal = () => 2\n' },
+    })
+    gitSync(extDir, ['remote', 'add', 'origin', 'https://github.com/acme/emp-ext.git'])
+    const mainExtSha = gitSync(extDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+    const fakeGhExt = createFakeGhEnv({})
+    try {
+      // 1. 干净外部 PR 但未先跑 --untrusted-scan
+      gitSync(extDir, ['checkout', '-qb', 'ext-clean'])
+      writeFileSync(join(extDir, 'src/app.mjs'), '// clean ext\nexport const computeVal = () => 2\n')
+      gitCommitFast(extDir, 'clean ext', { updateOnly: true })
+      const cleanSha = gitSync(extDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+      gitSync(extDir, ['checkout', '-q', 'main'])
+      await handleStart({ task: 'review-pr-71', 'external-pr': '71', 'pr-ref': cleanSha }, await resolveRepoRoots(extDir))
+
+      // 2. 含高危 workflow 的外部 PR 未经人类批准 -> check-empirical / check-fault 返回 exit 3 BLOCKED_UNTRUSTED_HAZARD
+      gitSync(extDir, ['checkout', '-qb', 'ext-evil'])
+      mkdirSync(join(extDir, '.github', 'workflows'), { recursive: true })
+      writeFileSync(join(extDir, '.github', 'workflows', 'evil.yml'), 'name: evil\non: pull_request_target\njobs: {}\n')
+      gitCommitFast(extDir, 'evil wf')
+      const evilSha = gitSync(extDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+      gitSync(extDir, ['checkout', '-q', 'main'])
+      await handleStart({ task: 'review-pr-72', 'external-pr': '72', 'pr-ref': evilSha }, await resolveRepoRoots(extDir))
+
+      fakeGhExt.update({
+        login: 'fake-dev',
+        prs: {
+          71: {
+            number: 71, title: 'PR 71', state: 'OPEN', body: 'clean', url: 'https://github.com/acme/emp-ext/pull/71',
+            baseRefName: 'main', headRefName: 'ext-clean', baseRefOid: mainExtSha, headRefOid: cleanSha, author: { login: 'ext' },
+          },
+          72: {
+            number: 72, title: 'PR 72', state: 'OPEN', body: 'evil', url: 'https://github.com/acme/emp-ext/pull/72',
+            baseRefName: 'main', headRefName: 'ext-evil', baseRefOid: mainExtSha, headRefOid: evilSha, author: { login: 'ext' },
+          },
+        },
+      })
+
+      const markerA = join(extDir, '.marker-unscanned')
+      const cmdA = `node -e "require('fs').writeFileSync(${JSON.stringify(markerA)},'1')"`
+      const unscannedEmp = await runRp(['check-empirical', '--pr', '71', '--cmd', cmdA, '--json'], extDir, fakeGhExt.env)
+      if (unscannedEmp.status !== 3 || !`${unscannedEmp.stdout}\n${unscannedEmp.stderr}`.includes('BLOCKED_UNTRUSTED_HAZARD') || existsSync(markerA)) {
+        return `未过 --untrusted-scan 的外部 PR 竟允许执行 check-empirical：exit=${unscannedEmp.status} marker=${existsSync(markerA)} out=${unscannedEmp.stdout}`
+      }
+      const unscannedFault = await runRp(['check-fault', '--phase', 'fail', '--pr', '71', '--cmd', cmdA, '--json'], extDir, fakeGhExt.env)
+      if (unscannedFault.status !== 3 || !`${unscannedFault.stdout}\n${unscannedFault.stderr}`.includes('BLOCKED_UNTRUSTED_HAZARD') || existsSync(markerA)) {
+        return `未过 --untrusted-scan 的外部 PR 竟允许执行 check-fault：exit=${unscannedFault.status} out=${unscannedFault.stdout}`
+      }
+
+      const hazEmp = await runRp(['check-empirical', '--pr', '72', '--cmd', cmdA, '--json'], extDir, fakeGhExt.env)
+      if (hazEmp.status !== 3 || !`${hazEmp.stdout}\n${hazEmp.stderr}`.includes('BLOCKED_UNTRUSTED_HAZARD') || existsSync(markerA)) {
+        return `未批准高危外部 PR 竟执行了 check-empirical：exit=${hazEmp.status} out=${hazEmp.stdout}`
+      }
+      const noReasonExec = await runRp(['check-empirical', '--pr', '72', '--human-approved-exec', '--cmd', 'node test.mjs', '--json'], extDir, fakeGhExt.env)
+      if (noReasonExec.status === 0) {
+        return '--human-approved-exec 不给理由就放行了——旁路闸门形同虚设'
+      }
+      if (!`${noReasonExec.stdout}\n${noReasonExec.stderr}`.includes('BLOCKED_SHALLOW_OVERRIDE_REASON')) {
+        return `--human-approved-exec 缺理由被拒但没说明原因：${noReasonExec.stdout}${noReasonExec.stderr}`
+      }
+      const fluffExec = await runRp(['check-empirical', '--pr', '72', '--human-approved-exec', '--reason', 'ok', '--cmd', 'node test.mjs', '--json'], extDir, fakeGhExt.env)
+      if (fluffExec.status === 0) {
+        return '--human-approved-exec 用占位词当理由就放行了——只查非空等于给水话留门'
+      }
+      const aprEmp = await runRp(['check-empirical', '--pr', '72', '--human-approved-exec', '--reason', '已核对 workflow 与依赖脚本：仅固定版本官方 action，无 postinstall，且以 --ignore-scripts 安装', '--cmd', 'node test.mjs', '--json'], extDir, fakeGhExt.env)
+      if (aprEmp.status !== 0) {
+        return `人类批准高危外部 PR 后 check-empirical 失败：exit=${aprEmp.status} out=${aprEmp.stdout} err=${aprEmp.stderr}`
+      }
+      return true
+    } finally { fakeGhExt.cleanup(); rmTree(extDir) }
+  }, 6000])
+
+  cases.push(['多轮失效、Slot 保护：多轮凭证失效、sync 变基失效与 --local 改文件失效', async () => {
     const highRiskYaml = [
       'quick-test: node test.mjs',
       'full-test: node test.mjs',
@@ -322,7 +397,6 @@ export function registerReviewEmpiricalCases(cases) {
       'merge-gate: node test.mjs',
       'high-risk: src/app.mjs',
     ].join('\n')
-    // 1. 多轮失效 + sync range-diff 失效 + Slot 保护
     const dir = makeTestRepo({
       agentsYaml: highRiskYaml,
       extraFiles: {
@@ -335,7 +409,6 @@ export function registerReviewEmpiricalCases(cases) {
       const { handleSync } = await import('../../kit/skills/dev-flow/scripts/flow-sync.mjs')
       const { handleRecord } = await import('../../kit/skills/dev-review/scripts/review-ledger.mjs')
       const { resolveRepoRoots } = await import('./test-shared.mjs')
-      const { issueTokenFor } = await import('./fixtures-helpers.mjs')
       const roots = await resolveRepoRoots(dir)
 
       await handleStart({ task: 'r-t', case: '2', slug: 'r-t', implementer: 'alice', 'no-issue': true, reason: '回归夹具聚焦多轮失效与 Slot 保护' }, roots)
@@ -346,11 +419,9 @@ export function registerReviewEmpiricalCases(cases) {
       await handleVerify({ task: 'r-t', mode: 'gate', 'e2e-evidence': '运行 node test.mjs 实测 computeVal() 返回 2 退出 0' }, roots)
       await handleSubmit({ task: 'r-t', agent: 'alice' }, roots)
 
-      // Complete R1 empirical + fault
       if ((await runRp(['--task', 'r-t', '--json'], dir)).status !== 0) return 'r-t R1 pack 失败'
       if ((await runRp(['check-empirical', '--task', 'r-t', '--json'], dir)).status !== 0) return 'r-t R1 empirical 失败'
       writeFileSync(join(revWt, 'src/app.mjs'), 'export const computeVal = () => 99\n')
-      // Slot 保护：check-empirical / check-fault 不应调用 syncTier2ReviewSlotIfNeeded（即使传入 --reset-review-slot 也不洗掉故障）
       const faultWithReset = await runRp(['check-fault', '--phase', 'fail', '--task', 'r-t', '--reset-review-slot', '--cmd', 'node test.mjs', '--json'], dir)
       if (faultWithReset.status !== 0 || !readFileSync(join(revWt, 'src/app.mjs'), 'utf8').includes('99')) {
         return `check-fault 触发了 slot 重置洗掉了故障：status=${faultWithReset.status}`
@@ -359,7 +430,6 @@ export function registerReviewEmpiricalCases(cases) {
       if ((await runRp(['check-fault', '--phase', 'restore', '--task', 'r-t', '--cmd', 'node test.mjs', '--json'], dir)).status !== 0) return 'r-t R1 restore 失败'
       if ((await runRp(['--task', 'r-t', '--include-diff', '--json'], dir)).status !== 0) return 'r-t R1 --include-diff 失败'
 
-      // Round 2 new commit -> 旧实证凭证立即失效并重新阻断 --include-diff
       await handleRecord({ task: 'r-t', round: '1', verdict: 'changes', evidence: 'R1 tested', 'reviewer-id': 'rev-1', 'review-token': await issueTokenFor(dir, 'r-t', 1), 'must-fix': ['C1: src/app.mjs:1 tweak'] }, roots)
       writeFileSync(join(implWt, 'src/app.mjs'), '// R2 commit\nexport const computeVal = () => 2\n')
       gitCommitFast(implWt, 'fix: r2', { updateOnly: true })
@@ -371,7 +441,6 @@ export function registerReviewEmpiricalCases(cases) {
         return `Round 2 新提交后旧凭证未失效：exit=${r2Blocked.status} out=${r2Blocked.stdout}`
       }
 
-      // Complete R2, then main advances & flow sync rebases -> range-diff 变基后旧凭证也必须失效
       await runRp(['--task', 'r-t', '--round', '2', '--json'], dir)
       await runRp(['check-empirical', '--task', 'r-t', '--round', '2', '--json'], dir)
       writeFileSync(join(revWt, 'src/app.mjs'), 'export const computeVal = () => 88\n')
@@ -389,7 +458,6 @@ export function registerReviewEmpiricalCases(cases) {
         return `flow sync 变基后旧实证凭证未失效：exit=${afterSyncBlocked.status} out=${afterSyncBlocked.stdout}`
       }
 
-      // --local 继续改文件后旧凭证失效
       const locRe = makeTestRepo({ agentsYaml: highRiskYaml })
       try {
         writeFileSync(join(locRe, 'src/app.mjs'), 'export const computeVal = () => 2\n')
@@ -401,122 +469,45 @@ export function registerReviewEmpiricalCases(cases) {
         await runRp(['check-fault', '--phase', 'restore', '--local', '--cmd', 'node test.mjs', '--json'], locRe)
         if ((await runRp(['--local', '--include-diff', '--json'], locRe)).status !== 0) return '--local 解锁失败'
 
-        // 继续改文件 -> 立刻重新阻断
         writeFileSync(join(locRe, 'src/app.mjs'), '// edited again\nexport const computeVal = () => 2\n')
         const locBlockedAgain = await runRp(['--local', '--include-diff', '--json'], locRe)
         if (locBlockedAgain.status !== 3 || !`${locBlockedAgain.stdout}\n${locBlockedAgain.stderr}`.includes('BLOCKED_EMPIRICAL_FIRST')) {
           return `--local 继续改文件后旧实证凭证未失效：exit=${locBlockedAgain.status} out=${locBlockedAgain.stdout}`
         }
       } finally { rmTree(locRe) }
-
-      // 2. 空 diff 与 low 级纯文档改动不被故障注入死锁
-      const docOnly = tmpProject({
-        '.gitignore': '.worktrees/\n',
-        'AGENTS.md': '# doc-only\n\n```yaml\nquick-test: none\nfull-test: none\nsmoke-verify: none\nmerge-gate: none\n```\n',
-        'docs/guide.md': '# Guide\n\nInitial.\n',
-      })
-      gitInit(docOnly, { branch: 'main', name: 'dev', email: 'dev@emp.test' })
-      try {
-        // 空 diff 放行不死锁
-        const emptyDiffRes = await runRp(['--local', '--include-diff', '--json'], docOnly)
-        if (emptyDiffRes.status !== 0) return `空 diff 不应死锁：exit=${emptyDiffRes.status} out=${emptyDiffRes.stdout}`
-
-        // low 级纯文档改动：豁免强制 runtime check-empirical 与 faultRequired，直接放行 --include-diff 且保留静态检查与机械包校验
-        writeFileSync(join(docOnly, 'docs/guide.md'), '# Guide\n\nUpdated docs.\n')
-        const docPre = await runRp(['--local', '--include-diff', '--json'], docOnly)
-        if (docPre.status !== 0 || JSON.parse(docPre.stdout).diff?.diffIncluded !== true) {
-          return `low 级纯文档应豁免 runtime 实证直接放行 --include-diff：exit=${docPre.status} out=${docPre.stdout}`
-        }
-        const docPack = await runRp(['--local', '--json'], docOnly)
-        const docPackJson = JSON.parse(docPack.stdout)
-        if (docPack.status !== 0 || docPackJson.empiricalGate?.required !== false || docPackJson.empiricalGate?.faultRequired !== false) {
-          return `low 级纯文档 required/faultRequired 均应为 false：${docPack.stdout}`
-        }
-        const docEmp = await runRp(['check-empirical', '--local', '--json'], docOnly)
-        if (docEmp.status !== 0) return `纯文档 check-empirical 失败：${docEmp.stdout} ${docEmp.stderr}`
-        const docUnlock = await runRp(['--local', '--include-diff', '--json'], docOnly)
-        if (docUnlock.status !== 0 || JSON.parse(docUnlock.stdout).diff?.diffIncluded !== true) {
-          return `low 级纯文档被故障注入死锁：exit=${docUnlock.status} out=${docUnlock.stdout}`
-        }
-      } finally { rmTree(docOnly) }
-
-      // 3. 外部 PR 未过 --untrusted-scan 或未批准高危项时，check-empirical / check-fault 返回 exit 3 BLOCKED_UNTRUSTED_HAZARD
-      const extDir = makeTestRepo({
-        extraFiles: { 'src/app.mjs': 'export const computeVal = () => 2\n' },
-      })
-      gitSync(extDir, ['remote', 'add', 'origin', 'https://github.com/acme/emp-ext.git'])
-      const mainExtSha = gitSync(extDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
-      const fakeGhExt = createFakeGhEnv({})
-      try {
-        // 3a. 干净外部 PR 但未先跑 --untrusted-scan
-        gitSync(extDir, ['checkout', '-qb', 'ext-clean'])
-        writeFileSync(join(extDir, 'src/app.mjs'), '// clean ext\nexport const computeVal = () => 2\n')
-        gitCommitFast(extDir, 'clean ext', { updateOnly: true })
-        const cleanSha = gitSync(extDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
-        gitSync(extDir, ['checkout', '-q', 'main'])
-        await handleStart({ task: 'review-pr-71', 'external-pr': '71', 'pr-ref': cleanSha }, await resolveRepoRoots(extDir))
-
-        // 3b. 含高危 workflow 的外部 PR 未经人类批准 -> check-empirical / check-fault 返回 exit 3 BLOCKED_UNTRUSTED_HAZARD
-        gitSync(extDir, ['checkout', '-qb', 'ext-evil'])
-        mkdirSync(join(extDir, '.github', 'workflows'), { recursive: true })
-        writeFileSync(join(extDir, '.github', 'workflows', 'evil.yml'), 'name: evil\non: pull_request_target\njobs: {}\n')
-        gitCommitFast(extDir, 'evil wf')
-        const evilSha = gitSync(extDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
-        gitSync(extDir, ['checkout', '-q', 'main'])
-        await handleStart({ task: 'review-pr-72', 'external-pr': '72', 'pr-ref': evilSha }, await resolveRepoRoots(extDir))
-
-        fakeGhExt.update({
-          login: 'fake-dev',
-          prs: {
-            71: {
-              number: 71, title: 'PR 71', state: 'OPEN', body: 'clean', url: 'https://github.com/acme/emp-ext/pull/71',
-              baseRefName: 'main', headRefName: 'ext-clean', baseRefOid: mainExtSha, headRefOid: cleanSha, author: { login: 'ext' },
-            },
-            72: {
-              number: 72, title: 'PR 72', state: 'OPEN', body: 'evil', url: 'https://github.com/acme/emp-ext/pull/72',
-              baseRefName: 'main', headRefName: 'ext-evil', baseRefOid: mainExtSha, headRefOid: evilSha, author: { login: 'ext' },
-            },
-          },
-        })
-
-        const markerA = join(extDir, '.marker-unscanned')
-        const cmdA = `node -e "require('fs').writeFileSync(${JSON.stringify(markerA)},'1')"`
-        const unscannedEmp = await runRp(['check-empirical', '--pr', '71', '--cmd', cmdA, '--json'], extDir, fakeGhExt.env)
-        if (unscannedEmp.status !== 3 || !`${unscannedEmp.stdout}\n${unscannedEmp.stderr}`.includes('BLOCKED_UNTRUSTED_HAZARD') || existsSync(markerA)) {
-          return `未过 --untrusted-scan 的外部 PR 竟允许执行 check-empirical：exit=${unscannedEmp.status} marker=${existsSync(markerA)} out=${unscannedEmp.stdout}`
-        }
-        const unscannedFault = await runRp(['check-fault', '--phase', 'fail', '--pr', '71', '--cmd', cmdA, '--json'], extDir, fakeGhExt.env)
-        if (unscannedFault.status !== 3 || !`${unscannedFault.stdout}\n${unscannedFault.stderr}`.includes('BLOCKED_UNTRUSTED_HAZARD') || existsSync(markerA)) {
-          return `未过 --untrusted-scan 的外部 PR 竟允许执行 check-fault：exit=${unscannedFault.status} out=${unscannedFault.stdout}`
-        }
-
-        const hazEmp = await runRp(['check-empirical', '--pr', '72', '--cmd', cmdA, '--json'], extDir, fakeGhExt.env)
-        if (hazEmp.status !== 3 || !`${hazEmp.stdout}\n${hazEmp.stderr}`.includes('BLOCKED_UNTRUSTED_HAZARD') || existsSync(markerA)) {
-          return `未批准高危外部 PR 竟执行了 check-empirical：exit=${hazEmp.status} out=${hazEmp.stdout}`
-        }
-        // 人类明确批准后放行
-        // 放行必须带实质理由：只给开关不给理由，闸门等于没关。
-        // 这两条断言针对的是「旁路本身的契约」，不是某一次调用能不能过。
-        const noReasonExec = await runRp(['check-empirical', '--pr', '72', '--human-approved-exec', '--cmd', 'node test.mjs', '--json'], extDir, fakeGhExt.env)
-        if (noReasonExec.status === 0) {
-          return '--human-approved-exec 不给理由就放行了——旁路闸门形同虚设'
-        }
-        if (!`${noReasonExec.stdout}\n${noReasonExec.stderr}`.includes('BLOCKED_SHALLOW_OVERRIDE_REASON')) {
-          return `--human-approved-exec 缺理由被拒但没说明原因：${noReasonExec.stdout}${noReasonExec.stderr}`
-        }
-        const fluffExec = await runRp(['check-empirical', '--pr', '72', '--human-approved-exec', '--reason', 'ok', '--cmd', 'node test.mjs', '--json'], extDir, fakeGhExt.env)
-        if (fluffExec.status === 0) {
-          return '--human-approved-exec 用占位词当理由就放行了——只查非空等于给水话留门'
-        }
-        // 人类明确批准后放行（理由要写清看过什么、为什么可接受、怎么隔离）
-        const aprEmp = await runRp(['check-empirical', '--pr', '72', '--human-approved-exec', '--reason', '已核对 workflow 与依赖脚本：仅固定版本官方 action，无 postinstall，且以 --ignore-scripts 安装', '--cmd', 'node test.mjs', '--json'], extDir, fakeGhExt.env)
-        if (aprEmp.status !== 0) {
-          return `人类批准高危外部 PR 后 check-empirical 失败：exit=${aprEmp.status} out=${aprEmp.stdout} err=${aprEmp.stderr}`
-        }
-      } finally { fakeGhExt.cleanup(); rmTree(extDir) }
-
       return true
     } finally { rmTree(dir) }
+  }, 8000])
+
+  cases.push(['多轮失效、Slot 保护：空 diff 与 low 级纯文档改动免故障注入死锁', async () => {
+    const docOnly = tmpProject({
+      '.gitignore': '.worktrees/\n',
+      'AGENTS.md': '# doc-only\n\n```yaml\nquick-test: none\nfull-test: none\nsmoke-verify: none\nmerge-gate: none\n```\n',
+      'docs/guide.md': '# Guide\n\nInitial.\n',
+    })
+    gitInit(docOnly, { branch: 'main', name: 'dev', email: 'dev@emp.test' })
+    try {
+      const emptyDiffRes = await runRp(['--local', '--include-diff', '--json'], docOnly)
+      if (emptyDiffRes.status !== 0) return `空 diff 不应死锁：exit=${emptyDiffRes.status} out=${emptyDiffRes.stdout}`
+
+      writeFileSync(join(docOnly, 'docs/guide.md'), '# Guide\n\nUpdated docs.\n')
+      const docPre = await runRp(['--local', '--include-diff', '--json'], docOnly)
+      if (docPre.status !== 0 || JSON.parse(docPre.stdout).diff?.diffIncluded !== true) {
+        return `low 级纯文档应豁免 runtime 实证直接放行 --include-diff：exit=${docPre.status} out=${docPre.stdout}`
+      }
+      const docPack = await runRp(['--local', '--json'], docOnly)
+      const docPackJson = JSON.parse(docPack.stdout)
+      if (docPack.status !== 0 || docPackJson.empiricalGate?.required !== false || docPackJson.empiricalGate?.faultRequired !== false) {
+        return `low 级纯文档 required/faultRequired 均应为 false：${docPack.stdout}`
+      }
+      const docEmp = await runRp(['check-empirical', '--local', '--json'], docOnly)
+      if (docEmp.status !== 0) return `纯文档 check-empirical 失败：${docEmp.stdout} ${docEmp.stderr}`
+      const docUnlock = await runRp(['--local', '--include-diff', '--json'], docOnly)
+      if (docUnlock.status !== 0 || JSON.parse(docUnlock.stdout).diff?.diffIncluded !== true) {
+        return `low 级纯文档被故障注入死锁：exit=${docUnlock.status} out=${docUnlock.stdout}`
+      }
+      return true
+    } finally { rmTree(docOnly) }
   }])
 
   cases.push(['UI_VISUAL_EXT_RE 变更时 evaluateIncludeDiffGate / review-pack 按合约阻断不崩溃，已核验则放行（含账本存量回查）', async () => {

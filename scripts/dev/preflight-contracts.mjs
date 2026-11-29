@@ -10,6 +10,7 @@ import {
   SKILL_MAX_BYTES, SKILL_MAX_LINES,
 } from '../lib/protocol.mjs'
 import { VERIFY_EXIT } from '../handoff.mjs'
+import { checkRuntimeBudgetContracts } from './fixtures-runtime-budget.mjs'
 import { checkGapCoverage as gapCoverage } from './gap-coverage.mjs'
 import {
   ACCEPTANCE_ID_SITES,
@@ -355,15 +356,95 @@ function checkSingleSources({ ROOT, readText, fail, note }) {
   }
   const ownCheckPath = join(ROOT, '.github/workflows/check.yml')
   if (existsSync(ownCheckPath)) {
-    const wfText = readText(ownCheckPath)
-    const aggMatch = /\n {2}check:\s*\n([\s\S]*?)(?=\n {2}[A-Za-z0-9_-]+:|\n*$)/.exec(wfText)
-    if (aggMatch && /\bneeds:\s*gates\b/.test(aggMatch[1])) {
-      if (!/^\s*if:\s*always\(\)/m.test(aggMatch[1]) || !/needs\.gates\.result/.test(aggMatch[1])) {
-        fail('.github/workflows/check.yml 的汇总 job `check` 缺少 `if: always()` 或 `needs.gates.result` 校验——上游 gates 失败时汇总 job 会变成 skipped 被分支保护假绿放行')
-      }
-    }
+    const agg = checkWorkflowAggregatorContract(readText(ownCheckPath))
+    for (const msg of agg.failures) fail(msg)
   }
   note(`单一真相源：${SINGLE_SOURCE_RULES.length} 组跨文件判据 + 工作流对拍 + 权限声明，全部一致`)
+}
+
+/**
+ * 校验 `.github/workflows/check.yml` 汇总 job `check` 的防假绿契约：
+ * - 解析 `jobs:` 下全部非 `check` 上游 job 集合；
+ * - 兼容标量 `needs: gates`、行内列表 `needs: [a, b, c]` 与多行 YAML 列表 `- a`；
+ * - 强制断言 `check` 覆盖全部上游 job、声明 `if: always()`、且在执行正文逐一校验每个上游的 `needs.<job>.result`。
+ */
+export function checkWorkflowAggregatorContract(wfText) {
+  const norm = String(wfText ?? '').replace(/\r\n/g, '\n')
+  const jobsHeader = /^jobs:\s*(?:#.*)?$/m.exec(norm)
+  if (!jobsHeader) {
+    return { ok: false, upstreamJobs: [], needs: [], failures: ['.github/workflows/check.yml 缺少 jobs: 定义'] }
+  }
+  const afterJobs = norm.slice(jobsHeader.index + jobsHeader[0].length)
+  const nextTop = /\n[A-Za-z0-9_-]+:/.exec(afterJobs)
+  const jobsBody = nextTop ? afterJobs.slice(0, nextTop.index) : afterJobs
+
+  const jobRe = /\n {2}([A-Za-z0-9_-]+):\s*(?:#.*)?(?=\n|$)/g
+  const markers = []
+  let m
+  while ((m = jobRe.exec(jobsBody)) !== null) {
+    markers.push({ name: m[1], start: m.index + 1, bodyStart: m.index + m[0].length })
+  }
+  const jobBlocks = new Map()
+  for (let i = 0; i < markers.length; i += 1) {
+    const end = i + 1 < markers.length ? markers[i + 1].start : jobsBody.length
+    jobBlocks.set(markers[i].name, jobsBody.slice(markers[i].bodyStart, end))
+  }
+
+  const upstreamJobs = markers.map((it) => it.name).filter((n) => n !== 'check')
+  const checkBlock = jobBlocks.get('check')
+  const failures = []
+  if (upstreamJobs.length === 0) {
+    return { ok: true, upstreamJobs: [], needs: [], failures: [] }
+  }
+  if (checkBlock === undefined) {
+    failures.push('.github/workflows/check.yml 缺少汇总 job `check`——分支保护必需检查将永远无法就绪')
+    return { ok: false, upstreamJobs, needs: [], failures }
+  }
+
+  // 解析标量 / 行内列表 / 多行列表三种 `needs` 写法
+  const needs = []
+  const checkLines = checkBlock.split('\n')
+  for (let i = 0; i < checkLines.length; i += 1) {
+    const nm = /^ {4}needs:\s*(.*)$/.exec(checkLines[i])
+    if (!nm) continue
+    const rhs = nm[1].replace(/#.*$/, '').trim()
+    if (rhs.startsWith('[')) {
+      const inner = rhs.replace(/^\[/, '').replace(/\]$/, '')
+      for (const item of inner.split(',')) {
+        const clean = item.trim().replace(/^['"]|['"]$/g, '')
+        if (clean) needs.push(clean)
+      }
+    } else if (rhs) {
+      needs.push(rhs.replace(/^['"]|['"]$/g, ''))
+    } else {
+      for (let j = i + 1; j < checkLines.length; j += 1) {
+        const lm = /^ {6,}-\s*([^\s#]+)/.exec(checkLines[j])
+        if (lm) needs.push(lm[1].replace(/^['"]|['"]$/g, ''))
+        else if (checkLines[j].trim() && !/^\s*#/.test(checkLines[j])) break
+      }
+    }
+    break
+  }
+
+  const missingNeeds = upstreamJobs.filter((u) => !needs.includes(u))
+  if (missingNeeds.length > 0) {
+    failures.push(`.github/workflows/check.yml 的汇总 job \`check\` 的 needs 漏掉了上游 job：${missingNeeds.join('、')}——未纳入 needs 的上游失败时汇总 job 会假绿放行`)
+  }
+  const hasAlways = /^ {4}if:\s*always\(\)\s*(?:#.*)?$/m.test(checkBlock)
+  if (!hasAlways) {
+    failures.push('.github/workflows/check.yml 的汇总 job `check` 缺少 `if: always()`——上游失败时汇总 job 会变成 skipped 被分支保护假绿放行')
+  }
+  const activeCheckText = checkLines.filter((l) => !/^\s*#/.test(l)).join('\n')
+  const requiredResultJobs = [...new Set([...upstreamJobs, ...needs])]
+  const missingResultChecks = requiredResultJobs.filter((u) => {
+    const escaped = u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return !new RegExp(`\\bneeds\\.${escaped}\\.result\\b`).test(activeCheckText)
+  })
+  if (missingResultChecks.length > 0) {
+    failures.push(`.github/workflows/check.yml 的汇总 job \`check\` 缺少上游结果校验（${missingResultChecks.map((u) => `needs.${u}.result`).join('、')}）——上游失败时汇总 job 会假绿放行`)
+  }
+
+  return { ok: failures.length === 0, upstreamJobs, needs, failures }
 }
 
 /**
@@ -532,6 +613,14 @@ function checkWorkflowLifecycleContracts({ ROOT, readText, fail, note }) {
   note(`工作流生命周期契约：根 SKILL.md 与 ${checks.length - 1} 套研发技能全量覆盖 8 阶段核心门控与双向衔接`)
 }
 
+function checkRuntimeBudget({ ROOT, fail, note }) {
+  const res = checkRuntimeBudgetContracts(ROOT)
+  for (const v of res.violations) fail(v.message)
+  if (res.ok) {
+    note(`防耗时膨胀静态门禁：${res.scannedFixtureFiles} 份夹具 + ${res.checkedPreflightInjections} 条 preflight 注入结构合规`)
+  }
+}
+
 export async function runContractChecks(ctx) {
   checkEntry(ctx)
   checkLinks(ctx)
@@ -547,4 +636,5 @@ export async function runContractChecks(ctx) {
   checkDualLoopContracts(ctx)
   checkGenericE2eContracts(ctx)
   checkProcessArtifactFilenames(ctx)
+  checkRuntimeBudget(ctx)
 }

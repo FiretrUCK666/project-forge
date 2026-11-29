@@ -341,7 +341,7 @@ export function registerHeterogeneousDualLoopCases(cases) {
       rmTree(monoDir)
       rmTree(nonJsDir)
     }
-  }])
+  }, 15000])
 
   cases.push(['[Heterogeneous-C11] 异构栈组 B：Python / Go / Rust 后端仓与 Prisma/SQL 数据重型仓', async () => {
     // Profile 3: Python / Go / Rust（无 package.json）
@@ -422,7 +422,7 @@ export function registerHeterogeneousDualLoopCases(cases) {
       rmTree(rsDir)
       rmTree(sqlDir)
     }
-  }])
+  }, 15000])
 
   cases.push(['[Heterogeneous-C11] 异构栈组 C：UI 重型前端仓（三轴正交视觉独立）与 generic-git 非 GitHub 远端闭环', async () => {
     // Profile 5: UI 重型前端仓
@@ -553,5 +553,5 @@ export function registerHeterogeneousDualLoopCases(cases) {
       rmTree(genDir)
       rmTree(bareDir)
     }
-  }])
+  }, 12000])
 }

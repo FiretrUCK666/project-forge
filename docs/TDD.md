@@ -416,14 +416,14 @@ flowchart TD
 
 | 验证脚本 | 检查覆盖面 | 触发时机与预期标准 |
 | --- | --- | --- |
-| `scripts/dev/preflight.mjs` | 入口预算、引用可达性、模板零残留、7 键单源、`arch-rules`、套件行数与 `14KB`/`16KB` 字节预算、参数与退出码对拍、写路径联网守卫与 4 条静态并发安全门禁（`write-probe-audit.mjs`）、Mermaid `16/12`、自举与端到端冒烟（支持 `--changed` 与 `--only-phase`） | 每次提交前；退出码 `0` |
+| `scripts/dev/preflight.mjs` | 入口预算、引用可达性、模板零残留、7 键单源、`arch-rules`、套件行数与 `14KB`/`16KB` 字节预算、参数与退出码对拍、写路径联网守卫与 4 条静态并发安全门禁（`write-probe-audit.mjs`）、多 Job `check.yml` 防假绿与防耗时膨胀静态门禁（`scripts/dev/fixtures-runtime-budget.mjs`）、Mermaid `16/12`、自举与端到端冒烟（支持 `--changed` 与 `--only-phase`） | 每次提交前；退出码 `0` |
 | `scripts/dev/gap-coverage.mjs` | `survey` 全部缺口规则在 `review.mjs` 与参考文档中的配对覆盖 | 改动勘察或体检规则后；`0` 遗漏 |
-| `scripts/dev/fixtures.mjs` | 全功能域正反双向行为断言（含多平台 Mock Forge + bare 仓 E2E `scripts/dev/fixtures-multi-platform.mjs`、协同投影与归属守卫 `scripts/dev/fixtures-collab-sync.mjs`、统一状态投影与门禁抵扣 `scripts/dev/fixtures-criteria-projection.mjs`、多进程并发压测与零进程快读/宿主实证通道 `scripts/dev/fixtures-concurrency-stress.mjs`、低占调度、依赖池与全部既有回归域；支持 `--fixture-files` 精准路由） | 每次改动判定或工作流后；`0` 失败 |
-| `scripts/dev/verify-injections.mjs` | 在整树隔离副本上逐条注入退化故障（含 `scripts/dev/injections-data-multi-platform.mjs`、`scripts/dev/injections-data-collab-sync.mjs`、`scripts/dev/injections-data-criteria-projection.mjs`、`scripts/dev/injections-data-s5-concurrency.mjs` 等全功能域故障表），验证对应检查必红、还原后全绿 | 高风险改动与发版前；全部故障可捕获 |
+| `scripts/dev/fixtures.mjs` | 全功能域正反双向行为断言（父进程预热 4 份只读共享种子 + `cloneSeededEquippedRepo` 隔离复刻；含多平台 Mock Forge + bare 仓 E2E `scripts/dev/fixtures-multi-platform.mjs`、协同投影与归属守卫 `scripts/dev/fixtures-collab-sync.mjs`、统一状态投影与门禁抵扣 `scripts/dev/fixtures-criteria-projection.mjs`、多进程并发压测与零进程快读/宿主实证通道 `scripts/dev/fixtures-concurrency-stress.mjs`、写路径并行探针 `scripts/dev/fixtures-write-probe-runtime.mjs`、门禁运行时与防膨胀契约 `scripts/dev/fixtures-gate-runtime.mjs`、低占调度、依赖池与全部既有回归域；支持 `--fixture-files` 精准路由及显式诊断 `--profile --check-budget`） | 每次改动判定或工作流后；`0` 失败 |
+| `scripts/dev/verify-injections.mjs` | 在整树隔离副本上以独立子进程逐条注入退化故障（确定性目录子项集残余清理、只读 Git/Bare 种子且显式清除装备种子防遮蔽、`docs/archive` 条件跳过与 LPT 派发；含 `scripts/dev/injections-data-multi-platform.mjs`、`scripts/dev/injections-data-collab-sync.mjs`、`scripts/dev/injections-data-criteria-projection.mjs`、`scripts/dev/injections-data-s5-concurrency.mjs`、`scripts/dev/injections-data-gate-runtime.mjs` 等全功能域故障表），验证对应检查必红、还原后全绿 | 高风险改动与发版前；全部故障可捕获 |
 | `scripts/dev/live-forge-e2e.mjs` | 可选（opt-in）环境变量驱动的一次性私有测试仓真机 E2E（零硬编码域名/账号/令牌，强约束 `pf-e2e-disposable-*` 前缀并在 `finally` 销毁） | 人工按需验证真实多平台实例；不进默认 CI |
-| `scripts/dev/merge-gate.mjs` | 从 `.github/workflows/check.yml` 单源派生全链路静态与重型校验，并行只读池 + 串行重锁步骤 | 合入前实跑；四档互斥全过 |
+| `scripts/dev/merge-gate.mjs` | 从 `.github/workflows/check.yml` 三并行矩阵 Job（`gates-core` / `gates-fixtures` / `gates-injections`）单源派生全链路 12 步，按三阶段 CPU 预算 DAG（Stage 1 快检只读并发 -> Stage 2 `bench.mjs` 独占且失败短路 -> Stage 3 重步骤核预算错峰并发与 `PF_WORKER_BUDGET` 透传）实跑并输出耗时诊断 | 合入前实跑；四档互斥全过 |
 | `scripts/dev/bench.mjs` | 同轮校准单位负载 `unitMs`（受 `MAX_CALIBRATION_UNIT_MS` 与 `runawayCapMs` 防失控裁剪）与 `--strict-budget` `1x` 绝对上限（如 `survey(self) <= 250ms`、`backup.zip(1000 files) <= 250ms`），无环境变量倍率开关 | 改动扫描、流转或备份逻辑后；零超时 |
-| `scripts/dev/e2e-zip-harness.mjs` | 基于真实 `git archive --format=zip HEAD` 解压包，多进程隔离驱动本地 HTTP/bare 远端跑通生命周期与演进场景 | CI 矩阵与发版前；退出码 `0` |
+| `scripts/dev/e2e-zip-harness.mjs` | 基于真实 `git archive --format=zip HEAD` 解压包，受 `PF_WORKER_BUDGET` 约束的多进程隔离驱动本地 HTTP/bare 远端跑通生命周期与演进场景 | CI 矩阵与发版前；退出码 `0` |
 | `scripts/dev/blind-run-harness.mjs` | 沙盒多生态（Node/Python/Go/Rust + 自有技能）零提示盲测与先实证后 diff 防线核验 | 回归与发布前；退出码 `0` |
 | `scripts/dev/cli-parity.mjs`、`scripts/dev/subcommand-parity.mjs`、`scripts/dev/exit-code-parity.mjs`、`scripts/dev/preflight-contract-rules.mjs` | 参数/子命令注册表与帮助/读取点/`SKILL.md`/`printNextStep` 对拍、在册阻断码四档退出码对拍；权威契约源完整性与入口指针（解绑重复全文复制锁）校验 | 参数、子命令、阻断码或契约变更后；零不一致 |
 | `scripts/dev/evidence.mjs` | 只读清点当前导出包 `skillVersion`、`skillSource`、条目清单与文件哈希 | 发版前核对制品证据 |

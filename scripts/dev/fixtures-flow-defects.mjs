@@ -727,7 +727,7 @@ export function registerFlowDefectsCases(cases) {
       }
       return true
     } finally { rmTree(dir); rmTree(v1Kit); rmTree(v2Kit) }
-  }])
+  }, 20000])
 
   cases.push(['C11 审计零目标输出未适用且退出码非零，有受管文档全通过时仍退零', async () => {
     const empty = makeDir()

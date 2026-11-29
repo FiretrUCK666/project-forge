@@ -22,8 +22,8 @@ import { verifyClaims } from '../lib/claims.mjs'
 import { checkEquip } from '../equip.mjs'
 import { scan as handoffScan } from '../handoff.mjs'
 import {
-  SKILL_ROOT, gitCommitFast, gitInit, gitInitBare, gitSync, issueTokenFor, rmTree,
-  runAbsAsync, runNode, seedEquippedSkills, tmpProject,
+  SKILL_ROOT, cloneSeededEquippedRepo, gitCommitFast, gitInit, gitInitBare, gitSync, issueTokenFor, rmTree,
+  runAbsAsync, runNode, seedEquippedSkills, tmpProject, trackTempDir,
 } from './fixtures-helpers.mjs'
 
 async function runLocal(dir, relScript, args = []) {
@@ -118,7 +118,7 @@ function calibrateAgentsText(text, testCmd = 'npm test', highRisk = 'src/') {
     )
 }
 
-function setupMatrixRepo(tier, role, { highRiskFile = false, weakTest = false, caseType = 2 } = {}) {
+async function setupMatrixRepo(tier, role, { highRiskFile = false, weakTest = false, caseType = 2, excludeSkills = [] } = {}) {
   const files = {
     '.gitignore': '.worktrees/\n',
     'README.md': '# matrix\n\n矩阵兼容性测试仓库。\n',
@@ -157,9 +157,16 @@ function setupMatrixRepo(tier, role, { highRiskFile = false, weakTest = false, c
     files['docs/specs/261118-issue88-mx-spec.md'] = '---\nkind: spec\ntitle: mx\nstatus: approved\nowner: planner-bob\napproved: true\nplan_critique: passed\n---\n\n# SPEC: mx\n\n## 要解决的问题\n\n高风险测试。\n\n## 冻结的验收标准\n\n- [ ] C1: 通过\n'
     files['docs/todo/261118-issue88-mx-todo.md'] = '---\nkind: todo\ntitle: mx\nstatus: active\nowner: planner-bob\n---\n\n# Todo: mx\n\n## 验收标准与执行清单\n\n- [ ] C1: 通过\n'
   }
-  const dir = tmpProject(files)
+  const dir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-fix-')))
   const bares = []
-  gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
+  await cloneSeededEquippedRepo(dir, {
+    excludeSkills,
+    files,
+    branch: 'main',
+    name: 'alice',
+    email: 'alice@example.com',
+    message: 'init',
+  })
 
 function makeBare() {
   const bare = mkdtempSync(join(tmpdir(), 'pf-bare-'))
@@ -502,143 +509,139 @@ export function registerOnboardingCases(cases) {
     } finally { rmTree(dir) }
   }])
 
-  const runRoleMatrixForMode = async (mode) => {
+  const runRoleMatrixSingle = async (mode, role) => {
     const cleanups = []
     const hasReviewKit = mode === 'full-kit'
     try {
-      for (const role of ['local-only', 'maintainer', 'contributor-fork', 'generic-git', 'inbound-external-pr']) {
-        const { dir, bares, prHead } = setupMatrixRepo(mode, role, { caseType: 2 })
-        cleanups.push(dir, ...bares)
-        await seedEquippedSkills(dir, { excludeSkills: hasReviewKit ? [] : ['dev-review'] })
-        gitCommitFast(dir, `equip ${mode}`)
+      const { dir, bares, prHead } = await setupMatrixRepo(mode, role, {
+        caseType: 2,
+        excludeSkills: hasReviewKit ? [] : ['dev-review'],
+      })
+      cleanups.push(dir, ...bares)
 
-        const flowRel = '.agents/skills/dev-flow/scripts/flow.mjs'
-        const roots = await resolveRepoRoots(dir)
-        const gh = createMemoryGhHarness('acme/demo', 'alice')
+      const flowRel = '.agents/skills/dev-flow/scripts/flow.mjs'
+      const roots = await resolveRepoRoots(dir)
+      const gh = createMemoryGhHarness('acme/demo', 'alice')
 
-        if (role === 'inbound-external-pr') {
-          if (!hasReviewKit) {
-            const ins = await runLocal(dir, flowRel, ['inspect', '--external-pr', '42'])
-            if (ins.stdout.includes('review-pack.mjs')) return `no-dev-review inspect 外部 PR 不应打印 review-pack.mjs：${ins.stdout}`
-            const stCli = await runLocal(dir, flowRel, ['start', '--external-pr', '42', '--json'])
-            if (stCli.status !== 3 || !`${stCli.stdout}${stCli.stderr}`.includes('BLOCKED_REQUIRES_DEV_REVIEW')) {
-              return `no-dev-review 外部 PR start 未阻断为 BLOCKED_REQUIRES_DEV_REVIEW：status=${stCli.status}`
-            }
-            const ledgerDir = join(dir, '.worktrees', '.state', 'tasks')
-            mkdirSync(ledgerDir, { recursive: true })
-            writeFileSync(join(ledgerDir, 'review-pr-42.json'), JSON.stringify({
-              schemaVersion: 2, taskId: 'review-pr-42', role: 'inbound-external-pr', status: 'review-ready', prNumber: 42,
-            }), 'utf8')
-            const nxExt = await runLocal(dir, flowRel, ['next', '--task', 'review-pr-42', '--json'])
-            const vExt = await runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
-            if (!nxExt.stdout.includes('BLOCKED_REQUIRES_DEV_REVIEW') || vExt.status !== 3 || vExt.stdout.includes('review-pack.mjs')) {
-              return `no-dev-review 外部 PR next/verify 未正确阻断：next=${nxExt.stdout} verify=${vExt.status}`
-            }
-          } else {
-            const stFull = await runLocal(dir, flowRel, ['start', '--external-pr', '42', '--pr-ref', prHead, '--json'])
-            if (stFull.status !== 0) return `full-kit 外部 PR start 失败：${stFull.stderr}`
-            const vBlocked = await runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
-            if (vBlocked.status !== 3) return `full-kit 外部 PR 未扫描 verify 应退出 3：${vBlocked.status}`
+      if (role === 'inbound-external-pr') {
+        if (!hasReviewKit) {
+          const ins = await runLocal(dir, flowRel, ['inspect', '--external-pr', '42'])
+          if (ins.stdout.includes('review-pack.mjs')) return `no-dev-review inspect 外部 PR 不应打印 review-pack.mjs：${ins.stdout}`
+          const stCli = await runLocal(dir, flowRel, ['start', '--external-pr', '42', '--json'])
+          if (stCli.status !== 3 || !`${stCli.stdout}${stCli.stderr}`.includes('BLOCKED_REQUIRES_DEV_REVIEW')) {
+            return `no-dev-review 外部 PR start 未阻断为 BLOCKED_REQUIRES_DEV_REVIEW：status=${stCli.status}`
           }
-          continue
-        }
-
-        // local-only / maintainer / contributor-fork / generic-git
-        const taskId = `mx-${mode}-${role}`
-        const useMockApi = role === 'maintainer' || role === 'contributor-fork'
-        if (useMockApi) {
-          const st = await handleStart({ task: taskId, case: '2', slug: taskId, issue: '10', _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
-          if (st.exitCode !== 0) return `start(${mode}/${role}) 失败：${st.exitCode}`
-          const cl = await handleClaim({ task: taskId, agent: 'alice', _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
-          if (cl.exitCode !== 0) return `claim(${mode}/${role}) 失败`
-          const ex = await handleExplore({ task: taskId }, roots)
-          if (ex.exitCode !== 0) return `explore(${mode}/${role}) 失败：${ex.exitCode}`
-        } else {
-          const stCli = await runLocal(dir, flowRel, ['start', '--task', taskId, '--case', '2', '--slug', taskId, '--agent', 'alice', '--no-issue', '--reason', '回归夹具验证多角色生命周期矩阵', '--json'])
-          if (stCli.status !== 0) return `cli start(${mode}/${role}) 失败：${stCli.stderr}`
-          if (role === 'generic-git') {
-            const clCli = await runLocal(dir, flowRel, ['claim', '--task', taskId, '--agent', 'alice'])
-            if (clCli.status !== 0) return `cli claim(${mode}/${role}) 失败：${clCli.stderr}`
+          const ledgerDir = join(dir, '.worktrees', '.state', 'tasks')
+          mkdirSync(ledgerDir, { recursive: true })
+          writeFileSync(join(ledgerDir, 'review-pr-42.json'), JSON.stringify({
+            schemaVersion: 2, taskId: 'review-pr-42', role: 'inbound-external-pr', status: 'review-ready', prNumber: 42,
+          }), 'utf8')
+          const nxExt = await runLocal(dir, flowRel, ['next', '--task', 'review-pr-42', '--json'])
+          const vExt = await runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
+          if (!nxExt.stdout.includes('BLOCKED_REQUIRES_DEV_REVIEW') || vExt.status !== 3 || vExt.stdout.includes('review-pack.mjs')) {
+            return `no-dev-review 外部 PR next/verify 未正确阻断：next=${nxExt.stdout} verify=${vExt.status}`
           }
-          const exCli = await runLocal(dir, flowRel, ['explore', '--task', taskId])
-          if (exCli.status !== 0) return `cli explore(${mode}/${role}) 失败：${exCli.stderr}`
-        }
-
-        const implAbs = join(dir, '.worktrees', `impl-${taskId}`)
-        writeFileSync(join(implAbs, 'src/ok.mjs'), `export const ok = '${mode}-${role}'\n`, 'utf8')
-        gitCommitFast(implAbs, `impl ${mode} ${role}`)
-
-        const vRes = await runLocal(dir, flowRel, ['verify', '--task', taskId, '--mode', 'full'])
-        if (vRes.status !== 0) return `verify(${mode}/${role}) 失败：${vRes.stderr}`
-
-        if (useMockApi) {
-          const sub = await handleSubmit({ task: taskId, agent: 'alice', _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
-          if (sub.exitCode !== 0) return `submit(${mode}/${role}) 失败：${sub.exitCode}`
         } else {
-          const subCli = await runLocal(dir, flowRel, ['submit', '--task', taskId, '--agent', 'alice'])
-          if (subCli.status !== 0) return `cli submit(${mode}/${role}) 失败：${subCli.stderr}`
-          if (!hasReviewKit && subCli.stdout.includes('review-pack.mjs')) {
-            return `no-dev-review ${role} submit 不应输出 review-pack.mjs：${subCli.stdout}`
-          }
+          const stFull = await runLocal(dir, flowRel, ['start', '--external-pr', '42', '--pr-ref', prHead, '--json'])
+          if (stFull.status !== 0) return `full-kit 外部 PR start 失败：${stFull.stderr}`
+          const vBlocked = await runLocal(dir, flowRel, ['verify', '--task', 'review-pr-42'])
+          if (vBlocked.status !== 3) return `full-kit 外部 PR 未扫描 verify 应退出 3：${vBlocked.status}`
         }
+        return true
+      }
 
-        const nx = JSON.parse((await runLocal(dir, flowRel, ['next', '--task', taskId, '--json'])).stdout)
-        if (hasReviewKit) {
-          if (nx.phase !== 'needs-review') return `full-kit ${role} 应进入 needs-review，实际=${nx.phase}`
-          const mUnreviewed = useMockApi
-            ? await handleMerge({ task: taskId, _ghClient: gh.client, _ghProbe: gh.ghProbe, ...(role === 'generic-git' ? { 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' } : {}) }, roots)
-            : await handleMerge({ task: taskId, ...(role === 'generic-git' ? { 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' } : {}) }, roots)
-          if (mUnreviewed.exitCode === 0) return `full-kit ${role} 未经独立审查 PASS 竟允许 merge 放行`
-
-          const tok = await issueTokenFor(dir, taskId, 1)
-          const rec = await handleRecord({
-            task: taskId, round: '1', verdict: 'pass', 'reviewer-id': 'rev-bob', 'review-token': tok,
-            evidence: '矩阵实测：测试全绿，输出符合预期',
-            ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}),
-          }, roots)
-          if (rec !== 0) return `full-kit ${role} review record 失败：${rec}`
-        } else {
-          const expectedPhase = role === 'contributor-fork' ? 'awaiting-upstream-merge' : (role === 'generic-git' ? 'awaiting-remote-mr' : 'ready-to-merge')
-          if (nx.phase !== expectedPhase) return `no-dev-review ${role} 应进入 ${expectedPhase}，实际=${nx.phase}`
-        }
-        if (role === 'contributor-fork') {
-          const nxFork = hasReviewKit ? JSON.parse((await runLocal(dir, flowRel, ['next', '--task', taskId, '--json'])).stdout) : nx
-          if (nxFork.phase !== 'awaiting-upstream-merge') return `${mode} contributor-fork 应进入 awaiting-upstream-merge，实际=${nxFork.phase}`
-          const mBlockedFork = await handleMerge({ task: taskId, _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
-          if (mBlockedFork.exitCode === 0) return `${mode} contributor-fork 禁止自合却退出 0`
-          continue
-        }
-
+      const taskId = `mx-${mode}-${role}`
+      const useMockApi = role === 'maintainer' || role === 'contributor-fork'
+      if (useMockApi) {
+        const st = await handleStart({ task: taskId, case: '2', slug: taskId, issue: '10', _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
+        if (st.exitCode !== 0) return `start(${mode}/${role}) 失败：${st.exitCode}`
+        const cl = await handleClaim({ task: taskId, agent: 'alice', _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
+        if (cl.exitCode !== 0) return `claim(${mode}/${role}) 失败`
+        const ex = await handleExplore({ task: taskId }, roots)
+        if (ex.exitCode !== 0) return `explore(${mode}/${role}) 失败：${ex.exitCode}`
+      } else {
+        const stCli = await runLocal(dir, flowRel, ['start', '--task', taskId, '--case', '2', '--slug', taskId, '--agent', 'alice', '--no-issue', '--reason', '回归夹具验证多角色生命周期矩阵', '--json'])
+        if (stCli.status !== 0) return `cli start(${mode}/${role}) 失败：${stCli.stderr}`
         if (role === 'generic-git') {
-          const mNeedFlag = await handleMerge({ task: taskId }, roots)
-          if (mNeedFlag.exitCode === 0) return `${mode} generic-git 缺人类签字竟退出 0`
-          const mGenOk = await handleMerge({ task: taskId, 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' }, roots)
-          if (mGenOk.exitCode !== 0) return `${mode} generic-git 人类签字后 merge 失败：${mGenOk.exitCode}`
-        } else {
-          const mOk = await handleMerge({ task: taskId, ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}) }, roots)
-          if (mOk.exitCode !== 0) return `${mode} ${role} merge 失败：${mOk.exitCode}`
+          const clCli = await runLocal(dir, flowRel, ['claim', '--task', taskId, '--agent', 'alice'])
+          if (clCli.status !== 0) return `cli claim(${mode}/${role}) 失败：${clCli.stderr}`
         }
+        const exCli = await runLocal(dir, flowRel, ['explore', '--task', taskId])
+        if (exCli.status !== 0) return `cli explore(${mode}/${role}) 失败：${exCli.stderr}`
+      }
+
+      const implAbs = join(dir, '.worktrees', `impl-${taskId}`)
+      writeFileSync(join(implAbs, 'src/ok.mjs'), `export const ok = '${mode}-${role}'\n`, 'utf8')
+      gitCommitFast(implAbs, `impl ${mode} ${role}`)
+
+      const vRes = await runLocal(dir, flowRel, ['verify', '--task', taskId, '--mode', 'full'])
+      if (vRes.status !== 0) return `verify(${mode}/${role}) 失败：${vRes.stderr}`
+
+      if (useMockApi) {
+        const sub = await handleSubmit({ task: taskId, agent: 'alice', _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
+        if (sub.exitCode !== 0) return `submit(${mode}/${role}) 失败：${sub.exitCode}`
+      } else {
+        const subCli = await runLocal(dir, flowRel, ['submit', '--task', taskId, '--agent', 'alice'])
+        if (subCli.status !== 0) return `cli submit(${mode}/${role}) 失败：${subCli.stderr}`
+        if (!hasReviewKit && subCli.stdout.includes('review-pack.mjs')) {
+          return `no-dev-review ${role} submit 不应输出 review-pack.mjs：${subCli.stdout}`
+        }
+      }
+
+      const nx = JSON.parse((await runLocal(dir, flowRel, ['next', '--task', taskId, '--json'])).stdout)
+      if (hasReviewKit) {
+        if (nx.phase !== 'needs-review') return `full-kit ${role} 应进入 needs-review，实际=${nx.phase}`
+        const mUnreviewed = useMockApi
+          ? await handleMerge({ task: taskId, _ghClient: gh.client, _ghProbe: gh.ghProbe, ...(role === 'generic-git' ? { 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' } : {}) }, roots)
+          : await handleMerge({ task: taskId, ...(role === 'generic-git' ? { 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' } : {}) }, roots)
+        if (mUnreviewed.exitCode === 0) return `full-kit ${role} 未经独立审查 PASS 竟允许 merge 放行`
+
+        const tok = await issueTokenFor(dir, taskId, 1)
+        const rec = await handleRecord({
+          task: taskId, round: '1', verdict: 'pass', 'reviewer-id': 'rev-bob', 'review-token': tok,
+          evidence: '矩阵实测：测试全绿，输出符合预期',
+          ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}),
+        }, roots)
+        if (rec !== 0) return `full-kit ${role} review record 失败：${rec}`
+      } else {
+        const expectedPhase = role === 'contributor-fork' ? 'awaiting-upstream-merge' : (role === 'generic-git' ? 'awaiting-remote-mr' : 'ready-to-merge')
+        if (nx.phase !== expectedPhase) return `no-dev-review ${role} 应进入 ${expectedPhase}，实际=${nx.phase}`
+      }
+      if (role === 'contributor-fork') {
+        const nxFork = hasReviewKit ? JSON.parse((await runLocal(dir, flowRel, ['next', '--task', taskId, '--json'])).stdout) : nx
+        if (nxFork.phase !== 'awaiting-upstream-merge') return `${mode} contributor-fork 应进入 awaiting-upstream-merge，实际=${nxFork.phase}`
+        const mBlockedFork = await handleMerge({ task: taskId, _ghClient: gh.client, _ghProbe: gh.ghProbe }, roots)
+        if (mBlockedFork.exitCode === 0) return `${mode} contributor-fork 禁止自合却退出 0`
+        return true
+      }
+
+      if (role === 'generic-git') {
+        const mNeedFlag = await handleMerge({ task: taskId }, roots)
+        if (mNeedFlag.exitCode === 0) return `${mode} generic-git 缺人类签字竟退出 0`
+        const mGenOk = await handleMerge({ task: taskId, 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' }, roots)
+        if (mGenOk.exitCode !== 0) return `${mode} generic-git 人类签字后 merge 失败：${mGenOk.exitCode}`
+      } else {
+        const mOk = await handleMerge({ task: taskId, ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}) }, roots)
+        if (mOk.exitCode !== 0) return `${mode} ${role} merge 失败：${mOk.exitCode}`
       }
       return true
     } finally { cleanups.forEach(rmTree) }
   }
 
-  cases.push(['C5/C6a：无 dev-review 高风险 6 类触发源合并门禁（缺确认退出 4，齐备放行）', async () => {
-    const cleanups = []
-    try {
-      const hrTriggers = [
-        ['highRiskHits', { file: 'src/core/key.mjs', content: 'export const k = 2\n' }, 2],
-        ['gateWeakeningHits', { file: 'test/ok.test.mjs', content: 'import assert from "node:assert/strict"\n' }, 2],
-        ['case>=4', { file: 'src/ok.mjs', content: 'export const ok = 2\n' }, 4],
-        ['visual', { file: 'src/App.tsx', content: 'export const App = () => null\n' }, 2],
-        ['oneWay', { file: 'package.json', content: JSON.stringify({ name: 'mx-hr', version: '1.0.1', scripts: { test: 'node test/ok.test.mjs' } }) + '\n' }, 2],
-        ['doNotEdit', { file: 'docs/frozen/lock.md', content: '# changed\n' }, 2],
-      ]
-      for (const [label, change, caseType] of hrTriggers) {
-        const { dir, bares } = setupMatrixRepo('norev', 'local-only', { caseType })
+  const hrTriggers = [
+    ['highRiskHits', { file: 'src/core/key.mjs', content: 'export const k = 2\n' }, 2],
+    ['gateWeakeningHits', { file: 'test/ok.test.mjs', content: 'import assert from "node:assert/strict"\n' }, 2],
+    ['case>=4', { file: 'src/ok.mjs', content: 'export const ok = 2\n' }, 4],
+    ['visual', { file: 'src/App.tsx', content: 'export const App = () => null\n' }, 2],
+    ['oneWay', { file: 'package.json', content: JSON.stringify({ name: 'mx-hr', version: '1.0.1', scripts: { test: 'node test/ok.test.mjs' } }) + '\n' }, 2],
+    ['doNotEdit', { file: 'docs/frozen/lock.md', content: '# changed\n' }, 2],
+  ]
+  for (const [label, change, caseType] of hrTriggers) {
+    cases.push([`C5/C6a：无 dev-review 高风险触发源合并门禁（${label}，缺确认退出 4，齐备放行）`, async () => {
+      const cleanups = []
+      try {
+        const { dir, bares } = await setupMatrixRepo('norev', 'local-only', { caseType, excludeSkills: ['dev-review'] })
         cleanups.push(dir, ...bares)
-        await seedEquippedSkills(dir, { excludeSkills: ['dev-review'] })
-        gitCommitFast(dir, 'equip without dev-review')
         const taskId = `hr-${label.toLowerCase().replace(/[^a-z0-9]/g, '')}`
         const roots = await resolveRepoRoots(dir)
         const s = await handleStart({
@@ -675,7 +678,7 @@ export function registerOnboardingCases(cases) {
         const ver = await handleVerify({ task: taskId, mode: 'gate', ...(label === 'visual' ? visualBlocked : {}) }, roots)
         if (label === 'doNotEdit') {
           if (ver.exitCode !== 3) return `doNotEdit 在 verify 阶段未硬阻断：exit=${ver.exitCode}`
-          continue
+          return true
         }
         if (ver.exitCode !== 0) return `verify(${label}) 失败：${ver.exitCode}`
         const sub = await handleSubmit({ task: taskId, agent: 'alice' }, roots)
@@ -685,21 +688,22 @@ export function registerOnboardingCases(cases) {
         const mNoApprove = await handleMerge({ task: taskId }, roots)
         if (label === 'visual') {
           if (mNoApprove.exitCode !== 0) return `no-dev-review visual 已与 high 解耦（独立视觉轴），已过视觉实证不应误触发退出码 4：exit=${mNoApprove.exitCode}`
-          continue
+          return true
         }
         if (mNoApprove.exitCode !== 4) return `no-dev-review ${label} 无 --human-approved 未返回退出码 4：exit=${mNoApprove.exitCode}`
         const mNoReason = await handleMerge({ task: taskId, 'human-approved': true }, roots)
         if (mNoReason.exitCode !== 4) return `no-dev-review ${label} 缺 --reason 未返回退出码 4：exit=${mNoReason.exitCode}`
         const mOk = await handleMerge({ task: taskId, 'human-approved': true, reason: 'human verified risk' }, roots)
         if (mOk.exitCode !== 0) return `no-dev-review ${label} 附 --human-approved --reason 未放行：exit=${mOk.exitCode}`
-      }
-      return true
-    } finally { cleanups.forEach(rmTree) }
-  }, 71000])
+        return true
+      } finally { cleanups.forEach(rmTree) }
+    }, 8000])
+  }
 
-  cases.push(['C5/C6b：无 dev-review × 5 角色兼容性矩阵', () => runRoleMatrixForMode('no-dev-review'), 71000])
-
-  cases.push(['C5/C6c：有无 dev-review 合并门禁（完整套件 × 5 角色兼容性矩阵）', () => runRoleMatrixForMode('full-kit'), 71000])
+  for (const role of ['local-only', 'maintainer', 'contributor-fork', 'generic-git', 'inbound-external-pr']) {
+    cases.push([`C5/C6b：无 dev-review × 角色兼容性矩阵（${role}）`, () => runRoleMatrixSingle('no-dev-review', role), 8000])
+    cases.push([`C5/C6c：有无 dev-review 合并门禁（完整套件 × ${role}）`, () => runRoleMatrixSingle('full-kit', role), 9000])
+  }
 
   cases.push(['C9：5 类典型项目形态端到端接管、backup 还原、handoff 与内置 dev-flow 实测', async () => {
     const makePkgShape = (name, readme, extraFiles, scripts, testCmd) => ({
@@ -778,5 +782,5 @@ export function registerOnboardingCases(cases) {
     }
     if (!existsSync(join(SKILL_ROOT, '.agents', 'skills'))) return 'SKILL_ROOT 校验异常'
     return true
-  }])
+  }, 14000])
 }

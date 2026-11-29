@@ -763,5 +763,5 @@ export function registerCollabInvariantsCases(cases) {
       rmTree(dir)
       rmTree(extDir)
     }
-  }])
+  }, 14000])
 }

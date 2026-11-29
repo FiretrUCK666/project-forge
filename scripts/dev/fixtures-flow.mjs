@@ -85,7 +85,7 @@ cases.push(['flow.mjs：smoke --target 替换与缺参阻断、门禁弱化阻�
     if (mClean.exitCode !== 0) return `正常增量测试被 merge 误杀为门禁弱化：exit=${mClean.exitCode}`
     return true
   } finally { rmTree(dir) }
-}])
+}, 12000])
 
 cases.push(['Trust Gateway：createIssue/listComments、start --create-issue 联动改名、claim 互斥/--takeover、release 与 record 实时双写', async () => {
   const { createGitHubClient } = await import('./test-shared.mjs')
@@ -406,7 +406,7 @@ cases.push(['Tier 2 review 槽同步防空 Diff、changes 清零 reviewPassedHea
     if (clOk.exitCode !== 0) return `cleanup 失败：${clOk.exitCode}`
     return true
   } finally { rmTree(dir) }
-}])
+}, 12000])
 
 cases.push(['远端 CI 合并硬门禁：fail/pending 阻断、汇总重跑全绿放行与无工作流跳过正反双向', async () => {
   const ciDir = tmpProject({
@@ -472,7 +472,7 @@ cases.push(['远端 CI 合并硬门禁：fail/pending 阻断、汇总重跑全�
     if (rPass.exitCode !== 0 || mergeCalls !== 2) return `远端 CI 重跑全绿后未放行合并：code=${rPass.exitCode}, calls=${mergeCalls}`
     return true
   } finally { rmTree(ciDir) }
-}])
+}, 14000])
 
 cases.push(['内置研发技能全场景联通：dev-govern 联动 explore/plan/flow 且产出 0 错 Todo + URL 直传正反双向', async () => {
   const { mkdirSync: mkd, rmSync: rmf } = await import('node:fs')
@@ -663,7 +663,7 @@ cases.push(['全链路 URL 直传、finalize 实现说明拦截、submit 零脏�
   } finally {
     rmTree(urlDir)
   }
-}])
+}, 16000])
 
 cases.push(['doc-plan approve 移交 flow start 与静态回归（mergeAuthority / detectGateWeakeningInEntry）', async () => {
   const apDir = tmpProject({ 'README.md': '# approve\n', 'src/app.mjs': 'export const ok = 1\n' })

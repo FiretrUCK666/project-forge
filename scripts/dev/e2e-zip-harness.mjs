@@ -17,6 +17,7 @@ import { applyLowPriority, resolveWorkerConcurrency } from '../../kit/skills/lib
 import { readZip, stripCommonPrefix } from '../zip.mjs'
 import { EVOLUTION_SCENARIOS } from './e2e-scenarios-evolution.mjs'
 import { STAGE_B_SCENARIOS } from './e2e-scenarios-lifecycle.mjs'
+import { parseWorkerBudget } from './fixtures-runtime-budget.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..', '..')
@@ -579,8 +580,10 @@ async function main() {
       ...Object.keys(EVOLUTION_SCENARIOS),
     ]
     const rawJobs = workerArgs.jobs ?? null
+    const envBudget = parseWorkerBudget(process.env)
+    const baseJobs = resolveWorkerConcurrency({ requestedJobs: rawJobs, cap: rawJobs !== null ? scenarioKeys.length : 6 })
     const jobs = Math.min(
-      resolveWorkerConcurrency({ requestedJobs: rawJobs, cap: rawJobs !== null ? scenarioKeys.length : 6 }),
+      envBudget !== null ? Math.min(baseJobs, envBudget) : baseJobs,
       scenarioKeys.length,
     )
     const results = await runPoolWorkers(scenarioKeys, jobs, (key) =>

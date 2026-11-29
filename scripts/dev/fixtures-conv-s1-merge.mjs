@@ -269,5 +269,5 @@ export function registerConvS1MergeCases(cases) {
       }
       return true
     } finally { rmTree(dir); rmTree(bare) }
-  }])
+  }, 14000])
 }

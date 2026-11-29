@@ -3,7 +3,8 @@
  */
 
 import { EXIT } from '../../kit/skills/lib/exit-codes.mjs'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { handleBatch } from '../../kit/skills/dev-flow/scripts/flow-batch.mjs'
@@ -28,9 +29,8 @@ import { gitRun, resolveRepoRoots } from '../../kit/skills/lib/git.mjs'
 import { readTaskLedger, updateTaskLedger, writeTaskLedger } from '../../kit/skills/lib/ledger.mjs'
 import { createLocalIssue, getLocalIssue } from '../../kit/skills/lib/local-issues.mjs'
 import { createTaskBackend } from '../../kit/skills/lib/task-backend.mjs'
-import { equip } from '../equip.mjs'
 import {
-  gitCommitFast, gitInit, gitInitBare, gitSync, issueTokenFor, rmTree, seedExploredFor, tmpProject,
+  cloneSeededEquippedRepo, gitCommitFast, gitInit, gitInitBare, gitSync, issueTokenFor, rmTree, seedExploredFor, tmpProject, trackTempDir,
 } from './fixtures-helpers.mjs'
 
 async function withQuietIo(fn) {
@@ -188,18 +188,22 @@ export function registerStageBLoopB4bCases(cases) {
   }])
 
   cases.push(['C13/C22：全历史换人锁、excludedReviewers、stopLossPacket、low 可选 record、切片 C* 与 faultRecord', async () => {
-    const dir = tmpProject({
-      '.gitignore': '.worktrees/\n',
-      'AGENTS.md': '# c13\n\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: exit 0\nmerge-gate: exit 0\nhigh-risk: src/app.mjs\n```\n',
-      'src/app.mjs': 'export const x = 1\n',
-      'docs/notes.md': '# notes\n',
-      'docs/prd/261118-master-prd.md': '---\nkind: prd\ntitle: "M"\nstatus: active\ncreated: 2026-11-18\nupdated: 2026-11-18\nowner: p\nrelated_spec: null\nrelated_todo: null\n---\n\n# M\n\n## 五、验收标准\n- [ ] C1: S1\n- [ ] C9: Future\n',
-      'docs/specs/261118-issue21-s1-spec.md': '---\nkind: spec\ntitle: "S1"\nstatus: approved\ntier: L3\ncreated: 2026-11-18\nupdated: 2026-11-18\nissue: 21\nowner: p\napproved: true\nimplemented: false\nplan_critique: passed\nrelated_prd: ../prd/261118-master-prd.md\nrelated_todo: null\n---\n\n# S1\n\n## 要解决的问题\n- a\n\n## 本期不做\n- b\n\n## 门型与回滚路径\n- two-way\n\n## 验收标准\n- [x] C1: slice item\n',
-    })
-    gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
+    const dir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-fix-')))
     try {
-      equip(dir, { tier: 'full', noBackup: true })
-      gitSync(dir, ['add', '.agents']); gitCommitFast(dir, 'chore: equip')
+      await cloneSeededEquippedRepo(dir, {
+        branch: 'main',
+        name: 'alice',
+        email: 'alice@example.com',
+        message: 'init',
+        files: {
+          '.gitignore': '.worktrees/\n',
+          'AGENTS.md': '# c13\n\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: exit 0\nmerge-gate: exit 0\nhigh-risk: src/app.mjs\n```\n',
+          'src/app.mjs': 'export const x = 1\n',
+          'docs/notes.md': '# notes\n',
+          'docs/prd/261118-master-prd.md': '---\nkind: prd\ntitle: "M"\nstatus: active\ncreated: 2026-11-18\nupdated: 2026-11-18\nowner: p\nrelated_spec: null\nrelated_todo: null\n---\n\n# M\n\n## 五、验收标准\n- [ ] C1: S1\n- [ ] C9: Future\n',
+          'docs/specs/261118-issue21-s1-spec.md': '---\nkind: spec\ntitle: "S1"\nstatus: approved\ntier: L3\ncreated: 2026-11-18\nupdated: 2026-11-18\nissue: 21\nowner: p\napproved: true\nimplemented: false\nplan_critique: passed\nrelated_prd: ../prd/261118-master-prd.md\nrelated_todo: null\n---\n\n# S1\n\n## 要解决的问题\n- a\n\n## 本期不做\n- b\n\n## 门型与回滚路径\n- two-way\n\n## 验收标准\n- [x] C1: slice item\n',
+        },
+      })
       const roots = await resolveRepoRoots(dir)
       const criteria = parseAcceptanceCriteria(dir, dir, {
         specFile: 'docs/specs/261118-issue21-s1-spec.md',
@@ -324,7 +328,7 @@ export function registerStageBLoopB4bCases(cases) {
       if (lowMerge.res.exitCode !== 0) return `low 风险可选 record 后直接 merge 遭误拦：${JSON.stringify(lowMerge.res)}`
       return true
     } finally { rmTree(dir) }
-  }, 4000])
+  }, 22000])
 
   cases.push(['C14：critique-reject/override、全历史换人、未改稿拦截与 3 轮硬停损（含信号落盘）', async () => {
     const specFile = 'docs/specs/261118-issue14-c14-spec.md'

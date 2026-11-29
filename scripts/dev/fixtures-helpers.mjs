@@ -2,7 +2,7 @@
  * fixtures-helpers.mjs —— 行为断言共享沙盒夹具与执行辅助原语。
  */
 
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -114,6 +114,7 @@ let emptyGitTplDir
 let seedGitRepoDir
 let seedBareGitDir
 let seedEquippedDir
+let seedEquippedGitDir
 function getEmptyGitTemplateDir() {
   if (!emptyGitTplDir) {
     emptyGitTplDir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-gtpl-')))
@@ -122,6 +123,8 @@ function getEmptyGitTemplateDir() {
 }
 
 function getSeedGitDir() {
+  const envSeed = String(process.env.PF_SHARED_GIT_SEED ?? '').trim()
+  if (envSeed && existsSync(join(envSeed, 'HEAD'))) return envSeed
   if (!seedGitRepoDir) {
     const repo = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-gseed-')))
     gitSync(repo, ['init', '-q', `--template=${getEmptyGitTemplateDir()}`])
@@ -132,6 +135,11 @@ function getSeedGitDir() {
 }
 
 export function gitInitBare(dir) {
+  const envBare = String(process.env.PF_SHARED_BARE_SEED ?? '').trim()
+  if (envBare && existsSync(join(envBare, 'HEAD'))) {
+    cpSync(envBare, dir, { recursive: true })
+    return
+  }
   if (!seedBareGitDir) {
     const bare = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-gbare-')))
     gitSync(undefined, ['init', '--bare', '-q', `--template=${getEmptyGitTemplateDir()}`, bare])
@@ -149,6 +157,8 @@ async function loadEquipSync() {
 
 /** 进程级单次装备种子目录（严禁符号链接/junction，确保隔离真实副本）。 */
 export async function getSeedEquippedDir() {
+  const envEquip = String(process.env.PF_SHARED_EQUIP_SEED ?? '').trim()
+  if (envEquip && existsSync(join(envEquip, '.agents', 'skills'))) return envEquip
   if (!seedEquippedDir) {
     const { equip } = await loadEquipSync()
     const seed = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-eqseed-')))
@@ -159,6 +169,69 @@ export async function getSeedEquippedDir() {
   return seedEquippedDir
 }
 
+/** 进程级已装备 `.agents/` 且已初提交于 `main` 的只读 Git 模板仓。 */
+export async function getSeedEquippedGitDir() {
+  const envEquipGit = String(process.env.PF_SHARED_EQUIP_GIT_SEED ?? '').trim()
+  if (envEquipGit && existsSync(join(envEquipGit, '.git', 'HEAD')) && existsSync(join(envEquipGit, '.agents', 'skills'))) {
+    return envEquipGit
+  }
+  if (!seedEquippedGitDir) {
+    const equipSeed = await getSeedEquippedDir()
+    const repo = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-eqgseed-')))
+    cpSync(join(equipSeed, '.agents'), join(repo, '.agents'), { recursive: true })
+    gitInit(repo, { branch: 'main', name: 't', email: 't@t.t', message: 'seed equip' })
+    seedEquippedGitDir = repo
+  }
+  return seedEquippedGitDir
+}
+
+/**
+ * 父进程一次性预建只读共享种子目录，供并发子进程只读复刻（零共享写态）。
+ * `includeEquip: false` 供 `verify-injections.mjs` 仅预热 Git/Bare 种子，杜绝遮蔽 `kit/skills/**` 注入。
+ */
+export async function createSharedFixtureSeeds(seedRoot, { includeEquip = true } = {}) {
+  mkdirSync(seedRoot, { recursive: true })
+  const tplDir = join(seedRoot, 'git-tpl')
+  mkdirSync(tplDir, { recursive: true })
+
+  const gitSeedRepo = join(seedRoot, 'git-seed')
+  mkdirSync(gitSeedRepo, { recursive: true })
+  gitSync(gitSeedRepo, ['init', '-q', `--template=${tplDir}`])
+  appendFileSync(join(gitSeedRepo, '.git', 'config'), '[core]\n\tfsync = none\n[gc]\n\tauto = 0\n', 'utf8')
+  const gitSeedDir = join(gitSeedRepo, '.git')
+
+  const bareSeedDir = join(seedRoot, 'bare-seed')
+  mkdirSync(bareSeedDir, { recursive: true })
+  gitSync(undefined, ['init', '--bare', '-q', `--template=${tplDir}`, bareSeedDir])
+  appendFileSync(join(bareSeedDir, 'config'), '[core]\n\tfsync = none\n[gc]\n\tauto = 0\n', 'utf8')
+
+  const envOut = {
+    PF_SHARED_GIT_SEED: gitSeedDir,
+    PF_SHARED_BARE_SEED: bareSeedDir,
+  }
+  if (!includeEquip) return envOut
+
+  const { equip } = await loadEquipSync()
+  const equipSeedDir = join(seedRoot, 'equip-seed')
+  mkdirSync(equipSeedDir, { recursive: true })
+  writeFileSync(join(equipSeedDir, 'README.md'), '# seed\n', 'utf8')
+  equip(equipSeedDir, { noBackup: true })
+
+  const equipGitSeedDir = join(seedRoot, 'equip-git-seed')
+  mkdirSync(equipGitSeedDir, { recursive: true })
+  cpSync(join(equipSeedDir, '.agents'), join(equipGitSeedDir, '.agents'), { recursive: true })
+  cpSync(gitSeedDir, join(equipGitSeedDir, '.git'), { recursive: true })
+  writeFileSync(join(equipGitSeedDir, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+  if (!tryFastNodeInitialCommit(equipGitSeedDir, 'main', 't', 't@t.t', 'seed equip')) {
+    gitSync(equipGitSeedDir, ['-c', 'core.fsync=none', '-c', 'user.name=t', '-c', 'user.email=t@t.t', 'add', '-A'])
+    gitSync(equipGitSeedDir, ['-c', 'core.fsync=none', '-c', 'user.name=t', '-c', 'user.email=t@t.t', 'commit', '-qm', 'seed equip'])
+  }
+
+  envOut.PF_SHARED_EQUIP_SEED = equipSeedDir
+  envOut.PF_SHARED_EQUIP_GIT_SEED = equipGitSeedDir
+  return envOut
+}
+
 /** 将预装备的 `.agents/` 以真实 `cpSync` 拷贝至目标测试仓（可按需剔除指定技能，切勿用于 `checkEquip` 校验）。 */
 export async function seedEquippedSkills(targetDir, { excludeSkills = [] } = {}) {
   const seed = await getSeedEquippedDir()
@@ -167,6 +240,85 @@ export async function seedEquippedSkills(targetDir, { excludeSkills = [] } = {})
     const skillDir = join(targetDir, '.agents', 'skills', skill)
     if (existsSync(skillDir)) rmTree(skillDir)
   }
+}
+
+/**
+ * 纯 `cpSync` 复刻已提交 `.agents/skills/` 的隔离 Git 测试仓（零符号链接、零跨用例共享写态）：
+ * - 非 `main` 分支安全改名 `refs/heads/main` 与 reflog 并同步 `HEAD`，避免 unborn branch；
+ * - 按需写入 `[user]` / `origin` / `upstream`、`excludeSkills` 与 `files`，并在有文件变动时立即补提交保干净工作树。
+ */
+export async function cloneSeededEquippedRepo(targetDir, {
+  excludeSkills = [],
+  files = {},
+  branch = 'main',
+  name = 't',
+  email = 't@t.t',
+  origin = null,
+  upstream = null,
+  message = 'init',
+} = {}) {
+  const seedDir = await getSeedEquippedGitDir()
+  mkdirSync(targetDir, { recursive: true })
+  cpSync(seedDir, targetDir, { recursive: true })
+
+  const targetBranch = String(branch || 'main').trim() || 'main'
+  if (targetBranch !== 'main') {
+    const mainRef = join(targetDir, '.git', 'refs', 'heads', 'main')
+    const nextRef = join(targetDir, '.git', 'refs', 'heads', ...targetBranch.split('/'))
+    if (existsSync(mainRef)) {
+      const refVal = readFileSync(mainRef, 'utf8')
+      rmSync(mainRef, { force: true })
+      mkdirSync(dirname(nextRef), { recursive: true })
+      writeFileSync(nextRef, refVal, 'utf8')
+    }
+    const mainLog = join(targetDir, '.git', 'logs', 'refs', 'heads', 'main')
+    const nextLog = join(targetDir, '.git', 'logs', 'refs', 'heads', ...targetBranch.split('/'))
+    if (existsSync(mainLog)) {
+      const logVal = readFileSync(mainLog, 'utf8')
+      rmSync(mainLog, { force: true })
+      mkdirSync(dirname(nextLog), { recursive: true })
+      writeFileSync(nextLog, logVal, 'utf8')
+    }
+    writeFileSync(join(targetDir, '.git', 'HEAD'), `ref: refs/heads/${targetBranch}\n`, 'utf8')
+  }
+
+  const cfgBlocks = []
+  if (name || email) {
+    cfgBlocks.push('[user]')
+    if (name) cfgBlocks.push(`\tname = ${name}`)
+    if (email) cfgBlocks.push(`\temail = ${email}`)
+  }
+  if (origin) {
+    cfgBlocks.push('[remote "origin"]', `\turl = ${origin}`, '\tfetch = +refs/heads/*:refs/remotes/origin/*')
+  }
+  if (upstream) {
+    cfgBlocks.push('[remote "upstream"]', `\turl = ${upstream}`, '\tfetch = +refs/heads/*:refs/remotes/upstream/*')
+  }
+  if (cfgBlocks.length > 0) {
+    appendFileSync(join(targetDir, '.git', 'config'), `${cfgBlocks.join('\n')}\n`, 'utf8')
+  }
+
+  for (const skill of excludeSkills) {
+    const skillDir = join(targetDir, '.agents', 'skills', skill)
+    if (existsSync(skillDir)) rmTree(skillDir)
+  }
+  const fileEntries = Object.entries(files ?? {})
+  for (const [rel, content] of fileEntries) {
+    const full = join(targetDir, rel)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, content)
+  }
+
+  if (excludeSkills.length > 0) {
+    gitCommitFast(targetDir, message, { name: name || 't', email: email || 't@t.t' })
+  } else if (fileEntries.length > 0) {
+    gitCommitFast(targetDir, message, {
+      files: fileEntries.map(([rel]) => rel),
+      name: name || 't',
+      email: email || 't@t.t',
+    })
+  }
+  return targetDir
 }
 
 export function gitCommitFast(dir, message, opts = {}) {

@@ -475,7 +475,7 @@ export function registerR7RootfixCases(cases) {
       rmTree(dir)
       rmTree(bare)
     }
-  }])
+  }, 13000])
 
   cases.push(['[R7-C5] handoff.mjs 软链所有权分层判定（已跟踪/已忽略放行，未跟踪悬空越界截断）', async () => {
     const { scan } = await import('../handoff.mjs')

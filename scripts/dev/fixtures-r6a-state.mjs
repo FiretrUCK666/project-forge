@@ -315,7 +315,7 @@ export function registerR6aStateCases(cases) {
       rmTree(dir)
       if (bareDir) rmTree(bareDir)
     }
-  }])
+  }, 12000])
 
   cases.push(['R6A-C4: plan-exit-gate 反作弊保留与提示优化、Case 3 路由不硬编码 --case 4、Git-Ref CAS 并发互斥与 contributor-fork 状态', async () => {
     const { dir, bareDir } = makeMasterOnlyRepo({ role: 'generic-git', withBareRemote: true })
@@ -430,5 +430,5 @@ export function registerR6aStateCases(cases) {
       rmTree(dir)
       if (bareDir) rmTree(bareDir)
     }
-  }])
+  }, 12000])
 }

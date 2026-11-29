@@ -294,7 +294,7 @@ export function registerIssueChecklistSyncCases(cases) {
     } finally {
       rmTree(dir); if (bare) rmTree(bare); rmTree(localRepo.dir)
     }
-  }])
+  }, 15000])
 
   cases.push(['IssueChecklistSync-3：Case 2 merge（无 SPEC/Todo）勾选 C1..C2 且不注入 plan-summary 与不误勾 Out of Scope', async () => {
     const { dir, bare } = makeBaseRepo({ withOrigin: true })
@@ -628,7 +628,7 @@ export function registerIssueChecklistSyncCases(cases) {
       }
       return true
     } finally { rmTree(locDir); rmTree(genDir); rmTree(genBare) }
-  }])
+  }, 14000])
 
   cases.push(['IssueChecklistSync-10：plan-sync(!hasApi) 多 Issue 全部同步与清标，且 planBootstrap 在 local-only submit 回写产出目录但不勾 C*', async () => {
     const { dir } = makeBaseRepo({ withOrigin: false })

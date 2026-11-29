@@ -10,49 +10,39 @@ import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { applyRadarCurrentOverlap, formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
-import { parseDocFrontmatter, slugify } from '../../lib/docs.mjs'
-import {
-  ackInboundExternalPr, applyLocalAutoClaim, backfillCriteriaFingerprint, buildStartReuseNextSteps, calibrateLedgerBaseBranch, checkStartAuthorSeparation,
-  checkStartMainCleanAndSlot, checkStartTriageDowngrade, collectDocIssueNumbers, emitBlockedStart,
-  inheritExploredCredentials, markStartTriageConsumed, promotePlanningToStarted,
-  resolveOrBindStartIssue, resolveStartIdentity, runStartPlanGate, validateStartIssueFlags,
-} from './flow-start-helpers.mjs'
-import { fetchGitClaimRefs } from './flow-merge-claim.mjs'
-import { runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
-import { workTypePrefix } from '../../lib/escalation.mjs'
+import { slugify } from '../../lib/docs.mjs'
 import {
   canonicalPath, detectCommitStyle, detectInProgressGitOp, ensureWorktreesIgnored,
   gitRun, gitRunBuffer, gitStatusPorcelainZ, parseWorktreeListPorcelain, posixPath,
-  readTextSafe, resolveRepoRoots, writeAtomic,
+  resolveRepoRoots, writeAtomic,
 } from '../../lib/git.mjs'
 import {
   hasUnmergedIndexFast, parsePorcelainV2BranchZ, readGitConfigFast, readHeadFast,
   readLooseCommitLogFast, readRefsFast, readSystemGitConfigMapAsync,
-  resolveDefaultBranchFromRefs, resolveGitDirFast, resolveRefShaFast,
+  resolveDefaultBranchFromRefs, resolveGitDirFast,
 } from '../../lib/git-fast.mjs'
 import { readWorktreeListFast } from '../../lib/git-status-fast.mjs'
 import {
-  createDefaultLedger, createExploredEvidence, listTaskLedgers, readTaskLedger,
+  createDefaultLedger, listTaskLedgers, readTaskLedger,
   recordMountedDepsInLedger, sanitizeTaskId, updateTaskLedger,
 } from '../../lib/ledger.mjs'
 import { getLocalIssue } from '../../lib/local-issues.mjs'
-import { filterBootstrapAutoAttachDocs, resolveBootstrapStartDocs } from '../../lib/master-criteria-sync.mjs'
 import {
   cleanStaleLocalModeMarker, detectDeclaredRepo, detectGitModeMarkers, isVerifiedTier, parseFlowInputs,
   parseIssueNumbers, parseMilestoneNumber, parsePrNumber, parseRemotesTopology,
   parseRemoteUrls, probePlatformEnv, resolveRemoteTarget, resolveWorkspaceIdentity,
 } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
+import { buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
 import {
   assertNoDuplicatePrForTask, checkUnresolvedDependencies, resolveExternalCollaborationGraph,
 } from '../../lib/task-graph.mjs'
-import { analyzeIssueDependencies } from '../../lib/workflow-policy.mjs'
+import { analyzeIssueDependencies } from '../../lib/workflow-helpers.mjs'
 import {
   buildTargetRepoContext, detectRemoteDriftWarnings, findMatchingDocStrict,
   getChangedFiles, migrateUncommittedPlanDocs, resolveAndHydrateTaskContexts,
   resolvePreferredRemoteName, resolveStartBaseAndStack, syncTaskDocsSafe,
 } from './flow-context.mjs'
-import { mountSharedDeps } from './worktree-deps.mjs'
 
 export { analyzeIssueDependencies, buildTargetRepoContext, getChangedFiles, syncTaskDocsSafe }
 
@@ -78,6 +68,7 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
     : null
   const fastWtList = hasLinkedWorktrees ? readWorktreeListFast(mainRoot, roots.gitDir) : null
 
+  const needRevCount = Boolean(roots.isGit && !skipLog && !fastLog?.complete)
   const gitBatchPromise = roots.isGit
     ? Promise.all([
         canFastStatus
@@ -93,15 +84,19 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
               : gitRun(workRoot, ['--no-optional-locks', 'log', '-n', '500', '--format=%an <%ae>\x1f%s'])),
         needRefsExec ? gitRun(mainRoot, ['for-each-ref', '--format=%(refname)\t%(symref:short)', 'refs/heads', 'refs/remotes/origin']) : Promise.resolve(null),
         hasLinkedWorktrees && !fastWtList ? gitRun(mainRoot, ['--no-optional-locks', 'worktree', 'list', '--porcelain']) : Promise.resolve(null),
+        needRevCount ? gitRun(workRoot, ['--no-optional-locks', 'rev-list', '--count', 'HEAD']) : Promise.resolve(null),
       ])
-    : Promise.resolve([{ ok: false, stdout: '' }, { ok: false, stdout: '' }, null, null, { ok: false, stdout: '' }, null, null])
+    : Promise.resolve([{ ok: false, stdout: '' }, { ok: false, stdout: '' }, null, null, { ok: false, stdout: '' }, null, null, null])
+  const profile = parseAgentsProfile(mainRoot)
   const radarPre = projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: [] })
-  const [statusRes, remoteRes, configRes, sysCfgMap, logRes, refsRes, wtRes] = await gitBatchPromise
+  const rehydrationPre = opts.lightStart ? null : buildCoordinatorRehydration(mainRoot, { concurrencyRadar: radarPre, profile })
+  const [statusRes, remoteRes, configRes, sysCfgMap, logRes, refsRes, wtRes, revResBatch] = await gitBatchPromise
 
   const stParsed = canFastStatus
     ? { head: fastHead.oid, branch: fastHead.detached ? '(detached)' : fastHead.branch, dirty: null, conflicts: [], files: [] }
     : parsePorcelainV2BranchZ(statusRes?.ok ? statusRes.stdout : '')
   const concurrencyRadar = applyRadarCurrentOverlap(radarPre, { currentFiles: stParsed.files ?? [] })
+  if (rehydrationPre) rehydrationPre.concurrencyRadar = concurrencyRadar
   const head = stParsed.head
   const branch = stParsed.branch ?? (head ? '(detached)' : null)
   const remoteUrls = parseRemoteUrls(remoteRes.stdout)
@@ -142,7 +137,7 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
     if (skipLog && !fastHeadUnborn) commits = 1
     else if (logLines.length < 500) commits = logLines.length
     else {
-      const revRes = await gitRun(workRoot, ['--no-optional-locks', 'rev-list', '--count', 'HEAD'])
+      const revRes = revResBatch ?? await gitRun(workRoot, ['--no-optional-locks', 'rev-list', '--count', 'HEAD'])
       commits = revRes.ok && /^\d+$/.test(revRes.stdout?.trim()) ? Number(revRes.stdout.trim()) : logLines.length
     }
   }
@@ -160,7 +155,6 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
           ? parseWorktreeListPorcelain(wtRes.stdout)
           : [{ path: canonicalPath(mainRoot), head, branch: branch === '(detached)' ? null : branch, detached: branch === '(detached)', bare: false, prunable: null }]))
 
-  const profile = parseAgentsProfile(mainRoot)
   const declaredRepo = detectDeclaredRepo(mainRoot)
   const remoteTarget = resolveRemoteTarget(remoteUrls, { declaredRepo, cwd: mainRoot })
   const topoProviderHint = remoteTarget.providerId !== 'none' && remoteTarget.providerId !== 'generic-git' ? remoteTarget.providerId : null
@@ -205,6 +199,7 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
     providerId: identity.providerId ?? 'none',
   })
 
+  const rehydration = rehydrationPre
   return {
     isGit: roots.isGit,
     mainRoot,
@@ -242,12 +237,33 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
       taskId: t.taskId, slug: t.slug, status: t.status, branch: t.branch, worktreePath: t.worktreePath, prNumber: t.prNumber,
     })),
     concurrencyRadar,
+    ...(rehydration ? { rehydration } : {}),
     inputs: { issues: fetchedIssues, prs: fetchedPrs, milestones: graph.milestones ?? [], unknown: graph.unknown, reuseExistingPr, issueGraph: analyzeIssueDependencies(fetchedIssues), graph },
   }
 }
 
 export async function handleStart(opts, roots) {
   if (!roots.isGit) throw new Error('当前目录还不是 Git 仓库，请先初始化版本库')
+  const [
+    {
+      ackInboundExternalPr, applyLocalAutoClaim, backfillCriteriaFingerprint, buildStartReuseNextSteps, calibrateLedgerBaseBranch, checkStartAuthorSeparation,
+      checkStartMainCleanAndSlot, checkStartTriageDowngrade, collectDocIssueNumbers, emitBlockedStart,
+      inheritExploredCredentials, markStartTriageConsumed, promotePlanningToStarted,
+      resolveLocalBranchRef, resolveOrBindStartIssue, resolveStartIdentity, runStartPlanGate, validateStartIssueFlags,
+    },
+    { fetchGitClaimRefs },
+    { runLifecycleVisualBriefHook },
+    { workTypePrefix },
+    { filterBootstrapAutoAttachDocs, resolveBootstrapStartDocs },
+    { mountSharedDeps },
+  ] = await Promise.all([
+    import('./flow-start-helpers.mjs'),
+    import('./flow-merge-claim.mjs'),
+    import('./flow-lifecycle-hooks.mjs'),
+    import('../../lib/escalation.mjs'),
+    import('../../lib/master-criteria-sync.mjs'),
+    import('./worktree-deps.mjs'),
+  ])
   const op = await detectInProgressGitOp(roots.mainRoot, { wtGitDir: resolveGitDirFast(roots.mainRoot), statusEntries: [] })
   if (op.inProgress) throw new Error(`BLOCKED_GIT_CONFLICT_IN_PROGRESS: 仓库正处于 ${op.op} 状态，请先解决冲突再执行 start`)
 
@@ -574,20 +590,7 @@ export async function handleStart(opts, roots) {
   const reusedPrBranch = state.inputs.reuseExistingPr?.branch ?? null
   const branch = opts.branch || reusedPrBranch || `${branchPrefix}/${slug}`
 
-  const resolveLocalBranchRef = async () => {
-    const canFastRefs = Boolean(roots.gitDir && !existsSync(join(roots.gitDir, 'reftable')))
-    const originUrl = state.remoteUrls.origin ?? ''
-    const isNetOrigin = /^(?:https?:\/\/|ssh:\/\/|[^/@:\s]+@)/i.test(originUrl)
-    const skipNetworkFetch = Boolean(isNetOrigin && (opts._ghProbe || opts._ghClient || opts.knownPrs || opts.knownIssueStates || process.env.PF_NO_REAL_AUTH_PROBE === '1'))
-    if (canFastRefs) {
-      if (resolveRefShaFast(roots.gitDir, `refs/heads/${branch}`)) return { ok: true }
-      if (skipNetworkFetch || !reusedPrBranch || branch !== reusedPrBranch || !originUrl) return { ok: false }
-    }
-    const has = await gitRun(roots.mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
-    if (has.ok || skipNetworkFetch || !reusedPrBranch || branch !== reusedPrBranch || !originUrl) return has
-    await gitRun(roots.mainRoot, ['fetch', 'origin', `${branch}:${branch}`])
-    return await gitRun(roots.mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
-  }
+  const checkBranchRef = () => resolveLocalBranchRef({ roots, state, branch, reusedPrBranch, opts })
 
   const isBootstrap = Boolean(opts['allow-plan-bootstrap'])
   const dirtyDocs = isBootstrap
@@ -656,7 +659,7 @@ export async function handleStart(opts, roots) {
     const inPlaceOnExisting = state.commits > 0 && caseType === 1
     if (!inPlaceOnExisting) {
       if (Boolean(opts.parallel)) throw new Error('仓库尚无初始提交，无法使用 worktree 并行隔离')
-      const hasBranch = await resolveLocalBranchRef()
+      const hasBranch = await checkBranchRef()
       const sw = hasBranch.ok ? await gitRun(roots.mainRoot, ['switch', branch]) : await gitRun(roots.mainRoot, ['switch', '-c', branch])
       if (!sw.ok) throw new Error(`切换分支 ${branch} 失败：${sw.stderr}`)
     }
@@ -713,7 +716,7 @@ export async function handleStart(opts, roots) {
       process.stderr.write(`${msg}\n`)
       return { exitCode: EXIT.FACT }
     }
-    const hasBranch = await resolveLocalBranchRef()
+    const hasBranch = await checkBranchRef()
     const addArgs = hasBranch.ok ? ['worktree', 'add', implAbs, branch] : ['worktree', 'add', '-b', branch, implAbs, baseSha]
     const wtRes = await gitRun(roots.mainRoot, addArgs)
     if (!wtRes.ok) throw new Error(`创建实施 worktree 失败：${wtRes.stderr}`)

@@ -600,7 +600,7 @@ export async function escalateToBackend({
     } catch { /* ignore list fallback errors */ }
   }
 
-  const res = await activeBackend.createIssue({
+  const { res, droppedLabels, labelDegraded } = await createIssueWithLabelFallback(activeBackend, {
     repo: resolvedRepo,
     title: payload.title,
     body: payload.body,
@@ -624,11 +624,62 @@ export async function escalateToBackend({
     title: payload.title,
     number: res.number,
     url: res.url ?? null,
+    ...(labelDegraded ? { labelDegraded: true, droppedLabels } : {}),
     ...(res.local ? { local: true } : {}),
   }
 }
 
 /** 批量把治理想单写入当前识别的 TaskBackend（`github` / `local-only` / `generic-git`）。 */
+
+const AUTH_OR_NET_ERROR_RE = /\b(?:401|403|unauthorized|forbidden|authentication|bad\s+credentials|ECONNREFUSED|ETIMEDOUT|ENOTFOUND)\b/i
+const MISSING_LABEL_ERROR_RE = /(?:label\s+[^\n]*not\s+found|could\s+not\s+resolve\s+to\s+a\s+label|label\s+['"][^'"]+['"]\s+(?:not\s+found|does\s+not\s+exist)|['"][^'"]+['"]\s+not\s+found|\b422\b[^\n]*\blabels?\b|\blabels?\b[^\n]*\b422\b)/i
+
+function isMissingLabelCreateError(errText) {
+  const s = String(errText ?? '')
+  if (!s || AUTH_OR_NET_ERROR_RE.test(s)) return false
+  return MISSING_LABEL_ERROR_RE.test(s)
+}
+
+function extractMissingLabelsFromError(errText, candidateLabels = []) {
+  const s = String(errText ?? '')
+  const dropped = new Set()
+  for (const m of s.matchAll(/['"`]([^'"`\n]{1,60})['"`]/g)) {
+    const hit = candidateLabels.find((l) => l.toLowerCase() === m[1].trim().toLowerCase())
+    if (hit) dropped.add(hit)
+  }
+  for (const lbl of candidateLabels) {
+    const esc = lbl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`\\b${esc}\\b`, 'i').test(s)) dropped.add(lbl)
+  }
+  return [...dropped]
+}
+
+export async function createIssueWithLabelFallback(activeBackend, createArgs) {
+  const initialLabels = Array.isArray(createArgs.labels) ? [...createArgs.labels] : []
+  let res = await activeBackend.createIssue(createArgs)
+  if (res?.ok || initialLabels.length === 0 || !isMissingLabelCreateError(res?.error)) {
+    return { res, droppedLabels: [], labelDegraded: false }
+  }
+
+  const droppedSet = new Set(extractMissingLabelsFromError(res.error, initialLabels))
+  if (droppedSet.size > 0 && droppedSet.size < initialLabels.length) {
+    const reduced = initialLabels.filter((l) => !droppedSet.has(l))
+    res = await activeBackend.createIssue({ ...createArgs, labels: reduced })
+    if (res?.ok) {
+      return { res, droppedLabels: [...droppedSet], labelDegraded: true }
+    }
+    if (!isMissingLabelCreateError(res?.error)) {
+      return { res, droppedLabels: [...droppedSet], labelDegraded: false }
+    }
+  }
+
+  res = await activeBackend.createIssue({ ...createArgs, labels: [] })
+  return {
+    res,
+    droppedLabels: res?.ok ? initialLabels : [],
+    labelDegraded: Boolean(res?.ok),
+  }
+}
 export async function applyIssuesToBackend(repoRoot, issues, opts = {}) {
   if (!Array.isArray(issues) || issues.length === 0) return { applied: [], error: undefined }
   for (const iss of issues) {

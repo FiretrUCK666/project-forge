@@ -56,7 +56,7 @@ import { parseIssueNumbers, parsePrNumber } from '../../lib/platform.mjs'
 import { auditDoc, auditRepoDocs, listDocs, stripCritiqueMeta, triageTask } from './doc-audit.mjs'
 import { describeAuditNotApplicable } from './doc-audit-repo.mjs'
 import { handleBriefSubcommand, handleNoteSubcommand, handleTriageSubcommand } from './doc-plan-brief.mjs'
-import { approveSpec, clarifyDoc, initDoc, sliceSpec, supersedeSpec } from './doc-plan-ops.mjs'
+import { approveSpec, clarifyDoc, initDoc, runWithCliOut, sliceSpec, supersedeSpec } from './doc-plan-ops.mjs'
 import {
   isValidPlanMode, normalizePlanMode, PLAN_MODES,
 } from '../../lib/pending-decisions.mjs'
@@ -137,6 +137,9 @@ function printHelp() {
     '  archive            [<slug-or-path>] [--task <id>] [--done-at <YYYY-MM-DD>] [--include-master-prd] [--drop --reason <原因>] [--json]',
     '  supersede          <oldSpec> --by <newSpec> [--json]',
     '  list               [--json]',
+    '',
+    '全局选项：',
+    '  --out <file>       将标准输出以 UTF-8 无 BOM 原子写入文件（替代 stdout）',
   ].join('\n') + '\n')
 }
 
@@ -180,6 +183,7 @@ async function main(argv) {
   const repoRoot = roots.isGit ? roots.workTreeRoot : roots.cwd
   const mainRoot = roots.isGit ? roots.mainRoot : roots.cwd
 
+  return await runWithCliOut(opts.out, async () => {
   try {
     if (sub === 'next') {
       const state = await evaluatePlanNextState({
@@ -769,6 +773,7 @@ async function main(argv) {
     process.stderr.write(`doc-plan 错误：${err instanceof Error ? err.message : String(err)}\n`)
     return code
   }
+  })
 }
 
 export { main as runCli }

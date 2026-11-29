@@ -9,9 +9,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { resolveAvailableSkills } from '../../lib/cli.mjs'
-import {
-  OPTIONAL_PATH_PREFIX_RE, OPTIONAL_PATH_SUFFIX_RE, isPlaceholderRepoPath, splitClaimWords,
-} from '../../lib/doc-facts.mjs'
+import { extractContractClaims, parseCommandCwdAndTargets } from '../../lib/doc-facts.mjs'
 import { stripDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
 import {
   buildDocFilename, checkMermaidLabelWidth, docDateTag, isManagedPlanDoc, parseDocFilename,
@@ -73,56 +71,12 @@ function findPrimaryReadmeRel(repoRoot) {
 }
 
 function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch, findings, decisions = new Set()) {
-  const paths = new Set()
-  const branches = new Set()
   const exemptTddDefault = decisions instanceof Set && (decisions.has('tdd-authority') || decisions.has('no-tdd'))
+  const claims = extractContractClaims(agentsText, { ignoreAfterDecisionsHeading: true })
+  const optional = new Set(claims.optionalPaths)
 
-  const extractRepoPath = (token) => {
-    const raw = String(token ?? '').trim().replace(/^['"]|['"]$/g, '').replace(/^(?:\.\/)+/, '')
-    if (!raw || !raw.includes('/')) return undefined
-    if (/^(?:https?:|mailto:|\/|[A-Za-z]:[\\/]|<.*>$)/.test(raw)) return undefined
-    if (/[<>*?]/.test(raw) || raw.endsWith('/')) return undefined
-    if (isPlaceholderRepoPath(raw)) return undefined
-    if (!REPO_PATH_EXT_RE.test(raw)) return undefined
-    return raw
-  }
-
-  const decisionsHeadingIdx = agentsText.search(/^##\s+取舍\b/m)
-  const requiredPaths = new Set()
-  const optionalPaths = new Set()
-
-  for (const m of agentsText.matchAll(/`([^`\n]+)`/g)) {
-    const tok = m[1].trim()
-    const matchIdx = m.index ?? 0
-    if (decisionsHeadingIdx >= 0 && matchIdx >= decisionsHeadingIdx) continue
-    const before = agentsText.slice(Math.max(0, matchIdx - 24), matchIdx)
-    const after = agentsText.slice(matchIdx + m[0].length, matchIdx + m[0].length + 28)
-    const isOptional = OPTIONAL_PATH_SUFFIX_RE.test(after) || OPTIONAL_PATH_PREFIX_RE.test(before)
-    for (const word of splitClaimWords(tok)) {
-      const p = extractRepoPath(word)
-      if (!p) continue
-      if (isOptional) optionalPaths.add(p)
-      else requiredPaths.add(p)
-    }
-    for (const bm of tok.matchAll(/\bgit\s+(?:switch|checkout)\s+([A-Za-z0-9][A-Za-z0-9._/-]*)/g)) branches.add(bm[1])
-  }
-  for (const p of requiredPaths) paths.add(p)
-  for (const p of optionalPaths) if (requiredPaths.has(p)) paths.add(p)
-
-  for (const block of agentsText.matchAll(/```[a-zA-Z]*\n([\s\S]*?)```/g)) {
-    if (decisionsHeadingIdx >= 0 && (block.index ?? 0) >= decisionsHeadingIdx) continue
-    for (const line of block[1].split('\n')) {
-      const clean = line.replace(/\s+#.*$/, '').trim()
-      if (!clean || clean.startsWith('#')) continue
-      for (const bm of clean.matchAll(/\bgit\s+(?:switch|checkout)\s+([A-Za-z0-9][A-Za-z0-9._/-]*)/g)) branches.add(bm[1])
-      for (const word of splitClaimWords(clean)) {
-        const p = extractRepoPath(word)
-        if (p) paths.add(p)
-      }
-    }
-  }
-
-  for (const p of [...paths].sort()) {
+  for (const p of claims.paths) {
+    if (optional.has(p)) continue
     if (exemptTddDefault && p === 'docs/TDD.md') continue
     if (!existsSync(join(repoRoot, p))) {
       addFinding(findings, {
@@ -137,7 +91,7 @@ function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch
   }
 
   if (defaultBranch) {
-    for (const b of [...branches].sort()) {
+    for (const b of claims.branches) {
       if (b !== defaultBranch && b !== 'HEAD') {
         addFinding(findings, {
           id: `docs.agents-stale-branch.${b}`,
@@ -151,11 +105,20 @@ function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch
     }
   }
 
+  const pkgCache = new Map()
+  const loadPkg = (cwd) => {
+    if (pkgCache.has(cwd)) return pkgCache.get(cwd)
+    const pkgPath = cwd ? join(repoRoot, cwd, 'package.json') : join(repoRoot, 'package.json')
+    const data = existsSync(pkgPath) ? readJsonSafe(pkgPath) : null
+    pkgCache.set(cwd, data)
+    return data
+  }
+
   for (const cmdKey of ['quick-test', 'full-test', 'smoke-verify', 'merge-gate']) {
     for (const cmd of devProfile[cmdKey] ?? []) {
-      for (const word of cmd.split(/\s+/)) {
-        const p = extractRepoPath(word)
-        if (p && !existsSync(join(repoRoot, p))) {
+      const parsed = parseCommandCwdAndTargets(cmd)
+      for (const p of parsed.paths) {
+        if (!existsSync(join(repoRoot, p))) {
           addFinding(findings, {
             id: `docs.devprofile-missing-script.${cmdKey}.${p}`,
             category: 'docs',
@@ -166,7 +129,31 @@ function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch
           })
         }
       }
+      for (const ref of parsed.scriptRefs) {
+        const cwd = String(ref.cwd ?? '').replace(/^\/+|\/+$/g, '')
+        const pkg = loadPkg(cwd)
+        const scripts = pkg?.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : null
+        if (!pkg || !scripts || !Object.prototype.hasOwnProperty.call(scripts, ref.script)) {
+          const label = cwd ? `${cwd}:${ref.script}` : ref.script
+          addFinding(findings, {
+            id: `docs.devprofile-missing-script.${cmdKey}.${label}`,
+            category: 'docs',
+            severity: 'high',
+            file: 'AGENTS.md',
+            title: `Dev Profile "${cmdKey}" references missing package script "${label}"`,
+            action: `Define "${ref.script}" in ${cwd ? `${cwd}/package.json` : 'package.json'} or fix ${cmdKey}: in AGENTS.md.`,
+          })
+        }
+      }
     }
+  }
+
+  for (const diag of devProfile?.archRuleDiagnostics ?? []) {
+    addFinding(findings, {
+      id: `docs.devprofile-invalid-arch-rule.${diag.raw}`, category: 'docs', severity: 'medium', file: 'AGENTS.md',
+      title: `Invalid Dev Profile arch-rules entry "${diag.raw}": ${diag.reason}`,
+      action: 'Use "<fromGlob> -> <toGlob>" entries separated by commas or semicolons in AGENTS.md Dev Profile arch-rules.',
+    })
   }
 }
 
@@ -387,7 +374,21 @@ function tddShellReasons(text) {
   return reasons
 }
 
-export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranch, scopeRel, rawAgentsMeta, findings) {
+function isPfFrontmatterManagedDoc(relDoc, text) {
+  const norm = String(text ?? '').replace(/\r\n/g, '\n')
+  if (!norm.startsWith('---\n')) {
+    return /<!--\s*(?:project-forge:|section:)/i.test(norm)
+  }
+  const fmClose = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(norm)
+  const fmBlock = fmClose ? fmClose[1] : norm.split('\n').slice(1, 60).join('\n')
+  if (/^\s*kind\s*:\s*['"]?(?:prd|specs?|todos?|plan)['"]?(?:\s*#.*)?$/im.test(fmBlock)) return true
+  if (/^\s*(?:plan_critique|plan|planned_at|related_prd|related_spec|related_todo|high_risk_paths)\s*:/im.test(fmBlock)) return true
+  if (/^\s*task_id\s*:/im.test(fmBlock) && /^\s*(?:status|approved|owner|branch)\s*:/im.test(fmBlock)) return true
+  return false
+}
+
+export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranch, scopeRel, rawAgentsMeta, findings, opts = {}) {
+  const allDocs = Boolean(opts?.allDocs)
   const hasCode = files.some((f) => CODE_EXT_RE.test(f.name))
   const hasReadme = files.some((f) => !f.rel.includes('/') && isRootReadmeRel(f.name)) || Boolean(findPrimaryReadmeRel(repoRoot))
   if (!hasReadme) {
@@ -526,7 +527,24 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
     }
   }
 
-  for (const f of files) {
+  const discoveredEvergreen = checkEvergreenAuthorityDocs(repoRoot, files, agentsInfo?.text ?? '', authoritativeTddPath, findings)
+  const scopedMdSet = new Set()
+  if (!allDocs) {
+    for (const d of discoveredEvergreen?.markdownDocs ?? []) scopedMdSet.add(d.path)
+    for (const d of discoveredEvergreen?.docGraph?.accounted?.entry ?? []) scopedMdSet.add(d.path)
+    if (authoritativeTddPath) scopedMdSet.add(authoritativeTddPath)
+    for (const f of files) {
+      if (!/\.mdx?$/i.test(f.name)) continue
+      if (f.rel.startsWith('.github/') || /^docs\/[^/]+\.mdx?$/i.test(f.rel)) { scopedMdSet.add(f.rel); continue }
+      if (/^docs\/(?:prd|specs|todo)\//.test(f.rel)) {
+        const info = readTextStrictInfo(f.full)
+        if (info?.text && (isPfFrontmatterManagedDoc(f.rel, info.text) || isManagedPlanDoc(f.rel, info.text))) scopedMdSet.add(f.rel)
+      }
+    }
+  }
+  const mdScanFiles = allDocs ? files : files.filter((f) => scopedMdSet.has(f.rel))
+
+  for (const f of mdScanFiles) {
     if (!/\.mdx?$/i.test(f.name)) continue
     if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel)) continue
     const info = readTextStrictInfo(f.full)
@@ -545,8 +563,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
     }
   }
 
-  checkMarkdownDeadLinks(repoRoot, files, findings)
-  checkEvergreenAuthorityDocs(repoRoot, files, agentsInfo?.text ?? '', authoritativeTddPath, findings)
+  checkMarkdownDeadLinks(repoRoot, mdScanFiles, findings)
   await checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, authoritativeTddPath)
 
   const todoDir = join(repoRoot, 'docs', 'todo')
@@ -556,7 +573,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
         if (!name.endsWith('.md')) continue
         const info = readTextStrictInfo(join(todoDir, name))
         if (!info?.text) continue
-        if (!isManagedPlanDoc(`docs/todo/${name}`, info.text)) continue
+        if (!isPfFrontmatterManagedDoc(`docs/todo/${name}`, info.text)) continue
         const unchecked = (info.text.match(/^- \[ \]\s+.+$/gm) ?? []).length
         if (unchecked === 0) {
           addFinding(findings, {
@@ -584,13 +601,17 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
     if (!existsSync(dirAbs)) continue
     let entries = []
     try { entries = readdirSync(dirAbs, { withFileTypes: true }) } catch { continue }
+    const unmanagedFiles = []
     for (const ent of entries) {
       if (!ent.isFile() || !ent.name.endsWith('.md')) continue
       const relDoc = `${dirRel}/${ent.name}`
       const fullDoc = join(dirAbs, ent.name)
       const info = readTextStrictInfo(fullDoc)
       if (!info?.text) continue
-      if (!isManagedPlanDoc(relDoc, info.text)) continue
+      if (!isPfFrontmatterManagedDoc(relDoc, info.text)) {
+        unmanagedFiles.push(relDoc)
+        continue
+      }
       const fm = parseDocFrontmatter(info.text)
       const fn = parseDocFilename(ent.name)
 
@@ -618,14 +639,9 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
             else issueInvalid = true
           } else {
             const s = String(rawIssue).trim()
-            if (/^#?\d+$/.test(s)) {
-              issueNum = Number(s.replace(/^#/, ''))
-              if (issueNum <= 0) issueInvalid = true
-            } else {
-              const um = /\/issues\/(\d+)(?:[/?#]|$)/.exec(s)
-              if (um) issueNum = Number(um[1])
-              else issueInvalid = true
-            }
+            const m = /^#?(\d+)$/.exec(s) ?? /\/issues\/(\d+)(?:[/?#]|$)/.exec(s)
+            if (m && Number(m[1]) > 0) issueNum = Number(m[1])
+            else issueInvalid = true
           }
         }
 
@@ -654,20 +670,33 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
         for (const rk of ['related_prd', 'related_spec', 'related_todo']) {
           const rv = fm.data[rk]
           if (typeof rv === 'string' && rv.trim() && !/^(?:无|none|null)$/i.test(rv.trim())) {
-            const targetAbs = resolve(dirname(fullDoc), rv.trim())
-            if (!existsSync(targetAbs)) {
+            const relRef = rv.trim()
+            const targetAbs = resolve(dirname(fullDoc), relRef)
+            const repoAbs = resolve(repoRoot, relRef)
+            if (!existsSync(targetAbs) && !existsSync(repoAbs)) {
               addFinding(findings, {
                 id: `docs.broken-related-link.${relDoc}.${rk}`,
                 category: 'docs',
                 severity: 'medium',
                 file: relDoc,
-                title: `Broken frontmatter link \`${rk}: ${rv.trim()}\` in ${relDoc}`,
+                title: `Broken frontmatter link \`${rk}: ${relRef}\` in ${relDoc}`,
                 action: 'Fix the relative path or run `doc-plan.mjs link` to resync sibling links.',
               })
             }
           }
         }
       }
+    }
+    if (unmanagedFiles.length > 0) {
+      addFinding(findings, {
+        id: `docs.brownfield-unmanaged-docs.${dirRel}`,
+        category: 'docs',
+        severity: 'info',
+        file: dirRel,
+        title: `Preserved ${unmanagedFiles.length} brownfield unmanaged doc(s) in ${dirRel}/ (skipped PF frontmatter gates)`,
+        detail: unmanagedFiles.slice(0, 5).join(', '),
+        action: 'No action required; add PF frontmatter only when migrating a document into dev-plan lifecycle.',
+      })
     }
   }
 }

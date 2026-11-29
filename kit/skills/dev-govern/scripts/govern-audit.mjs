@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { flushAndExit, parseStandardCli } from '../../lib/cli.mjs'
+import { flushAndExit, parseStandardCli, writeCliOutput } from '../../lib/cli.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import {
   canonicalPath, gitRun, gitRunBuffer, isMacOsJunkPath, isMainModule,
@@ -22,8 +22,7 @@ import { readGitIndexPathsFast, readHeadFast } from '../../lib/git-fast.mjs'
 import { parseDevProfile, readDecisions } from '../../lib/profile.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.mjs'
 import {
-  addFinding, auditDeadcode, auditHygiene, auditPerf, auditSecurity,
-  createFileContentCache, readTextStrictInfo, setActiveFileCache, walkFiles,
+  addFinding, auditFilesStreaming, readTextStrictInfo, walkFiles,
 } from './govern-checks.mjs'
 import { runReconcileVerifyToolsAudit } from './govern-checks-hygiene.mjs'
 import {
@@ -31,7 +30,7 @@ import {
   collectChangedFilesSet, countBySeverity, filterFindingsByBaselineAndChanged,
   formatTextReport, handleRecordSignal, handleSampleCommits, loadBaseline,
   readSignalsJsonl, recordGovernAuditCheckpoint, recordGovernSkip,
-  resolveGovernStateDir, saveBaseline, updateLoopState,
+  resolveGovernStateDir, saveBaseline, sortFindingsBySeverity, summarizeFindingsByRule, updateLoopState,
 } from './govern-state.mjs'
 import { auditDocs, buildPlan, discoverEvergreenAuthorityDocs } from './govern-docs.mjs'
 import { handleRetro } from './govern-retro.mjs'
@@ -63,7 +62,10 @@ function printHelp() {
     '  --categories <list>          Comma-separated subset of: security,deadcode,tests,docs,hygiene,perf',
     '  --save-baseline              Save full findings snapshot to <mainRoot>/.worktrees/.state/govern-baseline.json',
     '  --changed                    Incremental audit limited to branch/uncommitted changed files',
-    '  --all                        Ignore baseline & --changed filters and output all findings',
+    '  --all                        Ignore baseline, --changed & --max-findings filters and output all findings',
+    '  --all-docs                   Scan Mermaid width and dead links across all .md/.mdx files (not only evergreen/managed docs)',
+    '  --max-findings <N>           Cap detailed findings output (default: 200; byRule always aggregates full counts)',
+    '  --out <file>                 Write UTF-8 (no BOM) output atomically to file instead of stdout',
     '  --cluster                    Attach module+pattern deduplicated clusters to audit output',
     '  --signals-only               For `cluster`, read signals.jsonl only without running full live audit',
     '  --execute                    Guided closed-loop execution plan + verification checklist',
@@ -134,6 +136,10 @@ function normalizeParsedArgs(cli) {
   if (sub === 'sample' && (!Number.isInteger(commits) || commits < 1)) {
     throw new Error('--commits must be a positive integer.')
   }
+  const maxFindings = opts['max-findings'] !== undefined ? Number(opts['max-findings']) : 200
+  if (!Number.isInteger(maxFindings) || maxFindings < 1) {
+    throw new Error('--max-findings must be a positive integer.')
+  }
 
   return {
     sub,
@@ -147,6 +153,9 @@ function normalizeParsedArgs(cli) {
     saveBaseline: Boolean(opts['save-baseline']),
     changed: Boolean(opts.changed),
     all: Boolean(opts.all),
+    allDocs: Boolean(opts['all-docs']),
+    maxFindings,
+    out: opts.out ?? null,
     commits,
     from: opts.from,
     to: opts.to ?? 'HEAD',
@@ -195,10 +204,10 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
         'audit-only', 'plan-only', 'execute', 'reconcile', 'cluster',
         'signals-only', 'loop', 'issues', 'apply-issues', 'apply-patches', 'write-todo', 'allow-main',
         'strict', 'quiet', 'auto', 'allow-tier3-fallback', 'skip-govern', 'escalate',
-        'save-baseline', 'changed', 'all',
+        'save-baseline', 'changed', 'all', 'all-docs',
       ],
       valueFlags: [
-        'scope', 'categories', 'commits', 'from', 'to', 'version',
+        'scope', 'categories', 'commits', 'from', 'to', 'version', 'max-findings',
         'category', 'pattern', 'rule', 'module', 'file', 'severity',
         'source', 'message', 'title', 'note', 'task', 'reason',
       ],
@@ -295,53 +304,57 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
     ? files.filter((f) => preChangedSet.has(f.rel) || f.rel === 'AGENTS.md' || f.rel === 'docs/TDD.md')
     : files
 
-  const fileCache = createFileContentCache()
-  setActiveFileCache(fileCache)
-  try {
-    const devProfile = parseDevProfile(workTreeRoot)
-    const rawAgentsMeta = parseRawAgentsMeta(workTreeRoot)
-    const agentsRootForDecisions = existsSync(join(workTreeRoot, 'AGENTS.md')) ? workTreeRoot : mainRoot
-    const agentsDecisions = readDecisions(readTextSafe(join(agentsRootForDecisions, 'AGENTS.md')) ?? '')
-    const secretsArePlaceholders = agentsDecisions.has('secrets-are-placeholders')
-    const rawFindings = []
-    let testsMeta = { ciRunSteps: [], testInventory: null }
+  const devProfile = parseDevProfile(workTreeRoot)
+  const rawAgentsMeta = parseRawAgentsMeta(workTreeRoot)
+  const agentsRootForDecisions = existsSync(join(workTreeRoot, 'AGENTS.md')) ? workTreeRoot : mainRoot
+  const agentsDecisions = readDecisions(readTextSafe(join(agentsRootForDecisions, 'AGENTS.md')) ?? '')
+  const secretsArePlaceholders = agentsDecisions.has('secrets-are-placeholders')
+  const rawFindings = []
+  let testsMeta = { ciRunSteps: [], testInventory: null }
 
-    const skipFullForEmptyChanged = fastChangedMode && opts.quiet && preChangedSet && preChangedSet.size === 0
-    if (runLiveAudit && !skipFullForEmptyChanged) {
-      if (catSet.has('security')) auditSecurity(scopedFiles, trackedSet, rawFindings, { secretsArePlaceholders })
-      if (catSet.has('deadcode')) auditDeadcode(scopedFiles, rawFindings)
-      if (catSet.has('tests') && (!opts.quiet || opts.saveBaseline)) testsMeta = auditTests(workTreeRoot, files, devProfile, rawAgentsMeta, rawFindings)
-      if (catSet.has('perf') && (!opts.quiet || opts.saveBaseline)) auditPerf(workTreeRoot, scopedFiles, rawFindings)
+  const skipFullForEmptyChanged = fastChangedMode && opts.quiet && preChangedSet && preChangedSet.size === 0
+  let hygieneMeta = { worktrees: { total: 0, counts: {}, entries: [], stale: [] }, manifest: { present: false, status: 'not-checked', issues: [] }, archViolations: [] }
+  if (runLiveAudit && !skipFullForEmptyChanged) {
+    const streamCats = new Set()
+    if (catSet.has('security')) streamCats.add('security')
+    if (catSet.has('deadcode')) streamCats.add('deadcode')
+    if (catSet.has('perf') && (!opts.quiet || opts.saveBaseline)) streamCats.add('perf')
+    if (catSet.has('hygiene')) streamCats.add('hygiene')
+    if (catSet.has('tests') && (!opts.quiet || opts.saveBaseline)) {
+      testsMeta = auditTests(workTreeRoot, files, devProfile, rawAgentsMeta, rawFindings)
     }
-    let hygieneMeta = { worktrees: { total: 0, counts: {}, entries: [], stale: [] }, manifest: { present: false, status: 'not-checked', issues: [] }, archViolations: [] }
-    if (runLiveAudit && !skipFullForEmptyChanged) {
-      const [, hygRes] = await Promise.all([
-        catSet.has('docs')
-          ? auditDocs(workTreeRoot, isGit, opts.quiet ? scopedFiles : files, devProfile, defaultBranch, scopeRel, rawAgentsMeta, rawFindings)
-          : Promise.resolve(),
-        catSet.has('hygiene')
-          ? auditHygiene(workTreeRoot, mainRoot, isGit, scopedFiles, defaultBranch, devProfile, rawFindings, {
-            changedFilesSet: preChangedSet ?? (opts.changed && isGit ? await collectChangedFilesSet(workTreeRoot, isGit, defaultBranch) : null),
-            trackedSet,
-          })
-          : Promise.resolve(hygieneMeta),
-      ])
-      hygieneMeta = hygRes
-    }
-
-    let verifyToolsAudit = null
-    if (opts.reconcile) {
-      verifyToolsAudit = await runReconcileVerifyToolsAudit(workTreeRoot, mainRoot, gitDir, rawFindings, addFinding)
-    }
-
-    return await finishAudit({
-      opts, roots, workTreeRoot, mainRoot, gitDir, isGit, defaultBranch, headSha,
-      scopeRel, categories, runLiveAudit, devProfile, rawFindings, testsMeta, hygieneMeta, verifyToolsAudit, preChangedSet, files,
-    })
-  } finally {
-    setActiveFileCache(null)
-    fileCache.clear()
+    const hygChangedSet = preChangedSet ?? (opts.changed && isGit ? await collectChangedFilesSet(workTreeRoot, isGit, defaultBranch) : null)
+    const [, streamHyg] = await Promise.all([
+      catSet.has('docs')
+        ? auditDocs(workTreeRoot, isGit, opts.quiet ? scopedFiles : files, devProfile, defaultBranch, scopeRel, rawAgentsMeta, rawFindings, { allDocs: opts.allDocs })
+        : Promise.resolve(),
+      streamCats.size > 0
+        ? auditFilesStreaming({
+          workRoot: workTreeRoot,
+          mainRoot,
+          isGit,
+          files: scopedFiles,
+          categories: streamCats,
+          trackedSet,
+          defaultBranch,
+          devProfile,
+          findings: rawFindings,
+          opts: { secretsArePlaceholders, changedFilesSet: hygChangedSet, trackedSet },
+        })
+        : Promise.resolve(hygieneMeta),
+    ])
+    hygieneMeta = streamHyg
   }
+
+  let verifyToolsAudit = null
+  if (opts.reconcile) {
+    verifyToolsAudit = await runReconcileVerifyToolsAudit(workTreeRoot, mainRoot, gitDir, rawFindings, addFinding)
+  }
+
+  return await finishAudit({
+    opts, roots, workTreeRoot, mainRoot, gitDir, isGit, defaultBranch, headSha,
+    scopeRel, categories, runLiveAudit, devProfile, rawFindings, testsMeta, hygieneMeta, verifyToolsAudit, preChangedSet, files,
+  })
 }
 
 async function finishAudit({
@@ -579,6 +592,14 @@ async function finishAudit({
     })
   }
 
+  const byRule = summarizeFindingsByRule(findings)
+  const sortedFindings = sortFindingsBySeverity(findings)
+  const maxLimit = opts.all ? null : (opts.maxFindings ?? 200)
+  const emittedFindings = (maxLimit !== null && sortedFindings.length > maxLimit)
+    ? sortedFindings.slice(0, maxLimit)
+    : sortedFindings
+  const truncatedFindingsCount = Math.max(0, sortedFindings.length - emittedFindings.length)
+
   if (opts.quiet) {
     const quietResult = {
       ok: blockingCount === 0,
@@ -589,14 +610,18 @@ async function finishAudit({
       changedApplied: filtered.changedApplied,
       changedCount: changedSet ? changedSet.size : null,
       counts,
-      findings,
+      byRule,
+      maxFindings: maxLimit,
+      totalMatchedFindings: sortedFindings.length,
+      truncatedFindingsCount,
+      findings: emittedFindings,
     }
-    if (opts.json) process.stdout.write(`${JSON.stringify(quietResult, null, 2)}\n`)
-    else if (findings.length === 0) process.stdout.write(`DEV-GOVERN (${opts.changed ? 'CHANGED' : mode.toUpperCase()}): PASS (0 findings)\n`)
+    if (opts.json) writeCliOutput(`${JSON.stringify(quietResult, null, 2)}\n`, opts.out)
+    else if (findings.length === 0) writeCliOutput(`DEV-GOVERN (${opts.changed ? 'CHANGED' : mode.toUpperCase()}): PASS (0 findings)\n`, opts.out)
     else {
       const lines = [`DEV-GOVERN (${opts.changed ? 'CHANGED' : mode.toUpperCase()}): ${findings.length} finding(s) [critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}]`]
-      for (const f of findings.slice(0, 20)) lines.push(`  - [${f.severity.toUpperCase()}] ${f.id}: ${f.title}`)
-      process.stdout.write(`${lines.join('\n')}\n`)
+      for (const f of emittedFindings.slice(0, 20)) lines.push(`  - [${f.severity.toUpperCase()}] ${f.id}: ${f.title}`)
+      writeCliOutput(`${lines.join('\n')}\n`, opts.out)
     }
     return exitCode
   }
@@ -610,7 +635,11 @@ async function finishAudit({
     scope: scopeRel,
     categories,
     counts,
-    findings,
+    byRule,
+    maxFindings: maxLimit,
+    totalMatchedFindings: sortedFindings.length,
+    truncatedFindingsCount,
+    findings: emittedFindings,
     baselineApplied: filtered.baselineApplied,
     changedApplied: filtered.changedApplied,
     totalRawFindings: filtered.totalRawFindings,
@@ -629,8 +658,8 @@ async function finishAudit({
     nextSteps,
   }
 
-  if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-  else process.stdout.write(`${formatTextReport(result)}\n`)
+  if (opts.json) writeCliOutput(`${JSON.stringify(result, null, 2)}\n`, opts.out)
+  else writeCliOutput(`${formatTextReport(result)}\n`, opts.out)
 
   return exitCode
 }

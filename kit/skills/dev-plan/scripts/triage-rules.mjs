@@ -20,6 +20,7 @@ export const RUNTIME_BUG_RE = /\b(?:bug|bugfix|hotfix|crash|regression|exception
 export const FIX_VERB_RE = /\bfix\b|修复|修一下|修正/i
 export const DOC_CUE_RE = /\b(?:typo|spelling|phrasing|wording|docs?(?:-only)?|readme|contributing|comment|explain|question|changelog)\b|文档|错别字|注释|问答|翻译|拼写|解释/i
 export const EXPLICIT_FEATURE_RE = /\b(?:feat|feature|implement|add\s+(?:support|command|subcommand|flag|option|param(?:eter)?|endpoint|api))\b|新功能|新增功能|开发新|(?:加一个|增加|添加|新增|支持)[^\n]{0,30}(?:参数|选项|标志|子命令|命令|flag|option|支持)/i
+export const READONLY_RESEARCH_RE = /(?:只读调研|仅调研|判断是否需要|评估是否需要|仅评估|只看代码|read-?only(?:\s+(?:research|audit|check|analysis))?)/i
 
 const CODE_PATH_IN_TEXT_RE = /(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]+\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx|vue|svelte|go|py|rs|java|kt|kts|rb|php|cs|fs|c|cc|cpp|h|hpp|swift|dart|sh|bash|ps1|yml|yaml|json|toml|lock|ini|cfg|sql|proto|graphql|css|scss|html))(?![A-Za-z0-9_.-])/gi
 const GITHUB_CFG_IN_TEXT_RE = /(?<![A-Za-z0-9_./-])(\.github\/[A-Za-z0-9_./*-]*)/gi
@@ -141,6 +142,15 @@ export function extractTriageSignals(text, paths = []) {
     && runtimeBugSignals.length === 0
     && !hasCodeSignals
 
+  const hasReadOnlyCue = READONLY_RESEARCH_RE.test(rawText)
+  const researchProbeText = hasReadOnlyCue
+    ? maskedText.replace(/(?:是否需要|要不要|需不需要|应不应该|值不值得|whether\s+(?:we\s+)?(?:need|should)\s+(?:to\s+)?)\s*[\u4e00-\u9fa5A-Za-z0-9_-]{1,12}/gi, ' __HYPOTHETICAL__ ')
+    : maskedText
+  const researchEditVerbs = hasReadOnlyCue
+    ? [...researchProbeText.matchAll(EDIT_VERB_RE)].map((m) => m[0])
+    : editVerbs
+  const readOnlyResearch = hasReadOnlyCue && researchEditVerbs.length === 0
+
   return {
     rawText,
     maskedText,
@@ -158,7 +168,27 @@ export function extractTriageSignals(text, paths = []) {
     pathsVerifiedDocOnly,
     hasCodeSignals,
     pureQa,
+    readOnlyResearch,
   }
+}
+
+/** 判定需求是否属于只读调研/评估（--files 0 或命中只读调研语义且无写改/契约/缺陷/新功能诉求）。 */
+export function isReadOnlyResearchIntent({
+  signals,
+  fileCount,
+  touchesContract = false,
+  conflictsTdd = false,
+  bugfix = false,
+  hasExplicitFeature = false,
+  hasRuntimeBug = false,
+} = {}) {
+  const s = signals ?? extractTriageSignals('')
+  if (touchesContract || conflictsTdd || bugfix || hasExplicitFeature) return false
+  if ((s.nonDocPaths?.length ?? 0) > 0) return false
+  if (s.readOnlyResearch) return true
+  if ((s.editVerbs?.length ?? 0) > 0) return false
+  if (fileCount === 0 && !hasRuntimeBug) return true
+  return false
 }
 
 /** 计算需求命中的关注面数组（输入已掩码文本并融合路径与故障信号）。 */
@@ -205,6 +235,7 @@ export function evaluatePureDocCheck({
   signals,
   hasOnlyDocFaces = false,
   docOnly = false,
+  readOnlyResearch = false,
   hasRuntimeBug = false,
   hasExplicitFeature = false,
   touchesContract = false,
@@ -214,6 +245,16 @@ export function evaluatePureDocCheck({
   fileCount,
 } = {}) {
   const s = signals ?? extractTriageSignals('')
+  if (readOnlyResearch && (s.readOnlyResearch || (s.editVerbs?.length ?? 0) === 0) && !touchesContract && !conflictsTdd && !hasExplicitFeature && (s.nonDocPaths?.length ?? 0) === 0) {
+    return {
+      passed: true,
+      kind: 'read-only-research',
+      whyPureDocs: '属于只读调研/评估或零文件修改（--files 0），无写改、契约或缺陷诉求，直通 Case 1。',
+      matchedDocTargets: [...(s.matchedDocTargets ?? [])],
+      rejectedCodeSignals: [],
+      pathsVerifiedDocOnly: true,
+    }
+  }
   const rejectedCodeSignals = []
 
   for (const p of s.codePathsInText ?? []) addUnique(rejectedCodeSignals, `codePath:${p}`)

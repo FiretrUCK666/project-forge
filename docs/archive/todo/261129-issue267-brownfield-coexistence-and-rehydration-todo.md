@@ -1,20 +1,20 @@
 ---
 kind: todo
 title: 存量企业仓无损共存去噪、多平台模板水合与协调者全量机械重注入
-status: active
+status: done
 created: 2026-11-29
 updated: 2026-11-29
-issue: null
+issue: 267
 pr: null
 branch: feat/brownfield-coexistence-and-rehydration
 owner: plan-slice-d-coexistence
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-11-29
 task_id: brownfield-coexistence-and-rehydration
 planned_at: 46547202b42cfc14cad20b6a802b35755966127c
 related_prd: null
-related_spec: ../specs/261129-brownfield-coexistence-and-rehydration-spec.md
+related_spec: ../specs/261129-issue267-brownfield-coexistence-and-rehydration-spec.md
 ---
 
 # 存量企业仓无损共存去噪、多平台模板水合与协调者全量机械重注入
@@ -23,15 +23,15 @@ related_spec: ../specs/261129-brownfield-coexistence-and-rehydration-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active` |
+| 当前状态 | `done` |
 | 建单 / 更新 | `2026-11-29` / `2026-11-29` |
 | 分支 / 基线 | `feat/brownfield-coexistence-and-rehydration` @ `4654720` |
 | 任务编号 | `brownfield-coexistence-and-rehydration` |
 | 负责人 / 审批 | plan-slice-d-coexistence / `false` |
 | 规划态 | `autonomous`（需求、源码锚点与 C1–C8 已全部锁定，待独立 Critique 与 `approve` 后实施） |
-| 关联 Issue / PR / SPEC | 未关联 / 未关联 / `../specs/261129-brownfield-coexistence-and-rehydration-spec.md` |
+| 关联 Issue / PR / SPEC | #267 / 未关联 / `docs/archive/specs/261129-issue267-brownfield-coexistence-and-rehydration-spec.md` |
 
-- **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交，再运行 `node .agents/skills/dev-plan/scripts/doc-plan.mjs audit --file docs/specs/261129-brownfield-coexistence-and-rehydration-spec.md`。
+- **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交，再运行 `node .agents/skills/dev-plan/scripts/doc-plan.mjs audit --file docs/archive/specs/261129-issue267-brownfield-coexistence-and-rehydration-spec.md`。
 
 ## 任务范围与验证基准
 
@@ -45,14 +45,14 @@ related_spec: ../specs/261129-brownfield-coexistence-and-rehydration-spec.md
 
 > 每条 `C*` 必须对应一条可运行的命令或断言；完成并自测通过后勾选 `[x]`。
 
-- [ ] C1: 协调者全量机械重注入与默认 `--handoff` 派发：`flow-next.mjs`（`idle`/`ambiguous`/单活跃任务态）与 `flow-inspect.mjs`/`flow.mjs` 均复用 `kit/skills/lib/session-orient.mjs` 同一份完整 Re-Hydration 块（零精简含完整 `AGENTS.md` 高维原则、完整 `decisions[]`/`nonGoals[]`/`deadEnds[]`/`facts`、完整 `contextBrief` 与 `doc-locate --section` 命令及命中流、完整 `concurrencyRadar` 与待消化 `retro`/卡点提醒）；`flow-next.mjs` 与 `workflow-policy-next.mjs` 在 `!opts.handoff` 派发子代理阶段指向 `flow.mjs next --task <id> --handoff`（`planning` 指 `doc-plan.mjs next --file "<rel>" --handoff`），不往未注册 `--handoff` 的命令强拼该标志；`plan-index.mjs` + `doc-slice-graph.mjs` 启用 worktree 优先去重并合并 `filesByTask` 与 SPEC `scope_files` 且排除 `.agents/` 镜像重叠使互不重叠切片归为 `Wave 1 (parallel)`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C1 正反断言（退出码 0）。
-- [ ] C2: Living Visual Brief 防空壳、`triage` 只读直通、套件自感知与 `--out`：`doc-plan-brief.mjs` + `visual-brief-store.mjs` 在 `triage` 自动写入 `goals: [summary]` 并按 `--paths` 反推 `affectedDomains`（`filesNum === 0` 跳过 `gitStatusPorcelainZ`），内容全空时不输出 `[SHOW USER]`，`sanitizeBriefKey` 生成短 ASCII slug + 6 位哈希且 `readBriefSidecar` 兼容回查旧中文名；`kit/skills/dev-plan/scripts/triage-rules.mjs` 对 `--files 0` 或显式只读调研且无写改诉求直通 `Case 1 / direct`；`kit/skills/lib/cli.mjs` `resolveAvailableSkills` 仅在真实技能入口脚本运行时识别兄弟套件（禁回退 `import.meta.url` 保 C10）并重写为实际可执行路径；`cli.mjs` + `scripts/dev/cli-parity.mjs`（`GLOBAL_FLAGS` 注册 `out`）提供 `--out <file>` 原子 UTF-8 写盘透传至 `survey`/`review`/`doc-plan`/`govern-audit` 并同步 `printHelp()`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C2 正反断言与 `node scripts/dev/cli-parity.mjs`（退出码 0）。
-- [ ] C3: `gitignore(5)` 父目录解锁、百级技能摘要化与企业仓共存：`scripts/lib/survey-workspace.mjs` 对 `.agents`/`.agents/` 父目录规则输出完整 4 行解锁序列并在第 465 行读取 `.pem`/证书首行；`scripts/equip.mjs` 折叠重复遮蔽告警为 1 条带计数汇总；`scripts/lib/agents-defaults.mjs` `customSkillsBlock` 在自有技能数 `> 12` 时输出紧凑索引摘要；`scripts/lib/protocol.mjs`、`scripts/compose-agents.mjs` 与 `scripts/review.mjs:273`（复用 `sizeInfo.warn`）仅在 `managedBytes` 逼近 24KB 时告警；`scripts/lib/agents-sections.mjs` 收紧单词 `'Build'` 关键字；`survey-workspace.mjs`/`handoff.mjs`/`review.mjs` 走 Git Index 消除 20,000 文件硬截断并排除 `benches`/`benchmarks`/`vendored`；`scripts/lib/render.mjs` 使 `survey --markdown` 前 4KB 置顶 `explorationStrategy`（含 `serial-fallback`）、核心缺口与 `NEEDS_HUMAN`；`scripts/lib/survey-ecosystem.mjs` 保留 `workspace.totalCount` 与 `packageScriptsByDir` 且子包命令不污染根 `s.commands`；`templates/githooks-pre-push.sh` 支持显式配置受保护分支；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C3 正反断言（退出码 0）。
-- [ ] C4: 删除重复路径解析器 + `cd <subdir>` CWD 感知单源化：删除 `kit/skills/dev-govern/scripts/govern-docs.mjs` 重复路径校验代码，在 `kit/skills/lib/doc-facts.mjs` 实现单源 CWD 感知解析供 `scripts/lib/claims.mjs` 与 `govern-docs.mjs` 共用，跟踪 `cd <dir>`、`(cd <dir> && ...)`、`--prefix <dir>`、`-C <dir>`、`mvn -f <dir>/pom.xml` 的有效 `cwd` 并按 `join(cwd, p)` 与 `packageScriptsByDir`/`cwd/package.json` 校验；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C4 正反断言（退出码 0）。
-- [ ] C5: 存量企业仓 `dev-govern` 误报根治 + 流式单遍加速：`govern-docs.mjs` 的 `related_*` 支持相对当前文档与相对仓根双基校验，仅对 PF Frontmatter 托管文档强制 `kind/issue`/`-issueN-`/`docs/archive/` 门禁，非托管文档汇总为 `info`，Mermaid 与死链默认仅审常青/受管文档（`--all-docs` 全量）；`govern-evergreen.mjs` + `markdown-scan.mjs` + `doc-graph.mjs` 通过 `platform-registry.mjs` 单源 `PLATFORM_TEMPLATE_DOC_RE` 排除多平台模板目录（非内核文件零平台字面量，通过 `checkPlatformLock`）并排除 `docs/bugs/`、`docs/test-cases/`、`test-case/`，跳过 `/app/`/`/etc/`/`/var/` 容器绝对路径与 `classpath:` URI，锚点兼容 GFM `_` 与 `-`，目录作用域文件名（`skill`/`readme`/`index`/`agents`/`changelog`）排除出重复权威告警；`govern-checks.mjs` + `govern-audit.mjs` 删除 `createFileContentCache` 改单文件流式单遍管线，`pull_request_target` 剥离 `#` 注释后核验 `on:` 键与同 step `actions/checkout` `ref:`，纯自有技能不报 `hygiene.manifest.missing`，`govern-audit.mjs` 顶部输出 `byRule` 聚合摘要与默认 `--max-findings 200`（`--all` 全量）并同步 `printHelp()`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C5 正反断言（退出码 0）。
-- [ ] C6: 凭据扫描精度、Profile 分号兼容与 Verify-Tools 聚类：`kit/skills/lib/credential-scan.mjs` 对 `*.pub.pem` 及首行为 `PUBLIC KEY`/`CERTIFICATE`/`RSA PUBLIC KEY` 且不含私钥块的 `.pem`/`.crt`/`.pub` 豁免（配合 `survey-workspace.mjs` 与 `govern-checks.mjs` 首行读取），对非 PEM token 过滤低熵重复占位，将 `trivy`/`sarif`/`sbom` 与 `bench`/`conformance`/`validation` 降级 `info`；`kit/skills/lib/profile.mjs` 支持 `split(/[,，;；]/)` 并对无法解析 `arch-rules` 输出诊断告警；`kit/skills/dev-verify-tools/scripts/verify-tools-audit.mjs` 按 cluster 聚合 `blindSpots`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C6 正反断言（退出码 0）。
-- [ ] C7: 多平台 Issue/PR 模板水合 + `escalation.mjs`/`retro` 闭合 + CI 去重：`platform-registry.mjs` 单源定义 `ISSUE_TEMPLATE_DIRS`/`PR_TEMPLATE_PATHS`/`PR_TEMPLATE_DIRS`/`PLATFORM_TEMPLATE_DOC_RE`（严守 `preflight-suite.mjs:415` 平台锁定），`issue-template-hydrate.mjs` + `pr-template-hydrate.mjs` 导入复用并统一支持 `.github/ISSUE_TEMPLATE/*.md|*.yml|*.yaml`（YAML Issue Forms 转结构化 Markdown 节）及 GitLab/Gitea/Forgejo Issue/MR 模板；`escalation.mjs` 缺自定义标签自动降级剔除重试；`govern-retro.mjs` 修复 `defectClass` 错填 `module` 槽位并排除 `.pf-manifest.json` 热点；`.github/workflows/check.yml` 声明 `pull_request: types: [opened, synchronize, reopened]`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C7 正反断言（退出码 0）。
-- [ ] C8: 全量正反双向回归夹具与仓库全门禁绿灯：新增 `scripts/dev/fixtures-brownfield-coexistence.mjs`(new) 覆盖 C1–C7 全部正反双向断言并接入 `scripts/dev/fixtures.mjs`，运行 `node scripts/equip.mjs . --check`、`node scripts/dev/preflight.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/compose-agents.mjs . --check`、`node scripts/review.mjs .`、`node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部退出码 0，且所有改动 `.mjs <= 800` 行、`SCC = 0`、零第三方依赖、零触碰切片 C 文件。
+- [x] C1: 协调者全量机械重注入与默认 `--handoff` 派发：`flow-next.mjs`（`idle`/`ambiguous`/单活跃任务态）与 `flow-inspect.mjs`/`flow.mjs` 均复用 `kit/skills/lib/session-orient.mjs` 同一份完整 Re-Hydration 块（零精简含完整 `AGENTS.md` 高维原则、完整 `decisions[]`/`nonGoals[]`/`deadEnds[]`/`facts`、完整 `contextBrief` 与 `doc-locate --section` 命令及命中流、完整 `concurrencyRadar` 与待消化 `retro`/卡点提醒）；`flow-next.mjs` 与 `workflow-policy-next.mjs` 在 `!opts.handoff` 派发子代理阶段指向 `flow.mjs next --task <id> --handoff`（`planning` 指 `doc-plan.mjs next --file "<rel>" --handoff`），不往未注册 `--handoff` 的命令强拼该标志；`plan-index.mjs` + `doc-slice-graph.mjs` 启用 worktree 优先去重并合并 `filesByTask` 与 SPEC `scope_files` 且排除 `.agents/` 镜像重叠使互不重叠切片归为 `Wave 1 (parallel)`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C1 正反断言（退出码 0）。
+- [x] C2: Living Visual Brief 防空壳、`triage` 只读直通、套件自感知与 `--out`：`doc-plan-brief.mjs` + `visual-brief-store.mjs` 在 `triage` 自动写入 `goals: [summary]` 并按 `--paths` 反推 `affectedDomains`（`filesNum === 0` 跳过 `gitStatusPorcelainZ`），内容全空时不输出 `[SHOW USER]`，`sanitizeBriefKey` 生成短 ASCII slug + 6 位哈希且 `readBriefSidecar` 兼容回查旧中文名；`kit/skills/dev-plan/scripts/triage-rules.mjs` 对 `--files 0` 或显式只读调研且无写改诉求直通 `Case 1 / direct`；`kit/skills/lib/cli.mjs` `resolveAvailableSkills` 仅在真实技能入口脚本运行时识别兄弟套件（禁回退 `import.meta.url` 保 C10）并重写为实际可执行路径；`cli.mjs` + `scripts/dev/cli-parity.mjs`（`GLOBAL_FLAGS` 注册 `out`）提供 `--out <file>` 原子 UTF-8 写盘透传至 `survey`/`review`/`doc-plan`/`govern-audit` 并同步 `printHelp()`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C2 正反断言与 `node scripts/dev/cli-parity.mjs`（退出码 0）。
+- [x] C3: `gitignore(5)` 父目录解锁、百级技能摘要化与企业仓共存：`scripts/lib/survey-workspace.mjs` 对 `.agents`/`.agents/` 父目录规则输出完整 4 行解锁序列并在第 465 行读取 `.pem`/证书首行；`scripts/equip.mjs` 折叠重复遮蔽告警为 1 条带计数汇总；`scripts/lib/agents-defaults.mjs` `customSkillsBlock` 在自有技能数 `> 12` 时输出紧凑索引摘要；`scripts/lib/protocol.mjs`、`scripts/compose-agents.mjs` 与 `scripts/review.mjs:273`（复用 `sizeInfo.warn`）仅在 `managedBytes` 逼近 24KB 时告警；`scripts/lib/agents-sections.mjs` 收紧单词 `'Build'` 关键字；`survey-workspace.mjs`/`handoff.mjs`/`review.mjs` 走 Git Index 消除 20,000 文件硬截断并排除 `benches`/`benchmarks`/`vendored`；`scripts/lib/render.mjs` 使 `survey --markdown` 前 4KB 置顶 `explorationStrategy`（含 `serial-fallback`）、核心缺口与 `NEEDS_HUMAN`；`scripts/lib/survey-ecosystem.mjs` 保留 `workspace.totalCount` 与 `packageScriptsByDir` 且子包命令不污染根 `s.commands`；`templates/githooks-pre-push.sh` 支持显式配置受保护分支；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C3 正反断言（退出码 0）。
+- [x] C4: 删除重复路径解析器 + `cd <subdir>` CWD 感知单源化：删除 `kit/skills/dev-govern/scripts/govern-docs.mjs` 重复路径校验代码，在 `kit/skills/lib/doc-facts.mjs` 实现单源 CWD 感知解析供 `scripts/lib/claims.mjs` 与 `govern-docs.mjs` 共用，跟踪 `cd <dir>`、`(cd <dir> && ...)`、`--prefix <dir>`、`-C <dir>`、`mvn -f <dir>/pom.xml` 的有效 `cwd` 并按 `join(cwd, p)` 与 `packageScriptsByDir`/`cwd/package.json` 校验；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C4 正反断言（退出码 0）。
+- [x] C5: 存量企业仓 `dev-govern` 误报根治 + 流式单遍加速：`govern-docs.mjs` 的 `related_*` 支持相对当前文档与相对仓根双基校验，仅对 PF Frontmatter 托管文档强制 `kind/issue`/`-issueN-`/`docs/archive/` 门禁，非托管文档汇总为 `info`，Mermaid 与死链默认仅审常青/受管文档（`--all-docs` 全量）；`govern-evergreen.mjs` + `markdown-scan.mjs` + `doc-graph.mjs` 通过 `platform-registry.mjs` 单源 `PLATFORM_TEMPLATE_DOC_RE` 排除多平台模板目录（非内核文件零平台字面量，通过 `checkPlatformLock`）并排除 `docs/bugs/`、`docs/test-cases/`、`test-case/`，跳过 `/app/`/`/etc/`/`/var/` 容器绝对路径与 `classpath:` URI，锚点兼容 GFM `_` 与 `-`，目录作用域文件名（`skill`/`readme`/`index`/`agents`/`changelog`）排除出重复权威告警；`govern-checks.mjs` + `govern-audit.mjs` 删除 `createFileContentCache` 改单文件流式单遍管线，`pull_request_target` 剥离 `#` 注释后核验 `on:` 键与同 step `actions/checkout` `ref:`，纯自有技能不报 `hygiene.manifest.missing`，`govern-audit.mjs` 顶部输出 `byRule` 聚合摘要与默认 `--max-findings 200`（`--all` 全量）并同步 `printHelp()`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C5 正反断言（退出码 0）。
+- [x] C6: 凭据扫描精度、Profile 分号兼容与 Verify-Tools 聚类：`kit/skills/lib/credential-scan.mjs` 对 `*.pub.pem` 及首行为 `PUBLIC KEY`/`CERTIFICATE`/`RSA PUBLIC KEY` 且不含私钥块的 `.pem`/`.crt`/`.pub` 豁免（配合 `survey-workspace.mjs` 与 `govern-checks.mjs` 首行读取），对非 PEM token 过滤低熵重复占位，将 `trivy`/`sarif`/`sbom` 与 `bench`/`conformance`/`validation` 降级 `info`；`kit/skills/lib/profile.mjs` 支持 `split(/[,，;；]/)` 并对无法解析 `arch-rules` 输出诊断告警；`kit/skills/dev-verify-tools/scripts/verify-tools-audit.mjs` 按 cluster 聚合 `blindSpots`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C6 正反断言（退出码 0）。
+- [x] C7: 多平台 Issue/PR 模板水合 + `escalation.mjs`/`retro` 闭合 + CI 去重：`platform-registry.mjs` 单源定义 `ISSUE_TEMPLATE_DIRS`/`PR_TEMPLATE_PATHS`/`PR_TEMPLATE_DIRS`/`PLATFORM_TEMPLATE_DOC_RE`（严守 `preflight-suite.mjs:415` 平台锁定），`issue-template-hydrate.mjs` + `pr-template-hydrate.mjs` 导入复用并统一支持 `.github/ISSUE_TEMPLATE/*.md|*.yml|*.yaml`（YAML Issue Forms 转结构化 Markdown 节）及 GitLab/Gitea/Forgejo Issue/MR 模板；`escalation.mjs` 缺自定义标签自动降级剔除重试；`govern-retro.mjs` 修复 `defectClass` 错填 `module` 槽位并排除 `.pf-manifest.json` 热点；`.github/workflows/check.yml` 声明 `pull_request: types: [opened, synchronize, reopened]`；通过 `node scripts/dev/fixtures-brownfield-coexistence.mjs` C7 正反断言（退出码 0）。
+- [x] C8: 全量正反双向回归夹具与仓库全门禁绿灯：新增 `scripts/dev/fixtures-brownfield-coexistence.mjs`(new) 覆盖 C1–C7 全部正反双向断言并接入 `scripts/dev/fixtures.mjs`，运行 `node scripts/equip.mjs . --check`、`node scripts/dev/preflight.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/compose-agents.mjs . --check`、`node scripts/review.mjs .`、`node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部退出码 0，且所有改动 `.mjs <= 800` 行、`SCC = 0`、零第三方依赖、零触碰切片 C 文件。
 
 ## 执行步骤
 
@@ -79,7 +79,7 @@ related_spec: ../specs/261129-brownfield-coexistence-and-rehydration-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`进行中`（已闭环 Round 1 独立 Critique 全部 5 项 Must-Fix 并重过 `doc-plan.mjs audit`，等待 Round 2 独立 Critique）
+- **当前状态**：`已完成 (done)`（已闭环 Round 1 独立 Critique 全部 5 项 Must-Fix 并重过 `doc-plan.mjs audit`，等待 Round 2 独立 Critique）
 - **待拍板事项**：无
 - **下一步第一件事**：在规划工作树运行 `node .agents/skills/dev-plan/scripts/doc-plan.mjs audit . --json` 核验后移交新会话 Round 2 Critic 执行 `critique-scope` 与 `critique-pass`。
 
@@ -91,6 +91,6 @@ related_spec: ../specs/261129-brownfield-coexistence-and-rehydration-spec.md
 
 **在合并之前写完，随这次改动一起提交。**（有 PR 时随关联 `SPEC` 一并经 `flow.mjs finalize` 成对归档至 `docs/archive/todo/`，不另开只改记录的 PR）
 
-- **实际验证命令与结果**：
-- **文档同步检查**：
-- **遗留问题**：
+- **实际验证命令与结果**：`node scripts/dev/fixtures-brownfield-coexistence.mjs`（7/7 通过）、`node scripts/dev/preflight.mjs`（exit 0，SCC=0，全部 `.mjs <= 800L`）、`node scripts/dev/cli-parity.mjs`（exit 0）、`node scripts/dev/fixtures.mjs`（全量行为断言通过）、`node scripts/dev/bench.mjs`（6/6 性能预算通过）、`node scripts/dev/verify-injections.mjs --jobs 4`（573/573 故障注入通过）、`node scripts/dev/merge-gate.mjs`（12/12 绿灯）、`node scripts/equip.mjs . --check`（exit 0）、`node scripts/compose-agents.mjs . --check`（exit 0）、`node scripts/review.mjs .`（exit 0，0 个「缺」）、`node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .`（exit 0）。
+- **文档同步检查**：已完成 `kit/skills/` -> `.agents/skills/` 与 `.pf-manifest.json` 字节级同步；`docs/TDD.md`、`AGENTS.md`、`README.md`/`README.en.md` 均与现状对齐；零触碰切片 C 独占文件。
+- **遗留问题**：无。

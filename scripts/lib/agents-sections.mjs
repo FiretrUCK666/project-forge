@@ -189,7 +189,7 @@ const SECTION_KEYWORDS = {
   },
   构建与验证: {
     words: ['构建与验证', '构建与测试', '构建', '环境与构建', '测试命令', '验证命令', '运行环境', '安装依赖', '验证',
-      'Setup', 'Install', 'Build', 'Test Commands', 'Verif', 'Commands', 'Environment'],
+      'Setup', 'Install', 'Build & Test', 'Build and Test', 'Build Commands', 'Building', 'Test Commands', 'Verif', 'Commands', 'Environment'],
     exclude: ['审查', '流程', '审核', '评审', '环境变量', 'review'],
   },
   修改守则: { words: ['修改守则', '硬性规范', '编码规范', '开发规范', '项目红线', 'Coding Rules'] },
@@ -215,7 +215,28 @@ export function headingLines(text) {
     .join('\n')
 }
 
-function findMatchingHeading(id, headingsText, rendered) {
+function isSubstantiveSectionForHeading(existingText, matchedTitle) {
+  if (!existingText || !matchedTitle) return true
+  const lines = String(existingText).replace(/\r\n/g, '\n').split('\n')
+  let idx = -1
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^#{2,3}\s+/.test(lines[i]) && lines[i].replace(HEADING_PREFIX, '').trim() === matchedTitle) {
+      idx = i
+      break
+    }
+  }
+  if (idx < 0) return true
+  const body = []
+  for (let i = idx + 1; i < lines.length; i += 1) {
+    if (/^#{1,3}\s+/.test(lines[i])) break
+    const t = lines[i].trim()
+    if (t && !t.startsWith('<!--')) body.push(t)
+  }
+  if (body.length >= 2) return true
+  return body.some((l) => /`[^`]+`|```/.test(l))
+}
+
+function findMatchingHeading(id, headingsText, rendered, existingText = null) {
   const rawLines = String(headingsText ?? '').split('\n').filter(Boolean)
   if (CORE_PROTECTED_SECTIONS.has(id)) {
     const strictRe = CORE_SECTION_STRICT_RE[id]
@@ -231,7 +252,10 @@ function findMatchingHeading(id, headingsText, rendered) {
       const title = line.replace(HEADING_PREFIX, '').trim()
       const lower = title.toLowerCase()
       if ((rule.exclude ?? []).some((w) => lower.includes(w.toLowerCase()))) continue
-      if (rule.words.some((w) => lower.includes(w.toLowerCase()))) return title
+      if (rule.words.some((w) => lower.includes(w.toLowerCase()))) {
+        if (id === '构建与验证' && existingText && !isSubstantiveSectionForHeading(existingText, title)) continue
+        return title
+      }
     }
     return null
   }
@@ -244,8 +268,8 @@ function findMatchingHeading(id, headingsText, rendered) {
   return null
 }
 
-export function sectionAlreadyPresent(id, headingsText, rendered) {
-  return findMatchingHeading(id, headingsText, rendered) !== null
+export function sectionAlreadyPresent(id, headingsText, rendered, existingText = null) {
+  return findMatchingHeading(id, headingsText, rendered, existingText) !== null
 }
 
 export function analyzeContractSections(existingText, rendered, removedRegions = null) {
@@ -258,7 +282,7 @@ export function analyzeContractSections(existingText, rendered, removedRegions =
   const skippedByHeading = []
   for (const id of wanted) {
     if (presentIds.has(id) || removedSet.has(id)) continue
-    const matchedHeading = findMatchingHeading(id, headings, rendered)
+    const matchedHeading = findMatchingHeading(id, headings, rendered, existing)
     if (matchedHeading !== null) skippedByHeading.push({ id, heading: matchedHeading })
     else missingRegions.push(id)
   }
@@ -269,7 +293,7 @@ export function missingRegionsOf(presentIds, rendered, existingText, removedRegi
   const wanted = markerRegions(rendered, 'AGENTS.md').regions.map((r) => r.id)
   const headings = headingLines(existingText)
   const removedSet = removedRegions instanceof Set ? removedRegions : new Set(removedRegions ?? [])
-  return wanted.filter((id) => !presentIds.has(id) && !removedSet.has(id) && !sectionAlreadyPresent(id, headings, rendered))
+  return wanted.filter((id) => !presentIds.has(id) && !removedSet.has(id) && !sectionAlreadyPresent(id, headings, rendered, existingText))
 }
 
 /**

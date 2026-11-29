@@ -131,6 +131,7 @@ export async function handleAudit(opts, roots) {
   const rootEntrySet = new Set((clusterQuota.rootEntrypoints ?? []).map((p) => posixPath(p).replace(/^\.\//, '')))
   const omittedEntrypointClusters = Number(clusterQuota.omittedClusterCount) || 0
   const blindSpots = []
+  const unmappedByCluster = new Map()
   for (const ep of repoMap.entrypoints ?? []) {
     if (!CODE_EXT_RE.test(ep) || isTestOrFixtureFile(ep)) continue
     const normEp = posixPath(ep).replace(/^\.\//, '')
@@ -139,14 +140,29 @@ export async function handleAudit(opts, roots) {
     if (cluster.key === 'root') {
       if (!rootEntrySet.has(normEp)) continue
       if (!coveredPrefixes.some((cp) => normEp === cp || normEp.startsWith(`${cp}/`))) {
-        blindSpots.push({ kind: 'unmapped-entrypoint', path: ep, reason: '核心入口未登记在 docs/feature-map.json' })
+        if (!unmappedByCluster.has('root')) unmappedByCluster.set('root', [])
+        unmappedByCluster.get('root').push(ep)
       }
       continue
     }
     const covered = coveredPrefixes.some((cp) => normEp === cp || normEp.startsWith(`${cp}/`)) || coveredClusters.has(cluster.key)
     if (!covered) {
-      blindSpots.push({ kind: 'unmapped-entrypoint', path: ep, reason: '核心入口未登记在 docs/feature-map.json' })
+      if (!unmappedByCluster.has(cluster.key)) unmappedByCluster.set(cluster.key, [])
+      unmappedByCluster.get(cluster.key).push(ep)
     }
+  }
+  for (const [clusterKey, paths] of [...unmappedByCluster.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
+    const samplePaths = paths.slice(0, 5)
+    blindSpots.push({
+      kind: 'unmapped-entrypoint',
+      cluster: clusterKey,
+      count: paths.length,
+      samplePaths,
+      path: samplePaths[0],
+      reason: paths.length === 1
+        ? `核心入口未登记在 docs/feature-map.json（cluster=${clusterKey}）`
+        : `模块簇 "${clusterKey}" 下有 ${paths.length} 个入口未登记在 docs/feature-map.json（如 ${samplePaths.slice(0, 3).join(', ')}）`,
+    })
   }
   for (const f of map.features) {
     if ((f.verificationTools?.length ?? 0) === 0 && (f.testRefs?.length ?? 0) === 0) {

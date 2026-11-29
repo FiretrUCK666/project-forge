@@ -47,10 +47,34 @@ export function withBriefLockSync(mainRoot, briefKey, fn, { alreadyHeld = false 
   return withFileLockSync(resolveBriefLockPath(mainRoot, briefKey), fn)
 }
 
-export function sanitizeBriefKey(raw) {
+export function legacySanitizeBriefKey(raw) {
   const s = String(raw ?? '').trim().normalize('NFC').toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, '-').replace(/\.{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
   return s || 'default'
+}
+
+export function sanitizeBriefKey(raw) {
+  const src = String(raw ?? '').trim().normalize('NFC')
+  if (!src) return 'default'
+  const low = src.toLowerCase()
+  const hasNonAscii = /[^\x20-\x7e]/.test(src)
+  const asciiSlug = low
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+  if (!hasNonAscii && asciiSlug && asciiSlug.length <= 48) {
+    return asciiSlug
+  }
+  const hash6 = sha256Text(src).slice(0, 6)
+  const prefix = (asciiSlug || 'topic').slice(0, 36).replace(/-+$/g, '') || 'topic'
+  return `${prefix}-${hash6}`
+}
+
+export function hasSubstantiveBriefContent(sidecar) {
+  if (!sidecar || typeof sidecar !== 'object') return false
+  return ['goals', 'affectedFeatures', 'affectedDomains', 'decisions', 'openQuestions', 'prototypes']
+    .some((k) => Array.isArray(sidecar[k]) && sidecar[k].length > 0)
 }
 
 export function isValidBriefKey(raw) {
@@ -306,8 +330,15 @@ export function normalizeSidecar(raw = {}, fallbackKey = 'default') {
 
 export function readBriefSidecar(mainRoot, briefKey) {
   if (!mainRoot || !briefKey) return null
-  const raw = readJsonSafe(resolveBriefPaths(mainRoot, briefKey).jsonPath, null)
-  return raw && typeof raw === 'object' ? normalizeSidecar(raw, briefKey) : null
+  const primary = resolveBriefPaths(mainRoot, briefKey)
+  const raw = readJsonSafe(primary.jsonPath, null)
+  if (raw && typeof raw === 'object') return normalizeSidecar(raw, primary.briefKey)
+  const legacyKey = legacySanitizeBriefKey(briefKey)
+  if (legacyKey && legacyKey !== primary.briefKey) {
+    const legacyRaw = readJsonSafe(join(primary.dir, `${legacyKey}.json`), null)
+    if (legacyRaw && typeof legacyRaw === 'object') return normalizeSidecar(legacyRaw, legacyKey)
+  }
+  return null
 }
 
 export function listBriefSidecars(mainRoot) {

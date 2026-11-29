@@ -581,7 +581,20 @@ export function equip(targetDir, {
     disabledSkills: nextManifest.disabledSkills, removedFiles: Object.keys(nextManifest.removedFiles), ensuredGitkeeps,
     ...(ignoredGovernancePaths.length > 0 ? {
       ignoredGovernancePaths,
-      warnings: ignoredGovernancePaths.map((x) => `关键治理路径被 ${x.source} (${x.pattern}) 遮蔽：${x.path}——${x.advice}`),
+      warnings: (() => {
+        const grouped = new Map()
+        for (const x of ignoredGovernancePaths) {
+          const key = `${x.source}::${x.pattern}`
+          if (!grouped.has(key)) grouped.set(key, [])
+          grouped.get(key).push(x)
+        }
+        return [...grouped.values()].map((items) => {
+          const first = items[0]
+          if (items.length === 1) return `关键治理路径被 ${first.source} (${first.pattern}) 遮蔽：${first.path}——${first.advice}`
+          const sample = items.slice(0, 2).map((i) => i.path).join('、')
+          return `关键治理路径被 ${first.source} (${first.pattern}) 遮蔽（共 ${items.length} 项，如 ${sample} 等）——${first.advice}`
+        })
+      })(),
     } : {}),
     ...(cleanedStaleLocalMode.length > 0 ? { cleanedStaleLocalMode } : {}),
   }

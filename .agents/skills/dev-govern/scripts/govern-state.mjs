@@ -179,6 +179,34 @@ export function countBySeverity(findings) {
   return counts
 }
 
+export function sortFindingsBySeverity(findings) {
+  return [...findings].sort((a, b) => (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0))
+}
+
+export function summarizeFindingsByRule(findings) {
+  const map = new Map()
+  for (const f of findings) {
+    const ruleId = normalizePatternFromFindingId(f.id)
+    if (!map.has(ruleId)) {
+      map.set(ruleId, { ruleId, count: 0, severity: f.severity ?? 'info', sampleFiles: [] })
+    }
+    const entry = map.get(ruleId)
+    entry.count += 1
+    if ((SEVERITY_RANK[f.severity] ?? 0) > (SEVERITY_RANK[entry.severity] ?? 0)) {
+      entry.severity = f.severity
+    }
+    const file = posixPath(f.file ?? '')
+    if (file && !entry.sampleFiles.includes(file) && entry.sampleFiles.length < 3) {
+      entry.sampleFiles.push(file)
+    }
+  }
+  return [...map.values()].sort(
+    (a, b) => ((SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0))
+      || (b.count - a.count)
+      || a.ruleId.localeCompare(b.ruleId),
+  )
+}
+
 export async function updateLoopState(mainRoot, gitDir, isGit, findings, writeState) {
   const statePath = loopStatePath(mainRoot)
   const counts = countBySeverity(findings)
@@ -552,7 +580,16 @@ export function formatTextReport(result) {
   if (result.mainRoot && result.mainRoot !== result.repoRoot) lines.push(`Main Root  : ${posixPath(result.mainRoot)}`)
   lines.push(`Scope      : ${result.scope || '(entire repository)'}`)
   lines.push(`Categories : ${result.categories.join(', ')}`)
-  lines.push(`Summary    : ${result.findings.length} finding(s) [critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}, low=${counts.low}, info=${counts.info}]`)
+  const totalMatched = result.totalMatchedFindings ?? result.findings.length
+  const truncCount = result.truncatedFindingsCount ?? 0
+  lines.push(`Summary    : ${totalMatched} finding(s) [critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}, low=${counts.low}, info=${counts.info}]${truncCount > 0 ? ` (showing top ${result.findings.length}, truncated ${truncCount}; pass --all for full output)` : ''}`)
+  if (Array.isArray(result.byRule) && result.byRule.length > 0) {
+    lines.push('', '[BY_RULE]')
+    for (const r of result.byRule.slice(0, 20)) {
+      const sample = r.sampleFiles?.length > 0 ? ` [${r.sampleFiles.join(', ')}]` : ''
+      lines.push(`  - [${String(r.severity).toUpperCase()}] ${r.ruleId}: ${r.count}${sample}`)
+    }
+  }
   if (result.baselineApplied || result.changedApplied || result.baselineSaved) {
     lines.push(`Filter     : baselineApplied=${Boolean(result.baselineApplied)} (suppressed=${result.suppressedByBaseline ?? 0}), changedOnly=${Boolean(result.changedApplied)} (suppressed=${result.suppressedByChanged ?? 0})${result.baselineSaved ? ', baselineSaved=true' : ''}`)
   }

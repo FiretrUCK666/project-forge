@@ -215,7 +215,7 @@ async function runScenarioBAndC(pkgRoot, sandbox, env, eng) {
   const filled = readFileSync(agentsPath, 'utf8')
     .replace(/^<!-- project-forge: fill [^\n]*-->$/gm, '已填写。')
     .replace('**提交纪律**：', '**提交纪律（项目定制）**：')
-    .replace(/<(?:填写|单文件|运行时|高风险|禁改|禁止|跨层)[^>]*>/g, 'none')
+    .replace(/<(?:填写|单文件|全量|合并前|运行时|高风险|禁改|禁止|跨层)[^>]*>/g, 'none')
   writeFileSync(agentsPath, filled, 'utf8')
   if (runNodeScript(join(pkgRoot, 'scripts', 'compose-agents.mjs'), [repoB, '--check'], repoB, env).status === 0) {
     throw new Error('Scenario C customized section did not trigger --check drift before --adopt-custom')

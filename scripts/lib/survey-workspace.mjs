@@ -11,7 +11,7 @@ import { prepareExecInvocation, resolveExecutable } from '../../kit/skills/lib/e
 import { hasDotGitInAncestors, readHeadFast, readLooseCommitLogFast } from '../../kit/skills/lib/git-fast.mjs'
 import { inspectSurveyStatusFast } from '../../kit/skills/lib/git-status-fast.mjs'
 import {
-  SAFE_ENV_RE, SECRET_FILE_RE, isEnvFile, isNpmrcFile, isSensitiveSecretFile,
+  PEM_OR_CERT_EXT_RE, SAFE_ENV_RE, SECRET_FILE_RE, isEnvFile, isNpmrcFile, isSensitiveSecretFile,
 } from '../../kit/skills/lib/credential-scan.mjs'
 import {
   classifyHomePath,
@@ -345,7 +345,7 @@ export async function detectGit(root, opts = {}) {
     historyAuthors,
     commits,
     commitsState,
-    trackedPaths: trackedPaths.length > 20000 ? trackedPaths.slice(0, 20000) : trackedPaths,
+    trackedPaths,
     trackedFiles: trackedPaths.length,
     head,
     initDefaultBranch: config.get('init.defaultbranch')?.value,
@@ -361,6 +361,7 @@ export async function detectGit(root, opts = {}) {
 
 const SECRET_FAST_PRECHECK_RE = /(?:\b(?:gh[pousr]_|github_pat_|npm_|pypi-|sk-(?:proj-)?[A-Za-z0-9]{20}|AKIA)|-----BEGIN )/
 const DEPENDENCY_OUTPUT_DIRS = new Set(['node_modules', '.venv', '__pycache__', 'target'])
+const WORKSPACE_EXTRA_SKIP_DIRS = new Set(['benches', 'benchmarks', 'vendored'])
 
 function countLinesFast(text) {
   if (!text) return 0
@@ -383,8 +384,9 @@ function processFileBuffer(rec, buf, homeFastRe, homeRe, homeIsAscii = true) {
   const isCodeFile = CODE_EXT.test(rec.name)
   const isNpmrc = isNpmrcFile(rec.name)
   const isEnv = isEnvFile(rec.name)
+  const isPemOrCert = PEM_OR_CERT_EXT_RE.test(rec.name)
   if (isSkillFile) rec.rawBuf = buf
-  const needText = isNpmrc || isEnv || (!isCodeFile
+  const needText = isNpmrc || isEnv || isPemOrCert || (!isCodeFile
     && !rec.rel.startsWith('docs/archive/')
     && !rec.rel.startsWith('kit/')
     && (!isSkillFile || rec.rel === '.agents/skills/.pf-manifest.json' || rec.rel.endsWith('/SKILL.md') || rec.rel.endsWith('/skill.md')))
@@ -396,6 +398,7 @@ function processFileBuffer(rec, buf, homeFastRe, homeRe, homeIsAscii = true) {
     if (text.includes('\r')) text = text.replace(/\r\n/g, '\n')
     rec.text = text
   }
+  if (isPemOrCert) return
   const mightHaveSecret = SECRET_FAST_PRECHECK_RE.test(text)
   const mightHaveHome = Boolean(homeFastRe && homeFastRe.test(text))
   if (mightHaveSecret || mightHaveHome) {
@@ -415,7 +418,10 @@ function collectWorkspaceWalk(root, opts = {}) {
     : undefined
 
   const maxDepth = Number.isFinite(opts.maxDepth) ? opts.maxDepth : 64
-  const maxFiles = Number.isFinite(opts.maxFiles) ? opts.maxFiles : 20000
+  const indexFast = !Number.isFinite(opts.maxFiles) ? readGitIndexFast(root) : null
+  const maxFiles = Number.isFinite(opts.maxFiles)
+    ? opts.maxFiles
+    : (indexFast ? Math.max(200000, indexFast.length + 50000) : 200000)
   const files = []
   const dirs = []
   const nestedRepos = []
@@ -446,7 +452,7 @@ function collectWorkspaceWalk(root, opts = {}) {
         }
         if (entry.name === '.worktrees') continue
         dirs.push(rel)
-        if (SKIP_DIRS.has(entry.name)) continue
+        if (SKIP_DIRS.has(entry.name) || WORKSPACE_EXTRA_SKIP_DIRS.has(entry.name)) continue
         walk(full, depth + 1, rel)
       } else if (entry.isFile()) {
         if (entry.name === '.git') { nestedRepos.push(rel); continue }
@@ -462,7 +468,7 @@ function collectWorkspaceWalk(root, opts = {}) {
           textLeaks: null,
           unreadable: false,
         }
-        readQueue.push({ rec, full, isText: TEXT_EXT.test(entry.name) || isNpmrcFile(entry.name) || isEnvFile(entry.name) })
+        readQueue.push({ rec, full, isText: TEXT_EXT.test(entry.name) || isNpmrcFile(entry.name) || isEnvFile(entry.name) || PEM_OR_CERT_EXT_RE.test(entry.name) })
         files.push(rec)
       }
     }
@@ -551,7 +557,7 @@ export async function finalizeWalkWorkspace(root, raw, gitFacts) {
     for (const f of files) {
       if (!trackedSet.has(f.rel) && !hasIgnoredPrefix(f.rel)) {
         const isSecret = SECRET_FILE_RE.test(f.name) && !SAFE_ENV_RE.test(f.name)
-          && ((!isNpmrcFile(f.name) && !isEnvFile(f.name)) || f.size > 256 * 1024 || isSensitiveSecretFile(f.name, f.text, f.rel))
+          && ((!isNpmrcFile(f.name) && !isEnvFile(f.name) && !PEM_OR_CERT_EXT_RE.test(f.name)) || f.size > 256 * 1024 || isSensitiveSecretFile(f.name, f.text, f.rel))
         if (isSecret || OUTPUT_DIRS.has(f.rel.split('/')[0])) checkList.push(f.rel)
       }
     }
@@ -673,7 +679,7 @@ export async function finalizeWalkWorkspace(root, raw, gitFacts) {
     secretContent,
     homePathLeaks,
     largeFiles,
-    scanCoverage: { truncated, depthReached, skippedLargeFiles, unreadableFiles },
+    scanCoverage: { truncated, depthReached, scannedFiles: files.length, skippedLargeFiles, unreadableFiles },
     nestedRepos: nestedUnique,
   }
 }
@@ -688,10 +694,15 @@ export const GOVERNANCE_CHECK_PATHS = Object.freeze([
   'AGENTS.md',
 ])
 
-function buildGitignoreAnchorAdvice(pattern, path, source = '.gitignore') {
+const AGENTS_PARENT_IGNORE_RE = /^(?:\/|\*\*\/)?\.agents(?:\/\*?\*?)?$/
+
+export function buildGitignoreAnchorAdvice(pattern, path, source = '.gitignore') {
   const pat = String(pattern ?? '').trim()
   const normPath = String(path ?? '').replace(/\\/g, '/')
   if (normPath === '.agents/skills' || normPath.startsWith('.agents/skills/')) {
+    if (AGENTS_PARENT_IGNORE_RE.test(pat) || (pat && !pat.includes('skills'))) {
+      return `父目录规则 \`${pat}\` 导致 gitignore(5) 无法直接回纳子目录；请在 \`${source}\` 末尾追加 4 行解锁序列：\n!.agents/\n.agents/*\n!.agents/skills/\n!.agents/skills/**`
+    }
     return `在 \`${source}\` 末尾追加零副作用精确回纳规则 \`!.agents/skills/\` 与 \`!.agents/skills/**\`（保留原有 \`${pat || '忽略'}\` 规则不改写）`
   }
   if (!pat) return `检查 \`${source}\` 中遮蔽 \`${normPath}\` 的规则，或在末尾追加 \`!${normPath}\``

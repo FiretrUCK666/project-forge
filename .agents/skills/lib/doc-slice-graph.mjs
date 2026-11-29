@@ -38,6 +38,14 @@ const DONE_STATUS = DONE_PLAN_STATUSES
 /** 确定性派生清单：由脚本按源码重新生成，不算「谁改了它」。 */
 export const DERIVED_MANIFEST_PATHS = Object.freeze(['.agents/skills/.pf-manifest.json'])
 
+/** 生成镜像写域判定（排除 `.agents/` 生成目录与派生清单，防多切片伪写域重叠）。 */
+export function isGeneratedMirrorScopePath(p) {
+  const norm = posixPath(String(p ?? '')).replace(/^\.\//, '').replace(/\/+$/, '').trim()
+  if (!norm) return false
+  if (DERIVED_MANIFEST_PATHS.includes(norm)) return true
+  return norm === '.agents' || norm.startsWith('.agents/')
+}
+
 /** 四项检查的稳定错误码。 */
 export const SLICE_GRAPH_CODES = Object.freeze({
   uncovered: 'UNCOVERED_ACCEPTANCE_CRITERIA',
@@ -88,8 +96,13 @@ export function extractClaimedCriteria(text) {
  * 归档要一起收：Wave 1 的切片已经合并归档，它仍然是「谁认领了 C1」「谁满足了这个依赖」
  * 的合法答案。只看活跃目录会把已完成的切片判成悬空。
  */
-export function collectPlanDocs(repoRoot) {
-  return indexPlanDocs(repoRoot, { includeArchive: true, includeWorktrees: false })
+export function collectPlanDocs(repoRoot, { includeWorktrees = true } = {}) {
+  return indexPlanDocs(repoRoot, {
+    includeArchive: true,
+    includeWorktrees,
+    dedupeByFreshness: true,
+    preferWorktrees: Boolean(includeWorktrees),
+  })
 }
 
 /** 切片的唯一标识：优先 Frontmatter `task_id`，否则 Issue 号，最后退文件名 slug。 */
@@ -126,10 +139,10 @@ export function buildSliceGraph(repoRoot) {
       key: sliceKeyOf(d),
       status: normalizeStatus(d.data?.status),
       done: DONE_STATUS.has(normalizeStatus(d.data?.status)),
-      masterRel: resolveRelLink(d.abs, d.data?.related_prd, repoRoot),
+      masterRel: resolveRelLink(d.abs, d.data?.related_prd, d.root || repoRoot),
       scopeFiles: toStringArray(d.data?.scope_files),
       dependsOn: toStringArray(d.data?.depends_on),
-      relatedSpec: resolveRelLink(d.abs, d.data?.related_spec, repoRoot),
+      relatedSpec: resolveRelLink(d.abs, d.data?.related_spec, d.root || repoRoot),
       data: d.data,
       text: d.text,
     }))
@@ -372,8 +385,8 @@ export function checkWaveScopeOverlap(repoRoot, graph = null) {
             if (scopePatternPairOverlaps(x, y)) hits.push([x.raw, y.raw])
           }
         }
-        // 派生清单由脚本重新生成，谁「改了它」没有意义，不算碰撞。
-        const effective = hits.filter(([x, y]) => !DERIVED_MANIFEST_PATHS.some((d) => x === d || y === d))
+        // 派生清单与 .agents/ 生成镜像由脚本重新生成，谁「改了它」没有意义，不算碰撞。
+        const effective = hits.filter(([x, y]) => !isGeneratedMirrorScopePath(x) && !isGeneratedMirrorScopePath(y))
         if (effective.length === 0) continue
         out.push({
           code: 'SLICE_SERIAL_BY_OVERLAP',
@@ -437,9 +450,9 @@ function extractWriteScopeFallback(raw) {
 
 function filesOverlapMatchers(matchersA, matchersB) {
   for (const ma of matchersA) {
-    if (DERIVED_MANIFEST_PATHS.includes(ma.raw)) continue
+    if (isGeneratedMirrorScopePath(ma.raw)) continue
     for (const mb of matchersB) {
-      if (DERIVED_MANIFEST_PATHS.includes(mb.raw)) continue
+      if (isGeneratedMirrorScopePath(mb.raw)) continue
       if (scopePatternPairOverlaps(ma, mb)) return true
     }
   }
@@ -542,8 +555,14 @@ export function scanUnstartedReadySlices(repoRoot, allLedgers = []) {
 export function buildMultiTaskWavePlan(activeTasks = [], filesByTask = null) {
   const activeIds = new Set(activeTasks.map((t) => t.taskId))
   const items = activeTasks.map((t) => {
-    const rawFiles = filesByTask?.[t.taskId] ?? t.files ?? t.scopeFiles ?? []
-    const files = [...new Set(rawFiles.map((f) => posixPath(String(f ?? '')).replace(/^\.\//, '').trim()).filter(Boolean))].sort()
+    const rawFiles = [
+      ...(Array.isArray(filesByTask?.[t.taskId]) ? filesByTask[t.taskId] : []),
+      ...(Array.isArray(t.files) ? t.files : []),
+      ...(Array.isArray(t.scopeFiles) ? t.scopeFiles : []),
+    ]
+    const files = [...new Set(rawFiles
+      .map((f) => posixPath(String(f ?? '')).replace(/^\.\//, '').trim())
+      .filter((f) => f && !isGeneratedMirrorScopePath(f)))].sort()
     const matchers = files.map(compileScopePattern).filter(Boolean)
     const rawDeps = [...new Set([
       ...(Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : []),

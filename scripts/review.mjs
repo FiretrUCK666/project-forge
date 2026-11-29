@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { survey } from './survey.mjs'
-import { flushAndExit, isMainModule, readTextSafe } from './lib/text.mjs'
+import { flushAndExit, isMainModule, readJsonSafe, readTextSafe } from './lib/text.mjs'
 import { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, measureAgentsBytes, parseMarkers } from './lib/protocol.mjs'
 import { CLAIM_IDS, verifyClaims } from './lib/claims.mjs'
 import { inspectKitManifestForReview, validateDevProfileRegion } from './lib/agents-sections.mjs'
@@ -238,8 +238,9 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
   const coverage = facts.risks.scanCoverage
   if (coverage?.truncated) {
     // 截断必须被读成「没查完」，不能读成「查完没发现」。这是这一档存在的全部理由。
+    const scannedCount = coverage.scannedFiles ?? facts.scale?.totalFiles ?? 0
     add(finding('notice', 'secrets', 'secrets.scan-truncated',
-      `扫描被截断（只走到第 ${coverage.depthReached} 层、前 20000 个文件）——上面的「没扫到」覆盖不到更深的地方`, {
+      `扫描被截断（只走到第 ${coverage.depthReached} 层、已覆盖 ${scannedCount} 个文件）——上面的「没扫到」覆盖不到更深的地方`, {
         ref: { file: 'references/survey.md', section: '三、字段含义' },
       }))
   }
@@ -270,9 +271,9 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         `${facts.docs.agents.file} 总长超过 ${AGENTS_MAX_BYTES} 字节参考线但受管区合规（managed=${sizeInfo.managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B，custom=${sizeInfo.customBytes}B，total=${agentsBytes}B）——不阻断交付，可选紧凑指针模式外置长篇子模块规范到 <subdir>/AGENTS.md 或 docs/TDD.md`, {
           ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
         }))
-    } else if (agentsBytes > AGENTS_WARN_BYTES) {
+    } else if (sizeInfo.warn) {
       add(finding('notice', 'agents', 'agents.near-limit',
-        `${facts.docs.agents.file} 体积已接近上限（当前 ${agentsBytes} / ${AGENTS_MAX_BYTES} 字节）——新增内容请优先外置到 docs/TDD.md`))
+        `${facts.docs.agents.file} 受管区体积已逼近上限（当前 managed=${sizeInfo.managedBytes} / ${AGENTS_MANAGED_MAX_BYTES} 字节，total=${agentsBytes}B）——新增内容请优先外置到 docs/TDD.md`))
     }
 
     const fills = parseMarkers(agentsText, facts.docs.agents.file).filter((m) => m.kind === 'fill')
@@ -369,7 +370,8 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
   // 读出它承诺了什么，再拿项目现状核对。判据在 `lib/claims.mjs`，这里只接线。
   if (agentsText) {
     const existsRel = (rel) => existsSync(join(root, rel))
-    for (const item of verifyClaims(agentsText, facts, existsRel)) {
+    const readJsonRel = (rel) => readJsonSafe(join(root, rel))
+    for (const item of verifyClaims(agentsText, facts, existsRel, { readJson: readJsonRel })) {
       const ref = { ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' } }
       if (item.ok) add(finding('ok', 'agents', item.id, item.detail, ref))
       else if (item.level === 'notice') add(finding('notice', 'agents', item.id, item.detail, ref))

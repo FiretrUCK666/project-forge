@@ -565,6 +565,7 @@ export async function survey(targetDir = process.cwd(), opts = {}) {
       manifests: ecosystem.manifests,
       packageManager: ecosystem.packageManager,
       packageScripts: ecosystem.packageScripts,
+      packageScriptsByDir: ecosystem.packageScriptsByDir ?? {},
       publishable: ecosystem.publishable && !ecosystem.private,
       private: ecosystem.private,
       registryFree: ecosystem.registryFree,
@@ -687,7 +688,9 @@ async function runSurveyCli(argv, surveyFn) {
   let format = 'json'
   let probeAuth = false
   let verifyToken = false
-  for (const arg of argv) {
+  let outPath = null
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
     if (arg === '--help' || arg === '-h') {
       process.stdout.write([
         '用法：node scripts/survey.mjs [目标目录] [选项]',
@@ -695,8 +698,9 @@ async function runSurveyCli(argv, surveyFn) {
         '  --markdown      输出给人读的报告（默认输出 JSON）',
         '  --probe-auth    额外问一次凭据助手与 SSH/gh 状态（无远端亦可探测）',
         '  --verify-token  配合 --probe-auth 对本地 Token 发一次轻量验活请求',
+        '  --out <file>    将结果以 UTF-8 无 BOM 原子写入文件（替代标准输出）',
         '',
-        '只读：不写任何文件。',
+        '只读：不写任何文件（传 --out 时仅写指定输出文件）。',
       ].join('\n') + '\n')
       return 0
     }
@@ -704,7 +708,16 @@ async function runSurveyCli(argv, surveyFn) {
     else if (arg === '--json') format = 'json'
     else if (arg === '--probe-auth') probeAuth = true
     else if (arg === '--verify-token') { probeAuth = true; verifyToken = true }
-    else if (!arg.startsWith('-')) target = arg
+    else if (arg === '--out') {
+      if (i + 1 >= argv.length) {
+        process.stderr.write('选项 --out 缺少文件路径参数\n')
+        return 2
+      }
+      i += 1
+      outPath = argv[i]
+    } else if (arg.startsWith('--out=')) {
+      outPath = arg.slice('--out='.length)
+    } else if (!arg.startsWith('-')) target = arg
     else {
       process.stderr.write(`未知选项：${arg}（用 --help 看用法）\n`)
       return 2
@@ -715,7 +728,8 @@ async function runSurveyCli(argv, surveyFn) {
     const out = format === 'markdown'
       ? (await import('./lib/render.mjs')).toMarkdown(facts)
       : `${JSON.stringify(facts, null, 2)}\n`
-    process.stdout.write(out)
+    const { writeCliOutput } = await import('../kit/skills/lib/cli.mjs')
+    writeCliOutput(out, outPath)
     return 0
   } catch (err) {
     process.stderr.write(`勘察失败：${err instanceof Error ? err.message : String(err)}\n`)

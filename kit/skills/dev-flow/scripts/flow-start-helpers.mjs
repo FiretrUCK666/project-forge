@@ -13,6 +13,7 @@ import { formatChangeRef, parseDocFilename, parseDocFrontmatter } from '../../li
 import { validateOverrideReason } from '../../lib/evidence-substance.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { gitRun, gitStatusPorcelainZ, readTextSafe, resolveDefaultBranch } from '../../lib/git.mjs'
+import { resolveRefShaFast } from '../../lib/git-fast.mjs'
 import {
   enforceSlotBoundary,
   isValidActorName,
@@ -645,4 +646,20 @@ export function buildStartReuseNextSteps(existing, taskId) {
     ]
   }
   return [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${taskId}` }]
+}
+
+/** 核验本地分支是否已存在（复用已有远端 PR 分支时按需先拉取到本地）。 */
+export async function resolveLocalBranchRef({ roots, state, branch, reusedPrBranch = null, opts = {} }) {
+  const canFastRefs = Boolean(roots.gitDir && !existsSync(join(roots.gitDir, 'reftable')))
+  const originUrl = state.remoteUrls?.origin ?? ''
+  const isNetOrigin = /^(?:https?:\/\/|ssh:\/\/|[^/@:\s]+@)/i.test(originUrl)
+  const skipNetworkFetch = Boolean(isNetOrigin && (opts._ghProbe || opts._ghClient || opts.knownPrs || opts.knownIssueStates || process.env.PF_NO_REAL_AUTH_PROBE === '1'))
+  if (canFastRefs) {
+    if (resolveRefShaFast(roots.gitDir, `refs/heads/${branch}`)) return { ok: true }
+    if (skipNetworkFetch || !reusedPrBranch || branch !== reusedPrBranch || !originUrl) return { ok: false }
+  }
+  const has = await gitRun(roots.mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
+  if (has.ok || skipNetworkFetch || !reusedPrBranch || branch !== reusedPrBranch || !originUrl) return has
+  await gitRun(roots.mainRoot, ['fetch', 'origin', `${branch}:${branch}`])
+  return await gitRun(roots.mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
 }

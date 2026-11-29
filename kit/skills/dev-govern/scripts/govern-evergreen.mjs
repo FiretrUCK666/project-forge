@@ -15,6 +15,8 @@ import { CODE_EXT_RE } from '../../lib/static-gates.mjs'
 import { addFinding, readTextStrictInfo } from './govern-checks.mjs'
 
 const REPO_PATH_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|ps1|rs|go|java|kt|cs|json|ya?ml|toml|lock|txt|cfg|ini|md)$/i
+const CONTAINER_ABS_PATH_RE = /^\/(?:app|etc|var|usr|opt|tmp|proc)(?:\/|$)/i
+const CLASSPATH_URI_RE = /^classpath\*?:/i
 
 function detectEvergreenVitePressRoots(repoRoot) {
   const roots = new Set()
@@ -39,15 +41,16 @@ function detectEvergreenVitePressRoots(repoRoot) {
 
 function extractDocBacktickPaths(rawTok) {
   const tok = String(rawTok ?? '').trim()
-  if (!tok || /^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(tok)) return []
+  if (!tok || /^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(tok) || CLASSPATH_URI_RE.test(tok)) return []
   const words = /[\s;|&]/.test(tok) ? tok.split(/[\s,;()'"`]+/) : [tok]
   const out = []
   for (const word of words) {
     const clean = word.trim().replace(/^\.\//, '')
     if (!clean || !clean.includes('/') || clean.endsWith('/')) continue
     if (clean.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(clean)) continue
-    if (/^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(clean)) continue
+    if (/^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(clean) || CLASSPATH_URI_RE.test(clean)) continue
     if (clean.startsWith('/')) {
+      if (CONTAINER_ABS_PATH_RE.test(clean)) continue
       // 仅对带扩展名的根路径/路由进一步在仓库或 VitePress srcDir 下校验；无扩展名的站内路由/URL路径跳过。
       if (!REPO_PATH_EXT_RE.test(clean)) continue
     }
@@ -283,6 +286,7 @@ const IGNORED_LINK_DIR_RE = /^(?:\.\/)?(?:(?:dist|build|\.next|out|coverage|targ
 export function markdownTargetExists(repoRoot, fromFileAbs, decoded, vitePressRoots = []) {
   const normDecoded = posixPath(String(decoded ?? '')).trim()
   if (!normDecoded) return true
+  if (CLASSPATH_URI_RE.test(normDecoded) || CONTAINER_ABS_PATH_RE.test(normDecoded)) return true
   if (IGNORED_LINK_DIR_RE.test(normDecoded)) return true
   if (normDecoded.startsWith('/')) {
     const route = normDecoded.replace(/^\/+/, '').replace(/\/+$/, '')

@@ -4,6 +4,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），拆分自 doc-plan.mjs 以控制入口文件行数。
  */
 
+import { writeCliOutput } from '../../lib/cli.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -31,6 +32,25 @@ import { probeWorkspaceDocShape } from '../../lib/doc-shape.mjs'
 import { collectTddFacts } from '../../lib/tdd-facts.mjs'
 import { buildPreFilledTdd } from '../../lib/tdd-scaffold.mjs'
 import { auditDoc, detectDocType } from './doc-audit.mjs'
+
+/** 当指定 `--out <file>` 时截获本次子命令 stdout 并经 `writeCliOutput` 原子写入 UTF-8 无 BOM 文件。 */
+export async function runWithCliOut(outPath, fn) {
+  if (!outPath || typeof outPath !== 'string' || !outPath.trim()) return await fn()
+  const chunks = []
+  const origWrite = process.stdout.write.bind(process.stdout)
+  process.stdout.write = (chunk, encoding, cb) => {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk ?? ''))
+    if (typeof encoding === 'function') encoding()
+    else if (typeof cb === 'function') cb()
+    return true
+  }
+  try {
+    return await fn()
+  } finally {
+    process.stdout.write = origWrite
+    if (chunks.length > 0) writeCliOutput(chunks.join(''), outPath)
+  }
+}
 
 /** 校验 Critique/Audit/停损条件后批准 SPEC/PRD/Todo 并冻结 C1..Cn 验收指纹。 */
 export function approveSpec({

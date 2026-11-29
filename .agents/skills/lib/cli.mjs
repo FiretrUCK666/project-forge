@@ -8,7 +8,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { EXIT } from './exit-codes.mjs'
-import { canonicalPath, posixPath, readTextSafe, samePath } from './git-core.mjs'
+import { canonicalPath, posixPath, readTextSafe, samePath, writeAtomic } from './git-core.mjs'
 import { resolveRepoRoots } from './git-worktree-env.mjs'
 import { parseFlowInputs } from './github-parse.mjs'
 import { normalizeGitHubRepo } from './platform-probe.mjs'
@@ -93,7 +93,7 @@ export function parseStandardCli(argv = [], schema = {}) {
   const args = Array.isArray(argv) ? argv : []
   const subcommands = schema.subcommands ? [...schema.subcommands] : null
   const booleanFlags = toSet(['help', 'json', ...(schema.booleanFlags ?? [])])
-  const valueFlags = toSet(['dir', 'repo', ...(schema.valueFlags ?? [])])
+  const valueFlags = toSet(['dir', 'repo', 'out', ...(schema.valueFlags ?? [])])
   const multiFlags = toSet(schema.multiFlags ?? [])
   const aliases = { h: 'help', repo: 'dir', ...(schema.aliases ?? {}) }
   const flagPresets = schema.flagPresets && typeof schema.flagPresets === 'object' ? schema.flagPresets : {}
@@ -348,33 +348,75 @@ export async function validateCrossRepoTarget({
   return { ok: true, blocked: false, exitCode: EXIT.OK }
 }
 
+const SIBLING_SKILL_SCRIPT_RE = /^(.*?\/(?:\.agents\/skills|kit\/skills|skills))\/([a-z0-9._-]+)\/scripts\/[^/]+\.mjs$/i
+
+function scanSkillsDirectory(dirPath) {
+  const found = new Set()
+  if (!dirPath || !existsSync(dirPath)) return { exists: false, skills: found }
+  try {
+    if (!statSync(dirPath).isDirectory()) return { exists: false, skills: found }
+    for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+      const entryDir = join(dirPath, entry.name)
+      if (existsSync(join(entryDir, 'SKILL.md')) || existsSync(join(entryDir, 'scripts'))) {
+        found.add(entry.name)
+      }
+    }
+    return { exists: true, skills: found }
+  } catch {
+    return { exists: false, skills: found }
+  }
+}
+
+function rewriteSiblingSkillPaths(text, skillsInfo) {
+  const s = String(text ?? '')
+  if (!s || skillsInfo?.resolvedFrom !== 'sibling-kit' || !skillsInfo.siblingSkillsDir) return s
+  const sibDir = skillsInfo.siblingSkillsDir
+  return s.replace(/\.agents\/skills\/([a-z0-9._-]+)\//gi, (full, skillName) => {
+    if (skillsInfo.repoAvailable?.has(skillName)) return full
+    if (skillsInfo.available?.has(skillName)) return `${sibDir}/${skillName}/`
+    return full
+  })
+}
+
 /**
  * 现场探测目标仓库 `.agents/skills/` 下实际已装配的技能目录，
  * 用于裁剪/降级 `[NEXT STEP]` 指引，兼容用户手动删减或禁用技能场景。
+ * 当 `scriptPath` 明确命中真实技能脚本入口且仓内缺失对应技能时，自动识别兄弟套件目录并重写可执行路径（严禁无条件回退 `import.meta.url`）。
  */
-export function resolveAvailableSkills(repoRoot = process.cwd(), { kitDir } = {}) {
+export function resolveAvailableSkills(repoRoot = process.cwd(), { kitDir, scriptPath = process.argv[1] } = {}) {
   const skillsDir = join(resolve(repoRoot), '.agents', 'skills')
-  const available = new Set()
-  let hasSkillsDir = false
+  const repoScan = scanSkillsDirectory(skillsDir)
+  const repoAvailable = new Set(repoScan.skills)
+  const available = new Set(repoScan.skills)
+  let hasSkillsDir = repoScan.exists
+  let resolvedFrom = repoScan.exists ? 'repo' : 'none'
+  let siblingSkillsDir = null
 
-  if (existsSync(skillsDir)) {
-    try {
-      if (statSync(skillsDir).isDirectory()) {
-        hasSkillsDir = true
-        for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-          if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-          const entryDir = join(skillsDir, entry.name)
-          if (existsSync(join(entryDir, 'SKILL.md')) || existsSync(join(entryDir, 'scripts'))) {
-            available.add(entry.name)
-          }
+  if (scriptPath && typeof scriptPath === 'string') {
+    const normScript = posixPath(resolve(scriptPath))
+    const m = SIBLING_SKILL_SCRIPT_RE.exec(normScript)
+    if (m) {
+      const candDir = resolve(m[1])
+      const invokedSkill = m[2]
+      if (!samePath(candDir, skillsDir) && (!repoScan.exists || !repoAvailable.has(invokedSkill))) {
+        const sibScan = scanSkillsDirectory(candDir)
+        if (sibScan.exists && sibScan.skills.size > 0) {
+          for (const s of sibScan.skills) available.add(s)
+          hasSkillsDir = true
+          resolvedFrom = 'sibling-kit'
+          siblingSkillsDir = posixPath(candDir)
         }
       }
-    } catch { /* 读取受限时按空集合降级 */ }
+    }
   }
 
   return {
     hasSkillsDir,
     skillsDir,
+    resolvedFrom,
+    siblingSkillsDir,
+    repoAvailable,
     skills: [...available].sort(),
     available,
     knownKitSkills: getKnownKitSkills(kitDir),
@@ -384,9 +426,28 @@ export function resolveAvailableSkills(repoRoot = process.cwd(), { kitDir } = {}
     scriptPath(skillName, scriptRel) {
       if (!available.has(skillName)) return null
       const rel = String(scriptRel ?? '').replace(/^\/+/, '')
-      return `.agents/skills/${skillName}/${rel}`
+      if (repoAvailable.has(skillName) || resolvedFrom !== 'sibling-kit' || !siblingSkillsDir) {
+        return `.agents/skills/${skillName}/${rel}`
+      }
+      return `${siblingSkillsDir}/${skillName}/${rel}`
     },
   }
+}
+
+/**
+ * 原子写入 CLI 文本输出到 `--out <file>`（UTF-8 无 BOM），未传 `outPath` 时直写 `process.stdout`。
+ */
+export function writeCliOutput(text, outPath = null) {
+  const clean = String(text ?? '').replace(/^\uFEFF/, '')
+  const bytes = Buffer.byteLength(clean, 'utf8')
+  if (typeof outPath === 'string' && outPath.trim() !== '') {
+    const abs = resolve(outPath.trim())
+    writeAtomic(abs, clean)
+    process.stderr.write(`已写入 ${abs}（${bytes} 字节，UTF-8 无 BOM）\n`)
+    return { written: true, path: abs, bytes }
+  }
+  process.stdout.write(clean)
+  return { written: false, path: null, bytes }
 }
 
 /**
@@ -413,7 +474,8 @@ export function degradeSkillCommands(line, skillsInfo, fallbackMap = new Map()) 
   const text = String(line ?? '').trim()
   if (!text || !skillsInfo) return text
   const m = /\.agents\/skills\/([a-z0-9._-]+)\//i.exec(text)
-  if (!m || skillsInfo.has(m[1])) return text
+  if (!m) return text
+  if (skillsInfo.has(m[1])) return rewriteSiblingSkillPaths(text, skillsInfo)
   return fallbackMap.get(m[1])
     ?? text.replace(/node\s+["']?\.agents\/skills\/[^"'\s]+["']?[^\n]*/g, '按原生 git 与项目测试流程手动执行')
 }
@@ -427,7 +489,7 @@ function formatStepItem(item, skillsInfo, fallbackMap) {
     if (skill && skillsInfo && !skillsInfo.has(skill)) {
       return fallback
     }
-    return text
+    return rewriteSiblingSkillPaths(text, skillsInfo)
   }
 
   return degradeSkillCommands(String(item ?? ''), skillsInfo, fallbackMap)
@@ -436,8 +498,8 @@ function formatStepItem(item, skillsInfo, fallbackMap) {
 /**
  * 单源解析与降级 `[NEXT STEP]` 条目，供文本输出（`printNextStep`）与 `--json`（`nextSteps`）共用。
  */
-export function resolveNextSteps(lines, { repoRoot, availableSkills, kitDir } = {}) {
-  const skillsInfo = availableSkills ?? (repoRoot ? resolveAvailableSkills(repoRoot, { kitDir }) : null)
+export function resolveNextSteps(lines, { repoRoot, availableSkills, kitDir, scriptPath } = {}) {
+  const skillsInfo = availableSkills ?? (repoRoot ? resolveAvailableSkills(repoRoot, { kitDir, ...(scriptPath !== undefined ? { scriptPath } : {}) }) : null)
   const fallbackMap = getSkillFallbacks(kitDir)
   const rawItems = Array.isArray(lines) ? lines : [lines]
   const rendered = []

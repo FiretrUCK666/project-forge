@@ -11,14 +11,16 @@ import { join, posix, resolve } from 'node:path'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { COMMON_SKIP_DIRS, isInsideDir, isMacOsJunkPath, posixPath, readTextSafe } from './git.mjs'
 import { extractHeadingSlugs, findFrontmatterEndLine, scanLines, slugifyHeading } from './markdown-scan.mjs'
+import { PLATFORM_TEMPLATE_DOC_RE } from './platform-registry.mjs'
 
-export const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\/(?:prd|specs|todo|archive|release-notes)\/|templates\/|\.worktrees\/|\.agents\/|\.git\/|node_modules\/)/i
+export const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\/(?:prd|specs|todo|archive|release-notes|bugs|test-cases)\/|templates\/|\.worktrees\/|\.agents\/|\.git\/|node_modules\/)/i
 const ENTRY_DOC_RE = /^(?:(?:.+\/)?AGENTS\.md|README(?:\.[a-z0-9_-]+)?\.mdx?)$/i
 const NON_GOVERNED_STANDARD_RE = /^(?:CONTRIBUTING(?:\.[a-z0-9_-]+)?|RELEASING(?:\.[a-z0-9_-]+)?|LICENSE(?:\.[a-z0-9_-]+)?|CODE_OF_CONDUCT|SECURITY_ADVISORY)\.mdx?$/i
 const CHANGELOG_DOC_RE = /(?:^|\/)CHANGELOG(?:\.[a-z0-9_-]+)?\.mdx?$/i
 const TRANSLATED_DOCS_DIR_RE = /^docs\/(?:(?:zh|en|ja|ko|fr|de|es|pt|ru|it|nl|pl|tr|vi|th|ar|hi|uk|cs|sv|da|fi|he|el|ro|hu|bg|ca|ms|bn|fa)(?:[-_][A-Za-z0-9]{2,4})?|[a-z]{2}[-_][A-Za-z]{2,4})\//i
-const TEMPLATE_OR_KIT_DOC_RE = /^(?:\.github\/(?:ISSUE_TEMPLATE\/|PULL_REQUEST_TEMPLATE\/|pull_request_template\.mdx?$|issue_template\.mdx?$)|kit\/skills\/(?:templates\/|[^/]+\/SKILL\.md$))/i
-const TEST_DOC_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|fixtures)\//i
+const TEMPLATE_OR_KIT_DOC_RE = /^kit\/skills\/(?:templates\/|[^/]+\/SKILL\.md$)/i
+const TEST_DOC_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|fixtures|test-case|test-cases|bugs)\//i
+const DIRECTORY_SCOPED_STEMS = new Set(['skill', 'readme', 'index', 'agents', 'changelog'])
 const MD_EXT_RE = /\.(?:md|mdx)$/i
 const SPEC_ARTIFACT_EXT_RE = /\.(?:md|mdx|ya?ml|json|proto|prisma|graphql|gql|sql|toml)$/i
 const MAX_GRAPH_FILE_BYTES = 512 * 1024
@@ -114,16 +116,19 @@ function parseAgentsProfileDocLists(agentsText) {
 
 function walkRepoActiveFiles(repoRoot, transientRe) {
   const out = []
+  const walkedDirs = new Set()
   const skip = new Set([...COMMON_SKIP_DIRS, '.git', '.worktrees', '.agents', 'templates', 'node_modules'])
   const walk = (absDir, relPrefix, depth) => {
     if (depth > 6) return
     let entries = []
-    try { entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)) } catch { return }
+    try { entries = readdirSync(absDir, { withFileTypes: true }) } catch { return }
+    walkedDirs.add(relPrefix || '.')
     for (const e of entries) {
       if (isMacOsJunkPath(e.name) || skip.has(e.name)) continue
       const rel = relPrefix ? `${relPrefix}/${e.name}` : e.name
       if (e.isDirectory()) {
-        if (transientRe.test(`${rel}/`)) continue
+        const dirRel = `${rel}/`
+        if (transientRe.test(dirRel) || TEMPLATE_OR_KIT_DOC_RE.test(dirRel) || TEST_DOC_DIR_RE.test(dirRel) || PLATFORM_TEMPLATE_DOC_RE.test(dirRel)) continue
         walk(join(absDir, e.name), rel, depth + 1)
       } else if (e.isFile()) {
         out.push(normRel(rel))
@@ -131,7 +136,7 @@ function walkRepoActiveFiles(repoRoot, transientRe) {
     }
   }
   walk(repoRoot, '', 0)
-  return out
+  return { files: out, walkedDirs }
 }
 
 function detectVitePressRoots(repoRoot) {
@@ -155,7 +160,7 @@ function detectVitePressRoots(repoRoot) {
   return [...roots]
 }
 
-function createCandidateResolver(repoRoot, fileSet = new Set()) {
+function createCandidateResolver(repoRoot, fileSet = new Set(), walkedDirs = null) {
   const existsCache = new Map()
   const dirFilesCache = new Map()
 
@@ -166,6 +171,10 @@ function createCandidateResolver(repoRoot, fileSet = new Set()) {
     if (existsCache.has(clean)) return existsCache.get(clean) ? clean : null
     const slashIdx = clean.lastIndexOf('/')
     const dir = slashIdx >= 0 ? clean.slice(0, slashIdx) : '.'
+    if (walkedDirs && walkedDirs.has(dir)) {
+      existsCache.set(clean, false)
+      return null
+    }
     const base = slashIdx >= 0 ? clean.slice(slashIdx + 1) : clean
     if (!dirFilesCache.has(dir)) {
       const absDir = dir === '.' ? repoRoot : join(repoRoot, dir)
@@ -304,29 +313,37 @@ function extractMarkdownLinksAndRefs(repoRoot, fromRel, text, vitePressRoots, re
     if (info.inFence) continue
     const t = info.line.trim()
     if (t && info.heading === null && !t.startsWith('<!--')) meaningfulLines += 1
-    const stripped = info.line.replace(/`+[^`\n]*`+/g, '')
-    const cands = []
-    for (const m of stripped.matchAll(/(?<!!)\[[^\]]*\]\(([^)\n]+)\)/g)) cands.push(m[1])
-    const refM = /^\s*\[[^\]]+\]:\s*(\S+)/.exec(stripped)
-    if (refM) cands.push(refM[1])
-    for (const raw of cands) {
-      const noTitle = raw.trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '').trim()
-      if (!noTitle || /^(?:https?:|mailto:|tel:|data:|javascript:|file:)/i.test(noTitle) || /[<>\{\}*?]/.test(noTitle)) continue
-      const hashIdx = noTitle.indexOf('#')
-      const pathPart = (hashIdx >= 0 ? noTitle.slice(0, hashIdx) : noTitle).split('?')[0].trim()
-      const frag = hashIdx >= 0 ? decodeUriSafe(noTitle.slice(hashIdx + 1)).trim() : ''
-      if (!pathPart) {
-        if (frag) mdLinks.push({ from: fromRel, to: fromRel, exists: true, fragment: frag, line: i + 1, raw: noTitle })
-        continue
+    const rawLine = info.line
+    const hasLinkSyntax = rawLine.includes('](') || rawLine.includes(']:')
+    const hasTick = rawLine.includes('`')
+    if (hasLinkSyntax) {
+      const stripped = hasTick ? rawLine.replace(/`+[^`\n]*`+/g, '') : rawLine
+      const cands = []
+      for (const m of stripped.matchAll(/(?<!!)\[[^\]]*\]\(([^)\n]+)\)/g)) cands.push(m[1])
+      const refM = /^\s*\[[^\]]+\]:\s*(\S+)/.exec(stripped)
+      if (refM) cands.push(refM[1])
+      for (const raw of cands) {
+        const noTitle = raw.trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '').trim()
+        if (!noTitle || /^(?:https?:|mailto:|tel:|data:|javascript:|file:)/i.test(noTitle) || /[<>\{\}*?]/.test(noTitle)) continue
+        const hashIdx = noTitle.indexOf('#')
+        const pathPart = (hashIdx >= 0 ? noTitle.slice(0, hashIdx) : noTitle).split('?')[0].trim()
+        const frag = hashIdx >= 0 ? decodeUriSafe(noTitle.slice(hashIdx + 1)).trim() : ''
+        if (!pathPart) {
+          if (frag) mdLinks.push({ from: fromRel, to: fromRel, exists: true, fragment: frag, line: i + 1, raw: noTitle })
+          continue
+        }
+        const res = resolveFileCandidate(repoRoot, fromRel, pathPart, vitePressRoots, resolver)
+        mdLinks.push({ from: fromRel, to: res.resolvedRel, exists: res.exists, fragment: frag, line: i + 1, raw: noTitle })
       }
-      const res = resolveFileCandidate(repoRoot, fromRel, pathPart, vitePressRoots, resolver)
-      mdLinks.push({ from: fromRel, to: res.resolvedRel, exists: res.exists, fragment: frag, line: i + 1, raw: noTitle })
     }
-    for (const m of info.line.matchAll(/`([^`\n\s]+\.[a-z0-9_-]+)`/gi)) {
-      const tok = m[1].trim()
-      if (/^(?:https?:|mailto:|\/|<)/.test(tok) || /[<>*?{}]/.test(tok)) continue
-      const res = resolveFileCandidate(repoRoot, fromRel, tok, vitePressRoots, resolver)
-      if (res.exists) backtickRefs.push({ from: fromRel, to: res.resolvedRel, line: i + 1, raw: tok })
+    if (hasTick) {
+      for (const m of rawLine.matchAll(/`([^`\n\s]+\.[a-z0-9_-]+)`/gi)) {
+        const tok = m[1].trim()
+        if (/^(?:https?:|mailto:|\/|<)/.test(tok) || /[<>*?{}]/.test(tok)) continue
+        if (fromRel !== 'AGENTS.md' && !MD_EXT_RE.test(tok) && !SPEC_ARTIFACT_EXT_RE.test(tok)) continue
+        const res = resolveFileCandidate(repoRoot, fromRel, tok, vitePressRoots, resolver)
+        if (res.exists) backtickRefs.push({ from: fromRel, to: res.resolvedRel, line: i + 1, raw: tok })
+      }
     }
   }
   return { mdLinks, backtickRefs, isThinStub: meaningfulLines > 0 && meaningfulLines <= 6 }
@@ -375,15 +392,22 @@ export function accountActiveDocs(repoRoot, options = {}) {
   const agentsText = options.agentsText ?? (readTextSafe(join(root, 'AGENTS.md')) ?? '')
   const decisionMap = options.decisionMap ?? parseLocalDecisionMap(agentsText)
   const localLists = parseAgentsProfileDocLists(agentsText)
-  const rawFiles = (Array.isArray(options.files) && options.files.length > 0)
-    ? options.files.map((f) => normRel(f?.rel ?? f)).filter(Boolean)
-    : walkRepoActiveFiles(root, transientRe)
+  let rawFiles
+  let walkedDirs = null
+  if (Array.isArray(options.files) && options.files.length > 0) {
+    rawFiles = options.files.map((f) => normRel(f?.rel ?? f)).filter(Boolean)
+  } else {
+    const walked = walkRepoActiveFiles(root, transientRe)
+    rawFiles = walked.files
+    walkedDirs = walked.walkedDirs
+  }
   const fileSet = new Set(rawFiles)
   const textCache = new Map()
   const readCached = (rel) => {
     if (textCache.has(rel)) return textCache.get(rel)
     const abs = join(root, rel)
-    const txt = (isInsideDir(abs, root) && existsSync(abs)) ? (readTextSafe(abs, MAX_GRAPH_FILE_BYTES) ?? '') : ''
+    const safe = (fileSet.has(rel) && !rel.includes('..')) || isInsideDir(abs, root)
+    const txt = (safe && existsSync(abs)) ? (readTextSafe(abs, MAX_GRAPH_FILE_BYTES) ?? '') : ''
     textCache.set(rel, txt)
     return txt
   }
@@ -391,6 +415,7 @@ export function accountActiveDocs(repoRoot, options = {}) {
     || CHANGELOG_DOC_RE.test(rel)
     || TRANSLATED_DOCS_DIR_RE.test(rel)
     || TEMPLATE_OR_KIT_DOC_RE.test(rel)
+    || PLATFORM_TEMPLATE_DOC_RE.test(rel)
     || TEST_DOC_DIR_RE.test(rel)
 
   const nonGovPatterns = [
@@ -473,7 +498,7 @@ export function accountActiveDocs(repoRoot, options = {}) {
 
   // Layer 3: entry links & transitive structural graph links
   const vitePressRoots = detectVitePressRoots(root)
-  const resolver = createCandidateResolver(root, fileSet)
+  const resolver = createCandidateResolver(root, fileSet, walkedDirs)
   const parsedCache = new Map()
   const parseEdgesFor = (rel) => {
     if (parsedCache.has(rel)) return parsedCache.get(rel)
@@ -636,7 +661,8 @@ export function buildDocGraph(repoRoot, options = {}) {
       if (lk.fragment && MD_EXT_RE.test(lk.to)) {
         const slugs = getSlugs(lk.to)
         const fragLow = lk.fragment.toLowerCase()
-        if (!slugs.has(fragLow) && !slugs.has(slugifyHeading(lk.fragment)) && !slugs.has(fragLow.replace(/-{2,}/g, '-'))) {
+        const fragDash = fragLow.replace(/_/g, '-').replace(/-{2,}/g, '-')
+        if (!slugs.has(fragLow) && !slugs.has(slugifyHeading(lk.fragment)) && !slugs.has(fragLow.replace(/-{2,}/g, '-')) && !slugs.has(fragDash)) {
           brokenAnchors.push({ file: lk.from, line: lk.line, target: lk.raw, resolvedTarget: lk.to, fragment: lk.fragment })
         }
       }
@@ -703,7 +729,7 @@ export function buildDocGraph(repoRoot, options = {}) {
 
   const byStem = new Map()
   for (const d of [...acc.registeredAuthority.filter((x) => x.isMarkdown), ...acc.unaccounted]) {
-    if (TRANSLATED_DOCS_DIR_RE.test(d.path)) continue
+    if (TRANSLATED_DOCS_DIR_RE.test(d.path) || DIRECTORY_SCOPED_STEMS.has(d.stem)) continue
     if (!byStem.has(d.stem)) byStem.set(d.stem, [])
     byStem.get(d.stem).push(d.path)
   }

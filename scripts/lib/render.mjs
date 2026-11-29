@@ -105,6 +105,45 @@ export function toMarkdown(facts) {
   lines.push(`路径：\`${facts.target.path}\``)
   lines.push('')
 
+  // 顶部紧凑执行摘要（置于前 4KB 内）：explorationStrategy（含 serial-fallback）+ 核心缺口 + NEEDS_HUMAN
+  lines.push('## 执行摘要')
+  lines.push('')
+  if (facts.explorationStrategy) {
+    const es = facts.explorationStrategy
+    const shardNames = (es.shards ?? []).map((s) => `\`${s.id}\`(${s.scope})`).join('、')
+    lines.push(`- **探索策略（explorationStrategy）**：\`${es.tier}\`${es.reason ? ` —— ${es.reason}` : ''}`)
+    if (shardNames) lines.push(`  - 分片清单：${shardNames}`)
+    if ((es.shards ?? []).length > 0) {
+      lines.push(`  - 无子代理降级（\`serial-fallback\`）：单会话宿主按上述 ${(es.shards ?? []).length} 个分片顺序逐片只读勘察后汇总，不跳过分片`)
+    }
+  }
+  const allGaps = Array.isArray(facts.gaps) ? facts.gaps : []
+  if (allGaps.length > 0) {
+    const sevCounts = {}
+    for (const g of allGaps) {
+      const k = g.severity ?? g.level ?? 'gap'
+      sevCounts[k] = (sevCounts[k] ?? 0) + 1
+    }
+    const countStr = Object.entries(sevCounts).map(([k, v]) => `${k}=${v}`).join('，')
+    lines.push(`- **核心缺口摘要**：共 ${allGaps.length} 项（${countStr}）`)
+    for (const g of allGaps.slice(0, 5)) {
+      lines.push(`  - \`${g.id ?? g.code ?? 'gap'}\`：${String(g.title ?? g.detail ?? g.summary ?? '').slice(0, 120)}`)
+    }
+  } else {
+    lines.push('- **核心缺口摘要**：0 项')
+  }
+  const needsHuman = Array.isArray(facts.needsHuman) ? facts.needsHuman : []
+  if (needsHuman.length > 0) {
+    lines.push(`- **NEEDS_HUMAN（待拍板 ${needsHuman.length} 项）**：`)
+    for (const nh of needsHuman.slice(0, 6)) {
+      const label = typeof nh === 'string' ? nh : (nh.question ?? nh.title ?? nh.id ?? JSON.stringify(nh))
+      lines.push(`  - ${String(label).slice(0, 140)}`)
+    }
+  } else {
+    lines.push('- **NEEDS_HUMAN**：无待拍板项')
+  }
+  lines.push('')
+
   lines.push('## 一眼看完')
   lines.push('')
   lines.push(`- **成熟度**：\`${facts.maturity}\` —— ${MATURITY_TEXT[facts.maturity] ?? ''}`)
@@ -120,7 +159,11 @@ export function toMarkdown(facts) {
     lines.push(`- **工程套件清单**：${kitParts.join('；')}`)
   }
   if (facts.workspace.declared) {
-    lines.push(`- **多包仓库**：是${facts.workspace.packages.length ? `（${facts.workspace.packages.length} 个子包）` : ''}`)
+    const totalPkg = facts.workspace.totalCount ?? facts.workspace.packages.length
+    const pkgDetail = totalPkg > facts.workspace.packages.length
+      ? `（共 ${totalPkg} 个子包，列表展示前 ${facts.workspace.packages.length} 个）`
+      : (totalPkg ? `（${totalPkg} 个子包）` : '')
+    lines.push(`- **多包仓库**：是${pkgDetail}`)
   }
   // 运行环境要求来自清单声明，不是猜的：写 README 的那一节要用它，
   // 而「Node 18 或更高」这种写法正是 `templates/readme.md` 明令禁止的。

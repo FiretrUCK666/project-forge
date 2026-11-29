@@ -290,7 +290,7 @@ export function measureAgentsBytes(text) {
     managedOversize,
     customOversize,
     oversize: managedOversize,
-    warn: !managedOversize && !customOversize && (managedBytes >= 22528 || (bytes >= _AGENTS_WARN_BYTES && managedBytes >= 20480)),
+    warn: !managedOversize && managedBytes >= 22528,
   }
 }
 

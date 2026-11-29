@@ -52,17 +52,45 @@ export const BUILTIN_PROVIDER_IDS = Object.freeze([
   'gitea',
 ])
 
+/** 托管平台 Issue 模板目录候选单源（按优先级查找，支持 .md/.yml/.yaml）。 */
+export const ISSUE_TEMPLATE_DIRS = Object.freeze([
+  '.github/ISSUE_TEMPLATE',
+  '.gitlab/issue_templates',
+  '.gitea/ISSUE_TEMPLATE',
+  '.forgejo/ISSUE_TEMPLATE',
+])
+
+/** 托管平台单文件 Issue 模板候选路径单源。 */
+export const ISSUE_TEMPLATE_FILES = Object.freeze([
+  '.github/issue_template.md',
+  '.github/ISSUE_TEMPLATE.md',
+  '.gitea/issue_template.md',
+  '.gitea/ISSUE_TEMPLATE.md',
+  '.forgejo/issue_template.md',
+  '.forgejo/ISSUE_TEMPLATE.md',
+])
+
 /** 托管平台变更提案（PR / MR）模板候选路径单源（按优先级查找）。 */
 export const PR_TEMPLATE_PATHS = Object.freeze([
   '.github/pull_request_template.md',
+  '.github/PULL_REQUEST_TEMPLATE.md',
   '.gitlab/merge_request_templates/Default.md',
+  '.gitea/pull_request_template.md',
+  '.gitea/PULL_REQUEST_TEMPLATE.md',
+  '.forgejo/pull_request_template.md',
+  '.forgejo/PULL_REQUEST_TEMPLATE.md',
 ])
 
 /** 托管平台多模板目录候选单源（当上述单文件不存在时按目录查找 default.md 或字典序首份 .md）。 */
 export const PR_TEMPLATE_DIRS = Object.freeze([
   '.github/PULL_REQUEST_TEMPLATE',
   '.gitlab/merge_request_templates',
+  '.gitea/PULL_REQUEST_TEMPLATE',
+  '.forgejo/PULL_REQUEST_TEMPLATE',
 ])
+
+/** 托管平台 Issue/PR/MR 模板文档路径匹配单源（供 doc-graph.mjs 排除，严守平台锁定边界）。 */
+export const PLATFORM_TEMPLATE_DOC_RE = /^\.(?:github|gitlab|gitea|forgejo)\/(?:ISSUE_TEMPLATE\/|issue_templates\/|PULL_REQUEST_TEMPLATE\/|merge_request_templates\/|pull_request_template\.mdx?$|issue_template\.mdx?$)/i
 
 export const GENERIC_GIT_PROVIDER = Object.freeze({
   id: 'generic-git',

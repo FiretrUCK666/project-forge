@@ -63,7 +63,7 @@ function parseListValue(raw) {
   const s = String(raw ?? '').trim()
   if (!s || /^\[?\s*\]?$/.test(s)) return []
   const inner = s.startsWith('[') && s.endsWith(']') ? s.slice(1, -1) : s
-  return inner.split(/[,，]/)
+  return inner.split(/[,，;；]/)
     .map((x) => stripWrapQuotes(x))
     .filter((x) => x && !isPlaceholderVal(x))
 }
@@ -441,6 +441,7 @@ export function parseAgentsProfile(repoRoot) {
     smokeVerify: undefined,
     mergeGate: undefined,
     archRules: [],
+    archRuleDiagnostics: [],
     highRisk: [],
     doNotEdit: [],
     evergreenDocs: [],
@@ -486,6 +487,8 @@ export function parseAgentsProfile(repoRoot) {
               if (parsed) {
                 profile.archRules.push(parsed)
                 declaredKeys.add('arch-rules')
+              } else {
+                profile.archRuleDiagnostics.push({ raw: item, reason: '缺少 "->" / "→" 规则分隔符或起止路径无效' })
               }
             } else {
               profile[activeListKey].push(item)
@@ -561,6 +564,8 @@ export function parseAgentsProfile(repoRoot) {
           if (parsed) {
             profile.archRules.push(parsed)
             declaredKeys.add(key)
+          } else {
+            profile.archRuleDiagnostics.push({ raw: item, reason: '缺少 "->" / "→" 规则分隔符或起止路径无效' })
           }
         }
       } else {
@@ -608,6 +613,12 @@ export function parseAgentsProfile(repoRoot) {
     seenRules.add(r.raw)
     return true
   })
+  const seenDiag = new Set()
+  profile.archRuleDiagnostics = profile.archRuleDiagnostics.filter((d) => {
+    if (seenDiag.has(d.raw)) return false
+    seenDiag.add(d.raw)
+    return true
+  })
   if (profile.highRisk.length === 0 && !explicitNone.has('high-risk')) {
     profile.highRisk = defaultHighRiskPaths(repoRoot)
   }
@@ -649,6 +660,7 @@ export function parseDevProfile(repoRoot) {
     'smoke-verify': p.smokeVerify ? [p.smokeVerify] : [],
     'merge-gate': p.mergeGate ? [p.mergeGate] : [],
     'arch-rules': p.archRules.map((r) => r.raw),
+    archRuleDiagnostics: [...p.archRuleDiagnostics],
     'high-risk': [...p.highRisk],
     'do-not-edit': [...p.doNotEdit],
     'evergreen-docs': [...p.evergreenDocs],

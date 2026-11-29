@@ -402,6 +402,10 @@ export function detectSkillKind(root) {
 
 function scanSubdirectories(root, s, fileRelList = null) {
   const filteredFiles = Array.isArray(fileRelList) ? fileRelList.filter((rel) => !isVendoredOrEmbeddedPackageDir(rel)) : null
+  const rootHasManifestOrCmd = s.manifests.length > 0 || Object.keys(s.commands).length > 0
+  if (Array.isArray(s.packageScripts) && !s.packageScriptsByDir['']) {
+    s.packageScriptsByDir[''] = [...s.packageScripts]
+  }
   const discovery = discoverWorkspacePackages(root, filteredFiles)
   for (const pkg of discovery.packages) {
     const dir = pkg.dirRel
@@ -420,6 +424,7 @@ function scanSubdirectories(root, s, fileRelList = null) {
     if (sub.private) s.private = true
     if (sub.versionSource && !s.versionSource) s.versionSource = sub.versionSource
     if (Array.isArray(sub.packageScripts)) {
+      s.packageScriptsByDir[dir] = [...sub.packageScripts]
       s.packageScripts = [...new Set([...(s.packageScripts ?? []), ...sub.packageScripts])]
     }
     for (const req of sub.runtimeRequirements) {
@@ -433,8 +438,10 @@ function scanSubdirectories(root, s, fileRelList = null) {
       if (ecoCmd.build) mergedSubCmds.build = ecoCmd.build
     }
     s.subdirs.push({ dir, kinds: sub.kinds, commands: mergedSubCmds })
-    for (const [key, value] of Object.entries(mergedSubCmds)) {
-      if (s.commands[key] === undefined) s.commands[key] = value
+    if (!rootHasManifestOrCmd) {
+      for (const [key, value] of Object.entries(mergedSubCmds)) {
+        if (s.commands[key] === undefined) s.commands[key] = value
+      }
     }
     if (Object.keys(mergedSubCmds).length > 0) s.commandsByEcosystem[dir] = mergedSubCmds
   }
@@ -446,6 +453,7 @@ function newEcosystemState() {
     runtimeRequirements: [], publishable: false, private: false, registryFree: false,
     declaredVersion: undefined, versionSource: undefined, exports: undefined,
     declaredRepo: undefined, packageManager: undefined, packageScripts: undefined,
+    packageScriptsByDir: {},
     skillMeta: undefined, subdirs: [],
   }
 }
@@ -626,7 +634,8 @@ export function detectWorkspace(root, relFiles = null) {
       }
     }
   }
-  return { declared, globs: declaredGlobs, packages: [...new Set(packages)].sort().slice(0, 80) }
+  const uniqPackages = [...new Set(packages)].sort()
+  return { declared, globs: declaredGlobs, totalCount: uniqPackages.length, packages: uniqPackages.slice(0, 80) }
 }
 
 const CONTAINER_FILE_RE = /^(?:Dockerfile(?:\.[^/]+)?|Containerfile(?:\.[^/]+)?|(?:docker-)?compose(?:\.[^/]+)?\.ya?ml|Earthfile|Tiltfile|\.devcontainer\/devcontainer\.json)$/i

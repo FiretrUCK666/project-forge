@@ -13,8 +13,8 @@ on:
     branches: ['main']
     tags: ['v*']
   pull_request:
-    # `edited` 不能漏：提案正文会被改动，而改正文只触发这个事件。
-    types: [opened, synchronize, reopened, edited]
+    # 仅在 PR 创建、推送新提交或重开时触发整套矩阵检查，避免改标签/正文状态节重复空跑。
+    types: [opened, synchronize, reopened]
 
 # 只读权限：这个工作流从不写仓库。声明出来不只是「最小权限」的礼貌——
 # 不声明时拿到的是仓库默认设置，而默认被改成可写时，这套检查就悄悄多了一份写权限。

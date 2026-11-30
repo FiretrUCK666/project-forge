@@ -111,7 +111,7 @@ export function registerHooklessPullFlowCases(cases) {
         'orient', '--task', 'low-orient', '--role', 'review', '--json',
       ], { cwd: wt2 })
       const revJson = JSON.parse(oriRev.stdout)
-      if (revJson.role !== 'reviewer' || !revJson.requiredSkills?.includes('dev-review') || hasPathLikeEntry(revJson.requiredSkills)) {
+      if (revJson.role !== 'reviewer' || !revJson.requiredSkills?.includes('dev-review') || !revJson.requiredSkills?.includes('dev-flow') || hasPathLikeEntry(revJson.requiredSkills)) {
         return `C1 reviewer orient 异常：${oriRev.stdout}`
       }
       if (revJson.riskAxes?.faultInjectionRequired !== true || !revJson.conditionalGuidance?.faultInjection) {

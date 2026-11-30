@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-30T22:29:42.367Z",
+  "installedAt": "2026-11-30T23:07:41.369Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "8ac2949ca847ad5b61092e214a4a308285c93aaec38c8e2a154847dfb62acc01"
@@ -215,6 +215,9 @@
     },
     "lib/architecture-map.mjs": {
       "sha256": "b904e3c133cec5ec266093834d0c7198061b2002bc2b9f2a6175d6e596ae853e"
+    },
+    "lib/bypass-audit.mjs": {
+      "sha256": "298e70291ee4b828fe621e66a3e7631fe64a39dff6adc86eb0b6501641b330af"
     },
     "lib/cli.mjs": {
       "sha256": "c031e581fd4afbdf9e8f9a1c7042e5b6e1d199590b83f28aa8e2aa595203663b"
@@ -478,7 +481,7 @@
       "sha256": "c248085f1d2804e18b4a74ed818a409d5fc2ddbc6ca561c246afa08e35e6160f"
     },
     "lib/session-orient.mjs": {
-      "sha256": "cfb4efececcbd3b9861011f9e1ef4c368be5d05e9b6f265df7bfa449c279d439"
+      "sha256": "b39c8385989a7be76735f1c01dcec89dbd674ee61352ca54548a6cf32f6edb8f"
     },
     "lib/session-state.mjs": {
       "sha256": "4a6b4a9c2f642d2ae170316cf1cb17d59827f471cddafaf825d86f46f4094be9"

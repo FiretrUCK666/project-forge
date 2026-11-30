@@ -2,26 +2,27 @@
  * session-orient.mjs —— 冷启动全景、拉取式实时定向 (`flow orient`)、确定性跑偏回弹与终检旁路审计单源模块。
  */
 
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { runBypassAudit } from './bypass-audit.mjs'
 import { degradeSkillCommands, getSkillFallbacks, resolveAvailableSkills } from './cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from './concurrency-radar.mjs'
 import { buildContextBrief, formatContextBriefLines } from './context-brief.mjs'
 import { discoverContextDocs } from './doc-locator.mjs'
-import { parseDocFrontmatter } from './docs.mjs'
 import { EXIT } from './exit-codes.mjs'
-import { posixPath, readTextSafe } from './git.mjs'
+import { readTextSafe } from './git.mjs'
 import { readGitConfigFast, resolveGitDirFast } from './git-fast.mjs'
 import { normalizeOrientRole, ROLE_BOUNDARY } from './handoff-package.mjs'
 import { listTaskLedgers } from './ledger.mjs'
 import { listLocalIssues } from './local-issues.mjs'
-import { scanLines } from './markdown-scan.mjs'
 import { detectGitModeMarkers } from './platform.mjs'
 import { APPROVED_STATUS_BY_KIND, listPlanDocsSummary } from './plan-index.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 import { formatFlowStartCommand } from './workflow-helpers.mjs'
+
+export { runBypassAudit }
 
 function stripSkillToLogicalName(raw) {
   const s = String(raw ?? '').trim()
@@ -32,16 +33,10 @@ function stripSkillToLogicalName(raw) {
   return clean && !/[/\\.]/.test(clean) ? clean : 'dev-flow'
 }
 
-/** 按当前角色与状态纯函数推导逻辑 Skill 名数组（零路径硬编码）。 */
+/** 按当前角色与状态纯函数推导逻辑 Skill 名数组（单源复用 ROLE_BOUNDARY，零路径硬编码）。 */
 export function resolveRequiredSkills({ role = 'implementer', needsVerifyTools = false } = {}) {
   const canon = normalizeOrientRole(role)
-  const base = canon === 'implementer' ? ['dev-edit', 'dev-flow']
-    : canon === 'reviewer' ? ['dev-review']
-    : canon === 'critique' ? ['dev-plan']
-    : canon === 'plan' ? ['dev-plan']
-    : canon === 'explore' ? ['dev-explore']
-    : ['dev-flow']
-  const out = [...base]
+  const out = [...(ROLE_BOUNDARY[canon]?.requiredSkills ?? ['dev-flow'])]
   if (needsVerifyTools && (canon === 'implementer' || canon === 'reviewer') && !out.includes('dev-verify-tools')) {
     out.push('dev-verify-tools')
   }
@@ -207,71 +202,6 @@ export function buildTaskOrientation({
     legalNextActions,
     text: `${lines.join('\n')}\n`,
   }
-}
-
-/** 终检旁路审计：显性暴露绕过 flow 的未批准 SPEC、未勾选/未归档 Todo 与缺失审查回执的已合入记录。 */
-export function runBypassAudit(mainRoot, { taskId = null, includeCleaned = false } = {}) {
-  const findings = []
-  const scanDir = (dirRel, kind) => {
-    const absDir = join(mainRoot, dirRel)
-    if (!existsSync(absDir)) return
-    let names = []
-    try { names = readdirSync(absDir).filter((n) => n.endsWith('.md')).sort() } catch { return }
-    for (const name of names) {
-      const rel = posixPath(join(dirRel, name))
-      const text = readTextSafe(join(absDir, name)) ?? ''
-      if (!/^---\r?\n/.test(text)) continue
-      const fm = parseDocFrontmatter(text)?.data ?? {}
-      const status = String(fm.status ?? '').trim().toLowerCase()
-      const docTask = fm.task_id ? String(fm.task_id).trim() : null
-      if (taskId && docTask && docTask !== taskId && !rel.includes(taskId)) continue
-      if (status === 'superseded' || status === 'dropped') continue
-      if (kind === 'spec' && (status === 'implemented' || status === 'done' || fm.implemented === true)) {
-        const approvedOk = fm.approved === true || String(fm.approved).toLowerCase() === 'true'
-        const critiqueOk = /^(?:passed|skipped|override)\b/i.test(String(fm.plan_critique ?? '').trim())
-        if (!approvedOk || !critiqueOk) {
-          findings.push({ code: 'BYPASS_UNAPPROVED_SPEC', file: rel, taskId: docTask, detail: `SPEC 已标 ${status} 但 approved=${String(fm.approved ?? false)} / plan_critique=${String(fm.plan_critique ?? 'none')}` })
-        }
-      }
-      if (kind === 'todo') {
-        if (status === 'done' || status === 'archived') {
-          let unchecked = 0
-          for (const info of scanLines(text.replace(/\r\n/g, '\n'))) {
-            if (info.inFence) continue
-            if (/^\s*-\s+\[\s\]\s+/.test(info.line) && !/waived|豁免/i.test(info.line)) unchecked += 1
-          }
-          if (unchecked > 0) {
-            findings.push({ code: 'BYPASS_UNCHECKED_TODO', file: rel, taskId: docTask, detail: `Todo 已标 ${status} 但仍有 ${unchecked} 条未勾选` })
-          }
-          if (!rel.startsWith('docs/archive/')) {
-            findings.push({ code: 'BYPASS_UNARCHIVED_TODO', file: rel, taskId: docTask, detail: `Todo 已标 ${status} 但仍滞留 ${rel}` })
-          }
-        }
-      }
-    }
-  }
-  scanDir('docs/specs', 'spec')
-  scanDir('docs/archive/specs', 'spec')
-  scanDir('docs/todo', 'todo')
-  scanDir('docs/archive/todo', 'todo')
-
-  let ledgers = []
-  try { ledgers = listTaskLedgers(mainRoot, { includeTerminal: true }) ?? [] } catch { ledgers = [] }
-  for (const t of ledgers) {
-    if (taskId && t.taskId !== taskId) continue
-    const isMerged = t.status === 'merged' || (includeCleaned && Boolean(t.mergedAt))
-    if (!isMerged) continue
-    if (t.todoFile && !posixPath(t.todoFile).startsWith('docs/archive/') && existsSync(join(mainRoot, t.todoFile))) {
-      findings.push({ code: 'BYPASS_UNARCHIVED_TODO', file: posixPath(t.todoFile), taskId: t.taskId, detail: `任务 ${t.taskId} 已合入但 Todo 仍未归档` })
-    }
-    const caseType = Number(t.caseType ?? 2)
-    const needsReview = caseType >= 2 && !t.planBootstrap && !t.singleSessionHumanMerge && !(t.policy?.riskTier === 'low' && t.policy?.independentReviewRequired === false)
-    const hasPassRound = Array.isArray(t.rounds) && t.rounds.some((r) => String(r?.verdict ?? '').toLowerCase() === 'pass')
-    if (needsReview && (!t.reviewPassed || !hasPassRound)) {
-      findings.push({ code: 'BYPASS_MISSING_REVIEW_RECEIPT', file: null, taskId: t.taskId, detail: `任务 ${t.taskId} 已合入但缺少有效独立审查通过回执` })
-    }
-  }
-  return { ok: findings.length === 0, count: findings.length, findings }
 }
 
 function docBlockersOf(doc, kind) {

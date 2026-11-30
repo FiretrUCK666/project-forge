@@ -7,6 +7,7 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import { findCommandMissingNodeScripts } from '../../lib/doc-facts.mjs'
 import { resolveDocAnchor } from '../../lib/doc-graph.mjs'
 import { isInsideDir, posixPath } from '../../lib/git.mjs'
 import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
@@ -101,12 +102,8 @@ export async function handleAudit(opts, roots) {
           zombies.push({ kind: 'missing-script', featureId: f.id, toolId: tool.id, path: tool.scriptPath })
         }
       } else if (tool.command) {
-        const nodeScriptM = /\bnode\s+["']?([^\s"']+\.[cm]?js)["']?/i.exec(String(tool.command))
-        if (nodeScriptM && !nodeScriptM[1].startsWith('-')) {
-          const absCmdScript = resolve(workRoot, nodeScriptM[1])
-          if (!isInsideDir(absCmdScript, workRoot) || !existsSync(absCmdScript)) {
-            zombies.push({ kind: 'missing-script', featureId: f.id, toolId: tool.id, path: nodeScriptM[1] })
-          }
+        for (const missingScript of findCommandMissingNodeScripts(workRoot, tool.command)) {
+          zombies.push({ kind: 'missing-script', featureId: f.id, toolId: tool.id, path: missingScript })
         }
       }
       const staleRes = await evaluateToolStaleness({

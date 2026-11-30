@@ -584,4 +584,3 @@ export function setCachedCommitDiff(gitCommonDir, baseSha, headSha, res) {
   if (immutableDiffCache.size >= 32) immutableDiffCache.clear()
   immutableDiffCache.set(key, res)
 }
-

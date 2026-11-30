@@ -175,4 +175,3 @@ export function renderDocTemplate(kind, { vars = {}, dropSections = null, pruneU
   // 手写的固定目录链接在保留更多节之后成了漏项。两者都是「集合变了、派生值没跟着变」。
   return rewriteToc(renumberHeadings(pruned))
 }
-

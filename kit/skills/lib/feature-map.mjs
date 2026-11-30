@@ -143,7 +143,11 @@ export function sanitizeFeatureEntry(entry) {
   const primaryPath = Array.isArray(entry?.entrypoints) && entry.entrypoints[0]
     ? entry.entrypoints[0]
     : (Array.isArray(entry?.modules) && entry.modules[0] ? entry.modules[0] : '')
-  const id = deriveFeatureId(entry?.id ?? entry?.name ?? 'feature', primaryPath)
+  const rawExplicitId = typeof entry?.id === 'string' ? entry.id.trim() : ''
+  const rawAsciiSlug = rawExplicitId && !/[^\x00-\x7f]/.test(rawExplicitId)
+    ? rawExplicitId.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64)
+    : ''
+  const id = rawAsciiSlug ? slugifyFeatureId(rawExplicitId) : deriveFeatureId(entry?.id ?? entry?.name ?? 'feature', primaryPath)
   const name = String(entry?.name ?? id).trim() || id
   const entrypoints = uniqPaths(entry?.entrypoints, { strictFeaturePath: true })
   const modules = uniqPaths(entry?.modules?.length ? entry.modules : entrypoints, { strictFeaturePath: true })
@@ -169,6 +173,18 @@ export function sanitizeFeatureEntry(entry) {
     }
   }
   return out
+}
+
+/** 清理 `feature-map` 中悬空（指向不存在 feature）或自环（指向自身）的 `dependsOn` 引用。 */
+export function pruneDanglingFeatureDependsOn(featureMap) {
+  if (!featureMap || !Array.isArray(featureMap.features)) return featureMap
+  const validIds = new Set(featureMap.features.map((f) => String(f?.id ?? '').trim()).filter(Boolean))
+  const features = featureMap.features.map((f) => {
+    if (!Array.isArray(f?.dependsOn)) return f
+    const nextDeps = f.dependsOn.filter((dep) => dep && dep !== f.id && validIds.has(dep))
+    return nextDeps.length === f.dependsOn.length ? f : { ...f, dependsOn: nextDeps }
+  })
+  return { ...featureMap, features }
 }
 
 /** 净化功能地图结构，确保受跟踪 JSON 永不包含局部哈希或手工日期字段。 */
@@ -395,7 +411,7 @@ export function mergeFeatureMapIncremental(existing, discovered) {
     features: merged,
     ...(hasV2 ? { flows: mergedFlows } : {}),
   }
-  return { featureMap: sanitizeFeatureMap(rawMerged), addedFeatures, updatedFeatures }
+  return { featureMap: pruneDanglingFeatureDependsOn(sanitizeFeatureMap(rawMerged)), addedFeatures, updatedFeatures }
 }
 
 /** 从 repo-map 产出增量预填 `docs/feature-map.json`（默认只读，传 `{ write: true }` 才落盘）。 */
@@ -461,18 +477,17 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
       .filter((fl) => allSources.includes(normRelPath(fl.entry)) || allSources.includes(normRelPath(fl.source)))
       .map((fl) => {
         const docSum = extractModuleDocSummary(repoRoot, [normRelPath(fl.entry), normRelPath(fl.source)])
-        return docSum ? `${docSum} (${fl.entry})` : `[${fl.surface}] ${fl.name} (${fl.entry})`
+        return docSum ? `${docSum} (${fl.entry})` : null
       })
+      .filter(Boolean)
     const docSummary = extractModuleDocSummary(repoRoot, allSources)
     const defaultFlow = docSummary
       ? `${docSummary} (${src})`
-      : (symbols.length > 0
-          ? `${fm.feature || stem} 主入口 (${src}: ${symbols.join(', ')})`
-          : `${fm.feature || stem} 主入口 (${src})`)
+      : (symbols.length > 0 ? `${fm.feature || stem}: ${symbols.join(', ')} (${src})` : null)
     addCandidate({
       id: deriveFeatureId((fm.origin === 'detected-domain' && allSources.length > 1) ? (fm.feature || stem) : stem, src),
       name: fm.feature || stem, entrypoints: allSources.slice(0, 6), modules: allSources,
-      businessFlows: relatedFlows.length > 0 ? relatedFlows : [defaultFlow],
+      businessFlows: relatedFlows.length > 0 ? relatedFlows : (defaultFlow ? [defaultFlow] : []),
       command: fm.verifyCmd, testRefs: matchedTests,
     })
   }
@@ -488,7 +503,7 @@ export function prefillFeatureMapFromRepoMap(repoRoot, repoMap, { write = false,
     const flowDocSum = extractModuleDocSummary(repoRoot, [ep])
     addCandidate({
       id: flowFid, name: fl.name || stem, entrypoints: [ep], modules: [ep],
-      businessFlows: [flowDocSum ? `${flowDocSum} (${ep})` : `[${fl.surface}] ${fl.name} (${ep})`],
+      businessFlows: flowDocSum ? [`${flowDocSum} (${ep})`] : [],
       command: fallbackCmd, testRefs: matchedTests,
     })
   }

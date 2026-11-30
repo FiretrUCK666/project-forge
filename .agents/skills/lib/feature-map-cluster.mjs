@@ -27,7 +27,7 @@ export {
   selectFeatureClusters,
 }
 
-const GENERIC_BARE_ID_SET = new Set(['feature', 'index', 'main', 'mod', 'lib'])
+const GENERIC_BARE_ID_SET = new Set(['feature', 'index', 'main', 'mod', 'lib', '__init__', 'src', 'app', 'run', 'api'])
 const NON_ASCII_RE = /[^\x00-\x7f]/
 
 const ECO_BY_EXT = new Map([

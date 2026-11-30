@@ -16,9 +16,9 @@ import {
   classifyTestFileTier, detectTestTierMetadata, scanNeutralCiSteps,
 } from '../../lib/profile-sniffer.mjs'
 import {
-  ASSERTION_RE, CODE_EXT_RE, HARD_SLEEP_RULES, MOCK_SETUP_RE, MOCK_SPY_ASSERT_RE,
+  CODE_EXT_RE, HARD_SLEEP_RULES, MOCK_SETUP_RE, MOCK_SPY_ASSERT_RE,
   TEST_CASE_RE, TEST_FILE_RE, TEST_SKIP_RE, hasBehavioralAssertion, isCallbackSpyTest,
-  isMetaTestHarness, isTestOrFixtureFile, isTimeoutGuardSleep, stripCodeCommentsLines,
+  isExplicitTestFileName, isMetaTestHarness, isTestOrFixtureFile, isTimeoutGuardSleep, stripCodeCommentsLines,
 } from '../../lib/static-gates.mjs'
 import {
   cmdCoversTestFile, collectConfiguredTestEntries, collectTestInventory, expandVerificationCommands,
@@ -248,8 +248,7 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
       })
     }
 
-    const isExplicitTestFile = /\.(?:test|spec)\.[^/]+$|_test\.[^/]+$|^test_[^/]+\.py$|(?:Tests?|IT)\.(?:java|kt|cs|swift)$|_unittest\.(?:cc|cpp)$/i.test(f.name)
-      || testDeclCount > 0
+    const isExplicitTestFile = isExplicitTestFileName(f.name, testDeclCount)
     const isGoTest = /\.go$/i.test(f.name)
     const hasGoUnitTestFunc = isGoTest && /\bfunc\s+Test[A-Z0-9_]\w*\s*\(/.test(codeOnlyText)
     const hasGoBenchOrExampleFunc = isGoTest && /\bfunc\s+(?:Benchmark|Example)[A-Z0-9_]\w*\s*\(/.test(codeOnlyText)

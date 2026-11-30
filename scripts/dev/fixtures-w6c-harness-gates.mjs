@@ -685,7 +685,7 @@ export function registerW6cHarnessGatesCases(cases) {
       gitSync(dir, ['checkout', '--', 'src/app.mjs'])
 
       // 2. runLowRiskDocStaticCheck({ diffText })：未改行历史死链与历史凭据放行，新增行死链/凭据阻断，未传 diffText 保持全文件兼容
-      const fakeTok = `${'ghp'}_${'z'.repeat(36)}`
+      const fakeTok = `${'ghp'}_${'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3h2'}`
       writeFileSync(join(dir, 'docs/secret-legacy.md'), `# Sec\n\nClean intro.\n\nold=${fakeTok}\n`, 'utf8')
       gitCommitFast(dir, 'docs: seed secret legacy')
       writeFileSync(join(dir, 'docs/legacy.md'), '# Legacy\n\nIntro line v2.\n\n[legacy-dead](missing-legacy.md)\n', 'utf8')

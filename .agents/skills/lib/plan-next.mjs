@@ -24,58 +24,18 @@ import { readTaskLedger, sanitizeTaskId } from './ledger.mjs'
 import { evaluateMutability } from './mutability.mjs'
 import { analyzePendingDecisions, normalizePlanMode } from './pending-decisions.mjs'
 import { resolveCritiqueReadiness } from './plan-exit-gate.mjs'
-import { indexPlanDocs, inferPlanDocKind, isPlanDocApproved, resolveLinkedPlanGraph } from './plan-index.mjs'
+import {
+  TERMINAL_DOC_STATUSES, indexPlanDocs, isPlanDocApproved, resolveExplicitDoc, resolveLinkedPlanGraph,
+} from './plan-index.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
 import { readPreInitState } from './session-state.mjs'
 import { getVisualBriefSummary } from './visual-brief.mjs'
-
-const TERMINAL_PLAN_STATUSES = new Set(['done', 'archived', 'implemented', 'superseded', 'dropped'])
-
-function resolveExplicitDoc(repoRoot, mainRoot, file, preIndexedDocs = null) {
-  const raw = String(file ?? '').trim()
-  if (!raw) return null
-  for (const base of [repoRoot, mainRoot].filter(Boolean)) {
-    const abs = resolve(base, raw)
-    if (!existsSync(abs)) continue
-    const text = readTextSafe(abs)
-    if (text === undefined) continue
-    const rel = posixPath(relative(base, abs))
-    const fm = parseDocFrontmatter(text)
-    return {
-      root: base,
-      rel,
-      abs,
-      kind: inferPlanDocKind(rel, fm.data),
-      status: String(fm.data?.status ?? 'draft').trim().toLowerCase(),
-      data: fm.data ?? {},
-      text,
-      locationType: resolve(base).toLowerCase() === resolve(mainRoot).toLowerCase() ? 'main' : 'worktree',
-    }
-  }
-  const normRaw = posixPath(raw).replace(/^\.\//, '').replace(/^\/+/, '')
-  const wtDocs = Array.isArray(preIndexedDocs)
-    ? preIndexedDocs
-    : indexPlanDocs({
-        repoRoot,
-        mainRoot,
-        file: raw,
-        includeArchive: false,
-        includeWorktrees: true,
-        managedOnly: false,
-      })
-  const hit = wtDocs.find((d) => {
-    const rel = posixPath(d.rel).replace(/^\.\//, '')
-    const absNorm = d.abs ? posixPath(d.abs) : ''
-    return rel === normRaw || normRaw.endsWith(`/${rel}`) || (absNorm && absNorm.endsWith(`/${normRaw}`))
-  })
-  if (hit) return hit
-  return null
-}
+import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
 function selectTargetPlanningDoc({ explicitDoc, taskId, ledger, allDocs, prdDocs, specDocs, todoDocs }) {
   if (explicitDoc) return { selectedDoc: explicitDoc, masterPrd: null, childSlices: [] }
 
-  const activeDocs = allDocs.filter((d) => !TERMINAL_PLAN_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
+  const activeDocs = allDocs.filter((d) => !TERMINAL_DOC_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
   const boundFiles = new Set([ledger?.prdFile, ledger?.specFile, ledger?.todoFile].filter(Boolean).map((p) => posixPath(p)))
   if (taskId || boundFiles.size > 0) {
     const taskMatches = activeDocs.filter((d) => {
@@ -93,10 +53,10 @@ function selectTargetPlanningDoc({ explicitDoc, taskId, ledger, allDocs, prdDocs
   }
 
   // 1:N 总控 PRD 优先：未就绪先收口总控 PRD；总控已就绪再挑下一片未过审切片，并防止次级活跃规划饿死
-  const activePrds = prdDocs.filter((d) => !TERMINAL_PLAN_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
+  const activePrds = prdDocs.filter((d) => !TERMINAL_DOC_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
   const masterPrd = activePrds.find((p) => p.data?.multi_spec === true) ?? activePrds[0] ?? null
-  const activeSpecs = specDocs.filter((d) => !TERMINAL_PLAN_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
-  const activeTodos = todoDocs.filter((d) => !TERMINAL_PLAN_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
+  const activeSpecs = specDocs.filter((d) => !TERMINAL_DOC_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
+  const activeTodos = todoDocs.filter((d) => !TERMINAL_DOC_STATUSES.has(d.status) && !d.rel.startsWith('docs/archive/'))
 
   const childSlices = masterPrd
     ? activeSpecs.filter((s) => typeof s.data?.related_prd === 'string' && s.data.related_prd.includes(masterPrd.rel.split('/').pop()))
@@ -257,7 +217,7 @@ export async function evaluatePlanNextState({
       }
     : null
 
-  if (TERMINAL_PLAN_STATUSES.has(selectedDoc.status) || relDoc.startsWith('docs/archive/')) {
+  if (TERMINAL_DOC_STATUSES.has(selectedDoc.status) || relDoc.startsWith('docs/archive/')) {
     return {
       ok: true,
       phase: 'terminal-archived',
@@ -340,7 +300,7 @@ export async function evaluatePlanNextState({
       : 'Todo 自审通过（Case 3 无需 Critique）：派发独立 implementer 子代理进隔离 worktree 启动实施。'
     command = planOnly
       ? 'node ".agents/skills/dev-flow/scripts/flow.mjs" next'
-      : `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${effTask ?? 'task'} --case 3 --todo "${relDoc}"`
+      : formatFlowStartCommand({ taskId: effTask ?? 'task', caseType: 3, todo: relDoc })
   } else if (stopLossActive) {
     phase = 'stop-loss'
     ownerRole = 'human'
@@ -413,7 +373,12 @@ export async function evaluatePlanNextState({
     nextAction = selectedDoc.kind === 'prd' && masterPrdInfo && childSlices.length === 0
       ? '总控 PRD 已就绪，请为下一切片创建 SPEC+Todo，或启动对应切片隔离实现。'
       : '规划已批准，移交独立 implementer 子代理在隔离 worktree 内开工实现并完成 verify/submit。'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${effTask ?? 'task'} --case ${selectedDoc.kind === 'todo' ? 3 : 4}${selectedDoc.kind === 'spec' ? ` --spec "${relDoc}"` : ''}`
+    command = formatFlowStartCommand({
+      taskId: effTask ?? 'task',
+      caseType: selectedDoc.kind === 'todo' ? 3 : 4,
+      spec: selectedDoc.kind === 'spec' ? relDoc : null,
+      todo: selectedDoc.kind === 'todo' ? relDoc : null,
+    })
   }
 
   const docMut = evaluateMutability({

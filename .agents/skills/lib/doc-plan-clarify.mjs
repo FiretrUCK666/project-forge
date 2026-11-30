@@ -13,8 +13,10 @@ import {
   parseDocFrontmatter, updateDocFrontmatter,
 } from './docs.mjs'
 import { posixPath, readTextSafe, writeAtomic } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import { evaluateMutability } from './mutability.mjs'
 import { DECIDED_RE, RISK_NON_DECISION_HEADING_RE } from './pending-decisions.mjs'
+import { resolveExplicitDoc } from './plan-index.mjs'
 import { refreshVisualBriefForDoc } from './visual-brief.mjs'
 
 const CLARIFY_PENDING_HEADING_RE = /^#{2,4}\s*(?:[一二三四五六七八九十百]+[、.]\s*)?([^\n]*)$/
@@ -139,14 +141,12 @@ export function resolvePendingSectionItems(lines, { question, decision, today, b
 
   if (resolvedCount === 0) {
     const inlineIdx = []
-    let inFence = false
-    for (let i = 0; i < lines.length; i += 1) {
-      if (/^\s*(?:```|~~~)/.test(lines[i])) { inFence = !inFence; continue }
-      if (inFence || covered.has(i)) continue
-      const trimmed = lines[i].trim()
+    for (const info of scanLines(lines.join('\n'))) {
+      if (info.inFence || covered.has(info.index)) continue
+      const trimmed = info.line.trim()
       if (!trimmed || /^\s*(?:>|<!--)/.test(trimmed) || /^---+$/.test(trimmed)) continue
       if (DECIDED_RE.test(trimmed) && !CLARIFY_INLINE_UNRESOLVED_RE.test(trimmed)) continue
-      if (CLARIFY_INLINE_UNRESOLVED_RE.test(trimmed)) inlineIdx.push(i)
+      if (CLARIFY_INLINE_UNRESOLVED_RE.test(trimmed)) inlineIdx.push(info.index)
     }
     const targets = qNorm ? inlineIdx.filter((idx) => matchesQ(lines[idx])) : (inlineIdx.length === 1 ? inlineIdx : [])
     for (const idx of targets) {
@@ -248,13 +248,21 @@ export function clarifyDoc({
   criterion = '', dropCriterion = '', reason = '',
 }) {
   if (!file) throw new Error('clarify 需要 --file <docPath>')
-  const abs = resolve(repoRoot, file)
+  let effectiveRoot = repoRoot
+  let abs = resolve(repoRoot, file)
+  if (!existsSync(abs)) {
+    const hit = resolveExplicitDoc(repoRoot, mainRoot, file)
+    if (hit?.abs && existsSync(hit.abs)) {
+      effectiveRoot = hit.root ?? repoRoot
+      abs = hit.abs
+    }
+  }
   if (!existsSync(abs)) throw new Error(`找不到文档：${file}`)
   const raw = readTextSafe(abs)
   if (raw === undefined) throw new Error(`无法读取文本文件：${file}`)
 
   const norm = raw.replace(/\r\n/g, '\n')
-  const relFile = posixPath(relative(repoRoot, abs))
+  const relFile = posixPath(relative(effectiveRoot, abs))
   const fmCheck = parseDocFrontmatter(norm)
   const docKind = detectKindFromPath(relFile, fmCheck.data)
   const mut = evaluateMutability({
@@ -310,7 +318,7 @@ export function clarifyDoc({
     let visualBrief = null
     try {
       visualBrief = refreshVisualBriefForDoc({
-        mainRoot, workRoot: repoRoot, file: relFile, taskId: fmCheck.data?.task_id ?? null,
+        mainRoot, workRoot: effectiveRoot, file: relFile, taskId: fmCheck.data?.task_id ?? null,
         addedDecision: `Dropped ${targetCid}: ${String(reason).trim()}`,
       })?.summary ?? null
     } catch { /* non-fatal */ }
@@ -382,7 +390,7 @@ export function clarifyDoc({
   let visualBrief = null
   try {
     visualBrief = refreshVisualBriefForDoc({
-      mainRoot, workRoot: repoRoot, file: relFile, taskId: fm.data?.task_id ?? fmCheck.data?.task_id ?? null,
+      mainRoot, workRoot: effectiveRoot, file: relFile, taskId: fm.data?.task_id ?? fmCheck.data?.task_id ?? null,
       addedDecision: `${qText}${String(decision).trim()}`,
     })?.summary ?? null
   } catch { /* non-fatal */ }

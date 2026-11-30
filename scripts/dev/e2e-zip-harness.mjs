@@ -277,7 +277,7 @@ async function runScenarioD(pkgRoot, sandbox, env) {
   if (!nextD1.reviewToken) throw new Error(`Scenario D1 missing reviewToken after explore: ${JSON.stringify(nextD1)}`)
   assertOk(runNodeScript(revD1, ['record', '--task', 'd1', '--round', '1', '--verdict', 'pass', '--reviewer-id', 'rev-d1',
     '--review-token', nextD1.reviewToken, '--evidence', 'E2E 实测：门禁已跑，输出符合预期'], repoD1, env), 'Scenario D1 review pass')
-  assertOk(runNodeScript(flowD1, ['merge', '--task', 'd1'], repoD1, env), 'Scenario D1 merge')
+  assertOk(runNodeScript(flowD1, ['merge', '--task', 'd1', '--agent', 'rev-d1'], repoD1, env), 'Scenario D1 merge')
   cleanupWithHash(flowD1, 'd1', repoD1, env, 'Scenario D1 cleanup')
 
   // D2: generic-git 在核不到远端事实时阻断，人类签字才放行
@@ -308,8 +308,8 @@ async function runScenarioD(pkgRoot, sandbox, env) {
   assertOk(runNodeScript(flowD2, ['verify', '--task', 'd2', '--mode', 'full'], wtD2, env), 'Scenario D2 verify')
   assertOk(runNodeScript(flowD2, ['submit', '--task', 'd2', '--agent', 'alice'], wtD2, env), 'Scenario D2 submit')
   assertOk(await recordWithToken(flowD2, revD2, 'd2', repoD2, env, ['--round', '1', '--verdict', 'pass', '--reviewer-id', 'rev-d2']), 'Scenario D2 review pass')
-  assertBlocked(runNodeScript(flowD2, ['merge', '--task', 'd2'], repoD2, env), 'BLOCKED_', 'Scenario D2 generic-git unconfirmed merge')
-  assertOk(runNodeScript(flowD2, ['merge', '--task', 'd2', '--human-approved', '--reason', '远端是不可达的内网仓，已在别处人工核对合并结果'], repoD2, env), 'Scenario D2 generic-git human-approved')
+  assertBlocked(runNodeScript(flowD2, ['merge', '--task', 'd2', '--agent', 'rev-d2'], repoD2, env), 'BLOCKED_', 'Scenario D2 generic-git unconfirmed merge')
+  assertOk(runNodeScript(flowD2, ['merge', '--task', 'd2', '--agent', 'rev-d2', '--human-approved', '--reason', '远端是不可达的内网仓，已在别处人工核对合并结果'], repoD2, env), 'Scenario D2 generic-git human-approved')
 }
 
 async function runScenarioE(pkgRoot, sandbox, env) {
@@ -476,7 +476,7 @@ async function runScenarioG(pkgRoot, sandbox, env) {
   assertOk(runNodeScript(flowG, ['verify', '--task', 'ta', '--mode', 'gate'], wtA, env), 'Scenario G verify ta')
   assertOk(runNodeScript(flowG, ['submit', '--task', 'ta', '--agent', 'alice'], wtA, env), 'Scenario G submit ta')
   assertOk(await recordWithToken(flowG, revG, 'ta', repoG, env, ['--round', '1', '--verdict', 'pass', '--reviewer-id', 'rev-g']), 'Scenario G review ta')
-  const mq = runNodeScript(flowG, ['batch', 'merge-queue', '--tasks', 'ta', '--json'], repoG, env)
+  const mq = runNodeScript(flowG, ['batch', 'merge-queue', '--tasks', 'ta', '--agent', 'rev-g', '--json'], repoG, env)
   assertOk(mq, 'Scenario G merge-queue ta')
   if (JSON.parse(mq.stdout).processed?.[0]?.status !== 'merged') throw new Error(`Scenario G merge-queue failed: ${mq.stdout}`)
 }

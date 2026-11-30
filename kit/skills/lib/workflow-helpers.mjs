@@ -262,12 +262,78 @@ export function analyzeIssueDependencies(issueItems = []) {
   }
 }
 
+/** 单源构造 `flow.mjs start` 指引命令，统一附带 `--agent` 避免缺参撞墙。 */
+export function formatFlowStartCommand({
+  taskId = '<id>', caseType = null, slug = null, spec = null, todo = null, prd = null,
+  agent = '<implId>', extraFlags = '',
+} = {}) {
+  const parts = ['node ".agents/skills/dev-flow/scripts/flow.mjs" start', `--task ${taskId || '<id>'}`]
+  if (slug) parts.push(`--slug ${slug}`)
+  if (caseType !== null && caseType !== undefined && caseType !== '') parts.push(`--case ${caseType}`)
+  if (spec) parts.push(`--spec "${spec}"`)
+  if (todo) parts.push(`--todo "${todo}"`)
+  if (prd) parts.push(`--prd "${prd}"`)
+  if (extraFlags && String(extraFlags).trim()) parts.push(String(extraFlags).trim())
+  parts.push(`--agent ${agent || '<implId>'}`)
+  return parts.join(' ')
+}
+
+/** 依 Dev Profile 与任务档位推导首档必需 `verify --mode`。 */
+export function resolveFirstVerifyMode(profile = {}, ledger = {}) {
+  const caseNum = Number(ledger?.caseType ?? 3)
+  if (caseNum >= 4 || ledger?.riskTier === 'high') {
+    if (profile?.mergeGate && profile.mergeGate !== 'none') return 'gate'
+    if (profile?.fullTest && profile.fullTest !== 'none') return 'full'
+  }
+  if (profile?.fullTest && profile.fullTest !== 'none') return 'full'
+  if (profile?.mergeGate && profile.mergeGate !== 'none') return 'gate'
+  return 'quick'
+}
+
+const VERIFY_TIER_RANK = Object.freeze({ quick: 1, smoke: 2, full: 3, gate: 4 })
+
+/** 单源推导 `flow.mjs verify` 通过后的下一步（沙箱 -> `promote`，外环缺档 -> `verify --mode`，齐备 -> `submit`）。 */
+export function buildPostVerifyNextSteps({
+  taskId, ledger = {}, policy = {}, evidence = {}, currentHead = null,
+  visualFilesChanged = [], empiricalVisualCheckRequired = false, isInner = false,
+} = {}) {
+  if (ledger?.sandboxMode === true || isInner === true) {
+    return [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${taskId}` }]
+  }
+  const gates = evidence?.gates ?? {}
+  const isGateOk = (name) => {
+    const g = gates[name]
+    if (!g || g.exitCode !== 0 || g.partial) return false
+    return !currentHead || !g.headSha || g.headSha === currentHead
+  }
+  const maxRank = Object.keys(VERIFY_TIER_RANK).reduce((m, k) => (isGateOk(k) ? Math.max(m, VERIFY_TIER_RANK[k]) : m), 0)
+  const reqGates = Array.isArray(policy?.requiredGates) ? policy.requiredGates : []
+  const missingTier = reqGates.find((tier) => (VERIFY_TIER_RANK[tier] ?? 1) > maxRank) ?? null
+  if (missingTier) {
+    return [{ skill: 'dev-flow', text: `当前还缺 ${missingTier} 档必过实证门禁，请继续运行：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${missingTier}` }]
+  }
+  const hasSmoke = Boolean(evidence?.smokeVerifiedOnHead || isGateOk('smoke'))
+  const hasE2eObs = Boolean(
+    (evidence?.e2eObservation && (!currentHead || !evidence.e2eObservation.headSha || evidence.e2eObservation.headSha === currentHead))
+    || (ledger?.visualCheckEvidence && (!currentHead || ledger.visualVerifiedHead === currentHead)),
+  )
+  if (policy?.smokeRequired && (!hasSmoke || !hasE2eObs)) {
+    return [{ skill: 'dev-flow', text: `检测到运行时改动（smokeRequired=true）：请核验实际运行输出/状态并补充 --e2e-evidence "<观察结论>"：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode smoke --e2e-evidence "<运行观察>"` }]
+  }
+  if (empiricalVisualCheckRequired && ledger?.visualVerifiedHead !== currentHead) {
+    return [{ skill: 'dev-flow', text: `检测到 UI/视觉改动（${visualFilesChanged.slice(0, 5).join(', ')}）：请核验实际渲染、交互与浅深色截图后补 --artifact "<真实非空产物路径>" --e2e-evidence "<渲染与交互观察>"（无渲染环境时用 --visual-blocked-reason "<阻塞原因>"）。` }]
+  }
+  const rawAgent = String(ledger?.claimedBy ?? ledger?.implementerId ?? '<implId>').trim()
+  const submitAgent = /[\s"']/.test(rawAgent) && !/^<[^>]+>$/.test(rawAgent) ? JSON.stringify(rawAgent) : (rawAgent || '<implId>')
+  return [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${taskId} --agent ${submitAgent}` }]
+}
+
 /** 构造 `flow.mjs submit` 结束时的下一步唯一合法动作（未装配 dev-review 时不引导 review-pack.mjs）。 */
 export function buildSubmitNextSteps({ taskId, role, policy, nextRound = 1, hasDevReview = true } = {}) {
   if (hasDevReview && policy?.independentReviewRequired !== false) {
     return [{
-      skill: 'dev-review',
-      text: `【须派发独立审查子代理/新会话，严禁在当前实现上下文自跑】node ".agents/skills/dev-review/scripts/review-pack.mjs" --task ${taskId} --round ${nextRound}`,
+      skill: 'dev-flow',
+      text: `【须派发独立审查子代理/新会话，严禁在当前实现上下文自跑】node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${taskId} --handoff`,
     }]
   }
   if (role === 'contributor-fork') {

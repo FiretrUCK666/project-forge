@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { survey } from './survey.mjs'
-import { flushAndExit, isMainModule, readJsonSafe, readTextSafe } from './lib/text.mjs'
+import { flushAndExit, formatEngineCommand, isMainModule, quoteCliArg, readJsonSafe, readTextSafe } from './lib/text.mjs'
 import { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, measureAgentsBytes, parseMarkers } from './lib/protocol.mjs'
 import { CLAIM_IDS, verifyClaims } from './lib/claims.mjs'
 import { hasIntentRoutingEntry, inspectKitManifestForReview, validateDevProfileRegion } from './lib/agents-sections.mjs'
@@ -330,9 +330,10 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         if (kitInstalled) {
           const parsedProfile = parseAgentsProfile(root)
           if (!parsedProfile.hasDevProfile) {
+            const qt = quoteCliArg(root)
             const composeCmd = (facts.docs.agentsMarkers?.regions?.length ?? 0) === 0
-              ? 'node scripts/compose-agents.mjs . --upgrade'
-              : 'node scripts/compose-agents.mjs .'
+              ? formatEngineCommand('compose-agents.mjs', [qt, '--upgrade'])
+              : formatEngineCommand('compose-agents.mjs', [qt])
             add(finding('missing', 'agents', 'agents.handwritten-missing-dev-profile',
               `${facts.docs.agents.file} 为手写契约且已装配 \`.agents/skills/\`，但缺少有效 Dev Profile——`
               + `本地技能需要读取 quick-test / full-test / smoke-verify / merge-gate（或显式 none）；请补齐 \`## Dev Profile\` 块或运行 \`${composeCmd}\` 无损追加模板受管区`, {
@@ -373,9 +374,10 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
       || (facts.kit?.installedSkills?.length ?? 0) > 0,
     )
     if (kitPresentForRouting && !decisions.has('no-kit') && !hasIntentRoutingEntry(agentsText)) {
+      const qt = quoteCliArg(root)
       const routingCmd = (facts.docs.agentsMarkers?.regions?.length ?? 0) === 0
-        ? 'node scripts/compose-agents.mjs . --upgrade'
-        : 'node scripts/compose-agents.mjs .'
+        ? formatEngineCommand('compose-agents.mjs', [qt, '--upgrade'])
+        : formatEngineCommand('compose-agents.mjs', [qt])
       add(finding('missing', 'agents', 'agents.missing-intent-routing',
         `${facts.docs.agents.file} 缺少意图路由入口（已装配 \`.agents/skills/\`，但既无受管「意图路由」区间也无 \`.agents/skills/\` 技能指针）——请运行 \`${routingCmd}\` 或补齐紧凑路由入口`, {
           ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
@@ -492,23 +494,24 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
   if ((facts.scale.effectiveFiles ?? 0) > 0 && !decisions.has('no-kit')) {
     const kit = facts.kit
     const kState = inspectKitManifestForReview(root, kit)
+    const equipCmd = formatEngineCommand('equip.mjs', [quoteCliArg(root)])
     if (kState.state === 'absent') {
       add(finding('notice', 'kit', 'kit.missing',
-        '还没有配备 `.agents/skills/` 开发技能套件——可运行 `node scripts/equip.mjs .` 装配并跟踪清单', {
+        `还没有配备 \`.agents/skills/\` 开发技能套件——可运行 \`${equipCmd}\` 装配并跟踪清单`, {
           decision: 'no-kit',
         }))
     } else if (kState.state === 'corrupted') {
       add(finding('missing', 'kit', 'kit.drifted',
-        `受管 \`.agents/skills/\` 套件异常（${kit.manifestPath} JSON 损坏或结构无效）——请运行 \`node scripts/equip.mjs .\` 修复`))
+        `受管 \`.agents/skills/\` 套件异常（${kit.manifestPath} JSON 损坏或结构无效）——请运行 \`${equipCmd}\` 修复`))
     } else if (kState.missingFiles.length > 0) {
       add(finding('missing', 'kit', 'kit.drifted',
-        `受管 \`.agents/skills/\` 套件异常（缺失托管文件：${kState.missingFiles.slice(0, 4).join('、')}）——请运行 \`node scripts/equip.mjs .\` 修复`))
+        `受管 \`.agents/skills/\` 套件异常（缺失托管文件：${kState.missingFiles.slice(0, 4).join('、')}）——请运行 \`${equipCmd}\` 修复`))
     } else if (kState.modifiedFiles.length > 0 || kState.versionMismatch) {
       const reasons = []
       if (kState.versionMismatch) reasons.push(`清单版本 ${kState.forgeVersion} 与当前工具版本不一致`)
       if (kState.modifiedFiles.length > 0) reasons.push(`${kState.modifiedFiles.length} 个文件被本地修改（${kState.modifiedFiles.slice(0, 3).join('、')}）`)
       add(finding('notice', 'kit', 'kit.drifted',
-        `受管 \`.agents/skills/\` 存在漂移（${reasons.join('；')}）——可运行 \`node scripts/equip.mjs .\` 做无损升级或 \`--adopt-custom\` 豁免`))
+        `受管 \`.agents/skills/\` 存在漂移（${reasons.join('；')}）——可运行 \`${equipCmd}\` 做无损升级或 \`--adopt-custom\` 豁免`))
     } else {
       const extraNote = kState.customCount > 0 ? `，已豁免定制 ${kState.customCount} 项` : ''
       add(finding('ok', 'kit', 'kit.ready',

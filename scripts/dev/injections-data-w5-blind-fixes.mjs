@@ -61,8 +61,8 @@ export const INJECTIONS_W5_BLIND_FIXES = [
     what: 'C4: workflow-helpers.mjs 摘除 buildSubmitNextSteps 的独立审查角色交接硬提示',
     file: 'kit/skills/lib/workflow-helpers.mjs',
     alsoDropIn: ['.agents/skills/lib/workflow-helpers.mjs'],
-    from: "      text: `【须派发独立审查子代理/新会话，严禁在当前实现上下文自跑】node \".agents/skills/dev-review/scripts/review-pack.mjs\" --task ${taskId} --round ${nextRound}`,",
-    to: "      text: `node \".agents/skills/dev-review/scripts/review-pack.mjs\" --task ${taskId} --round ${nextRound}`,",
+    from: "      text: `【须派发独立审查子代理/新会话，严禁在当前实现上下文自跑】node \".agents/skills/dev-flow/scripts/flow.mjs\" next --task ${taskId} --handoff`,",
+    to: "      text: `node \".agents/skills/dev-flow/scripts/flow.mjs\" next --task ${taskId} --handoff`,",
     expect: 'W5 C4',
   },
   {

@@ -15,7 +15,7 @@ import { EXIT } from './exit-codes.mjs'
 import { FEATURE_MAP_REL, readFeatureMapStatus } from './feature-map.mjs'
 import { computeFeatureMapFingerprint } from './feature-map-graph.mjs'
 import { posixPath, readTextSafe, writeAtomic } from './git.mjs'
-import { listTaskLedgers } from './ledger.mjs'
+import { TERMINAL_TASK_STATUSES, listTaskLedgers } from './ledger.mjs'
 import { analyzePendingDecisions } from './pending-decisions.mjs'
 import { indexPlanDocs, isPlanDocApproved } from './plan-index.mjs'
 import { readSessionState, setTopicBriefKey } from './session-state.mjs'
@@ -79,8 +79,6 @@ export {
   sanitizeBriefKey,
   stagePrototypeAttachment,
 }
-
-const TERMINAL_TASK_STATUSES = new Set(['cleaned', 'aborted'])
 
 /** 融合主文档生命周期（spec > prd > todo）、账本状态与人类 confirmedState，消除已批准/实施中 SPEC 错标草稿。 */
 export function resolveBriefVerdictMeta({ relevantDocs = [], ledger = null, confirmedState = 'draft' } = {}) {

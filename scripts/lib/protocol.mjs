@@ -343,8 +343,8 @@ export const KIT_SKILLS = getKitSkills()
 /** macOS Finder / 归档器常见元数据条目名，跨全链路扫描与打包校验统一过滤。 */
 export { isMacMetadataName as isMacOsMetadata, isMacOsJunkPath as isMacOsMetadataPath }
 
-/** 受管套件清单相对路径。 */
-export const PF_MANIFEST_REL = '.agents/skills/.pf-manifest.json'
+/** 受管套件清单相对路径（复用 kit/skills/lib/tool-owned.mjs 单源）。 */
+export { PF_MANIFEST_REL } from '../../kit/skills/lib/tool-owned.mjs'
 
 /** 对外产物层严禁出现的非 GitHub 托管平台或旧式版本库字样（多方言内核路径按 `MULTI_FORGE_CORE_RE` 隔离豁免）。 */
 export const FORBIDDEN_PLATFORM_RE = new RegExp(

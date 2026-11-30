@@ -16,9 +16,9 @@ import { join } from 'node:path'
 
 import { gitLsFilesTextAndCode, readTextSafe } from './git.mjs'
 import { resolveDocRequirements } from './doc-requirements.mjs'
-import { tddDropSections } from './tdd-shape.mjs'
+import { isProfileExplicitNone, parseAgentsProfile } from './profile.mjs'
+import { detectTddShapes, tddDropSections } from './tdd-shape.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
-import { detectTddShapes } from './tdd-shape.mjs'
 
 /** 清单文件 -> 生态。顺序即判定优先级：一个仓可以同时命中多个。 */
 const MANIFEST_ECOSYSTEM = Object.freeze([
@@ -90,23 +90,15 @@ function readRuntimeRequirement(root, kind, manifestRel = null) {
   return null
 }
 
-/** 从 `AGENTS.md` 的 Dev Profile 里读命令。读不到返回空对象。 */
+/** 从 `AGENTS.md` 的 Dev Profile 里读命令（委托单源 `parseAgentsProfile`，兼容 CRLF 与显式 none）。 */
 function readProfileCommands(root) {
-  const agents = existsSync(join(root, 'AGENTS.md')) ? readTextSafe(join(root, 'AGENTS.md')) : null
-  if (!agents) return {}
-  const block = /```yaml\n([\s\S]*?)```/.exec(agents)
-  if (!block) return {}
+  if (!existsSync(join(root, 'AGENTS.md'))) return {}
+  const profile = parseAgentsProfile(root)
+  const declared = new Set(profile.declaredProfileKeys ?? [])
   const out = {}
-  for (const line of block[1].split('\n')) {
-    const m = /^([a-z-]+):\s*(.+)$/.exec(line.trim())
-    if (!m) continue
-    const key = m[1]
-    const val = m[2].trim()
-    if (!val || val === 'none') continue
-    if (key === 'quick-test') out.test = val
-    else if (key === 'full-test') out['full-test'] = val
-    else if (key === 'smoke-verify') out.smoke = val
-  }
+  if (declared.has('quick-test') && profile.quickTest && !isProfileExplicitNone(profile, 'quick-test')) out.test = profile.quickTest
+  if (declared.has('full-test') && profile.fullTest && !isProfileExplicitNone(profile, 'full-test')) out['full-test'] = profile.fullTest
+  if (declared.has('smoke-verify') && profile.smokeVerify && !isProfileExplicitNone(profile, 'smoke-verify')) out.smoke = profile.smokeVerify
   return out
 }
 

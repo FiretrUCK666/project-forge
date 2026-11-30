@@ -188,6 +188,7 @@ export const GITHUB_PROVIDER = Object.freeze({
   defaultApiBase: 'https://api.github.com',
   defaultWebHost: 'github.com',
   issueWebPathSegment: '/issues/',
+  blobWebPathSegment: '/blob/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: false,
   unfurlsBareIssueUrl: true,
@@ -224,6 +225,7 @@ export const GITLAB_PROVIDER = Object.freeze({
   defaultApiBase: 'https://gitlab.com/api/v4',
   defaultWebHost: 'gitlab.com',
   issueWebPathSegment: '/-/issues/',
+  blobWebPathSegment: '/-/blob/',
   selfHostedIssueWebPathSegment: '/issues/',
   supportsAlphanumericIssueId: false,
   unfurlsBareIssueUrl: false,
@@ -260,6 +262,7 @@ export const GITCODE_PROVIDER = Object.freeze({
   defaultApiBase: 'https://gitcode.com/api/v4',
   defaultWebHost: 'gitcode.com',
   issueWebPathSegment: '/issues/',
+  blobWebPathSegment: '/blob/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: false,
   unfurlsBareIssueUrl: false,
@@ -296,6 +299,7 @@ export const GITEE_PROVIDER = Object.freeze({
   defaultApiBase: 'https://gitee.com/api/v5',
   defaultWebHost: 'gitee.com',
   issueWebPathSegment: '/issues/',
+  blobWebPathSegment: '/blob/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: true,
   unfurlsBareIssueUrl: false,
@@ -332,6 +336,7 @@ export const GITEA_PROVIDER = Object.freeze({
   defaultApiBase: 'https://codeberg.org/api/v1',
   defaultWebHost: 'codeberg.org',
   issueWebPathSegment: '/issues/',
+  blobWebPathSegment: '/src/branch/',
   selfHostedIssueWebPathSegment: null,
   supportsAlphanumericIssueId: false,
   unfurlsBareIssueUrl: false,
@@ -371,6 +376,7 @@ export function registerHostingProvider(provider) {
     defaultApiBase: provider.defaultApiBase ?? null,
     defaultWebHost: provider.defaultWebHost ?? null,
     issueWebPathSegment: provider.issueWebPathSegment ?? null,
+    blobWebPathSegment: provider.blobWebPathSegment ?? null,
     selfHostedIssueWebPathSegment: provider.selfHostedIssueWebPathSegment ?? null,
     supportsAlphanumericIssueId: Boolean(provider.supportsAlphanumericIssueId),
     unfurlsBareIssueUrl: Boolean(provider.unfurlsBareIssueUrl),
@@ -692,40 +698,59 @@ function encodeWebUrlChars(rawUrl) {
   ))
 }
 
+function resolveProviderWebBase({ providerId = null, repoSlug = null, targetRepo = null, host = null, port = null, targetUrl = null, apiBaseUrl = null } = {}) {
+  const pid = String(providerId ?? '').trim().toLowerCase()
+  if (!pid || pid === 'none' || pid === 'generic-git') return null
+  const provider = getHostingProvider(pid)
+  if (!provider) return null
+  const cleanSlug = String(repoSlug ?? targetRepo ?? '').trim().replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '')
+  if (!cleanSlug || !cleanSlug.includes('/') || /\s/.test(cleanSlug)) return null
+  const rawTargetUrl = String(targetUrl ?? '').trim()
+  const rawApiBase = String(apiBaseUrl ?? '').trim()
+  const targetExt = rawTargetUrl ? extractHostAndPath(rawTargetUrl) : null
+  const apiExt = rawApiBase ? extractHostAndPath(rawApiBase) : null
+  const rawHost = String(host ?? '').trim() || targetExt?.host || apiExt?.host || provider.defaultWebHost || ''
+  const cleanHost = rawHost.toLowerCase().replace(/^(?:www\.|ssh\.|api\.)/, '')
+  if (!cleanHost || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:]+\])$/i.test(cleanHost)) return null
+  const isHttpTarget = /^https?:\/\//i.test(rawTargetUrl)
+  const rawPort = isHttpTarget ? String(port ?? targetExt?.port ?? '').trim() : (!rawTargetUrl && apiExt?.port ? String(apiExt.port).trim() : '')
+  const scheme = isLanHost(cleanHost) && /^http:\/\//i.test(rawTargetUrl || rawApiBase) ? 'http' : 'https'
+  const cleanPort = /^\d+$/.test(rawPort) && !((scheme === 'http' && rawPort === '80') || (scheme === 'https' && rawPort === '443')) ? rawPort : ''
+  const hostWithPort = cleanPort ? `${cleanHost}:${cleanPort}` : cleanHost
+  const isDefaultHost = Boolean(provider.defaultWebHost && cleanHost === provider.defaultWebHost.toLowerCase())
+  return { provider, baseUrl: `${scheme}://${hostWithPort}/${cleanSlug}`, isDefaultHost }
+}
+
+function encodeWebPathSegments(raw) {
+  const clean = String(raw ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  if (!clean || /[\x00-\x1f\x7f]/.test(clean)) return ''
+  const segs = clean.split('/').filter(Boolean)
+  if (segs.length === 0 || segs.some((s) => s === '.' || s === '..')) return ''
+  return segs.map((s) => encodeURIComponent(s)).join('/')
+}
+
+/** 跨 5 托管平台单源构造可点击仓库文件 `blob/<ref>/<path>` Web URL；本地/通用仓或缺 ref 时返回 `null`。 */
+export function buildRepoFileWebUrl({ ref = '', filePath = '', ...baseOpts } = {}) {
+  const base = resolveProviderWebBase(baseOpts)
+  if (!base?.provider?.blobWebPathSegment) return null
+  const encRef = encodeWebPathSegments(ref)
+  const encFile = encodeWebPathSegments(filePath)
+  if (!encRef || !encFile) return null
+  return encodeWebUrlChars(`${base.baseUrl}${base.provider.blobWebPathSegment}${encRef}/${encFile}`)
+}
+
 /**
- * 跨 5 托管平台单源构造可点击工单 Web URL（严守协议/端口/自建路径与 Gitee ident 边界）：
- * - 优先 `explicitUrl`（仅放行合法 `http(s)://`，排除 `local-issue://` 等非 Web 协议）；
- * - 自建非默认主机若声明 `selfHostedIssueWebPathSegment` 则使用 `/issues/`（兼容旧版自建实例与新版 301）；
- * - 仅当 `targetUrl` 为 `http(s)://` 时继承显式端口，绝不继承 `ssh://` 端口；
- * - 字母数字工单平台缺 `explicitUrl` 与合法 `ident` 时返回 `null` 优雅降级，绝不合成 404 假数字链。
+ * 跨 5 托管平台单源构造可点击工单 Web URL（严守协议/端口/自建路径与 Gitee ident 边界）。
  */
-export function buildIssueWebUrl({
-  providerId = null,
-  repoSlug = null,
-  targetRepo = null,
-  number = null,
-  ident = null,
-  host = null,
-  port = null,
-  targetUrl = null,
-  apiBaseUrl = null,
-  explicitUrl = null,
-} = {}) {
+export function buildIssueWebUrl({ number = null, ident = null, explicitUrl = null, ...baseOpts } = {}) {
   const rawExplicit = String(explicitUrl ?? '').trim()
   if (rawExplicit && !/[\x00-\x1f\x7f]/.test(rawExplicit) && /^https?:\/\/[^/\s]+(?:\/.*)?$/i.test(rawExplicit)) {
     return encodeWebUrlChars(rawExplicit)
   }
-
-  const pid = String(providerId ?? '').trim().toLowerCase()
-  if (!pid || pid === 'none' || pid === 'generic-git') return null
-  const provider = getHostingProvider(pid)
-  if (!provider || !provider.issueWebPathSegment) return null
-
-  const cleanSlug = String(repoSlug ?? targetRepo ?? '').trim().replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '')
-  if (!cleanSlug || !cleanSlug.includes('/') || /\s/.test(cleanSlug)) return null
-
+  const base = resolveProviderWebBase(baseOpts)
+  if (!base?.provider?.issueWebPathSegment) return null
   let issueSegment = ''
-  if (provider.supportsAlphanumericIssueId === true) {
+  if (base.provider.supportsAlphanumericIssueId === true) {
     const cleanIdent = String(ident ?? '').trim()
     if (!VALID_ALNUM_ISSUE_IDENT_RE.test(cleanIdent)) return null
     issueSegment = cleanIdent
@@ -734,27 +759,8 @@ export function buildIssueWebUrl({
     if (!Number.isInteger(n) || n <= 0) return null
     issueSegment = String(n)
   }
-
-  const rawTargetUrl = String(targetUrl ?? '').trim()
-  const rawApiBase = String(apiBaseUrl ?? '').trim()
-  const targetExt = rawTargetUrl ? extractHostAndPath(rawTargetUrl) : null
-  const apiExt = rawApiBase ? extractHostAndPath(rawApiBase) : null
-  const rawHost = String(host ?? '').trim() || targetExt?.host || apiExt?.host || provider.defaultWebHost || ''
-  const cleanHost = rawHost.toLowerCase().replace(/^(?:www\.|ssh\.|api\.)/, '')
-  if (!cleanHost) return null
-
-  const isHttpTarget = /^https?:\/\//i.test(rawTargetUrl)
-  const rawPort = isHttpTarget
-    ? String(port ?? targetExt?.port ?? '').trim()
-    : (!rawTargetUrl && apiExt?.port ? String(apiExt.port).trim() : '')
-  const scheme = isLanHost(cleanHost) && /^http:\/\//i.test(rawTargetUrl || rawApiBase) ? 'http' : 'https'
-  const cleanPort = /^\d+$/.test(rawPort) && !((scheme === 'http' && rawPort === '80') || (scheme === 'https' && rawPort === '443'))
-    ? rawPort
-    : ''
-  const hostWithPort = cleanPort ? `${cleanHost}:${cleanPort}` : cleanHost
-  const isDefaultHost = Boolean(provider.defaultWebHost && cleanHost === provider.defaultWebHost.toLowerCase())
-  const pathSeg = (!isDefaultHost && provider.selfHostedIssueWebPathSegment)
-    ? provider.selfHostedIssueWebPathSegment
-    : provider.issueWebPathSegment
-  return encodeWebUrlChars(`${scheme}://${hostWithPort}/${cleanSlug}${pathSeg}${issueSegment}`)
+  const pathSeg = (!base.isDefaultHost && base.provider.selfHostedIssueWebPathSegment)
+    ? base.provider.selfHostedIssueWebPathSegment
+    : base.provider.issueWebPathSegment
+  return encodeWebUrlChars(`${base.baseUrl}${pathSeg}${issueSegment}`)
 }

@@ -166,12 +166,12 @@ export function registerCriteriaProjectionCases(cases) {
       if (byStage[st].rows.some((r) => r.checkboxChecked || r.reviewStatus !== 'PENDING')) {
         return `${st} 态未审先勾或非 PENDING：${JSON.stringify(byStage[st].rows)}`
       }
-      if (byStage[st].summaryLine.includes('已完成')) {
-        return `${st} 态不应出现「已完成」：${byStage[st].summaryLine}`
+      if (/(?<!实施自检)已完成/.test(byStage[st].summaryLine)) {
+        return `${st} 态不应宣称条款「已完成」：${byStage[st].summaryLine}`
       }
     }
-    if (byStage.submitted.summaryLine !== '实施自检 3/3 · 待独立审查'
-      || byStage.reworked.summaryLine !== '实施自检 3/3 · 待独立复审（Round 2）') {
+    if (byStage.submitted.summaryLine !== '独立审查待验 0/3（实施自检已完成，审查通过后自动勾选）'
+      || byStage.reworked.summaryLine !== '独立审查待验 0/3（Round 2，实施自检已完成，审查通过后自动勾选）') {
       return `submitted/reworked 口径不符：${byStage.submitted.summaryLine} | ${byStage.reworked.summaryLine}`
     }
     const chg = byStage.changes_requested
@@ -228,7 +228,7 @@ export function registerCriteriaProjectionCases(cases) {
         '```md',
         '- **验收进度**：围栏内示例绝不可改',
         '```', '',
-        '- **验收进度**：实施自检 3/3 · 待独立审查', '',
+        '- **验收进度**：独立审查待验 0/3（实施自检已完成，审查通过后自动勾选）', '',
         '- [ ] C1: 项一', '- [ ] C2: 项二', '- [ ] C3: 项三', '',
         '## 人类手写设计说明', '', '保留此段不动。', '',
         '## 自查', '', '- [x] 人工已核对生产回滚预案', '',
@@ -375,10 +375,10 @@ export function registerCriteriaProjectionCases(cases) {
         stage: 'submitted', backend: mockClient, targetRepo: 'acme/demo',
         mainRoot: dir, implRoot: dir, ledger, linkedIssues: [301], round: 1, headSha: '1111111',
       })
-      if (!prBody.includes('实施自检 3/3 · 待独立审查') || prBody.includes('3/3 已完成') || prBody.includes('- [x] C1:')) {
+      if (!prBody.includes('独立审查待验 0/3（实施自检已完成，审查通过后自动勾选）') || prBody.includes('3/3 已完成') || prBody.includes('- [x] C1:')) {
         return `阶 1 submit PR 顶部未审先全勾或标已完成：\n${prBody}`
       }
-      if (!issueBody.includes('实施自检 3/3 · 待独立审查') || issueBody.includes('- [x] C1:') || !issueBody.includes('docs/archive/specs/261130-issue301-demo-spec.md')) {
+      if (!issueBody.includes('独立审查待验 0/3（实施自检已完成，审查通过后自动勾选）') || issueBody.includes('- [x] C1:') || !issueBody.includes('docs/archive/specs/261130-issue301-demo-spec.md')) {
         return `阶 1 submit Issue 正文状态或归档路径异常：\n${issueBody}`
       }
       assertWellFormedMarkdownBody(prBody, 'E5-S1 PR')
@@ -423,9 +423,9 @@ export function registerCriteriaProjectionCases(cases) {
         mainRoot: dir, implRoot: dir, ledger, linkedIssues: [301], round: 2, headSha: '2222222',
       })
       if (!reworkPr.ok || !reworkPr.updated
-        || !prBody.includes('实施自检 3/3 · 待独立复审（Round 2）') || prBody.includes('- [x] C1:')
+        || !prBody.includes('独立审查待验 0/3（Round 2，实施自检已完成，审查通过后自动勾选）') || prBody.includes('- [x] C1:')
         || !prBody.includes('Round 2 返工待审') || !prBody.includes('手写内容不可丢失。')
-        || !issueBody.includes('实施自检 3/3 · 待独立复审（Round 2）') || issueBody.includes('- [x] C1:')) {
+        || !issueBody.includes('独立审查待验 0/3（Round 2，实施自检已完成，审查通过后自动勾选）') || issueBody.includes('- [x] C1:')) {
         return `阶 3 rework->submit 未重置 PR 上下两节与 Issue：\nPR:\n${prBody}\nISS:\n${issueBody}`
       }
 

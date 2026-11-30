@@ -197,7 +197,7 @@ export function registerStageBLoopB5Cases(cases) {
         task: 'c15-t', round: '1', verdict: 'pass', 'reviewer-id': 'rev-c15', 'review-token': tokC15, evidence: 'E2E observed OK', json: true,
       }, await resolveRepoRoots(revSlot)))
       if (passOk.res !== 0) return `有完整 E2E 观察后 pass 失败：${passOk.out} ${passOk.err}`
-      const mergeOk = await withQuietIo(() => handleMerge({ task: 'c15-t', json: true }, roots))
+      const mergeOk = await withQuietIo(() => handleMerge({ task: 'c15-t', agent: 'rev-c15', json: true }, roots))
       if (mergeOk.res.exitCode !== 0) return `c15-t merge 失败：${mergeOk.err}`
 
       // E2E 失败自动写入 signals.jsonl(e2e.runtime-fail)、脱敏 Evidence/Unknowns/NextSteps 与 escalation 建单
@@ -297,13 +297,13 @@ export function registerStageBLoopB5Cases(cases) {
         return `validatePreMergeShaAndWorktree 未拦截 evidence.headSha 篡改：${JSON.stringify(shaGateDirect)}`
       }
       writeVerificationEvidence(roots.gitDir, 'a6-t', { ...evOrig, headSha: fakeSha })
-      const mShaBad = await withQuietIo(() => handleMerge({ task: 'a6-t', json: true }, roots))
+      const mShaBad = await withQuietIo(() => handleMerge({ task: 'a6-t', agent: 'rev-a6', json: true }, roots))
       if (mShaBad.res.exitCode !== 3) return `A6 未拦截 evidence.headSha 不匹配：exit=${mShaBad.res.exitCode}`
 
       // 还原 evidence.json 后测试脏工作区阻断
       writeVerificationEvidence(roots.gitDir, 'a6-t', evOrig)
       writeFileSync(join(wt, 'dirty-untracked.tmp'), 'dirty')
-      const mDirty = await withQuietIo(() => handleMerge({ task: 'a6-t', json: true }, roots))
+      const mDirty = await withQuietIo(() => handleMerge({ task: 'a6-t', agent: 'rev-a6', json: true }, roots))
       if (mDirty.res.exitCode !== 3 || mDirty.res.code !== 'BLOCKED_DIRTY_WORKTREE') {
         return `A6 合并前未拦截脏工作区：${JSON.stringify(mDirty.res)}`
       }
@@ -318,7 +318,7 @@ export function registerStageBLoopB5Cases(cases) {
       }
 
       // 正向收尾合入
-      const mOk = await withQuietIo(() => handleMerge({ task: 'a6-t', json: true }, roots))
+      const mOk = await withQuietIo(() => handleMerge({ task: 'a6-t', agent: 'rev-a6', json: true }, roots))
       if (mOk.res.exitCode !== 0) return `A6 恢复合法态后 merge 失败：${mOk.err}`
       return true
     } finally {

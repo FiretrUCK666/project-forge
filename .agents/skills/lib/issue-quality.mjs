@@ -56,18 +56,11 @@ const CRITERIA_HEADINGS = ['验收标准', 'Acceptance Criteria', '验收']
 const OUT_OF_SCOPE_HEADINGS = ['不在本次范围', 'Out of Scope', '非目标', '本期不做', '范围外', 'Non-Goals']
 
 function stripCommentsOutsideFences(md) {
-  const lines = String(md ?? '').replace(/\r\n/g, '\n').split('\n')
   const out = []
-  let inFence = false
   let inComment = false
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      inFence = !inFence
-      out.push(line)
-      continue
-    }
-    if (inFence) { out.push(line); continue }
-    let cur = line
+  for (const info of scanLines(String(md ?? '').replace(/\r\n/g, '\n'))) {
+    if (info.inFence) { out.push(info.line); continue }
+    let cur = info.line
     if (inComment) {
       const endIdx = cur.indexOf('-->')
       if (endIdx < 0) continue
@@ -241,8 +234,14 @@ export function extractPlanDocContext(repoRoot, docPaths = [], opts = {}) {
     verifiedDocRefs.push(ref)
     const raw = readTextSafe(resolved.abs) ?? ''
     const fm = parseDocFrontmatter(raw)
-    if (!title && typeof fm.data?.title === 'string' && fm.data.title.trim()) {
-      title = fm.data.title.trim()
+    if (!title) {
+      const fmTitle = typeof fm.data?.title === 'string' ? fm.data.title.trim() : ''
+      const h1Raw = /^#\s+(.+)$/m.exec(fm.body || raw)?.[1]?.trim() ?? ''
+      const cleanedH1 = h1Raw
+        .replace(/\s*[—–-]\s*(?:功能设计规范|技术设计规范|产品需求文档|实现任务清单|任务清单|设计规范|需求文档)(?:[（(][^）)]*[）)])?\s*$/i, '')
+        .replace(/^(?:SPEC|PRD|Todo|TODO|规范|规格|任务)\s*[:：]\s*/i, '')
+        .trim()
+      title = fmTitle || cleanedH1
     }
     if (Array.isArray(fm.data?.scope_files)) {
       for (const f of fm.data.scope_files) {

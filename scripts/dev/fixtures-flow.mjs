@@ -63,11 +63,11 @@ cases.push(['flow.mjs：smoke --target 替换与缺参阻断、门禁弱化阻�
     if (vWeak.exitCode !== 0) return `verify 失败：${vWeak.exitCode}`
     await handleRecord({ task: 't-w2', round: '1', verdict: 'pass', 'no-enforce-gates': true, 'evidence': '夹具实测：命令已跑，输出符合预期', 'reviewer-id': 'rev-w2', 'review-token': await issueTokenFor(dir, 't-w2', 1) }, roots)
 
-    const mGate = await handleMerge({ task: 't-w2', json: true }, roots)
+    const mGate = await handleMerge({ task: 't-w2', agent: 'rev-w2', json: true }, roots)
     if (mGate.exitCode !== 4) return `门禁弱化改动未被 merge 拦截：exit=${mGate.exitCode}`
 
     // 3. 人工豁免 --human-approved 经临时 --detach 试合并入 main
-    const mApproved = await handleMerge({ task: 't-w2', 'human-approved': true, reason: 'human verified gate weakening', json: true }, roots)
+    const mApproved = await handleMerge({ task: 't-w2', agent: 'rev-w2', 'human-approved': true, reason: 'human verified gate weakening', json: true }, roots)
     if (mApproved.exitCode !== 0) return `--human-approved merge 失败：exit=${mApproved.exitCode}`
 
     // 4. 反面证伪：新增测试断言（非弱化）无 --human-approved 直接合并放行
@@ -81,7 +81,7 @@ cases.push(['flow.mjs：smoke --target 替换与缺参阻断、门禁弱化阻�
     const vClean = await handleVerify({ task: 't-w2-clean', mode: 'full' }, roots)
     if (vClean.exitCode !== 0) return `clean verify 失败：${vClean.exitCode}`
     await handleRecord({ task: 't-w2-clean', round: '1', verdict: 'pass', 'evidence': '夹具实测：命令已跑，输出符合预期', 'reviewer-id': 'rev-w2', 'review-token': await issueTokenFor(dir, 't-w2-clean', 1) }, roots)
-    const mClean = await handleMerge({ task: 't-w2-clean' }, roots)
+    const mClean = await handleMerge({ task: 't-w2-clean', agent: 'rev-w2' }, roots)
     if (mClean.exitCode !== 0) return `正常增量测试被 merge 误杀为门禁弱化：exit=${mClean.exitCode}`
     return true
   } finally { rmTree(dir) }
@@ -380,16 +380,18 @@ cases.push(['Tier 2 review 槽同步防空 Diff、changes 清零 reviewPassedHea
     writeFileSync(join(implAbs, 'src/app.mjs'), 'export const v = 3\n')
     gitCommitFast(implAbs, 'feat: v3', { updateOnly: true })
     await handleVerify({ task: 't-t2', mode: 'gate' }, roots)
-    const mStaleHead = await handleMerge({ task: 't-t2' }, roots)
+    const mStaleHead = await handleMerge({ task: 't-t2', agent: 'rev-a' }, roots)
     if (mStaleHead.exitCode === 0) return '新提交仅 verify 未复审却被 merge 放行了（reviewPassedHead 校验失效）'
+    if (mStaleHead.status === 'BLOCKED_MISSING_ACTOR') return `mStaleHead 误命中缺席身份阻断：${JSON.stringify(mStaleHead)}`
     await runAbsAsync('kit/skills/dev-review/scripts/review-pack.mjs', ['--task', 't-t2', '--json'], { cwd: dir })
 
     // Round 2 changes 必须清空 reviewPassedHead -> merge 阻断；再提交新 HEAD 触发 Round 3 stop-loss 后 override 解锁
     await handleRecord({ task: 't-t2', round: '2', verdict: 'changes', 'evidence': '夹具实测：命令已跑，输出符合预期', 'must-fix': ['C1: src/app.mjs:1 bug'], 'reviewer-id': 'rev-b', 'review-token': await issueTokenFor(dir, 't-t2', 2) }, roots)
     const t2AfterR2 = readTaskLedger(dir, 't-t2')
     if (t2AfterR2.reviewPassedHead !== null) return `verdict=changes 未清空 reviewPassedHead：${t2AfterR2.reviewPassedHead}`
-    const mBlocked = await handleMerge({ task: 't-t2' }, roots)
+    const mBlocked = await handleMerge({ task: 't-t2', agent: 'rev-b' }, roots)
     if (mBlocked.exitCode === 0) return 'verdict=changes 后 merge 竟然放行了'
+    if (mBlocked.status === 'BLOCKED_MISSING_ACTOR') return `mBlocked 误命中缺席身份阻断：${JSON.stringify(mBlocked)}`
 
     writeFileSync(join(implAbs, 'src/app.mjs'), 'export const v = 4\n')
     gitCommitFast(implAbs, 'feat: v4', { updateOnly: true })
@@ -450,16 +452,16 @@ cases.push(['远端 CI 合并硬门禁：fail/pending 阻断、汇总重跑全�
     writeFileSync(join(ciImpl, 'src/app.mjs'), 'export const c = 2\n')
     gitCommitFast(ciImpl, 'feat: c2', { updateOnly: true })
     await prepHead('quick')
-    const rNoWf = await handleMerge({ task: 'ci-t', json: true, _ghProbe: makeProbe(summarizeCommitChecks([], [])) }, roots)
+    const rNoWf = await handleMerge({ task: 'ci-t', agent: 'rev-ci', json: true, _ghProbe: makeProbe(summarizeCommitChecks([], [])) }, roots)
     if (rNoWf.exitCode !== 0 || mergeCalls !== 1) return `无检查工作流时 bucket=none 未放行合并：code=${rNoWf.exitCode}, calls=${mergeCalls}`
 
     mkdirSync(join(ciImpl, '.github/workflows'), { recursive: true })
     writeFileSync(join(ciImpl, '.github/workflows/check.yml'), 'name: check\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n')
     gitCommitFast(ciImpl, 'ci: add check workflow')
     await prepHead('gate')
-    const rPend = await handleMerge({ task: 'ci-t', json: true, _ghProbe: makeProbe(summarizeCommitChecks([{ id: 1, name: 'gates (18)', status: 'in_progress', conclusion: null }], [])) }, roots)
-    const rFail = await handleMerge({ task: 'ci-t', json: true, _ghProbe: makeProbe(summarizeCommitChecks([{ id: 1, name: 'gates (18)', status: 'completed', conclusion: 'failure' }, { id: 2, name: 'check', status: 'completed', conclusion: 'skipped' }], [])) }, roots)
-    const rNone = await handleMerge({ task: 'ci-t', json: true, _ghProbe: makeProbe(summarizeCommitChecks([], [])) }, roots)
+    const rPend = await handleMerge({ task: 'ci-t', agent: 'rev-ci', json: true, _ghProbe: makeProbe(summarizeCommitChecks([{ id: 1, name: 'gates (18)', status: 'in_progress', conclusion: null }], [])) }, roots)
+    const rFail = await handleMerge({ task: 'ci-t', agent: 'rev-ci', json: true, _ghProbe: makeProbe(summarizeCommitChecks([{ id: 1, name: 'gates (18)', status: 'completed', conclusion: 'failure' }, { id: 2, name: 'check', status: 'completed', conclusion: 'skipped' }], [])) }, roots)
+    const rNone = await handleMerge({ task: 'ci-t', agent: 'rev-ci', json: true, _ghProbe: makeProbe(summarizeCommitChecks([], [])) }, roots)
     if (rPend.exitCode === 0 || rFail.exitCode === 0 || rNone.exitCode === 0 || mergeCalls !== 1) {
       return `远端 CI 失败未阻断合并：pend=${rPend.exitCode}, fail=${rFail.exitCode}, none=${rNone.exitCode}, mergeCalls=${mergeCalls}`
     }
@@ -468,7 +470,7 @@ cases.push(['远端 CI 合并硬门禁：fail/pending 阻断、汇总重跑全�
       { id: 3, name: 'gates (18)', status: 'completed', conclusion: 'success' },
       { id: 4, name: 'check', status: 'completed', conclusion: 'success' },
     ], [{ context: 'ext/lint', state: 'success' }])
-    const rPass = await handleMerge({ task: 'ci-t', json: true, _ghProbe: makeProbe(rerunChecks) }, roots)
+    const rPass = await handleMerge({ task: 'ci-t', agent: 'rev-ci', json: true, _ghProbe: makeProbe(rerunChecks) }, roots)
     if (rPass.exitCode !== 0 || mergeCalls !== 2) return `远端 CI 重跑全绿后未放行合并：code=${rPass.exitCode}, calls=${mergeCalls}`
     return true
   } finally { rmTree(ciDir) }

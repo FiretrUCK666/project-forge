@@ -6,7 +6,7 @@
  */
 
 import { EXIT } from './exit-codes.mjs'
-import { containsHomedirLeak } from './git-core.mjs'
+import { containsHomedirLeak, stripHomedirLeaks } from './git-core.mjs'
 
 /**
  * 逐行扫描，同时给出偏移量、围栏状态与标题。所有结构判据都从这里取。
@@ -401,6 +401,7 @@ export function extractHeadingSlugs(text) {
 const PLACEHOLDER_PATH_SEG_RE = /^(?:\.{2,}|…|\*|<[^>\s]+>)$/
 const GENERIC_SYSTEM_SUBDIR_RE = /^(?:temp|tmp|local|roaming|system32)$/i
 const WIN_HOST_ABS_PATH_RE = /(?:file:\/\/\/?)?(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi
+const WIN_ANY_DRIVE_PATH_RE = /(?:file:\/\/\/?)?(?<![A-Za-z0-9_])[A-Za-z]:[/\\]([^\s`'")\]<>]+)/g
 const POSIX_HOME_ABS_PATH_RE = /(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g
 const POSIX_TMP_ABS_PATH_RE = /(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g
 const DOUBLE_BULLET_PREFIX_RE = /^\s*-\s+-\s+(?!-\s*(?:-\s*)*$)\S/
@@ -453,6 +454,29 @@ export function findHostAbsolutePathLeaks(text) {
     }
   }
   return leaks
+}
+
+function defaultHostPathReplacer(match) {
+  const segs = String(match ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
+  const last = (segs[segs.length - 1] ?? '').replace(/[,，。、;；:：]+$/, '')
+  return last && !/^[A-Za-z]:$/.test(last) ? `.../${last}` : '...'
+}
+
+/** 剥离宿主机主目录及跨平台真实绝对路径/file URI（保留占位写法如 `C:/Users/...` 与 `/tmp/...`）。 */
+export function redactHostAbsolutePaths(text, { replacer, includeAnyWinDrive = false } = {}) {
+  const fn = typeof replacer === 'function' ? replacer : defaultHostPathReplacer
+  let out = stripHomedirLeaks(String(text ?? ''))
+    .replace(WIN_HOST_ABS_PATH_RE, (m, tail) => (isPlaceholderPathTail(tail) ? m : fn(m)))
+    .replace(POSIX_HOME_ABS_PATH_RE, (m, u) => (isPlaceholderPathSeg(u) ? m : fn(m)))
+    .replace(POSIX_TMP_ABS_PATH_RE, (m, tail) => (isPlaceholderPathTail(tail) ? m : fn(m)))
+  if (includeAnyWinDrive) {
+    out = out.replace(WIN_ANY_DRIVE_PATH_RE, (m, tail) => {
+      const segs = String(tail ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
+      const isWinSysPlaceholder = segs.length >= 2 && /^(?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)$/i.test(segs[0]) && isPlaceholderPathTail(segs.slice(1).join('/'))
+      return (isPlaceholderPathTail(tail) || isWinSysPlaceholder) ? m : fn(m)
+    })
+  }
+  return out
 }
 
 function scanInlineBackticks(line) {
@@ -589,17 +613,11 @@ export function assertWellFormedMarkdownBody(body, label = 'markdown正文', opt
 }
 
 export function stripHtmlCommentsOutsideFences(md) {
-  const lines = String(md ?? '').replace(/\r\n/g, '\n').split('\n')
   const out = []
-  let inFence = false
   let inComment = false
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      inFence = !inFence
-      out.push(line)
-      continue
-    }
-    if (inFence) { out.push(line); continue }
+  for (const info of scanLines(String(md ?? '').replace(/\r\n/g, '\n'))) {
+    if (info.inFence) { out.push(info.line); continue }
+    const line = info.line
     let i = 0
     const len = line.length
     let buf = ''
@@ -675,45 +693,34 @@ function matchHeadingCandidates(rawTitle, headingCandidates) {
   return headingCandidates.some((cand) => (cand instanceof RegExp ? cand.test(clean) : String(cand).trim().toLowerCase() === low))
 }
 
-export function replaceSectionIfPresent(md, headingCandidates, newBody) {
-  const lines = String(md ?? '').replace(/\r\n/g, '\n').split('\n')
-  let inFence = false
-  for (let i = 0; i < lines.length; i += 1) {
-    if (/^\s*(?:```|~~~)/.test(lines[i])) { inFence = !inFence; continue }
-    if (inFence) continue
-    const hdr = parseSectionHeaderLine(lines[i])
+function findSectionRange(md, headingCandidates) {
+  const scanned = scanLines(String(md ?? '').replace(/\r\n/g, '\n'))
+  for (let i = 0; i < scanned.length; i += 1) {
+    if (scanned[i].inFence) continue
+    const hdr = parseSectionHeaderLine(scanned[i].line)
     if (!hdr || !matchHeadingCandidates(hdr.title, headingCandidates)) continue
-    let end = lines.length
-    let innerFence = false
-    for (let j = i + 1; j < lines.length; j += 1) {
-      if (/^\s*(?:```|~~~)/.test(lines[j])) { innerFence = !innerFence; continue }
-      if (!innerFence && endsCurrentSection(hdr, parseSectionHeaderLine(lines[j]))) { end = j; break }
+    let end = scanned.length
+    for (let j = i + 1; j < scanned.length; j += 1) {
+      if (!scanned[j].inFence && endsCurrentSection(hdr, parseSectionHeaderLine(scanned[j].line))) { end = j; break }
     }
-    const replacement = [lines[i], '', ...String(newBody ?? '').split('\n'), '']
-    const nextLines = [...lines.slice(0, i), ...replacement, ...lines.slice(end)]
-    return { matched: true, text: nextLines.join('\n') }
+    return { lines: scanned.map((s) => s.line), start: i, end }
   }
-  return { matched: false, text: md }
+  return null
+}
+
+export function replaceSectionIfPresent(md, headingCandidates, newBody) {
+  const found = findSectionRange(md, headingCandidates)
+  if (!found) return { matched: false, text: md }
+  const { lines, start, end } = found
+  const replacement = [lines[start], '', ...String(newBody ?? '').split('\n'), '']
+  return { matched: true, text: [...lines.slice(0, start), ...replacement, ...lines.slice(end)].join('\n') }
 }
 
 export function removeSectionIfPresent(md, headingCandidates) {
-  const lines = String(md ?? '').replace(/\r\n/g, '\n').split('\n')
-  let inFence = false
-  for (let i = 0; i < lines.length; i += 1) {
-    if (/^\s*(?:```|~~~)/.test(lines[i])) { inFence = !inFence; continue }
-    if (inFence) continue
-    const hdr = parseSectionHeaderLine(lines[i])
-    if (!hdr || !matchHeadingCandidates(hdr.title, headingCandidates)) continue
-    let end = lines.length
-    let innerFence = false
-    for (let j = i + 1; j < lines.length; j += 1) {
-      if (/^\s*(?:```|~~~)/.test(lines[j])) { innerFence = !innerFence; continue }
-      if (!innerFence && endsCurrentSection(hdr, parseSectionHeaderLine(lines[j]))) { end = j; break }
-    }
-    const nextLines = [...lines.slice(0, i), ...lines.slice(end)]
-    return { matched: true, text: nextLines.join('\n') }
-  }
-  return { matched: false, text: md }
+  const found = findSectionRange(md, headingCandidates)
+  if (!found) return { matched: false, text: md }
+  const { lines, start, end } = found
+  return { matched: true, text: [...lines.slice(0, start), ...lines.slice(end)].join('\n') }
 }
 
 function isWideCodePoint(cp) {

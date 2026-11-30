@@ -324,16 +324,17 @@ export function formatEmpiricalReceiptEvidence(recEmp, headSha = '') {
   return { cmdSummary: '', obsSummary: '', text: '' }
 }
 
-export function resolveRecordNextSteps({ taskId, verdict, round, role, providerId = null, mainRoot, excludedReviewers = [] }) {
+export function resolveRecordNextSteps({ taskId, verdict, round, role, providerId = null, mainRoot, excludedReviewers = [], reviewerId = null }) {
   const skills = resolveAvailableSkills(mainRoot)
+  const agentFlag = reviewerId ? ` --agent ${reviewerId}` : ''
   if (verdict === 'pass') {
     if (role === 'contributor-fork') {
       return ['Review PASSED (contributor-fork): wait for upstream maintainer merge; do NOT delete your fork branch before PR is merged.']
     }
     if (role === 'generic-git' || providerId === 'generic-git') {
-      return [`Review PASSED (generic-git / awaiting-remote-mr): push branch and create/merge remote MR manually, then confirm with flow.mjs merge --task ${taskId}.`]
+      return [`Review PASSED (generic-git / awaiting-remote-mr): push branch and create/merge remote MR manually, then confirm with flow.mjs merge --task ${taskId}${agentFlag}.`]
     }
-    if (skills.has('dev-flow')) return [`node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId}`]
+    if (skills.has('dev-flow')) return [`node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId}${agentFlag}`]
     return ['Review PASSED: merge via GitHub PR or `git merge --no-ff` after verifying merge authority rules.']
   }
   const excl = excludedReviewers.length > 0 ? ` (Round ${round + 1} must spawn fresh reviewer excluding: ${excludedReviewers.join(', ')})` : ''

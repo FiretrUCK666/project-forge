@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 
 import { survey } from './survey.mjs'
 import { recordStepStateSafe } from '../kit/skills/lib/session-state.mjs'
-import { flushAndExit, isMainModule, readTextSafe } from './lib/text.mjs'
+import { flushAndExit, formatEngineCommand, isMainModule, quoteCliArg, readTextSafe } from './lib/text.mjs'
 import { clearStaleTemps, writeAtomic } from './lib/fs-atomic.mjs'
 import * as protocol from './lib/protocol.mjs'
 import {
@@ -47,8 +47,7 @@ import {
   writeManifestRegions,
 } from './lib/compose-agents-helpers.mjs'
 
-const { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, measureAgentsBytes, parseMarkers, stripMarkers } = protocol
-const PF_MANIFEST_REL = protocol.PF_MANIFEST_REL ?? '.agents/skills/.pf-manifest.json'
+const { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, PF_MANIFEST_REL, measureAgentsBytes, parseMarkers, stripMarkers } = protocol
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SKILL_ROOT = resolve(HERE, '..')
@@ -522,7 +521,7 @@ async function generate(root, agentsPath, template, { manifest, fileName = 'AGEN
   if (fills.length > 0) {
     process.stdout.write(`还有 ${fills.length} 处要你读完代码后填：\n`)
     for (const fill of fills) process.stdout.write(`  - 第 ${fill.line} 行：${fill.what}\n`)
-    process.stdout.write('\n填完把那一整行标记删掉，然后跑 `node scripts/review.mjs .` 确认归零。\n')
+    process.stdout.write(`\n填完把那一整行标记删掉，然后跑 \`${formatEngineCommand('review.mjs', [quoteCliArg(root)])}\` 确认归零。\n`)
   }
   return 0
 }

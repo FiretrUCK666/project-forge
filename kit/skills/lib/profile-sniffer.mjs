@@ -30,12 +30,15 @@ import {
   hasDotnetMinVer,
   hasPytestEvidence,
   isDotnetTestProject,
+  isInteractiveWatchTestScript,
   isWorkspaceManifestFile,
   parseYamlWorkspaceGlobs,
   readDenoOrJsrManifest,
   readJsoncSafe,
   resolveJavaWrapper,
   resolveNodePackageManager,
+  resolveNodeTestCommand,
+  resolvePythonTestCommand,
   stripInlineYamlComment,
   stripWrapQuotes,
 } from './profile-sniffer-packages.mjs'
@@ -52,12 +55,15 @@ export {
   hasDotnetMinVer,
   hasPytestEvidence,
   isDotnetTestProject,
+  isInteractiveWatchTestScript,
   isWorkspaceManifestFile,
   parseYamlWorkspaceGlobs,
   readDenoOrJsrManifest,
   readJsoncSafe,
   resolveJavaWrapper,
   resolveNodePackageManager,
+  resolveNodeTestCommand,
+  resolvePythonTestCommand,
   scanNeutralCiSteps,
   stripInlineYamlComment,
   stripWrapQuotes,
@@ -129,20 +135,19 @@ function detectNodePackageCommands(repoRoot, dirRel, rootPm) {
   const absDir = dirRel ? join(repoRoot, dirRel) : repoRoot
   const pkg = readJsonSafe(join(absDir, 'package.json'))
   if (!pkg) return null
-  const pm = existsSync(join(absDir, 'pnpm-lock.yaml')) ? 'pnpm'
-    : existsSync(join(absDir, 'yarn.lock')) ? 'yarn'
-      : existsSync(join(absDir, 'bun.lock')) || existsSync(join(absDir, 'bun.lockb')) ? 'bun'
-        : existsSync(join(absDir, 'package-lock.json')) ? 'npm' : (rootPm ?? 'npm')
+  const hasLocalPmHint = existsSync(join(absDir, 'pnpm-lock.yaml')) || existsSync(join(absDir, 'pnpm-workspace.yaml'))
+    || existsSync(join(absDir, 'yarn.lock')) || existsSync(join(absDir, 'bun.lock')) || existsSync(join(absDir, 'bun.lockb'))
+    || existsSync(join(absDir, 'package-lock.json')) || typeof pkg.packageManager === 'string'
+  const pm = hasLocalPmHint ? resolveNodePackageManager(absDir, pkg) : (rootPm ?? 'npm')
   const prefixArg = dirRel
     ? (pm === 'npm' ? ` --prefix ${dirRel}` : pm === 'pnpm' ? ` --dir ${dirRel}` : ` --cwd ${dirRel}`)
     : ''
   const wrapDir = (subCmd) => `${pm}${prefixArg} ${subCmd}`
   const scripts = pkg.scripts ?? {}
-  let quickTest
+  const quickTest = resolveNodeTestCommand(scripts, pm, null, { wrapSubCmd: wrapDir }) ?? undefined
   let fullTest
   let lint
   let build
-  if (scripts.test && !/no test specified/i.test(String(scripts.test))) quickTest = wrapDir('test')
   if (scripts.check) fullTest = wrapDir(pm === 'npm' ? 'run check' : 'check')
   else if (scripts.verify) fullTest = wrapDir(pm === 'npm' ? 'run verify' : 'verify')
   else if (scripts.ci) fullTest = wrapDir(pm === 'npm' ? 'run ci' : 'ci')

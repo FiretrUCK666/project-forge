@@ -14,6 +14,8 @@ export const AGENTS_WARN_BYTES = AGENTS_COMPACT_RECOMMENDED_BYTES
 export const AGENTS_MANAGED_MAX_BYTES = AGENTS_WARN_BYTES
 export const KIT_SKILL_WARN_BYTES = 14 * 1024
 export const KIT_SKILL_MAX_BYTES = 16 * 1024
+/** 受管套件清单相对路径（全仓单源）。 */
+export const PF_MANIFEST_REL = '.agents/skills/.pf-manifest.json'
 
 /** 由项目维护者按事实手填的区间 ID（不计入工具托管预算 `managedBytes`）。 */
 export const USER_FILL_REGION_IDS = Object.freeze(new Set([
@@ -108,7 +110,7 @@ export const TOOL_OWNED_PREFIXES = Object.freeze([
   ...UNIFIED_SKILL_NAMES.map((name) => `.agents/skills/${name}/`),
   '.agents/skills/lib/',
   '.agents/skills/templates/',
-  '.agents/skills/.pf-manifest.json',
+  PF_MANIFEST_REL,
 ])
 
 /** 用户合法扩展槽路径前缀（由 `equip`、`govern-checks` 豁免，并由 `review-diff` 纳入供应链扫描）。 */

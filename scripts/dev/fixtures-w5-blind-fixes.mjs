@@ -315,12 +315,12 @@ export function registerW5BlindFixesCases(cases) {
       // 2a. buildSubmitNextSteps 角色交接硬提示
       const subSteps = buildSubmitNextSteps({ taskId: 't-role', role: 'maintainer', policy: { independentReviewRequired: true }, nextRound: 1, hasDevReview: true })
       const subText = String(subSteps[0]?.text ?? '')
-      if (!subText.includes('review-pack.mjs') || !/独立.*子代理|严禁在当前/.test(subText)) {
+      if (!subText.includes('flow.mjs" next --task t-role --handoff') || !/独立.*子代理|严禁在当前/.test(subText)) {
         return `C4 buildSubmitNextSteps 缺少角色交接硬提示：${subText}`
       }
       const forkSteps = buildSubmitNextSteps({ taskId: 't-role', role: 'contributor-fork', policy: { independentReviewRequired: true }, nextRound: 1, hasDevReview: true })
-      if (String(forkSteps[0] ?? '').includes('review-pack.mjs')) {
-        return `C4 contributor-fork 不应引导自审：${JSON.stringify(forkSteps)}`
+      if (!String(forkSteps[0]?.text ?? '').includes('flow.mjs" next --task t-role --handoff')) {
+        return `C4 contributor-fork 需先经 next --handoff 走独立审查：${JSON.stringify(forkSteps)}`
       }
 
       // 2b. doc-plan audit / approve 角色交接硬提示

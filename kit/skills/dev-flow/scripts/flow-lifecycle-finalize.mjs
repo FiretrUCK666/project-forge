@@ -19,7 +19,8 @@ import {
 } from '../../lib/git.mjs'
 import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
-import { readDecisions } from '../../lib/profile.mjs'
+import { parseAgentsProfile, readDecisions } from '../../lib/profile.mjs'
+import { resolveFirstVerifyMode } from '../../lib/workflow-helpers.mjs'
 import { CODE_EXT_RE, gitDiffRawEntriesAndText, isUiVisualFile } from '../../lib/static-gates.mjs'
 import { checkTddSyncParity } from '../../lib/tdd-parity.mjs'
 import { isOneWayBoundaryFile, LOW_RISK_TEXT_EXT_RE, resolveEffectiveBaseSha } from '../../lib/workflow-policy.mjs'
@@ -336,9 +337,11 @@ export async function handleFinalize(opts, roots) {
     specFile: ledger.specFile, todoFile: ledger.todoFile,
     archivedDocs: archivedGroup.moved, coupledSyncWarnings, ...(preCheck.warnings.length ? { lifecycleWarnings: preCheck.warnings } : {}), ...(briefHook.visualBrief ? { visualBrief: briefHook.visualBrief } : {}), ...(briefHook.showUserNotice ? { showUserNotice: briefHook.showUserNotice } : {}), ...parity,
   }
+  const wtFlag = ledger.worktreePath ? ` -C "${ledger.worktreePath}"` : ''
+  const firstVerifyMode = resolveFirstVerifyMode(parseAgentsProfile(implRoot), ledger)
   const finalizeNext = [
-    '1. 若 finalize 移动或更新了文档，先在工作区提交变更：git add -A && git commit -m "..."',
-    { skill: 'dev-flow', text: `2. 运行实证门禁锁定 HEAD：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId}` },
+    `1. 若 finalize 移动或更新了文档，先在工作区提交变更：git${wtFlag} add -A && git${wtFlag} commit -m "..."`,
+    { skill: 'dev-flow', text: `2. 运行实证门禁锁定 HEAD：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${firstVerifyMode}` },
   ]
   if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(out, finalizeNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   else {

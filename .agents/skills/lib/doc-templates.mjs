@@ -12,7 +12,7 @@ import { CUSTOM_DECL_REL, stripDocFrontmatter } from './doc-frontmatter.mjs'
 import { resolveDocRequirements } from './doc-requirements.mjs'
 import { formatDocShapeSkippedBlock, resolveDocShapePolicy } from './doc-shape.mjs'
 import { renderDocTemplate } from './doc-template-render.mjs'
-import { displayWidth } from './markdown-scan.mjs'
+import { displayWidth, scanLines } from './markdown-scan.mjs'
 import { resolveDocPlanMode } from './pending-decisions.mjs'
 import { resolveAuthoritativeTddPath } from './profile.mjs'
 
@@ -534,13 +534,11 @@ function splitMarkdownTableRow(rawLine) {
 
 /** 从 AGENTS.md「## 改哪看哪」章节表格解析文件联动触发与伴随同步规则。 */
 export function parseCoupledSyncRules(agentsText) {
-  const lines = String(agentsText ?? '').replace(/\r\n/g, '\n').split('\n')
   let inSection = false
-  let inFence = false
   const tableRows = []
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence) continue
+  for (const info of scanLines(String(agentsText ?? '').replace(/\r\n/g, '\n'))) {
+    if (info.inFence) continue
+    const line = info.line
     if (/^##\s+改哪看哪(?:\s|$)/.test(line.trim())) { inSection = true; continue }
     if (inSection && (/^##\s+/.test(line.trim()) || /^<!--\s*project-forge:\s*end\b/.test(line.trim()))) break
     if (!inSection) continue

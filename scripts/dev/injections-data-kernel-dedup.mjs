@@ -61,7 +61,7 @@ export const INJECTIONS_KERNEL_DEDUP = [
     what: 'doc-plan.mjs: critique-pass 漏传 issueNumber 给 syncPlanPhaseToBackend',
     file: 'kit/skills/dev-plan/scripts/doc-plan.mjs',
     alsoDropIn: ['.agents/skills/dev-plan/scripts/doc-plan.mjs'],
-    from: "        phase: 'critique-pass', file: res.file, round: res.round, sha: res.sha,\n        actor: res.reviewer, summary: res.summary ?? '', taskId: opts.task ?? null,\n        issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),",
+    from: "        phase: 'critique-pass', file: res.file, round: res.round, sha: res.sha,\n        actor: res.reviewer, summary: res.summary ?? '', taskId: opts.task ?? null,\n        issueNumber: resolveDocIssueNumber(cpRoot, res.file, opts.issue ?? null),",
     to: "        phase: 'critique-pass', file: res.file, round: res.round, sha: res.sha,\n        actor: res.reviewer, summary: res.summary ?? '', taskId: opts.task ?? null,",
     expect: 'C2/C3：doc-plan critique-pass/reject 透传 issueNumber 给远端同步',
   },

@@ -13,8 +13,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { posixPath, readTextSafe, sha256File, updateJsonLockedSync } from './git.mjs'
-import { containsHomedirLeak, stripHomedirLeaks } from './git-core.mjs'
+import { containsHomedirLeak } from './git-core.mjs'
 import { SYNTHETIC_OBSERVATION_TEXTS, evaluateTextSubstance, isSyntheticObservationText } from './evidence-substance.mjs'
+import { redactHostAbsolutePaths } from './markdown-scan.mjs'
 import { isNonUiVisualAsset, isUiVisualFileCandidate } from './static-gates.mjs'
 import { stageTaskArtifact, validateE2eEvidenceText } from './verify-state.mjs'
 
@@ -531,21 +532,6 @@ function resolveUploadedImageMarkdown(rec, base) {
 
 const HOST_ARTIFACT_PATH_RE = /(?:^|\/)(?:Users|home|WINDOWS|Windows|Temp|tmp|ProgramData|AppData|private\/tmp|var\/folders)\//i
 const WIN_DRIVE_PATH_RE = /^[A-Za-z]:\//
-const PLACEHOLDER_OBS_SEG_RE = /^(?:\.{2,}|…|\*|<[^>\s]+>)$/
-const GENERIC_SYS_SUBDIR_RE = /^(?:temp|tmp|local|roaming|system32)$/i
-
-function isPlaceholderObsSeg(seg) {
-  const clean = String(seg ?? '').replace(/[,，。、;；:：]+$/, '')
-  return !clean || PLACEHOLDER_OBS_SEG_RE.test(clean)
-}
-
-function isPlaceholderPathTail(tail) {
-  const segs = String(tail ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
-  if (segs.length === 0) return true
-  if (isPlaceholderObsSeg(segs[0])) return true
-  if (segs.length === 2 && GENERIC_SYS_SUBDIR_RE.test(segs[0]) && isPlaceholderObsSeg(segs[1])) return true
-  return segs.every((seg) => isPlaceholderObsSeg(seg))
-}
 
 /**
  * 将实证附件路径收敛为可安全写入公开 PR/Issue/评论的显示名：
@@ -588,11 +574,7 @@ export function sanitizePublicPathText(raw, repoRoot = null) {
       if (prefix && out.includes(prefix)) out = out.split(prefix).join('')
     }
   }
-  out = stripHomedirLeaks(out)
-  out = out.replace(/(?:file:\/\/\/?)?(?<![A-Za-z0-9_])[A-Za-z]:[/\\](?:Users|WINDOWS|Windows|Temp|tmp|ProgramData|AppData)[/\\]([^\s`'")\]<>]+)/gi, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
-  out = out.replace(/(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:Users|home)\/([A-Za-z0-9._-]+)\/([^\s`'")\]<>]+)/g, (m, u) => (isPlaceholderObsSeg(u) ? m : formatPublicArtifactPath(m)))
-  out = out.replace(/(?:file:\/\/|(?<![A-Za-z0-9_.:/-]))\/(?:private\/tmp|tmp|var\/folders)\/([^\s`'")\]<>]+)/g, (m, tail) => (isPlaceholderPathTail(tail) ? m : formatPublicArtifactPath(m)))
-  return out
+  return redactHostAbsolutePaths(out, { replacer: formatPublicArtifactPath })
 }
 
 export function formatArtifactEvidenceLines({ records = [], visual = null } = {}) {

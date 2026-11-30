@@ -234,13 +234,13 @@ export function registerWriteProbeRuntimeCases(cases) {
         writeTaskLedger(ctx.dir, { ...readTaskLedger(ctx.dir, tid), prNumber: pr })
       }
       const logMqPos = join(ctx.sb, 'mq-pos.log')
-      const mqPos = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['batch', 'merge-queue', '--tasks', 'mq-pos', '--json'], { cwd: ctx.dir, env: ctx.childEnv(true, logMqPos), windowsHide: true })
+      const mqPos = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['batch', 'merge-queue', '--tasks', 'mq-pos', '--agent', 'rev-mq', '--json'], { cwd: ctx.dir, env: ctx.childEnv(true, logMqPos), windowsHide: true })
       const mqPosJson = mqPos.status === 0 ? JSON.parse(mqPos.stdout) : null
       if (!mqPosJson?.ok || mqPosJson?.processed?.[0]?.status !== 'merged' || !readFileSync(logMqPos, 'utf8').includes('pr merge 91')) {
         return `flow-batch 正向未走 gh-cli 合并：status=${mqPos.status}, out=${mqPos.stdout}, err=${mqPos.stderr}`
       }
       const logMqNeg = join(ctx.sb, 'mq-neg.log')
-      const mqNeg = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['batch', 'merge-queue', '--tasks', 'mq-neg', '--json'], { cwd: ctx.dir, env: ctx.childEnv(false, logMqNeg), windowsHide: true })
+      const mqNeg = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['batch', 'merge-queue', '--tasks', 'mq-neg', '--agent', 'rev-mq', '--json'], { cwd: ctx.dir, env: ctx.childEnv(false, logMqNeg), windowsHide: true })
       const mqNegJson = mqNeg.stdout ? JSON.parse(mqNeg.stdout) : null
       if (mqNeg.status === 0 || mqNegJson?.ok !== false || mqNegJson?.processed?.[0]?.status === 'merged') {
         return `flow-batch 反向虚报合并成功：status=${mqNeg.status}, out=${mqNeg.stdout}`

@@ -25,6 +25,7 @@ import { isMechanicalPlaceholderDescription } from '../../lib/module-doc-extract
 import { ARCHITECTURE_MAP_REL, verifyArchitectureMapSync } from '../../lib/architecture-map.mjs'
 import { readAnalysisCacheOnlySync } from '../../lib/static-analyzer.mjs'
 import { buildLexedViews } from '../../lib/static-gates-lexer.mjs'
+import { PF_MANIFEST_REL } from '../../lib/tool-owned.mjs'
 
 const OUTPUT_DIRS = [...COMMON_OUTPUT_DIRS, '.worktrees']
 const MOCK_HELPER_FILE_RE = /(?:^|\/)(?:mock_[^/]+|[^/]+_mock)\.[^/]+$/i
@@ -220,7 +221,7 @@ const PF_MANAGED_SKILL_ENTRIES = new Set([
 
 export function inspectManifest(repoRoot) {
   const skillsDir = join(repoRoot, '.agents', 'skills')
-  const manifestPath = join(skillsDir, '.pf-manifest.json')
+  const manifestPath = join(repoRoot, PF_MANIFEST_REL)
   if (!existsSync(skillsDir) && !existsSync(manifestPath)) {
     return { present: false, status: 'not-equipped', issues: [], customizedCount: 0 }
   }
@@ -240,7 +241,7 @@ export function inspectManifest(repoRoot) {
     return {
       present: true,
       status: 'missing-manifest',
-      issues: [{ file: '.agents/skills/.pf-manifest.json', kind: 'missing', detail: '.agents/skills/ exists without .pf-manifest.json' }],
+      issues: [{ file: PF_MANIFEST_REL, kind: 'missing', detail: '.agents/skills/ exists without .pf-manifest.json' }],
       customizedCount: 0,
     }
   }
@@ -250,7 +251,7 @@ export function inspectManifest(repoRoot) {
     return {
       present: true,
       status: 'corrupt-manifest',
-      issues: [{ file: '.agents/skills/.pf-manifest.json', kind: 'corrupt', detail: 'Invalid JSON or missing files map' }],
+      issues: [{ file: PF_MANIFEST_REL, kind: 'corrupt', detail: 'Invalid JSON or missing files map' }],
       customizedCount: 0,
     }
   }

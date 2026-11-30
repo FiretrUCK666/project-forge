@@ -534,7 +534,7 @@ export function registerParallelDispatchCases(cases) {
         getCommitChecks: async () => ({ ok: true, bucket: 'pass', failed: [], pending: [] }),
         mergePr: async () => ({ ok: true, merged: true, sha: wtHeadC7 }),
       }
-      const mRes = await captureIo(() => handleMerge({ task: 'c7-t', _ghClient: mockClient, _ghProbe: { client: mockClient, env: { trackB: { tier: 'direct' } } }, json: true }, roots))
+      const mRes = await captureIo(() => handleMerge({ task: 'c7-t', agent: 'rev-c7', _ghClient: mockClient, _ghProbe: { client: mockClient, env: { trackB: { tier: 'direct' } } }, json: true }, roots))
       const lAfterMerge = readTaskLedger(dir, 'c7-t')
       if (!Array.isArray(lAfterMerge?.syncFailures) || lAfterMerge.syncFailures.length === 0 || !lAfterMerge.mergeComments?.some((c) => c.target === 'Issue #102' && c.ok)) {
         return `merge 多目标 try/catch 未持久化 syncFailures 或中断了后续 Issue #102：exit=${mRes.res.exitCode}, err=${mRes.err}, res=${mRes.out}, syncFailures=${JSON.stringify(lAfterMerge?.syncFailures)}`

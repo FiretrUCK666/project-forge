@@ -10,14 +10,15 @@ import { join } from 'node:path'
 
 import { buildDocGraph } from './doc-graph.mjs'
 import { isMacOsJunkPath, posixPath, readTextSafe } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import {
   discoverWorkspacePackages,
   parseYamlWorkspaceGlobs,
   sniffLayeredCommands,
 } from './profile-sniffer.mjs'
-import { stripInlineYamlComment, stripWrapQuotes } from './profile-sniffer-packages.mjs'
+import { parseAgentsDocLists, readDecisionMap, stripInlineYamlComment, stripWrapQuotes } from './profile-sniffer-packages.mjs'
 
-export { discoverWorkspacePackages, parseYamlWorkspaceGlobs, sniffLayeredCommands }
+export { discoverWorkspacePackages, parseYamlWorkspaceGlobs, readDecisionMap, sniffLayeredCommands }
 
 export const DEFAULT_HIGH_RISK_PATHS = Object.freeze(['.github/workflows/', 'AGENTS.md', '.gitattributes'])
 
@@ -86,29 +87,6 @@ export function parseArchRuleItem(rawRule) {
   const to = stripWrapQuotes(m[2])
   if (isPlaceholderVal(from) || isPlaceholderVal(to)) return null
   return { from, to, fromGlob: from, toGlob: to, raw: `${from} -> ${to}` }
-}
-
-/** 从 AGENTS.md 的「## 取舍」节读出已表态键值映射，返回 `Map<id, value>`（兼容无冒号裸取舍开关）。 */
-export function readDecisionMap(agentsText) {
-  const map = new Map()
-  if (typeof agentsText !== 'string') return map
-  const lines = agentsText.replace(/\r\n/g, '\n').split('\n')
-  let inSection = false
-  for (const line of lines) {
-    if (/^##\s+取舍(?:\s|$|[（(:：])/.test(line.trim())) { inSection = true; continue }
-    if (inSection && /^#{1,2}\s+/.test(line)) break
-    if (!inSection) continue
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('<!--') || trimmed.startsWith('>') || trimmed.startsWith('```')) continue
-    const m = /^\s*(?:[-*]\s*)?`?([a-z][a-z0-9._-]*)`?\s*[:：]\s*(.*)$/.exec(line)
-    if (m) {
-      map.set(m[1], m[2].trim())
-      continue
-    }
-    const bare = /^\s*(?:[-*]\s*)?`?([a-z][a-z0-9._-]*)`?\s*(?:<!--[\s\S]*?-->)?\s*$/.exec(line)
-    if (bare) map.set(bare[1], 'true')
-  }
-  return map
 }
 
 /** 仅从 `AGENTS.md`「## 取舍」或「## Dev Profile」区间判断是否显式声明 `merge-authority: human`。 */
@@ -337,13 +315,7 @@ function extractDevProfileLines(agentsText) {
     return yamlBlocks.flatMap((m) => m[1].split('\n'))
   }
 
-  const fallbackLines = []
-  let inFence = false
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (!inFence) fallbackLines.push(line)
-  }
-  return fallbackLines
+  return scanLines(norm).filter((info) => !info.inFence).map((info) => info.line)
 }
 
 /** 查询某 Dev Profile 键是否被用户显式设为 `none`。 */
@@ -445,6 +417,8 @@ export function parseAgentsProfile(repoRoot) {
     highRisk: [],
     doNotEdit: [],
     evergreenDocs: [],
+    nonGovernedDocs: [],
+    coupledPaths: [],
     worktreeSharedReadonly: [],
     maxFileLines: 800,
     mergeAuthority: 'reviewer',
@@ -595,6 +569,9 @@ export function parseAgentsProfile(repoRoot) {
       }
     }
 
+    const docLists = parseAgentsDocLists(text)
+    if (docLists.nonGovernedDocs.length > 0) profile.nonGovernedDocs.push(...docLists.nonGovernedDocs)
+    if (docLists.coupledPaths.length > 0) profile.coupledPaths.push(...docLists.coupledPaths)
     if (hasHumanMergeAuthority(text)) {
       profile.mergeAuthority = 'human'
     }
@@ -606,6 +583,8 @@ export function parseAgentsProfile(repoRoot) {
   profile.highRisk = [...new Set(profile.highRisk)]
   profile.doNotEdit = [...new Set(profile.doNotEdit)]
   profile.evergreenDocs = [...new Set(profile.evergreenDocs)]
+  profile.nonGovernedDocs = [...new Set(profile.nonGovernedDocs)]
+  profile.coupledPaths = [...new Set(profile.coupledPaths)]
   profile.worktreeSharedReadonly = [...new Set(profile.worktreeSharedReadonly)]
   const seenRules = new Set()
   profile.archRules = profile.archRules.filter((r) => {
@@ -671,8 +650,6 @@ export function parseDevProfile(repoRoot) {
   }
 }
 
-const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\/(?:prd|specs|todo|archive|release-notes)\/|templates\/|\.worktrees\/|\.agents\/|\.git\/|node_modules\/)/i
-
 /**
  * 通用文档图谱驱动的常青权威文档单一发现器（委托 `doc-graph.mjs`）：
  *   Layer 1 (profile)     : AGENTS.md Dev Profile `evergreen-docs:`（含非 Markdown 权威对象）、「改哪看哪」、「## 取舍」`tdd-authority`；
@@ -705,7 +682,6 @@ export function discoverEvergreenDocs(repoRoot, options = {}) {
     profile,
     decisionMap,
     authoritativeTddPath,
-    transientDocRe: TRANSIENT_OR_EXCLUDED_DOC_RE,
   })
   return {
     docs: graph.docs,

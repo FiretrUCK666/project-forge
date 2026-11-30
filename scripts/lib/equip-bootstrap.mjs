@@ -15,7 +15,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { writeAtomic } from './fs-atomic.mjs'
-import { isMacOsMetadata } from './protocol.mjs'
+import { PF_MANIFEST_REL, isMacOsMetadata } from './protocol.mjs'
 import { detectGitHooksState } from './survey-docs.mjs'
 import { posixPath, readTextSafe } from './text.mjs'
 
@@ -269,7 +269,7 @@ export async function generateInitialBootstrappedAgents(root, { stack = 'univers
   const templatePath = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'templates', 'agents-project.md')
   const template = readFileSync(templatePath, 'utf8').replace(/\r\n/g, '\n')
   const facts = await survey(root, { fastUnbornStatus: true })
-  const manifestPath = join(root, '.agents', 'skills', '.pf-manifest.json')
+  const manifestPath = join(root, PF_MANIFEST_REL)
   const manifestRaw = existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : null
   const manifestObj = manifestRaw ? JSON.parse(manifestRaw) : null
   const rendered = renderAgentsTemplate(facts, template, root, { manifest: manifestObj ? { data: manifestObj, invalid: false } : null })
@@ -305,6 +305,7 @@ export function bootstrapEmpty(targetDir, {
   name,
   description = '',
   dryRun = false,
+  deferCommit = false,
 } = {}) {
   const root = resolve(targetDir)
   const effectiveStack = stack ?? lang ?? 'universal'
@@ -350,7 +351,7 @@ export function bootstrapEmpty(targetDir, {
     // 只 init 不提交，交出去的就是一份没有历史的目录：文件全在 `??` 里，
     // `git log` 报错，而报告那边只看「.git 在不在」就写「已就绪」。
     // 起步流程自己建的仓必须留下首次提交，否则「版本管理已就绪」是句空话。
-    if (gitInitialized) firstCommit = createFirstCommit(root, created, names)
+    if (gitInitialized && !deferCommit) firstCommit = createFirstCommit(root, created, names)
   }
 
   return {
@@ -383,7 +384,7 @@ export function bootstrapEmpty(targetDir, {
  *
  * 提交信息用仓库约定式前缀里最适合「初始骨架」的那一个（`chore:`），不另造一套措辞。
  */
-function createFirstCommit(root, created = [], names = {}) {
+export function createFirstCommit(root, created = [], names = {}) {
   if (created.length === 0) return { ok: false, reason: '没有创建任何文件，跳过首次提交' }
   const addRes = spawnSync('git', ['add', '-A'], { cwd: root, windowsHide: true })
   if (addRes.status !== 0) {

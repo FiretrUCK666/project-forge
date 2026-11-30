@@ -11,6 +11,7 @@
 import { summarizeCustomSkills } from '../../kit/skills/lib/skill-discovery.mjs'
 import { computeS3NextStep, hasDecision } from './survey-questions.mjs'
 import { computeNavigation } from './navigation.mjs'
+import { formatEngineCommand, quoteCliArg } from './text.mjs'
 
 export { computeNavigation }
 
@@ -128,13 +129,24 @@ export function toMarkdown(facts) {
   } else {
     lines.push('- **核心缺口摘要**：0 项')
   }
-  const needsHuman = Array.isArray(facts.needsHuman) ? facts.needsHuman : []
-  if (needsHuman.length > 0) {
-    lines.push(`- **NEEDS_HUMAN（待拍板 ${needsHuman.length} 项）**：`)
-    for (const nh of needsHuman.slice(0, 6)) {
-      const label = typeof nh === 'string' ? nh : (nh.question ?? nh.title ?? nh.id ?? JSON.stringify(nh))
-      lines.push(`  - ${String(label).slice(0, 140)}`)
-    }
+  const nhObj = facts.needsHuman && !Array.isArray(facts.needsHuman) ? facts.needsHuman : null
+  const askHumanPlanItems = (facts.artifactPlan ?? []).filter((a) => a.action === 'ask-human')
+  const nhItems = Array.isArray(facts.needsHuman)
+    ? facts.needsHuman
+    : (nhObj && (nhObj.count > 0 || nhObj.required)
+        ? ((facts.questions?.length ?? 0) > 0
+            ? facts.questions
+            : (askHumanPlanItems.length > 0
+                ? askHumanPlanItems.map((a) => `${a.artifact}：${a.detail}`)
+                : (nhObj.kinds ?? [])))
+        : [])
+  const nhCount = nhObj ? Number(nhObj.count ?? nhItems.length) : nhItems.length
+  if (nhCount > 0) {
+    const labels = nhItems.slice(0, 6).map((nh) => {
+      const raw = typeof nh === 'string' ? nh : (nh.title ?? nh.id ?? nh.question ?? nh.text ?? JSON.stringify(nh))
+      return String(raw).replace(/\s+/g, ' ').trim().slice(0, 60)
+    })
+    lines.push(`- **NEEDS_HUMAN（待拍板 ${nhCount} 项）**：${labels.join('；')}（详见「要问用户的事」节）`)
   } else {
     lines.push('- **NEEDS_HUMAN**：无待拍板项')
   }
@@ -311,7 +323,8 @@ export function toMarkdown(facts) {
     if (re.staleTddPaths.length > 0) lines.push(`- **docs/TDD.md 失效路径**：${re.staleTddPaths.join('、')}`)
     if (re.unregisteredTopDirs.length > 0) lines.push(`- **未登记模块目录**：${re.unregisteredTopDirs.join('、')}`)
     if (facts.kit?.drifted || facts.kit?.versionMismatch) {
-      lines.push('- **受管套件漂移**：运行 `node scripts/equip.mjs <目标>` 无损升级并保留自定义修改')
+      const equipUpgradeCmd = formatEngineCommand('equip.mjs', [quoteCliArg(facts.target?.path || '.')])
+      lines.push(`- **受管套件漂移**：运行 \`${equipUpgradeCmd}\` 无损升级并保留自定义修改`)
     }
     lines.push('')
   }
@@ -484,12 +497,13 @@ function appendRemoteAndAuthWizard(lines, facts) {
   if (needsBranchProtectionHint) {
     const branch = facts.conventions?.defaultBranch || git.originHeadBranch || git.initDefaultBranch || 'main'
     const targetPath = facts.target?.path || '.'
+    const quotedTarget = quoteCliArg(targetPath)
     const preserveHooks = Boolean(facts.git?.hooks?.hasConflict || hasDecision(facts, 'no-git-hooks'))
     const hooksFallback = preserveHooks
       ? '仓库已有既有本地 Hook 或已豁免 `no-git-hooks`，preserve 不接管 `core.hooksPath`，请确认既有钩子已含默认分支保护'
-      : `可改用 \`node scripts/equip.mjs "${targetPath}" --with-hooks\` 安装本地 \`.githooks/pre-push\` 防护`
+      : `可改用 \`${formatEngineCommand('equip.mjs', [quotedTarget, '--with-hooks'])}\` 安装本地 \`.githooks/pre-push\` 防护`
     if (git.capabilities?.branchProtection === true) {
-      lines.push(`- **默认分支保护（开关 A，GitHub 可执行）**：运行 \`node scripts/equip-ci.mjs "${targetPath}" --protect-branch --branch ${branch}\`（仅禁直推/强推/删默认分支并要求 PR 与状态检查通过，**严禁设置 \`required_approving_review_count >= 1\`**；若遇 HTTP \`403\` 自动降级：${hooksFallback}）。完成后在 \`AGENTS.md\`「## 取舍」写入 \`branch-protection\`（或 \`no-branch-protection\`）。`)
+      lines.push(`- **默认分支保护（开关 A，GitHub 可执行）**：运行 \`${formatEngineCommand('equip-ci.mjs', [quotedTarget, '--protect-branch', '--branch', branch])}\`（仅禁直推/强推/删默认分支并要求 PR 与状态检查通过，**严禁设置 \`required_approving_review_count >= 1\`**；若遇 HTTP \`403\` 自动降级：${hooksFallback}）。完成后在 \`AGENTS.md\`「## 取舍」写入 \`branch-protection\`（或 \`no-branch-protection\`）。`)
     } else {
       lines.push(`- **默认分支保护（开关 A，通用托管指引）**：当前远端不支持统一分支保护 API，请在托管仓库设置中为默认分支（\`${branch}\`）手动开启开关 A（禁直推/强推/删默认分支、要求变更提案与门禁检查通过，**不默认强制他人审批**），${hooksFallback}；完成后在 \`AGENTS.md\`「## 取舍」写入 \`branch-protection\`（或 \`no-branch-protection\`）。`)
     }

@@ -27,6 +27,7 @@ import { detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile } from '.
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { assertNoDuplicatePrForTask, checkUntrustedPrGate } from '../../lib/task-graph.mjs'
 import { isHostArtifactSmokeVerified, normalizeArtifactRecords, stageAndSyncTaskArtifacts, validateArtifactsAndVisual } from '../../lib/empirical-artifacts.mjs'
+import { formatFlowStartCommand } from '../../lib/workflow-helpers.mjs'
 import {
   buildSubmitNextSteps, determineWorkflowPolicy, hasRepoCiWorkflow, hydratePrTemplateBody,
   readVerificationEvidence, redactDiagnosticText, resolveEffectiveBaseSha, resolveReadablePrTitleWithSource,
@@ -389,7 +390,7 @@ export async function handleVerify(opts, roots) {
   emitVerifyOutcomeOutput({
     opts, roots, taskId, mode, rawTarget, cmd, targetTip, allOk, finalExit, ledger, policy,
     evRec, e2eFailureReport, docStaticRes, visualFilesChanged, empiricalVisualCheckRequired, runRes, currentHead,
-    visualBrief: vbHook?.visualBrief ?? null, showUserNotice: vbHook?.showUserNotice ?? null,
+    visualBrief: vbHook?.visualBrief ?? null, showUserNotice: vbHook?.showUserNotice ?? null, isInner: sbVerify.inner === true,
   })
   return { exitCode: allOk ? 0 : (finalExit || 1) }
 }
@@ -471,8 +472,8 @@ export async function handleSubmit(opts, roots) {
     visualFilesChanged: changedForVisual.filter((f) => isUiVisualFile(f, { repoRoot: implRoot })), diffText: submitDiffRes?.ok ? (submitDiffRes.diffText ?? null) : null, profile, hasDevReview, repoRoot: implRoot,
   })
   if (ledger.planning === true || ledger.status === 'planning') {
-    const unlockCmd = `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${taskId}`
-    const msg = `BLOCKED_PLAN_NOT_READY: 任务 ${taskId} 仍处于规划阶段（planning），请先批准规划并运行 flow.mjs start --task ${taskId} 转入实施后再提交。`
+    const unlockCmd = formatFlowStartCommand({ taskId })
+    const msg = `BLOCKED_PLAN_NOT_READY: 任务 ${taskId} 仍处于规划阶段（planning），请先批准规划并运行 ${unlockCmd} 转入实施后再提交。`
     if (opts.json) {
       process.stdout.write(`${JSON.stringify(withNextSteps({ ok: false, blocked: true, code: 'BLOCKED_PLAN_NOT_READY', taskId, reason: msg, nextStep: unlockCmd }, [{ skill: 'dev-flow', text: unlockCmd }], { repoRoot: roots.mainRoot }), null, 2)}\n`)
     }

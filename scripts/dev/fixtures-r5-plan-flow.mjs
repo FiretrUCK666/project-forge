@@ -149,7 +149,7 @@ export function registerR5PlanFlowCases(cases) {
     if (beforeRev.phase !== 'needs-review') return `contributor-fork 未审应停在 needs-review：${beforeRev.phase}`
 
     const submitSteps = buildSubmitNextSteps({ taskId: 'fork-ui', role: 'contributor-fork', policy: rtBefore.policy, nextRound: 1, hasDevReview: true })
-    if (!JSON.stringify(submitSteps).includes('review-pack.mjs')) return `contributor-fork submit 下一步应先审后等合并：${JSON.stringify(submitSteps)}`
+    if (!JSON.stringify(submitSteps).includes('flow.mjs\\" next --task fork-ui --handoff')) return `contributor-fork submit 下一步应先审后等合并：${JSON.stringify(submitSteps)}`
 
     const reviewedTask = { ...forkTask, reviewPassed: true, reviewPassedHead: 'abc1234', rounds: [{ round: 1, verdict: 'pass', headSha: 'abc1234', reviewerId: 'rev-1', blockers: [] }] }
     const afterRev = evaluateNextState({ activeTasks: [reviewedTask], selectedTask: reviewedTask, taskRuntime: rtBefore })

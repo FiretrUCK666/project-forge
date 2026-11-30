@@ -172,7 +172,7 @@ async function runNodeOwnSkillsDay2AndUpgrade(tracker, envExtra) {
     const empRes = runNode(revPack, ['check-empirical', '--task', 'd2', '--dir', dir, '--json'], dir, envExtra)
     const tok = await issueTokenFor(dir, 'd2', 1)
     const recRes = runNode(revPack, ['record', '--task', 'd2', '--round', '1', '--verdict', 'pass', '--reviewer-id', 'rev-d2', '--review-token', tok, '--evidence', 'NODE_SMOKE_OK', '--json'], join(dir, '.worktrees', 'review-d2'), envExtra)
-    const mRes = runNode(flow, ['merge', '--task', 'd2'], dir, envExtra)
+    const mRes = runNode(flow, ['merge', '--task', 'd2', '--agent', 'rev-d2'], dir, envExtra)
     const cPreview = JSON.parse(runNode(flow, ['cleanup', '--task', 'd2', '--json'], dir, envExtra).stdout || '{}')
     const cRes = runNode(flow, ['cleanup', '--task', 'd2', '--confirm', '--preview-hash', cPreview.previewHash ?? ''], dir, envExtra)
     assertStep(

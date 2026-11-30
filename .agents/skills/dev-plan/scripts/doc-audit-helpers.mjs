@@ -10,6 +10,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
 import { PLACEHOLDER_TEXT_RE } from '../../lib/doc-substantive.mjs'
 import { isInsideDir, posixPath, readTextSafe } from '../../lib/git.mjs'
+import { TERMINAL_DOC_STATUSES } from '../../lib/ledger.mjs'
 import { stripMarkdownCodeSpans } from '../../lib/markdown-scan.mjs'
 
 const ANGLE_PLACEHOLDER_RE = /<([^>\n]{1,60})>/g
@@ -138,8 +139,6 @@ export function candHasNewAnnotation(strippedLine, rawCand) {
   return nearNewRe.test(strippedLine)
 }
 
-const TERMINAL_ARCHIVED_STATUSES = new Set(['implemented', 'done', 'archived'])
-
 function probeArchivedPlanDoc(repoRoot, cleanRel) {
   const m = /^docs\/(prd|specs|todo)\/([^/]+\.md)$/.exec(String(cleanRel ?? ''))
   if (!m) return null
@@ -149,7 +148,7 @@ function probeArchivedPlanDoc(repoRoot, cleanRel) {
   const txt = readTextSafe(archAbs)
   if (txt === undefined) return null
   const st = String(parseDocFrontmatter(txt)?.data?.status ?? 'archived').trim().toLowerCase()
-  return TERMINAL_ARCHIVED_STATUSES.has(st) ? archRel : null
+  return TERMINAL_DOC_STATUSES.has(st) ? archRel : null
 }
 
 /** 解析正文相对路径候选：对 `./` 与 `../` 先按文档目录解析并校验不出 `repoRoot`（支持活跃/归档双态）。 */

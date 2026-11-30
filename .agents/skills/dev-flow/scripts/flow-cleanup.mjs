@@ -291,7 +291,15 @@ export async function handleCleanup(opts, roots) {
   })
 
   if (!opts.confirm) {
-    const confirmNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" cleanup --task ${taskId} --confirm --preview-hash ${previewHash}` }]
+    const preservedFlags = [
+      onlyReviewWt ? '--only-review-worktree' : null,
+      keepWorktree ? '--keep-worktree' : null,
+      opts['keep-branch'] ? '--keep-branch' : null,
+      !opts['keep-branch'] && opts['keep-local-branch'] ? '--keep-local-branch' : null,
+      !opts['keep-branch'] && opts['keep-remote-branch'] ? '--keep-remote-branch' : null,
+    ].filter(Boolean)
+    const preservedSuffix = preservedFlags.length > 0 ? ` ${preservedFlags.join(' ')}` : ''
+    const confirmNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" cleanup --task ${taskId}${preservedSuffix} --confirm --preview-hash ${previewHash}` }]
     if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ blocked: true, code: 'BLOCKED_CONFIRMATION_REQUIRED', previewHash, checklist: cl }, confirmNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
       process.stdout.write(`BLOCKED_CONFIRMATION_REQUIRED: 缺少 --confirm，已拒绝执行删除（previewHash=${previewHash}）。\n`)

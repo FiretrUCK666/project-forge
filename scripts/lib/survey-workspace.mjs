@@ -389,7 +389,7 @@ function processFileBuffer(rec, buf, homeFastRe, homeRe, homeIsAscii = true) {
   const needText = isNpmrc || isEnv || isPemOrCert || (!isCodeFile
     && !rec.rel.startsWith('docs/archive/')
     && !rec.rel.startsWith('kit/')
-    && (!isSkillFile || rec.rel === '.agents/skills/.pf-manifest.json' || rec.rel.endsWith('/SKILL.md') || rec.rel.endsWith('/skill.md')))
+    && (!isSkillFile || rec.rel === protocol.PF_MANIFEST_REL || rec.rel.endsWith('/SKILL.md') || rec.rel.endsWith('/skill.md')))
   let text = (needText || !homeIsAscii) ? buf.toString('utf8') : buf.toString('latin1')
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1)
   if (isCodeFile && !isSkillFile && !rec.rel.startsWith('kit/')) {
@@ -689,7 +689,7 @@ export async function finalizeWalkWorkspace(root, raw, gitFacts) {
 }
 
 export const GOVERNANCE_CHECK_PATHS = Object.freeze([
-  '.agents/skills/.pf-manifest.json',
+  protocol.PF_MANIFEST_REL,
   '.agents/skills/lib/git.mjs',
   '.agents/skills/templates/docs-todo.md',
   '.agents/skills/dev-flow/scripts/flow.mjs',

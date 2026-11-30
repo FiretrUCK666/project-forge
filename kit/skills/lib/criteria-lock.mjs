@@ -33,6 +33,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { readTextSafe, sha256Text } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 
 /** 认出一条验收标准：`- [ ] C3: 内容` 或 `- [x] C3: 内容`。 */
 const CRITERIA_LINE_RE = /^\s*-\s*\[([ xX])\]\s*(C\d+)\s*[:：]\s*(.*)$/
@@ -47,19 +48,15 @@ const CRITERIA_LINE_RE = /^\s*-\s*\[([ xX])\]\s*(C\d+)\s*[:：]\s*(.*)$/
  */
 export function extractCriteria(text) {
   const out = []
-  let inFence = false
-  const lines = String(text ?? '').split('\n')
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence) continue
-    const m = CRITERIA_LINE_RE.exec(line)
+  for (const info of scanLines(String(text ?? ''))) {
+    if (info.inFence) continue
+    const m = CRITERIA_LINE_RE.exec(info.line)
     if (!m) continue
     out.push({
       id: m[2].toUpperCase(),
       text: m[3].trim(),
       checked: m[1].toLowerCase() === 'x',
-      line: i + 1,
+      line: info.index + 1,
     })
   }
   return out

@@ -25,7 +25,9 @@ import { basename, dirname, relative, resolve } from 'node:path'
 import { isManagedPlanDoc, parseDocFilename } from './doc-frontmatter.mjs'
 import { compileScopePattern, posixPath, scopePatternPairOverlaps } from './git-core.mjs'
 import { parseBodyRelations } from './github-parse.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import { DONE_PLAN_STATUSES, INERT_PLAN_STATUSES, indexPlanDocs } from './plan-index.mjs'
+import { PF_MANIFEST_REL } from './tool-owned.mjs'
 
 export { compileScopePattern, scopePatternPairOverlaps as scopesOverlap }
 
@@ -36,7 +38,7 @@ const INERT_STATUS = INERT_PLAN_STATUSES
 const DONE_STATUS = DONE_PLAN_STATUSES
 
 /** 确定性派生清单：由脚本按源码重新生成，不算「谁改了它」。 */
-export const DERIVED_MANIFEST_PATHS = Object.freeze(['.agents/skills/.pf-manifest.json'])
+export const DERIVED_MANIFEST_PATHS = Object.freeze([PF_MANIFEST_REL])
 
 /** 生成镜像写域判定（排除 `.agents/` 生成目录与派生清单，防多切片伪写域重叠）。 */
 export function isGeneratedMirrorScopePath(p) {
@@ -431,11 +433,10 @@ const PATH_TOKEN_RE = /`([A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})`/g
 
 function extractWriteScopeFallback(raw) {
   const files = new Set()
-  let inFence = false
   let inScopeSec = false
-  for (const line of String(raw ?? '').replace(/\r\n/g, '\n').split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence) continue
+  for (const info of scanLines(String(raw ?? '').replace(/\r\n/g, '\n'))) {
+    if (info.inFence) continue
+    const line = info.line
     if (/^##+\s+/.test(line)) inScopeSec = WRITE_SCOPE_HEADING_RE.test(line)
     if (WRITE_SCOPE_SKIP_LINE_RE.test(line)) continue
     if (!inScopeSec && !WRITE_SCOPE_HEADING_RE.test(line) && !/^\s*(?:[-*]|\d+\.)\s+.*`[A-Za-z0-9_.-]+\//.test(line)) continue

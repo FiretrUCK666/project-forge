@@ -45,9 +45,10 @@ export {
 }
 
 export const PACKAGE_LOCKFILES = Object.freeze([
-  'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb',
-  'poetry.lock', 'uv.lock', 'Pipfile.lock', 'Cargo.lock', 'go.sum',
-  'gradle.lockfile', 'packages.lock.json', 'Gemfile.lock', 'composer.lock', 'flake.lock', 'Package.resolved',
+  'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'deno.lock',
+  'poetry.lock', 'uv.lock', 'Pipfile.lock', 'pdm.lock', 'rye.lock', 'pixi.lock',
+  'Cargo.lock', 'go.sum', 'gradle.lockfile', 'packages.lock.json', 'Gemfile.lock',
+  'composer.lock', 'flake.lock', 'Package.resolved', 'mix.lock', 'Podfile.lock', 'pubspec.lock',
 ])
 
 export const LOCKFILE_NAMES = new Set(PACKAGE_LOCKFILES.map((n) => n.toLowerCase()))

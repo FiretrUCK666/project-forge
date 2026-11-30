@@ -448,7 +448,7 @@ export function registerCollabInvariantsCases(cases) {
       const masterBody = bodies.get(100)
       if (!sliceBody.includes('- [ ] C1: 切片一完成') || sliceBody.includes('- [x] C1: 切片一完成')
         || !sliceBody.includes('docs/archive/specs/261129-issue101-s1-spec.md')
-        || !sliceBody.includes('实施自检 1/1 · 待独立审查') || sliceBody.includes('`docs/specs/261129-issue101-s1-spec.md`')) {
+        || !sliceBody.includes('独立审查待验 0/1（实施自检已完成，审查通过后自动勾选）') || sliceBody.includes('`docs/specs/261129-issue101-s1-spec.md`')) {
         return `切片 Issue #101 未在 submit 阶段正确刷新归档路径并保持待审态：\n${sliceBody}`
       }
       if (masterBody.includes('- [x] C1') || masterBody.includes('261129-issue101-s1') || !masterBody.includes('0/2 已完成')) {
@@ -494,7 +494,7 @@ export function registerCollabInvariantsCases(cases) {
       const subRes = await handleSubmit({ task: 's1', agent: 'impl-s1', json: true }, { ...roots, workTreeRoot: implDir })
       const afterLoc = getLocalIssue({ mainRoot: dir, number: locIss.number })
       if (subRes.exitCode !== 0 || !afterLoc.body.includes('- [ ] C1: 切片一完成')
-        || !afterLoc.body.includes('实施自检 1/1 · 待独立审查')
+        || !afterLoc.body.includes('独立审查待验 0/1（实施自检已完成，审查通过后自动勾选）')
         || !afterLoc.body.includes('docs/archive/specs/261129-issue101-s1-spec.md')) {
         return `handleSubmit 本地模式未同步更新 Issue 正文：\nexit=${subRes.exitCode}\n${afterLoc.body}`
       }
@@ -707,7 +707,7 @@ export function registerCollabInvariantsCases(cases) {
       assertLocalIssuesWellFormed(dir, 'C6 after-submit')
       const afterSubmit = getLocalIssue({ mainRoot: dir, number: issNum })
       if (!afterSubmit.body.includes('- [ ] C1:') || !afterSubmit.body.includes('- [ ] C2:')
-        || !afterSubmit.body.includes('实施自检 2/2 · 待独立审查')
+        || !afterSubmit.body.includes('独立审查待验 0/2（实施自检已完成，审查通过后自动勾选）')
         || !afterSubmit.body.includes('docs/archive/specs/')) {
         return `submit 后 Issue 正文未立即同步归档路径与待审态：\n${afterSubmit.body}`
       }

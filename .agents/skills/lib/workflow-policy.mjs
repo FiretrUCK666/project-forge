@@ -6,65 +6,33 @@
 
 import { EXIT } from './exit-codes.mjs'
 import { existsSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, join } from 'node:path'
 
+import { matchSecretContentLine } from './credential-scan.mjs'
+import { decodeUriSafe, detectVitePressRoots, markdownTargetExists } from './doc-graph.mjs'
 import { checkMermaidLabelWidth } from './docs.mjs'
 import { evaluateStoredVisualEvidence, precheckVisualAndArtifacts } from './empirical-artifacts.mjs'
 import { isPureTextStructuralDocChange } from './evidence-substance.mjs'
 import { validateE2eEvidenceText } from './feature-map.mjs'
 import { posixPath, readJsonSafe, readTextSafe, unescapeGitPath, updateJsonLockedSync } from './git.mjs'
+import { containsHomedirLeak } from './git-core.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
+import { findHostAbsolutePathLeaks, scanLines } from './markdown-scan.mjs'
 import { discoverWorkspacePackages, isProfileExplicitNone, resolveTierCommand } from './profile.mjs'
 import { GATE_WORKFLOW_FILE_RE, CODE_EXT_RE, LOCKFILE_NAMES, TEST_FILE_RE, isUiVisualFile, matchGlob } from './static-gates.mjs'
-import {
-  evaluateNextState,
-  isEquivalentConcurrentCommand,
-  normalizeConcurrentVerifyCommand,
-  validateReviewRecordClosure,
-} from './workflow-policy-next.mjs'
-import {
-  analyzeIssueDependencies,
-  buildE2eDiagnosticPacket,
-  buildE2eObservation,
-  buildInspectNextSteps,
-  buildMultiTaskWavePlan,
-  buildSubmitNextSteps,
-  buildVerificationEvidenceSection,
-  hasValidE2eObservationOnHead,
-  hydratePrTemplateBody,
-  redactDiagnosticText,
-  resolveEffectiveBaseSha,
-  resolveReadablePrTitle,
-  resolveReadablePrTitleWithSource,
-  scanUnstartedReadySlices,
-  scoreExecutionResult,
-  validatePreMergeShaAndWorktree,
-} from './workflow-helpers.mjs'
+import { PF_MANIFEST_REL } from './tool-owned.mjs'
+import { isEquivalentConcurrentCommand, normalizeConcurrentVerifyCommand } from './workflow-policy-next.mjs'
+import { hasValidE2eObservationOnHead } from './workflow-helpers.mjs'
 
+export { evaluateNextState, isEquivalentConcurrentCommand, normalizeConcurrentVerifyCommand, validateReviewRecordClosure } from './workflow-policy-next.mjs'
 export {
-  analyzeIssueDependencies,
-  buildE2eDiagnosticPacket,
-  buildE2eObservation,
-  buildInspectNextSteps,
-  buildMultiTaskWavePlan,
-  buildSubmitNextSteps,
-  buildVerificationEvidenceSection,
-  evaluateNextState,
-  hasValidE2eObservationOnHead,
-  hydratePrTemplateBody,
-  isEquivalentConcurrentCommand,
-  normalizeConcurrentVerifyCommand,
-  redactDiagnosticText,
-  resolveEffectiveBaseSha,
-  resolveReadablePrTitle,
-  resolveReadablePrTitleWithSource,
-  scanUnstartedReadySlices,
-  scoreExecutionResult,
-  validateE2eEvidenceText,
-  validatePreMergeShaAndWorktree,
-  validateReviewRecordClosure,
-}
+  analyzeIssueDependencies, buildE2eDiagnosticPacket, buildE2eObservation, buildInspectNextSteps,
+  buildMultiTaskWavePlan, buildSubmitNextSteps, buildVerificationEvidenceSection,
+  hasValidE2eObservationOnHead, hydratePrTemplateBody, redactDiagnosticText,
+  resolveEffectiveBaseSha, resolveReadablePrTitle, resolveReadablePrTitleWithSource,
+  scanUnstartedReadySlices, scoreExecutionResult, validatePreMergeShaAndWorktree,
+} from './workflow-helpers.mjs'
+export { validateE2eEvidenceText }
 
 export const LOW_RISK_TEXT_EXT_RE = /\.(?:md|mdx|txt|rst)$/i
 export const GATE_TIER_RANK = Object.freeze({ quick: 1, smoke: 2, full: 3, gate: 4 })
@@ -79,15 +47,6 @@ const LOW_RISK_EXCLUDED_EXACT = new Set([
   'agents.md', 'releasing.md', 'skill.md', '.gitattributes', '.gitignore',
 ])
 const STRUCTURAL_DOC_EXACT = new Set(['docs/tdd.md', 'architecture.md'])
-const SECRET_LITERALS = [
-  { label: 'GitHub token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b/ },
-  { label: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{40,}\b/ },
-  { label: 'npm token', re: /\bnpm_[A-Za-z0-9]{36}\b/ },
-  { label: 'PyPI token', re: /\bpypi-[A-Za-z0-9_-]{50,}\b/ },
-  { label: 'AWS access key', re: /\bAKIA[0-9A-Z]{16}\b/ },
-  { label: 'API key sk-*', re: /\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b/ },
-  { label: 'PEM private key block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----\r?\n[A-Za-z0-9+/=]{16,}/ },
-]
 
 function normRel(p) {
   return posixPath(String(p ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
@@ -139,10 +98,10 @@ function isLowRiskExcluded(rel, highRiskGlobs, doNotEditGlobs, ownArchivedSet, d
 
 function isManagedSkillsMirrorFile(rel, repoRoot) {
   if (!repoRoot || !rel.startsWith('.agents/skills/')) return false
-  const mf = readJsonSafe(join(repoRoot, '.agents', 'skills', '.pf-manifest.json'))
+  const mf = readJsonSafe(join(repoRoot, PF_MANIFEST_REL))
   if (!mf?.files || typeof mf.files !== 'object') return false
   const sub = rel.slice('.agents/skills/'.length)
-  return sub === '.pf-manifest.json' || Object.prototype.hasOwnProperty.call(mf.files, sub)
+  return rel === PF_MANIFEST_REL || Object.prototype.hasOwnProperty.call(mf.files, sub)
 }
 
 export function isOneWayBoundaryFile(rel, { repoRoot = null } = {}) {
@@ -159,10 +118,10 @@ export function isOneWayBoundaryFile(rel, { repoRoot = null } = {}) {
 }
 
 /**
- * 计算三正交工作流策略：
+ * 计算三正交工作流策略（`riskTier` / `visualCheckRequired` / `faultInjectionRequired`）：
  *   - `low`: 纯非可执行文本/文档白名单（排除关键契约/CI/high-risk/未豁免 do-not-edit，Case < 4，无门禁弱化与视觉变动）；
- *   - `high`: highRisk、门禁弱化、Case >= 4、视觉改动或 one-way 边界；
- *   - `medium`: 其余常规源码/测试变更与 Case 2/3。
+ *   - `high`: highRisk、门禁弱化、Case >= 4、one-way 边界或未豁免 do-not-edit（触发 `faultInjectionRequired`）；
+ *   - `medium`: 其余常规源码/测试变更、视觉/UI 变动（触发独立正交轴 `visualCheckRequired`）与 Case 2/3。
  */
 export function determineWorkflowPolicy({
   changedFiles = [],
@@ -244,10 +203,6 @@ export function determineWorkflowPolicy({
     visualFilesChanged: effectiveVisual,
     diffBytes: Number(diffBytes) || 0,
   }
-}
-
-function decodeUriSafe(raw) {
-  try { return decodeURIComponent(raw) } catch { return raw }
 }
 
 /**
@@ -342,15 +297,9 @@ export function parseUnifiedDiffChangedLines(diffText) {
 export function runLowRiskDocStaticCheck(repoRoot, changedFiles = [], options = {}) {
   const files = [...new Set((Array.isArray(changedFiles) ? changedFiles : []).map(normRel).filter(Boolean))].sort()
   const changedLinesByFile = parseUnifiedDiffChangedLines(options?.diffText ?? null)
+  const vitePressRoots = detectVitePressRoots(repoRoot)
   const checkedFiles = []
   const errors = []
-
-  const homeRaw = homedir()
-  const homeSlash = homeRaw.replace(/\\/g, '/')
-  const homeRes = []
-  for (const cand of new Set([homeRaw, homeSlash].filter((s) => s.length > 4))) {
-    homeRes.push(new RegExp(cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
-  }
 
   for (const rel of files) {
     if (!LOW_RISK_TEXT_EXT_RE.test(rel)) continue
@@ -362,25 +311,15 @@ export function runLowRiskDocStaticCheck(repoRoot, changedFiles = [], options = 
 
     const diffLineEntry = changedLinesByFile?.get(rel)
     const changedLineSet = diffLineEntry instanceof Set ? diffLineEntry : null
-    const lines = text.split('\n')
+    const scanned = scanLines(text)
     const isMd = /\.(?:md|mdx)$/i.test(rel)
     if (isMd && !rel.startsWith('templates/')) {
-      let fenceChar = ''
-      let fenceLen = 0
-      for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i]
-        const fm = /^\s*(`{3,}|~{3,})/.exec(line)
-        if (fm) {
-          const ch = fm[1][0]
-          const len = fm[1].length
-          if (!fenceChar) { fenceChar = ch; fenceLen = len }
-          else if (fenceChar === ch && len >= fenceLen) { fenceChar = ''; fenceLen = 0 }
-          continue
-        }
-        if (fenceChar) continue
-        if (changedLineSet && !changedLineSet.has(i + 1)) continue
+      for (const info of scanned) {
+        if (info.inFence) continue
+        const lineNo = info.index + 1
+        if (changedLineSet && !changedLineSet.has(lineNo)) continue
 
-        const stripped = line.replace(/`+[^`\n]*`+/g, '')
+        const stripped = info.line.replace(/`+[^`\n]*`+/g, '')
         const candidates = []
         for (const m of stripped.matchAll(/!?\[[^\]]*\]\(([^)\n]+)\)/g)) candidates.push(m[1])
         const refM = /^\s*\[[^\]]+\]:\s*(\S+)/.exec(stripped)
@@ -394,9 +333,8 @@ export function runLowRiskDocStaticCheck(repoRoot, changedFiles = [], options = 
           const clean = noTitle.split(/[?#]/)[0].trim()
           if (!clean) continue
           const decoded = decodeUriSafe(clean)
-          const targetAbs = decoded.startsWith('/') ? join(repoRoot, decoded.slice(1)) : resolve(dirname(abs), decoded)
-          if (!existsSync(targetAbs)) {
-            errors.push({ type: 'dead-link', file: rel, line: i + 1, target: clean, message: `${rel}:${i + 1} 存在失效相对链接 "${clean}"` })
+          if (!markdownTargetExists(repoRoot, abs, decoded, vitePressRoots)) {
+            errors.push({ type: 'dead-link', file: rel, line: lineNo, target: clean, message: `${rel}:${lineNo} 存在失效相对链接 "${clean}"` })
           }
         }
       }
@@ -410,17 +348,16 @@ export function runLowRiskDocStaticCheck(repoRoot, changedFiles = [], options = 
       }
     }
 
-    for (let i = 0; i < lines.length; i += 1) {
-      if (changedLineSet && !changedLineSet.has(i + 1)) continue
-      const line = lines[i]
-      for (const pat of SECRET_LITERALS) {
-        if (pat.re.test(line)) {
-          errors.push({ type: 'secret-leak', file: rel, line: i + 1, message: `${rel}:${i + 1} 检测到疑似明文凭据 (${pat.label})` })
-          break
-        }
+    for (const info of scanned) {
+      const lineNo = info.index + 1
+      if (changedLineSet && !changedLineSet.has(lineNo)) continue
+      const secretHits = matchSecretContentLine(info.line, { contentText: text, relPath: rel })
+      if (secretHits.length > 0) {
+        errors.push({ type: 'secret-leak', file: rel, line: lineNo, message: `${rel}:${lineNo} 检测到疑似明文凭据 (${secretHits[0].label})` })
       }
-      if (homeRes.some((re) => re.test(line))) {
-        errors.push({ type: 'home-path-leak', file: rel, line: i + 1, message: `${rel}:${i + 1} 检测到本机用户目录绝对路径泄露` })
+      const hasPathLeak = info.inFence ? containsHomedirLeak(info.line) : findHostAbsolutePathLeaks(info.line).length > 0
+      if (hasPathLeak) {
+        errors.push({ type: 'home-path-leak', file: rel, line: lineNo, message: `${rel}:${lineNo} 检测到本机用户目录绝对路径泄露` })
       }
     }
   }

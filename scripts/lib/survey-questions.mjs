@@ -4,23 +4,9 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 scripts/survey.mjs 调用。
  */
 
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
 import { GAP_RULES } from './survey-gap-rules.mjs'
+import { formatEngineCommand, quoteCliArg } from './text.mjs'
 import { readDecisionMap } from '../../kit/skills/lib/profile.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const SCRIPTS_DIR = resolve(HERE, '..').replace(/\\/g, '/')
-
-function quoteCliArg(value) {
-  const s = String(value ?? '')
-  return /\s/.test(s) ? `"${s}"` : s
-}
-
-function resolveEngineScript(fileName) {
-  return quoteCliArg(`${SCRIPTS_DIR}/${fileName}`)
-}
 
 function getDecisionsMap(facts) {
   const raw = facts?.decisions
@@ -124,15 +110,18 @@ export const QUESTION_RULES = [
       && !hasDecision(f, 'no-branch-protection'),
     text: (f) => {
       const branch = f.conventions?.defaultBranch || f.git?.originHeadBranch || f.git?.initDefaultBranch || 'main'
+      const qt = quoteCliArg(f.target?.path || '.')
+      const hooksCmd = formatEngineCommand('equip.mjs', [qt, '--with-hooks'])
       if (f.git?.capabilities?.branchProtection === true) {
+        const protectCmd = formatEngineCommand('equip-ci.mjs', [qt, '--protect-branch', '--branch', branch])
         return `尚未在 AGENTS.md「## 取舍」记录默认分支（\`${branch}\`）的分支保护决策。`
           + '建议开启**开关 A**（禁直推、禁强推、禁删默认分支、要求 PR 与状态检查通过，**严禁默认设置 `required_approving_review_count >= 1`**）：'
-          + `运行 \`node scripts/equip-ci.mjs . --protect-branch --branch ${branch}\`（HTTP 403/权限受限将自动提示降级至 \`node scripts/equip.mjs . --with-hooks\`），`
+          + `运行 \`${protectCmd}\`（HTTP 403/权限受限将自动提示降级至 \`${hooksCmd}\`），`
           + '并在 AGENTS.md「## 取舍」写入 `branch-protection`（或 `no-branch-protection` 豁免）以防重问'
       }
       return `当前远端不支持统一 API 自动配置分支保护（默认分支 \`${branch}\`）：`
         + '请在托管仓库设置中为默认分支手工开启**开关 A** 原则（禁直推/强推/删默认分支、要求变更提案与状态检查通过，且不要强制他人审批），'
-        + '并可运行 `node scripts/equip.mjs . --with-hooks` 安装本地 `.githooks/pre-push` 防直推护栏；'
+        + `并可运行 \`${hooksCmd}\` 安装本地 \`.githooks/pre-push\` 防直推护栏；`
         + '完成后在 AGENTS.md「## 取舍」写入 `branch-protection`（或 `no-branch-protection`）以防重问'
     },
   },
@@ -264,10 +253,10 @@ export function computeS3NextStep(facts) {
   const quotedTarget = quoteCliArg(targetPath)
   const backupCommand = isEmpty
     ? undefined
-    : `node ${resolveEngineScript('backup.mjs')} create ${quotedTarget} --label pre-forge`
+    : formatEngineCommand('backup.mjs', ['create', quotedTarget, '--label', 'pre-forge'])
   const equipCommand = isEmpty
-    ? `node ${resolveEngineScript('equip.mjs')} ${quotedTarget} --bootstrap-empty${withHooks ? ' --with-hooks' : ''}`
-    : `node ${resolveEngineScript('equip.mjs')} ${quotedTarget}${withHooks ? ' --with-hooks' : ''}`
+    ? formatEngineCommand('equip.mjs', [quotedTarget, '--bootstrap-empty', ...(withHooks ? ['--with-hooks'] : [])])
+    : formatEngineCommand('equip.mjs', [quotedTarget, ...(withHooks ? ['--with-hooks'] : [])])
 
   const canProtectApi = Boolean(
     git.present === true
@@ -280,10 +269,10 @@ export function computeS3NextStep(facts) {
   )
   const defaultBranch = facts?.conventions?.defaultBranch || git.originHeadBranch || git.initDefaultBranch || 'main'
   const protectBranchCommand = canProtectApi
-    ? `node ${resolveEngineScript('equip-ci.mjs')} ${quotedTarget} --protect-branch --branch ${defaultBranch}`
+    ? formatEngineCommand('equip-ci.mjs', [quotedTarget, '--protect-branch', '--branch', defaultBranch])
     : undefined
 
-  const commandChain = [backupCommand, equipCommand, protectBranchCommand].filter(Boolean).join(' && ')
+  const commandChain = [backupCommand, equipCommand].filter(Boolean).join(' && ')
 
   return {
     stage: 'S3',

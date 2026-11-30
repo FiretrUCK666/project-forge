@@ -9,6 +9,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { COMMON_SKIP_DIRS, gitLsFilesTextAndCode, posixPath, readTextSafe } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import { parseAgentsProfile } from './profile.mjs'
 import { FORM_INDEPENDENT_CORE, resolveDocRequirements } from './doc-requirements.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
@@ -290,22 +291,17 @@ function normalizeSkippedToken(rawTok) {
 
 /** 从文档正文剥除代码块与行内反引号后解析 `<!-- doc-shape-skipped: ... -->` 标记。 */
 export function parseDocShapeSkippedComment(text) {
-  const norm = String(text ?? '').replace(/\r\n/g, '\n')
-  const lines = norm.split('\n')
   const skippedSections = []
   const seen = new Set()
   let firstLine = 0
   let hasMarker = false
-  let inFence = false
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const rawLine = lines[i]
-    if (/^\s*(?:```|~~~)/.test(rawLine)) { inFence = !inFence; continue }
-    if (inFence) continue
-    const noInlineCode = rawLine.replace(/`[^`\n]*`/g, '')
+  for (const info of scanLines(String(text ?? '').replace(/\r\n/g, '\n'))) {
+    if (info.inFence) continue
+    const noInlineCode = info.line.replace(/`[^`\n]*`/g, '')
     for (const m of noInlineCode.matchAll(/<!--\s*doc-shape-skipped\s*:\s*([^>]+?)-->/gi)) {
       hasMarker = true
-      if (!firstLine) firstLine = i + 1
+      if (!firstLine) firstLine = info.index + 1
       const listPart = m[1].split('|')[0]
       for (const tok of listPart.split(/[,，、\s]+/)) {
         const id = normalizeSkippedToken(tok)

@@ -8,6 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { posixPath, readTextSafe } from '../../lib/git.mjs'
+import { scanLines } from '../../lib/markdown-scan.mjs'
 import { checkMermaidLabelWidth, evaluateCoupledSync, isApprovingStatus, isManagedPlanDoc, parseCoupledSyncRules, parseDocFilename, parseDocFrontmatter } from '../../lib/docs.mjs'
 import { stripCritiqueMeta } from '../../lib/doc-frontmatter.mjs'
 import { FORM_INDEPENDENT_CORE, findMissingSections, resolveDocRequirements, resolveSectionPresence } from '../../lib/doc-requirements.mjs'
@@ -397,12 +398,10 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
 
   const startBodyLine = fmEndIdx >= 0 ? fmEndIdx + 1 : 0
   const bodyLines = []
-  let inFence = false
   let curSection = '_top'
-  for (let i = startBodyLine; i < lines.length; i += 1) {
-    const rawLine = lines[i]
-    if (/^\s*(?:```|~~~)/.test(rawLine)) { inFence = !inFence; continue }
-    if (inFence) continue
+  for (const info of scanLines(lines.slice(startBodyLine).join('\n'))) {
+    if (info.inFence) continue
+    const rawLine = info.line
     if (/^##+\s+/.test(rawLine)) curSection = rawLine.replace(/^##+\s+/, '').trim()
     // 这些位置提到不存在的路径是**对的**：讲「不做什么」会说「不动那条旧路径」，
     // 讲「实现说明 / 完成记录」会说「删掉了哪个文件」。在这些地方报幻觉路径是误报，
@@ -418,7 +417,7 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
       ? strippedLine.replace(/^(\|\s*[^|]+\|\s*)[^|@]+/, '$1 ').replace(/^((?:-\s+)?(?:\*\*)?(?:分支|Branch)(?:\*\*)?\s*[:：]\s*)\S+/, '$1 ')
       : strippedLine
     bodyLines.push({
-      lineNo: i + 1,
+      lineNo: startBodyLine + info.index + 1,
       rawLine,
       strippedLine,
       pathScanLine,

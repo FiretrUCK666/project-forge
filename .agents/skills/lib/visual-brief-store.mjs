@@ -13,7 +13,7 @@ import { EXIT } from './exit-codes.mjs'
 import { stripHomedirLeaks } from './git-core.mjs'
 import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLockSync, writeJsonAtomic } from './git.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
-import { listTaskLedgers } from './ledger.mjs'
+import { TERMINAL_DOC_STATUSES, TERMINAL_TASK_STATUSES, listTaskLedgers } from './ledger.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
 import { readSessionState } from './session-state.mjs'
 import { toRelPath } from './visual-layout.mjs'
@@ -26,8 +26,6 @@ export const SAFE_BRIEF_KEY_RE = /^[a-z0-9\u4e00-\u9fa5._-]{1,80}$/
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg)$/i
 const HTML_EXT_RE = /\.(?:html?|xhtml)$/i
-const TERMINAL_TASK_STATUSES = new Set(['cleaned', 'aborted'])
-const TERMINAL_DOC_STATUSES = new Set(['implemented', 'done', 'archived', 'superseded', 'dropped'])
 
 export function resolveBriefsDir(mainRoot) {
   const root = resolve(String(mainRoot || process.cwd()))

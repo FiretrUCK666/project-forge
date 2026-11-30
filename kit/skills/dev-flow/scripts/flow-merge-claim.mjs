@@ -15,7 +15,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { gitRun, posixPath } from '../../lib/git.mjs'
 import { readGitConfigFast } from '../../lib/git-fast.mjs'
 import { isNonImplRoleActor, isValidActorName, resolveHostMode } from '../../lib/harness-context.mjs'
-import { rememberPreviousImplementer, resolveTaskContext, sanitizeTaskId, updateTaskLedger, verifyPlanningProvenance } from '../../lib/ledger.mjs'
+import { TERMINAL_DOC_STATUSES, rememberPreviousImplementer, resolveTaskContext, sanitizeTaskId, updateTaskLedger, verifyPlanningProvenance } from '../../lib/ledger.mjs'
 import { collectMasterIssueCriteriaState } from '../../lib/master-criteria-sync.mjs'
 import {
   detectDeclaredRepo, isVerifiedTier, parseFlowInputs, parseIssueNumbers, parsePfStateTags, parsePrNumber,
@@ -26,8 +26,6 @@ import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { buildTargetRepoContext, syncTaskDocsSafe } from './flow-context.mjs'
 
 export { collectMasterIssueCriteriaState }
-
-const TERMINAL_SLICE_STATUSES = new Set(['implemented', 'done', 'superseded', 'dropped', 'archived'])
 
 function mergeClaimedImplementers(curList, actor, { phase = 'claim', isTakeover = false } = {}) {
   const base = Array.isArray(curList) ? [...curList] : []
@@ -184,7 +182,7 @@ export function evaluateMasterIssueCloseGuard({
     const st = String(implOverlay?.status ?? sib.status ?? '').toLowerCase()
     const isSelf = (taskId && sib.key === taskId)
       || (ledgerSpecNorm && (posixPath(sib.rel) === ledgerSpecNorm || posixPath(sib.rel).split('/').pop() === ledgerSpecNorm.split('/').pop()))
-    const isTerminal = isSelf || Boolean(sib.done || sib.archived || implOverlay?.done || implOverlay?.archived || TERMINAL_SLICE_STATUSES.has(st))
+    const isTerminal = isSelf || Boolean(sib.done || sib.archived || implOverlay?.done || implOverlay?.archived || TERMINAL_DOC_STATUSES.has(st))
     if (!isTerminal) {
       remainingSiblings.push({
         taskId: sib.key,

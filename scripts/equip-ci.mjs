@@ -33,6 +33,7 @@ import {
   probeGitHubEnv,
 } from './lib/platform/index.mjs'
 import { survey } from './survey.mjs'
+import { formatEngineCommand, quoteCliArg } from './lib/text.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const TEMPLATES = join(HERE, '..', 'templates')
@@ -150,12 +151,13 @@ export async function protectBranch(targetDir, {
     || 'main',
   ).trim() || 'main'
 
+  const hooksFallbackCmd = formatEngineCommand('equip.mjs', [quoteCliArg(target), '--with-hooks'])
   if (bpPlan?.action === 'skip' || caps?.branchProtection !== true || (providerId && providerId !== 'github')) {
     const message = bpPlan?.action === 'skip'
       ? `按 artifactPlan（${bpPlan.status}）跳过分支保护写入：${bpPlan.detail}`
       : `当前远端（providerId=${providerId ?? '无/未知'}）不支持通过统一 API 自动写入分支保护（branchProtection=false）。`
         + `请在托管界面为默认分支「${targetBranch}」手动启用开关 A（禁直推/强推/删分支、要求变更提案与检查通过，且不要强制他人审批），`
-        + `并安装本地推送护栏：node scripts/equip.mjs ${target} --with-hooks`
+        + `并安装本地推送护栏：${hooksFallbackCmd}`
     return {
       ok: true,
       status: 'SKIPPED_UNSUPPORTED',
@@ -208,7 +210,7 @@ export async function protectBranch(targetDir, {
       branch: targetBranch,
       fallbackToHooks: true,
       reason: '当前无可用本地 GitHub API 凭据或通道（gh-cli / token）。',
-      message: `无本地 API 凭据，无法远程配置 ${repo} 分支保护；请配置凭据后重试，或降级安装本地护栏：node scripts/equip.mjs ${target} --with-hooks`,
+      message: `无本地 API 凭据，无法远程配置 ${repo} 分支保护；请配置凭据后重试，或降级安装本地护栏：${hooksFallbackCmd}`,
       payload,
     }
   }
@@ -238,7 +240,7 @@ export async function protectBranch(targetDir, {
     fallbackToHooks: true,
     reason: res.reason,
     payload: res.payload,
-    message: `远端分支保护配置受限（${res.reason}），已优雅降级：请运行 node scripts/equip.mjs ${target} --with-hooks 安装本地 .githooks/pre-push 护栏。`,
+    message: `远端分支保护配置受限（${res.reason}），已优雅降级：请运行 ${hooksFallbackCmd} 安装本地 .githooks/pre-push 护栏。`,
   }
 }
 

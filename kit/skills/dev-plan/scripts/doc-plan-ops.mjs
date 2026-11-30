@@ -27,10 +27,10 @@ import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { canonicalPath, ensureWorktreesIgnored, gitRun, isDefaultBranch, posixPath, readTextSafe, sha256Text, writeAtomic } from '../../lib/git.mjs'
 import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
-import { readTaskLedger, recordPlanningProvenance, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
+import { readTaskLedger, recordPlanningProvenance, sanitizeTaskId, TERMINAL_TASK_STATUSES, updateTaskLedger } from '../../lib/ledger.mjs'
 import { parseIssueNumbers } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
-import { buildDuplicatePlanDocError, findDuplicatePlanDocs, indexPlanDocs } from '../../lib/plan-index.mjs'
+import { buildDuplicatePlanDocError, findDuplicatePlanDocs, indexPlanDocs, resolveExplicitDoc } from '../../lib/plan-index.mjs'
 import { deriveEffectivePlanRemoteRole } from '../../lib/plan-sync.mjs'
 import { consumePreInitNotes, readPreInitState, resolveInheritedTriagePlanMode } from '../../lib/session-state.mjs'
 import { migrateVisualBriefOnInit, refreshVisualBriefForDoc, sanitizeBriefKey, upsertVisualBrief } from '../../lib/visual-brief.mjs'
@@ -64,7 +64,15 @@ export function approveSpec({
   repoRoot, mainRoot = repoRoot, gitDir = null, file, skipCritiqueReason, taskId = null,
   hostMode = 'multi-agent', humanApproved = false,
 }) {
-  const abs = resolve(repoRoot, file)
+  let abs = resolve(repoRoot, file)
+  if (!existsSync(abs)) {
+    const hit = resolveExplicitDoc(repoRoot, mainRoot, file)
+    if (hit?.abs && existsSync(hit.abs)) {
+      repoRoot = hit.root ?? repoRoot
+      file = hit.rel
+      abs = hit.abs
+    }
+  }
   if (!existsSync(abs)) throw new Error(`找不到 SPEC/PRD 文件：${file}`)
   const text = readTextSafe(abs)
   if (text === undefined) throw new Error(`无法读取文本文件：${file}`)
@@ -280,18 +288,29 @@ export function approveSpec({
 }
 
 /** 标记旧 SPEC 被新 SPEC 取代，并在双向 Frontmatter 建立互相指向。 */
-export function supersedeSpec({ repoRoot, oldSpecPath, newSpecPath }) {
+export function supersedeSpec({ repoRoot, mainRoot = repoRoot, oldSpecPath, newSpecPath }) {
   if (!oldSpecPath || !newSpecPath) throw new Error('supersede 需要 <oldSpec> 与 --by <newSpec>')
-  const oldAbs = resolve(repoRoot, oldSpecPath)
-  const newAbs = resolve(repoRoot, newSpecPath)
-  if (!existsSync(oldAbs)) throw new Error(`找不到被取代 SPEC：${oldSpecPath}`)
-  if (!existsSync(newAbs)) throw new Error(`找不到新 SPEC：${newSpecPath}`)
+  const resolveSide = (p) => {
+    const direct = resolve(repoRoot, p)
+    if (existsSync(direct)) return { abs: direct, root: repoRoot }
+    const hit = resolveExplicitDoc(repoRoot, mainRoot, p)
+    return hit?.abs && existsSync(hit.abs) ? { abs: hit.abs, root: hit.root ?? repoRoot } : { abs: direct, root: repoRoot }
+  }
+  const oldResolved = resolveSide(oldSpecPath)
+  const newResolved = resolveSide(newSpecPath)
+  if (!existsSync(oldResolved.abs)) throw new Error(`找不到被取代 SPEC：${oldSpecPath}`)
+  if (!existsSync(newResolved.abs)) throw new Error(`找不到新 SPEC：${newSpecPath}`)
   const today = docIsoDate()
-  const relOldToNew = posixPath(relative(dirname(oldAbs), newAbs))
-  const relNewToOld = posixPath(relative(dirname(newAbs), oldAbs))
-  updateDocFrontmatter(oldAbs, { status: 'superseded', updated: today, superseded_by: relOldToNew }, { defaultKeyOrder: DOC_FRONTMATTER_KEY_ORDER.spec })
-  updateDocFrontmatter(newAbs, { updated: today, supersedes: relNewToOld }, { defaultKeyOrder: DOC_FRONTMATTER_KEY_ORDER.spec })
-  return { oldSpec: posixPath(relative(repoRoot, oldAbs)), newSpec: posixPath(relative(repoRoot, newAbs)), status: 'superseded', supersededBy: relOldToNew }
+  const relOldToNew = posixPath(relative(dirname(oldResolved.abs), newResolved.abs))
+  const relNewToOld = posixPath(relative(dirname(newResolved.abs), oldResolved.abs))
+  updateDocFrontmatter(oldResolved.abs, { status: 'superseded', updated: today, superseded_by: relOldToNew }, { defaultKeyOrder: DOC_FRONTMATTER_KEY_ORDER.spec })
+  updateDocFrontmatter(newResolved.abs, { updated: today, supersedes: relNewToOld }, { defaultKeyOrder: DOC_FRONTMATTER_KEY_ORDER.spec })
+  return {
+    oldSpec: posixPath(relative(oldResolved.root, oldResolved.abs)),
+    newSpec: posixPath(relative(newResolved.root, newResolved.abs)),
+    status: 'superseded',
+    supersededBy: relOldToNew,
+  }
 }
 
 export { applyPreInitToDocContent, clarifyDoc }
@@ -380,6 +399,19 @@ export async function initDoc({
         effWorktree = true
         if (!effTaskId) effTaskId = sanitizeTaskId(safeSlug)
       }
+    }
+  }
+  if (!existingLedger && effTaskId) {
+    const cand = readTaskLedger(mainRoot, effTaskId)
+    const candSt = String(cand?.status ?? '').toLowerCase()
+    const isReusablePlanOrSandbox = Boolean(
+      cand && candSt !== 'merged' && !TERMINAL_TASK_STATUSES.has(candSt)
+      && (cand.sandboxMode === true || cand.planning === true || ['planning', 'sandbox-iterating', 'sandbox-needs-spec'].includes(candSt))
+      && cand.worktreePath && existsSync(join(mainRoot, cand.worktreePath)),
+    )
+    if (isReusablePlanOrSandbox) {
+      existingLedger = cand
+      writeRoot = join(mainRoot, cand.worktreePath)
     }
   }
 
@@ -523,7 +555,8 @@ export async function initDoc({
     }
   }
 
-  const primary = planned[planned.length - 1]
+  const KIND_PRIO = { prd: 0, spec: 1, todo: 2 }
+  const primary = [...planned].sort((a, b) => (KIND_PRIO[a.kind] ?? 9) - (KIND_PRIO[b.kind] ?? 9))[0]
   let briefMigration = null
   let briefSyncRes = null
   let tddVisualBrief = null
@@ -683,7 +716,14 @@ export async function sliceSpec(opts = {}) {
 /** 承接 `doc-plan.mjs critique-scope` 子命令，并在 Case 4 文档中按需注入结构降熵坐标与共变同伴提醒。 */
 export async function runCritiqueScopeSubcommand({ opts, cli, roots, repoRoot, mainRoot }) {
   if (!opts.file) throw new Error('critique-scope 需要 --file <docPath>')
-  const scopeAbs = resolve(repoRoot, opts.file)
+  let scopeAbs = resolve(repoRoot, opts.file)
+  if (!existsSync(scopeAbs)) {
+    const hit = resolveExplicitDoc(repoRoot, mainRoot, opts.file)
+    if (hit?.abs && existsSync(hit.abs)) {
+      repoRoot = hit.root ?? repoRoot
+      scopeAbs = hit.abs
+    }
+  }
   if (!existsSync(scopeAbs)) throw new Error(`找不到文档：${opts.file}`)
   const scopeText = readTextSafe(scopeAbs) ?? ''
   const scopeFm = parseDocFrontmatter(scopeText)

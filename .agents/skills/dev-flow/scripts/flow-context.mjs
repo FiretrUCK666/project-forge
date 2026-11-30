@@ -14,6 +14,7 @@ import { readGitConfigFast, readHeadFast, resolveGitDirFast, resolveRefShaFast }
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { NON_API_CLIENT_TIERS } from '../../lib/github-client.mjs'
 import { getLocalIssue, listLocalIssues } from '../../lib/local-issues.mjs'
+import { scanLines } from '../../lib/markdown-scan.mjs'
 import {
   parseRemoteUrls, probeForWrite, probePlatformEnv, resolveRemoteDescriptor, resolveRemoteTarget,
 } from '../../lib/platform.mjs'
@@ -95,11 +96,9 @@ export function summarizeContextBody(rawBody, maxLen = 1200) {
   }
   const headLineSet = new Set(head.split('\n').map((l) => l.trim()))
   const preserved = []
-  let inFence = false
-  for (const rawLine of body.split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(rawLine)) { inFence = !inFence; continue }
-    if (inFence) continue
-    const trimmed = rawLine.trim()
+  for (const info of scanLines(body)) {
+    if (info.inFence) continue
+    const trimmed = info.line.trim()
     if (/^[-*]\s+\[[ xX]\]\s+(?:\*\*)?C\d+(?:\*\*)?(?:\s*[:：]|\s|$)/i.test(trimmed) && !headLineSet.has(trimmed)) {
       preserved.push(trimmed)
     }

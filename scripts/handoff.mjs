@@ -6,9 +6,10 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 
-import { flushAndExit, isMainModule, readJsonSafe, readTextSafe, samePath } from './lib/text.mjs'
+import { flushAndExit, formatEngineCommand, isMainModule, quoteCliArg, readJsonSafe, readTextSafe, samePath } from './lib/text.mjs'
 import { isInsideDir } from '../kit/skills/lib/git-core.mjs'
 import { scanLines } from '../kit/skills/lib/markdown-scan.mjs'
+import { LOCKFILE_NAMES } from '../kit/skills/lib/static-gates.mjs'
 import { STALE_TEMP_RE, processAlive } from './lib/fs-atomic.mjs'
 import { VERIFY_EXIT } from '../kit/skills/lib/exit-codes.mjs'
 import {
@@ -94,15 +95,8 @@ function isSkillOwnPath(rel) {
   return p.startsWith('templates/') || p.startsWith('references/') || p === 'SKILL.md'
 }
 
-const LOCKFILE_NAMES = new Set([
-  'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb',
-  'deno.lock', 'poetry.lock', 'uv.lock', 'Pipfile.lock', 'Cargo.lock', 'go.sum',
-  'gradle.lockfile', 'packages.lock.json', 'Gemfile.lock', 'composer.lock', 'flake.lock',
-  'Package.resolved', 'mix.lock', 'Podfile.lock', 'pubspec.lock', 'pdm.lock', 'rye.lock', 'pixi.lock',
-])
-
 function isLockfileName(name) {
-  return LOCKFILE_NAMES.has(name) || /(?:^|-)lock\.[^/]+$|\.lock$/i.test(name)
+  return LOCKFILE_NAMES.has(String(name ?? '').toLowerCase()) || /(?:^|-)lock\.[^/]+$|\.lock$/i.test(name)
 }
 
 function recordUnscanned(state, file, reason) {
@@ -611,7 +605,7 @@ export function toText(result) {
     }
     lines.push('')
     lines.push('  处置：删掉这些行。它们只说明来历，不含内容——删掉之后文件还是完整的。')
-    lines.push('  一条命令全删：`node "<本 skill 目录>/scripts/compose-agents.mjs" "<项目>" --clean`')
+    lines.push(`  一条命令全删：\`${formatEngineCommand('compose-agents.mjs', [quoteCliArg(result.target?.path || '.'), '--clean'])}\``)
     lines.push('')
   }
 
@@ -662,7 +656,7 @@ export function toText(result) {
     }
     lines.push('')
     lines.push('  处置：直接删。它们没有正文，是上次写文件被中断时留下的半成品。')
-    lines.push('  一条命令全删：`node "<本 skill 目录>/scripts/compose-agents.mjs" "<项目>" --clean`')
+    lines.push(`  一条命令全删：\`${formatEngineCommand('compose-agents.mjs', [quoteCliArg(result.target?.path || '.'), '--clean'])}\``)
     lines.push('')
   }
 

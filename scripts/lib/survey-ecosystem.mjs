@@ -10,15 +10,18 @@ import {
   discoverWorkspacePackages,
   extractStructuredCiSteps,
   hasDotnetMinVer,
-  hasPytestEvidence,
   isDotnetTestProject,
+  isInteractiveWatchTestScript,
   isWorkspaceManifestFile,
   parseYamlWorkspaceGlobs,
   readDenoOrJsrManifest,
   resolveJavaWrapper,
   resolveNodePackageManager,
+  resolveNodeTestCommand,
+  resolvePythonTestCommand,
   scanDeclaredTaskRunners,
 } from '../../kit/skills/lib/profile-sniffer.mjs'
+export { isInteractiveWatchTestScript, resolveNodeTestCommand }
 import { BROAD_CODE_EXT_RE, COMMON_OUTPUT_DIRS, matchGlobList } from '../../kit/skills/lib/git-core.mjs'
 import { summarizeSkillDescription } from '../../kit/skills/lib/skill-discovery.mjs'
 import { COMMON_SKIP_DIRS } from './protocol.mjs'
@@ -87,32 +90,6 @@ function primaryManifestOf(root, kind, fallback = null) {
   return fallback ?? entry?.manifests?.[0] ?? null
 }
 
-/** 判断 package.json 测试脚本是否属于默认常驻监听的交互式命令（会挂起非交互 CI/实证）。 */
-export function isInteractiveWatchTestScript(scriptBody) {
-  const body = String(scriptBody ?? '').trim()
-  if (!body) return false
-  if (/(?:^|\s)--watch(?:All|-all)?(?=\s|=|$)/i.test(body)) return true
-  if (/\bvitest\b/i.test(body) && !/\bvitest\s+run\b|\b--run\b|\b--ci\b|\bCI=true\b/i.test(body)) return true
-  return false
-}
-
-/** 选出首个非交互的 Node 测试命令：跳过 `--watch`/默认监听脚本，按 test:ci -> test:unit -> test:run -> test:once 回退。 */
-export function resolveNodeTestCommand(scripts, packageManager, runPrefix) {
-  const sc = scripts && typeof scripts === 'object' ? scripts : {}
-  const isUsable = (key) => {
-    const body = String(sc[key] ?? '').trim()
-    if (!body || /no test specified/i.test(body)) return false
-    return !isInteractiveWatchTestScript(body)
-  }
-  if (isUsable('test')) {
-    return packageManager === 'npm' ? 'npm test' : `${packageManager} test`
-  }
-  for (const fallback of ['test:ci', 'test:unit', 'test:run', 'test:once']) {
-    if (isUsable(fallback)) return `${runPrefix} ${fallback}`
-  }
-  return null
-}
-
 const ECOSYSTEM_SPECS = [
   {
     kind: 'node',
@@ -177,11 +154,8 @@ const ECOSYSTEM_SPECS = [
       if (existsSync(join(root, 'uv.lock'))) s.commands.install ??= 'uv sync'
       else if (existsSync(join(root, 'pyproject.toml')) || existsSync(join(root, 'setup.py'))) s.commands.install ??= 'pip install -e .'
       else if (existsSync(join(root, 'requirements.txt'))) s.commands.install ??= 'pip install -r requirements.txt'
-      if (hasPytestEvidence(root)) {
-        const venvSub = process.platform === 'win32' ? ['.venv', 'Scripts', 'python.exe'] : ['.venv', 'bin', 'python']
-        const venvPy = existsSync(join(root, ...venvSub)) ? venvSub.join(process.platform === 'win32' ? '\\' : '/') : null
-        s.commands.test ??= venvPy ? `${venvPy} -m pytest` : 'pytest'
-      }
+      const pyTestCmd = resolvePythonTestCommand(s._repoRoot ?? root, root, '')
+      if (pyTestCmd) s.commands.test ??= pyTestCmd
     },
   },
   {

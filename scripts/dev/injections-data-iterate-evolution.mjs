@@ -62,9 +62,10 @@ export const INJECTIONS_ITERATE_EVOLUTION = [
   {
     id: 'I217',
     what: 'discoverEvergreenDocs 不再排除 docs/specs 与 docs/archive 瞬态/归档路径',
-    file: 'kit/skills/lib/profile.mjs',
-    from: 'const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\\/(?:prd|specs|todo|archive|release-notes)\\/|templates\\/|\\.worktrees\\/|\\.agents\\/|\\.git\\/|node_modules\\/)/i',
-    to: 'const TRANSIENT_OR_EXCLUDED_DOC_RE = /^$/i',
+    file: 'kit/skills/lib/doc-graph.mjs',
+    alsoDropIn: ['.agents/skills/lib/doc-graph.mjs'],
+    from: 'export const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\\/(?:prd|specs|todo|archive|release-notes|bugs|test-cases)\\/|templates\\/|\\.worktrees\\/|\\.agents\\/|\\.git\\/|node_modules\\/)/i',
+    to: 'export const TRANSIENT_OR_EXCLUDED_DOC_RE = /^$/i',
     expect: '三层常青权威文档单源发现',
   },
   {

@@ -568,7 +568,7 @@ export async function handlePromote(opts, roots) {
       linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...preservedIssues])],
     }), { createIfMissing: true, defaults: ledger })
     const specSlug = ledger.slug ?? taskId
-    const nextCmd = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${specSlug} --title "${specSlug}" --agent <id>`
+    const nextCmd = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${specSlug} --task ${taskId} --title "${specSlug}" --agent <id>`
     const nextSteps = [{ skill: 'dev-plan', text: nextCmd }]
     const payload = {
       ok: true,

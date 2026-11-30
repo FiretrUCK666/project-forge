@@ -8,13 +8,13 @@
 import { EXIT } from './exit-codes.mjs'
 import { buildMultiTaskWavePlan, buildSliceGraph, collectPlanDocs, scanUnstartedReadySlices } from './doc-slice-graph.mjs'
 import { posixPath } from './git-core.mjs'
-import { classifyTaskLiveness, nextReviewRound } from './ledger.mjs'
+import { TERMINAL_DOC_STATUSES, classifyTaskLiveness, nextReviewRound } from './ledger.mjs'
 import { evaluateMutability } from './mutability.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
 import { collectTaskDeclaredScope } from './sandbox-scope.mjs'
+import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
 const CLOSED_STATUSES = new Set(['submitted', 'local-ready', 'awaiting-upstream-merge', 'merged', 'aborted'])
-const TERMINAL_SPEC_STATUSES = new Set(['implemented', 'done', 'superseded', 'dropped', 'archived'])
 const HANDOFF_DISPATCH_PHASES = new Set(['planning', 'needs-explore', 'implementing', 'needs-rework', 'needs-review'])
 
 /**
@@ -53,7 +53,7 @@ function findInFlightPlanOrMaster(repoRoot) {
   if (!repoRoot) return null
   try {
     const docs = collectPlanDocs(repoRoot).filter((d) => !d.archived)
-    const active = docs.filter((d) => !TERMINAL_SPEC_STATUSES.has(String(d.data?.status ?? 'draft').trim().toLowerCase()))
+    const active = docs.filter((d) => !TERMINAL_DOC_STATUSES.has(String(d.data?.status ?? 'draft').trim().toLowerCase()))
     const draftDoc = active.find((d) => {
       const st = String(d.data?.status ?? 'draft').trim().toLowerCase()
       return (d.kind === 'spec' || d.kind === 'todo') && (st === 'draft' || st === 'pending')
@@ -159,7 +159,7 @@ function enrichActiveTasksFromSliceSpecs(activeTasks = [], repoRoot = null) {
     const specNorm = t.specFile ? posixPath(t.specFile) : ''
     if (multiSpecKeys.has(t.taskId) || (specNorm && multiSpecRels.has(specNorm))) continue
     const specSlice = byTaskId.get(t.taskId) ?? (specNorm ? bySpecRel.get(specNorm) : null)
-    if (specSlice && TERMINAL_SPEC_STATUSES.has(String(specSlice.status ?? '').toLowerCase())) continue
+    if (specSlice && TERMINAL_DOC_STATUSES.has(String(specSlice.status ?? '').toLowerCase())) continue
     const mergedDeps = [...new Set([
       ...(Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : []),
       ...(Array.isArray(specSlice?.dependsOn) ? specSlice.dependsOn.map(String) : []),
@@ -281,8 +281,8 @@ export function evaluateNextState({
         command: parallelDispatch
           ? 'node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --handoff'
           : (firstReady
-              ? `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${firstReady} --case ${caseTypeOfSlice(firstSlice)}`
-              : 'node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <id> --slug <slug>'),
+              ? formatFlowStartCommand({ taskId: firstReady, caseType: caseTypeOfSlice(firstSlice) })
+              : formatFlowStartCommand({ taskId: '<id>', slug: '<slug>' })),
         blockingReasons: [],
         worktreePath: null,
         reviewWorktreePath: null,
@@ -404,14 +404,14 @@ export function evaluateNextState({
     ownerRole = 'human'
     blockingReasons.push('ACTION_REQUIRED_CLONE_CHOICE')
     nextAction = '当前仓库为只读克隆，请确认 --clone-choice <fork|standalone|local>'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${t.taskId} --clone-choice <fork|standalone|local>`
+    command = formatFlowStartCommand({ taskId: t.taskId, extraFlags: '--clone-choice <fork|standalone|local>' })
   } else if (t.planning === true || t.status === 'planning') {
     phase = 'planning'
     ownerRole = 'coordinator'
     nextAction = '任务处于隔离规划期：请完成 doc-plan.mjs audit -> 独立 Critique -> approve，再执行 flow.mjs start 转入实施'
     command = t.specFile
       ? `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${t.specFile}"`
-      : `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${t.taskId}`
+      : formatFlowStartCommand({ taskId: t.taskId })
   } else if (t.sandboxMode === true || t.status === 'sandbox-iterating' || t.status === 'sandbox-ready-to-promote' || t.status === 'sandbox-needs-spec') {
     if (t.status === 'sandbox-needs-spec' || t.pocStatus === 'needs-spec' || t.pocStatus === 'needs-tdd') {
       phase = 'sandbox-needs-spec'
@@ -441,7 +441,7 @@ export function evaluateNextState({
           command = `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${t.taskId}`
         } else {
           nextAction = '沙箱 PoC 命中 Case 4 / 高风险边界，请先起草 SPEC（或 1:N PRD）经独立 Critique 与 approve 后进入外环实施'
-          command = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${t.slug ?? t.taskId} --title "${t.slug ?? t.taskId}" --agent <id>`
+          command = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${t.slug ?? t.taskId} --task ${t.taskId} --title "${t.slug ?? t.taskId}" --agent <id>`
         }
       }
     } else if ((rt.dirty ?? 0) === 0 && ((rt.commitsAheadOfBase ?? 0) > 0 || t.status === 'sandbox-ready-to-promote')) {

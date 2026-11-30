@@ -11,6 +11,7 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { posixPath, readTextSafe } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 
 const MAX_READ_BYTES = 8 * 1024
 const MAX_SUMMARY_LEN = 120
@@ -79,14 +80,9 @@ function cleanAndTruncateSentence(rawText) {
 
 function pickParagraphFromLines(lines) {
   const buf = []
-  let inFence = false
-  for (const raw of lines) {
-    const line = String(raw ?? '').trim()
-    if (/^(?:```|~~~)/.test(line)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
+  for (const info of scanLines((lines ?? []).map((raw) => String(raw ?? '').trim()).join('\n'))) {
+    if (info.inFence) continue
+    const line = info.line
     if (!line) {
       if (buf.length > 0) break
       continue
@@ -184,11 +180,9 @@ function extractReadmeSummary(readmeText) {
     idx += 1
   }
   const para = []
-  let inFence = false
-  for (let i = idx; i < lines.length && i < idx + 60; i += 1) {
-    const t = lines[i].trim()
-    if (/^(?:```|~~~)/.test(t)) { inFence = !inFence; continue }
-    if (inFence) continue
+  for (const info of scanLines(lines.slice(idx, idx + 60).join('\n'))) {
+    if (info.inFence) continue
+    const t = info.line.trim()
     if (!t) {
       if (para.length > 0) break
       continue

@@ -17,6 +17,28 @@ import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 export const MAX_ERD_ENTITY_FIELDS = 48
 
 const ERD_EXT_RE = /\.(?:prisma|sql|ts|tsx|js|mjs|py|go|rs|java|kt|kts|rb)$/i
+const ERD_TIER0_RE = /(?:^|\/)(?:schema\.prisma|schema\.rb)$|(?:^|\/)(?:migrations?|schema|schemas|models?|entities|db)\//i
+const ERD_MIGRATION_DIR_RE = /(?:^|\/)migrations?\//i
+const ERD_TIER2_RE = /(?:^|\/)(?:deploy|docker|infra|helm|k8s|charts|initdb)\//i
+
+function erdSourcePriorityTier(rel) {
+  const p = String(rel ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
+  if (ERD_TIER2_RE.test(p)) return 2
+  if (ERD_TIER0_RE.test(p)) return 0
+  return 1
+}
+
+function sortErdCandidateFiles(repoFiles) {
+  return [...(repoFiles ?? [])].sort((a, b) => {
+    const ta = erdSourcePriorityTier(a)
+    const tb = erdSourcePriorityTier(b)
+    if (ta !== tb) return ta - tb
+    if (ta === 0 && ERD_MIGRATION_DIR_RE.test(a) && ERD_MIGRATION_DIR_RE.test(b)) {
+      return b.localeCompare(a)
+    }
+    return a.localeCompare(b)
+  })
+}
 
 const IRREGULAR_PLURALS = Object.freeze({
   people: 'person',
@@ -172,13 +194,18 @@ export function extractErdEvidence(repoRoot, repoFiles, { evidenceCache = null }
     const ent = String(entityName ?? '').trim().replace(/^["'`]|["'`]$/g, '')
     if (tbl && ent) tableToEntity.set(tbl.toLowerCase(), ent)
   }
-  const addEntity = (name, source, fields = [], { originKind = 'table' } = {}) => {
+  const addEntity = (name, source, fields = [], { originKind = 'table', sourceTier = 1 } = {}) => {
     const clean = String(name ?? '').trim().replace(/^["'`]|["'`]$/g, '')
     if (!clean) return null
     if (!entities.has(clean)) {
-      entities.set(clean, { name: clean, source, fields: [], fieldKeys: new Set(), originKind })
+      entities.set(clean, { name: clean, source, sourceTier, fields: [], fieldKeys: new Set(), originKind })
     }
     const ent = entities.get(clean)
+    if (ent.sourceTier <= 1 && sourceTier === 2) return ent
+    if (sourceTier < ent.sourceTier) {
+      ent.source = source
+      ent.sourceTier = sourceTier
+    }
     if (originKind === 'model' && ent.originKind !== 'model') ent.originKind = 'model'
     for (const f of fields) appendUniqueField(ent, f)
     return ent
@@ -193,7 +220,7 @@ export function extractErdEvidence(repoRoot, repoFiles, { evidenceCache = null }
     relations.push({ from: f, to: t, label })
   }
 
-  for (const rel of repoFiles ?? []) {
+  for (const rel of sortErdCandidateFiles(repoFiles)) {
     if (!ERD_EXT_RE.test(rel)) continue
     if (isNonRuntimeArtifactPath(rel) || isTestOrFixtureFile(rel)) continue
 
@@ -206,11 +233,12 @@ export function extractErdEvidence(repoRoot, repoFiles, { evidenceCache = null }
     }
     if (!extracted) continue
 
+    const sourceTier = erdSourcePriorityTier(rel)
     for (const [tbl, entName] of extracted.tableAliases ?? []) {
       registerTableAlias(tbl, entName)
     }
     for (const ent of extracted.entities ?? []) {
-      addEntity(ent.name, rel, ent.fields ?? [], { originKind: ent.originKind || 'table' })
+      addEntity(ent.name, rel, ent.fields ?? [], { originKind: ent.originKind || 'table', sourceTier })
     }
     for (const r of extracted.relations ?? []) {
       addRelation(r.from, r.to, r.label)
@@ -227,11 +255,13 @@ export function extractErdEvidence(repoRoot, repoFiles, { evidenceCache = null }
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
   const totalFields = list.reduce((sum, e) => sum + e.totalFieldCount, 0)
-  const active = list.length >= 1 && (totalFields > 0 || finalRelations.length > 0)
+  const active = list.length >= 1 && finalRelations.length >= 1
   return {
     active,
-    reason: active ? `发现 ${list.length} 个实体、${totalFields} 个字段与 ${finalRelations.length} 条关系` : '未发现有效 Schema/SQL/ORM 实体定义',
-    threshold: '>=1 entity with fields or relations',
+    reason: active
+      ? `发现 ${list.length} 个实体、${totalFields} 个字段与 ${finalRelations.length} 条关系`
+      : (list.length > 0 ? `仅发现 ${list.length} 个孤立实体且关系边为 0（低于阈值 >=1 条关系）` : '未发现有效 Schema/SQL/ORM 实体定义'),
+    threshold: '>=1 entity and >=1 relation edge',
     data: { id: 'erd', tier: 2, entities: list, relations: finalRelations },
   }
 }

@@ -18,7 +18,7 @@ import {
 import { gitRun, isMacOsJunkPath, posixPath, readJsonSafe } from '../../lib/git.mjs'
 import { collectAncestorsDagFast, readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { readDecisions, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
-import { CODE_EXT_RE, isTestOrFixtureFile, matchGlob } from '../../lib/static-gates.mjs'
+import { CODE_EXT_RE, isDoNotEditPath, isTestOrFixtureFile, matchGlob } from '../../lib/static-gates.mjs'
 import { checkTddStructure } from '../../lib/tdd-structure.mjs'
 import { measureAgentsManagedBreakdown } from '../../lib/tool-owned.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, addFinding, readTextStrictInfo } from './govern-checks.mjs'
@@ -161,11 +161,11 @@ function decodeUriSafe(raw) {
   try { return decodeURIComponent(raw) } catch { return raw }
 }
 
-function checkMarkdownDeadLinks(repoRoot, files, findings) {
+function checkMarkdownDeadLinks(repoRoot, files, findings, devProfile = null) {
   const vitePressRoots = detectVitePressRoots(repoRoot)
   for (const f of files) {
     if (!/\.mdx?$/i.test(f.name)) continue
-    if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel)) continue
+    if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel) || isDoNotEditPath(f.rel, devProfile)) continue
     const info = readTextStrictInfo(f.full)
     if (!info?.text) continue
     const lines = info.text.split('\n')
@@ -226,7 +226,7 @@ export function isAuthoritativeEvergreenDoc(rel, { authoritativeTddPath = null, 
   return false
 }
 
-async function checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, authoritativeTddPath = null) {
+async function checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, authoritativeTddPath = null, devProfile = null) {
   if (!isGit) return
   const wtGitDir = resolveGitDirFast(repoRoot)
   const fastHead = readHeadFast(wtGitDir)
@@ -282,7 +282,7 @@ async function checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, autho
   for (const c of commits) {
     const seenDirs = new Set()
     for (const rel of c.files) {
-      if (shouldSkipChurnFile(rel)) continue
+      if (shouldSkipChurnFile(rel) || isDoNotEditPath(rel, devProfile)) continue
       if (scopeRel && rel !== scopeRel && !rel.startsWith(`${scopeRel}/`)) continue
       const d = codeDirKey(rel)
       if (!d || seenDirs.has(d)) continue
@@ -294,7 +294,7 @@ async function checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, autho
   for (const [dir, stats] of dirChurn.entries()) {
     for (const c of commits) {
       if (c.files.some((rel) => isDocUpdate(rel, dir))) break
-      if (c.files.some((rel) => !shouldSkipChurnFile(rel) && codeDirKey(rel) === dir)) stats.sinceDoc += 1
+      if (c.files.some((rel) => !shouldSkipChurnFile(rel) && !isDoNotEditPath(rel, devProfile) && codeDirKey(rel) === dir)) stats.sinceDoc += 1
     }
     if (stats.sinceDoc >= 8) {
       addFinding(findings, {
@@ -494,7 +494,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
           action: `Run dev-explore (\`repo-map.mjs\`) and write real modules, data flows, and invariants into ${authoritativeTddPath} (or record \`no-tdd\` / \`existing-docs\` in AGENTS.md ## 取舍 if the project genuinely has no architecture to document).`,
         })
       }
-      const allMods = discoverCodeModules(repoRoot)
+      const allMods = discoverCodeModules(repoRoot).filter((m) => !isDoNotEditPath(m.path, devProfile))
       const mods = scopeRel ? allMods.filter((m) => m.path === scopeRel || m.path.startsWith(`${scopeRel}/`)) : allMods
       const undocumented = mods.filter((m) => !tddInfo.text.includes(m.name) && !tddInfo.text.includes(m.path))
       if (undocumented.length > 0) {
@@ -527,7 +527,8 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
     }
   }
 
-  const discoveredEvergreen = checkEvergreenAuthorityDocs(repoRoot, files, agentsInfo?.text ?? '', authoritativeTddPath, findings)
+  const activeFiles = files.filter((f) => !isDoNotEditPath(f.rel, devProfile))
+  const discoveredEvergreen = checkEvergreenAuthorityDocs(repoRoot, activeFiles, agentsInfo?.text ?? '', authoritativeTddPath, findings)
   const scopedMdSet = new Set()
   if (!allDocs) {
     for (const d of discoveredEvergreen?.markdownDocs ?? []) scopedMdSet.add(d.path)
@@ -546,7 +547,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
 
   for (const f of mdScanFiles) {
     if (!/\.mdx?$/i.test(f.name)) continue
-    if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel)) continue
+    if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel) || isDoNotEditPath(f.rel, devProfile)) continue
     const info = readTextStrictInfo(f.full)
     if (!info?.text || !/```+\s*mermaid/i.test(info.text)) continue
     const mRes = checkMermaidLabelWidth(info.text)
@@ -563,8 +564,8 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
     }
   }
 
-  checkMarkdownDeadLinks(repoRoot, mdScanFiles, findings)
-  await checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, authoritativeTddPath)
+  checkMarkdownDeadLinks(repoRoot, mdScanFiles, findings, devProfile)
+  await checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, authoritativeTddPath, devProfile)
 
   const todoDir = join(repoRoot, 'docs', 'todo')
   if (existsSync(todoDir)) {

@@ -434,7 +434,59 @@ function compareChronoEvents(a, b) {
     || String(a?.id ?? '').localeCompare(String(b?.id ?? ''))
 }
 
-export function extractTimelineEvidence(analysis) {
+const CHANGELOG_FILE_RE = /^(?:changelog|changes|history|releases)\.md$/i
+const CHANGELOG_SKIP_HEADING_RE = /^(?:unreleased|changelog|change\s*log|history|releases?)$/i
+const CHANGELOG_VERSION_RE = /^v?\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9._-]+)?$/i
+
+function parseChangelogFallbackEvents(repoRoot, repoFiles) {
+  if (!repoRoot) return null
+  const candidates = Array.isArray(repoFiles)
+    ? repoFiles.filter((r) => !r.includes('/') && CHANGELOG_FILE_RE.test(r)).sort((a, b) => (/^changelog\.md$/i.test(a) ? -1 : (/^changelog\.md$/i.test(b) ? 1 : a.localeCompare(b))))
+    : ['CHANGELOG.md', 'CHANGES.md', 'HISTORY.md', 'RELEASES.md']
+  for (const rel of candidates) {
+    const text = readTextSafe(join(repoRoot, rel), MAX_ANALYZE_FILE_BYTES)
+    if (!text) continue
+    const lines = text.replace(/\r\n/g, '\n').split('\n')
+    const rawItems = []
+    let cur = null
+    for (const rawLine of lines) {
+      const hm = /^#{1,2}\s+(.+)$/.exec(rawLine.trim())
+      if (hm) {
+        if (cur) rawItems.push(cur)
+        cur = null
+        const heading = hm[1].trim()
+        const tokM = /^\[?([^\]\s()]+)\]?/.exec(heading)
+        const ver = tokM?.[1]?.trim() ?? ''
+        if (!ver || CHANGELOG_SKIP_HEADING_RE.test(ver) || !CHANGELOG_VERSION_RE.test(ver)) continue
+        const dateM = /\b(\d{4}-\d{2}-\d{2})\b/.exec(heading)
+        cur = { id: ver, date: dateM?.[1] ?? '', summary: '' }
+        continue
+      }
+      if (cur && !cur.summary) {
+        const bullet = rawLine.trim().replace(/^[-*+]\s+/, '').trim()
+        if (bullet && !/^#{1,6}\s+/.test(bullet)) {
+          cur.summary = bullet.slice(0, 80)
+        }
+      }
+    }
+    if (cur) rawItems.push(cur)
+    if (rawItems.length < 2) continue
+    const hasDates = rawItems.some((x) => Boolean(x.date))
+    const ordered = hasDates ? [...rawItems].sort(compareChronoEvents) : [...rawItems].reverse()
+    const events = ordered.map((item) => ({
+      kind: 'tag',
+      id: item.id,
+      date: item.date,
+      sha: '',
+      label: item.summary ? `${item.id} · ${item.summary}` : item.id,
+      ...(item.summary ? { commitSubject: item.summary } : {}),
+    }))
+    return { sourceFile: rel, events }
+  }
+  return null
+}
+
+export function extractTimelineEvidence(analysis, { repoRoot = null } = {}) {
   const hasMainline = Boolean(analysis?.mainline && Array.isArray(analysis.mainline.milestones))
   const sourceMode = hasMainline ? String(analysis.mainline.mode || 'merge') : 'merge'
   const rawMilestones = hasMainline ? analysis.mainline.milestones : (Array.isArray(analysis?.merges) ? analysis.merges : [])
@@ -509,6 +561,24 @@ export function extractTimelineEvidence(analysis) {
   }
 
   const active = events.length >= 2
+  if (!active) {
+    const resolvedRoot = repoRoot || analysis?.repoRoot || null
+    const clFallback = parseChangelogFallbackEvents(resolvedRoot, analysis?.repoFiles)
+    if (clFallback && clFallback.events.length >= 2) {
+      const clStats = {
+        ...stats,
+        totalTags: clFallback.events.length,
+        totalEvents: clFallback.events.length,
+        sourceFile: clFallback.sourceFile,
+      }
+      return {
+        active: true,
+        reason: `浅克隆降级：从 ${clFallback.sourceFile} 解析到 ${clFallback.events.length} 个版本节`,
+        threshold: 'deduped timeline events >= 2',
+        data: { id: 'timeline', tier: 2, sourceMode: 'changelog-fallback', stats: clStats, events: clFallback.events },
+      }
+    }
+  }
   return {
     active,
     reason: active
@@ -596,7 +666,7 @@ export function extractMultiDiagramEvidenceSync(repoRoot, {
     sequence: extractSequenceEvidence(resolvedAnalysis, fmData),
     lifecycle: extractLifecycleEvidence(root, resolvedAnalysis.nodes, evidenceCache),
     dataflow: extractDataflowEvidence(root, resolvedAnalysis.repoFiles),
-    timeline: extractTimelineEvidence(resolvedAnalysis),
+    timeline: extractTimelineEvidence(resolvedAnalysis, { repoRoot: root }),
   }
   for (const id of DIAGRAM_TIERS.tier2) {
     const res = tier2Results[id]

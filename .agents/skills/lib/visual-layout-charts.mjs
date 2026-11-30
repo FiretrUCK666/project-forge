@@ -232,7 +232,12 @@ function compareTimelineEvents(a, b) {
     || String(a?.id ?? '').localeCompare(String(b?.id ?? ''))
 }
 
-function buildTimelineWindowSummary({ totalCount, displayedTags, displayedMilestones, totalTags, omittedCount, sampledTags }) {
+function buildTimelineWindowSummary({ totalCount, displayedTags, displayedMilestones, totalTags, omittedCount, sampledTags, sourceMode = 'merge', sourceFile = 'CHANGELOG.md' }) {
+  if (sourceMode === 'changelog-fallback') {
+    const src = sourceFile || 'CHANGELOG.md'
+    if (omittedCount === 0) return `${src} 共 ${totalCount} 个版本 · 已全量展示（浅克隆降级）`
+    return `${src} 共 ${totalCount} 个版本 · 抽样展示 ${displayedTags}/${totalTags} 个版本，已省略 ${omittedCount} 个（浅克隆降级）`
+  }
   if (omittedCount === 0) {
     const parts = []
     if (displayedTags > 0) parts.push(`${displayedTags} 个版本标签`)
@@ -258,7 +263,7 @@ function buildTimelineWindowSummary({ totalCount, displayedTags, displayedMilest
  * - 永远优先保留全部版本标签；标签自身超上限时首尾 + 等距抽样；
  * - 剩余槽位配给最新主线里程碑并输出诚实 `windowSummary`（零项自动省略）。
  */
-export function selectTimelineWindow(events, stats = null, maxEvents = TIMELINE_MAX_EVENTS) {
+export function selectTimelineWindow(events, stats = null, maxEvents = TIMELINE_MAX_EVENTS, { sourceMode = 'merge' } = {}) {
   const list = (Array.isArray(events) ? events : []).filter(Boolean).slice().sort(compareTimelineEvents)
   const effMax = Math.max(2, Math.floor(Number(maxEvents) || TIMELINE_MAX_EVENTS))
   const tagEvents = list.filter((e) => e.kind === 'tag')
@@ -308,6 +313,8 @@ export function selectTimelineWindow(events, stats = null, maxEvents = TIMELINE_
     totalTags: tagEvents.length,
     omittedCount,
     sampledTags,
+    sourceMode,
+    sourceFile: stats?.sourceFile || 'CHANGELOG.md',
   })
   return {
     events: kept,
@@ -336,7 +343,7 @@ export function layoutTimelineDiagram(evidence, {
     }
   }
 
-  const win = selectTimelineWindow(rawEvents, evidence?.stats ?? null, maxEvents)
+  const win = selectTimelineWindow(rawEvents, evidence?.stats ?? null, maxEvents, { sourceMode })
   const events = win.events.map((ev, idx) => {
     const ts = ev?.date ? Date.parse(String(ev.date)) : NaN
     const rawLbl = String(ev?.label || ev?.id || `event ${idx + 1}`).trim()

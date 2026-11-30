@@ -725,4 +725,3 @@ async function runHandleMergeLocked(opts, roots) {
   }
   return { exitCode: EXIT.OK }
 }
-

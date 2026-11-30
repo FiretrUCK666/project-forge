@@ -14,7 +14,9 @@ import {
   verifyArchitectureMapSync,
 } from '../../lib/architecture-map.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
-import { FEATURE_MAP_REL, prefillFeatureMapFromRepoMap } from '../../lib/feature-map.mjs'
+import {
+  FEATURE_MAP_REL, prefillFeatureMapFromRepoMap, pruneDanglingFeatureDependsOn, writeFeatureMap,
+} from '../../lib/feature-map.mjs'
 import { gitRun, posixPath, readJsonSafe } from '../../lib/git.mjs'
 import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief-sync.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
@@ -50,7 +52,12 @@ export async function handleSync(opts, roots) {
     if (!guard.ok) return { exitCode: guard.exitCode, ok: false, code: 'BLOCKED_CORRUPT_FEATURE_MAP' }
   }
   const map = await generateRepoMap(workRoot, { writeFeatureMap: !opts['dry-run'], renderArchitectureMap: false })
-  const res = map.featureMapSync ?? prefillFeatureMapFromRepoMap(workRoot, map, { write: !opts['dry-run'] })
+  const rawRes = map.featureMapSync ?? prefillFeatureMapFromRepoMap(workRoot, map, { write: !opts['dry-run'] })
+  const cleanedMap = pruneDanglingFeatureDependsOn(rawRes.featureMap)
+  if (!opts['dry-run'] && JSON.stringify(cleanedMap) !== JSON.stringify(rawRes.featureMap)) {
+    writeFeatureMap(workRoot, cleanedMap)
+  }
+  const res = { ...rawRes, featureMap: cleanedMap }
   const archRes = !opts['dry-run'] ? await renderArchitectureMapAsync(workRoot) : null
   const payload = {
     ok: true,

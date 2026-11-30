@@ -513,4 +513,3 @@ export function parseFindings(raw) {
   }
   return out
 }
-

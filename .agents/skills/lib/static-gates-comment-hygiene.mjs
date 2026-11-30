@@ -19,10 +19,9 @@ import { CHANGELOG_VOICE_TOMBSTONE_RE } from './no-changelog-voice.mjs'
 import { buildLexedViews, detectCommentedDeadCodeBlocks } from './static-gates-lexer.mjs'
 import { extractSymbols } from './symbol-index.mjs'
 
-export const TEST_PATH_CORE_SOURCE = '(?:^|\\/)(?:test|tests|__tests__|spec|specs|e2e|src\\/test|src\\/it)\\/|\\.(?:test|spec)\\.[^/]+$|_test\\.[^/]+$|(?:^|\\/)test_[^/]+\\.py$|(?:Tests?|IT)\\.(?:java|kt|cs|swift)$|_unittest\\.(?:cc|cpp)$|\\.Tests\\/'
+export const TEST_PATH_CORE_SOURCE = '(?:^|\\/)(?:[Tt][Ee][Ss][Tt][Ss]?|__[Tt][Ee][Ss][Tt][Ss]__|[Ss][Pp][Ee][Cc][Ss]?|[Ee]2[Ee]|[Ss][Rr][Cc]\\/[Tt][Ee][Ss][Tt]|[Ss][Rr][Cc]\\/[Ii][Tt])\\/|\\.(?:[Tt][Ee][Ss][Tt]|[Ss][Pp][Ee][Cc])\\.[^/]+$|_[Tt][Ee][Ss][Tt]\\.[^/]+$|(?:^|\\/)[Tt][Ee][Ss][Tt]_[^/]+\\.[Pp][Yy]$|(?:Tests?|IT)\\.(?:java|kt|cs|swift)$|_[Uu][Nn][Ii][Tt][Tt][Ee][Ss][Tt]\\.(?:[Cc][Cc]|[Cc][Pp][Pp])$|\\.[Tt][Ee][Ss][Tt][Ss]\\/'
 export const TEST_FILE_RE = new RegExp(
-  `^(?!(?:\\.\\/)?(?:.*\\/)?docs\\/(?:specs?|prd|todo|archive)\\/|.*\\.(?:md|mdx|rst|txt|adoc)$)(?:.*(?:${TEST_PATH_CORE_SOURCE}))`,
-  'i',
+  `^(?!(?:\\.\\/)?(?:.*\\/)?[Dd][Oo][Cc][Ss]\\/(?:[Ss][Pp][Ee][Cc][Ss]?|[Pp][Rr][Dd]|[Tt][Oo][Dd][Oo]|[Aa][Rr][Cc][Hh][Ii][Vv][Ee])\\/|.*\\.(?:[Mm][Dd][Xx]?|[Rr][Ss][Tt]|[Tt][Xx][Tt]|[Aa][Dd][Oo][Cc])$)(?:.*(?:${TEST_PATH_CORE_SOURCE}))`,
 )
 export const FIXTURE_FILE_RE = /(?:^|\/)(?:fixtures?|__fixtures__|testdata|__mocks__)\/|(?:\.(?:fixtures?|mocks?|testdata)\.[^/]+$)|(?:^|\/)fixtures(?:-[^/]+)?\.[^/]+$|(?:^|\/)injections-data(?:-[^/]+)?\.[^/]+$/i
 

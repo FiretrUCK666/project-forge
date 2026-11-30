@@ -542,6 +542,3 @@ export function scopePatternPairOverlaps(aIn, bIn) {
   }
   return preA.startsWith(`${preB}/`) || preB.startsWith(`${preA}/`)
 }
-
-
-

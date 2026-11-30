@@ -17,8 +17,8 @@ import {
 import { readGitIndexEntriesFast, readGitIndexPathsFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import { isCleanWorktreeFast } from './git-status-fast.mjs'
 import {
-  buildDirFileIndex, expandImportCandidates, extractImportsForArch,
-  resolveLocalImportTarget, resolveWorkspaceImportContext,
+  buildModuleResolutionIndex, extractImportSpecifiers,
+  resolveImportWithIndex, resolveWorkspaceImportContext,
 } from './import-graph.mjs'
 import {
   MAINLINE_MILESTONE_CACHE_LIMIT, MAINLINE_SCAN_LIMIT, MAX_COCHANGE_COMMIT_FILES, TAG_CACHE_LIMIT,
@@ -297,7 +297,7 @@ function computeCoChangePairs({ fileSet, edges, history, cleanChurn }) {
 
 function buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn) {
   const fileSet = new Set(analyzedByRel.keys())
-  const dirIndex = buildDirFileIndex(fileSet)
+  const moduleIndex = buildModuleResolutionIndex(fileSet, workspaceCtx)
   const adj = new Map()
   const inDeg = new Map()
   const outDeg = new Map()
@@ -312,10 +312,7 @@ function buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn) {
   for (const rel of [...fileSet].sort()) {
     const info = analyzedByRel.get(rel)
     for (const imp of info?.imports ?? []) {
-      const candidates = Array.isArray(imp.candidates)
-        ? imp.candidates
-        : expandImportCandidates(rel, imp.specifier, { workspaceCtx, kind: imp.kind })
-      const target = resolveLocalImportTarget(candidates, fileSet, { dirIndex })
+      const target = resolveImportWithIndex(rel, imp, moduleIndex, workspaceCtx)
       if (!target || target === rel) continue
       const key = `${rel}\0${target}`
       if (seenEdgeKeys.has(key)) continue
@@ -418,7 +415,7 @@ function finalizeAnalysisGraph({
     const text = readTextSafe(f.full, MAX_ANALYZE_FILE_BYTES)
     if (text === undefined) continue
     const ext = f.rel.includes('.') ? f.rel.split('.').pop().toLowerCase() : ''
-    const rawImports = extractImportsForArch(f.rel, text, workspaceCtx)
+    const rawImports = extractImportSpecifiers(f.rel, text)
     const compactImports = rawImports.map((imp) => (
       imp.kind && imp.kind !== 'import'
         ? { specifier: imp.specifier, line: imp.line, kind: imp.kind }
@@ -577,7 +574,7 @@ function finalizeAnalysisGraph({
  * 零子进程纯缓存读取入口（`<5ms`）：仅读 `<gitCommonDir>/project-forge-flow/analysis-cache.json`
  * 并内存重建模块图与 `gitMeta`（`churn`/`coChanges`/`mainline`/`tags`/`merges`），缓存缺失时安全返回 `cacheHit: false`。
  */
-export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null } = {}) {
+export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null, includeGraph = true } = {}) {
   const root = resolve(String(repoRoot || process.cwd()))
   const cachePath = resolveAnalysisCachePath(root, cacheRoot)
   const cacheState = loadAnalysisCache(cachePath)
@@ -601,21 +598,12 @@ export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null } = {}) {
       cacheStats: { hits: 0, misses: 0, total: 0, cachePath, useCache: true, cacheOnly: true, recovered: cacheState.recovered },
     }
   }
-  const analyzedByRel = new Map(entries)
   const cleanChurn = {}
   for (const [k, v] of Object.entries(cacheState.gitMeta?.churn ?? {})) {
     if (!isStaticAnalysisExcludedPath(k)) cleanChurn[k] = v
   }
-  const workspaceCtx = resolveWorkspaceImportContext(root, [])
-  const { nodes, edges, coupling, cycles } = buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn)
   const coChanges = Array.isArray(cacheState.gitMeta?.coChanges) ? cacheState.gitMeta.coChanges : []
-  return {
-    repoRoot: root,
-    cacheHit: true,
-    nodes,
-    edges,
-    coupling,
-    cycles,
+  const metaTail = {
     churn: cleanChurn,
     coChanges,
     skippedBulkCommits: Number(cacheState.gitMeta?.skippedBulkCommits ?? 0),
@@ -625,6 +613,30 @@ export function readAnalysisCacheOnlySync(repoRoot, { cacheRoot = null } = {}) {
     mainline: cacheState.gitMeta?.mainline && Array.isArray(cacheState.gitMeta.mainline.milestones)
       ? cacheState.gitMeta.mainline
       : buildEmptyMainline(),
+  }
+  if (!includeGraph) {
+    return {
+      repoRoot: root,
+      cacheHit: true,
+      nodes: [],
+      edges: [],
+      coupling: {},
+      cycles: [],
+      ...metaTail,
+      cacheStats: { hits: entries.length, misses: 0, total: entries.length, cachePath, useCache: true, cacheOnly: true, recovered: false },
+    }
+  }
+  const analyzedByRel = new Map(entries)
+  const workspaceCtx = resolveWorkspaceImportContext(root, [])
+  const { nodes, edges, coupling, cycles } = buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn)
+  return {
+    repoRoot: root,
+    cacheHit: true,
+    nodes,
+    edges,
+    coupling,
+    cycles,
+    ...metaTail,
     cacheStats: { hits: analyzedByRel.size, misses: 0, total: analyzedByRel.size, cachePath, useCache: true, cacheOnly: true, recovered: false },
   }
 }

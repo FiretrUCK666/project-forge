@@ -5,7 +5,7 @@ status: done
 created: 2026-11-30
 updated: 2026-11-30
 issue: 290
-pr: null
+pr: 292
 branch: feat/onboarding-routing-workflow-friction-rootfix
 owner: plan-slice-e10b
 plan_mode: autonomous
@@ -29,7 +29,7 @@ related_spec: ../specs/261130-issue290-onboarding-routing-workflow-friction-root
 | 任务编号 | `onboarding-routing-workflow-friction-rootfix` |
 | 负责人 / 审批 | plan-slice-e10b / `false` |
 | 规划态 | `autonomous`（按仓内既有最佳模式与不变量自主定案；全部待决项已消解） |
-| 关联 Issue / PR / SPEC | #290 / 未关联 / `docs/archive/specs/261130-issue290-onboarding-routing-workflow-friction-rootfix-spec.md` |
+| 关联 Issue / PR / SPEC | #290 / #292 / `docs/archive/specs/261130-issue290-onboarding-routing-workflow-friction-rootfix-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 

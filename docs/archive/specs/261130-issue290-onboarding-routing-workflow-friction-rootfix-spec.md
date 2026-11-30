@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-30
 updated: 2026-11-30
 issue: 290
-pr: null
+pr: 292
 branch: feat/onboarding-routing-workflow-friction-rootfix
 owner: plan-slice-e10b
 plan_mode: autonomous
@@ -27,7 +27,7 @@ high_risk_paths: [templates/agents-project.md, AGENTS.md, scripts/lib/, kit/skil
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、接口/契约变更或高风险改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-30` / `2026-11-30` |
-| 分支 / Issue / PR | `feat/onboarding-routing-workflow-friction-rootfix` / #290 / 未关联 |
+| 分支 / Issue / PR | `feat/onboarding-routing-workflow-friction-rootfix` / #290 / #292 |
 | 负责人 / 内审状态 | plan-slice-e10b / `passed` |
 | 规划态 | `autonomous`（按仓内既有最佳模式与不变量自主定案；全部待决项已消解） |
 | 关联 PRD / Todo | 无（单切片独立闭环） / `docs/archive/todo/261130-issue290-onboarding-routing-workflow-friction-rootfix-todo.md` |

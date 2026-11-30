@@ -5,7 +5,7 @@ status: done
 created: 2026-12-01
 updated: 2026-12-01
 issue: 304
-pr: null
+pr: 305
 branch: feat/hookless-pull-state-and-flow
 owner: planner-de-entropy-e13
 plan_mode: autonomous

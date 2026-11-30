@@ -6,7 +6,7 @@ tier: L3
 created: 2026-12-01
 updated: 2026-12-01
 issue: 304
-pr: null
+pr: 305
 branch: feat/hookless-pull-state-and-flow
 owner: planner-de-entropy-e13
 plan_mode: autonomous
@@ -30,7 +30,7 @@ scope_files: [kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨技能状态驱动渐进拉取协议、双向 Skill 激活、确定性跑偏回弹与流转状态机根治；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
-| 分支 / Issue / PR | `feat/hookless-pull-state-and-flow` / #304 / 未关联 |
+| 分支 / Issue / PR | `feat/hookless-pull-state-and-flow` / #304 / #305 |
 | 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（前置依赖 Slice 1 与 Slice 2，与 Slice 2 零文件交集） |
 | 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/archive/todo/261201-issue304-hookless-pull-state-and-flow-todo.md` |

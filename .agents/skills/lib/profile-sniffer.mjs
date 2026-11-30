@@ -457,8 +457,9 @@ export function detectTestTierMetadata(repoRoot, fileRelList = null) {
     const txt = readTextSafe(join(repoRoot, pyCfg))
     if (txt) for (const m of txt.matchAll(/^\s*(e2e|integration|unit|slow|browser)\s*:/gim)) pytestMarkers.add(m[1].toLowerCase())
   }
-  const hasCargo = existsSync(join(repoRoot, 'Cargo.toml'))
-  const hasGoMod = existsSync(join(repoRoot, 'go.mod'))
+  const relList = Array.isArray(fileRelList) ? fileRelList.map((f) => posixPath(String(f ?? '')).replace(/^\.\//, '')) : []
+  const hasCargo = existsSync(join(repoRoot, 'Cargo.toml')) || relList.some((r) => r === 'Cargo.toml' || r.endsWith('/Cargo.toml'))
+  const hasGoMod = existsSync(join(repoRoot, 'go.mod')) || relList.some((r) => r === 'go.mod' || r.endsWith('/go.mod'))
   const hasMultiTierConfig = scriptsByTier.e2e.length > 0 || scriptsByTier.integration.length > 0
     || e2eDirs.size > 0 || integrationDirs.size > 0 || pytestMarkers.has('e2e') || pytestMarkers.has('integration')
   return {
@@ -488,8 +489,9 @@ export function classifyTestFileTier(relFile, fileText = '', tierMeta = null) {
   if (dirMatches(tierMeta?.e2eDirs)) return { tier: 'e2e', reason: 'config-e2e-dir' }
   if (dirMatches(tierMeta?.integrationDirs)) return { tier: 'integration', reason: 'config-integration-dir' }
   if (dirMatches(tierMeta?.unitDirs)) return { tier: 'unit', reason: 'config-unit-dir' }
-  if (ext === 'rs' && tierMeta?.hasCargo) {
-    return (rel.startsWith('tests/') || rel.includes('/tests/')) ? { tier: 'integration', reason: 'cargo-tests-dir' } : { tier: 'unit', reason: 'cargo-lib-unit' }
+  if (ext === 'rs') {
+    if (rel.startsWith('tests/') || rel.includes('/tests/')) return { tier: 'integration', reason: 'cargo-tests-dir' }
+    if (tierMeta?.hasCargo) return { tier: 'unit', reason: 'cargo-lib-unit' }
   }
   if (E2E_FILE_SUFFIX_RE.test(rel)) return { tier: 'e2e', reason: 'explicit-e2e-suffix' }
   if (INT_FILE_SUFFIX_RE.test(rel)) return { tier: 'integration', reason: 'explicit-integration-suffix' }

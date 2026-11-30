@@ -36,7 +36,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { isAbsolute, join, posix, relative, resolve } from 'node:path'
 
 import { DOC_CMD_RE } from './doc-facts-commands.mjs'
 
@@ -379,6 +379,60 @@ export function parseCommandCwdAndTargets(cmdLine) {
   }
 
   return { paths, scriptRefs, branches, segments }
+}
+
+const NODE_INLINE_CODE_FLAGS = new Set(['-e', '--eval', '-p', '--print'])
+const NODE_VALUE_FLAGS = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader', '--conditions',
+  '-C', '--env-file', '--test-name-pattern', '--title', '--redirect-warnings', '--heapsnapshot-signal',
+])
+
+/**
+ * 单源 CWD 感知 Node 脚本校验：复用 `parseCommandCwdAndTargets` 识别 `cd <subdir> && node <script>`，
+ * 跳过 `-e`/`--eval`/`-p`/`--print`/`-r`/`--require` 参数值并拦截缺失或越出仓库根目录的脚本。
+ */
+export function findCommandMissingNodeScripts(workRoot, command) {
+  const rawCmd = String(command ?? '').trim()
+  if (!rawCmd || !workRoot) return []
+  const absRoot = resolve(workRoot)
+  const parsed = parseCommandCwdAndTargets(rawCmd)
+  const missing = []
+  const seen = new Set()
+
+  for (const seg of parsed.segments) {
+    const tokens = stripEnvPrefixTokens(tokenizeShellSegment(seg.raw))
+    if (tokens.length < 2) continue
+    const headBase = tokens[0].split(/[/\\]/).pop().toLowerCase().replace(/\.exe$/, '')
+    if (headBase !== 'node') continue
+
+    let scriptTok = null
+    for (let i = 1; i < tokens.length; i += 1) {
+      const tok = tokens[i]
+      if (NODE_INLINE_CODE_FLAGS.has(tok) || /^--(?:eval|print)=/.test(tok)) { scriptTok = null; break }
+      if (NODE_VALUE_FLAGS.has(tok)) { i += 1; continue }
+      if (tok.startsWith('-')) continue
+      scriptTok = tok
+      break
+    }
+    if (!scriptTok || !/\.[cm]?js$/i.test(scriptTok) || /[<>*?]/.test(scriptTok)) continue
+
+    if (seg.outside) {
+      if (!seen.has(scriptTok)) { seen.add(scriptTok); missing.push(scriptTok) }
+      continue
+    }
+    const cleanTok = scriptTok.replace(/\\/g, '/')
+    const relScript = isAbsolute(scriptTok)
+      ? cleanTok
+      : (seg.cwd ? posix.normalize(`${seg.cwd}/${cleanTok}`) : posix.normalize(cleanTok)).replace(/^\.\//, '')
+    const absScript = isAbsolute(scriptTok) ? resolve(scriptTok) : resolve(absRoot, relScript)
+    const relFromRoot = relative(absRoot, absScript)
+    const inside = Boolean(relFromRoot && !relFromRoot.startsWith('..') && !isAbsolute(relFromRoot))
+    if (!inside || !existsSync(absScript)) {
+      const displayPath = relScript || scriptTok
+      if (!seen.has(displayPath)) { seen.add(displayPath); missing.push(displayPath) }
+    }
+  }
+  return missing
 }
 
 /** 从文本中切出某个 `## <heading>` 段落正文（直到下一个 `## ` 二级标题）。 */

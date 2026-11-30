@@ -29,17 +29,17 @@ import {
 } from './git-fast.mjs'
 import { DEFAULT_HIGH_RISK_PATHS, hasHumanMergeAuthority, parseArchRuleItem } from './profile.mjs'
 import {
-  ASSERTION_FAMILIES, NON_ASSERTION_RECEIVER_METHODS, buildLexedViews, checkProcessArtifactFilename,
+  ASSERTION_FAMILIES, ASSERTION_RE, NON_ASSERTION_RECEIVER_METHODS, buildLexedViews, checkProcessArtifactFilename,
   detectCommentedDeadCodeBlocks, extractLineCommentInfo, findProcessArtifactFilenameViolations,
-  HARD_SLEEP_RULES, hasBehavioralAssertion, isCallbackSpyTest, isRustLifetimeAt, isTimeoutGuardSleep,
+  HARD_SLEEP_RULES, hasBehavioralAssertion, isCallbackSpyTest, isExplicitTestFileName, isRustLifetimeAt, isTimeoutGuardSleep,
   looksLikeCommentedCode, maskLiteralsInCodeLine, MOCK_SETUP_RE, MOCK_SPY_ASSERT_RE,
   PROCESS_ARTIFACT_EXCLUDED_DIR_RE, PROCESS_ARTIFACT_FILENAME_RE, scanTestAntiCheat, stripCodeCommentsLines,
 } from './static-gates-lexer.mjs'
 
 export {
-  ASSERTION_FAMILIES, NON_ASSERTION_RECEIVER_METHODS, buildLexedViews, checkProcessArtifactFilename,
+  ASSERTION_FAMILIES, ASSERTION_RE, NON_ASSERTION_RECEIVER_METHODS, buildLexedViews, checkProcessArtifactFilename,
   detectCommentedDeadCodeBlocks, extractLineCommentInfo, findProcessArtifactFilenameViolations,
-  HARD_SLEEP_RULES, hasBehavioralAssertion, isCallbackSpyTest, isRustLifetimeAt, isTimeoutGuardSleep,
+  HARD_SLEEP_RULES, hasBehavioralAssertion, isCallbackSpyTest, isExplicitTestFileName, isRustLifetimeAt, isTimeoutGuardSleep,
   looksLikeCommentedCode, maskLiteralsInCodeLine, MOCK_SETUP_RE, MOCK_SPY_ASSERT_RE,
   PROCESS_ARTIFACT_EXCLUDED_DIR_RE, PROCESS_ARTIFACT_FILENAME_RE, scanTestAntiCheat, stripCodeCommentsLines,
 }
@@ -62,6 +62,22 @@ const RELEASE_NOTES_DIR_PREFIX = `${['docs', 'release-notes'].join('/')}/`
 export function isReleaseNotesDocPath(rel) {
   const p = posixPath(rel)
   return p.startsWith(RELEASE_NOTES_DIR_PREFIX) && p.endsWith('.md')
+}
+
+/** 单源判定路径是否命中 Dev Profile `do-not-edit` 列表（兼容目录尾斜杠与 glob）。 */
+export function isDoNotEditPath(rel, devProfile = null) {
+  const list = Array.isArray(devProfile) ? devProfile : (Array.isArray(devProfile?.['do-not-edit']) ? devProfile['do-not-edit'] : [])
+  if (list.length === 0) return false
+  const p = posixPath(String(rel ?? '')).replace(/^\.\//, '').replace(/^\/+/, '')
+  if (!p) return false
+  for (const rawPat of list) {
+    const pat = posixPath(String(rawPat ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
+    if (!pat) continue
+    if (pat.endsWith('/') && (p.startsWith(pat) || `${p}/` === pat)) return true
+    if (matchGlob(p, pat)) return true
+    if (!/[*?]/.test(pat) && (p === pat || p.startsWith(`${pat}/`))) return true
+  }
+  return false
 }
 
 export function isLegalArchiveMove(entry, deletedFiles = new Set(), ownArchived = new Set()) {
@@ -132,7 +148,6 @@ export function isMetaTestHarness(fileRel, text = '') {
 export const GATE_WORKFLOW_FILE_RE = /(?:^|\/)(?:\.github\/(?:workflows|actions)\/[^/]+\.ya?ml|\.circleci\/config\.ya?ml|azure-pipelines\.ya?ml|Jenkinsfile)$/i
 export const GATE_SHELL_OR_SCRIPT_RE = /(?:^|\/)(?:\.github\/(?:workflows|actions)\/[^/]+\.ya?ml|package\.json|Makefile|justfile|Taskfile\.ya?ml)$|\.(?:sh|bash|ps1)$/i
 export const GATE_SKIP_RE = /(?:^|[^\w.])(?:(?:it|test|describe|context|suite)\.(?:skip|only)\s*\(|(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|@(?:pytest\.mark\.skip(?:if)?|unittest\.skip|Disabled|Ignore)\b|#\[\s*ignore\b|\bt\.Skip(?:f|Now)?\s*\(|\[(?:Fact|Theory)\s*\([^\)]*\bSkip\s*=)|\bDISABLED_[A-Za-z0-9_]+|\{\s*(?:skip|only)\s*:\s*true\b/
-export const ASSERTION_RE = /\b(?:[Aa]ssert(?:\.\w+)?|[Ee]xpect|[Ss]hould|pytest\.raises|t\.(?:Error|Errorf|Fatal|Fatalf|Fail)|assert_(?:eq|ne|matches)?|[Aa]ssert(?:Equals?|NotEquals?|DeepEqual|NoError|Error|Contains|True|False|Throws|Null|NotNull|That)|strictEqual|deepStrictEqual|equal|notEqual|throws|rejects|match|XCTAssert\w*|EXPECT_[A-Z0-9_]+|ASSERT_[A-Z0-9_]+|REQUIRE|CHECK)\b\s*(?:\(|!|\.)|\b[Aa]ssert\s+/
 const TAUT_ATOM = "(?:-?\\d+(?:\\.\\d+)?|'(?:[^'\\\\]|\\\\.)*'|\"(?:[^\"\\\\]|\\\\.)*\"|`(?:[^`\\\\]|\\\\.)*`|\\b(?:true|false|True|False|null|None|nil|undefined)\\b|[A-Za-z_$][A-Za-z0-9_$.]*)"
 const TAUT_TRUTHY = "(?:true|True|[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*|'(?:[^'\\\\]|\\\\.)+'|\"(?:[^\"\\\\]|\\\\.)+\"|`(?:[^`\\\\]|\\\\.)+`)"
 export const TAUTOLOGY_ASSERT_RE = new RegExp([
@@ -166,6 +181,38 @@ export function countTextLines(text) {
 
 export { extractImportsForArch, parseArchRuleItem, resolveGoModules, resolveWorkspaceImportContext }
 
+function findGoSelfModule(repoRoot, rel, goModules, ancestorCache) {
+  let best = null
+  for (const gm of goModules ?? []) {
+    if (!gm.dirRel || rel === gm.dirRel || rel.startsWith(`${gm.dirRel}/`)) {
+      if (!best || gm.dirRel.length > best.dirRel.length) best = gm
+    }
+  }
+  const slash = rel.lastIndexOf('/')
+  let cur = slash >= 0 ? rel.slice(0, slash) : ''
+  while (true) {
+    if (ancestorCache.has(cur)) {
+      const hit = ancestorCache.get(cur)
+      if (hit && (!best || hit.dirRel.length >= best.dirRel.length)) return hit
+      break
+    }
+    const modPath = cur ? join(repoRoot, cur, 'go.mod') : join(repoRoot, 'go.mod')
+    if (existsSync(modPath)) {
+      const txt = readTextSafe(modPath) ?? ''
+      const mod = /^module\s+(\S+)/m.exec(txt)?.[1]?.trim() ?? null
+      const found = mod ? { mod, dirRel: cur } : null
+      ancestorCache.set(cur, found)
+      if (found && (!best || found.dirRel.length >= best.dirRel.length)) return found
+      break
+    }
+    ancestorCache.set(cur, null)
+    if (!cur) break
+    const up = cur.lastIndexOf('/')
+    cur = up >= 0 ? cur.slice(0, up) : ''
+  }
+  return best
+}
+
 /**
  * 依据 Dev Profile 中的 arch-rules（fromGlob -> toGlob）静态解析改动文件引用边界。
  */
@@ -176,6 +223,7 @@ export function evaluateArchRules(repoRoot, fileRelList = [], archRules = []) {
   }
 
   const workspaceCtx = resolveWorkspaceImportContext(repoRoot)
+  const goAncestorCache = new Map()
   const violations = []
   let checkedFiles = 0
 
@@ -189,10 +237,32 @@ export function evaluateArchRules(repoRoot, fileRelList = [], archRules = []) {
     if (text === undefined) continue
     checkedFiles += 1
     const rawLines = text.split('\n')
+    const isGo = rel.toLowerCase().endsWith('.go')
+    const selfGoMod = isGo ? findGoSelfModule(repoRoot, rel, workspaceCtx.goModules, goAncestorCache) : null
+    const allGoMods = isGo && selfGoMod && !workspaceCtx.goModules.some((g) => g.mod === selfGoMod.mod && g.dirRel === selfGoMod.dirRel)
+      ? [selfGoMod, ...workspaceCtx.goModules]
+      : workspaceCtx.goModules
 
     for (const imp of extractImportsForArch(rel, text, workspaceCtx)) {
+      let cands = imp.candidates
+      let isGoSubmodSelfImport = false
+      if (isGo) {
+        const hitGm = allGoMods.find((gm) => imp.specifier === gm.mod || imp.specifier.startsWith(`${gm.mod}/`))
+        if (hitGm) {
+          const sub = imp.specifier === hitGm.mod ? '' : imp.specifier.slice(hitGm.mod.length + 1)
+          const localPkg = hitGm.dirRel ? (sub ? `${hitGm.dirRel}/${sub}` : hitGm.dirRel) : sub
+          cands = localPkg ? [localPkg, `${localPkg}/_.go`] : []
+          if (selfGoMod && selfGoMod.dirRel && hitGm.mod === selfGoMod.mod && hitGm.dirRel === selfGoMod.dirRel) {
+            isGoSubmodSelfImport = true
+          }
+        }
+      }
       for (const rule of matchedRules) {
-        const hit = imp.candidates.find((c) => matchGlob(c, rule.to))
+        if (isGoSubmodSelfImport && selfGoMod?.dirRel) {
+          const toNorm = posixPath(rule.to).replace(/^\.\//, '').replace(/^\/+/, '')
+          if (toNorm !== selfGoMod.dirRel && !toNorm.startsWith(`${selfGoMod.dirRel}/`)) continue
+        }
+        const hit = cands.find((c) => matchGlob(c, rule.to))
         if (hit) {
           violations.push({
             file: rel,

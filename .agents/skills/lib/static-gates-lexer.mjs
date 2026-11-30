@@ -397,6 +397,18 @@ export function isCallbackSpyTest(codeOnlyText = '') {
   return false
 }
 
+const TEST_SUPPORT_BASENAME_RE = /\.(?:setup|helpers?|fixtures?)\./i
+const EXPLICIT_TEST_BASENAME_RE = /\.(?:[Tt][Ee][Ss][Tt]|[Ss][Pp][Ee][Cc])\.[^/]+$|_[Tt][Ee][Ss][Tt]\.[^/]+$|^[Tt][Ee][Ss][Tt]_[^/]+\.[Pp][Yy]$|(?:Tests?|IT)\.(?:java|kt|cs|swift)$|_[Uu][Nn][Ii][Tt][Tt][Ee][Ss][Tt]\.(?:[Cc][Cc]|[Cc][Pp][Pp])$/
+
+/** 单源判定文件名是否属于显式测试文件（排除 `.setup.`/`.helper.`/`.fixture.` 支撑文件且保留 Java/Kotlin/C#/Swift 大小写精确匹配）。 */
+export function isExplicitTestFileName(baseName, testDeclCount = 0) {
+  const name = String(baseName ?? '').split('/').pop() ?? ''
+  if (!name) return false
+  if (testDeclCount > 0) return true
+  if (TEST_SUPPORT_BASENAME_RE.test(name)) return false
+  return EXPLICIT_TEST_BASENAME_RE.test(name)
+}
+
 /**
  * 词法去噪后的单测反作弊检查（零断言、纯 Mock 自证、单测 >=1s 硬编码 sleep、非无头 UI 测试）。
  */
@@ -407,14 +419,13 @@ export function scanTestAntiCheat({
   const extNorm = ext || String(fileRel ?? '').split('.').pop()?.toLowerCase() || ''
   const checkAssert = typeof hasAssertion === 'function'
     ? (code) => hasAssertion(code, { ext: extNorm })
-    : (code) => Boolean(assertionRe?.test(code))
+    : (code) => Boolean((assertionRe ?? ASSERTION_RE)?.test(code))
   const views = buildLexedViews(text, extNorm)
   const codeOnlyText = views.codeOnlyText
   const codeNoLiterals = views.codeNoLiteralsText
   const testDeclCount = views.codeLines.filter((l) => testCaseRe.test(l)).length
   const baseName = String(fileRel ?? '').split('/').pop() ?? ''
-  const isExplicitTest = /\.(?:test|spec)\.[^/]+$|_test\.[^/]+$|^test_[^/]+\.py$|(?:Tests?|IT)\.(?:java|kt|cs|swift)$|_unittest\.(?:cc|cpp)$/i.test(baseName)
-    || testDeclCount > 0
+  const isExplicitTest = isExplicitTestFileName(baseName, testDeclCount)
 
   if (isExplicitTest && !checkAssert(codeOnlyText)) {
     findings.push({
@@ -522,7 +533,7 @@ export function findProcessArtifactFilenameViolations(fileRelList = []) {
   return out
 }
 
-const DEFAULT_CORE_ASSERTION_RE = /\b(?:[Aa]ssert(?:\.\w+)?|[Ee]xpect|[Ss]hould|pytest\.raises|t\.(?:Error|Errorf|Fatal|Fatalf|Fail)|assert_(?:eq|ne|matches)?|[Aa]ssert(?:Equals?|NotEquals?|DeepEqual|NoError|Error|Contains|True|False|Throws|Null|NotNull|That)|strictEqual|deepStrictEqual|equal|notEqual|throws|rejects|match|XCTAssert\w*|EXPECT_[A-Z0-9_]+|ASSERT_[A-Z0-9_]+|REQUIRE|CHECK)\b\s*(?:\(|!|\.)|\b[Aa]ssert\s+/
+export const ASSERTION_RE = /\b(?:[Aa]ssert(?:\.\w+)?|[Ee]xpect|[Ss]hould|pytest\.raises|t\.(?:Error|Errorf|Fatal|Fatalf|Fail)|assert_(?:eq|ne|matches)?|[Aa]ssert(?:Equals?|NotEquals?|DeepEqual|NoError|Error|Contains|True|False|Throws|Null|NotNull|That)|strictEqual|deepStrictEqual|equal|notEqual|throws|rejects|match|XCTAssert\w*|EXPECT_[A-Z0-9_]+|ASSERT_[A-Z0-9_]+|REQUIRE|CHECK)\b\s*(?:\(|!|\.)|\brequire\.[A-Z]\w*\s*\(|\b(?:expect[A-Z]\w*|assert[A-Z_]\w*|Assert[A-Z_]\w*)\s*\(|\b[Aa]ssert\s+/
 
 export const NON_ASSERTION_RECEIVER_METHODS = new Set([
   'plan', 'end', 'comment', 'skip', 'todo', 'only', 'timeout', 'teardown',
@@ -557,7 +568,7 @@ function hasReceiverAssertionMethod(codeText) {
 export function hasBehavioralAssertion(codeOnlyText, { ext = '', assertionRe = null } = {}) {
   const code = String(codeOnlyText ?? '')
   if (!code.trim()) return false
-  const coreRe = assertionRe ?? DEFAULT_CORE_ASSERTION_RE
+  const coreRe = assertionRe ?? ASSERTION_RE
   if (coreRe.test(code)) return true
   if (ASSERTION_FAMILIES.selfOrThisReceiver.test(code)) return true
   if (ASSERTION_FAMILIES.rubyAssertOrRefute.test(code)) return true

@@ -17,16 +17,18 @@ import { collectGateReceiptKey, hasReusableGateCheck } from '../../lib/gate-rece
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import {
   CODE_EXT_RE, TEST_FILE_RE, checkProcessArtifactFilename, countTextLines, evaluateArchRules,
-  evaluateFileHygiene, extractLineCommentInfo, isTestOrFixtureFile, looksLikeCommentedCode,
+  evaluateFileHygiene, extractLineCommentInfo, isDoNotEditPath, isTestOrFixtureFile, looksLikeCommentedCode,
 } from '../../lib/static-gates.mjs'
 import { scanBrokenCommentPaths } from '../../lib/static-gates-comment-hygiene.mjs'
-import { analyzeRepoStatic } from '../../lib/static-analyzer.mjs'
 import {
   ENV_FILE_RE, NPMRC_FILE_RE, PEM_OR_CERT_EXT_RE, SAFE_ENV_RE, SECRET_FILE_RE, TEST_FIXTURE_PATH_RE,
   isNonSecretReportOrCorpusPath, isSensitiveSecretFile, matchSecretContentLine,
 } from '../../lib/credential-scan.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES } from '../../lib/tool-owned.mjs'
-import { auditUnignoredOutputDirs, inspectManifest, inspectWorktrees } from './govern-checks-hygiene.mjs'
+import {
+  auditUnignoredOutputDirs, buildMockHelperLineMask, inspectManifest, inspectWorktrees,
+  isMockHelperFile, resolveOversizedChurnMap,
+} from './govern-checks-hygiene.mjs'
 
 export { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, inspectManifest, inspectWorktrees }
 export const GOD_FILE_WARN_LINES = 800
@@ -247,6 +249,9 @@ function auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, g
   if (!info?.text) return
 
   const lines = getLines() ?? []
+  const isMockFile = isMockHelperFile(f.rel)
+  const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
+  const mockMask = (!isMockFile && CODE_EXT_RE.test(f.name) && !TEST_FILE_RE.test(f.rel)) ? buildMockHelperLineMask(lines, ext) : null
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx]
     if (!secretsArePlaceholders) {
@@ -264,7 +269,7 @@ function auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, g
         break
       }
     }
-    if (CODE_EXT_RE.test(f.name) && !TEST_FILE_RE.test(f.rel)) {
+    if (CODE_EXT_RE.test(f.name) && !TEST_FILE_RE.test(f.rel) && !isMockFile && !mockMask?.[idx]) {
       if (/\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]0['"]/.test(line)) {
         addFinding(findings, {
           id: `sec.tls-disabled.${f.rel}:${idx + 1}`,
@@ -422,12 +427,13 @@ function auditPerfRepoLevel(repoRoot, findings) {
 }
 
 function auditPerfForFile(f, findings, getInfo, getLines) {
-  if (!CODE_EXT_RE.test(f.name) || TEST_FILE_RE.test(f.rel)) return
+  if (!CODE_EXT_RE.test(f.name) || TEST_FILE_RE.test(f.rel) || isMockHelperFile(f.rel)) return
   const info = getInfo()
   if (!info?.text) return
   const lines = getLines() ?? []
+  const mockMask = buildMockHelperLineMask(lines, f.name.split('.').pop()?.toLowerCase() ?? '')
   for (let i = 0; i < lines.length; i += 1) {
-    if (/\/.*\/[gimsuy]*\.test\(/.test(lines[i])) continue
+    if (mockMask[i] || /\/.*\/[gimsuy]*\.test\(/.test(lines[i])) continue
     if (/\b(?:fetch|https\.request|http\.request)\s*\(/.test(lines[i])) {
       const windowText = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 8)).join('\n')
       if (!/timeout|AbortController|AbortSignal/i.test(windowText)) {
@@ -630,8 +636,7 @@ async function finalizeHygieneRepoLevel(workRoot, mainRoot, isGit, defaultBranch
   }
 
   if (isGit && oversizedNonExemptFiles.length > 0) {
-    const analysis = opts.analysis ?? await analyzeRepoStatic(workRoot, { useCache: true })
-    const churnMap = analysis?.churn ?? {}
+    const churnMap = await resolveOversizedChurnMap(workRoot, oversizedNonExemptFiles, opts.analysis ?? null)
     for (const item of oversizedNonExemptFiles) {
       const touches = Number(churnMap[item.rel]?.commits ?? 0)
       if (touches >= 3) {
@@ -707,8 +712,9 @@ async function finalizeHygieneRepoLevel(workRoot, mainRoot, isGit, defaultBranch
 }
 
 export async function auditHygiene(workRoot, mainRoot, isGit, files, defaultBranch, devProfile, findings, opts = {}) {
-  const ctx = await prepareHygieneContext(workRoot, mainRoot, isGit, files, devProfile, opts)
-  for (const f of files) {
+  const scopedFiles = files.filter((f) => !isDoNotEditPath(f.rel, devProfile))
+  const ctx = await prepareHygieneContext(workRoot, mainRoot, isGit, scopedFiles, devProfile, opts)
+  for (const f of scopedFiles) {
     let infoLoaded = false
     let info = null
     let lines = null
@@ -732,13 +738,14 @@ export async function auditFilesStreaming({
   const runPerf = catSet.has('perf')
   const runHyg = catSet.has('hygiene')
   const secretsArePlaceholders = Boolean(opts?.secretsArePlaceholders)
+  const scopedFiles = files.filter((f) => !isDoNotEditPath(f.rel, devProfile))
 
   if (runPerf) auditPerfRepoLevel(workRoot, findings)
   const hygCtx = runHyg
-    ? await prepareHygieneContext(workRoot, mainRoot, isGit, files, devProfile, opts)
+    ? await prepareHygieneContext(workRoot, mainRoot, isGit, scopedFiles, devProfile, opts)
     : null
 
-  for (const f of files) {
+  for (const f of scopedFiles) {
     let infoLoaded = false
     let info = null
     let lines = null

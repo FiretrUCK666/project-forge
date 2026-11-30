@@ -692,4 +692,3 @@ export function renderNativeTestContent(repoRoot, candidate, stack) {
     '',
   ].join('\n')
 }
-

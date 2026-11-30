@@ -98,6 +98,32 @@ function walk(dir, pred) {
   return pred === undefined ? [...all] : all.filter(pred)
 }
 
+const TRAILING_BLANK_LINE_RE = /\r?\n[ \t]*\r?\n+$/
+
+/** 门禁：拦截 `kit/` 文本文件 EOF 尾空行（兼容 LF 与 Windows CRLF，自动跳过含 NUL 字节的二进制文件）。 */
+export function checkKitTrailingBlankLines({
+  ROOT: rootDir = ROOT,
+  rel: relFn = rel,
+  walk: walkFn = walk,
+  fail: failFn = fail,
+  note: noteFn = note,
+} = {}) {
+  const kitFiles = walkFn(join(rootDir, 'kit'))
+  let checkedText = 0
+  let badCount = 0
+  for (const abs of kitFiles) {
+    let buf
+    try { buf = readFileSync(abs) } catch { continue }
+    if (buf.subarray(0, 4096).includes(0)) continue
+    checkedText += 1
+    if (TRAILING_BLANK_LINE_RE.test(buf.toString('utf8'))) {
+      badCount += 1
+      failFn(`kit/ 文本文件末尾存在多余空行（触发 git diff --check 告警）：${relFn(abs)}`)
+    }
+  }
+  if (badCount === 0) noteFn(`kit/ EOF 尾空行门禁：${checkedText} 个文本文件均无多余尾空行（兼容 LF/CRLF）`)
+}
+
 /**
  * 这个相对路径是不是「产品层」——拿到包的人真正需要的那几处。
  */
@@ -235,7 +261,7 @@ async function main() {
 
   await Promise.all([
     runContracts ? runContractChecks(ctx) : Promise.resolve(),
-    runSuite ? runSuiteChecks(ctx) : Promise.resolve(),
+    runSuite ? (checkKitTrailingBlankLines(ctx), runSuiteChecks(ctx)) : Promise.resolve(),
     needsE2e
       ? runE2eChecks(ctx)
       : Promise.resolve(selectedPhases ? undefined : note('增量模式（--changed）：未触及产品引擎与模板，跳过全量 E2E 冒烟')),

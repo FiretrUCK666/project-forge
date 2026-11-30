@@ -350,7 +350,17 @@ export function registerMultistackScaleCases(cases) {
     const dir = tmpProject({
       'src/base.ts': 'export class BaseRepo {}\nexport class OrderRepo extends BaseRepo {}\nexport class UserRepo extends BaseRepo {}\nexport class CartRepo extends BaseRepo {}\n',
       'src/state.ts': 'export type JobStatus = "idle" | "running" | "done"\nexport const JOB_TRANSITIONS = { idle: ["running"], running: ["done"] }\n',
-      'prisma/schema.prisma': 'model Account {\n  id Int @id\n  email String\n}\n',
+      'prisma/schema.prisma': [
+        'model Account {',
+        '  id Int @id',
+        '  email String',
+        '}',
+        'model Session {',
+        '  id Int @id',
+        '  accountId Int',
+        '  account Account @relation(fields: [accountId], references: [id])',
+        '}',
+      ].join('\n') + '\n',
       'testdata/fake.sql': 'CREATE TABLE fake_tbl (id INT);\n',
       '.github/workflows/ci.yml': 'name: ci\njobs:\n  build:\n    runs-on: ubuntu-latest\n  test:\n    needs: build\n    runs-on: ubuntu-latest\n',
     })
@@ -388,10 +398,17 @@ export function registerMultistackScaleCases(cases) {
       if (!evHot.diagrams.class || !evHot.diagrams.lifecycle || !evHot.diagrams.erd) {
         throw new Error(`hot zero-read evidence missing diagrams: ${Object.keys(evHot.diagrams).join(', ')}`)
       }
-      // 保留 2 参 extractErdEvidence 向后兼容
+      // 保留 2 参 extractErdEvidence 向后兼容，并校验 0 关系孤立表不激活 ERD
       const erd2Arg = extractErdEvidence(dir, hot.repoFiles)
       if (!erd2Arg.active || !erd2Arg.data.entities.some((e) => e.name === 'Account')) {
         throw new Error(`2-arg extractErdEvidence failed: ${JSON.stringify(erd2Arg)}`)
+      }
+      const soloDir = tmpProject({ 'prisma/solo.prisma': 'model Solo {\n  id Int @id\n}\n' })
+      try {
+        const soloErd = extractErdEvidence(soloDir, ['prisma/solo.prisma'])
+        if (soloErd.active) throw new Error(`0-relation solo ERD must stay inactive: ${JSON.stringify(soloErd)}`)
+      } finally {
+        rmTree(soloDir)
       }
       return true
     } finally {

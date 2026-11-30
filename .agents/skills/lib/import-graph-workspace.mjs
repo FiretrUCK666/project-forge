@@ -22,9 +22,14 @@ const PKG_ROOT_MANIFESTS = new Set([
   'build.gradle.kts',
   'package.json',
   'pyproject.toml',
+  'setup.py',
+  'setup.cfg',
   'go.mod',
   'Cargo.toml',
 ])
+
+const PY_MANIFESTS = new Set(['pyproject.toml', 'setup.py', 'setup.cfg'])
+const JVM_MANIFESTS = new Set(['pom.xml', 'build.gradle', 'build.gradle.kts'])
 
 const BUILD_OUT_PREFIX_RE = /^(?:dist|build|out|lib|esm|cjs)(?:\/(?:esm|cjs|mjs))?\//i
 
@@ -115,17 +120,34 @@ function expandSimpleDirGlob(repoRoot, pattern, knownDirs) {
 }
 
 function resolveRustCrates(repoRoot, cargoDirs) {
-  const dirSet = new Set(cargoDirs)
-  const rootCargoTxt = readTextSafe(join(repoRoot, 'Cargo.toml'))
-  if (rootCargoTxt) {
-    const wsSec = parseTomlSection(rootCargoTxt, 'workspace')
+  const uniqueCargoDirs = [...new Set(cargoDirs)]
+  const dirSet = new Set(uniqueCargoDirs)
+  const excludedDirs = new Set()
+
+  for (const wsDirRel of uniqueCargoDirs) {
+    const wsCargoPath = wsDirRel ? join(repoRoot, wsDirRel, 'Cargo.toml') : join(repoRoot, 'Cargo.toml')
+    const wsCargoTxt = readTextSafe(wsCargoPath)
+    if (!wsCargoTxt) continue
+    const wsSec = parseTomlSection(wsCargoTxt, 'workspace')
+    if (!wsSec) continue
+    const excludes = parseTomlStringArray(wsSec, 'exclude')
+    for (const exPat of excludes) {
+      const joinedEx = joinRel(wsDirRel, exPat)
+      for (const expanded of expandSimpleDirGlob(repoRoot, joinedEx, uniqueCargoDirs)) {
+        excludedDirs.add(expanded)
+      }
+    }
     const members = parseTomlStringArray(wsSec, 'members')
     for (const pat of members) {
-      for (const expanded of expandSimpleDirGlob(repoRoot, pat, cargoDirs)) {
-        if (existsSync(join(repoRoot, expanded, 'Cargo.toml'))) dirSet.add(expanded)
+      const joinedPat = joinRel(wsDirRel, pat)
+      for (const expanded of expandSimpleDirGlob(repoRoot, joinedPat, uniqueCargoDirs)) {
+        if (!excludedDirs.has(expanded) && existsSync(join(repoRoot, expanded, 'Cargo.toml'))) {
+          dirSet.add(expanded)
+        }
       }
     }
   }
+  for (const ex of excludedDirs) dirSet.delete(ex)
 
   const byName = new Map()
   const byDir = []
@@ -257,6 +279,9 @@ export function resolveWorkspaceImportContext(repoRoot, fileRelList = null) {
     : walkManifestAndTsconfigFiles(repoRoot)
 
   const pkgRootSet = new Set()
+  const pyRootSet = new Set()
+  const jvmRootSet = new Set()
+  const nodeRootSet = new Set()
   const cargoDirs = []
   const goModDirs = []
   const nodePkgDirs = []
@@ -272,27 +297,37 @@ export function resolveWorkspaceImportContext(repoRoot, fileRelList = null) {
       pkgRootSet.add(dirRel)
       if (base === 'Cargo.toml') cargoDirs.push(dirRel)
       else if (base === 'go.mod') goModDirs.push(dirRel)
-      else if (base === 'package.json') nodePkgDirs.push(dirRel)
+      else if (base === 'package.json') { nodePkgDirs.push(dirRel); nodeRootSet.add(dirRel) }
+      else if (PY_MANIFESTS.has(base)) pyRootSet.add(dirRel)
+      else if (JVM_MANIFESTS.has(base)) jvmRootSet.add(dirRel)
     } else if (base === 'tsconfig.json') {
       tsconfigDirs.add(dirRel)
     }
   }
 
-  for (const rootFile of ['Cargo.toml', 'go.mod', 'package.json', 'pyproject.toml', 'pom.xml', 'build.gradle', 'build.gradle.kts']) {
+  for (const rootFile of PKG_ROOT_MANIFESTS) {
     if (existsSync(join(repoRoot, rootFile))) {
       pkgRootSet.add('')
       if (rootFile === 'Cargo.toml' && !cargoDirs.includes('')) cargoDirs.push('')
       else if (rootFile === 'go.mod' && !goModDirs.includes('')) goModDirs.push('')
-      else if (rootFile === 'package.json' && !nodePkgDirs.includes('')) nodePkgDirs.push('')
+      else if (rootFile === 'package.json') {
+        if (!nodePkgDirs.includes('')) nodePkgDirs.push('')
+        nodeRootSet.add('')
+      } else if (PY_MANIFESTS.has(rootFile)) pyRootSet.add('')
+      else if (JVM_MANIFESTS.has(rootFile)) jvmRootSet.add('')
     }
   }
   if (existsSync(join(repoRoot, 'tsconfig.json'))) tsconfigDirs.add('')
 
-  const pkgRoots = [...pkgRootSet].sort((a, b) => {
+  const sortRootsDesc = (set) => [...set].sort((a, b) => {
     const da = a ? a.split('/').length : 0
     const db = b ? b.split('/').length : 0
     return (db - da) || (b.length - a.length) || a.localeCompare(b)
   })
+  const pkgRoots = sortRootsDesc(pkgRootSet)
+  const pyRoots = sortRootsDesc(pyRootSet)
+  const jvmRoots = sortRootsDesc(jvmRootSet)
+  const nodeRoots = sortRootsDesc(nodeRootSet)
 
   const goModules = resolveGoModulesFromFiles(repoRoot, goModDirs)
   const rustCrates = resolveRustCrates(repoRoot, cargoDirs)
@@ -319,6 +354,9 @@ export function resolveWorkspaceImportContext(repoRoot, fileRelList = null) {
     repoRoot,
     goModules,
     pkgRoots,
+    pyRoots,
+    jvmRoots,
+    nodeRoots,
     rustCrates,
     tsWorkspace: { packages: tsPackages, tsconfigs },
   }

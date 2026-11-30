@@ -32,11 +32,33 @@ export function isMechanicalPlaceholderDescription(text) {
   return MECHANICAL_PLACEHOLDER_PATTERNS.some((re) => re.test(s))
 }
 
+const MD_TABLE_ROW_RE = /^\s*\||^\s*:?-{2,}:?\s*\|/
+const JAVADOC_INLINE_TAG_RE = /\{@(?:code|literal|linkplain|link|value)\s+([^}]+)\}/gi
+const HTML_TAG_RE = /<\/?[a-z][a-z0-9]*(?:\s[^>]*)?\/?>/gi
+
+function truncateAtWordBoundary(text, maxLen = MAX_SUMMARY_LEN) {
+  if (text.length <= maxLen) return text
+  const budget = maxLen - 1
+  const slice = text.slice(0, budget)
+  let cut = slice
+  if (/[A-Za-z0-9_]/.test(text[budget] ?? '') && /[A-Za-z0-9_]$/.test(slice)) {
+    const minIdx = Math.floor(budget * 0.5)
+    for (let i = slice.length - 1; i >= minIdx; i -= 1) {
+      if (/[\s,，;；:：、。！？!?()（）\-—–/]/.test(slice[i])) {
+        cut = slice.slice(0, i)
+        break
+      }
+    }
+  }
+  return `${cut.replace(/[\s,，;；:：、\-—–]+$/, '').trimEnd()}…`
+}
+
 function cleanAndTruncateSentence(rawText) {
   const cleaned = String(rawText ?? '')
     .replace(/\r\n/g, '\n')
     .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(JAVADOC_INLINE_TAG_RE, '$1')
+    .replace(HTML_TAG_RE, ' ')
     .replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -52,19 +74,24 @@ function cleanAndTruncateSentence(rawText) {
   if (!first || first.length < 4) return null
   if (/^[A-Za-z0-9_.:/-]+$/.test(first)) return null
   if (isMechanicalPlaceholderDescription(first)) return null
-  if (first.length <= MAX_SUMMARY_LEN) return first
-  return `${first.slice(0, MAX_SUMMARY_LEN - 1).trimEnd()}…`
+  return truncateAtWordBoundary(first, MAX_SUMMARY_LEN)
 }
 
 function pickParagraphFromLines(lines) {
   const buf = []
+  let inFence = false
   for (const raw of lines) {
     const line = String(raw ?? '').trim()
+    if (/^(?:```|~~~)/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
     if (!line) {
       if (buf.length > 0) break
       continue
     }
-    if (/^[-=*_~#]{3,}$/.test(line)) continue
+    if (/^[-=*_~#]{3,}$/.test(line) || MD_TABLE_ROW_RE.test(line)) continue
     if (NOISE_LINE_RE.test(line) || DOC_TAG_LINE_RE.test(line)) {
       if (buf.length > 0) break
       continue
@@ -166,7 +193,7 @@ function extractReadmeSummary(readmeText) {
       if (para.length > 0) break
       continue
     }
-    if (/^#{1,6}\s+/.test(t) || /^\[!\[/.test(t) || /^!\[/.test(t) || /^</.test(t) || /^[-=*_]{3,}$/.test(t)) continue
+    if (/^#{1,6}\s+/.test(t) || /^\[!\[/.test(t) || /^!\[/.test(t) || /^</.test(t) || /^[-=*_]{3,}$/.test(t) || MD_TABLE_ROW_RE.test(t)) continue
     para.push(t)
     if (para.join(' ').length >= MAX_SUMMARY_LEN) break
   }

@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
+import { findCommandMissingNodeScripts } from '../../lib/doc-facts.mjs'
 import {
   FEATURE_MAP_REL, detectScratchSolidificationHints, evaluateToolStaleness,
   readFeatureMap, readFeatureMapRaw, readFeatureMapStatus, validateFeatureMap,
@@ -22,8 +23,82 @@ import { listTaskLedgers } from '../../lib/ledger.mjs'
 import { isAllowedExtensionPath } from '../../lib/overlay.mjs'
 import { isMechanicalPlaceholderDescription } from '../../lib/module-doc-extract.mjs'
 import { ARCHITECTURE_MAP_REL, verifyArchitectureMapSync } from '../../lib/architecture-map.mjs'
+import { readAnalysisCacheOnlySync } from '../../lib/static-analyzer.mjs'
+import { buildLexedViews } from '../../lib/static-gates-lexer.mjs'
 
 const OUTPUT_DIRS = [...COMMON_OUTPUT_DIRS, '.worktrees']
+const MOCK_HELPER_FILE_RE = /(?:^|\/)(?:mock_[^/]+|[^/]+_mock)\.[^/]+$/i
+const MOCK_HELPER_FN_RE = /\b(?:(?:async\s+)?function\s+mock_\w+|(?:const|let|var)\s+mock_\w+\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$]\w*)\s*=>|(?:def|async\s+def|fn|func)\s+mock_\w+\s*\()|^\s*(?:(?:public|private|protected|static|async|export)\s+)*mock_\w+\s*\(/
+
+/** 判定路径是否属于 `mock_*` / `*_mock` 测试辅助模块文件。 */
+export function isMockHelperFile(rel) {
+  const p = posixPath(String(rel ?? '')).replace(/^\.\//, '')
+  return Boolean(p && MOCK_HELPER_FILE_RE.test(p))
+}
+
+/** 词法去注释与字面量后标记 `mock_*` 辅助函数声明体行区间，供安全与性能扫描跳过误报。 */
+export function buildMockHelperLineMask(lines = [], ext = '') {
+  const arr = Array.isArray(lines) ? lines : []
+  const mask = new Array(arr.length).fill(false)
+  if (arr.length === 0) return mask
+  const views = buildLexedViews(arr.join('\n'), ext)
+  const codeLines = views.codeNoLiteralLines
+  const isPy = String(ext ?? '').toLowerCase() === 'py'
+
+  for (let i = 0; i < codeLines.length; i += 1) {
+    const line = codeLines[i] ?? ''
+    if (!MOCK_HELPER_FN_RE.test(line)) continue
+    mask[i] = true
+    if (isPy) {
+      const baseIndent = line.length - line.trimStart().length
+      for (let j = i + 1; j < codeLines.length; j += 1) {
+        const next = codeLines[j] ?? ''
+        if (!next.trim()) { mask[j] = true; continue }
+        const indent = next.length - next.trimStart().length
+        if (indent <= baseIndent) break
+        mask[j] = true
+        i = j
+      }
+      continue
+    }
+    let depth = 0
+    let seenOpen = false
+    for (let j = i; j < codeLines.length; j += 1) {
+      const cur = codeLines[j] ?? ''
+      mask[j] = true
+      for (const ch of cur) {
+        if (ch === '{') { depth += 1; seenOpen = true }
+        else if (ch === '}' && depth > 0) depth -= 1
+      }
+      if (seenOpen && depth === 0) { i = j; break }
+      if (!seenOpen && j > i && cur.trim()) break
+    }
+  }
+  return mask
+}
+
+/** 三档有界热度查询：复用传入 analysis -> 零建图直读缓存 -> 有界定点 git log（<=50 文件 / 4s 超时），绝不回退全仓扫描。 */
+export async function resolveOversizedChurnMap(workRoot, oversizedFiles = [], existingAnalysis = null) {
+  if (existingAnalysis && existingAnalysis.churn && typeof existingAnalysis.churn === 'object') {
+    return existingAnalysis.churn
+  }
+  const cached = readAnalysisCacheOnlySync(workRoot, { includeGraph: false })
+  if (cached.cacheHit && cached.churn && Object.keys(cached.churn).length > 0) {
+    return cached.churn
+  }
+  const paths = [...new Set((oversizedFiles ?? []).map((x) => posixPath(typeof x === 'string' ? x : x?.rel)).filter(Boolean))]
+  if (paths.length === 0 || paths.length > 50) return {}
+  const res = await gitRun(workRoot, ['--no-optional-locks', 'log', '-n', '200', '--name-only', '--format=', '--', ...paths], { timeoutMs: 4000 })
+  if (!res.ok || !res.stdout) return {}
+  const churn = {}
+  for (const rawLine of res.stdout.split('\n')) {
+    const rel = posixPath(rawLine.trim()).replace(/^\.\//, '')
+    if (!rel) continue
+    if (!churn[rel]) churn[rel] = { commits: 0, lastAt: null }
+    churn[rel].commits += 1
+  }
+  return churn
+}
 
 export async function inspectWorktrees(mainRoot, isGit, defaultBranch, { currentWorkRoot = null } = {}) {
   const stale = []
@@ -424,12 +499,8 @@ export async function runReconcileVerifyToolsAudit(workRoot, mainRoot, gitDir, f
           zombies.push({ kind: 'missing-script', featureId: f.id, toolId: tool.id, path: tool.scriptPath })
         }
       } else if (tool.command) {
-        const nodeScriptM = /\bnode\s+["']?([^\s"']+\.[cm]?js)["']?/i.exec(String(tool.command))
-        if (nodeScriptM && !nodeScriptM[1].startsWith('-')) {
-          const absCmdScript = resolve(workRoot, nodeScriptM[1])
-          if (!isInsideDir(absCmdScript, workRoot) || !existsSync(absCmdScript)) {
-            zombies.push({ kind: 'missing-script', featureId: f.id, toolId: tool.id, path: nodeScriptM[1] })
-          }
+        for (const missingScript of findCommandMissingNodeScripts(workRoot, tool.command)) {
+          zombies.push({ kind: 'missing-script', featureId: f.id, toolId: tool.id, path: missingScript })
         }
       }
       const staleRes = await evaluateToolStaleness({

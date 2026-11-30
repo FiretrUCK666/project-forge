@@ -90,8 +90,8 @@ export const INJECTIONS_OWNERSHIP_CONCURRENCY_RUST = [
     what: 'C1 edit-gate.mjs: 关闭根 AGENTS.md 超 30KB 只减不增棘轮 edit.agents-oversized-growth',
     file: 'kit/skills/dev-edit/scripts/edit-gate.mjs',
     alsoDropIn: ['.agents/skills/dev-edit/scripts/edit-gate.mjs'],
-    from: '            else if (growth.grew) {',
-    to: '            else if (false && growth.grew) {',
+    from: '            if (growth.grew && !withinExplicitMax) {',
+    to: '            if (false && growth.grew && !withinExplicitMax) {',
     expect: '[E11-C1]',
   },
 ]

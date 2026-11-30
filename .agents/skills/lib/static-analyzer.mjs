@@ -7,7 +7,7 @@
  */
 
 import { countLinesFast } from './static-gates.mjs'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { findSccs } from './doc-graph.mjs'
@@ -37,10 +37,69 @@ export { MAINLINE_SCAN_LIMIT, MAX_COCHANGE_COMMIT_FILES, isNonRuntimeArtifactPat
 
 export const ANALYSIS_CACHE_SCHEMA_VERSION = 4
 export const MAX_ANALYZE_FILE_BYTES = 512 * 1024
+const STREAM_CHUNK_BYTES = 64 * 1024
+const BINARY_PROBE_BYTES = 8192
 export const MAX_ANALYSIS_CACHE_BYTES = 128 * 1024 * 1024
 export const COCHANGE_MIN_SHARED = 4
 export const COCHANGE_MIN_RATIO = 0.5
 const MAX_COCHANGE_PAIRS = 100
+
+/** 分层文件计量：<=512KB 单次直读；>512KB 以 64KB 缓冲流式计行并保留前 512KB 切片标 truncatedAnalysis。 */
+export function measureFileMetricsStreaming(absPath, { maxLexBytes = MAX_ANALYZE_FILE_BYTES } = {}) {
+  let st
+  try { st = statSync(absPath) } catch { return null }
+  if (!st.isFile()) return null
+  const size = st.size
+  if (size === 0) return { text: '', bytes: 0, lineCount: 0, isBinary: false, hasBom: false, truncatedAnalysis: false, analyzedBytes: 0 }
+  if (size <= maxLexBytes) {
+    try {
+      const buf = readFileSync(absPath)
+      if (buf.subarray(0, Math.min(BINARY_PROBE_BYTES, buf.length)).includes(0)) {
+        return { text: null, bytes: size, lineCount: 0, isBinary: true, hasBom: false, truncatedAnalysis: false, analyzedBytes: 0 }
+      }
+      const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf
+      const text = buf.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+      return { text, bytes: size, lineCount: countLinesFast(text), isBinary: false, hasBom, truncatedAnalysis: false, analyzedBytes: size }
+    } catch { return null }
+  }
+  let fd
+  try {
+    fd = openSync(absPath, 'r')
+    const chunk = Buffer.allocUnsafe(STREAM_CHUNK_BYTES)
+    const headChunks = []
+    let headCollected = 0
+    let totalRead = 0
+    let newlineCount = 0
+    let lastByte = -1
+    let hasBom = false
+    let pos = 0
+    while (true) {
+      const n = readSync(fd, chunk, 0, STREAM_CHUNK_BYTES, pos)
+      if (n <= 0) break
+      if (pos === 0) hasBom = n >= 3 && chunk[0] === 0xef && chunk[1] === 0xbb && chunk[2] === 0xbf
+      if (pos < BINARY_PROBE_BYTES) {
+        const probeEnd = Math.min(n, BINARY_PROBE_BYTES - pos)
+        for (let i = 0; i < probeEnd; i += 1) {
+          if (chunk[i] === 0) return { text: null, bytes: size, lineCount: 0, isBinary: true, hasBom: false, truncatedAnalysis: false, analyzedBytes: 0 }
+        }
+      }
+      if (headCollected < maxLexBytes) {
+        const take = Math.min(n, maxLexBytes - headCollected)
+        headChunks.push(Buffer.from(chunk.subarray(0, take)))
+        headCollected += take
+      }
+      for (let i = 0; i < n; i += 1) if (chunk[i] === 0x0a) newlineCount += 1
+      lastByte = chunk[n - 1]
+      totalRead += n
+      pos += n
+    }
+    const lineCount = totalRead === 0 ? 0 : (lastByte === 0x0a ? newlineCount : newlineCount + 1)
+    const text = (headChunks.length > 0 ? Buffer.concat(headChunks, headCollected).toString('utf8') : '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+    return { text, bytes: size, lineCount, isBinary: false, hasBom, truncatedAnalysis: true, analyzedBytes: headCollected }
+  } catch { return null } finally {
+    if (fd !== undefined) try { closeSync(fd) } catch { /* ignore */ }
+  }
+}
 
 /** 单源判断路径是否应被静态分析排除（委托 `isNonRuntimeArtifactPath`，放行用户自定义 `.agents/` 扩展与 `.github/workflows/`）。 */
 export function isStaticAnalysisExcludedPath(rel) {
@@ -340,6 +399,7 @@ function buildGraphFromAnalyzedMap(analyzedByRel, workspaceCtx, cleanChurn) {
       lang: info.lang,
       lines: info.metrics?.lines ?? 0,
       bytes: info.metrics?.bytes ?? info.size ?? 0,
+      truncatedAnalysis: Boolean(info.truncatedAnalysis),
       symbols: info.symbols ?? [],
       symbolCount: (info.symbols ?? []).length,
       fanIn,
@@ -357,7 +417,7 @@ function finalizeAnalysisGraph({
   root, cachePath, isGit, listedFiles, gitIndexState, history, useCache,
   includeGitChurn = true, currentHeadSha = null, preloadedCacheState = null,
 }) {
-  const validTextFiles = listedFiles.filter((f) => !f.isBinary && f.size <= MAX_ANALYZE_FILE_BYTES && !isStaticAnalysisExcludedPath(f.rel))
+  const validTextFiles = listedFiles.filter((f) => !f.isBinary && !isStaticAnalysisExcludedPath(f.rel))
   const repoFiles = validTextFiles.map((f) => f.rel).sort()
   const codeFiles = validTextFiles.filter((f) => isCodeAnalyzable(f.rel))
   const schemaOnlyFiles = validTextFiles.filter((f) => !isCodeAnalyzable(f.rel) && f.rel.toLowerCase().endsWith('.prisma'))
@@ -405,8 +465,9 @@ function finalizeAnalysisGraph({
     }
 
     misses += 1
-    const text = readTextSafe(f.full, MAX_ANALYZE_FILE_BYTES)
-    if (text === undefined) continue
+    const measured = measureFileMetricsStreaming(f.full, { maxLexBytes: MAX_ANALYZE_FILE_BYTES })
+    if (!measured || measured.isBinary || typeof measured.text !== 'string') continue
+    const text = measured.text
     const ext = f.rel.includes('.') ? f.rel.split('.').pop().toLowerCase() : ''
     const rawImports = extractImportSpecifiers(f.rel, text)
     const compactImports = rawImports.map((imp) => (
@@ -422,12 +483,13 @@ function finalizeAnalysisGraph({
       blobSha,
       mtimeMs,
       size,
+      truncatedAnalysis: measured.truncatedAnalysis,
       imports: compactImports,
       symbols: symInfo.symbols,
       symbolSupported: symInfo.supported,
       lang: symInfo.lang,
       metrics: {
-        lines: countLinesFast(text),
+        lines: measured.lineCount,
         bytes: size,
         ext,
       },
@@ -463,14 +525,15 @@ function finalizeAnalysisGraph({
     }
 
     misses += 1
-    const text = readTextSafe(f.full, MAX_ANALYZE_FILE_BYTES)
-    if (text === undefined) continue
-    const erd = extractFileErdEvidence(f.rel, text, 'prisma')
+    const measured = measureFileMetricsStreaming(f.full, { maxLexBytes: MAX_ANALYZE_FILE_BYTES })
+    if (!measured || measured.isBinary || typeof measured.text !== 'string') continue
+    const erd = extractFileErdEvidence(f.rel, measured.text, 'prisma')
     const entry = {
       blobSha,
       mtimeMs,
       size,
       schemaOnly: true,
+      truncatedAnalysis: measured.truncatedAnalysis,
       ...(erd ? { erd } : {}),
     }
     nextCacheFiles[f.rel] = entry

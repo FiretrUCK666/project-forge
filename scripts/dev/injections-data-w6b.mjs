@@ -62,8 +62,8 @@ export const INJECTIONS_W6B = [
     what: 'C11 static-gates: TEST_CASE_RE 去掉 (?<![.\\w$]) 导致 this.test(v) 被误认成测试用例',
     file: 'kit/skills/lib/static-gates.mjs',
     alsoDropIn: ['.agents/skills/lib/static-gates.mjs'],
-    from: "export const TEST_CASE_RE = /(?<![.\\w$])(?:it|test|describe|context|suite)(?:\\.(?:skip|only|todo))?\\s*\\(|(?<![.\\w$])(?:xit|xtest|xdescribe|fit|fdescribe)\\s*\\(|\\bdef\\s+test_|#\\[\\s*(?:[a-z_][a-z0-9_]*::)*test\\b|\\bfunc\\s+Test[A-Z]|@(?:Test|ParameterizedTest)\\b|\\[(?:Fact|Theory)\\b/",
-    to: "export const TEST_CASE_RE = /(?:it|test|describe|context|suite)(?:\\.(?:skip|only|todo))?\\s*\\(|(?:xit|xtest|xdescribe|fit|fdescribe)\\s*\\(|\\bdef\\s+test_|#\\[\\s*(?:[a-z_][a-z0-9_]*::)*test\\b|\\bfunc\\s+Test[A-Z]|@(?:Test|ParameterizedTest)\\b|\\[(?:Fact|Theory)\\b/",
+    from: "export const TEST_CASE_RE = /(?<![.\\w$])(?:it|test|describe|context|suite)(?:\\.(?:skip|only|todo))?\\s*\\(|(?<![.\\w$])(?:xit|xtest|xdescribe|fit|fdescribe)\\s*\\(|\\bdef\\s+test_|#\\[\\s*(?:[a-z_][a-z0-9_]*::)*(?:test|rstest)\\b|\\bproptest!\\s*\\{|\\bfunc\\s+Test[A-Z]|@(?:Test|ParameterizedTest)\\b|\\[(?:Fact|Theory)\\b/",
+    to: "export const TEST_CASE_RE = /(?:it|test|describe|context|suite)(?:\\.(?:skip|only|todo))?\\s*\\(|(?:xit|xtest|xdescribe|fit|fdescribe)\\s*\\(|\\bdef\\s+test_|#\\[\\s*(?:[a-z_][a-z0-9_]*::)*(?:test|rstest)\\b|\\bproptest!\\s*\\{|\\bfunc\\s+Test[A-Z]|@(?:Test|ParameterizedTest)\\b|\\[(?:Fact|Theory)\\b/",
     expect: 'W6B C11：feature-map/repo-map 精度',
   },
   {

@@ -1,13 +1,16 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-30T18:44:21.391Z",
+  "installedAt": "2026-11-30T20:16:24.883Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
     },
+    "dev-edit/scripts/edit-gate-scope.mjs": {
+      "sha256": "bad367986519ce550f7cc26b685203f5c9ffe66513f36f225c50f86114df313e"
+    },
     "dev-edit/scripts/edit-gate.mjs": {
-      "sha256": "156ccc7d325f2c6473d8a835fbb279438b6b3deda7fe8cfffaa1fed4226fa362"
+      "sha256": "c87d20bbee31acb0cf5ab758bd3577bbffda4e195e00e8ccc829ca096ed136ba"
     },
     "dev-explore/SKILL.md": {
       "sha256": "eb2ca17ea37ca610fffa879420a08c1a0215eff126b7d9be5e65cff59dfc5960"
@@ -100,10 +103,10 @@
       "sha256": "b955b49d5430eefd7deac1c2c1ef5102bf1c0ce1e2db91cece9b9c005153e0a8"
     },
     "dev-govern/scripts/govern-checks-hygiene.mjs": {
-      "sha256": "51a58ec093c325b2ae7b3da1341e656dafefc4f8d1d23bb1559de3fdd16ee52b"
+      "sha256": "157ce9c559c02d3676ea8875bf0b4efe146d9b18867a429df736276b7d3bc364"
     },
     "dev-govern/scripts/govern-checks.mjs": {
-      "sha256": "0c82763f45dd91c61e6aeb469e16f35c3a29f5f5ebfdb89a39363e8da2aedb1f"
+      "sha256": "b21a0f6cb510e0bb88d3854aab77a8e189549fa9c1c9c618a41973f766a21b99"
     },
     "dev-govern/scripts/govern-docs.mjs": {
       "sha256": "9710589e34c1ab61c509e77b5362c631d4e05c1dd1ef5e356d342d07cd305ce7"
@@ -118,7 +121,7 @@
       "sha256": "9a3b264dea96886732ffd163e5e2cb58f03ff7c4d24da67d19cda85d9345a117"
     },
     "dev-govern/scripts/govern-tests.mjs": {
-      "sha256": "d031e4abef1b5de166cb197cdff6a1b5ad5f24f1c0985b079ce25314ff832026"
+      "sha256": "071294fae3adbb4de785c387f4dba1dad19815ebf22d60328358ec4b2052ced8"
     },
     "dev-govern/scripts/release-prep-collect.mjs": {
       "sha256": "82e9f6373dbb3f51b62fcc1a6a34fb42b1fbcfa9962bb43ab559caf479902b12"
@@ -142,13 +145,13 @@
       "sha256": "9540757094dc33396c98d82865fc2b6218aa5e873fffed53776c1518cb5bf68d"
     },
     "dev-plan/scripts/doc-audit-helpers.mjs": {
-      "sha256": "39d8649d3ce5368b4a59126a799432a07b24a8db7240a0a78d60c39d6ea16bb0"
+      "sha256": "b97576717b93a5e599c62585ae81e81cf75c9e87f929bd4298a5b92e761ce344"
     },
     "dev-plan/scripts/doc-audit-repo.mjs": {
       "sha256": "27988729b2c13bc2d11b672d28f00d5b253b8c7063dd13f32eea9f7240fcf04b"
     },
     "dev-plan/scripts/doc-audit.mjs": {
-      "sha256": "45b70f2c4239cb5c597d09cd8a788aebbe4a8de06d6ba6f3b18340da7b21ca69"
+      "sha256": "2bb55f240f08b2a4aacd5c657e305cd17e37ef922c6902c21f952277595df650"
     },
     "dev-plan/scripts/doc-plan-brief.mjs": {
       "sha256": "fe3978c81fc61d54986442b212645354e8a473a10ed291c1f542e1bfb96248e0"
@@ -307,7 +310,7 @@
       "sha256": "c3948e48601e6d344308fe0d3165ee2eb188a091e9ef4804a5e0a37aa3138e82"
     },
     "lib/entropy-signals.mjs": {
-      "sha256": "03c76b318849e0207d0b2901e0189e52ec90113f8ded2422c56abcdecc266dda"
+      "sha256": "ea27599704302267a0fc6ea3294731b7163b3a7ef304dc34c6f408e3388191b8"
     },
     "lib/escalation.mjs": {
       "sha256": "eee18f42dfccf79d0007fe73fc4bb4356c4f202737603707ef07c86a8058d519"
@@ -493,7 +496,7 @@
       "sha256": "cb532239be1cf8bc115cefa79cb80d83e31d91ffcd744731924af6fc9162a066"
     },
     "lib/static-analyzer.mjs": {
-      "sha256": "8d69fc4b4965f293a3ac2d993f62357e11c636c91fe855ba6b3d3b87dc020d8a"
+      "sha256": "fd66a43767b9573214b36c46cb10b146e17dcc37244457c2b69257266a466a03"
     },
     "lib/static-evidence-erd.mjs": {
       "sha256": "cee59f03dc83a50eb521e82bab4f76123fe8ab490ca7dd8dc911f44586b126d2"
@@ -505,13 +508,13 @@
       "sha256": "a2ff1ecd66c362e1db000681c4a768e3ddb7d86bff380760d95747f328e43eab"
     },
     "lib/static-gates-comment-hygiene.mjs": {
-      "sha256": "60fcd75e3f593bd807c6dbf12edf70dfedbbfc8746b963c33610ddce84ed736b"
+      "sha256": "99515b1dc52c4a9acb9e0c3cbcfb15b6c7f84fdf655a1fa04c47a41f5f02c64f"
     },
     "lib/static-gates-lexer.mjs": {
-      "sha256": "23a108d94a3cde19d6f8755abdf22e01bc758b5b94a4e64fce52f4ca8218db2d"
+      "sha256": "dd7a1b07a1f4cf66cecbaf7b5710aa5c865ec8d4b0daa96ed568c537b3f2d5ce"
     },
     "lib/static-gates.mjs": {
-      "sha256": "b106914bbafb40ee911a1f69cc724a41c1bd7883970bb55e9ab35f32eeb53161"
+      "sha256": "62245391de298002dd72e47a0575ce02a19500de1d34d2e790bb3b3a67be9438"
     },
     "lib/subcommand-meta.mjs": {
       "sha256": "38db28223d3557d6bfb5b3e9e3e9b26b6e37c38561dd943a45396f9ba500c826"

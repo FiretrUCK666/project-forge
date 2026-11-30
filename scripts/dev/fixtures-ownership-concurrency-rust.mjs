@@ -169,16 +169,30 @@ export function registerOwnershipConcurrencyRustCases(cases) {
         return `日常向超 30KB AGENTS.md 净增正文未被拦截：${egDailyGrow.stdout}`
       }
 
-      // 6c. 在 ## 取舍 登记 oversized-allow: AGENTS.md -> 豁免降级放行
-      const withExempt = upgradedText.replace(
+      // 6c. 在 ## 取舍 登记 oversized-allow: AGENTS.md 时：净增正文仍触发硬阻断，仅净增 <= 0 降级放行
+      const withExemptGrow = upgradedText.replace(
         '```text\n```',
         '```text\n- `oversized-allow`: AGENTS.md（保留完整历史业务条款）\n```',
-      ) + '\n允许的补充条款。\n'
-      writeFileSync(join(dir, 'AGENTS.md'), withExempt, 'utf8')
+      ) + '\n额外堆肥正文。\n'
+      writeFileSync(join(dir, 'AGENTS.md'), withExemptGrow, 'utf8')
+      const egExemptGrow = await runAbsAsync(EDIT_GATE_SCRIPT, ['--files', 'AGENTS.md', '--json'], { cwd: dir })
+      const egExemptGrowJson = JSON.parse(egExemptGrow.stdout)
+      if (egExemptGrow.status === 0 || !egExemptGrowJson.blockers.some((b) => b.ruleId === 'edit.agents-oversized-growth')) {
+        return `oversized-allow: AGENTS.md 不应绕过净增棘轮：${egExemptGrow.stdout}`
+      }
+      // 删减存量条款使净增 <= 0 后，oversized-allow: AGENTS.md 降级放行
+      const proseLine = '本项目核心业务域约定与历史兼容条款：订单状态机、账务幂等键与风控灰度策略须保持向后兼容。\n'
+      const withExemptShrink = upgradedText
+        .replace(proseLine + proseLine, '')
+        .replace(
+          '```text\n```',
+          '```text\n- `oversized-allow`: AGENTS.md（保留完整历史业务条款）\n```',
+        )
+      writeFileSync(join(dir, 'AGENTS.md'), withExemptShrink, 'utf8')
       const egExempt = await runAbsAsync(EDIT_GATE_SCRIPT, ['--files', 'AGENTS.md', '--json'], { cwd: dir })
       const egExemptJson = JSON.parse(egExempt.stdout)
       if (egExempt.status !== 0 || !egExemptJson.warnings.some((w) => w.ruleId === 'edit.oversized-exempt')) {
-        return `oversized-allow: AGENTS.md 豁免未生效：${egExempt.stdout}`
+        return `oversized-allow: AGENTS.md 净增 <= 0 降级放行未生效：${egExempt.stdout}`
       }
       return true
     } finally {

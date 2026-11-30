@@ -333,11 +333,16 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
 
       const fmIssue = extractFrontmatterIssueInt(fm.data.issue)
       if (Number.isNaN(fmIssue)) {
-        errors.push({ code: 'FRONTMATTER_INVALID', line: findFmKeyLine(lines, fmEndIdx, 'issue'), message: `Frontmatter \`issue\` 值格式无效：${fm.data.issue}`, fixHint: '请填写正整数 Issue 编号（如 `278`）或 `null`。' })
+        errors.push({ code: 'FRONTMATTER_INVALID', line: findFmKeyLine(lines, fmEndIdx, 'issue'), trigger: String(fm.data.issue), message: `Frontmatter \`issue\` 值格式无效：${fm.data.issue}`, fixHint: '请填写正整数 Issue 编号（如 `278`）或 `null`。' })
       } else {
         const fn = parseDocFilename(relDoc)
         if (fn && ((fmIssue && fn.issue !== fmIssue) || (fn.issue && fmIssue !== fn.issue))) {
-          errors.push({ code: 'ISSUE_FILENAME_MISMATCH', line: findFmKeyLine(lines, fmEndIdx, 'issue'), message: `Frontmatter issue (${fmIssue ?? 'null'}) 与文件名 (${relDoc}) 的 -issue<N>- 不一致`, fixHint: '运行 `doc-plan.mjs link <file> --issue <N>` 对齐文件名与 Frontmatter。' })
+          errors.push({
+            code: 'ISSUE_FILENAME_MISMATCH', line: findFmKeyLine(lines, fmEndIdx, 'issue'), trigger: `fm=${fmIssue ?? 'null'}, file=${fn.issue ?? 'null'}`,
+            message: `Frontmatter issue (${fmIssue ?? 'null'}) 与文件名 (${relDoc}) 的 -issue<N>- 不一致`,
+            fixHint: '运行 `doc-plan.mjs link <file> --issue <N>` 对齐文件名与 Frontmatter。',
+            fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs link "${relDoc}" --issue ${fmIssue ?? fn.issue ?? '<N>'}`,
+          })
         }
       }
 
@@ -346,8 +351,10 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
         errors.push({
           code: 'INVALID_OWNER',
           line: findFmKeyLine(lines, fmEndIdx, 'owner'),
+          trigger: String(fm.data.owner),
           message: ownerChk.reason,
           fixHint: '请通过 `doc-plan.mjs link <file> --owner <name> --owner-reason "..."` 写入明确作者（禁止 owner: null）。',
+          fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs link "${relDoc}" --owner <agent-or-name> --owner-reason "assign owner"`,
         })
       }
 
@@ -365,10 +372,12 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
           errors.push({
             code: 'APPROVAL_WITHOUT_BASIS',
             line: findFmKeyLine(lines, fmEndIdx, lineField),
+            trigger: lineField,
             message: `Frontmatter 写着 ${stateDesc}，但找不到任何批准依据（plan_critique=${fm.data.plan_critique ?? '未声明'}，critique_override=${fm.data.critique_override ? '有' : '无'}）`,
             fixHint: basis.basis === 'override-stale'
               ? '人类 critique-override 之后正文又改过，签字只对当时那一版有效；重跑 critique-override 再 approve。'
               : '批准只能由 `doc-plan.mjs approve` 写入：先经独立 Critique 跑 critique-pass（或 critique-override），再 approve。',
+            fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs critique-pass --file "${relDoc}" --reviewer <critic-id> --summary "<审查摘要>"`,
           })
         }
       }
@@ -377,7 +386,12 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
         const rv = fm.data[rk]
         if (typeof rv === 'string' && rv.trim() && !/^(?:无|none)$/i.test(rv.trim())) {
           if (!existsSync(resolve(dirname(abs), rv.trim()))) {
-            errors.push({ code: 'BROKEN_RELATED_LINK', line: findFmKeyLine(lines, fmEndIdx, rk), path: rv.trim(), message: `Frontmatter \`${rk}: ${rv.trim()}\` 指向不存在的目标文件`, fixHint: '请核实相对路径或运行 `doc-plan.mjs link` 重新同步互链。' })
+            errors.push({
+              code: 'BROKEN_RELATED_LINK', line: findFmKeyLine(lines, fmEndIdx, rk), path: rv.trim(), trigger: `${rk}: ${rv.trim()}`,
+              message: `Frontmatter \`${rk}: ${rv.trim()}\` 指向不存在的目标文件`,
+              fixHint: '请核实相对路径或运行 `doc-plan.mjs link` 重新同步互链。',
+              fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs link "${relDoc}"`,
+            })
           }
         }
       }

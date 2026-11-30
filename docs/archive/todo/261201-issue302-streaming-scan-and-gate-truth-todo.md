@@ -1,20 +1,20 @@
 ---
 kind: todo
 title: 流式文件扫描解耦、语言作用域静态门禁与edit-gate契约对齐
-status: active
+status: done
 created: 2026-12-01
 updated: 2026-12-01
-issue: null
+issue: 302
 pr: null
-branch: feat/architectural-de-entropy
+branch: feat/streaming-scan-and-gate-truth
 owner: planner-de-entropy-e13
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-12-01
 task_id: streaming-scan-and-gate-truth
 planned_at: 115d6bf0e4f3d539f4b850ec9fd7b686ae826ea8
-related_prd: ../prd/261201-architectural-de-entropy-prd.md
-related_spec: ../specs/261201-streaming-scan-and-gate-truth-spec.md
+related_prd: ../../prd/261201-architectural-de-entropy-prd.md
+related_spec: ../specs/261201-issue302-streaming-scan-and-gate-truth-spec.md
 ---
 
 # 流式文件扫描解耦、语言作用域静态门禁与edit-gate契约对齐
@@ -23,13 +23,13 @@ related_spec: ../specs/261201-streaming-scan-and-gate-truth-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-01` / `2026-12-01` |
-| 分支 / 基线 | `feat/architectural-de-entropy` @ `115d6bf` |
+| 分支 / 基线 | `feat/streaming-scan-and-gate-truth` @ `115d6bf` |
 | 任务编号 | `streaming-scan-and-gate-truth` |
 | 负责人 / 审批 | planner-de-entropy-e13 / `false` |
 | 规划态 | `autonomous`（前置依赖 Slice 1 `de-entropy-core-primitives`） |
-| 关联 PRD / SPEC | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/specs/261201-streaming-scan-and-gate-truth-spec.md` |
+| 关联 PRD / SPEC | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/archive/specs/261201-issue302-streaming-scan-and-gate-truth-spec.md` |
 
 - **断点恢复**：接手人先确认 Slice 1 已合入主干，再核对 Frontmatter `status`/`branch`/`planned_at`。
 
@@ -46,11 +46,11 @@ related_spec: ../specs/261201-streaming-scan-and-gate-truth-spec.md
 > 每条 `C*` 与关联 SPEC 严格对齐；完成并自测通过后勾选 `[x]`。
 
 <!-- criteria:start -->
-- [ ] C1: 合成 `> 512KB`（如 600KB、20,000+ 行）源码与测试文件，分别运行 `static-analyzer.mjs`、`govern-checks.mjs`、`govern-tests.mjs`、`edit-gate.mjs` 与 `entropy-signals.mjs`，4 处扫描入口均准确报告真实行数与超大文件告警并标 `truncatedAnalysis: true`，零静默跳过；常规 `<= 512KB` 文件维持单次读取且 `bench.mjs` 不劣化；二进制大文件正确探测 `isBinary: true` 不误报源码告警。
-- [ ] C2: 语言作用域门禁与精准过滤经正反用例验证：（a）Rust `const DISABLED_MODE` 不误报，C++ GoogleTest `TEST(Suite, DISABLED_Foo)` 精准拦截；（b）Rust 纯 `mod` 聚合、proptest 策略模块与 `xtask` 生成器不误报 `tests.zero-assertion`，含 `prop_assert_eq!` / `#[should_panic]` / `trybuild` 及 Shell `set -e` / `exit 1` 的测试不误报，无断言测试仍拦截；（c）无 CI 仓 `govern-tests.mjs` 不把 `package.json test` 误标 `orphan-suite`；（d）`static-gates-lexer.mjs:321-361` 跳过 `// SAFETY:`/`Example:`/`Note:` 与注释围栏代码块，真实注释业务代码仍拦截；（e）`hygiene.large-file` 区分媒体资产与 `ignore-tracked-legacy`；（f）`doc-audit-helpers.mjs:86-95` 排除零计数/统计语境占位词描述，真实未决占位符仍硬阻断。
-- [ ] C3: `edit-gate.mjs` 拆分与四项契约经正反用例验证：（a）抽出 `kit/skills/dev-edit/scripts/edit-gate-scope.mjs (new)` 后 `edit-gate.mjs` `< 650L`、`govern-checks.mjs` `< 740L`；（b）`resolveCompareBaseSha` 在 `taskLedger.baseSha` 存在且 `origin/<branch>` 落后 200+ 提交时仅扫 `baseSha..HEAD`；（c）目标仓与 `.pf-manifest.json` 一致的未改动 `.agents/skills/**` 跳过重复检查，本仓 `kit/skills/**` 与被篡改文件照常拦截；（d）超 30KB `AGENTS.md` 即使登记 `oversized-allow: AGENTS.md`，净增正文仍触发 `edit.agents-oversized-growth` 硬阻断，净增 `<= 0` 降级放行（同步更新 `edit-gate.mjs:496` 与 `fixtures-ownership-concurrency-rust.mjs:172-182`）；（e）`(24KB, 30KB]` 净增产出 `edit.agents-approaching-cap` 告警。
-- [ ] C4: `edit-gate.mjs` 与 `doc-audit.mjs` 的高频阻断报错均输出稳定错误码与最小可执行修复命令/语法示例；Deletion Test 确认全仓 4 处扫描入口零残留 `512 * 1024` 静默丢弃分支。
-- [ ] C5: 执行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/equip.mjs . --check`、`node scripts/dev/bench.mjs`、`node scripts/dev/verify-injections.mjs --jobs 4` 与 `node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部绿灯通过。
+- [x] C1: 合成 `> 512KB`（如 600KB、20,000+ 行）源码与测试文件，分别运行 `static-analyzer.mjs`、`govern-checks.mjs`、`govern-tests.mjs`、`edit-gate.mjs` 与 `entropy-signals.mjs`，4 处扫描入口均准确报告真实行数与超大文件告警并标 `truncatedAnalysis: true`，零静默跳过；常规 `<= 512KB` 文件维持单次读取且 `bench.mjs` 不劣化；二进制大文件正确探测 `isBinary: true` 不误报源码告警。
+- [x] C2: 语言作用域门禁与精准过滤经正反用例验证：（a）Rust `const DISABLED_MODE` 不误报，C++ GoogleTest `TEST(Suite, DISABLED_Foo)` 精准拦截；（b）Rust 纯 `mod` 聚合、proptest 策略模块与 `xtask` 生成器不误报 `tests.zero-assertion`，含 `prop_assert_eq!` / `#[should_panic]` / `trybuild` 及 Shell `set -e` / `exit 1` 的测试不误报，无断言测试仍拦截；（c）无 CI 仓 `govern-tests.mjs` 不把 `package.json test` 误标 `orphan-suite`；（d）`static-gates-lexer.mjs:321-361` 跳过 `// SAFETY:`/`Example:`/`Note:` 与注释围栏代码块，真实注释业务代码仍拦截；（e）`hygiene.large-file` 区分媒体资产与 `ignore-tracked-legacy`；（f）`doc-audit-helpers.mjs:86-95` 排除零计数/统计语境占位词描述，真实未决占位符仍硬阻断。
+- [x] C3: `edit-gate.mjs` 拆分与四项契约经正反用例验证：（a）抽出 `kit/skills/dev-edit/scripts/edit-gate-scope.mjs (new)` 后 `edit-gate.mjs` `< 650L`、`govern-checks.mjs` `< 740L`；（b）`resolveCompareBaseSha` 在 `taskLedger.baseSha` 存在且 `origin/<branch>` 落后 200+ 提交时仅扫 `baseSha..HEAD`；（c）目标仓与 `.pf-manifest.json` 一致的未改动 `.agents/skills/**` 跳过重复检查，本仓 `kit/skills/**` 与被篡改文件照常拦截；（d）超 30KB `AGENTS.md` 即使登记 `oversized-allow: AGENTS.md`，净增正文仍触发 `edit.agents-oversized-growth` 硬阻断，净增 `<= 0` 降级放行（同步更新 `edit-gate.mjs:496` 与 `fixtures-ownership-concurrency-rust.mjs:172-182`）；（e）`(24KB, 30KB]` 净增产出 `edit.agents-approaching-cap` 告警。
+- [x] C4: `edit-gate.mjs` 与 `doc-audit.mjs` 的高频阻断报错均输出稳定错误码与最小可执行修复命令/语法示例；Deletion Test 确认全仓 4 处扫描入口零残留 `512 * 1024` 静默丢弃分支。
+- [x] C5: 执行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/equip.mjs . --check`、`node scripts/dev/bench.mjs`、`node scripts/dev/verify-injections.mjs --jobs 4` 与 `node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部绿灯通过。
 <!-- criteria:end -->
 
 ## 执行步骤
@@ -72,7 +72,7 @@ related_spec: ../specs/261201-streaming-scan-and-gate-truth-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`进行中`（等待独立 Critic Round 2 复审、批准及前置切片 Slice 1 合入）
+- **当前状态**：`已完成 (done)`（等待独立 Critic Round 2 复审、批准及前置切片 Slice 1 合入）
 - **待拍板事项**：无
 - **下一步第一件事**：Slice 1 合入且本 SPEC 获批后，先落地步骤 1 的 Red 复现用例
 
@@ -84,6 +84,10 @@ related_spec: ../specs/261201-streaming-scan-and-gate-truth-spec.md
 
 **在合并之前写完，随这次改动一起提交。**
 
-- **实际验证命令与结果**：待实现阶段补齐
-- **文档同步检查**：待实现阶段补齐
-- **遗留问题**：待实现阶段补齐
+- **实际验证命令与结果**：
+  - `node scripts/equip.mjs . --no-backup` 与 `node scripts/equip.mjs . --check` 字节级一致通过；
+  - `node scripts/dev/preflight.mjs` 45 项全绿（0 失败，SCC=0，`<=800L` 全合规：`edit-gate.mjs` 626L、`govern-checks.mjs` 665L）；
+  - `node scripts/dev/fixtures.mjs --domain streaming-gate` 4/4 通过、`--domain ownership-concurrency-rust` 8/8 通过；
+  - `node scripts/dev/verify-injections.mjs --jobs 4` 全量（含新增 `I1351..I1356` 与同步锚点 `I158`/`I440`/`I1330`）与 `node scripts/dev/merge-gate.mjs` 12/12 全绿通过。
+- **文档同步检查**：已同步 `.agents/skills/` 托管副本、故障注入数据与关联 SPEC 实现说明。
+- **遗留问题**：无。

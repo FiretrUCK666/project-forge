@@ -116,7 +116,7 @@ export function renderCriteriaProgressChecklist(input = [], opts = {}) {
     : `${doneCount}/${list.length} 已完成（${list.map((c) => `${c.checked ? '[x]' : '[ ]'} ${c.id}`).join('、')}）`
   const foldTitle = typeof cfg.foldSummaryTitle === 'string' && cfg.foldSummaryTitle.trim()
     ? cfg.foldSummaryTitle.trim()
-    : `验收标准（${doneCount}/${list.length} 已完成，点击展开）`
+    : `查看全部 ${list.length} 条验收标准`
   const lines = list.map((c) => `- [${c.checked ? 'x' : ' '}] ${c.id}: ${c.text || '-'}`)
   const rawBlock = lines.join('\n')
   const shouldFold = forceFold || list.length > foldRowThreshold || rawBlock.length > foldCharThreshold
@@ -688,45 +688,34 @@ export function projectCriteriaLifecycleState({
   }
 
   let summaryLine = '未定义 C1..Cn'
-  let foldSummaryTitle = ''
+  const foldSummaryTitle = total > 0 ? `查看全部 ${total} 条验收标准` : ''
   if (total > 0) {
     if (isMasterPrd) {
       const doneCount = rows.filter((x) => x.checkboxChecked).length
       summaryLine = `${doneCount}/${total} 已完成（${rows.map((x) => `${x.checkboxChecked ? '[x]' : '[ ]'} ${x.id}`).join('、')}）`
-      foldSummaryTitle = `验收标准（${doneCount}/${total} 已完成，点击展开）`
     } else if (effStage === 'planning') {
       summaryLine = `规划中（0/${total}）`
-      foldSummaryTitle = `验收标准（规划中 0/${total}，点击展开）`
     } else if (effStage === 'implementing') {
       summaryLine = `实施中（0/${total}）`
-      foldSummaryTitle = `验收标准（实施中 0/${total}，点击展开）`
     } else if (effStage === 'submitted') {
-      summaryLine = `实施自检 ${selfCheckedCount}/${total} · 待独立审查`
-      foldSummaryTitle = `验收标准（实施自检 ${selfCheckedCount}/${total} · 待独立审查，点击展开）`
+      summaryLine = `独立审查待验 0/${total}（实施自检已完成，审查通过后自动勾选）`
     } else if (effStage === 'reworked') {
-      summaryLine = `实施自检 ${selfCheckedCount}/${total} · 待独立复审（Round ${r}）`
-      foldSummaryTitle = `验收标准（实施自检 ${selfCheckedCount}/${total} · 待独立复审 Round ${r}，点击展开）`
+      summaryLine = `独立审查待验 0/${total}（Round ${r}，实施自检已完成，审查通过后自动勾选）`
     } else if (effStage === 'changes_requested') {
       if (failCount === 0 && unmappedBlockers.length > 0) {
         summaryLine = `独立审查退回（Round ${r}）：待全局阻塞修复（${unmappedBlockers.length} 项阻塞：${unmappedIds.join(', ')}）`
-        foldSummaryTitle = `验收标准（Round ${r} 待全局阻塞修复，点击展开）`
       } else if (failCount > 0 && unmappedBlockers.length > 0) {
         const allBlockIds = [...new Set([...failIds, ...unmappedIds])]
         summaryLine = `独立审查退回（Round ${r}：${passCount}/${total} 通过，${failCount} 项条款待修 + ${unmappedBlockers.length} 项全局阻塞：${allBlockIds.join(', ')}）`
-        foldSummaryTitle = `验收标准（Round ${r}：${passCount}/${total} 通过，${failCount} 项待修，点击展开）`
       } else if (failCount > 0) {
         summaryLine = `独立审查退回（Round ${r}：${passCount}/${total} 通过，${failCount} 项待修：${failIds.join(', ')}）`
-        foldSummaryTitle = `验收标准（Round ${r}：${passCount}/${total} 通过，${failCount} 项待修，点击展开）`
       } else {
         summaryLine = `独立审查退回（Round ${r}：待核验修订）`
-        foldSummaryTitle = `验收标准（Round ${r} 退回修改，点击展开）`
       }
     } else if (effStage === 'review_passed') {
       summaryLine = `独立审查通过 ${passCount}/${total} · 待合入`
-      foldSummaryTitle = `验收标准（独立审查通过 ${passCount}/${total} · 待合入，点击展开）`
     } else {
       summaryLine = `已验收合入 ${total}/${total}（${total}/${total} 已完成：${rows.map((x) => `[x] ${x.id}`).join('、')}）`
-      foldSummaryTitle = `验收标准（已验收合入 ${total}/${total}，点击展开）`
     }
   }
 
@@ -777,4 +766,14 @@ export function projectCriteriaLifecycleState({
     reviewTableBlock: reviewTableView.block,
     latestStatusText,
   }
+}
+
+/** 将文档相对路径列表渲染为可点击链接（`buildUrl(p)` 返回合法 `http(s)://` 时输出 `` [`p`](url) ``，否则保留反引号）。 */
+export function formatDocPathList(paths = [], { buildUrl = null, emptyText = '' } = {}) {
+  const list = (Array.isArray(paths) ? paths : []).map((p) => String(p ?? '').trim()).filter(Boolean)
+  if (list.length === 0) return emptyText
+  return list.map((p) => {
+    const url = typeof buildUrl === 'function' ? String(buildUrl(p) ?? '').trim() : ''
+    return /^https?:\/\/[^\s)]+$/i.test(url) ? `[\`${p}\`](${url})` : `\`${p}\``
+  }).join('、')
 }

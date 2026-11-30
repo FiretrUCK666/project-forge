@@ -692,9 +692,18 @@ export async function handleRun(opts, roots) {
     const tag = r.blocked ? `BLOCKED:${r.staleness.code}` : (r.warningCode ? `${r.warningCode} exit=${r.exitCode}` : `exit=${r.exitCode}`)
     const artTag = Array.isArray(r.artifacts) && r.artifacts.length > 0 ? ` artifacts=${r.artifacts.length}` : ''
     lines.push(`  - [${r.featureId}/${r.toolId}] ${tag}${artTag}${r.staleness?.reasons?.length ? ` | ${r.staleness.reasons.join('; ')}` : ''}`)
+    for (const hint of Array.isArray(r.unblockHints) ? r.unblockHints : []) {
+      if (hint && String(hint).trim()) lines.push(`    提示: ${String(hint).trim()}`)
+    }
   }
   emitOut(opts, payload, lines)
-  if (finalCode) process.stderr.write(`${finalCode}: 验证工具过时、脚本缺失或零执行，请按提示处置。\n`)
+  if (finalCode) {
+    const firstHint = results.flatMap((r) => (Array.isArray(r.unblockHints) ? r.unblockHints : [])).find((h) => h && String(h).trim())
+    const actionNote = firstHint
+      ? `建议动作：${String(firstHint).trim()}`
+      : '建议动作：核查 docs/feature-map.json 对应工具脚本并重新运行 verify-tools.mjs audit / run --refresh-baseline。'
+    process.stderr.write(`${finalCode}: 验证工具过时、脚本缺失或零执行。${actionNote}\n`)
+  }
   return { exitCode, ...payload }
 }
 

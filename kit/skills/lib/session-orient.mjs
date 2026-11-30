@@ -43,6 +43,7 @@ import { detectGitModeMarkers } from './platform.mjs'
 import { APPROVED_STATUS_BY_KIND, listPlanDocsSummary } from './plan-index.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
+import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
 /** 这份文档当前卡在哪一格。空数组表示它不需要人管。 */
 function blockOf(doc, kind) {
@@ -323,7 +324,7 @@ export function buildSessionOrientation(mainRoot, { retroHint = null } = {}) {
   if (openTodo.length > 0 && tasks.length === 0) {
     nextSteps.push({
       action: `为未闭环的 Todo 起隔离工作位（共 ${openTodo.length} 份）`,
-      command: `node .agents/skills/dev-flow/scripts/flow.mjs start --task <id> --todo "${openTodo[0].file}"`,
+      command: formatFlowStartCommand({ taskId: '<id>', todo: openTodo[0].file }),
     })
   }
   if (tasks.length > 0) {

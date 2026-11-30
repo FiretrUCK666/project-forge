@@ -9,6 +9,8 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   canonicalPath,
@@ -179,3 +181,26 @@ export function repoPath(value) {
 }
 
 export { flushAndExit } from '../../kit/skills/lib/cli.mjs'
+
+const ENGINE_SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..').replace(/\\/g, '/')
+
+/** 按需为含空白的 CLI 参数加双引号。 */
+export function quoteCliArg(value) {
+  const s = String(value ?? '')
+  return /\s/.test(s) ? `"${s}"` : s
+}
+
+/** 解析本 skill 引擎脚本的绝对路径（POSIX 斜杠，含空格自动加双引号）。 */
+export function resolveEngineScript(fileName) {
+  return quoteCliArg(`${ENGINE_SCRIPTS_DIR}/${fileName}`)
+}
+
+/** 构造面向任意目标仓的绝对路径引擎命令（单源替代相对 `node scripts/*.mjs` 与未展开占位）。 */
+export function formatEngineCommand(fileName, args = []) {
+  const parts = ['node', resolveEngineScript(fileName)]
+  for (const arg of Array.isArray(args) ? args : [args]) {
+    const s = String(arg ?? '').trim()
+    if (s) parts.push(s)
+  }
+  return parts.join(' ')
+}

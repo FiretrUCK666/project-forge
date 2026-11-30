@@ -8,6 +8,7 @@ import { extractCriteria } from './criteria-lock.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { parseDocFrontmatter } from './docs.mjs'
 import { nextReviewRound } from './ledger.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from './master-criteria-sync.mjs'
 import { parseAgentsProfile, readAgentsPrincipleLines } from './profile.mjs'
 import { readPreInitState, trimHandoffProjectionBlocks } from './session-state.mjs'
@@ -221,12 +222,10 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
     const strict = extractCriteria(txt)
     if (strict.length > 0) return strict
     const out = []
-    let inFence = false
     let nextAuto = 1
-    for (const rawLine of String(txt ?? '').replace(/\r\n/g, '\n').split('\n')) {
-      if (/^\s*(?:```|~~~)/.test(rawLine)) { inFence = !inFence; continue }
-      if (inFence) continue
-      const m = /^- \[([ xX])\]\s+(.+)$/.exec(rawLine.trim())
+    for (const info of scanLines(String(txt ?? '').replace(/\r\n/g, '\n'))) {
+      if (info.inFence) continue
+      const m = /^- \[([ xX])\]\s+(.+)$/.exec(info.line.trim())
       if (!m) continue
       out.push({ id: `C${nextAuto}`, text: m[2].trim(), checked: m[1].toLowerCase() === 'x' })
       nextAuto += 1
@@ -441,7 +440,13 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
   }
   lines.push('')
   lines.push('**只准在隔离位改。** 主工作区一律不碰——那会让「这次改动包含什么」变得说不清。')
-  lines.push(`- 实施位：\`${ledger?.worktreePath ?? '(分支模式，无独立工作区)'}\``)
+  if (role === 'reviewer' || role === 'human') {
+    const revWt = ledger?.reviewWorktreePath ?? (ledger?.taskId ? `.worktrees/review-${ledger.taskId}（由 review-pack 自动创建）` : '（由 review-pack 自动创建隔离审查位）')
+    lines.push(`- 审查位：\`${revWt}\``)
+    lines.push(`- 实施位（只读参考，禁止直接修改）：\`${ledger?.worktreePath ?? '(分支模式，无独立工作区)'}\``)
+  } else {
+    lines.push(`- 实施位：\`${ledger?.worktreePath ?? '(分支模式，无独立工作区)'}\``)
+  }
   lines.push(`- 分支：\`${ledger?.branch ?? '(未登记)'}\` → 基线 \`${ledger?.baseBranch ?? 'main'}\``)
   lines.push(`- 起始 HEAD：\`${headSha ?? ledger?.baseSha ?? '(未登记)'}\``)
   lines.push('')
@@ -621,7 +626,7 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
     lines.push('')
   }
 
-  if (role === 'implementer' && last && (reworkItems.length > 0 || last.verdict === 'fail' || last.verdict === 'changes_requested')) {
+  if (role === 'implementer' && last && (reworkItems.length > 0 || last.verdict === 'changes')) {
     lines.push('## 上一轮返工意见（按此逐项修复后再交审）')
     lines.push('')
     lines.push(`上一轮（Round ${last.round ?? '?'}）结论：\`${last.verdict ?? '未记录'}\`${last.summary ? ` — ${last.summary}` : ''}`)
@@ -698,10 +703,11 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
     lines.push('1. **机械包建基线**：`' + `${rpPrefix} ${rpTarget}` + '`（仅输出 `hunkIndex` 与门禁摘要，不打印补丁正文）。')
     lines.push('2. **复跑判据（实证）**：在审查工作位跑能证伪每条 C* 的命令：`' + `${rpPrefix} check-empirical ${rpTarget} [--cmd "<命令>"]` + '`。跑不通，这条判据有问题。')
     lines.push('3. **故障注入（变红）**：挑一处核心判定改坏后运行 `' + `${rpPrefix} check-fault --phase fail ${rpTarget} --cmd "<命令>"` + '`（未改工作区报 `BLOCKED_FAULT_NO_MUTATION`，仍退出 0 报 `BLOCKED_FAULT_NOT_CAUGHT`）。')
-    lines.push('4. **还原复绿**：`git checkout -- .` 之后运行 `' + `${rpPrefix} check-fault --phase restore ${rpTarget} --cmd "<命令>"` + '` 校验工作区回到基线指纹并重新通过（脏残留报 `BLOCKED_DIRTY_FAULT_RESIDUE`）。')
+    const revWtArg = ledger?.reviewWorktreePath || (taskId ? `.worktrees/review-${taskId}` : '<审查工作位>')
+    lines.push(`4. **还原复绿**：\`git -C "${revWtArg}" checkout -- .\` 之后运行 \`${rpPrefix} check-fault --phase restore ${rpTarget} --cmd "<命令>"\` 校验工作区回到基线指纹并重新通过（脏残留报 \`BLOCKED_DIRTY_FAULT_RESIDUE\`）。`)
     lines.push('5. **按需读 diff**：上述实证闭环通过后再运行 `' + `${rpPrefix} ${rpTarget} --include-diff` + '` 取全文（未过闭环退出码 3 返回 `BLOCKED_EMPIRICAL_FIRST`）。')
     lines.push('')
-    lines.push('记结论时 \`--evidence\` 必填，写你实际跑的命令与输出摘要。没有佐证的通过，与没通过是一回事。')
+    lines.push('记结论时省略 `--evidence` 会自动复用同 HEAD 有效 `check-empirical` 回执；否则显式传入实际运行命令与输出摘要。没有佐证的通过，与没通过是一回事。')
     lines.push('')
   }
 

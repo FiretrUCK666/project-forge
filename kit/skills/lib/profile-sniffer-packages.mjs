@@ -114,6 +114,126 @@ export function stripWrapQuotes(val) {
   return s
 }
 
+/** 从 AGENTS.md 的「## 取舍」节读出已表态键值映射，返回 `Map<id, value>`（兼容无冒号裸取舍开关，单源供 profile 与 doc-graph 共用）。 */
+export function readDecisionMap(agentsText) {
+  const map = new Map()
+  if (typeof agentsText !== 'string') return map
+  const lines = agentsText.replace(/\r\n/g, '\n').split('\n')
+  let inSection = false
+  for (const line of lines) {
+    if (/^##\s+取舍(?:\s|$|[（(:：])/.test(line.trim())) { inSection = true; continue }
+    if (inSection && /^#{1,2}\s+/.test(line)) break
+    if (!inSection) continue
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('<!--') || trimmed.startsWith('>') || trimmed.startsWith('```')) continue
+    const m = /^\s*(?:[-*]\s*)?`?([a-z][a-z0-9._-]*)`?\s*[:：]\s*(.*)$/.exec(line)
+    if (m) {
+      map.set(m[1], m[2].trim())
+      continue
+    }
+    const bare = /^\s*(?:[-*]\s*)?`?([a-z][a-z0-9._-]*)`?\s*(?:<!--[\s\S]*?-->)?\s*$/.exec(line)
+    if (bare) map.set(bare[1], 'true')
+  }
+  return map
+}
+
+/** 单源提取 AGENTS.md 中的 `evergreen-docs`、`non-governed-docs` 与「## 改哪看哪」耦合路径（零循环依赖）。 */
+export function parseAgentsDocLists(agentsText) {
+  const evergreenDocs = []
+  const nonGovernedDocs = []
+  const coupledPaths = []
+  const lines = String(agentsText ?? '').replace(/\r\n/g, '\n').split('\n')
+  let activeKey = null
+  let inCoupled = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^##\s+改哪看哪(?:\s|$|[（(:：])/.test(trimmed)) { inCoupled = true; continue }
+    if (inCoupled && /^##\s+/.test(trimmed)) inCoupled = false
+    if (inCoupled && trimmed.startsWith('|')) {
+      for (const m of trimmed.matchAll(/`([^`\n]+\.[a-z0-9_-]+)`/gi)) {
+        const p = posixPath(m[1].trim()).replace(/^\.\//, '')
+        if (p && !p.includes('*') && !p.includes('<') && !/\s/.test(p)) coupledPaths.push(p)
+      }
+    }
+    if (/^(?:```|~~~)/.test(trimmed)) { activeKey = null; continue }
+    if (activeKey) {
+      if (/^[-*]\s+/.test(trimmed) && /^\s+[-*]/.test(line)) {
+        const item = stripWrapQuotes(trimmed.replace(/^[-*]\s+/, '').replace(/\s+#.*$/, ''))
+        if (item && !/^(?:none|\(none\)|null|n\/a|无|\(无\)|暂无|-|<[^>\n]+>)$/i.test(item)) {
+          (activeKey === 'evergreen' ? evergreenDocs : nonGovernedDocs).push(item)
+        }
+        continue
+      }
+      if (trimmed !== '' && !trimmed.startsWith('#')) activeKey = null
+      else continue
+    }
+    const kv = /^(?:[-*]\s+)?`?(evergreen-docs|non-governed-docs)`?\s*:\s*(.*)$/i.exec(trimmed)
+    if (!kv) continue
+    const key = kv[1].toLowerCase() === 'evergreen-docs' ? 'evergreen' : 'nonGoverned'
+    const rawVal = kv[2].replace(/(?:^|\s)#.*$/, '').trim()
+    if (!rawVal) activeKey = key
+    else if (!/^(?:none|\(none\)|null|n\/a|无|\(无\)|暂无|-)$/i.test(stripWrapQuotes(rawVal))) {
+      const inner = rawVal.startsWith('[') && rawVal.endsWith(']') ? rawVal.slice(1, -1) : rawVal
+      for (const part of inner.split(/[,，]/)) {
+        const item = stripWrapQuotes(part)
+        if (item && !/^(?:none|null|<[^>\n]+>)$/i.test(item)) (key === 'evergreen' ? evergreenDocs : nonGovernedDocs).push(item)
+      }
+    }
+  }
+  return { evergreenDocs, nonGovernedDocs, coupledPaths }
+}
+
+/** 判断 package.json 测试脚本是否属于默认常驻监听的交互式命令（会挂起非交互 CI/实证）。 */
+export function isInteractiveWatchTestScript(scriptBody) {
+  const body = String(scriptBody ?? '').trim()
+  if (!body) return false
+  if (/(?:^|\s)--watch(?:All|-all)?(?=\s|=|$)/i.test(body)) return true
+  if (/\bvitest\b/i.test(body) && !/\bvitest\s+run\b|\b--run\b|\b--ci\b|\bCI=true\b/i.test(body)) return true
+  return false
+}
+
+/** 选出首个非交互的 Node 测试命令：跳过 `--watch`/默认监听脚本，按 test:ci -> test:unit -> test:run -> test:once 回退。 */
+export function resolveNodeTestCommand(scripts, packageManager, runPrefix = null, { wrapSubCmd = null } = {}) {
+  const sc = scripts && typeof scripts === 'object' ? scripts : {}
+  const pm = packageManager || 'npm'
+  const prefix = runPrefix || (pm === 'npm' ? 'npm run' : pm)
+  const isUsable = (key) => {
+    const body = String(sc[key] ?? '').trim()
+    if (!body || /no test specified/i.test(body)) return false
+    return !isInteractiveWatchTestScript(body)
+  }
+  if (isUsable('test')) {
+    return typeof wrapSubCmd === 'function' ? wrapSubCmd('test') : (pm === 'npm' ? 'npm test' : `${pm} test`)
+  }
+  for (const fallback of ['test:ci', 'test:unit', 'test:run', 'test:once']) {
+    if (isUsable(fallback)) {
+      return typeof wrapSubCmd === 'function'
+        ? wrapSubCmd(pm === 'npm' ? `run ${fallback}` : fallback)
+        : `${prefix} ${fallback}`
+    }
+  }
+  return null
+}
+
+/** 单源探测 Python 测试命令：统一支持 uv / poetry / .venv / pytest（兼顾单包与子目录）。 */
+export function resolvePythonTestCommand(repoRoot, absDir = repoRoot, dirRel = '') {
+  if (!hasPytestEvidence(absDir)) return null
+  const isUv = existsSync(join(absDir, 'uv.lock')) || existsSync(join(repoRoot, 'uv.lock'))
+  const isPoetry = existsSync(join(absDir, 'poetry.lock')) || existsSync(join(repoRoot, 'poetry.lock'))
+  const venvSub = process.platform === 'win32' ? ['.venv', 'Scripts', 'python.exe'] : ['.venv', 'bin', 'python']
+  const venvSep = process.platform === 'win32' ? '\\' : '/'
+  const venvInPkg = existsSync(join(absDir, ...venvSub))
+  const venvInRoot = !venvInPkg && existsSync(join(repoRoot, ...venvSub))
+  const venvPy = venvInPkg
+    ? (dirRel ? `${dirRel.replace(/\//g, venvSep)}${venvSep}${venvSub.join(venvSep)}` : venvSub.join(venvSep))
+    : (venvInRoot ? venvSub.join(venvSep) : null)
+  const pytestBase = venvPy ? `${venvPy} -m pytest` : 'pytest'
+  if (dirRel) {
+    return isUv ? `uv run --directory ${dirRel} pytest` : isPoetry ? `poetry -C ${dirRel} run pytest` : `${pytestBase} ${dirRel}`
+  }
+  return isUv ? 'uv run pytest' : isPoetry ? 'poetry run pytest' : pytestBase
+}
+
 /** 剥离 JSONC 行内/块级注释与尾逗号（保留字符串字面量内的 `//` 与 `/*`）。 */
 export function stripJsonComments(text) {
   const s = String(text ?? '')
@@ -400,22 +520,8 @@ export function detectNonNodePackageCommands(repoRoot, bucket) {
     }
   }
   if (bucket.ecosystems.has('python')) {
-    if (hasPytestEvidence(absDir)) {
-      const isUv = existsSync(join(absDir, 'uv.lock')) || existsSync(join(repoRoot, 'uv.lock'))
-      const isPoetry = existsSync(join(absDir, 'poetry.lock')) || existsSync(join(repoRoot, 'poetry.lock'))
-      const venvSub = process.platform === 'win32' ? ['.venv', 'Scripts', 'python.exe'] : ['.venv', 'bin', 'python']
-      const venvSep = process.platform === 'win32' ? '\\' : '/'
-      const venvInPkg = existsSync(join(absDir, ...venvSub))
-      const venvInRoot = !venvInPkg && existsSync(join(repoRoot, ...venvSub))
-      const venvPy = venvInPkg
-        ? (dirRel ? `${dirRel.replace(/\//g, venvSep)}${venvSep}${venvSub.join(venvSep)}` : venvSub.join(venvSep))
-        : (venvInRoot ? venvSub.join(venvSep) : null)
-      const pytestBase = venvPy ? `${venvPy} -m pytest` : 'pytest'
-      const cmd = dirRel
-        ? (isUv ? `uv run --directory ${dirRel} pytest` : isPoetry ? `poetry -C ${dirRel} run pytest` : `${pytestBase} ${dirRel}`)
-        : (isUv ? 'uv run pytest' : isPoetry ? 'poetry run pytest' : pytestBase)
-      bucket.commands.python = { quickTest: cmd }
-    }
+    const cmd = resolvePythonTestCommand(repoRoot, absDir, dirRel)
+    if (cmd) bucket.commands.python = { quickTest: cmd }
   }
   if (bucket.ecosystems.has('rust') && existsSync(join(absDir, 'Cargo.toml'))) {
     const mf = dirRel ? ` --manifest-path ${dirRel}/Cargo.toml` : ''

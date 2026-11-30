@@ -15,6 +15,7 @@ import {
   buildDirFileIndex, expandImportCandidates, extractImportsForArch,
   resolveLocalImportTarget, resolveWorkspaceImportContext,
 } from './import-graph.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import { CHANGELOG_VOICE_TOMBSTONE_RE } from './no-changelog-voice.mjs'
 import { buildLexedViews, countEffectiveSourceLines, detectCommentedDeadCodeBlocks } from './static-gates-lexer.mjs'
 import { extractSymbols } from './symbol-index.mjs'
@@ -68,21 +69,16 @@ function normalizeCommentPathToken(raw) {
 export function extractCommentBacktickPaths(text, ext = '') {
   const views = buildLexedViews(String(text ?? ''), ext)
   const refs = []
-  let inFence = false
-  for (let i = 0; i < views.commentLines.length; i += 1) {
-    const comment = views.commentLines[i]
+  const scanned = scanLines(views.commentLines.map((c) => (c ? c.replace(/^\s*\*?\s?/, '') : '')).join('\n'))
+  for (const info of scanned) {
+    if (info.inFence) continue
+    const comment = views.commentLines[info.index]
     if (!comment) continue
-    const trimmed = comment.replace(/^\s*\*?\s?/, '')
-    if (/^(?:```|~~~)/.test(trimmed)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
     BACKTICK_SPAN_RE.lastIndex = 0
     let m
     while ((m = BACKTICK_SPAN_RE.exec(comment)) !== null) {
       const normalized = normalizeCommentPathToken(m[1])
-      if (normalized) refs.push({ line: i + 1, path: normalized, raw: m[1] })
+      if (normalized) refs.push({ line: info.index + 1, path: normalized, raw: m[1] })
     }
   }
   return refs

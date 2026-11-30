@@ -6,38 +6,20 @@
  */
 
 import { existsSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
-import { DEFAULT_WALK_SKIP_DIRS, isInsideDir, isMacOsJunkPath, posixPath } from '../../lib/git.mjs'
+import { detectVitePressRoots, markdownTargetExists } from '../../lib/doc-graph.mjs'
+import { DEFAULT_WALK_SKIP_DIRS, isInsideDir, isMacOsJunkPath } from '../../lib/git.mjs'
 import { findChangelogVoice } from '../../lib/no-changelog-voice.mjs'
 import { discoverEvergreenDocs, readDecisions } from '../../lib/profile.mjs'
 import { CODE_EXT_RE } from '../../lib/static-gates.mjs'
 import { addFinding, readTextStrictInfo } from './govern-checks.mjs'
 
+export { markdownTargetExists }
+
 const REPO_PATH_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|ps1|rs|go|java|kt|cs|json|ya?ml|toml|lock|txt|cfg|ini|md)$/i
 const CONTAINER_ABS_PATH_RE = /^\/(?:app|etc|var|usr|opt|tmp|proc)(?:\/|$)/i
 const CLASSPATH_URI_RE = /^classpath\*?:/i
-
-function detectEvergreenVitePressRoots(repoRoot) {
-  const roots = new Set()
-  for (const cfgRel of [
-    '.vitepress/config.mjs', '.vitepress/config.js', '.vitepress/config.ts', '.vitepress/config.mts',
-    'docs/.vitepress/config.mjs', 'docs/.vitepress/config.js', 'docs/.vitepress/config.ts', 'docs/.vitepress/config.mts',
-  ]) {
-    const abs = join(repoRoot, cfgRel)
-    if (!existsSync(abs)) continue
-    const baseRoot = cfgRel.startsWith('docs/') ? 'docs' : ''
-    const txt = readTextStrictInfo(abs)?.text ?? ''
-    const srcM = /\bsrcDir\s*:\s*['"]([^'"]+)['"]/.exec(txt)
-    if (srcM) {
-      const clean = posixPath(srcM[1]).replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
-      if (clean && clean !== '.') roots.add(baseRoot ? `${baseRoot}/${clean}` : clean)
-    }
-    roots.add(baseRoot || 'docs')
-  }
-  if (existsSync(join(repoRoot, 'docs'))) roots.add('docs')
-  return [...roots]
-}
 
 function extractDocBacktickPaths(rawTok) {
   const tok = String(rawTok ?? '').trim()
@@ -98,7 +80,7 @@ export function discoverEvergreenAuthorityDocs(repoRoot, files = [], agentsText 
 /** 统一检查全部常青权威文档与图谱的失效路径、履历体、未纳管活跃文档、断锚点/环/跳转链/分歧及多副本分裂（`docs.duplicate-authority`）。 */
 export function checkEvergreenAuthorityDocs(repoRoot, files, agentsText, authoritativeTddPath, findings) {
   const discovered = discoverEvergreenDocs(repoRoot, { files, agentsText, authoritativeTddPath })
-  const vitePressRoots = detectEvergreenVitePressRoots(repoRoot)
+  const vitePressRoots = detectVitePressRoots(repoRoot)
   const graph = discovered.docGraph
   const decisions = readDecisions(agentsText)
   const mdToScan = new Map()
@@ -278,49 +260,4 @@ export function discoverCodeModules(repoRoot) {
     }
   }
   return modules
-}
-
-const IGNORED_LINK_DIR_RE = /^(?:\.\/)?(?:(?:dist|build|\.next|out|coverage|target)\/|\.(?:claude|cursor|codex|windsurf|gemini|vscode|idea|agents)\/)/i
-
-/** 解析 Markdown 相对链接目标存在性（支持 VitePress 根路由及 `.github/*.md` 仓库根目录回退；排除无扩展名站内路由、构建产物与隐藏代理目录）。 */
-export function markdownTargetExists(repoRoot, fromFileAbs, decoded, vitePressRoots = []) {
-  const normDecoded = posixPath(String(decoded ?? '')).trim()
-  if (!normDecoded) return true
-  if (CLASSPATH_URI_RE.test(normDecoded) || CONTAINER_ABS_PATH_RE.test(normDecoded)) return true
-  if (IGNORED_LINK_DIR_RE.test(normDecoded)) return true
-  if (normDecoded.startsWith('/')) {
-    const route = normDecoded.replace(/^\/+/, '').replace(/\/+$/, '')
-    if (!route) return true
-    if (IGNORED_LINK_DIR_RE.test(route)) return true
-    const candidates = [route, `${route}.md`, `${route}/index.md`]
-    if (/\.html$/i.test(route)) {
-      const stem = route.replace(/\.html$/i, '')
-      candidates.push(`${stem}.md`, `${stem}/index.md`)
-    }
-    for (const vpRoot of ['', ...vitePressRoots]) {
-      const prefix = vpRoot ? `${vpRoot}/` : ''
-      for (const c of candidates) {
-        if (c && existsSync(join(repoRoot, `${prefix}${c}`))) return true
-      }
-    }
-    // 无扩展名应用内路由（如 /settings、/api/v1/users）不视为断链
-    if (!/\.[A-Za-z0-9]{1,8}$/.test(route)) return true
-    return false
-  }
-  const directAbs = resolve(dirname(fromFileAbs), decoded)
-  if (existsSync(directAbs)) return true
-  if (/\.html$/i.test(decoded)) {
-    const mdAlt = resolve(dirname(fromFileAbs), decoded.replace(/\.html$/i, '.md'))
-    if (existsSync(mdAlt)) return true
-  }
-  const fromRel = posixPath(relative(repoRoot, fromFileAbs))
-  if (fromRel === '.github' || fromRel.startsWith('.github/')) {
-    const repoFallback = resolve(repoRoot, decoded)
-    if (isInsideDir(repoFallback, repoRoot) && existsSync(repoFallback)) return true
-    if (/\.html$/i.test(decoded)) {
-      const repoMdAlt = resolve(repoRoot, decoded.replace(/\.html$/i, '.md'))
-      if (isInsideDir(repoMdAlt, repoRoot) && existsSync(repoMdAlt)) return true
-    }
-  }
-  return false
 }

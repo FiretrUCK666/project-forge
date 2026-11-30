@@ -413,7 +413,7 @@ async function runScenarioH(pkgRoot, sandbox, baseEnv, helpers) {
   assertOk(runNodeScript(flowH, ['verify', '--task', 'h1', '--mode', 'gate', '--e2e-evidence', 'H_SMOKE_OK val=2'], wtH1, baseEnv), 'Scenario H h1 verify')
   assertOk(runNodeScript(flowH, ['submit', '--task', 'h1', '--agent', 'alice'], wtH1, baseEnv), 'Scenario H h1 submit')
   assertOk(await recordWithToken(flowH, revH, 'h1', repoH, baseEnv, ['--round', '1', '--verdict', 'pass', '--reviewer-id', 'rev-h1']), 'Scenario H h1 pass')
-  assertOk(runNodeScript(flowH, ['merge', '--task', 'h1'], repoH, baseEnv), 'Scenario H h1 merge')
+  assertOk(runNodeScript(flowH, ['merge', '--task', 'h1', '--agent', 'rev-h1'], repoH, baseEnv), 'Scenario H h1 merge')
   helpers.cleanupWithHash(flowH, 'h1', repoH, baseEnv, 'Scenario H h1 cleanup')
 
   assertOk(runNodeScript(flowH, ['issue', 'create', '--title', '待迁移本地单', '--body', hIssueBody, '--milestone', 'v9-H', '--json'], repoH, baseEnv), 'Scenario H local issue #2')
@@ -463,7 +463,7 @@ async function runScenarioH(pkgRoot, sandbox, baseEnv, helpers) {
   assertOk(await recordWithToken(flowH, revH, 'h2', repoH, mockEnv, ['--round', '1', '--verdict', 'pass', '--reviewer-id', 'rev-h2']), 'Scenario H h2 pass')
 
   await mockSrv.set504(true)
-  assertOk(runNodeScript(flowH, ['merge', '--task', 'h2'], repoH, mockEnv), 'Scenario H h2 merge 504->alreadyMerged recovery')
+  assertOk(runNodeScript(flowH, ['merge', '--task', 'h2', '--agent', 'rev-h2'], repoH, mockEnv), 'Scenario H h2 merge 504->alreadyMerged recovery')
   await mockSrv.set504(false)
   const stAfterMerge = await mockSrv.getState()
   const closedIss = stAfterMerge.issues.find((x) => x.number === remoteIssNum)
@@ -679,7 +679,7 @@ async function runScenarioJ(pkgRoot, sandbox, env, helpers) {
   runGit(wtJ, ['push', '-q', 'origin', `${jBranch}:${jBranch}`])
   const jTip = String(runGit(wtJ, ['rev-parse', 'HEAD']).stdout).trim()
   runGit(bareJ, ['update-ref', 'refs/heads/main', jTip])
-  assertOk(runNodeScript(flowJ, ['merge', '--task', 'j1'], repoJ, env), 'Scenario J generic-git merge')
+  assertOk(runNodeScript(flowJ, ['merge', '--task', 'j1', '--agent', 'rev-j'], repoJ, env), 'Scenario J generic-git merge')
 
   // 真包解压场景回读校验：确保全部本地工单正文与评论满足单出口四不变量
   const { listLocalIssues } = await import(pathToFileURL(join(repoJ, '.agents/skills/lib/local-issues.mjs')).href)

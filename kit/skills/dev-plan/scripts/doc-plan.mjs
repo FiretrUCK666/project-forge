@@ -30,6 +30,7 @@ import { flushAndExit, parseStandardCli, printNextStep, withNextSteps } from '..
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { buildPlanHandoff, evaluatePlanNextState } from '../../lib/plan-next.mjs'
+import { indexPlanDocs, resolveExplicitDoc } from '../../lib/plan-index.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { resolveHostMode, resolveNonEmptyActor, isValidActorName, validateDocOwnerValue } from '../../lib/harness-context.mjs'
@@ -76,6 +77,18 @@ function parseIssueArg(rawIssue) {
   const nums = parseIssueNumbers(rawIssue, { strict: true })
   if (nums.length !== 1) throw new Error(`--issue 需要 1 个正整数 Issue 编号或 URL，收到：${rawIssue}`)
   return nums[0]
+}
+
+function resolveDocWorkRoot(repoRoot, mainRoot, file, allowSlug = false) {
+  if (!file || existsSync(resolve(repoRoot, file))) return { root: repoRoot, file }
+  const hit = resolveExplicitDoc(repoRoot, mainRoot, file)
+  if (hit?.root) return { root: hit.root, file: hit.rel }
+  if (allowSlug) {
+    const slugHit = indexPlanDocs({ repoRoot, mainRoot, includeArchive: false, includeWorktrees: true })
+      .find((d) => !d.inert && (d.slug === file || d.taskId === file))
+    if (slugHit?.root) return { root: slugHit.root, file: slugHit.rel }
+  }
+  return { root: repoRoot, file }
 }
 
 function resolveDocTaskId(repoRoot, file, explicitTask = null) {
@@ -284,18 +297,19 @@ async function main(argv) {
       if (!opts.file || (!opts.decision && !opts['drop-criterion'])) {
         throw new Error('clarify 需要 --file <docPath> 与 --decision "<已确认结论>"（或 --drop-criterion C<N> --reason "<原因>" --by user）')
       }
+      const { root: clRoot, file: clFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
       const res = clarifyDoc({
-        repoRoot, mainRoot, file: opts.file, question: opts.question ?? '',
+        repoRoot: clRoot, mainRoot, file: clFile, question: opts.question ?? '',
         decision: opts.decision ?? '', by: opts.by ?? 'user', explicitBy: opts.by,
         criterion: opts.criterion ?? '', dropCriterion: opts['drop-criterion'] ?? '', reason: opts.reason ?? '',
       })
       res.planSync = await safeSyncPlan({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
+        repoRoot: clRoot, mainRoot, gitDir: roots.gitDir,
         phase: 'clarify', file: res.file, actor: opts.by ?? 'user',
         reason: res.droppedCriterion ? `作废 ${res.droppedCriterion.id}: ${res.droppedCriterion.reason}` : (opts.question ? `${opts.question} -> ${opts.decision}` : opts.decision),
         summary: res.entry + (res.addedCriterion ? `（新增 ${res.addedCriterion.id}）` : ''),
-        taskId: resolveDocTaskId(repoRoot, res.file, opts.task ?? null),
-        issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
+        taskId: resolveDocTaskId(clRoot, res.file, opts.task ?? null),
+        issueNumber: resolveDocIssueNumber(clRoot, res.file, opts.issue ?? null),
       })
       if (res.visualBrief?.htmlUri) res.showUserNotice = formatShowUserNotice({ stage: 'clarify', brief: res.visualBrief })
       if (cli.json) process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
@@ -326,14 +340,15 @@ async function main(argv) {
           { code: 'BLOCKED_APPROVAL_HAS_SINGLE_ENTRY', exitCode: EXIT.USAGE },
         )
       }
-      const res = await syncDocsLifecycle(repoRoot, {
+      const { root: linkRoot } = resolveDocWorkRoot(repoRoot, mainRoot, target, true)
+      const res = await syncDocsLifecycle(linkRoot, {
         slugOrPath: target, issue: opts.issue !== undefined ? parseIssueArg(opts.issue) : undefined, pr: prVal,
         branch: opts.branch, owner: opts.agent ?? opts.owner, ownerReason: opts['owner-reason'], status: opts.status,
         implemented: opts.implemented ? true : undefined, doneAt: opts['done-at'],
       })
       if (opts.milestone) {
         const msTarget = res.byKind?.spec ?? res.byKind?.prd ?? res.byKind?.todo ?? target
-        const absTarget = resolve(repoRoot, msTarget)
+        const absTarget = resolve(linkRoot, msTarget)
         if (existsSync(absTarget)) {
           const fmMs = parseDocFrontmatter(readTextSafe(absTarget) ?? '')
           if (fmMs.hasFrontmatter) updateDocFrontmatter(absTarget, { milestone: opts.milestone, updated: docIsoDate() }, { defaultKeyOrder: DOC_FRONTMATTER_KEY_ORDER[fmMs.data.kind ?? 'spec'] ?? [] })
@@ -351,9 +366,9 @@ async function main(argv) {
         const primaryFile = res.byKind?.spec ?? res.byKind?.todo ?? res.byKind?.prd ?? linkedFiles[0] ?? target
         if (linkedFiles.length > 0) {
           res.planSync = await safeSyncPlan({
-            repoRoot, mainRoot, gitDir: roots.gitDir,
+            repoRoot: linkRoot, mainRoot, gitDir: roots.gitDir,
             phase: 'plan-backfill', file: primaryFile, files: linkedFiles,
-            taskId: resolveDocTaskId(repoRoot, primaryFile, opts.task ?? null),
+            taskId: resolveDocTaskId(linkRoot, primaryFile, opts.task ?? null),
             issueNumber: res.issue,
             reason: `后绑定 Issue #${res.issue}，回补既有规划状态摘要`,
           })
@@ -395,11 +410,12 @@ async function main(argv) {
         }
         return batch.ok && batch.applicable ? 0 : 1
       }
-      const res = auditDoc({ repoRoot, file: target })
+      const { root: auditRoot, file: auditTarget } = resolveDocWorkRoot(repoRoot, mainRoot, target)
+      const res = auditDoc({ repoRoot: auditRoot, file: auditTarget })
       let auditNextSteps = []
       let auditBrief = null
       if (res.ok) {
-        const docText = readTextSafe(resolve(repoRoot, res.file)) ?? ''
+        const docText = readTextSafe(resolve(auditRoot, res.file)) ?? ''
         const fm = parseDocFrontmatter(docText)
         const fn = parseDocFilename(res.file)
         const slugVal = fn?.slug ?? 'task'
@@ -407,17 +423,17 @@ async function main(argv) {
         const isTerminalDoc = ['done', 'archived', 'superseded', 'dropped', 'implemented'].includes(statusLow)
           || posixPath(res.file).startsWith('docs/archive/')
         if (!isTerminalDoc) {
-          const vb = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'audit', file: res.file, taskId: opts.task ?? fm.data?.task_id ?? null })
+          const vb = await syncVisualBrief({ mainRoot, workRoot: auditRoot, stage: 'audit', file: res.file, taskId: opts.task ?? fm.data?.task_id ?? null })
           if (vb?.ok && vb.summary) auditBrief = vb.summary
         }
-        const docAbs = resolve(repoRoot, res.file)
+        const docAbs = resolve(auditRoot, res.file)
         const { entry: auditCritiqueEntry } = readPlanCritiqueEntrySync({
-          repoRoot, mainRoot, gitDir: roots.gitDir, taskId: opts.task ?? fm.data?.task_id ?? null, fmData: fm.data, relDoc: res.file,
+          repoRoot: auditRoot, mainRoot, gitDir: roots.gitDir, taskId: opts.task ?? fm.data?.task_id ?? null, fmData: fm.data, relDoc: res.file,
         })
         const auditPriorRounds = parseCritiqueRounds(fm.data, docText, auditCritiqueEntry)
         const nextRound = auditPriorRounds.reduce((m, r) => Math.max(m, Number(r.round) || 0), 0) + 1
         const repoSpecPath = fm.data?.related_spec
-          ? posixPath(relative(repoRoot, resolve(dirname(docAbs), String(fm.data.related_spec).trim())))
+          ? posixPath(relative(auditRoot, resolve(dirname(docAbs), String(fm.data.related_spec).trim())))
           : null
         if (isTerminalDoc) {
           // 已归档或终态文档不再引导新建隔离实施，避免对历史产物误导开工
@@ -436,9 +452,24 @@ async function main(argv) {
             { skill: 'dev-flow', text: `Todo 自审通过（Case 3 自检直通，Critique 仅建议不强制），移交 dev-flow 启动隔离实施【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case 3 --todo "${res.file}" --agent <id>` },
           ]
         } else if (res.docType === 'todo') {
-          auditNextSteps = [
-            { skill: 'dev-flow', text: `Todo 自审通过（关联 SPEC 走 Case 4 审批流），移交 dev-flow 启动隔离实施：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case 4 --spec "${repoSpecPath ?? fm.data.related_spec}" --todo "${res.file}" --agent <id>` },
-          ]
+          const specRef = repoSpecPath ?? String(fm.data.related_spec).trim()
+          const specDoc = resolveExplicitDoc(auditRoot, mainRoot, specRef)
+          const specSt = String(specDoc?.data?.status ?? specDoc?.status ?? '').toLowerCase()
+          const specApproved = Boolean(specDoc && (specDoc.data?.approved === true || specSt === 'approved'))
+          const specRelOut = specDoc?.rel ?? specRef
+          if (!specApproved) {
+            const specPassed = Boolean(specDoc && /^passed\b/i.test(String(specDoc.data?.plan_critique ?? '')))
+            auditNextSteps = specPassed
+              ? [{ skill: 'dev-plan', text: `Todo 自审通过，但关联 SPEC（${specRelOut}）已过内审尚未批准，请先批准 SPEC：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "${specRelOut}"` }]
+              : [
+                  { skill: 'dev-plan', text: `Todo 自审通过，但关联 SPEC（${specRelOut}）尚未批准（status=${specSt || 'draft'}），请先审计 SPEC：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${specRelOut}"` },
+                  { skill: 'dev-plan', text: `随后由独立只读 Critic 执行 critique-scope 并完成 approve 后再启动实施：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${specRelOut}" --reviewer <criticId> --round 1` },
+                ]
+          } else {
+            auditNextSteps = [
+              { skill: 'dev-flow', text: `Todo 自审通过（关联 SPEC 已批准，走 Case 4 审批流），移交 dev-flow 启动隔离实施：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case 4 --spec "${specRelOut}" --todo "${res.file}" --agent <id>` },
+            ]
+          }
         } else if (res.docType === 'spec' && statusLow !== 'approved') {
           auditNextSteps = [
             { skill: 'dev-plan', text: `1. 先由独立只读 Critic 运行 critique-scope：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
@@ -467,21 +498,22 @@ async function main(argv) {
 
     if (sub === 'critique-pass') {
       if (!opts.file || !opts.reviewer) throw new Error('critique-pass 需要 --file <docPath> 与 --reviewer <reviewerId>')
+      const { root: cpRoot, file: cpFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
       const findingArg = mergeFindingFlags(opts.findings, opts.finding)
       const res = await critiquePassDoc({
-        repoRoot, mainRoot, gitDir: roots.gitDir, isGit: roots.isGit,
-        file: opts.file, reviewer: opts.reviewer, round: opts.round ?? null,
+        repoRoot: cpRoot, mainRoot, gitDir: roots.gitDir, isGit: roots.isGit,
+        file: cpFile, reviewer: opts.reviewer, round: opts.round ?? null,
         summary: opts.summary ?? '', findings: findingArg,
         shouldFix: opts['should-fix'] ?? [], resolved: opts.resolved ?? [], rebutAccepted: opts['rebut-accepted'] ?? [],
         auditDoc, docType: null, taskId: opts.task ?? null,
       })
       res.planSync = await syncPlanPhaseToBackend({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
+        repoRoot: cpRoot, mainRoot, gitDir: roots.gitDir,
         phase: 'critique-pass', file: res.file, round: res.round, sha: res.sha,
         actor: res.reviewer, summary: res.summary ?? '', taskId: opts.task ?? null,
-        issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
+        issueNumber: resolveDocIssueNumber(cpRoot, res.file, opts.issue ?? null),
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
-      const cpSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-pass', file: res.file, taskId: opts.task ?? null })
+      const cpSync = await syncVisualBrief({ mainRoot, workRoot: cpRoot, stage: 'critique-pass', file: res.file, taskId: opts.task ?? null })
       if (cpSync?.summary) res.visualBrief = cpSync.summary
       if (cpSync?.showUserNotice) res.showUserNotice = cpSync.showUserNotice
       const passNext = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "${res.file}"`
@@ -497,22 +529,23 @@ async function main(argv) {
 
     if (sub === 'critique-reject') {
       if (!opts.file || !opts.reviewer) throw new Error('critique-reject 需要 --file <docPath> 与 --reviewer <reviewerId>')
+      const { root: crRoot, file: crFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
       const findingArg = mergeFindingFlags(opts.findings, opts.finding)
       const res = await critiqueRejectDoc({
-        repoRoot, mainRoot, gitDir: roots.gitDir, isGit: roots.isGit,
-        file: opts.file, reviewer: opts.reviewer, round: opts.round ?? null,
+        repoRoot: crRoot, mainRoot, gitDir: roots.gitDir, isGit: roots.isGit,
+        file: crFile, reviewer: opts.reviewer, round: opts.round ?? null,
         summary: opts.summary ?? '', findings: findingArg,
         resolved: opts.resolved ?? [], rebutAccepted: opts['rebut-accepted'] ?? [], auditDoc,
         taskId: opts.task ?? null,
       })
       res.planSync = await syncPlanPhaseToBackend({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
+        repoRoot: crRoot, mainRoot, gitDir: roots.gitDir,
         phase: res.stopLossTriggered ? 'stop-loss' : 'critique-reject',
         file: res.file, round: res.round, sha: res.sha, actor: res.reviewer,
         summary: res.summary || res.findings?.[0] || '', taskId: opts.task ?? null,
-        issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
+        issueNumber: resolveDocIssueNumber(crRoot, res.file, opts.issue ?? null),
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
-      const crSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-reject', file: res.file, taskId: opts.task ?? null })
+      const crSync = await syncVisualBrief({ mainRoot, workRoot: crRoot, stage: 'critique-reject', file: res.file, taskId: opts.task ?? null })
       if (crSync?.summary) res.visualBrief = crSync.summary
       if (crSync?.showUserNotice) res.showUserNotice = crSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
@@ -529,21 +562,22 @@ async function main(argv) {
 
     if (sub === 'critique-continue') {
       if (!opts.file) throw new Error('critique-continue 需要 --file <docPath>')
+      const { root: ccRoot, file: ccFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
       const res = await critiqueContinueDoc({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
-        file: opts.file, reason: opts.reason ?? '',
+        repoRoot: ccRoot, mainRoot, gitDir: roots.gitDir,
+        file: ccFile, reason: opts.reason ?? '',
         by: opts.by ?? opts.reviewer ?? 'human-maintainer',
         taskId: opts.task ?? null,
       })
       res.planSync = await safeSyncPlan({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
+        repoRoot: ccRoot, mainRoot, gitDir: roots.gitDir,
         phase: 'critique-continue', file: res.file, sha: res.sha,
         actor: res.continued?.by, reason: res.continued?.reason,
         summary: `停损后继续规划复核：${res.continued?.reason ?? ''}`,
-        taskId: resolveDocTaskId(repoRoot, res.file, opts.task ?? null),
-        issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
+        taskId: resolveDocTaskId(ccRoot, res.file, opts.task ?? null),
+        issueNumber: resolveDocIssueNumber(ccRoot, res.file, opts.issue ?? null),
       })
-      const ccSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-continue', file: res.file, taskId: opts.task ?? null })
+      const ccSync = await syncVisualBrief({ mainRoot, workRoot: ccRoot, stage: 'critique-continue', file: res.file, taskId: opts.task ?? null })
       if (ccSync?.summary) res.visualBrief = ccSync.summary
       if (ccSync?.showUserNotice) res.showUserNotice = ccSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
@@ -557,21 +591,22 @@ async function main(argv) {
 
     if (sub === 'critique-override') {
       if (!opts.file) throw new Error('critique-override 需要 --file <docPath>')
+      const { root: coRoot, file: coFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
       const res = await critiqueOverrideDoc({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
-        file: opts.file, humanApproved: Boolean(opts['human-approved']),
+        repoRoot: coRoot, mainRoot, gitDir: roots.gitDir,
+        file: coFile, humanApproved: Boolean(opts['human-approved']),
         reason: opts.reason ?? '', by: opts.by ?? opts.reviewer ?? 'human-maintainer',
         taskId: opts.task ?? null,
       })
       res.planSync = await safeSyncPlan({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
+        repoRoot: coRoot, mainRoot, gitDir: roots.gitDir,
         phase: 'critique-override', file: res.file, sha: res.sha,
         actor: res.override?.by, reason: res.override?.reason,
         summary: `人类裁决解锁规划批准：${res.override?.reason ?? ''}`,
-        taskId: resolveDocTaskId(repoRoot, res.file, opts.task ?? null),
-        issueNumber: resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null),
+        taskId: resolveDocTaskId(coRoot, res.file, opts.task ?? null),
+        issueNumber: resolveDocIssueNumber(coRoot, res.file, opts.issue ?? null),
       })
-      const coSync = await syncVisualBrief({ mainRoot, workRoot: repoRoot, stage: 'critique-override', file: res.file, taskId: opts.task ?? null })
+      const coSync = await syncVisualBrief({ mainRoot, workRoot: coRoot, stage: 'critique-override', file: res.file, taskId: opts.task ?? null })
       if (coSync?.summary) res.visualBrief = coSync.summary
       if (coSync?.showUserNotice) res.showUserNotice = coSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
@@ -585,12 +620,13 @@ async function main(argv) {
 
     if (sub === 'approve') {
       if (!opts.file) throw new Error('approve 需要 --file <specPath>')
+      const { root: appRoot, file: appFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
       const res = approveSpec({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
-        file: opts.file, skipCritiqueReason: opts['skip-critique-reason'], taskId: opts.task ?? null,
+        repoRoot: appRoot, mainRoot, gitDir: roots.gitDir,
+        file: appFile, skipCritiqueReason: opts['skip-critique-reason'], taskId: opts.task ?? null,
         hostMode: resolveHostMode(opts), humanApproved: Boolean(opts['human-approved']),
       })
-      const fm = parseDocFrontmatter(readTextSafe(resolve(repoRoot, res.file)) ?? '')
+      const fm = parseDocFrontmatter(readTextSafe(resolve(appRoot, res.file)) ?? '')
       const taskKey = opts.task ?? fm.data?.task_id
       if (taskKey && res.criteriaFingerprint) {
         const sanitizedId = sanitizeTaskId(taskKey)
@@ -604,9 +640,9 @@ async function main(argv) {
       }
       const fn = parseDocFilename(res.file)
       const slugVal = fn?.slug ?? 'task'
-      const issueNum = resolveDocIssueNumber(repoRoot, res.file, opts.issue ?? null)
+      const issueNum = resolveDocIssueNumber(appRoot, res.file, opts.issue ?? null)
       res.planSync = await syncPlanPhaseToBackend({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
+        repoRoot: appRoot, mainRoot, gitDir: roots.gitDir,
         phase: 'approve', file: res.file, taskId: taskKey ?? null,
         issueNumber: issueNum, summary: `已批准 ${res.file}（C1..Cn=${res.criteriaCount}）`,
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
@@ -630,7 +666,7 @@ async function main(argv) {
       const isCase3Or4Approve = docKindLow !== 'tdd' && (docKindLow === 'spec' || docKindLow === 'prd' || docKindLow === 'todo' || isSpecDoc)
       const approveSync = await syncVisualBrief({
         mainRoot,
-        workRoot: repoRoot,
+        workRoot: appRoot,
         stage: 'approve',
         file: res.file,
         taskId: taskKey ?? null,
@@ -661,7 +697,7 @@ async function main(argv) {
       if (!targetSlugOrPath) throw new Error('archive 需要传入 <slug-or-path> 或 --task <id>')
       const archiveRoot = (taskLedger?.worktreePath && existsSync(join(mainRoot, taskLedger.worktreePath)))
         ? join(mainRoot, taskLedger.worktreePath)
-        : repoRoot
+        : resolveDocWorkRoot(repoRoot, mainRoot, targetSlugOrPath, true).root
       const archiveDrop = (opts.drop?.length ?? 0) > 0
       if (archiveDrop && (!opts.reason || !String(opts.reason).trim())) {
         throw Object.assign(new Error('MISSING_DROP_REASON: archive --drop 必须附带 --reason "<作废原因>"'), { code: 'MISSING_DROP_REASON', exitCode: EXIT.USAGE })
@@ -682,14 +718,15 @@ async function main(argv) {
     if (sub === 'supersede') {
       const oldSpec = opts._[0] ?? opts.file
       const newSpec = opts.by
-      const res = supersedeSpec({ repoRoot, oldSpecPath: oldSpec, newSpecPath: newSpec })
+      const { root: supRoot } = resolveDocWorkRoot(repoRoot, mainRoot, newSpec ?? oldSpec)
+      const res = supersedeSpec({ repoRoot, mainRoot, oldSpecPath: oldSpec, newSpecPath: newSpec })
       const superFiles = [res.oldSpec, res.newSpec].filter(Boolean)
-      const superTaskId = resolveDocTaskId(repoRoot, res.newSpec, opts.task ?? null)
-        ?? resolveDocTaskId(repoRoot, res.oldSpec, null)
-      const superIssue = resolveDocIssueNumber(repoRoot, res.newSpec, opts.issue ?? null)
-        ?? resolveDocIssueNumber(repoRoot, res.oldSpec, null)
+      const superTaskId = resolveDocTaskId(supRoot, res.newSpec, opts.task ?? null)
+        ?? resolveDocTaskId(supRoot, res.oldSpec, null)
+      const superIssue = resolveDocIssueNumber(supRoot, res.newSpec, opts.issue ?? null)
+        ?? resolveDocIssueNumber(supRoot, res.oldSpec, null)
       res.planSync = await safeSyncPlan({
-        repoRoot, mainRoot, gitDir: roots.gitDir,
+        repoRoot: supRoot, mainRoot, gitDir: roots.gitDir,
         phase: 'supersede', file: res.oldSpec, files: superFiles,
         reason: `被 ${res.newSpec} 取代`,
         summary: `旧规范 \`${res.oldSpec}\` 已标记为 \`superseded\`，由 \`${res.newSpec}\` 接替`,

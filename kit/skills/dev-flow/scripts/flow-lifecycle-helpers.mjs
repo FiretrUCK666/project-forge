@@ -22,8 +22,10 @@ import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/gi
 import { recordMountedDepsInLedger, rememberPreviousImplementer, resolveTaskContext, revokeUnconsumedReviewTokens, updateTaskLedger } from '../../lib/ledger.mjs'
 import { evaluateMutability } from '../../lib/mutability.mjs'
 import { getLocalIssue } from '../../lib/local-issues.mjs'
+import { scanLines } from '../../lib/markdown-scan.mjs'
 import { evaluatePlanExitGate, PLAN_EXIT_BLOCK_CODE } from '../../lib/plan-exit-gate.mjs'
 import { parseMilestoneNumber } from '../../lib/platform.mjs'
+import { buildPostVerifyNextSteps, resolveFirstVerifyMode } from '../../lib/workflow-helpers.mjs'
 import {
   buildE2eDiagnosticPacket,
   buildE2eObservation,
@@ -64,13 +66,9 @@ export async function collectFinalizeChangedFiles(implRoot, ledger, statusEntrie
 }
 
 export function findUncheckedLines(text) {
-  const out = []
-  let inFence = false
-  for (const line of String(text ?? '').split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (!inFence && /^- \[ \]/.test(line) && !/(?:<!--\s*waive:|\[waive:|豁免|跳过原因)/i.test(line)) out.push(line.trim())
-  }
-  return out
+  return scanLines(String(text ?? ''))
+    .filter((info) => !info.inFence && /^- \[ \]/.test(info.line) && !/(?:<!--\s*waive:|\[waive:|豁免|跳过原因)/i.test(info.line))
+    .map((info) => info.line.trim())
 }
 
 export function findStrictDocBySlug(root, dirRel, ledger) {
@@ -148,8 +146,9 @@ export async function handleRework(opts, roots) {
   Object.assign(ledger, updatedRework)
   await emitFlowSignal(roots, { category: 'hygiene', module: 'workflow', pattern: 'flow.rework', severity: 'medium', source: 'flow-rework', file: changed[0] ?? '', taskId, message: `rework entered (reopen=${Boolean(opts.reopen)}, revokedTokens=${revokedTokensCount}, rebuts=${addedRebuts.length}, forbidden=${forbiddenTouched.length})`, meta: { forbiddenTouched, rebutCount: addedRebuts.length, reopened: Boolean(opts.reopen), revokedTokensCount } })
   const submitAgent = formatAgentCliArg(ledger.claimedBy ?? ledger.implementerId ?? '<id>')
+  const firstVerifyMode = resolveFirstVerifyMode(parseAgentsProfile(implRoot), ledger)
   const reworkNextSteps = [
-    { skill: 'dev-flow', text: `1. node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId}` },
+    { skill: 'dev-flow', text: `1. node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${firstVerifyMode}` },
     { skill: 'dev-flow', text: `2. node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${taskId} --agent ${submitAgent}` },
   ]
   if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, status: ledger.status, mutability: 'OPEN', reopened: Boolean(opts.reopen), revokedTokensCount, branch: ledger.branch, prNumber: ledger.prNumber, forbiddenTouched, addedRebuts }, reworkNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
@@ -406,6 +405,7 @@ export function recordVerifyEvidenceForFlow({
   let smokeVerifiedOnHead = false
   let e2eObservation = null
   let shallowE2eEvidence = null
+  let savedEvidence = null
   writeVerificationEvidence(roots.gitDir, taskId, (prev) => {
     const sameClean = Boolean(prev && prev.headSha === currentHead && !dirty && !prev.dirty && Boolean(prev.inner) === isInner)
     const gates = sameClean ? { ...(prev.gates ?? {}) } : {}
@@ -487,7 +487,7 @@ export function recordVerifyEvidenceForFlow({
       : null
     const carriedArtifacts = mergeArtifactRecords(sameClean && Array.isArray(prev?.artifacts) ? prev.artifacts : [], precheckRecords)
     const carriedVisual = precheckVisual ?? (sameClean ? (prev?.visual ?? null) : null)
-    return {
+    savedEvidence = {
       taskId, baseSha: ledger.baseSha, headSha: currentHead, dirty, inner: isInner,
       riskTier: policy.riskTier, mode: modeName, target: targetVal, exitCode: finalOverallExit,
       executed: !explicitNoneSkipped, succeeded: finalOverallExit === 0 && !errorOnly, errorOnly: Boolean(errorOnly),
@@ -497,8 +497,9 @@ export function recordVerifyEvidenceForFlow({
       ...(carriedVisual ? { visual: carriedVisual } : {}),
       gates, skipped: [...skipped],
     }
+    return savedEvidence
   })
-  return { overallExit: finalOverallExit, smokeVerifiedOnHead, e2eObservation, shallowE2eEvidence, precheck }
+  return { overallExit: finalOverallExit, smokeVerifiedOnHead, e2eObservation, shallowE2eEvidence, precheck, evidence: savedEvidence }
 }
 
 export function validatePlanningReadyForFinalize({ implRoot, ledger, taskId, specRel, todoRel, prdRel }) {
@@ -582,7 +583,7 @@ export async function syncReviewSlotForSubmit(roots, ledger, taskId, currentHead
 export function emitVerifyOutcomeOutput({
   opts, roots, taskId, mode, rawTarget, cmd, targetTip, allOk, finalExit, ledger, policy,
   evRec, e2eFailureReport, docStaticRes, visualFilesChanged, empiricalVisualCheckRequired, runRes, currentHead,
-  visualBrief = null, showUserNotice = null,
+  visualBrief = null, showUserNotice = null, isInner = false,
 }) {
   if (docStaticRes && !docStaticRes.ok) {
     process.stderr.write(`BLOCKED_STATIC_DOC_CHECK_FAILED: 无 CI 低风险静态必检未通过：${docStaticRes.errors.map((e) => e.message).slice(0, 3).join('；')}\n`)
@@ -590,20 +591,14 @@ export function emitVerifyOutcomeOutput({
   if (e2eFailureReport?.diagnostic && !opts.json) {
     process.stderr.write(`E2E_RUNTIME_FAILED:\nEvidence:\n  - ${e2eFailureReport.diagnostic.Evidence.join('\n  - ')}\nUnknowns:\n  - ${e2eFailureReport.diagnostic.Unknowns.join('\n  - ')}\nNextSteps:\n  - ${e2eFailureReport.diagnostic.NextSteps.join('\n  - ')}\n`)
   }
-  let verifyNextSteps = []
-  if (allOk) {
-    const submitAgent = formatAgentCliArg(ledger.claimedBy ?? ledger.implementerId ?? '<id>')
-    verifyNextSteps = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${taskId} --agent ${submitAgent}` }]
-    if (policy.smokeRequired && !evRec.e2eObservation) {
-      verifyNextSteps.unshift(`检测到运行时改动（smokeRequired=true）：请核验实际运行输出/状态并补充 --e2e-evidence "<观察结论>"：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode smoke --e2e-evidence "<运行观察>"`)
-    } else if (empiricalVisualCheckRequired && ledger.visualVerifiedHead !== currentHead) {
-      verifyNextSteps.unshift(`检测到 UI/视觉改动（${visualFilesChanged.slice(0, 5).join(', ')}）：请核验实际渲染、交互与浅深色截图后补 --artifact "<真实非空产物路径>" --e2e-evidence "<渲染与交互观察>"（无渲染环境时用 --visual-blocked-reason "<阻塞原因>"）。`)
-    }
-  } else {
-    verifyNextSteps = e2eFailureReport?.diagnostic?.NextSteps?.length
-      ? e2eFailureReport.diagnostic.NextSteps
-      : [`验证未通过（exit=${finalExit}），请修复后重新运行 verify。`]
-  }
+  const verifyNextSteps = allOk
+    ? buildPostVerifyNextSteps({
+        taskId, ledger, policy, evidence: evRec.evidence ?? evRec, currentHead,
+        visualFilesChanged, empiricalVisualCheckRequired, isInner,
+      })
+    : (e2eFailureReport?.diagnostic?.NextSteps?.length
+        ? e2eFailureReport.diagnostic.NextSteps
+        : [`验证未通过（exit=${finalExit}），请修复后重新运行 verify。`])
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(withNextSteps({
       taskId, mode, target: rawTarget, cmd, ...(targetTip ? { targetTip } : {}),

@@ -176,7 +176,9 @@ export async function createIssueForStart({
   const planCtx = planDocPaths.length > 0
     ? extractPlanDocContext(workRoot, planDocPaths, { mainRoot: roots.mainRoot })
     : null
-  const rawTitle = String(opts.title ?? (planCtx?.title || null) ?? opts.slug ?? prelimTaskId).trim()
+  const explicitTitle = typeof opts.title === 'string' ? opts.title.trim() : ''
+  const usePlanTitle = Boolean(planCtx?.title && (!explicitTitle || explicitTitle === opts.slug || explicitTitle === prelimTaskId))
+  const rawTitle = String((usePlanTitle ? planCtx.title : explicitTitle) || (planCtx?.title || null) || opts.slug || prelimTaskId).trim()
   const issueTitle = formatWorkTitle(rawTitle, caseType)
   const rawExplicitBody = resolveExplicitBodyText(workRoot, opts)
   const built = buildAndValidateIssueBody({

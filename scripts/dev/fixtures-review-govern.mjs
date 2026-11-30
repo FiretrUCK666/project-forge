@@ -516,7 +516,7 @@ export function registerReviewGovernCases(cases) {
         getCommitChecks: async () => ({ ok: true, bucket: 'fail', total: 1, passed: [], pending: [], failed: [{ name: 'check', state: 'FAILURE' }] }),
         mergePr: async () => { throw new Error('should not call mergePr when CI fails') },
       }
-      const mqBlock = await handleBatch({ _: ['merge-queue'], tasks: 'c3-t', _ghClient: failClient }, roots)
+      const mqBlock = await handleBatch({ _: ['merge-queue'], tasks: 'c3-t', agent: 'rev-1', _ghClient: failClient }, roots)
       if (mqBlock.exitCode !== 3 || mqBlock.processed?.[0]?.code !== 'BLOCKED_CI_FAILED') {
         return `flow-batch merge-queue 未拦截 CI 失败：${JSON.stringify(mqBlock)}`
       }

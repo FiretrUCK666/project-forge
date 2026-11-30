@@ -169,7 +169,7 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
         changedFiles: ['src/panel.html', 'db/migrations/001.sql'],
       })
       if (!fallbackBody.includes('## 自查') || !fallbackBody.includes('UI 交互与浅深色真浏览器实证')
-        || !fallbackBody.includes('高风险两阶段故障注入自查') || !fallbackBody.includes('单向门（one-way）兼容与回滚方案自查')) {
+        || !fallbackBody.includes('高风险两阶段故障注入（待独立审查执行并自动回勾）') || !fallbackBody.includes('单向门（one-way）兼容与回滚方案自查')) {
         return `无模板兜底正文缺少场景裁剪 ## 自查 或三轴动态条目：\n${fallbackBody}`
       }
       if (fallbackBody.includes('待补充')) {
@@ -214,7 +214,7 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
       if (!round1.includes('- [ ] UI 交互与浅深色真浏览器实证（视觉实证阻塞：')) {
         return `视觉阻塞态未合并 policy.visualFilesChanged 或前缀不匹配：\n${round1}`
       }
-      if (!round1.includes('- [x] 高风险两阶段故障注入自查（故障注入不适用：')) {
+      if (!round1.includes('- [x] 高风险两阶段故障注入（故障注入不适用：')) {
         return `smoke-verify:none 无测试仓未将故障注入标为不适用：\n${round1}`
       }
       if (!round1.includes('- [ ] 单向门（one-way）兼容与回滚方案自查（单向门待核：')) {
@@ -249,7 +249,7 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
         return `多轮合并幂等性异常：round2.changed=${merged2.changed}, round3.changed=${merged3.changed}`
       }
       const uiCount = (merged2.body.match(/UI 交互与浅深色真浏览器实证/g) ?? []).length
-      const fiCount = (merged2.body.match(/高风险两阶段故障注入自查/g) ?? []).length
+      const fiCount = (merged2.body.match(/高风险两阶段故障注入（/g) ?? []).length
       const owCount = (merged2.body.match(/单向门（one-way）兼容与回滚方案自查/g) ?? []).length
       const fenceCount = (merged2.body.match(/围栏内示例复选框/g) ?? []).length
       if (uiCount !== 1 || fiCount !== 1 || owCount !== 1 || fenceCount !== 1) {
@@ -257,7 +257,7 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
       }
       if (!merged2.body.includes('- [x] 财务合规复核（自定义业务项）')
         || !merged2.body.includes('视觉实证已附：')
-        || !merged2.body.includes('故障注入已完成：')
+        || !merged2.body.includes('独立审查已验证必红并干净还原 @')
         || !merged2.body.includes('单向门已核：')) {
         return `多轮刷新后人工勾选或最新三轴实证态丢失：\n${merged2.body}`
       }
@@ -400,9 +400,9 @@ export function registerDynamicSelfcheckIssueLinksCases(cases) {
         changedFiles: ['src/x.mjs'],
         rawBody: 'Fixes my.org/my.repo#279 — [旧重复行](https://github.com/my.org/my.repo/issues/279)\n保留手写说明',
       })
-      const refMatches = forkBody.match(/Fixes https:\/\/github\.com\/my\.org\/my\.repo\/issues\/279/g) ?? []
+      const refMatches = forkBody.match(/- 关联工单：Fixes my\.org\/my\.repo#279 — \[跨仓富链接标题\]\(https:\/\/github\.com\/my\.org\/my\.repo\/issues\/279\)/g) ?? []
       if (refMatches.length !== 1 || !forkBody.includes('保留手写说明')) {
-        return `GitHub Fork 跨仓裸 URL 卡片或 rawBody 去重异常：\n${forkBody}`
+        return `GitHub Fork 跨仓列表富链接或 rawBody 去重异常：\n${forkBody}`
       }
       const glForkRef = formatRichIssueRef({
         number: 279, title: '跨仓富链接标题', providerId: 'gitlab',

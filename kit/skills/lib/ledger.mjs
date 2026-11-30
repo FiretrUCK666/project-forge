@@ -23,8 +23,8 @@ import { parseIssueNumbers, parsePrNumber } from './github-parse.mjs'
 
 export { readPlanningProvenanceIndex, verifyPlanningProvenance }
 
-const TERMINAL_TASK_STATUSES = new Set(['cleaned', 'aborted'])
-const TERMINAL_DOC_STATUSES = new Set(['implemented', 'done', 'archived', 'superseded', 'dropped'])
+export const TERMINAL_TASK_STATUSES = Object.freeze(new Set(['cleaned', 'aborted']))
+export const TERMINAL_DOC_STATUSES = Object.freeze(new Set(['implemented', 'done', 'archived', 'superseded', 'dropped']))
 const PRE_SUBMIT_STATUSES = new Set(['planned', 'planning', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec'])
 const OPEN_TASK_STATUSES = new Set(['planned', 'planning', 'starting', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec', 'finalized', 'verified', 'verify-failed', 'submitted', 'rework', 'review-ready', 'awaiting-upstream-merge', 'local-ready'])
 

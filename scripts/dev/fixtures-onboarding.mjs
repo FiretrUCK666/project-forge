@@ -237,7 +237,7 @@ export function registerOnboardingCases(cases) {
     const monoDir = tmpProject({
       'package.json': JSON.stringify({ name: 'mono', private: true }),
       'packages/web/pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
-      'packages/web/package.json': JSON.stringify({ name: 'web', scripts: { test: 'vitest' } }),
+      'packages/web/package.json': JSON.stringify({ name: 'web', scripts: { test: 'vitest run' } }),
       'packages/api/package-lock.json': '{}',
       'packages/api/package.json': JSON.stringify({ name: 'api', scripts: { test: 'node --test' } }),
       'packages/ui/yarn.lock': '# yarn\n',
@@ -615,13 +615,14 @@ export function registerOnboardingCases(cases) {
         return true
       }
 
+      const revActorOpt = hasReviewKit ? { agent: 'rev-bob' } : {}
       if (role === 'generic-git') {
-        const mNeedFlag = await handleMerge({ task: taskId }, roots)
+        const mNeedFlag = await handleMerge({ task: taskId, ...revActorOpt }, roots)
         if (mNeedFlag.exitCode === 0) return `${mode} generic-git 缺人类签字竟退出 0`
-        const mGenOk = await handleMerge({ task: taskId, 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' }, roots)
+        const mGenOk = await handleMerge({ task: taskId, ...revActorOpt, 'human-approved': true, reason: '远端是不可达的内网仓，已在别处人工核对合并结果' }, roots)
         if (mGenOk.exitCode !== 0) return `${mode} generic-git 人类签字后 merge 失败：${mGenOk.exitCode}`
       } else {
-        const mOk = await handleMerge({ task: taskId, ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}) }, roots)
+        const mOk = await handleMerge({ task: taskId, ...revActorOpt, ...(useMockApi ? { _ghClient: gh.client, _ghProbe: gh.ghProbe } : {}) }, roots)
         if (mOk.exitCode !== 0) return `${mode} ${role} merge 失败：${mOk.exitCode}`
       }
       return true

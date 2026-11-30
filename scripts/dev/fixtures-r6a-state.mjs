@@ -279,8 +279,13 @@ export function registerR6aStateCases(cases) {
       assert.equal(selfMerge.res.exitCode, EXIT.FACT)
       assert.equal(selfMerge.res.code, 'BLOCKED_SELF_MERGE')
 
-      // generic-git 远端未合入时，允许协调者进入后端并由 GenericRemoteBackend.mergePr 核验报 BLOCKED_REMOTE_NOT_MERGED（而非老旧 BLOCKED_GENERIC_REMOTE_MR_REQUIRED）
-      const unmergedRemote = await withCaptureIo(() => handleMerge({ task: 'c3-generic', agent: 'coordinator', json: true }, roots))
+      // 三权分立反面：协调者严禁代合（BLOCKED_ROLE_CANNOT_MERGE, exit 3）
+      const coordMerge = await withCaptureIo(() => handleMerge({ task: 'c3-generic', agent: 'coordinator', json: true }, roots))
+      assert.equal(coordMerge.res.exitCode, EXIT.FACT)
+      assert.equal(coordMerge.res.code, 'BLOCKED_ROLE_CANNOT_MERGE')
+
+      // generic-git 远端未合入时，允许本次通过独立审查的审查人进入后端并由 GenericRemoteBackend.mergePr 核验报 BLOCKED_REMOTE_NOT_MERGED（而非老旧 BLOCKED_GENERIC_REMOTE_MR_REQUIRED）
+      const unmergedRemote = await withCaptureIo(() => handleMerge({ task: 'c3-generic', agent: 'reviewer-b', json: true }, roots))
       assert.equal(unmergedRemote.res.exitCode, EXIT.FACT)
       assert.doesNotMatch(unmergedRemote.out + unmergedRemote.err, /BLOCKED_GENERIC_REMOTE_MR_REQUIRED/)
       assert.match(unmergedRemote.out + unmergedRemote.err, /BLOCKED_REMOTE_NOT_MERGED/)
@@ -300,9 +305,9 @@ export function registerR6aStateCases(cases) {
         rmTree(tmpMerger)
       }
 
-      // A3 正面 + generic-git 远端删分支后四态核验通过
-      const passMerge = await withCaptureIo(() => handleMerge({ task: 'c3-generic', agent: 'coordinator', json: true }, roots))
-      assert.equal(passMerge.res.exitCode, EXIT.OK, `coordinator 应获放行并完成 generic-git 四态合流: ${passMerge.err}`)
+      // 三权分立正面：独立审查人本人直合 + generic-git 远端删分支后四态核验通过
+      const passMerge = await withCaptureIo(() => handleMerge({ task: 'c3-generic', agent: 'reviewer-b', json: true }, roots))
+      assert.equal(passMerge.res.exitCode, EXIT.OK, `独立审查人 reviewer-b 应获放行并完成 generic-git 四态合流: ${passMerge.err}`)
       assert.equal(readTaskLedger(dir, 'c3-generic').status, 'merged')
       const cleanupCl = await buildCleanupChecklist(dir, readTaskLedger(dir, 'c3-generic'), { origin: bareDir }, null, 'origin', { gitDir: roots.gitDir })
       assert.equal(cleanupCl.remoteBranch, null, 'generic-git 经 ls-remote --heads 核查已删远端分支应置 remoteBranch=null')

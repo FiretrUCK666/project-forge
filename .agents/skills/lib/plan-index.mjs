@@ -12,8 +12,10 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isManagedPlanDoc, parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { exitCodeForBlocked } from './exit-codes.mjs'
 import { canonicalPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
-import { sanitizeTaskId } from './ledger.mjs'
+import { TERMINAL_DOC_STATUSES, sanitizeTaskId } from './ledger.mjs'
 import { resolveAuthoritativeTddPath } from './profile.mjs'
+
+export { TERMINAL_DOC_STATUSES }
 
 /** 不参与当前规划或阻塞的惰性/终态文档状态。 */
 export const INERT_PLAN_STATUSES = Object.freeze(new Set(['superseded', 'dropped', 'archived']))
@@ -300,6 +302,49 @@ export function indexPlanDocs(rootOrOpts, extraOpts = {}) {
   }
 
   return [...byRel.values()].sort((a, b) => a.rel.localeCompare(b.rel))
+}
+
+/**
+ * 透明穿透当前工作区、主仓与活跃规划 worktree 解析显式规划文档路径（`doc-plan` 全子命令与 `plan-next` 单源共用）。
+ */
+export function resolveExplicitDoc(repoRoot, mainRoot, file, preIndexedDocs = null) {
+  const raw = String(file ?? '').trim()
+  if (!raw) return null
+  for (const base of [repoRoot, mainRoot].filter(Boolean)) {
+    const abs = resolve(base, raw)
+    if (!existsSync(abs)) continue
+    const text = readTextSafe(abs)
+    if (text === undefined) continue
+    const rel = posixPath(relative(base, abs))
+    const fm = parseDocFrontmatter(text)
+    return {
+      root: base,
+      rel,
+      abs,
+      kind: inferPlanDocKind(rel, fm.data),
+      status: String(fm.data?.status ?? 'draft').trim().toLowerCase(),
+      data: fm.data ?? {},
+      text,
+      locationType: resolve(base).toLowerCase() === resolve(mainRoot || base).toLowerCase() ? 'main' : 'worktree',
+    }
+  }
+  const normRaw = posixPath(raw).replace(/^\.\//, '').replace(/^\/+/, '')
+  const wtDocs = Array.isArray(preIndexedDocs)
+    ? preIndexedDocs
+    : indexPlanDocs({
+        repoRoot,
+        mainRoot,
+        file: raw,
+        includeArchive: false,
+        includeWorktrees: true,
+        includeTdd: true,
+        managedOnly: false,
+      })
+  return wtDocs.find((d) => {
+    const rel = posixPath(d.rel).replace(/^\.\//, '')
+    const absNorm = d.abs ? posixPath(d.abs) : ''
+    return rel === normRaw || normRaw.endsWith(`/${rel}`) || (absNorm && absNorm.endsWith(`/${normRaw}`))
+  }) ?? null
 }
 
 function resolveDocLinkRel(repoRoot, fromDocRel, rawTarget) {

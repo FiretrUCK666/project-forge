@@ -6,6 +6,7 @@
 
 import { stripCritiqueMeta } from './docs.mjs'
 import { EXIT } from './exit-codes.mjs'
+import { scanLines } from './markdown-scan.mjs'
 
 const SEVERITY_PREFIX_RE = /^\s*(?:\[(blocker|major|minor|should-fix|nit)\]|(blocker|major|minor|should-fix|nit)\s*[:：])\s*(.+)$/i
 const CHINESE_NUM_MAP = Object.freeze({ 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 })
@@ -110,15 +111,13 @@ function parseHeadingAliases(title) {
 function buildSectionSpans(currLines) {
   const sections = []
   let cur = { title: '_top', startLine: 1, endLine: currLines.length, aliases: new Set(), lines: [] }
-  let inFence = false
-  for (let i = 0; i < currLines.length; i += 1) {
-    const line = currLines[i]
-    if (/^\s*(?:```|~~~)/.test(line)) inFence = !inFence
-    if (!inFence && /^#{2,3}\s+(.+)$/.test(line)) {
-      cur.endLine = i
+  for (const info of scanLines(currLines.join('\n'))) {
+    const line = info.line
+    if (!info.inFence && /^#{2,3}\s+(.+)$/.test(line)) {
+      cur.endLine = info.index
       if (cur.lines.length > 0 || cur.title !== '_top') sections.push(cur)
       const title = line.replace(/^#{2,3}\s+/, '').trim()
-      cur = { title, startLine: i + 1, endLine: currLines.length, aliases: parseHeadingAliases(title), lines: [line] }
+      cur = { title, startLine: info.index + 1, endLine: currLines.length, aliases: parseHeadingAliases(title), lines: [line] }
       continue
     }
     cur.lines.push(line)

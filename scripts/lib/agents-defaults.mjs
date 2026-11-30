@@ -15,7 +15,7 @@ import * as protocol from './protocol.mjs'
 import { ECO_COMMANDS_SHOWN_PER_KIND } from './render.mjs'
 
 const INLINE_COMMAND_MAX_BYTES = protocol.COMMAND_DISPLAY_MAX_BYTES ?? 500
-const PF_MANIFEST_REL = protocol.PF_MANIFEST_REL ?? '.agents/skills/.pf-manifest.json'
+const { PF_MANIFEST_REL } = protocol
 
 export const COMMAND_ORDER = ['install', 'build', 'typecheck', 'lint', 'test', 'verify']
 export const COMMAND_LABEL = {

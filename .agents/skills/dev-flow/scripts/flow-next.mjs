@@ -511,6 +511,10 @@ export async function handleNext(opts, roots) {
     if (payload.excludedReviewers?.length > 0 && payload.phase === 'needs-review') {
       process.stdout.write(`- 排除历史审查人: ${payload.excludedReviewers.join(', ')}\n`)
     }
+    if (payload.phase === 'needs-review' && payload.reviewToken) {
+      process.stdout.write(`- 审查令牌: ${payload.reviewToken}\n`)
+      if (payload.recordCommand) process.stdout.write(`- 记结论命令: ${payload.recordCommand}\n`)
+    }
     if (payload.blockingReasons.length > 0) process.stdout.write(`- 阻塞原因: ${payload.blockingReasons.join(', ')}\n`)
     for (const w of payload.warnings ?? []) {
       process.stdout.write(`- 提醒 ${w.code}: ${w.message}\n`)

@@ -6,7 +6,7 @@
  */
 
 import path from 'node:path'
-import { formatStructuredCritique, renderCriteriaProgressChecklist } from './collab-render.mjs'
+import { formatDocPathList, formatStructuredCritique, renderCriteriaProgressChecklist } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { gitRun, readJsonSafe, readTextSafe, sha256Text, updateJsonLockedSync } from './git.mjs'
@@ -15,6 +15,7 @@ import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } fro
 import { getLocalIssue } from './local-issues.mjs'
 import { scanLines } from './markdown-scan.mjs'
 import { collectMasterIssueCriteriaState } from './master-criteria-sync.mjs'
+import { buildRepoFileWebUrl } from './platform-registry.mjs'
 import {
   detectDeclaredRepo, hasLocalOnlyMarker, parseRemoteUrls, probeForWrite, resolveRemoteTarget,
 } from './platform.mjs'
@@ -240,9 +241,15 @@ export function mergeManagedPlanSummary(existingBody = '', summaryBlock = '') {
   return trimmed ? `${trimmed}\n\n${wrapped}` : wrapped
 }
 
+function formatPlanDocDisplay(docList, remoteTarget = null, docRef = '') {
+  const buildUrl = remoteTarget && docRef ? (p) => buildRepoFileWebUrl({ ...remoteTarget, ref: docRef, filePath: p }) : null
+  return formatDocPathList(docList, { buildUrl, emptyText: '`(未指定)`' })
+}
+
 export function collectPlanSummaryMeta({
   repoRoot, mainRoot, ledger, files, phase, round, metaLabel, targetIssueNumber = null,
   criteriaOverride = null, onlyFiles = false, projection = null, reviewStatusLine = '',
+  remoteTarget = null, docRef = '',
 }) {
   const allDocs = []
   const rawInputs = onlyFiles
@@ -336,7 +343,8 @@ export function collectPlanSummaryMeta({
   const effectiveLabel = (phase === 'plan-backfill' || phase === 'clarify')
     ? (hasApproved ? 'approved' : (hasRejected ? 'changes-requested' : metaLabel))
     : metaLabel
-  const docDisplay = docList.length > 0 ? docList.map((f) => `\`${f}\``).join('、') : '`(未指定)`'
+  const effDocRef = docRef || (phase === 'merge' ? (ledger?.baseBranch || 'main') : (ledger?.branch || ledger?.baseBranch || ''))
+  const docDisplay = formatPlanDocDisplay(docList, remoteTarget, effDocRef)
   const statusDisplay = statusParts.length > 0 ? statusParts.join(' / ') : effectiveLabel
 
   const structuredCritique = formatStructuredCritique(critiqueText)
@@ -368,9 +376,9 @@ function buildPlanSyncKey(taskId, relDoc, phase, round, digest = '') {
   return `${safeTask}:${phase}:${roundNum}`
 }
 
-function buildPlanSyncBody({ phase, title, relDoc, files = [], round, summary, actor, sha, reason }) {
+function buildPlanSyncBody({ phase, title, relDoc, files = [], round, summary, actor, sha, reason, remoteTarget = null, docRef = '' }) {
   const docList = normalizeSyncFiles(files, relDoc)
-  const docDisplay = docList.length > 0 ? docList.map((f) => `\`${f}\``).join('、') : '`(未指定)`'
+  const docDisplay = formatPlanDocDisplay(docList, remoteTarget, docRef)
   const lines = [
     `<!-- pf:plan-sync phase=${phase} round=${round ?? 0} -->`,
     `### ${title}`,
@@ -573,8 +581,11 @@ export async function syncPlanPhaseToBackend(opts = {}) {
   const issueNums = normalizeIssueList(opts, ledger)
   const prNumber = opts.prNumber ?? ledger?.prNumber ?? null
   const renamedPaths = Array.isArray(opts.renamedPaths) ? opts.renamedPaths : []
+  let resolvedRemoteTarget = opts.remoteTarget ?? null
+  const effDocRef = opts.docRef || (phase === 'merge' ? (ledger?.baseBranch || 'main') : (ledger?.branch || ledger?.baseBranch || ''))
   const planMetaFor = (targetIssueNumber = null) => collectPlanSummaryMeta({
     repoRoot, mainRoot, ledger, files, phase, round, metaLabel: meta.label, targetIssueNumber,
+    remoteTarget: resolvedRemoteTarget, docRef: effDocRef,
   })
   const planMeta = planMetaFor(issueNums[0] ?? null)
   const digest = JSON.stringify({
@@ -624,6 +635,7 @@ export async function syncPlanPhaseToBackend(opts = {}) {
     })
     const role = derived.role
     const target = derived.target ?? { providerId: 'none', repoSlug: null, apiBaseUrl: null, pushRemote: 'origin', capabilities: { api: false } }
+    if (!resolvedRemoteTarget && target?.repoSlug) resolvedRemoteTarget = target
     resolvedProviderId = derived.providerId
     targetRepo = targetRepo ?? target.repoSlug ?? null
 
@@ -666,45 +678,22 @@ export async function syncPlanPhaseToBackend(opts = {}) {
       for (const num of issueNums) {
         const metaNum = planMetaFor(num)
         const ev = await Promise.resolve(backend.postComment({
-          taskId: taskId ?? undefined,
-          repo: targetRepo ?? 'local',
-          number: num,
-          body,
+          taskId: taskId ?? undefined, repo: targetRepo ?? 'local', number: num, body,
           statePayload: { phase, round, label: metaNum.effectiveLabel, file: relDoc, files, syncKey },
         })).catch(() => null)
         if (!localEvent && ev?.eventPath) localEvent = ev
-        await syncLabelsForTarget(backend, {
-          taskId: taskId ?? undefined,
-          repo: targetRepo ?? 'local',
-          number: num,
-          targetLabel: metaNum.effectiveLabel,
-          isPr: false,
-        }).catch(() => null)
+        await syncLabelsForTarget(backend, { taskId: taskId ?? undefined, repo: targetRepo ?? 'local', number: num, targetLabel: metaNum.effectiveLabel, isPr: false }).catch(() => null)
         await syncIssueSummaryBody(backend, {
-          repo: targetRepo ?? 'local',
-          number: num,
-          summaryBlock: metaNum.summaryBlock,
-          renamedPaths,
-          criteria: metaNum.critList,
-          markAllCriteriaDone: false,
-          preserveChecked,
+          repo: targetRepo ?? 'local', number: num, summaryBlock: metaNum.summaryBlock,
+          renamedPaths, criteria: metaNum.critList, markAllCriteriaDone: false, preserveChecked,
         })
       }
     } else if (taskId) {
       localEvent = await Promise.resolve(backend.postComment({
-        taskId,
-        repo: targetRepo ?? 'local',
-        number: 0,
-        body,
+        taskId, repo: targetRepo ?? 'local', number: 0, body,
         statePayload: { phase, round, label: planMeta.effectiveLabel, file: relDoc, files, syncKey },
       })).catch(() => null)
-      await syncLabelsForTarget(backend, {
-        taskId,
-        repo: targetRepo ?? 'local',
-        number: 0,
-        targetLabel: planMeta.effectiveLabel,
-        isPr: false,
-      }).catch(() => null)
+      await syncLabelsForTarget(backend, { taskId, repo: targetRepo ?? 'local', number: 0, targetLabel: planMeta.effectiveLabel, isPr: false }).catch(() => null)
     }
     await recordPlanSyncKey(mainRoot, gitDir, taskId, syncKey)
     return {
@@ -739,6 +728,8 @@ export async function syncPlanPhaseToBackend(opts = {}) {
       const numBody = buildPlanSyncBody({
         phase, title: meta.title, relDoc, files: metaNum.docList, round,
         summary: opts.summary, actor: opts.actor, sha: opts.sha, reason: opts.reason,
+        remoteTarget: resolvedRemoteTarget ?? (targetRepo ? { providerId: resolvedProviderId, repoSlug: targetRepo } : null),
+        docRef: effDocRef,
       })
       const comment = await backend.postComment({
         repo: targetRepo, number: num, body: numBody, statePayload: { phase, round, files: metaNum.docList, syncKey },

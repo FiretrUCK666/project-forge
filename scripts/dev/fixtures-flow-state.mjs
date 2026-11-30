@@ -51,7 +51,7 @@ export function registerFlowStateCases(cases) {
     }
 
     // 2. runLowRiskDocStaticCheck 正反双向（死链 / 明文凭据 / 合法围栏与 Mermaid）
-    const fakeToken = `${'ghp'}_${'a'.repeat(36)}`
+    const fakeToken = `${'ghp'}_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}`
     const docDir = tmpProject({
       'docs/bad.md': `# Bad\n\n[dead](./nope.md)\n\ntoken=${fakeToken}\n`,
       'docs/good.md': '# Good\n\n```md\n[fenced](./nope.md)\n```\n\n```mermaid\nflowchart LR\n  A["ok"] --> B["done"]\n```\n',

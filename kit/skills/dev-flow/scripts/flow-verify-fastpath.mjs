@@ -14,6 +14,7 @@ import {
   runLowRiskDocStaticCheck,
   verificationEvidencePath,
 } from '../../lib/workflow-policy.mjs'
+import { buildPostVerifyNextSteps } from '../../lib/workflow-helpers.mjs'
 import {
   buildVerifyLedgerPatch,
   handleVerifyPrecheckBlock,
@@ -139,11 +140,12 @@ export async function runVerifyFastPath({
     return { exitCode: evRec.overallExit || EXIT.FACT }
   }
 
-  const isSandboxOrInner = ledger.sandboxMode === true || sbVerify.inner === true
-  const submitAgent = formatAgentCliArg(ledger.claimedBy ?? ledger.implementerId ?? '<id>')
-  const nextSteps = isSandboxOrInner
-    ? [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${taskId}` }]
-    : [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${taskId} --agent ${submitAgent}` }]
+  const nextSteps = buildPostVerifyNextSteps({
+    taskId, ledger, policy, evidence: evRec.evidence ?? evRec, currentHead,
+    visualFilesChanged: policy.visualFilesChanged ?? [],
+    empiricalVisualCheckRequired: (policy.visualFilesChanged?.length ?? 0) > 0,
+    isInner: sbVerify.inner === true,
+  })
 
   const jsonPayload = {
     taskId,

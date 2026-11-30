@@ -338,8 +338,9 @@ export const INJECTIONS_CORE = [
     id: 'I28',
     what: '关闭 govern-audit.mjs checkMarkdownDeadLinks 的围栏代码块跳过判定',
     file: 'kit/skills/dev-govern/scripts/govern-docs.mjs',
-    from: '      if (fenceChar) continue',
-    to: '      if (false && fenceChar) continue',
+    alsoDropIn: ['.agents/skills/dev-govern/scripts/govern-docs.mjs'],
+    from: '      if (row.inFence) continue',
+    to: '      if (false && row.inFence) continue',
     expect: '围栏代码块内相对链接被误判为死链接',
   },
   {

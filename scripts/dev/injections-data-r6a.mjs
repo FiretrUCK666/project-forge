@@ -35,8 +35,8 @@ export const INJECTIONS_R6A_STATE = [
     what: '绕过 flow-merge.mjs A3 实施者自合并 BLOCKED_SELF_MERGE 拦截',
     file: 'kit/skills/dev-flow/scripts/flow-merge.mjs',
     alsoDropIn: ['.agents/skills/dev-flow/scripts/flow-merge.mjs'],
-    from: "  if (callerActor && !allowSingleSessionSelf && (requiresReview || (hasDevReview && Number(ledger.caseType ?? 3) >= 2) || Boolean(opts['reviewer-id'])) && implementerSet.has(callerActor)) {",
-    to: '  if (false && callerActor && !allowSingleSessionSelf && implementerSet.has(callerActor)) {',
+    from: "  if (callerActor && !allowSingleSessionHuman && (requiresReview || (hasDevReview && Number(ledger.caseType ?? 3) >= 2) || Boolean(opts['reviewer-id'])) && implementerSet.has(callerActor)) {",
+    to: '  if (false && callerActor && !allowSingleSessionHuman && implementerSet.has(callerActor)) {',
     expect: 'R6A-C3: generic-git',
   },
   {
@@ -53,8 +53,8 @@ export const INJECTIONS_R6A_STATE = [
     what: '破坏 workflow-policy-next.mjs Case 3 独立 Todo 恢复硬编码 --case 4',
     file: 'kit/skills/lib/workflow-policy-next.mjs',
     alsoDropIn: ['.agents/skills/lib/workflow-policy-next.mjs'],
-    from: '              ? `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${firstReady} --case ${caseTypeOfSlice(firstSlice)}`',
-    to: '              ? `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${firstReady} --case 4`',
+    from: '              ? formatFlowStartCommand({ taskId: firstReady, caseType: caseTypeOfSlice(firstSlice) })',
+    to: '              ? formatFlowStartCommand({ taskId: firstReady, caseType: 4 })',
     expect: 'R6A-C4: plan-exit-gate',
   },
   {

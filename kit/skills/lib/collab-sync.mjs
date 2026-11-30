@@ -18,6 +18,7 @@ import { posixPath, readTextSafe } from './git.mjs'
 import { assertWellFormedMarkdownBody, scanLines, splitSections } from './markdown-scan.mjs'
 import { collectMasterIssueCriteriaState } from './master-criteria-sync.mjs'
 import { collectPlanSummaryMeta, syncIssueSummaryBody } from './plan-sync.mjs'
+import { syncFaultInjectionSelfCheckLine } from './pr-selfcheck.mjs'
 import {
   buildLatestReviewStatusSection,
   canRefreshPrBodyByOwnership,
@@ -259,6 +260,8 @@ export async function refreshIssueSurface({
   const reviewStatusLine = sliceProjection?.latestStatusText
     ?? projectCriteriaLifecycleState({ stage, round, headSha, mergeCommit }).latestStatusText
 
+  const issueRemoteTarget = targetRepo ? { providerId: backend?.providerId ?? ledger?.providerId ?? 'github', repoSlug: targetRepo } : null
+  const issueDocRef = stage === 'merged' ? (ledger?.baseBranch || 'main') : (ledger?.branch || ledger?.baseBranch || '')
   const results = []
   for (const iss of uniqueIssues) {
     try {
@@ -295,6 +298,8 @@ export async function refreshIssueSurface({
           round,
           metaLabel: (stage === 'merged' && closeGuard?.shouldClose) ? 'merged' : 'planning',
           targetIssueNumber: iss,
+          remoteTarget: issueRemoteTarget,
+          docRef: issueDocRef,
         })
         const updated = await syncIssueSummaryBody(backend, {
           repo: targetRepo,
@@ -326,6 +331,8 @@ export async function refreshIssueSurface({
               round,
               metaLabel: stageMeta.metaLabel,
               targetIssueNumber: iss,
+              remoteTarget: issueRemoteTarget,
+              docRef: issueDocRef,
             })
           : null
         const markAllDone = stage === 'merged' && (
@@ -352,6 +359,26 @@ export async function refreshIssueSurface({
 }
 
 /** 全生命周期幂等刷新己方 PR/MR 正文（归属守卫 + 顶部 `## 变更摘要` + 底部 `## 最新审查与实证状态` 同源同步）。 */
+function syncMergedPrDocLinks(existingBody, ledger) {
+  const branch = String(ledger?.branch ?? '').trim()
+  const baseBranch = String(ledger?.baseBranch ?? 'main').trim() || 'main'
+  if (!branch || branch === baseBranch) return { body: existingBody, changed: false }
+  const { head, sections } = splitSections(String(existingBody ?? ''))
+  if (sections.length === 0) return { body: existingBody, changed: false }
+  const encBranch = branch.split('/').map(encodeURIComponent).join('/')
+  const encBase = baseBranch.split('/').map(encodeURIComponent).join('/')
+  const escBranch = encBranch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const blobLinkRe = new RegExp(`(\\[\\\`[^\\\`\\n]+\\\`\\]\\(https?:\\/\\/[^\\s)]+\\/(?:-\\/blob|blob|src\\/branch)\\/)${escBranch}(\\/[^\\s)]+\\))`, 'g')
+  let changed = false
+  const nextSections = sections.map((sec) => {
+    const title = sec.heading.replace(/^##\s+/, '').trim()
+    if (!/^(?:关联\s*Issue\s*与文档|实现依据|related\s+issues?\s*(?:&|and)\s*docs?)$/i.test(title)) return sec.text
+    return scanLines(sec.text).map((info) => (info.inFence ? info.raw : info.raw.replace(blobLinkRe, (_m, pre, tail) => { changed = true; return `${pre}${encBase}${tail}` }))).join('\n')
+  })
+  if (!changed) return { body: existingBody, changed: false }
+  return { body: [head.trimEnd(), ...nextSections.map((s) => s.trimEnd())].filter(Boolean).join('\n\n'), changed: true }
+}
+
 export async function refreshPrSurface({
   stage = 'submitted',
   backend,
@@ -461,6 +488,18 @@ export async function refreshPrSurface({
       skippedReason = merged.skippedReason ?? 'unchanged'
     } else {
       const patched = patchPrSummaryCriteriaBlock(existingBody, effProjection)
+      let workingBody = patched.body
+      let extraChanged = false
+      if ((stage === 'review_passed' || stage === 'merged') && ledger?.faultRecord?.restoredAt) {
+        const faultSync = syncFaultInjectionSelfCheckLine(workingBody, ledger.faultRecord.restoredAt)
+        workingBody = faultSync.body
+        if (faultSync.changed) extraChanged = true
+      }
+      if (stage === 'merged' && ledger?.branch) {
+        const docLinkSync = syncMergedPrDocLinks(workingBody, ledger)
+        workingBody = docLinkSync.body
+        if (docLinkSync.changed) extraChanged = true
+      }
       const latestSection = buildLatestReviewStatusSection({
         phase: stageMeta.latestPhase,
         round,
@@ -474,11 +513,11 @@ export async function refreshPrSurface({
         artifacts,
         visual,
       })
-      const merged = mergeRefreshedPrBody(patched.body, latestSection)
+      const merged = mergeRefreshedPrBody(workingBody, latestSection)
       nextBody = merged.body
       const normCur = existingBody.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trimEnd()
       const normNext = nextBody.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trimEnd()
-      changed = Boolean(patched.changed || merged.changed) && normNext !== normCur
+      changed = Boolean(patched.changed || extraChanged || merged.changed) && normNext !== normCur
       skippedReason = changed ? null : (merged.skippedReason ?? patched.skippedReason ?? 'unchanged')
       if (changed) assertWellFormedMarkdownBody(nextBody, 'PR 刷新正文', { baselineBody: existingBody })
     }

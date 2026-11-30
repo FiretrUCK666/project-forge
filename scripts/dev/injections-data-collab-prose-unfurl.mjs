@@ -10,8 +10,8 @@ export const INJECTIONS_COLLAB_PROSE_UNFURL = [
     what: 'platform-registry.mjs: 将 GITHUB_PROVIDER.unfurlsBareIssueUrl 篡改为 false 破坏 GitHub 原生工单卡片',
     file: 'kit/skills/lib/platform-registry.mjs',
     alsoDropIn: ['.agents/skills/lib/platform-registry.mjs'],
-    from: "  defaultWebHost: 'github.com',\n  issueWebPathSegment: '/issues/',\n  selfHostedIssueWebPathSegment: null,\n  supportsAlphanumericIssueId: false,\n  unfurlsBareIssueUrl: true,",
-    to: "  defaultWebHost: 'github.com',\n  issueWebPathSegment: '/issues/',\n  selfHostedIssueWebPathSegment: null,\n  supportsAlphanumericIssueId: false,\n  unfurlsBareIssueUrl: false,",
+    from: "  defaultWebHost: 'github.com',\n  issueWebPathSegment: '/issues/',\n  blobWebPathSegment: '/blob/',\n  selfHostedIssueWebPathSegment: null,\n  supportsAlphanumericIssueId: false,\n  unfurlsBareIssueUrl: true,",
+    to: "  defaultWebHost: 'github.com',\n  issueWebPathSegment: '/issues/',\n  blobWebPathSegment: '/blob/',\n  selfHostedIssueWebPathSegment: null,\n  supportsAlphanumericIssueId: false,\n  unfurlsBareIssueUrl: false,",
     expect: '[E9-C1]',
   },
   {

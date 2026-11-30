@@ -13,14 +13,7 @@ import { renderLosslessCriteriaTable } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { buildSliceGraph, extractClaimedCriteria } from './doc-slice-graph.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
-
-const TERMINAL_SLICE_STATUSES = new Set([
-  'implemented',
-  'done',
-  'superseded',
-  'dropped',
-  'archived',
-])
+import { TERMINAL_DOC_STATUSES } from './ledger.mjs'
 
 const PLAN_DOC_PATH_RE = /^docs\/(?:prd|specs|todo)\/.*\.md$/
 
@@ -206,8 +199,8 @@ export function collectMasterIssueCriteriaState({
     const effective = (isSelf && includeSelf !== true) ? mainSib : (implOverlay ?? sib)
     const st = String(effective?.status ?? (isSelf && includeSelf !== true ? mainSib?.status : sib.status) ?? '').toLowerCase()
     const isActuallyTerminal = (isSelf && includeSelf !== true)
-      ? Boolean(mainSib.done || mainSib.archived || TERMINAL_SLICE_STATUSES.has(st))
-      : Boolean(sib.done || sib.archived || implOverlay?.done || implOverlay?.archived || TERMINAL_SLICE_STATUSES.has(st))
+      ? Boolean(mainSib.done || mainSib.archived || TERMINAL_DOC_STATUSES.has(st))
+      : Boolean(sib.done || sib.archived || implOverlay?.done || implOverlay?.archived || TERMINAL_DOC_STATUSES.has(st))
     const isTerminal = isActuallyTerminal || (includeSelf === true && isSelf)
     if (!isTerminal) continue
 

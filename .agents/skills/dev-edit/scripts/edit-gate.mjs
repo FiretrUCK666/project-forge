@@ -409,7 +409,7 @@ export async function runEditGate(opts = {}) {
       if (!existsSync(abs) || !CODE_EXT_RE.test(rel) || FIXTURE_FILE_RE.test(rel) || TEST_FILE_RE.test(rel)) continue
       const txt = readTextSafe(abs, 512 * 1024)
       if (!txt) continue
-      const lineCount = countTextLines(txt)
+      const lineCount = countEffectiveSourceLines(txt, rel)
       const ext = rel.split('.').pop()?.toLowerCase() ?? ''
       if (lineCount > 800) {
         const cls = classifyOversizedFile({ fileRel: rel, fullText: txt, ext, fullLineCount: lineCount, warnLines: 800, gitAttributesText })

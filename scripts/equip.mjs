@@ -16,6 +16,7 @@ import { clearStaleTemps, writeAtomic } from './lib/fs-atomic.mjs'
 import { detectIgnoredGovernancePaths, GOVERNANCE_CHECK_PATHS } from './lib/survey-workspace.mjs'
 import { cleanStaleLocalModeMarker } from '../kit/skills/lib/platform.mjs'
 import {
+  createFirstCommit,
   generateInitialBootstrappedAgents,
   installGitHooks,
   normalizeCustomizedFiles,
@@ -715,8 +716,11 @@ async function main(argv) {
 
     let bootstrapResult
     if (doBootstrap) {
-      bootstrapResult = bootstrapEmpty(target, { stack, lang, name, description, dryRun })
+      bootstrapResult = bootstrapEmpty(target, { stack, lang, name, description, dryRun, deferCommit: true })
       if (!existsSync(kitDir)) {
+        if (!dryRun && bootstrapResult.gitInitialized) {
+          bootstrapResult.firstCommit = createFirstCommit(target, bootstrapResult.created, { kebab: bootstrapResult.name })
+        }
         process.stdout.write(`${JSON.stringify({ bootstrap: bootstrapResult, equip: null }, null, 2)}\n`)
         return 0
       }
@@ -739,6 +743,14 @@ async function main(argv) {
     let agentsResult
     if (doBootstrap && !dryRun) {
       agentsResult = await generateInitialBootstrappedAgents(target, { stack: stack ?? lang ?? 'universal', name, noBackup })
+      if (bootstrapResult?.gitInitialized) {
+        const committedFiles = [
+          ...(bootstrapResult.created ?? []),
+          ...(equipResult?.written ?? []),
+          ...(agentsResult?.created ? ['AGENTS.md'] : []),
+        ]
+        bootstrapResult.firstCommit = createFirstCommit(target, committedFiles, { kebab: bootstrapResult.name })
+      }
     }
     process.stdout.write(`${JSON.stringify({
       ...(bootstrapResult ? { bootstrap: bootstrapResult } : {}),

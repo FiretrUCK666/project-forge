@@ -459,7 +459,7 @@ export function registerR7RootfixCases(cases) {
       ], { cwd: dir })
       if (rvRec.status !== 0) return `r7-c4 review-pack record 失败：${rvRec.stderr}\n${rvRec.stdout}`
       const mergeRun = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [
-        'merge', '--task', 'r7-c4', '--agent', 'coordinator', '--json',
+        'merge', '--task', 'r7-c4', '--agent', 'reviewer-b', '--json',
       ], { cwd: dir })
       if (mergeRun.status !== 0) return `generic-git flow merge 失败：${mergeRun.stderr}\n${mergeRun.stdout}`
       const mergeJson = JSON.parse(mergeRun.stdout)

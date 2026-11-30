@@ -55,8 +55,8 @@ export const INJECTIONS_FLOW_DEFECTS = [
     id: 'I315',
     what: 'C6 去掉起步的首次提交：只 init 不提交',
     file: 'scripts/lib/equip-bootstrap.mjs',
-    from: '    if (gitInitialized) firstCommit = createFirstCommit(root, created, names)',
-    to: '    // 注入：起步不落首次提交',
+    from: "  if (created.length === 0) return { ok: false, reason: '没有创建任何文件，跳过首次提交' }",
+    to: "  return { ok: false, reason: 'injected: 起步不落首次提交' }",
     expect: 'C6 起步落首次提交',
   },
   {

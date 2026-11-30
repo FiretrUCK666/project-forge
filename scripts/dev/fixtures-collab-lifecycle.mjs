@@ -98,7 +98,7 @@ export function registerCollabLifecycleCases(cases) {
       await syncIssueSummaryBody(mkBackend(() => extBody, (b) => { extBody = b }), {
         repo: 'acme/demo', number: 11, summaryBlock: meta.summaryBlock, criteria: meta.critList,
       })
-      if (!extBody.includes('<details>\n<summary>验收标准（1/2 已完成，点击展开）</summary>\n\n- [x] C1: 条款一')) {
+      if (!extBody.includes('<details>\n<summary>查看全部 2 条验收标准</summary>\n\n- [x] C1: 条款一')) {
         return `外部无验收节 Issue 缺少折叠原生复选框兜底：\n${extBody}`
       }
       return true
@@ -298,7 +298,7 @@ export function registerCollabLifecycleCases(cases) {
     const longList = renderCriteriaProgressChecklist({
       criteria: Array.from({ length: 6 }, (_, i) => ({ id: `C${i + 1}`, checked: i < 2, text: `条款 ${i + 1}` })),
     })
-    if (!longList.folded || !longList.block.includes('<details>\n<summary>验收标准（2/6 已完成，点击展开）</summary>\n\n- [x] C1:')) {
+    if (!longList.folded || !longList.block.includes('<details>\n<summary>查看全部 6 条验收标准</summary>\n\n- [x] C1:')) {
       return `renderCriteriaProgressChecklist 长清单折叠格式异常：\n${longList.block}`
     }
 

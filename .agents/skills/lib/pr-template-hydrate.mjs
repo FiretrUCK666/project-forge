@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assertNoAsciiControlChars } from './cli.mjs'
-import { projectCriteriaLifecycleState, renderCriteriaProgressChecklist, renderNarrativeField } from './collab-render.mjs'
+import { formatDocPathList, projectCriteriaLifecycleState, renderCriteriaProgressChecklist, renderNarrativeField } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
@@ -29,7 +29,7 @@ import {
   resolvePrimaryPlanDocCandidates,
   resolvePrimaryPlanDocOrder,
 } from './master-criteria-sync.mjs'
-import { PR_TEMPLATE_DIRS, PR_TEMPLATE_PATHS } from './platform-registry.mjs'
+import { PR_TEMPLATE_DIRS, PR_TEMPLATE_PATHS, buildRepoFileWebUrl } from './platform-registry.mjs'
 import {
   buildFallbackSelfCheckSection,
   formatFileSample,
@@ -59,19 +59,17 @@ function extractReadableHeading(text) {
 export function extractMarkdownSectionText(text, headingPatterns = []) {
   if (!text) return ''
   const clean = stripHtmlCommentsOutsideFences(parseDocFrontmatter(text).body || text)
-  const lines = clean.split('\n')
-  let inFence = false
   let capturing = false
   const buf = []
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; if (capturing) buf.push(line); continue }
-    if (!inFence && /^##\s+/.test(line)) {
+  for (const info of scanLines(clean)) {
+    if (info.inFence) { if (capturing) buf.push(info.line); continue }
+    if (/^##\s+/.test(info.line)) {
       if (capturing) break
-      const title = line.replace(/^##\s+/, '').trim()
+      const title = info.line.replace(/^##\s+/, '').trim()
       if (headingPatterns.some((re) => re.test(title))) capturing = true
       continue
     }
-    if (capturing) buf.push(line)
+    if (capturing) buf.push(info.line)
   }
   return buf.join('\n').trim()
 }
@@ -80,13 +78,10 @@ const EMPTY_PARENT_LABEL_RE = /^(?:\*\*[^*\n]+\*\*|__[^_\n]+__|[^:`\n]{2,40})\s*
 
 function extractMeaningfulBullets(text, maxItems = 4) {
   if (!text) return []
-  const lines = stripHtmlCommentsOutsideFences(text).split('\n')
   const out = []
-  let inFence = false
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (inFence) continue
-    const t = line.trim()
+  for (const info of scanLines(stripHtmlCommentsOutsideFences(text))) {
+    if (info.inFence) continue
+    const t = info.line.trim()
     if (!t || /^#/.test(t) || /^\|/.test(t) || /^[-*_]{3,}$/.test(t)) continue
     const cleaned = t.replace(/^(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s*)?/, '').trim()
     if (cleaned.length < 4 || EMPTY_PARENT_LABEL_RE.test(cleaned)) continue
@@ -345,7 +340,7 @@ function dedupRawBodyIssueRefs(rawBody, knownIssueNums = []) {
   const seen = new Set(knownIssueNums.map(Number).filter((n) => Number.isInteger(n) && n > 0))
   const out = []
   for (const line of String(rawBody ?? '').replace(/\r\n/g, '\n').split('\n')) {
-    const m = /^\s*(?:fixes|closes|resolves|part\s+of)\s+(?:https?:\/\/[^/\s]+\/[^\s]+\/(?:-\/)?issues\/(\d+)(?:[/?#][^\s]*)?|(?:[^\s#]+)?#(\d+))(?:\s*(?:—|（)[\s\S]*)?$/i.exec(line)
+    const m = /^\s*(?:[-*]\s*关联工单\s*[:：]\s*)?(?:fixes|closes|resolves|part\s+of)\s+(?:https?:\/\/[^/\s]+\/[^\s]+\/(?:-\/)?issues\/(\d+)(?:[/?#][^\s]*)?|(?:[^\s#]+)?#(\d+))(?:\s*(?:—|（)[\s\S]*)?$/i.exec(line)
     if (m) {
       const n = Number(m[1] ?? m[2])
       if (seen.has(n)) continue
@@ -416,16 +411,26 @@ export function hydratePrTemplateBody({
     prdText,
     readLocalIssue: getLocalIssue,
   })
-  const fixesLine = formatRichIssueRefList(linkMeta.items, {
+  const resolvedStage = criteriaStage || (ledger?.status === 'merged' ? 'merged' : (ledger?.reviewPassed === true ? 'review_passed' : (latestStatusPhase === 'rework-submit' ? 'reworked' : 'submitted')))
+  const rawIssueRefs = formatRichIssueRefList(linkMeta.items, {
     remoteTarget: linkMeta.remoteTarget,
     keyword: (item) => (keepOpenMasterIssue(item.number) ? 'Part of' : 'Fixes'),
     separator: '\n',
-  }) || '无（独立变更任务）'
+    preferExplicitTitle: true,
+  })
+  const issueLines = rawIssueRefs
+    ? rawIssueRefs.split('\n').filter(Boolean).map((line) => `- 关联工单：${line}`).join('\n')
+    : '- 关联工单：无（独立变更任务）'
   const bootstrapDocs = ledger?.planBootstrap
     ? (Array.isArray(changedFiles) ? changedFiles.filter((f) => /^docs\/(?:prd|specs|todo)\/.*\.md$/.test(posixPath(f))) : [])
     : []
   const docLinks = [...new Set([specRel, todoRel, prdRel, ...bootstrapDocs].filter(Boolean))]
-  const docSummary = docLinks.length > 0 ? docLinks.map((p) => `\`${p}\``).join('、') : `无（Case ${ledger?.caseType ?? 3}）`
+  const docRef = resolvedStage === 'merged' ? (ledger?.baseBranch || 'main') : (ledger?.branch || ledger?.baseBranch || '')
+  const docSummary = formatDocPathList(docLinks, {
+    buildUrl: (p) => buildRepoFileWebUrl({ ...(linkMeta.remoteTarget ?? {}), ref: docRef, filePath: p }),
+    emptyText: `无（Case ${ledger?.caseType ?? 3}）`,
+  })
+  const issueAndDocsBlock = `${issueLines}\n- 关联文档：${docSummary}`
   const pfTag = `<!-- pf-state:${JSON.stringify({ taskId, action: 'pr-body', branch: ledger?.branch ?? null, headSha: currentHead || null })} -->`
   const readableTitle = resolveReadablePrTitle(repoRoot, ledger)
 
@@ -453,7 +458,6 @@ export function hydratePrTemplateBody({
     }
     return []
   })()
-  const resolvedStage = criteriaStage || (ledger?.status === 'merged' ? 'merged' : (ledger?.reviewPassed === true ? 'review_passed' : (latestStatusPhase === 'rework-submit' ? 'reworked' : 'submitted')))
   const criteriaProj = criteriaProjection ?? projectCriteriaLifecycleState({ stage: resolvedStage, criteria: primaryCriteria, round, headSha: currentHead })
   const criteriaProgress = renderCriteriaProgressChecklist(criteriaProj)
   const effectiveImpl = String(implementerDisplay ?? actorDisplay ?? '').trim()
@@ -534,7 +538,7 @@ export function hydratePrTemplateBody({
     const fallbackRendered = [
       `## ${PR_SECTION_TITLES.summary}`, '', summaryText,
       '', `## ${PR_SECTION_TITLES.why}`, '', whyText,
-      '', `## ${PR_SECTION_TITLES.issues}`, '', fixesLine,
+      '', `## ${PR_SECTION_TITLES.issues}`, '', issueAndDocsBlock,
       '', `## ${PR_SECTION_TITLES.impact}`, '', riskLines,
       '', `## ${PR_SECTION_TITLES.verify}`, '', verifyText,
       '', fallbackSelfCheck,
@@ -549,8 +553,8 @@ export function hydratePrTemplateBody({
   body = removeSectionByHeading(body, '独立审查与故障注入')
   const sectionUpdates = [
     [['变更摘要', '改了什么', '变更说明', '改动说明', /^(?:summary|description|overview|what(?:\s+changed)?|changes)$/i], summaryText],
-    [['关联 Issue 与文档', /^(?:related\s+issues?\s*(?:&|and)\s*docs?)$/i], `${fixesLine}\n- 关联文档：${docSummary}`],
-    [['关联 Issue', /^(?:related\s+issues?|issues?|linked\s+issues?)$/i], fixesLine],
+    [['关联 Issue 与文档', /^(?:related\s+issues?\s*(?:&|and)\s*docs?)$/i], issueAndDocsBlock],
+    [['关联 Issue', /^(?:related\s+issues?|issues?|linked\s+issues?)$/i], issueLines],
     [['改动理由', '为什么', /^(?:motivation|why|background|context|rationale)$/i], whyText],
     [['实现依据', /^(?:design|implementation|approach)$/i], basisText],
     [['影响面、风险与回滚方式', /^(?:impact,?\s*risk\s*(?:&|and)\s*rollback)$/i], [riskLines, rollbackText].filter(Boolean).join('\n')],
@@ -569,7 +573,7 @@ export function hydratePrTemplateBody({
   if (matchedCount === 0) {
     const fallbackAppend = [
       `## ${PR_SECTION_TITLES.summary}`, '', summaryText,
-      '', `## ${PR_SECTION_TITLES.issues}`, '', fixesLine,
+      '', `## ${PR_SECTION_TITLES.issues}`, '', issueAndDocsBlock,
       '', `## ${PR_SECTION_TITLES.verify}`, '', verifyText,
       ...(cleanRawBody ? ['', cleanRawBody] : []),
     ].join('\n')

@@ -299,7 +299,7 @@ export function registerStageBLoopCases(cases) {
         }, await resolveRepoRoots(revWt))
         if (revCode !== 0) return `review record 失败：${revCode}`
 
-        mergeRes = await handleMerge({ task: 'issue-1', json: true }, roots)
+        mergeRes = await handleMerge({ task: 'issue-1', agent: 'rev-b3', json: true }, roots)
         if (mergeRes.exitCode !== 0) return `local-only merge 失败：${mergeRes.exitCode}`
       } finally {
         process.stdout.write = origOut
@@ -571,9 +571,9 @@ export function registerStageBLoopCases(cases) {
         gitSync(ledgerDir, ['worktree', 'add', '--detach', revWtM2, m2.verifiedHead])
         await handleReviewRecord({ task: 'm2', verdict: 'pass', 'reviewer-id': 'rev-m2', 'review-token': tok, evidence: 'ok', json: true }, await resolveRepoRoots(revWtM2))
 
-        const blkUnknown = await handleMerge({ task: 'm2', json: true, _ghProbe: makeProbe('unknown', false), _ghClient: makeProbe('unknown', false).client }, lRoots)
+        const blkUnknown = await handleMerge({ task: 'm2', agent: 'rev-m2', json: true, _ghProbe: makeProbe('unknown', false), _ghClient: makeProbe('unknown', false).client }, lRoots)
         if (blkUnknown.exitCode !== 3) return `checks.bucket=unknown 未阻断 merge：${blkUnknown.exitCode}`
-        const okAlready = await handleMerge({ task: 'm2', json: true, _ghProbe: makeProbe('pass', true), _ghClient: makeProbe('pass', true).client }, lRoots)
+        const okAlready = await handleMerge({ task: 'm2', agent: 'rev-m2', json: true, _ghProbe: makeProbe('pass', true), _ghClient: makeProbe('pass', true).client }, lRoots)
         if (okAlready.exitCode !== 0) return `mergePr 超时重跑 alreadyMerged 续尾失败：${okAlready.exitCode}`
         const cIdx = seqCalls.indexOf('comment:15')
         const xIdx = seqCalls.indexOf('close:15')
@@ -631,14 +631,14 @@ export function registerStageBLoopCases(cases) {
         if (revCode !== 0) return `review record 失败：${revCode}`
 
         // 远端还没合：现场取回并核验，four 态判定说没合就必须阻断。
-        const blk = await handleMerge({ task: 'bare-merge', json: true }, roots)
+        const blk = await handleMerge({ task: 'bare-merge', agent: 'rev-bare', json: true }, roots)
         if (blk.exitCode !== 3 || blk.code !== 'BLOCKED_REMOTE_NOT_MERGED') {
           return `generic-git 远端未合并未按 3 阻断：${JSON.stringify(blk)}`
         }
         // 在远端真的合一次：把分支推成 main（快进合并），远端引用随即变化。
         const mergeBranch = lg0.branch
         gitSync(wtAbs, ['push', '-q', 'origin', `${mergeBranch}:main`])
-        const okMerge = await handleMerge({ task: 'bare-merge', json: true }, roots)
+        const okMerge = await handleMerge({ task: 'bare-merge', agent: 'rev-bare', json: true }, roots)
         if (okMerge.exitCode !== 0) return `远端已合并后 merge 仍未放行：${JSON.stringify(okMerge)}`
         const lgAfter = readTaskLedger(workDir, 'bare-merge')
         const closedIss = getLocalIssue({ mainRoot: workDir, number: 1 })

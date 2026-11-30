@@ -54,8 +54,10 @@ import { detectReentry, scanProjectStaticFacts } from './lib/survey-scan.mjs'
 import { computeExplorationStrategy } from './lib/survey-plan.mjs'
 import {
   flushAndExit,
+  formatEngineCommand,
   githubRepoPath,
   isMainModule,
+  quoteCliArg,
   readJsonSafe,
   readTextSafe,
   samePath,
@@ -75,12 +77,13 @@ export function computeArtifactPlan(facts) {
   const kit = facts?.kit ?? {}
   const reentry = facts?.reentry ?? {}
   const isEmpty = maturity === 'empty' || ((scale.totalFiles ?? 0) === 0 && (git.commits ?? 0) === 0)
+  const qt = quoteCliArg(facts?.target?.path || '.')
   const items = []
 
   // 1. 写前仓外快照
   items.push(isEmpty
     ? { id: 'pre-backup', artifact: '写前仓外 .zip 快照', status: '空目录（无需快照）', action: 'skip', detail: '空白目录无现有文件，直接初始化即可' }
-    : { id: 'pre-backup', artifact: '写前仓外 .zip 快照', status: '待创建', action: 'snapshot', detail: '写任何治理文件前先执行 `node scripts/backup.mjs create <目录> --label pre-forge`' })
+    : { id: 'pre-backup', artifact: '写前仓外 .zip 快照', status: '待创建', action: 'snapshot', detail: `写任何治理文件前先执行 \`${formatEngineCommand('backup.mjs', ['create', qt, '--label', 'pre-forge'])}\`` })
 
   // 2. Git 基线
   if (git.available === false) {
@@ -185,7 +188,7 @@ export function computeArtifactPlan(facts) {
         artifact: 'AGENTS.md',
         status: `已有手写契约（未纳入受管区间）${extraNote}`,
         action: 'upgrade',
-        detail: `保留全部既有手写正文与规则，运行 \`node scripts/compose-agents.mjs . --upgrade\` 无损追加缺失受管区间（Dev Profile / 意图路由等）${otherNote}`,
+        detail: `保留全部既有手写正文与规则，运行 \`${formatEngineCommand('compose-agents.mjs', [qt, '--upgrade'])}\` 无损追加缺失受管区间（Dev Profile / 意图路由等）${otherNote}`,
       })
     } else {
       items.push(driftReasons.length > 0

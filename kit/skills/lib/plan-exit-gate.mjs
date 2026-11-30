@@ -37,6 +37,7 @@ import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { critiqueTextFingerprint, evaluateCritiqueOverride, parseCritiqueStamp, readPlanCritiqueEntrySync } from './critique-rounds.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { analyzePendingDecisions, planModeErrors } from './pending-decisions.mjs'
+import { INERT_PLAN_STATUSES } from './plan-index.mjs'
 
 /** 阻断码与退出码：与 `flow-inspect.mjs` 的 `EXIT_POLICY_BLOCK` 同义。 */
 export const PLAN_EXIT_BLOCK_CODE = 'BLOCKED_PLAN_NOT_READY'
@@ -68,8 +69,6 @@ const READY_STATUS = Object.freeze({
  * `Case 4` 则明确要求 SPEC 经独立 Critique 后由人 `approve`，那时 `approved` 就该是 `true`。
  */
 const APPROVAL_REQUIRED = Object.freeze({ 3: false, 4: true })
-/** 已作废的文档不参与判定：它们已经不代表当前规划。 */
-const INERT_STATUS = new Set(['superseded', 'dropped'])
 
 function normalizeStatus(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : ''
@@ -412,7 +411,7 @@ function evaluateDoc(doc, { requireApproval = true, warnings = null } = {}) {
 
   const data = doc.data ?? {}
   const status = normalizeStatus(data.status)
-  if (INERT_STATUS.has(status)) {
+  if (INERT_PLAN_STATUSES.has(status)) {
     reasons.push({
       code: PLAN_EXIT_BLOCK_CODE,
       file: doc.rel,

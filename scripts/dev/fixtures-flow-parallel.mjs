@@ -292,7 +292,7 @@ cases.push(['flow batch plan/disjoint(I68)/merge-queue/resume-session 并行调�
     writeFileSync(join(dir, 'src/b.mjs'), 'export const b = "main-drift"\n')
     gitCommitFast(dir, 'main drift on b', { updateOnly: true })
 
-    const mq = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['batch', 'merge-queue', '--tasks', 'ta,tb', '--json'], { cwd: dir })
+    const mq = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['batch', 'merge-queue', '--tasks', 'ta,tb', '--agent', 'rev-a', '--json'], { cwd: dir })
     if (mq.status === 0) return `存在冲突任务 tb 的合并队列不应全绿：${mq.stdout}`
     const mqJson = JSON.parse(mq.stdout)
     if (mqJson.processed?.[0]?.status !== 'merged' || mqJson.processed?.[1]?.status !== 'rework' || !mqJson.processed?.[1]?.baseDrifted) {

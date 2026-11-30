@@ -12,9 +12,9 @@ import { join } from 'node:path'
 
 import { truncateAtSemanticBoundary } from './collab-render.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
-import { containsHomedirLeak, posixPath, readTextSafe, stripHomedirLeaks } from './git-core.mjs'
+import { containsHomedirLeak, posixPath, readTextSafe } from './git-core.mjs'
 import { readGitConfigFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
-import { findHostAbsolutePathLeaks, scanLines, splitSections } from './markdown-scan.mjs'
+import { findHostAbsolutePathLeaks, redactHostAbsolutePaths, scanLines, splitSections } from './markdown-scan.mjs'
 import { buildIssueWebUrl, getHostingProvider, resolveRemoteTarget } from './platform-registry.mjs'
 import { isProfileExplicitNone, parseAgentsProfile } from './profile.mjs'
 
@@ -24,11 +24,9 @@ export const FIXTURE_OR_TEST_FILE_RE = /(?:^|\/)(?:fixtures(?:-[^/]+)?\.[^/]+|in
 const PURE_DOC_EXT_RE = /\.(?:md|mdx|txt|rst|adoc|asciidoc)$/i
 const VALID_ALNUM_IDENT_RE = /^[A-Za-z0-9_-]{3,24}$/
 const ISSUE_WEB_URL_SLUG_RE = /^https?:\/\/[^/\s]+\/(.+?)\/(?:-\/)?issues\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i
-const WIN_ABS_PATH_INLINE_RE = /(?:file:\/\/\/)?[A-Za-z]:[\\/][^\s`'"()<>[\]{}]+/g
-const POSIX_HOME_TMP_INLINE_RE = /(?:file:\/\/\/)?\/(?:Users|home|private\/tmp|tmp|var\/folders)\/[^\s`'"()<>[\]{}]+/g
 
 /** 冻结无嵌套系统附注前缀表（覆写与多轮幂等合并的唯一剥离契约，严禁包含敏感占位词）。 */
-export const SELFCHECK_NOTE_PREFIX_RE = /（(?:已实证|已同步|已补\/更新|已归档|静态扫描|检出疑似|Case\s+\d+|已完成|待归档|本次纯文档改动|当前仓库|当前场景不适用|静态卫生校验|视觉实证已附|视觉实证已录|视觉实证阻塞|视觉实证待核|故障注入不适用|故障注入已完成|故障注入待核|单向门已核|单向门待核)[^）]*）\s*$/
+export const SELFCHECK_NOTE_PREFIX_RE = /（(?:已实证|已同步|已补\/更新|已归档|静态扫描|检出疑似|Case\s+\d+|已完成|待归档|本次纯文档改动|当前仓库|当前场景不适用|静态卫生校验|视觉实证已附|视觉实证已录|视觉实证阻塞|视觉实证待核|故障注入不适用|故障注入已完成|故障注入待核|待独立审查执行并自动回勾|独立审查已验证必红并干净还原|单向门已核|单向门待核)[^）]*）\s*$/
 
 /** 截断展示文件列表并标注总数（单源供 PR 正文与自查复用）。 */
 export function formatFileSample(list, limit = 3, unit = '项') {
@@ -78,12 +76,6 @@ function balanceInlineBackticks(str) {
   return out
 }
 
-function redactPathToken(match) {
-  const segs = String(match ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
-  const last = (segs[segs.length - 1] ?? '').replace(/[,，。、;；:：]+$/, '')
-  return last && !/^[A-Za-z]:$/.test(last) ? `.../${last}` : '...'
-}
-
 /**
  * 外部工单标题 E3 全量卫生清洗（防御宿主机路径、孤立反引号、控制字符、HTML 注释与未闭合标签）：
  * - 无论长短一律配平行内反引号；
@@ -107,15 +99,9 @@ export function sanitizeRichIssueTitle(rawTitle, { maxTitleLen = 80 } = {}) {
     .trim()
   if (!s) return ''
 
-  if (containsHomedirLeak(s) || findHostAbsolutePathLeaks(s).length > 0) {
-    s = stripHomedirLeaks(s)
-      .replace(WIN_ABS_PATH_INLINE_RE, redactPathToken)
-      .replace(POSIX_HOME_TMP_INLINE_RE, redactPathToken)
-      .replace(/\s+/g, ' ')
-      .trim()
-    if (!s || containsHomedirLeak(s) || findHostAbsolutePathLeaks(s).length > 0) {
-      return ''
-    }
+  s = redactHostAbsolutePaths(s, { includeAnyWinDrive: true }).replace(/\s+/g, ' ').trim()
+  if (!s || containsHomedirLeak(s) || findHostAbsolutePathLeaks(s).length > 0) {
+    return ''
   }
 
   // 路径脱敏完成后再折叠残余字面量换行，防止 Windows 盘符路径内以 \r/\n 开头的目录段被提前拆碎。
@@ -155,6 +141,7 @@ export function formatRichIssueRef({
   keyword = '',
   crossRepoSlug = null,
   maxTitleLen = 80,
+  preferExplicitTitle = false,
 } = {}) {
   const num = Number(number)
   const hasNum = Number.isInteger(num) && num > 0
@@ -185,7 +172,7 @@ export function formatRichIssueRef({
   })
   const safeTitle = sanitizeRichIssueTitle(title, { maxTitleLen })
 
-  if (provider?.unfurlsBareIssueUrl === true) {
+  if (provider?.unfurlsBareIssueUrl === true && !preferExplicitTitle) {
     if (webUrl) return cleanKw ? `${cleanKw} ${webUrl}` : webUrl
     if (safeTitle) return `${prefix}（${safeTitle}）`
     return prefix
@@ -212,6 +199,7 @@ export function formatRichIssueRefList(issues = [], {
   keyword = '',
   separator = ', ',
   maxTitleLen = 80,
+  preferExplicitTitle = false,
 } = {}) {
   if (!Array.isArray(issues) || issues.length === 0) return ''
   const ctxMap = new Map()
@@ -259,6 +247,7 @@ export function formatRichIssueRefList(issues = [], {
       apiBaseUrl: obj.apiBaseUrl ?? effApiBase,
       keyword: kw,
       maxTitleLen,
+      preferExplicitTitle,
     })
     if (formatted) out.push(formatted)
   }
@@ -454,7 +443,8 @@ function appendSystemNote(label, noteBody) {
 export function checklistItemKey(line) {
   const m = /^(\s*[-*]\s+)\[([ xX])\]\s+(.+)$/.exec(line)
   if (!m) return null
-  const label = m[3].replace(SELFCHECK_NOTE_PREFIX_RE, '').trim()
+  const rawLabel = m[3].replace(SELFCHECK_NOTE_PREFIX_RE, '').trim()
+  const label = rawLabel === '高风险两阶段故障注入自查' ? '高风险两阶段故障注入' : rawLabel
   return { prefix: m[1], checked: m[2].toLowerCase() === 'x', label, raw: line }
 }
 
@@ -534,14 +524,14 @@ function buildDynamicAxisItems(s) {
     }
   }
   if (s.faultRequired) {
-    const label = '高风险两阶段故障注入自查'
+    const label = '高风险两阶段故障注入'
     if (s.isDocsOnlyChange || (s.repoCaps.smokeExplicitNone && !s.repoCaps.hasTestSuiteConfigured)) {
       const reason = s.isDocsOnlyChange ? '本次纯文档改动无运行态注入点' : 'smoke-verify 为 none 且未配置测试套件'
       items.push(`- [x] ${appendSystemNote(label, `故障注入不适用：${reason}`)}`)
     } else if (s.ledger?.faultRecord?.restoredAt) {
-      items.push(`- [x] ${appendSystemNote(label, `故障注入已完成：已验证必红并干净还原 @ ${s.ledger.faultRecord.restoredAt}`)}`)
+      items.push(`- [x] ${appendSystemNote(label, `独立审查已验证必红并干净还原 @ ${s.ledger.faultRecord.restoredAt}`)}`)
     } else {
-      items.push(`- [ ] ${appendSystemNote(label, '故障注入待核：请完成两阶段注入验证并确认工作区还原')}`)
+      items.push(`- [ ] ${appendSystemNote(label, '待独立审查执行并自动回勾')}`)
     }
   }
   if (s.isOneWay) {
@@ -754,4 +744,29 @@ export function mergeSelfCheckSection(existingSecText, freshSecText) {
     out.push(...existingExtras)
   }
   return out.join('\n').trimEnd()
+}
+
+/** 独立审查完成故障注入还原后，原地回勾 PR `## 自查` 节中的故障注入条目（围栏感知，不触碰其他自查项）。 */
+export function syncFaultInjectionSelfCheckLine(existingBody, restoredAt) {
+  const src = String(existingBody ?? '')
+  const ts = String(restoredAt ?? '').trim()
+  if (!src || !ts) return { body: src, changed: false }
+  const { head, sections } = splitSections(src)
+  if (sections.length === 0) return { body: src, changed: false }
+  let changed = false
+  const targetLine = `- [x] ${appendSystemNote('高风险两阶段故障注入', `独立审查已验证必红并干净还原 @ ${ts}`)}`
+  const nextSections = sections.map((sec) => {
+    const title = sec.heading.replace(/^##\s+/, '').trim()
+    if (!/^(?:自查|提交前自查|self[- ]?check|checklist)$/i.test(title)) return sec.text
+    const lines = scanLines(sec.text).map((info) => {
+      if (info.inFence) return info.raw
+      const parsed = checklistItemKey(info.line)
+      if (!parsed || parsed.label !== '高风险两阶段故障注入' || parsed.checked) return info.raw
+      changed = true
+      return targetLine
+    })
+    return lines.join('\n')
+  })
+  if (!changed) return { body: src, changed: false }
+  return { body: [head.trimEnd(), ...nextSections.map((s) => s.trimEnd())].filter(Boolean).join('\n\n'), changed: true }
 }

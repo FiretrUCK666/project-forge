@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { applyRadarCurrentOverlap, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
-import { slugify } from '../../lib/docs.mjs'
+import { parseDocFilename, slugify } from '../../lib/docs.mjs'
 import {
   canonicalPath, detectCommitStyle, detectInProgressGitOp, ensureWorktreesIgnored,
   gitRun, gitRunBuffer, gitStatusPorcelainZ, parseWorktreeListPorcelain, posixPath,
@@ -278,12 +278,13 @@ export async function handleStart(opts, roots) {
   const wantCreateIssue = Boolean(opts['create-issue'])
   const flagErr = validateStartIssueFlags(opts, linkedIssues)
   if (flagErr.blocked) return emitBlockedStart(opts, flagErr)
-  const prelimTaskId = opts.task ?? (opts.slug ? slugify(opts.slug) : (linkedIssues[0] ? `issue-${linkedIssues[0]}` : (prNumber ? `pr-${prNumber}` : null)))
+  const docSlugHint = [opts.spec, opts.todo, opts.prd].filter(Boolean).map((p) => parseDocFilename(String(p))?.slug).find(Boolean) ?? null
+  const prelimTaskId = opts.task ?? (opts.slug ? slugify(opts.slug) : (docSlugHint ? slugify(docSlugHint) : (linkedIssues[0] ? `issue-${linkedIssues[0]}` : (prNumber ? `pr-${prNumber}` : null))))
   if (!prelimTaskId && !wantCreateIssue) {
     throw new Error('start 需要传 --task <taskId>（或提供 --slug / --issue / --pr / --external-pr / --create-issue）')
   }
-  if (wantCreateIssue && !opts.task && !opts.slug && !opts.title) {
-    throw new Error('start --create-issue 需要至少提供 --title "<标题>"、--slug <slug> 或 --task <taskId>')
+  if (wantCreateIssue && !opts.task && !opts.slug && !opts.title && !opts.spec && !opts.todo && !opts.prd) {
+    throw new Error('start --create-issue 需要至少提供 --title "<标题>"、--slug <slug>、--task <taskId> 或 --spec/--todo/--prd <文档路径>')
   }
 
   const caseType = opts.case !== undefined ? Number(opts.case) : 3

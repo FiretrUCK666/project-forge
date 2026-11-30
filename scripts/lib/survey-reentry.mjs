@@ -12,6 +12,7 @@ import * as protocol from './protocol.mjs'
 const { discoverKitSkills, hasRealContent } = protocol
 import { DEFAULT_KIT_SKILLS_DIR, discoverCustomSkillsWithMirrors, listCustomContainers } from '../../kit/skills/lib/skill-discovery.mjs'
 import { isManagedPlanDoc } from '../../kit/skills/lib/doc-frontmatter.mjs'
+import { scanLines } from '../../kit/skills/lib/markdown-scan.mjs'
 
 export { isManagedPlanDoc }
 import {
@@ -27,7 +28,7 @@ import {
   isJunkFile,
 } from './survey-ecosystem.mjs'
 
-const PF_MANIFEST_REL = protocol.PF_MANIFEST_REL ?? '.agents/skills/.pf-manifest.json'
+const { PF_MANIFEST_REL } = protocol
 
 function scanManagedSkillDir(baseRel, root) {
   const full = join(root, baseRel)
@@ -444,21 +445,17 @@ const RUNNER_TO_ECOSYSTEM = [
 ]
 
 function extractProfileAndBuildCommands(agentsText) {
-  const lines = String(agentsText ?? '').replace(/\r\n/g, '\n').split('\n')
-  const hasHeadings = lines.some((l) => /^##\s+/.test(l))
+  const scanned = scanLines(String(agentsText ?? '').replace(/\r\n/g, '\n'))
+  const hasHeadings = scanned.some((info) => !info.inFence && info.heading?.level === 2)
   const cmds = []
   let inRelevant = !hasHeadings
-  let inFence = false
-  for (const line of lines) {
-    if (/^##\s+/.test(line)) {
-      inRelevant = /^##\s+(?:Dev Profile|环境与构建验证|构建与验证|构建与测试)/i.test(line.trim())
-      inFence = false
+  for (const info of scanned) {
+    if (!info.inFence && /^##\s+/.test(info.line)) {
+      inRelevant = /^##\s+(?:Dev Profile|环境与构建验证|构建与验证|构建与测试)/i.test(info.line.trim())
       continue
     }
-    if (!inRelevant) continue
-    if (/^```/.test(line.trim())) { inFence = !inFence; continue }
-    if (!inFence) continue
-    const code = line.replace(/(?:^|\s)#.*$/, '').trim()
+    if (!inRelevant || !info.inFence || info.fenceEvent) continue
+    const code = info.line.replace(/(?:^|\s)#.*$/, '').trim()
     if (!code || code.startsWith('#')) continue
     cmds.push(code)
   }

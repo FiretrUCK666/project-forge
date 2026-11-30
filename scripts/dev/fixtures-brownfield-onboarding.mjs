@@ -126,7 +126,7 @@ export function registerBrownfieldOnboardingCases(cases) {
       if (eq.status !== 0) return `equip 失败：${eq.stderr}`
       const rev = await reviewProject(foreignDir)
       const dpFinding = rev.results.find((r) => r.id === 'agents.handwritten-missing-dev-profile')
-      if (!dpFinding || dpFinding.level !== 'missing' || !dpFinding.title.includes('compose-agents.mjs . --upgrade')) {
+      if (!dpFinding || dpFinding.level !== 'missing' || !dpFinding.title.includes('compose-agents.mjs') || !dpFinding.title.includes('--upgrade')) {
         return `C2 review 未对 0 标记手写契约推荐 --upgrade：${JSON.stringify(dpFinding)}`
       }
 

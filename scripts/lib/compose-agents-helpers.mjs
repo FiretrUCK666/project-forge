@@ -18,8 +18,7 @@ import {
   regionBodySha,
 } from './agents-sections.mjs'
 
-const { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, LIKELY_DEFAULT_BRANCHES, markerRegions, parseMarkers } = protocol
-const PF_MANIFEST_REL = protocol.PF_MANIFEST_REL ?? '.agents/skills/.pf-manifest.json'
+const { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, LIKELY_DEFAULT_BRANCHES, PF_MANIFEST_REL, markerRegions, parseMarkers } = protocol
 const HERE = dirname(fileURLToPath(import.meta.url))
 
 /**

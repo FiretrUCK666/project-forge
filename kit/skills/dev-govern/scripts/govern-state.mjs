@@ -22,6 +22,7 @@ import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { formatDeEntropyPoolLines } from '../../lib/entropy-signals.mjs'
 import { formatCoordinatorRehydrationBlock } from '../../lib/session-orient.mjs'
 import { appendGovernSignal, inferSignalModule, readSignalsJsonl, resolveGovernStateDir } from '../../lib/signals.mjs'
+import { formatFlowStartCommand } from '../../lib/workflow-helpers.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, readTextStrictInfo } from './govern-checks.mjs'
 
 export { applyIssuesToBackend, buildIssues, readSignalsJsonl, resolveGovernStateDir }
@@ -541,8 +542,13 @@ export function buildGovernNextSteps({ mode, opts, mainRoot, cluster, devProfile
       nextSteps.push('L3 cross-module/boundary debt detected: run `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --touches-contract --summary "Governance L3 refactor"` before structural split.')
     }
     if (skills.has('dev-flow')) {
-      const todoFlag = opts.writeTodo && plan?.todoRel ? ` --todo "${plan.todoRel}"` : ''
-      nextSteps.push(`Review remediation batches above; run \`--execute\` or start an isolated flow task: \`node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${plan?.taskId ?? 'govern-remediation'} --case ${plan?.hasL3Debt ? 4 : 3} --slug govern-remediation${todoFlag}\``)
+      const startCmd = formatFlowStartCommand({
+        taskId: plan?.taskId ?? 'govern-remediation',
+        caseType: plan?.hasL3Debt ? 4 : 3,
+        slug: 'govern-remediation',
+        todo: opts.writeTodo && plan?.todoRel ? plan.todoRel : null,
+      })
+      nextSteps.push(`Review remediation batches above; run \`--execute\` or start an isolated flow task: \`${startCmd}\``)
     } else {
       nextSteps.push('Review remediation batches above; create a feature branch (`git switch -c fix/govern`) and resolve batch by batch.')
     }

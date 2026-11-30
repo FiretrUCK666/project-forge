@@ -6,30 +6,34 @@
  */
 
 import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join, posix, resolve } from 'node:path'
+import { dirname, join, posix, relative, resolve } from 'node:path'
 
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { COMMON_SKIP_DIRS, isInsideDir, isMacOsJunkPath, posixPath, readTextSafe } from './git.mjs'
 import { extractHeadingSlugs, findFrontmatterEndLine, scanLines, slugifyHeading } from './markdown-scan.mjs'
 import { PLATFORM_TEMPLATE_DOC_RE } from './platform-registry.mjs'
+import { parseAgentsDocLists, readDecisionMap } from './profile-sniffer-packages.mjs'
 
 export const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\/(?:prd|specs|todo|archive|release-notes|bugs|test-cases)\/|templates\/|\.worktrees\/|\.agents\/|\.git\/|node_modules\/)/i
 const ENTRY_DOC_RE = /^(?:(?:.+\/)?AGENTS\.md|README(?:\.[a-z0-9_-]+)?\.mdx?)$/i
 const NON_GOVERNED_STANDARD_RE = /^(?:CONTRIBUTING(?:\.[a-z0-9_-]+)?|RELEASING(?:\.[a-z0-9_-]+)?|LICENSE(?:\.[a-z0-9_-]+)?|CODE_OF_CONDUCT|SECURITY_ADVISORY)\.mdx?$/i
 const CHANGELOG_DOC_RE = /(?:^|\/)CHANGELOG(?:\.[a-z0-9_-]+)?\.mdx?$/i
-const TRANSLATED_DOCS_DIR_RE = /^docs\/(?:(?:zh|en|ja|ko|fr|de|es|pt|ru|it|nl|pl|tr|vi|th|ar|hi|uk|cs|sv|da|fi|he|el|ro|hu|bg|ca|ms|bn|fa)(?:[-_][A-Za-z0-9]{2,4})?|[a-z]{2}[-_][A-Za-z]{2,4})\//i
+export const TRANSLATED_DOCS_DIR_RE = /^docs\/(?:(?:zh|en|ja|ko|fr|de|es|pt|ru|it|nl|pl|tr|vi|th|ar|hi|uk|cs|sv|da|fi|he|el|ro|hu|bg|ca|ms|bn|fa)(?:[-_][A-Za-z0-9]{2,4})?|[a-z]{2}[-_][A-Za-z]{2,4})\//i
 const TEMPLATE_OR_KIT_DOC_RE = /^kit\/skills\/(?:templates\/|[^/]+\/SKILL\.md$)/i
 const TEST_DOC_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|fixtures|test-case|test-cases|bugs)\//i
 const DIRECTORY_SCOPED_STEMS = new Set(['skill', 'readme', 'index', 'agents', 'changelog'])
 const MD_EXT_RE = /\.(?:md|mdx)$/i
 const SPEC_ARTIFACT_EXT_RE = /\.(?:md|mdx|ya?ml|json|proto|prisma|graphql|gql|sql|toml)$/i
+const CONTAINER_ABS_PATH_RE = /^\/(?:app|etc|var|usr|opt|tmp|proc)(?:\/|$)/i
+const CLASSPATH_URI_RE = /^classpath\*?:/i
+const IGNORED_LINK_DIR_RE = /^(?:\.\/)?(?:(?:dist|build|\.next|out|coverage|target)\/|\.(?:claude|cursor|codex|windsurf|gemini|vscode|idea|agents)\/)/i
 const MAX_GRAPH_FILE_BYTES = 512 * 1024
 
 function normRel(raw) {
   return posixPath(String(raw ?? '').trim()).replace(/^\.\//, '')
 }
 
-function decodeUriSafe(raw) {
+export function decodeUriSafe(raw) {
   try { return decodeURIComponent(raw) } catch { return raw }
 }
 
@@ -43,75 +47,6 @@ function simpleGlobToRegex(globPattern) {
 function normalizeAuthorityStem(relPath) {
   const base = posix.basename(normRel(relPath)).replace(/\.[a-z0-9_-]+$/i, '').toLowerCase()
   return base.replace(/[-_]?tdd$/i, 'tdd')
-}
-
-function stripWrapQuotes(val) {
-  const s = String(val ?? '').trim()
-  if ((s.startsWith('`') && s.endsWith('`')) || (s.startsWith('"') && s.endsWith('"')) || (s.startsWith('\'') && s.endsWith('\''))) {
-    return s.slice(1, -1).trim()
-  }
-  return s
-}
-
-function parseLocalDecisionMap(agentsText) {
-  const map = new Map()
-  const lines = String(agentsText ?? '').replace(/\r\n/g, '\n').split('\n')
-  let inSection = false
-  for (const line of lines) {
-    if (/^##\s+取舍(?:\s|$|[（(:：])/.test(line.trim())) { inSection = true; continue }
-    if (inSection && /^#{1,2}\s+/.test(line)) break
-    if (!inSection) continue
-    const t = line.trim()
-    if (!t || t.startsWith('<!--') || t.startsWith('>') || t.startsWith('```')) continue
-    const m = /^\s*(?:[-*]\s*)?`?([a-z][a-z0-9._-]*)`?\s*[:：]\s*(.*)$/.exec(line)
-    if (m) map.set(m[1], m[2].trim())
-  }
-  return map
-}
-
-function parseAgentsProfileDocLists(agentsText) {
-  const evergreenDocs = []
-  const nonGovernedDocs = []
-  const coupledPaths = []
-  const lines = String(agentsText ?? '').replace(/\r\n/g, '\n').split('\n')
-  let activeKey = null
-  let inCoupled = false
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (/^##\s+改哪看哪(?:\s|$|[（(:：])/.test(trimmed)) { inCoupled = true; continue }
-    if (inCoupled && /^##\s+/.test(trimmed)) inCoupled = false
-    if (inCoupled && trimmed.startsWith('|')) {
-      for (const m of trimmed.matchAll(/`([^`\n]+\.[a-z0-9_-]+)`/gi)) {
-        const p = normRel(m[1])
-        if (p && !p.includes('*') && !p.includes('<') && !/\s/.test(p)) coupledPaths.push(p)
-      }
-    }
-    if (/^(?:```|~~~)/.test(trimmed)) { activeKey = null; continue }
-    if (activeKey) {
-      if (/^[-*]\s+/.test(trimmed) && /^\s+[-*]/.test(line)) {
-        const item = stripWrapQuotes(trimmed.replace(/^[-*]\s+/, '').replace(/\s+#.*$/, ''))
-        if (item && !/^(?:none|\(none\)|null|n\/a|无|\(无\)|暂无|-|<[^>\n]+>)$/i.test(item)) {
-          (activeKey === 'evergreen' ? evergreenDocs : nonGovernedDocs).push(item)
-        }
-        continue
-      }
-      if (trimmed !== '' && !trimmed.startsWith('#')) activeKey = null
-      else continue
-    }
-    const kv = /^(?:[-*]\s+)?`?(evergreen-docs|non-governed-docs)`?\s*:\s*(.*)$/i.exec(trimmed)
-    if (!kv) continue
-    const key = kv[1].toLowerCase() === 'evergreen-docs' ? 'evergreen' : 'nonGoverned'
-    const rawVal = kv[2].replace(/(?:^|\s)#.*$/, '').trim()
-    if (!rawVal) activeKey = key
-    else if (!/^(?:none|\(none\)|null|n\/a|无|\(无\)|暂无|-)$/i.test(stripWrapQuotes(rawVal))) {
-      const inner = rawVal.startsWith('[') && rawVal.endsWith(']') ? rawVal.slice(1, -1) : rawVal
-      for (const part of inner.split(/[,，]/)) {
-        const item = stripWrapQuotes(part)
-        if (item && !/^(?:none|null|<[^>\n]+>)$/i.test(item)) (key === 'evergreen' ? evergreenDocs : nonGovernedDocs).push(item)
-      }
-    }
-  }
-  return { evergreenDocs, nonGovernedDocs, coupledPaths }
 }
 
 function walkRepoActiveFiles(repoRoot, transientRe) {
@@ -139,7 +74,7 @@ function walkRepoActiveFiles(repoRoot, transientRe) {
   return { files: out, walkedDirs }
 }
 
-function detectVitePressRoots(repoRoot) {
+export function detectVitePressRoots(repoRoot) {
   const roots = new Set()
   for (const cfgRel of [
     '.vitepress/config.mjs', '.vitepress/config.js', '.vitepress/config.ts', '.vitepress/config.mts',
@@ -158,6 +93,39 @@ function detectVitePressRoots(repoRoot) {
   }
   if (existsSync(join(repoRoot, 'docs'))) roots.add('docs')
   return [...roots]
+}
+
+/** 解析 Markdown 相对链接目标存在性（支持 VitePress 根路由及 `.github/*.md` 仓库根目录回退；排除无扩展名站内路由、构建产物与隐藏代理目录）。 */
+export function markdownTargetExists(repoRoot, fromFileAbs, decoded, vitePressRoots = []) {
+  const normDecoded = posixPath(String(decoded ?? '')).trim()
+  if (!normDecoded) return true
+  if (CLASSPATH_URI_RE.test(normDecoded) || CONTAINER_ABS_PATH_RE.test(normDecoded) || IGNORED_LINK_DIR_RE.test(normDecoded)) return true
+  if (normDecoded.startsWith('/')) {
+    const route = normDecoded.replace(/^\/+/, '').replace(/\/+$/, '')
+    if (!route || IGNORED_LINK_DIR_RE.test(route)) return true
+    const candidates = [route, `${route}.md`, `${route}/index.md`]
+    if (/\.html$/i.test(route)) {
+      const stem = route.replace(/\.html$/i, '')
+      candidates.push(`${stem}.md`, `${stem}/index.md`)
+    }
+    for (const vpRoot of ['', ...vitePressRoots]) {
+      const prefix = vpRoot ? `${vpRoot}/` : ''
+      for (const c of candidates) if (c && existsSync(join(repoRoot, `${prefix}${c}`))) return true
+    }
+    return !/\.[A-Za-z0-9]{1,8}$/.test(route)
+  }
+  if (existsSync(resolve(dirname(fromFileAbs), decoded))) return true
+  if (/\.html$/i.test(decoded) && existsSync(resolve(dirname(fromFileAbs), decoded.replace(/\.html$/i, '.md')))) return true
+  const fromRel = posixPath(relative(repoRoot, fromFileAbs))
+  if (fromRel === '.github' || fromRel.startsWith('.github/')) {
+    const repoFallback = resolve(repoRoot, decoded)
+    if (isInsideDir(repoFallback, repoRoot) && existsSync(repoFallback)) return true
+    if (/\.html$/i.test(decoded)) {
+      const repoMdAlt = resolve(repoRoot, decoded.replace(/\.html$/i, '.md'))
+      if (isInsideDir(repoMdAlt, repoRoot) && existsSync(repoMdAlt)) return true
+    }
+  }
+  return false
 }
 
 function createCandidateResolver(repoRoot, fileSet = new Set(), walkedDirs = null) {
@@ -390,8 +358,10 @@ export function accountActiveDocs(repoRoot, options = {}) {
     }
   }
   const agentsText = options.agentsText ?? (readTextSafe(join(root, 'AGENTS.md')) ?? '')
-  const decisionMap = options.decisionMap ?? parseLocalDecisionMap(agentsText)
-  const localLists = parseAgentsProfileDocLists(agentsText)
+  const decisionMap = options.decisionMap ?? readDecisionMap(agentsText)
+  const localLists = (options.profile && Array.isArray(options.profile.nonGovernedDocs) && Array.isArray(options.profile.coupledPaths))
+    ? options.profile
+    : parseAgentsDocLists(agentsText)
   let rawFiles, walkedDirs = null
   if (Array.isArray(options.files) && options.files.length > 0) {
     rawFiles = options.files.map((f) => normRel(f?.rel ?? f)).filter(Boolean)

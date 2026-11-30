@@ -9,6 +9,7 @@ import { basename, dirname } from 'node:path'
 import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFilename } from './doc-frontmatter.mjs'
 import { posixPath } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 import { deriveMasterPrdBriefKey, sanitizeBriefKey, uniqClean } from './visual-brief-store.mjs'
 import { clipAtSemanticBoundary } from './visual-layout.mjs'
 
@@ -55,19 +56,18 @@ function parseScopeFilesFromFrontmatter(fmData) {
 
 function extractFileNotesFromTables(mdText) {
   const notes = new Map()
-  let inFence = false
   let tableHeader = null
-  const lines = String(mdText ?? '').split(/\r?\n/)
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i].trim()
-    if (/^(?:```|~~~)/.test(line)) { inFence = !inFence; tableHeader = null; continue }
-    if (inFence || !line.startsWith('|')) { tableHeader = null; continue }
+  const scanned = scanLines(String(mdText ?? '').replace(/\r\n/g, '\n'))
+  for (let i = 0; i < scanned.length; i += 1) {
+    if (scanned[i].inFence) { tableHeader = null; continue }
+    const line = scanned[i].line.trim()
+    if (!line.startsWith('|')) { tableHeader = null; continue }
     const cells = line.split('|').slice(1, -1).map((c) => c.trim())
     if (cells.length < 3) { tableHeader = null; continue }
     if (cells.every((c) => /^[-:\s]+$/.test(c))) continue
 
     // 表头驱动状态机：动态识别文件路径列、变更性质列与摘要职责列，兼容 3 列及 4+ 列变更表
-    const nextLine = (lines[i + 1] || '').trim()
+    const nextLine = (scanned[i + 1]?.line || '').trim()
     const isHeaderRow = nextLine.startsWith('|') && nextLine.split('|').slice(1, -1).every((c) => /^[-:\s]+$/.test(c.trim()))
     if (isHeaderRow || (!tableHeader && /^(?:模块|文件|路径|file|module|path)/i.test(cells[0]))) {
       let fileColIdx = cells.findIndex((c) => /(?:模块|文件|路径|file|module|path)/i.test(c))
@@ -132,20 +132,14 @@ function splitMarkdownSections(mdText) {
   const sections = []
   let curHeading = ''
   let curLines = []
-  let inFence = false
-  for (const rawLine of String(mdText ?? '').split(/\r?\n/)) {
-    if (/^\s*(?:```|~~~)/.test(rawLine)) {
-      inFence = !inFence
-      curLines.push(rawLine)
-      continue
-    }
-    const h = !inFence && /^(#{2,4})\s+(.+)$/.exec(rawLine.trim())
+  for (const info of scanLines(String(mdText ?? '').replace(/\r\n/g, '\n'))) {
+    const h = !info.inFence && /^(#{2,4})\s+(.+)$/.exec(info.line.trim())
     if (h) {
       if (curHeading || curLines.length > 0) sections.push({ heading: curHeading, lines: curLines })
       curHeading = h[2].trim()
       curLines = []
     } else {
-      curLines.push(rawLine)
+      curLines.push(info.line)
     }
   }
   if (curHeading || curLines.length > 0) sections.push({ heading: curHeading, lines: curLines })

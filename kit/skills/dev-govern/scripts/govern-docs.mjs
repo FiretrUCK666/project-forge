@@ -11,46 +11,29 @@ import { dirname, join, resolve } from 'node:path'
 import { resolveAvailableSkills } from '../../lib/cli.mjs'
 import { extractContractClaims, parseCommandCwdAndTargets } from '../../lib/doc-facts.mjs'
 import { stripDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
+import { TRANSLATED_DOCS_DIR_RE, decodeUriSafe, detectVitePressRoots, markdownTargetExists } from '../../lib/doc-graph.mjs'
 import {
   buildDocFilename, checkMermaidLabelWidth, docDateTag, isManagedPlanDoc, parseDocFilename,
   parseDocFrontmatter, renderStandardDocTemplate,
 } from '../../lib/docs.mjs'
 import { gitRun, isMacOsJunkPath, posixPath, readJsonSafe } from '../../lib/git.mjs'
 import { collectAncestorsDagFast, readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
+import { scanLines } from '../../lib/markdown-scan.mjs'
 import { readDecisions, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import { CODE_EXT_RE, isDoNotEditPath, isTestOrFixtureFile, matchGlob } from '../../lib/static-gates.mjs'
 import { checkTddStructure } from '../../lib/tdd-structure.mjs'
-import { measureAgentsManagedBreakdown } from '../../lib/tool-owned.mjs'
+import { PF_MANIFEST_REL, measureAgentsManagedBreakdown } from '../../lib/tool-owned.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, addFinding, readTextStrictInfo } from './govern-checks.mjs'
 import {
-  checkEvergreenAuthorityDocs, discoverCodeModules, discoverEvergreenAuthorityDocs, markdownTargetExists,
+  checkEvergreenAuthorityDocs, discoverCodeModules, discoverEvergreenAuthorityDocs,
 } from './govern-evergreen.mjs'
 
 export { discoverEvergreenAuthorityDocs }
 
 const REPO_PATH_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|ps1|rs|go|java|kt|cs|json|ya?ml|toml|lock|txt|cfg|ini|md)$/i
-const TRANSLATED_DOCS_DIR_RE = /^docs\/(?:(?:zh|en|ja|ko|fr|de|es|pt|ru|it|nl|pl|tr|vi|th|ar|hi|uk|cs|sv|da|fi|he|el|ro|hu|bg|ca|ms|bn|fa)(?:[-_][A-Za-z0-9]{2,4})?|[a-z]{2}[-_][A-Za-z]{2,4})\//i
 
 export function isTranslatedDocPath(rel) {
   return TRANSLATED_DOCS_DIR_RE.test(posixPath(String(rel ?? '')).replace(/^\.\//, ''))
-}
-
-function detectVitePressRoots(repoRoot) {
-  const roots = new Set()
-  for (const cfgRel of ['.vitepress/config.mjs', '.vitepress/config.js', '.vitepress/config.ts', '.vitepress/config.mts', 'docs/.vitepress/config.mjs', 'docs/.vitepress/config.js', 'docs/.vitepress/config.ts', 'docs/.vitepress/config.mts']) {
-    const abs = join(repoRoot, cfgRel)
-    if (!existsSync(abs)) continue
-    const baseRoot = cfgRel.startsWith('docs/') ? 'docs' : ''
-    const txt = readTextStrictInfo(abs)?.text ?? ''
-    const srcM = /\bsrcDir\s*:\s*['"]([^'"]+)['"]/.exec(txt)
-    if (srcM) {
-      const clean = posixPath(srcM[1]).replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
-      if (clean && clean !== '.') roots.add(baseRoot ? `${baseRoot}/${clean}` : clean)
-    }
-    roots.add(baseRoot || 'docs')
-  }
-  if (existsSync(join(repoRoot, 'docs'))) roots.add('docs')
-  return [...roots]
 }
 
 function isRootReadmeRel(rel) {
@@ -157,10 +140,6 @@ function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch
   }
 }
 
-function decodeUriSafe(raw) {
-  try { return decodeURIComponent(raw) } catch { return raw }
-}
-
 function checkMarkdownDeadLinks(repoRoot, files, findings, devProfile = null) {
   const vitePressRoots = detectVitePressRoots(repoRoot)
   for (const f of files) {
@@ -168,24 +147,11 @@ function checkMarkdownDeadLinks(repoRoot, files, findings, devProfile = null) {
     if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel) || isDoNotEditPath(f.rel, devProfile)) continue
     const info = readTextStrictInfo(f.full)
     if (!info?.text) continue
-    const lines = info.text.split('\n')
-    let fenceChar = ''
-    let fenceLen = 0
     let perFileCount = 0
 
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i]
-      const fm = /^\s*(`{3,}|~{3,})/.exec(line)
-      if (fm) {
-        const ch = fm[1][0]
-        const len = fm[1].length
-        if (!fenceChar) { fenceChar = ch; fenceLen = len }
-        else if (fenceChar === ch && len >= fenceLen) { fenceChar = ''; fenceLen = 0 }
-        continue
-      }
-      if (fenceChar) continue
-
-      const stripped = line.replace(/`+[^`\n]*`+/g, '')
+    for (const row of scanLines(info.text)) {
+      if (row.inFence) continue
+      const stripped = row.line.replace(/`+[^`\n]*`+/g, '')
       const candidates = []
       for (const m of stripped.matchAll(/!?\[[^\]]*\]\(([^)\n]+)\)/g)) candidates.push(m[1])
       const refM = /^\s*\[[^\]]+\]:\s*(\S+)/.exec(stripped)
@@ -203,12 +169,12 @@ function checkMarkdownDeadLinks(repoRoot, files, findings, devProfile = null) {
           perFileCount += 1
           if (perFileCount <= 15) {
             addFinding(findings, {
-              id: `docs.dead-link.${f.rel}:${i + 1}.${clean}`,
+              id: `docs.dead-link.${f.rel}:${row.index + 1}.${clean}`,
               category: 'docs',
               severity: 'medium',
               file: f.rel,
-              line: i + 1,
-              title: `Broken relative Markdown link in ${f.rel}:${i + 1} -> "${clean}"`,
+              line: row.index + 1,
+              title: `Broken relative Markdown link in ${f.rel}:${row.index + 1} -> "${clean}"`,
               action: `Fix or remove broken link "${clean}" in ${f.rel}.`,
             })
           }
@@ -263,15 +229,10 @@ async function checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, autho
     return parts.length >= 3 ? `${parts[0]}/${parts[1]}` : parts[0]
   }
 
-  const manifest = !scopeRel ? readJsonSafe(join(repoRoot, '.agents', 'skills', '.pf-manifest.json')) : null
+  const manifest = !scopeRel ? readJsonSafe(join(repoRoot, PF_MANIFEST_REL)) : null
   const hasManagedSkillsMirror = Boolean(
-    !scopeRel
-    && manifest
-    && typeof manifest === 'object'
-    && !Array.isArray(manifest)
-    && typeof manifest.files === 'object'
-    && manifest.files !== null
-    && !Array.isArray(manifest.files),
+    !scopeRel && manifest && typeof manifest === 'object' && !Array.isArray(manifest)
+    && typeof manifest.files === 'object' && manifest.files !== null && !Array.isArray(manifest.files),
   )
   const shouldSkipChurnFile = (rel) =>
     !CODE_EXT_RE.test(rel)

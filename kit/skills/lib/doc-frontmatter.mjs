@@ -7,6 +7,7 @@
 import { basename } from 'node:path'
 
 import { readTextSafe, writeAtomic } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 
 export const DOC_STANDARD_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)-(prd|spec|todo)\.md$/
 export const DOC_LEGACY_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)\.md$/
@@ -329,14 +330,13 @@ export function stripCritiqueMeta(text) {
   const volatileLineRe = /^(?:-\s+)?(?:Plan Critique|Status|Issue|PR|Updated|Branch|Owner|Related\s+(?:SPEC|PRD|Todo)|plan_critique|critique_anchors|critique_rounds|critique_override|critique_findings|updated|issue|pr|status|related_prd|related_spec|related_todo|approved|implemented|done_at|branch|owner)\s*:/i
   const volatileTableRowRe = /^\|\s*(?:当前状态|建单\s*\/\s*更新|创建\s*\/\s*更新|更新日期|Updated|分支\s*\/\s*基线|分支\s*\/\s*Issue\s*\/\s*PR|负责人\s*\/\s*(?:审批|内审状态)|内审状态|关联\s*Issue[^|]*|关联\s*PRD\s*\/\s*Todo|关联设计\s*\/\s*任务单|关联文档|归档时间)\s*\|/i
   const kept = []
-  let inFence = false
   let inImplNote = false
-  for (const rawLine of String(fm.body ?? norm).split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(rawLine)) inFence = !inFence
-    if (!inFence && /^##\s+实现说明\s*$/.test(rawLine.trim())) { inImplNote = true; continue }
-    if (!inFence && inImplNote && /^##\s+/.test(rawLine.trim())) inImplNote = false
-    if (inImplNote || volatileLineRe.test(rawLine.trim()) || (!inFence && volatileTableRowRe.test(rawLine.trim()))) continue
-    kept.push(inFence ? rawLine : rawLine.replace(/^(\s*-\s*)\[[xX]\](\s+C\d+\s*[:：])/, '$1[ ]$2'))
+  for (const info of scanLines(String(fm.body ?? norm))) {
+    const rawLine = info.line
+    if (!info.inFence && /^##\s+实现说明\s*$/.test(rawLine.trim())) { inImplNote = true; continue }
+    if (!info.inFence && inImplNote && /^##\s+/.test(rawLine.trim())) inImplNote = false
+    if (inImplNote || volatileLineRe.test(rawLine.trim()) || (!info.inFence && volatileTableRowRe.test(rawLine.trim()))) continue
+    kept.push(info.inFence ? rawLine : rawLine.replace(/^(\s*-\s*)\[[xX]\](\s+C\d+\s*[:：])/, '$1[ ]$2'))
   }
   const cleanBody = kept
     .join('\n')

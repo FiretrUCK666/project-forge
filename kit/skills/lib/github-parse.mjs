@@ -6,6 +6,7 @@
  */
 
 import { sha256Text } from './git.mjs'
+import { scanLines } from './markdown-scan.mjs'
 
 /** 解析评论正文中的所有 `<!-- pf-state:{...} -->` 状态标签。 */
 export function parsePfStateTags(body) {
@@ -49,13 +50,7 @@ export function computeWriteBackFingerprint(body, statePayload = {}) {
 export function parseBodyRelations(body) {
   const text = String(body ?? '')
   const out = { dependsOn: [], blocks: [], partOf: [], fixes: [], refs: [] }
-  const cleanLines = []
-  let inFence = false
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
-    if (/^\s*(?:```|~~~)/.test(line)) { inFence = !inFence; continue }
-    if (!inFence) cleanLines.push(line)
-  }
-  const clean = cleanLines.join('\n')
+  const clean = scanLines(text.replace(/\r\n/g, '\n')).filter((info) => !info.inFence).map((info) => info.line).join('\n')
   const displaySplitRe = /(?:\s+—|（)/
   const refTokenRe = /https?:\/\/[^/\s]+\/[^\s]+\/(?:-\/)?issues\/(\d+)(?:[/?#][^\s]*)?|#(\d+)/gi
   const extractNums = (re, bucket) => {

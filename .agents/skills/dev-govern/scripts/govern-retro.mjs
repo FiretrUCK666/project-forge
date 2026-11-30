@@ -23,6 +23,7 @@ import {
   computeSignalFingerprint, inferDefectClass, inferPyramidTier,
   readSignalsJsonl, resolveGovernStateDir,
 } from '../../lib/signals.mjs'
+import { PF_MANIFEST_REL } from '../../lib/tool-owned.mjs'
 import { AGENTS_MAX_BYTES } from './govern-checks.mjs'
 import { loadGovernState, recordGovernRetroCheckpoint, recordGovernSkip } from './govern-state.mjs'
 
@@ -35,7 +36,7 @@ const TIER2_COVERED_CLASSES = new Set([
 
 function isGeneratedSkillMirrorPath(rel) {
   const norm = posixPath(String(rel ?? '')).replace(/^\.\//, '')
-  return norm === '.agents/skills/.pf-manifest.json' || norm.startsWith('.agents/skills/')
+  return norm === PF_MANIFEST_REL || norm.startsWith('.agents/skills/')
 }
 
 function resolveEffectiveRetroModule(rf) {

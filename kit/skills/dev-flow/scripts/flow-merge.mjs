@@ -51,6 +51,7 @@ export { analyzeIssueClaimState, handleAbort, handleClaim, handleCleanup, handle
 export const MERGE_STALE_LABELS = Object.freeze([
   'planning', 'in-progress', 'in-review', 'changes-requested', 'needs-human-decision',
 ])
+const NON_MERGE_COORDINATOR_RE = /(?:^|[-_.])(?:coordinator|orchestrator|dispatcher|planner)(?:$|[-_.])/i
 
 async function removeLabelsBestEffort(backend, { repo = null, taskId = null, number, labels, isPr = false }) {
   for (const label of labels) {
@@ -457,13 +458,21 @@ export async function assertPreMergeGates({
   const normActor = (v) => String(v ?? '').trim().toLowerCase().replace(/^@/, '')
   const implementerSet = new Set(collectAllImplementerActors(ledger).map(normActor).filter(Boolean))
   const callerActor = normActor(opts['reviewer-id'] ?? opts.agent ?? opts.actor ?? opts.reviewer)
-  const allowSingleSessionSelf = resolveHostMode(opts) === 'single-session' && Boolean(opts['human-approved'])
-  const requiresReview = hasDevReview && (policy.independentReviewRequired || (policy.riskTier !== 'low' && (rounds.length > 0 || Boolean(ledger.lastReview))))
-  if (callerActor && !allowSingleSessionSelf && (requiresReview || (hasDevReview && Number(ledger.caseType ?? 3) >= 2) || Boolean(opts['reviewer-id'])) && implementerSet.has(callerActor)) {
-    return emitBlockedOutput({ opts, code: 'BLOCKED_SELF_MERGE', reason: `实施者（${callerActor}）禁止自合并自己实施或认领的任务，须由独立审查者或调度者执行 flow.mjs merge。`, exitCode: EXIT.FACT, extra: { actor: callerActor, taskId } })
+  let allowSingleSessionHuman = false
+  if (resolveHostMode(opts) === 'single-session' && Boolean(opts['human-approved'])) {
+    const reasonCheck = evaluateReleaseReason(opts.reason, { subject: '单会话人工终审理由' })
+    if (!reasonCheck.ok) {
+      return emitBlockedOutput({ opts, code: 'BLOCKED_SHALLOW_OVERRIDE_REASON', reason: `${reasonCheck.reason} 单会话人工终审合并必须写清已完成的核验、省略独立审查的风险与应对。`, exitCode: EXIT.USAGE, extra: { taskId, hostMode: 'single-session' } })
+    }
+    allowSingleSessionHuman = true
+    ledger.singleSessionHumanMerge = { by: callerActor || 'human-maintainer', reason: reasonCheck.cleaned, at: new Date().toISOString(), headSha: currentHead ?? null }
   }
-  if (requiresReview) {
-    const revNorm = normActor(effectiveReviewer)
+  const requiresReview = hasDevReview && (policy.independentReviewRequired || (policy.riskTier !== 'low' && (rounds.length > 0 || Boolean(ledger.lastReview))))
+  if (callerActor && !allowSingleSessionHuman && (requiresReview || (hasDevReview && Number(ledger.caseType ?? 3) >= 2) || Boolean(opts['reviewer-id'])) && implementerSet.has(callerActor)) {
+    return emitBlockedOutput({ opts, code: 'BLOCKED_SELF_MERGE', reason: `实施者（${callerActor}）禁止自合并自己实施或认领的任务，须由本次通过独立审查的审查人执行 flow.mjs merge。`, exitCode: EXIT.FACT, extra: { actor: callerActor, taskId } })
+  }
+  const revNorm = normActor(effectiveReviewer)
+  if (requiresReview && !allowSingleSessionHuman) {
     if (!revNorm || implementerSet.has(revNorm)) {
       return emitBlockedOutput({ opts, code: 'BLOCKED_REQUIRES_INDEPENDENT_REVIEW', reason: `触碰高风险路径或需要独立审查（hits=${highRiskHits.join(',') || `case ${ledger.caseType}`}），必须存在 reviewerId !== implementerId 的独立审查 PASS 记录。`, exitCode: EXIT.FACT })
     }
@@ -481,6 +490,14 @@ export async function assertPreMergeGates({
   if (profile.mergeAuthority === 'human' && !opts['human-approved']) {
     return emitBlockedOutput({ opts, code: 'BLOCKED_HUMAN_MERGE_AUTHORITY', reason: '项目「取舍」声明了 merge-authority: human，请经人类确认后附加 --human-approved。', exitCode: EXIT.HUMAN })
   }
+  if (requiresReview && !allowSingleSessionHuman && !(profile.mergeAuthority === 'human' && opts['human-approved']) && !(stopLossActive && humanApprovedUnlock)) {
+    if (!callerActor) {
+      return emitBlockedOutput({ opts, code: 'BLOCKED_MISSING_ACTOR', reason: `独立审查通过后的合并必须显式声明执行人（--agent ${effectiveReviewer || '<reviewerId>'}），严禁匿名或由主调度代合。`, exitCode: EXIT.USAGE, extra: { taskId, expectedReviewer: effectiveReviewer || null } })
+    }
+    if (NON_MERGE_COORDINATOR_RE.test(callerActor) || callerActor !== revNorm) {
+      return emitBlockedOutput({ opts, code: 'BLOCKED_ROLE_CANNOT_MERGE', reason: `三权分立硬门禁拒绝 ${callerActor} 代合：主调度与非本轮审查人禁止合入，须由本次通过独立审查的审查人执行：node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId} --agent ${effectiveReviewer}`, exitCode: EXIT.FACT, extra: { actor: callerActor, expectedReviewer: effectiveReviewer || null, taskId } })
+    }
+  }
 
   const shaGate = validatePreMergeShaAndWorktree({
     currentHead,
@@ -488,7 +505,7 @@ export async function assertPreMergeGates({
     ledger,
     lastRound,
     dirtyCount: stZ.entries.length,
-    requiresReview,
+    requiresReview: requiresReview && !allowSingleSessionHuman,
     stopLossActive,
   })
   if (!shaGate.ok) {
@@ -683,6 +700,7 @@ async function runHandleMergeLocked(opts, roots) {
     ...(mergeRes?.state === 'MERGED' || mergeRes?.merged === true ? { prState: 'MERGED' } : {}),
     ...(ledger.humanApprovedStopLoss ? { humanApprovedStopLoss: true } : {}),
     ...(ledger.humanApprovedReason ? { humanApprovedReason: ledger.humanApprovedReason } : {}),
+    ...(ledger.singleSessionHumanMerge ? { singleSessionHumanMerge: ledger.singleSessionHumanMerge } : {}),
     mergedAt: ledger.mergedAt,
     mergeComments,
     ...(syncFailures.length > 0 ? { syncFailures: [...(Array.isArray(cur?.syncFailures) ? cur.syncFailures : []), ...syncFailures] } : {}),

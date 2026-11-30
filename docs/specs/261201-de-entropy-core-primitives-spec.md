@@ -33,7 +33,7 @@ scope_files: [kit/skills/lib/ecosystem-registry.mjs, kit/skills/lib/path-intent.
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（前置依赖为空，本切片为后续全部切片的唯一底座） |
-| 关联 PRD / Todo | `../prd/261201-architectural-de-entropy-prd.md` / `../todo/261201-de-entropy-core-primitives-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-de-entropy-core-primitives-todo.md` |
 
 - **变更一句话**：建立全仓唯一的生态注册表 `kit/skills/lib/ecosystem-registry.mjs (new)` 与有界路径意图内核 `kit/skills/lib/path-intent.mjs (new)`，将标记词法与单调 `AGENTS.md` 三分分级下沉至 `kit/skills/lib/tool-owned.mjs`（保 E11 brownfield 无损契约），清净 `kit/skills/lib/doc-graph.mjs` 宿主目录名并把 15 组具名非导出重复原语并入既有底层库。
 

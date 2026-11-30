@@ -18,6 +18,7 @@ import { normRel, posixPath, readJsonSafe, readTextSafe, unescapeGitPath, update
 import { containsHomedirLeak } from './git-core.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
 import { findHostAbsolutePathLeaks, scanLines } from './markdown-scan.mjs'
+import { isPureDocPath } from './path-intent.mjs'
 import { discoverWorkspacePackages, isProfileExplicitNone, resolveTierCommand } from './profile.mjs'
 import { IMAGE_EXT_RE, PURE_DOC_EXT_RE, classifyEcosystemByExt, classifyEcosystemByManifest } from './ecosystem-registry.mjs'
 import { GATE_WORKFLOW_FILE_RE, CODE_EXT_RE, LOCKFILE_NAMES, TEST_FILE_RE, isUiVisualFile, matchGlob } from './static-gates.mjs'
@@ -180,6 +181,7 @@ export function determineWorkflowPolicy({
   const smokeExplicitNone = isProfileExplicitNone(profile, 'smoke-verify')
   const smokeConfigured = Boolean(profile?.smokeVerify) && !smokeExplicitNone
   const smokeRequired = runtimeFilesTouched.length > 0 && riskTier !== 'low' && !smokeExplicitNone
+  const outerLowRiskDocEligible = riskTier === 'low' && files.length > 0 && files.every((f) => isPureDocPath(f))
 
   return {
     riskTier,
@@ -190,6 +192,7 @@ export function determineWorkflowPolicy({
     visualCheckRequired: effectiveVisual.length > 0,
     requiredGates: resolveRequiredGates(riskTier, profile),
     staticDocCheckRequired: riskTier === 'low' && !hasCiWorkflow,
+    outerLowRiskDocEligible,
     runtimeFilesTouched,
     smokeRequired,
     smokeConfigured,
@@ -419,6 +422,39 @@ export function validateVerificationEvidence({ policy, evidence, headSha, profil
       exitCode: EXIT.FACT,
       reason: `实证已过期（dirty=${Boolean(evidence.dirty)}, evidenceHead=${String(evidence.headSha ?? '').slice(0, 7)}, currentHead=${String(headSha ?? '').slice(0, 7)}），请提交并重跑 verify。`,
     }
+  }
+
+  if (evidence.fastPathKind === 'outer-low-risk-doc') {
+    if (policy?.outerLowRiskDocEligible !== true) {
+      return {
+        ok: false,
+        code: 'BLOCKED_INSUFFICIENT_VERIFICATION_TIER',
+        exitCode: EXIT.FACT,
+        reason: '当前变更已触碰高风险文档或代码，不能使用 outer-low-risk-doc 快路径，请重新执行全量 flow.mjs verify。',
+      }
+    }
+    if (evidence.editGatePassed === false) {
+      return {
+        ok: false,
+        code: 'BLOCKED_EDIT_GATE_FAILED',
+        exitCode: EXIT.FACT,
+        reason: 'outer-low-risk-doc 快路径必须先通过 edit-gate --final，请修复后重跑 verify。',
+      }
+    }
+    const ds = evidence.gates?.docStatic
+    if (!ds || ds.ok !== true || ds.exitCode !== 0 || ds.dirty === true || (headSha && ds.headSha !== headSha)) {
+      const detail = ds?.errors?.length ? ds.errors.map((e) => e.message).slice(0, 3).join('；') : '缺少当前 HEAD 的低风险文档静态门禁通过记录'
+      return {
+        ok: false,
+        code: 'BLOCKED_STATIC_DOC_CHECK_FAILED',
+        exitCode: EXIT.FACT,
+        reason: `outer-low-risk-doc 文档静态必检未通过：${detail}`,
+      }
+    }
+    if (evidence.exitCode !== 0) {
+      return { ok: false, code: 'BLOCKED_NOT_VERIFIED', exitCode: EXIT.FACT, reason: '最新 verify 退出码非 0，请修复后重跑。' }
+    }
+    return { ok: true, code: null, exitCode: EXIT.OK }
   }
 
   if (policy?.staticDocCheckRequired) {

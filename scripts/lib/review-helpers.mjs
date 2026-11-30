@@ -13,6 +13,7 @@ import { detectTrackedBuildArtifacts } from './agents-defaults.mjs'
 import { COMMAND_DISPLAY_MAX_BYTES, splitCommandSegments, truncateCommandForDisplay } from '../../kit/skills/lib/command-lex.mjs'
 import { parseDocFrontmatter } from '../../kit/skills/lib/doc-frontmatter.mjs'
 import { matchGlob } from '../../kit/skills/lib/git-core.mjs'
+import { runBypassAudit, runBypassAuditAsync } from '../../kit/skills/lib/bypass-audit.mjs'
 
 export const REVIEW_SCOPES = new Set([
   'git', 'agents', 'docs', 'artifacts', 'kit', 'license', 'secrets', 'ci', 'release', 'collaboration', 'ecosystem',
@@ -485,6 +486,15 @@ export function renderReviewReport(result, strict) {
   }
 
   return lines.join('\n')
+}
+
+/** 终检旁路审计桥接：暴露绕过 flow 的未批准 SPEC、未勾选/未归档 Todo 与缺失审查回执记录。 */
+export function collectBypassAuditFindings(root) {
+  return runBypassAudit(root)
+}
+
+export async function collectBypassAuditFindingsAsync(root) {
+  return runBypassAuditAsync(root)
 }
 
 export async function runReviewCli(argv, reviewFn) {

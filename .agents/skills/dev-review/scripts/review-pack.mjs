@@ -24,6 +24,7 @@ import {
 } from '../../lib/git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, resolveTaskContext, sanitizeTaskId, updateTaskLedger, nextReviewRound } from '../../lib/ledger.mjs'
 import { parseDevProfile } from '../../lib/profile.mjs'
+import { formatDriftRecoveryError } from '../../lib/session-orient.mjs'
 import { readPreInitState } from '../../lib/session-state.mjs'
 import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
 import { assembleReviewContext, resolveDefaultBaseRef, validatePackCliArgs } from './review-context.mjs'
@@ -577,8 +578,18 @@ async function main(argv = process.argv.slice(2)) {
                     : (onlyVisualMissing && empiricalGate.visualBlock
                         ? empiricalGate.visualBlock.reason
                         : `BLOCKED_EMPIRICAL_FIRST: 尚未完成当前轮次/指纹的业务流实证与故障注入闭环（缺失：${empiricalGate.missingSteps.join(', ')}），禁止输出 --include-diff。`))))
+      const fallbackRecovery = empiricalGate.unblockCommands?.[0]
+        ?? `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-empirical${task?.taskId ? ` --task ${task.taskId}` : ''} --json`
+      const drift = formatDriftRecoveryError({
+        code: blockCode,
+        rootCause: msg,
+        recoveryCmd: fallbackRecovery,
+        requiredSkill: 'dev-review',
+        exitCode: EXIT.FACT,
+      })
       const payload = {
         status: blockCode, code: blockCode, exitCode: EXIT.FACT, mode, round, headSha,
+        rootCause: drift.rootCause, recoveryCmd: drift.recoveryCmd, requiredSkill: drift.requiredSkill,
         diffScope, workspaceFingerprint, missingSteps: empiricalGate.missingSteps,
         ...(empiricalGate.artifactBlock
           ? { artifactErrors: empiricalGate.artifactBlock.errors, uiFiles: empiricalGate.artifactBlock.uiFiles }
@@ -597,6 +608,7 @@ async function main(argv = process.argv.slice(2)) {
         `Missing  : ${empiricalGate.missingSteps.length > 0 ? empiricalGate.missingSteps.join(', ') : (empiricalGate.artifactBlock ? empiricalGate.artifactBlock.code : 'restore verification required')}`,
         ...(reviewContext.affectedBusinessFlows.length > 0 ? [`Flows    : ${reviewContext.affectedBusinessFlows.slice(0, 4).join(' ; ')}`] : []),
         `Strategy : ${reviewContext.empiricalTaskOrder.strategy}`,
+        `Skill    : ${drift.requiredSkill}`,
         `Exit Code: ${EXIT.FACT}`,
         ...formatNextStepLines(empiricalGate.unblockCommands.map((c, idx) => `${idx + 1}. ${c}`), { repoRoot: mainRoot }),
       ]

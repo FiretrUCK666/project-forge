@@ -397,6 +397,7 @@
         "kit/skills/lib/cli.mjs",
         "kit/skills/lib/doc-locator.mjs",
         "kit/skills/lib/markdown-scan.mjs",
+        "kit/skills/lib/bypass-audit.mjs",
         "kit/skills/lib/session-orient.mjs",
         "kit/skills/lib/session-state.mjs",
         "kit/skills/lib/session-topics.mjs",

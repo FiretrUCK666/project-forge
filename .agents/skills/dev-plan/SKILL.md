@@ -31,8 +31,8 @@ metadata:
 | --- | --- | --- |
 | **外部 PR 审查** | 0 文档 | 直接移交 `dev-flow` + `dev-review` 只读隔离扫描 |
 | **Case 1**（问答 / 错别字 / 单行） | `direct`（0 文档） | 原地微调并跑对应校验 |
-| **Case 2**（明确局部 Bugfix） | `sandbox`（0 文档） | 进 `.worktrees/sandbox-*` Red-Green 修复，`promote` 晋升外环 |
-| **Case 3**（L2 局部功能，不改契约） | `sandbox`（晋升后补 `docs/todo/`） | 不因裸 `fileCount >= 6` 误升 Case 4；`promote` 补 Todo 跑 `audit` 自净化直通（Critique 仅建议） |
+| **Case 2**（明确局部 Bugfix） | `sandbox` / 外环（0 文档） | 探索期进 `.worktrees/sandbox-*` Red-Green 修复后 `promote`，已定案也可直走 `flow start` 隔离外环 |
+| **Case 3**（L2 局部功能，不改契约） | `sandbox` / 外环（`docs/todo/`） | 不因裸 `fileCount >= 6` 误升 Case 4；沙箱内 `audit` 引导 `promote`，外环 `audit` 自净化直通（Critique 仅建议） |
 | **Case 4**（L3 跨模块 / 契约 / `one-way`） | `plan-first`（`docs/specs/` + `docs/todo/`，装不下加 `docs/prd/`） | 允许 `--sandbox` 先探路 PoC；须过 `audit` -> **独立 Critique**（`SELF_CRITIQUE_REJECTED` + 全历史换人 + 3 轮停损 `STOP_LOSS_ESCALATE`）-> 交人 `approve` |
 | **Case 5**（与 `docs/TDD.md` 或生效 SPEC 冲突） | `plan-first`（阻断拆解，`prdRequired: false`） | 与 PRD 严格正交；先修订 `docs/TDD.md` 获认后再续 |
 

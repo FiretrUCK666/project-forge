@@ -27,6 +27,7 @@ import {
   detectDeclaredRepo, isVerifiedTier, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveProviderHint, resolveRemoteTarget,
 } from '../../lib/platform.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
+import { runBypassAudit } from '../../lib/session-orient.mjs'
 import { markTriageConsumed } from '../../lib/session-state.mjs'
 import { pruneStaleBriefs } from '../../lib/visual-brief.mjs'
 import { buildTargetRepoContext } from './flow-inspect.mjs'
@@ -436,6 +437,7 @@ export async function handleStatus(opts, roots) {
         syncFailures: t.syncFailures ?? [],
       }
     }))
+    const bypassAudit = runBypassAudit(roots.mainRoot)
     const summary = {
       ok: true,
       all: true,
@@ -445,6 +447,7 @@ export async function handleStatus(opts, roots) {
       readySlices,
       wavePlan,
       parallelDispatch: wavePlan.parallelDispatch ?? null,
+      bypassAudit,
       backendKind: backend.kind,
       capabilities: backend.capabilities,
     }
@@ -460,6 +463,9 @@ export async function handleStatus(opts, roots) {
       }
       if (wavePlan?.waves?.length > 0) {
         process.stdout.write(`波次调度：共 ${wavePlan.waves.length} 波（Wave 1=${wavePlan.waves[0]?.tasks?.length ?? 0} 个任务）\n`)
+      }
+      if (bypassAudit.count > 0) {
+        process.stdout.write(`旁路审计异常（${bypassAudit.count}）：${bypassAudit.findings.slice(0, 4).map((f) => `${f.code}(${f.file ?? f.taskId})`).join('、')}\n`)
       }
     }
     return { exitCode: EXIT.OK, payload: summary }
@@ -489,11 +495,13 @@ export async function handleStatus(opts, roots) {
   const evaluated = snap.evaluated
   const nextAction = evaluated.command || evaluated.nextAction
 
+  const bypassAudit = runBypassAudit(roots.mainRoot, { taskId })
   const payload = {
     taskId, inferredFrom: source, status: ledger.status, phase: evaluated.phase, ownerRole: evaluated.ownerRole,
     role: ledger.role, branch: ledger.branch, head, dirty: snap.dirty,
     finalized: ledger.finalized, verifiedHead: ledger.verifiedHead, reviewPassed: Boolean(ledger.reviewPassed),
     blockingReasons: evaluated.blockingReasons, nextAction, command: evaluated.command, nextSummary: evaluated.nextAction,
+    bypassAudit,
   }
   const statusSteps = [{ skill: 'dev-flow', text: nextAction }]
   if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(payload, statusSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)

@@ -14,9 +14,14 @@ import { collectExcludedReviewers } from '../../lib/critique-rounds.mjs'
 import { isGeneratedMirrorScopePath } from '../../lib/doc-slice-graph.mjs'
 import { gitRun, readJsonSafe } from '../../lib/git.mjs'
 import { readGitConfigFast } from '../../lib/git-fast.mjs'
-import { buildHandoff } from '../../lib/handoff-package.mjs'
+import { buildContextBrief } from '../../lib/context-brief.mjs'
+import { buildHandoff, normalizeOrientRole, ORIENT_CANONICAL_ROLES } from '../../lib/handoff-package.mjs'
 import { buildPlanHandoff, evaluatePlanNextState } from '../../lib/plan-next.mjs'
-import { buildCoordinatorRehydration, buildSessionOrientation, formatCoordinatorRehydrationBlock } from '../../lib/session-orient.mjs'
+import { parseAgentsProfile } from '../../lib/profile.mjs'
+import {
+  buildCoordinatorRehydration, buildMainAgentReanchor, buildSessionOrientation,
+  buildTaskOrientation, formatCoordinatorRehydrationBlock, formatDriftRecoveryError,
+} from '../../lib/session-orient.mjs'
 import { matchTopicForContext, readSessionState } from '../../lib/session-state.mjs'
 import { getVisualBriefSummary } from '../../lib/visual-brief.mjs'
 import { collectTaskLivenessBuckets, ensureReviewToken, nextReviewRound, rememberPreviousImplementer, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
@@ -24,7 +29,7 @@ import { detectDeclaredRepo, detectGitModeMarkers, isVerifiedTier, parsePfStateT
 import { collectAllImplementerActors, collectTaskDeclaredScope } from '../../lib/sandbox-scope.mjs'
 import { computeSignalFingerprint, readSignalsJsonl } from '../../lib/signals.mjs'
 import { detectMilestoneGovernOpportunity } from '../../lib/workflow-helpers.mjs'
-import { evaluateNextState } from '../../lib/workflow-policy.mjs'
+import { evaluateNextState, readVerificationEvidence } from '../../lib/workflow-policy.mjs'
 import { resolveCoordinatorNextStepCommand } from '../../lib/workflow-policy-next.mjs'
 import { buildTargetRepoContext, detectRemoteDriftWarnings, getChangedFiles } from './flow-context.mjs'
 import { collectTaskRuntimeSnapshot } from './flow-lifecycle-helpers.mjs'
@@ -483,8 +488,17 @@ export async function handleNext(opts, roots) {
     topicId: matchedTopic?.topicId ?? null,
     masterPrdRel: selectedTask?.prdFile ?? null,
   })
+  const reanchor = buildMainAgentReanchor({
+    phase: out.phase,
+    ownerRole: out.ownerRole,
+    taskId: selectedTask?.taskId ?? null,
+    worktreePath: selectedTask?.worktreePath ?? null,
+    targetPaths: taskRuntime?.changedFiles ?? [],
+    targetDocs: [selectedTask?.specFile, selectedTask?.todoFile, selectedTask?.prdFile].filter(Boolean),
+  })
   const payload = {
     ...out,
+    ...reanchor,
     hydration,
     visualBrief,
     concurrencyRadar,
@@ -543,5 +557,82 @@ export async function handleNext(opts, roots) {
     }
     printNextStep([{ skill: 'dev-flow', text: payload.command }], { repoRoot: roots.mainRoot })
   }
+  return { exitCode: EXIT.OK, payload }
+}
+
+/** 拉取式实时定向入口：`flow.mjs orient [--task id] [--role r] [--json]`（零缓存纯函数投影）。 */
+export async function handleOrient(opts, roots) {
+  const rawRole = opts.role !== undefined ? String(opts.role) : 'implementer'
+  const canonRole = normalizeOrientRole(rawRole)
+  if (!canonRole) {
+    const err = formatDriftRecoveryError({
+      code: 'INVALID_ORIENT_ROLE',
+      rootCause: `无效 --role 值「${rawRole}」，允许值：${ORIENT_CANONICAL_ROLES.join('|')}（别名：impl|review|planner|critic）。`,
+      recoveryCmd: `node ".agents/skills/dev-flow/scripts/flow.mjs" orient${opts.task ? ` --task ${opts.task}` : ''} --role implementer --json`,
+      requiredSkill: 'dev-flow',
+      exitCode: EXIT.USAGE,
+    })
+    if (opts.json) process.stdout.write(`${JSON.stringify(err, null, 2)}\n`)
+    process.stderr.write(err.text)
+    return { exitCode: err.exitCode }
+  }
+
+  let selectedTask = null
+  if (opts.task && String(opts.task).trim() !== '') {
+    const ctx = await resolveTaskContext(roots, opts, { requireExisting: true })
+    selectedTask = ctx.ledger
+  } else {
+    try {
+      const ctx = await resolveTaskContext(roots, opts, { requireExisting: true })
+      selectedTask = ctx.ledger
+    } catch {
+      selectedTask = null
+    }
+  }
+
+  const hasDevReview = hasSkillSupport(roots.mainRoot, 'dev-review')
+  let snap = null
+  if (selectedTask) {
+    snap = await collectTaskRuntimeSnapshot({
+      mainRoot: roots.mainRoot,
+      gitDir: roots.gitDir,
+      ledger: selectedTask,
+      hasDevReview,
+      includeMainDirty: false,
+      evaluateNext: false,
+    })
+  }
+  const rt = snap?.taskRuntime ?? null
+  const evidence = selectedTask && roots.gitDir ? readVerificationEvidence(roots.gitDir, selectedTask.taskId) : null
+  const profile = rt?.profile ?? parseAgentsProfile(roots.mainRoot)
+  const locateRoot = selectedTask?.worktreePath && existsSync(resolve(roots.mainRoot, selectedTask.worktreePath))
+    ? resolve(roots.mainRoot, selectedTask.worktreePath)
+    : roots.workTreeRoot
+  const contextBrief = buildContextBrief(locateRoot, {
+    paths: [...(selectedTask ? collectTaskDeclaredScope(selectedTask) : []), ...(rt?.changedFiles ?? [])],
+    keywords: [selectedTask?.taskId, selectedTask?.slug].filter(Boolean),
+    excludeFiles: ['AGENTS.md'],
+    limit: 3,
+    budgetLines: 32,
+    role: canonRole,
+    profile,
+  })
+  const payload = buildTaskOrientation({
+    mainRoot: roots.mainRoot,
+    taskId: selectedTask?.taskId ?? (opts.task ? String(opts.task).trim() : null),
+    ledger: selectedTask,
+    role: canonRole,
+    profile,
+    policy: rt?.policy ?? null,
+    evidence,
+    evidenceValidation: rt?.evidenceValidation ?? null,
+    changedFiles: rt?.changedFiles ?? [],
+    headSha: snap?.headSha ?? null,
+    baseSha: selectedTask?.baseSha ?? null,
+    dirty: snap?.dirty ?? 0,
+    contextBrief,
+  })
+  if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+  else process.stdout.write(payload.text)
   return { exitCode: EXIT.OK, payload }
 }

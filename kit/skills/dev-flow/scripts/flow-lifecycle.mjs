@@ -27,6 +27,7 @@ import { detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile } from '.
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { assertNoDuplicatePrForTask, checkUntrustedPrGate } from '../../lib/task-graph.mjs'
 import { isHostArtifactSmokeVerified, normalizeArtifactRecords, stageAndSyncTaskArtifacts, validateArtifactsAndVisual } from '../../lib/empirical-artifacts.mjs'
+import { formatDriftRecoveryError } from '../../lib/session-orient.mjs'
 import { formatFlowStartCommand } from '../../lib/workflow-helpers.mjs'
 import {
   buildSubmitNextSteps, determineWorkflowPolicy, hasRepoCiWorkflow, hydratePrTemplateBody,
@@ -38,7 +39,7 @@ import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
 import { runVerifyFastPath } from './flow-verify-fastpath.mjs'
 import {
-  assertSubmitOwnership, buildVerifyLedgerPatch, checkCase2StructuralDriftOnVerify, checkLifecyclePreconditions,
+  assertSubmitOwnership, buildVerifyLedgerPatch, canUseOuterLowRiskDocFastPath, checkCase2StructuralDriftOnVerify, checkLifecyclePreconditions,
   checkTaskSlotBoundaryOrEmit, handleVerifyPrecheckBlock, normalizeArtifactList, refreshExistingPrBodyForSubmit, runFlowVerifyPrecheck, runLifecycleGovernHook, runLifecycleVisualBriefHook, runPreVerifyEditGateHook,
 } from './flow-lifecycle-hooks.mjs'
 import {
@@ -93,10 +94,18 @@ export async function handleVerify(opts, roots) {
     ? { ok: true, skipped: true, reason: 'quick-target-iter' }
     : await runPreVerifyEditGateHook({ mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
   if (!editGateRes.ok) {
+    const drift = formatDriftRecoveryError({
+      code: editGateRes.code ?? 'BLOCKED_EDIT_GATE',
+      rootCause: editGateRes.message,
+      recoveryCmd: 'node ".agents/skills/dev-edit/scripts/edit-gate.mjs" --changed --final --json',
+      requiredSkill: 'dev-edit',
+      exitCode: editGateRes.exitCode ?? EXIT.FACT,
+      extra: editGateRes,
+    })
     await emitFlowSignal(roots, { category: 'hygiene', module: 'workflow', pattern: 'verify.edit-gate.fail', severity: 'high', source: 'flow-verify', message: editGateRes.message, taskId })
-    if (opts.json) process.stdout.write(`${JSON.stringify(editGateRes, null, 2)}\n`)
-    process.stderr.write(`${editGateRes.message}\n`)
-    return { exitCode: editGateRes.exitCode ?? EXIT.FACT }
+    if (opts.json) process.stdout.write(`${JSON.stringify(drift, null, 2)}\n`)
+    process.stderr.write(drift.text)
+    return { exitCode: drift.exitCode }
   }
 
   const hasDevReview = hasSkillSupport(roots.mainRoot, 'dev-review')
@@ -173,13 +182,23 @@ export async function handleVerify(opts, roots) {
       e2eEvidenceInput, artifactsInput, visualCheckedRawInput, visualBlockedReasonInput, hasVisualCheckFlag,
     })
   }
-  if (sbVerify.inner && !opts.cmd) {
+  if (!opts.cmd && !rawTarget) {
     preRunSnap = await computeVerifyPolicy()
-    if (preRunSnap.policy?.riskTier === 'low') {
+    if (sbVerify.inner) {
+      if (preRunSnap.policy?.riskTier === 'low') {
+        return await runVerifyFastPath({
+          reasonKind: 'inner-low-risk-doc',
+          roots, implRoot, taskId, ledger, mode, profileKey, rawTarget, sbVerify, opts,
+          verifySnap: preRunSnap, editGateRes,
+          e2eEvidenceInput, artifactsInput, visualCheckedRawInput, visualBlockedReasonInput, hasVisualCheckFlag,
+        })
+      }
+    }
+    if (canUseOuterLowRiskDocFastPath(preRunSnap.policy, { isInner: sbVerify.inner, hasExplicitCmd: Boolean(opts.cmd), hasTarget: Boolean(rawTarget), editGateRes })) {
       return await runVerifyFastPath({
-        reasonKind: 'inner-low-risk-doc',
+        reasonKind: 'outer-low-risk-doc',
         roots, implRoot, taskId, ledger, mode, profileKey, rawTarget, sbVerify, opts,
-        verifySnap: preRunSnap,
+        verifySnap: preRunSnap, editGateRes,
         e2eEvidenceInput, artifactsInput, visualCheckedRawInput, visualBlockedReasonInput, hasVisualCheckFlag,
       })
     }
@@ -411,7 +430,14 @@ export async function handleSubmit(opts, roots) {
 
   const ownRes = assertSubmitOwnership(ledger, opts, { mainRoot: roots.mainRoot, docRoot: implRoot })
   if (!ownRes.ok) {
-    return emitBlockedOutput({ opts, code: ownRes.code, reason: ownRes.message, exitCode: ownRes.exitCode ?? EXIT.FACT })
+    const drift = formatDriftRecoveryError({
+      code: ownRes.code,
+      rootCause: ownRes.message,
+      recoveryCmd: `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${taskId} --agent ${ledger.claimedBy || ledger.implementerId || '<implId>'}`,
+      requiredSkill: 'dev-flow',
+      exitCode: ownRes.exitCode ?? EXIT.FACT,
+    })
+    return emitBlockedOutput({ opts, code: ownRes.code, reason: ownRes.message, exitCode: ownRes.exitCode ?? EXIT.FACT, extra: { rootCause: drift.rootCause, recoveryCmd: drift.recoveryCmd, requiredSkill: drift.requiredSkill } })
   }
 
   const fastHeadOid = readHeadFast(resolveGitDirFast(implRoot), roots.gitDir)?.oid ?? null
@@ -449,7 +475,14 @@ export async function handleSubmit(opts, roots) {
     const reason = !ledger.verifiedHead
       ? `提交前必须先运行并通过 flow.mjs verify --task ${taskId}。`
       : `代码已变更（verifiedHead=${String(ledger.verifiedHead).slice(0, 7)} !== HEAD=${currentHead?.slice(0, 7)}），必须重跑 verify。`
-    return emitBlockedOutput({ opts, code, reason, exitCode: EXIT.FACT })
+    const drift = formatDriftRecoveryError({
+      code,
+      rootCause: reason,
+      recoveryCmd: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode full --json`,
+      requiredSkill: 'dev-flow',
+      exitCode: EXIT.FACT,
+    })
+    return emitBlockedOutput({ opts, code, reason, exitCode: EXIT.FACT, extra: { rootCause: drift.rootCause, recoveryCmd: drift.recoveryCmd, requiredSkill: drift.requiredSkill } })
   }
 
   const profile = parseAgentsProfile(implRoot)
@@ -486,9 +519,17 @@ export async function handleSubmit(opts, roots) {
   const evidence = readVerificationEvidence(roots.gitDir, taskId)
   const evCheck = validateVerificationEvidence({ policy, evidence, headSha: currentHead, profile })
   if (!evCheck.ok) {
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: evCheck.code, reason: evCheck.reason, policy }, null, 2)}\n`)
-    process.stderr.write(`${evCheck.code}: ${evCheck.reason}\n`)
-    return { exitCode: evCheck.exitCode ?? EXIT.FACT }
+    const drift = formatDriftRecoveryError({
+      code: evCheck.code,
+      rootCause: evCheck.reason,
+      recoveryCmd: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode full --json`,
+      requiredSkill: 'dev-flow',
+      exitCode: evCheck.exitCode ?? EXIT.FACT,
+      extra: { reason: evCheck.reason, policy },
+    })
+    if (opts.json) process.stdout.write(`${JSON.stringify(drift, null, 2)}\n`)
+    process.stderr.write(drift.text)
+    return { exitCode: drift.exitCode }
   }
 
   const visualFilesChanged = policy.visualFilesChanged

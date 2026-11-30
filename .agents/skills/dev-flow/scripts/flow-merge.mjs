@@ -25,6 +25,7 @@ import { collectAllImplementerActors } from '../../lib/sandbox-scope.mjs'
 import { classifyDoorType, detectGateWeakening, gitDiffRawEntriesAndText, matchGlob } from '../../lib/static-gates.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { syncLocalDefaultBranchAfterMerge } from '../../lib/task-backend-local.mjs'
+import { formatDriftRecoveryError } from '../../lib/session-orient.mjs'
 import { markTriageConsumed } from '../../lib/session-state.mjs'
 import { checkStackedParentMerged, checkUnresolvedDependencies } from '../../lib/task-graph.mjs'
 import { detectMilestoneGovernOpportunity } from '../../lib/workflow-helpers.mjs'
@@ -467,22 +468,29 @@ export async function assertPreMergeGates({
     allowSingleSessionHuman = true
     ledger.singleSessionHumanMerge = { by: callerActor || 'human-maintainer', reason: reasonCheck.cleaned, at: new Date().toISOString(), headSha: currentHead ?? null }
   }
+  const mergeDrift = (code, reason, cmd) => {
+    const d = formatDriftRecoveryError({ code, rootCause: reason, recoveryCmd: cmd, requiredSkill: 'dev-flow' })
+    return { rootCause: d.rootCause, recoveryCmd: d.recoveryCmd, requiredSkill: d.requiredSkill }
+  }
   const requiresReview = hasDevReview && (policy.independentReviewRequired || (policy.riskTier !== 'low' && (rounds.length > 0 || Boolean(ledger.lastReview))))
   if (callerActor && !allowSingleSessionHuman && (requiresReview || (hasDevReview && Number(ledger.caseType ?? 3) >= 2) || Boolean(opts['reviewer-id'])) && implementerSet.has(callerActor)) {
-    return emitBlockedOutput({ opts, code: 'BLOCKED_SELF_MERGE', reason: `实施者（${callerActor}）禁止自合并自己实施或认领的任务，须由本次通过独立审查的审查人执行 flow.mjs merge。`, exitCode: EXIT.FACT, extra: { actor: callerActor, taskId } })
+    const reason = `实施者（${callerActor}）禁止自合并自己实施或认领的任务，须由本次通过独立审查的审查人执行 flow.mjs merge。`
+    return emitBlockedOutput({ opts, code: 'BLOCKED_SELF_MERGE', reason, exitCode: EXIT.FACT, extra: { actor: callerActor, taskId, ...mergeDrift('BLOCKED_SELF_MERGE', reason, `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId} --reviewer-id <revId>`) } })
   }
   const revNorm = normActor(effectiveReviewer)
   if (requiresReview && !allowSingleSessionHuman) {
     if (!revNorm || implementerSet.has(revNorm)) {
-      return emitBlockedOutput({ opts, code: 'BLOCKED_REQUIRES_INDEPENDENT_REVIEW', reason: `触碰高风险路径或需要独立审查（hits=${highRiskHits.join(',') || `case ${ledger.caseType}`}），必须存在 reviewerId !== implementerId 的独立审查 PASS 记录。`, exitCode: EXIT.FACT })
+      const reason = `触碰高风险路径或需要独立审查（hits=${highRiskHits.join(',') || `case ${ledger.caseType}`}），必须存在 reviewerId !== implementerId 的独立审查 PASS 记录。`
+      return emitBlockedOutput({ opts, code: 'BLOCKED_REQUIRES_INDEPENDENT_REVIEW', reason, exitCode: EXIT.FACT, extra: mergeDrift('BLOCKED_REQUIRES_INDEPENDENT_REVIEW', reason, `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${taskId} --handoff`) })
     }
     if (!stopLossActive) {
       if (ledger.reviewPassed !== true) {
-        return emitBlockedOutput({ opts, code: 'BLOCKED_REVIEW_NOT_PASSED', reason: `独立审查未通过（reviewPassed=${ledger.reviewPassed}）。`, exitCode: EXIT.FACT })
+        const reason = `独立审查未通过（reviewPassed=${ledger.reviewPassed}）。`
+        return emitBlockedOutput({ opts, code: 'BLOCKED_REVIEW_NOT_PASSED', reason, exitCode: EXIT.FACT, extra: mergeDrift('BLOCKED_REVIEW_NOT_PASSED', reason, `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${taskId}`) })
       }
       const closureCheck = validateReviewRecordClosure({ ledger, lastRound, policy, hasDevReview, stopLossActive })
       if (!closureCheck.ok) {
-        return emitBlockedOutput({ opts, code: closureCheck.code, reason: closureCheck.reason, exitCode: closureCheck.exitCode ?? EXIT.FACT })
+        return emitBlockedOutput({ opts, code: closureCheck.code, reason: closureCheck.reason, exitCode: closureCheck.exitCode ?? EXIT.FACT, extra: mergeDrift(closureCheck.code, closureCheck.reason, `node ".agents/skills/dev-review/scripts/review-pack.mjs" record --task ${taskId} --verdict pass --reviewer-id <revId>`) })
       }
     }
   }
@@ -492,10 +500,13 @@ export async function assertPreMergeGates({
   }
   if (requiresReview && !allowSingleSessionHuman && !(profile.mergeAuthority === 'human' && opts['human-approved']) && !(stopLossActive && humanApprovedUnlock)) {
     if (!callerActor) {
-      return emitBlockedOutput({ opts, code: 'BLOCKED_MISSING_ACTOR', reason: `独立审查通过后的合并必须显式声明执行人（--agent ${effectiveReviewer || '<reviewerId>'}），严禁匿名或由主调度代合。`, exitCode: EXIT.USAGE, extra: { taskId, expectedReviewer: effectiveReviewer || null } })
+      const reason = `独立审查通过后的合并必须显式声明执行人（--agent ${effectiveReviewer || '<reviewerId>'}），严禁匿名或由主调度代合。`
+      return emitBlockedOutput({ opts, code: 'BLOCKED_MISSING_ACTOR', reason, exitCode: EXIT.USAGE, extra: { taskId, expectedReviewer: effectiveReviewer || null, ...mergeDrift('BLOCKED_MISSING_ACTOR', reason, `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId} --agent ${effectiveReviewer || '<reviewerId>'}`) } })
     }
     if (NON_MERGE_COORDINATOR_RE.test(callerActor) || callerActor !== revNorm) {
-      return emitBlockedOutput({ opts, code: 'BLOCKED_ROLE_CANNOT_MERGE', reason: `三权分立硬门禁拒绝 ${callerActor} 代合：主调度与非本轮审查人禁止合入，须由本次通过独立审查的审查人执行：node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId} --agent ${effectiveReviewer}`, exitCode: EXIT.FACT, extra: { actor: callerActor, expectedReviewer: effectiveReviewer || null, taskId } })
+      const cmd = `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId} --agent ${effectiveReviewer}`
+      const reason = `三权分立硬门禁拒绝 ${callerActor} 代合：主调度与非本轮审查人禁止合入，须由本次通过独立审查的审查人执行：${cmd}`
+      return emitBlockedOutput({ opts, code: 'BLOCKED_ROLE_CANNOT_MERGE', reason, exitCode: EXIT.FACT, extra: { actor: callerActor, expectedReviewer: effectiveReviewer || null, taskId, ...mergeDrift('BLOCKED_ROLE_CANNOT_MERGE', reason, cmd) } })
     }
   }
 
@@ -509,8 +520,16 @@ export async function assertPreMergeGates({
     stopLossActive,
   })
   if (!shaGate.ok) {
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: shaGate.code, reason: shaGate.reason }, null, 2)}\n`)
-    process.stderr.write(`${shaGate.code}: ${shaGate.reason}\n`)
+    const drift = formatDriftRecoveryError({
+      code: shaGate.code,
+      rootCause: shaGate.reason,
+      recoveryCmd: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode full --json`,
+      requiredSkill: 'dev-flow',
+      exitCode: EXIT.FACT,
+      extra: { reason: shaGate.reason },
+    })
+    if (opts.json) process.stdout.write(`${JSON.stringify(drift, null, 2)}\n`)
+    process.stderr.write(drift.text)
     return { ok: false, exitCode: EXIT.FACT, code: shaGate.code }
   }
 

@@ -9,7 +9,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { survey } from './survey.mjs'
 import { flushAndExit, formatEngineCommand, isMainModule, quoteCliArg, readJsonSafe, readTextSafe } from './lib/text.mjs'
@@ -18,6 +18,7 @@ import { CLAIM_IDS, verifyClaims } from './lib/claims.mjs'
 import { hasIntentRoutingEntry, inspectKitManifestForReview, validateDevProfileRegion } from './lib/agents-sections.mjs'
 import {
   checkGovernancePrdCoverage,
+  collectBypassAuditFindingsAsync,
   collectMissingRemoteCapabilities,
   collectReleaseTagIssues,
   collectSecretsSummary,
@@ -47,9 +48,11 @@ function finding(level, scope, id, title, extra = {}) {
  * `--scope` 局部验收的切面。没有 id 的结论就没法在项目里表态，也就永远消不掉。
  */
 export async function reviewProject(targetDir, { scopes, facts: precomputedFacts } = {}) {
+  const wants = (face) => !scopes || scopes.has(face)
+  const bypassRoot = precomputedFacts?.target?.path ?? resolve(targetDir)
+  const bypassPromise = wants('docs') ? collectBypassAuditFindingsAsync(bypassRoot) : Promise.resolve(null)
   const facts = precomputedFacts ?? await survey(targetDir)
   const root = facts.target.path
-  const wants = (face) => !scopes || scopes.has(face)
 
   const agentsPath = facts.docs.agents ? join(root, facts.docs.agents.file) : undefined
   const agentsText = agentsPath ? (readTextSafe(agentsPath) ?? '') : undefined
@@ -488,6 +491,13 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
       } else {
         add(finding('ok', 'docs', 'docs.architecture-map', '离线架构图 `docs/architecture-map.html` 已与 `docs/feature-map.json` 同步'))
       }
+    }
+  }
+  if (wants('docs')) {
+    const bypassAudit = (await bypassPromise) ?? { count: 0, findings: [] }
+    if (bypassAudit.count > 0) {
+      add(finding('missing', 'docs', 'docs.bypass-audit',
+        `检测到 ${bypassAudit.count} 处疑似绕过 flow 的状态旁路（${bypassAudit.findings.slice(0, 4).map((f) => `${f.code}: ${f.file ?? f.taskId}`).join('；')}）`))
     }
   }
 

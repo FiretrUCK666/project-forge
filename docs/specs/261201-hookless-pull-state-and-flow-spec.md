@@ -79,14 +79,15 @@ flowchart LR
      - 仅在真实改动命中 `faultInjectionRequired` 时才披露故障注入指引，仅在命中 `visualCheckRequired` 时才披露视觉核验指引，绝不提前剧透后续 10 步。
    - **第一性原理 2 — 允许非线性折返，永不靠线性步数锁死**：
      - 严禁依赖写死的线性步数计数器推进状态；无论子代理中间发生改后回退（`git reset`/`checkout`）、先补测试再 `amend`、或发现跨模块边界切档，只要重跑 `flow.mjs orient` / `next`，引擎即按最新 Git + 存单真相现算当下合法出口与失效回执（例如 `amend` 后 `HEAD` 变化自动判旧实证失效并给出重跑命令），既不被流程卡死，也不能跳步作弊。
-   - **第一性原理 3 — 主 Agent 自由 Prompt + 双向 Skill 激活（消除 0/11 断链）**：
-     - 主 Agent 始终按真实业务上下文自由编写 Prompt（最高优先级），仅附加 1–3 行不可变锚点（`taskId`、`role`、`workRoot` 或唯一拉取命令）；
-     - `flow.mjs orient` 按 `role + taskState + riskTier/smoke/faultInjection` 确定性计算并返回 `requiredSkills`（精确到 `.agents/skills/<name>/SKILL.md` 路径列表）：
-       - `implementer` -> `[.agents/skills/dev-edit/SKILL.md, .agents/skills/dev-flow/SKILL.md]`（缺验真工具或命中 `verify-tools` 盲区时按需追加 `.agents/skills/dev-verify-tools/SKILL.md`）；
-       - `reviewer` -> `[.agents/skills/dev-review/SKILL.md, .agents/skills/dev-flow/SKILL.md]`；
-       - `critique` / `plan` -> `[.agents/skills/dev-plan/SKILL.md]`；
-       - `explore` -> `[.agents/skills/dev-explore/SKILL.md]`；
-     - **双形态派发**：有 shell 子代理启动后首步执行 `flow.mjs orient`，随后立即读取返回的 `requiredSkills` 并按其执行；无 shell 只读 `explore` 子代理由主 Agent 派发前预跑 `flow.mjs orient --role explore` 或直接在锚点中指向 `.agents/skills/dev-explore/SKILL.md` 与目标目录/文档，绝不要求无 shell 子代理跑终端命令。
+   - **第一性原理 3 — 主 Agent 实时重锚防漂移 + 逻辑名双向 Skill 激活（消除 0/11 断链与路径硬编码）**：
+     - **主 Agent 长上下文重锚**：主 Agent 每次跨阶段推进或经历长对话后，运行 `flow.mjs next` / `doc-plan.mjs next` 作为极简实时重锚入口（基于实时 Git + 账本纯函数现算，不靠模型记忆），直接输出「当前必须守住的边界（`guardrails`）+ 派发子代理的极短锚点（`dispatchAnchor`：逻辑 Skill 名 + `taskId` + `role` + 拉取命令）」，防止长对话后跳步或派出残缺 Prompt；主 Agent 仍按真实业务上下文自由编写 Prompt（最高优先级）。
+     - **`requiredSkills` 只输出逻辑 Skill 名（零路径硬编码）**：`flow.mjs orient` 按 `role + taskState + riskTier/smoke/faultInjection` 确定性计算并返回纯逻辑 Skill 名数组 `requiredSkills`（绝不强制硬编码绝对路径或宿主机文件系统路径）：
+       - `implementer` -> `["dev-edit", "dev-flow"]`（缺验真工具或命中 `verify-tools` 盲区时按需追加 `"dev-verify-tools"`）；
+       - `reviewer` -> `["dev-review", "dev-flow"]`；
+       - `critique` / `plan` -> `["dev-plan"]`；
+       - `explore` -> `["dev-explore"]`；
+       宿主具备原生 skill 加载能力时直接按逻辑名加载；仅在宿主无原生 skill 工具时由 `AGENTS.md` 约定回退读取仓库相对路径 `.agents/skills/<name>/SKILL.md`。
+     - **双形态派发**：有 shell 子代理启动后首步执行 `flow.mjs orient`，按返回的逻辑名 `requiredSkills` 主动加载对应 Skill 再开工；无 shell 只读 `explore` 子代理由主 Agent 派发前预跑 `flow.mjs orient --role explore` 或直接在锚点中给出逻辑 Skill 名 `dev-explore` 与目标目录/文档，绝不要求无 shell 子代理跑终端命令。
    - **唯一角色枚举与 CLI 双对拍**：
      - `--role` 单源复用 `handoff-package.mjs:83-173` `ROLE_BOUNDARY`（规范值 `implementer`/`reviewer`/`critique`/`plan`/`explore`，兼容别名 `impl`/`review`/`planner`）；
      - 在 `kit/skills/lib/subcommand-meta.mjs` 登记 `orient`，在 `kit/skills/dev-flow/scripts/flow.mjs:82-92` `valueFlags` 注册 `role` 并更新 `printHelp()`，确保 `node scripts/dev/cli-parity.mjs` 与 `node scripts/dev/subcommand-parity.mjs` 全绿：
@@ -96,17 +97,17 @@ flowchart LR
 
 2. **跨技能 8 份 `SKILL.md` + `AGENTS.md` 零冲突对齐与统一确定性跑偏回弹契约**：
    - **8 技能与 `AGENTS.md` 一致性核查**：逐一审校全部 8 份 `kit/skills/*/SKILL.md` 与 `templates/agents-project.md`（经 `compose-agents.mjs .` 同步至 `AGENTS.md`），消除任何重复说教与规则冲突，统一以下四处边界表述：
-     1. 双向 Skill 激活契约：主代理带 1–3 行锚点派发 + 子代理首步跑 `orient` 并按 `requiredSkills` 加载对应 `SKILL.md` 再干活；
+     1. 双向 Skill 激活与主 Agent 重锚契约：主代理跨阶段/长对话用 `flow.mjs next` / `doc-plan.mjs next` 实时重锚并带 1–3 行锚点派发 + 子代理首步跑 `orient` 并按逻辑名 `requiredSkills` 加载对应 Skill（宿主原生加载优先，无原生工具时统一回退相对路径 `.agents/skills/<name>/SKILL.md`）再干活；
      2. sandbox 内环 vs 外环边界（sandbox 内 `audit`/校验绝不误导调用外环 `flow start --case 3`）；
      3. 有 shell 子代理 vs 无 shell 只读 `explore` 子代理分工；
      4. 异步子代理派发后静待回执通知、不空转轮询。
-   - **统一确定性跑偏回弹契约（Deterministic Drift-Recovery）**：在 `kit/skills/lib/session-orient.mjs` 建立共享错误构造器 `formatDriftRecoveryError({ code, rootCause, recoveryCmd, skillPath })`，覆盖全部 5 类高频跑偏场景（由 `flow start`/`verify`/`submit`/`merge` 与 `review-pack` 统一调用）：
+   - **统一确定性跑偏回弹契约（Deterministic Drift-Recovery）**：在 `kit/skills/lib/session-orient.mjs` 建立共享错误构造器 `formatDriftRecoveryError({ code, rootCause, recoveryCmd, requiredSkill })`，覆盖全部 5 类高频跑偏场景（由 `flow start`/`verify`/`submit`/`merge` 与 `review-pack` 统一调用）：
      1. 漏跑 `edit-gate` 就 `verify`/`submit`；
      2. 未跑真实 E2E/形式验证（缺 `evidence.json` 或缺 `--e2e-evidence`）就 `submit`；
      3. 审查者未做 `check-empirical` / `check-fault` 直接看 diff 或签 `pass`；
      4. 跨角色越权 `submit`/`merge`（如自审自合或调度代提代合）；
      5. 改码/amend 后 `HEAD` 漂移导致已落盘实证或审查令牌失效。
-     每条阻断强制返回：**确定性非零退出码 + 1 行根因（`rootCause`）+ 1 行精确最小可执行恢复命令（`recoveryCmd`）+ 对应 `SKILL.md` 入口（`skillPath`）**；同时将 `review-gates.mjs` 压至 `< 745L`、`flow-inspect.mjs` 压至 `< 745L`。
+     每条阻断强制返回：**确定性非零退出码 + 1 行根因（`rootCause`）+ 1 行精确最小可执行恢复命令（`recoveryCmd`）+ 对应逻辑 Skill 名（`requiredSkill`，如 `"dev-review"`，零路径硬编码）**；同时将 `review-gates.mjs` 压至 `< 745L`、`flow-inspect.mjs` 压至 `< 745L`。
 
 3. **四套简报模块逐文件瘦身预算与既有 Fixture 兼容策略**：
    - 现状 4 模块共 2,396 行，瘦身后每文件 `< 550L`、总计 `<= 1,550L`（净减 `>= 35%`）：
@@ -129,8 +130,9 @@ flowchart LR
 
 ### 数据与状态变更
 
-- `flow.mjs orient --json` 标准化结构：`{ taskId, role, headSha, baseSha, worktreeKind, changedFiles, riskAxes, requiredSkills, criteria, roleConstraints, legalNextActions, devProfile, receiptCommand }`（完全由实时 Git + 存单推导，无持久化步数计数器）。
-- 跑偏错误 JSON 新增统一字段 `{ code, rootCause, recoveryCmd, skillPath }`。
+- `flow.mjs orient --json` 标准化结构：`{ taskId, role, headSha, baseSha, worktreeKind, changedFiles, riskAxes, requiredSkills, criteria, roleConstraints, legalNextActions, devProfile, receiptCommand }`（`requiredSkills` 为纯逻辑 Skill 名数组，完全由实时 Git + 存单推导，无持久化步数计数器）。
+- `flow.mjs next --json` 与 `doc-plan.mjs next --json` 增补主 Agent 重锚紧凑字段 `{ guardrails, dispatchAnchor }`（含逻辑 Skill 名 + `taskId` + `role` + 拉取命令）。
+- 跑偏错误 JSON 新增统一字段 `{ code, rootCause, recoveryCmd, requiredSkill }`（`requiredSkill` 为逻辑 Skill 名）。
 - Lease commit 升级两段式（兼容旧单行）；`doc-plan-ops.mjs` 写入 `caseType: 4`；`evidence.json` 增加 `fastPathKind: 'outer-low-risk-doc'`。
 
 ### 异常、回退与安全边界
@@ -175,11 +177,11 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: `flow.mjs orient --task <id> --role <role> --json` 复用 `handoff-package.mjs:83-173` `ROLE_BOUNDARY`（规范值 `implementer`/`reviewer`/`critique`/`plan`/`explore` 及别名 `impl`/`review`/`planner`），在 `flow.mjs` 与 `subcommand-meta.mjs` 注册并通过 `cli-parity.mjs` 与 `subcommand-parity.mjs`；作为实时 Git + 存单 + `receipts` + 风险轴的**纯函数**，确定性返回当前步 `requiredSkills`（精确 `.agents/skills/<name>/SKILL.md`）、`legalNextActions`、实时 `HEAD` 与唯一回执命令，未命中 `faultInjectionRequired`/`visualCheckRequired` 时不提前倾倒对应指引；在 `git reset`/amend/切档等非线性折返后重跑 `orient` 立即现算合法出口零锁死，且完整支持无 shell `explore` 模式。
+- [ ] C1: `flow.mjs orient --task <id> --role <role> --json` 复用 `handoff-package.mjs:83-173` `ROLE_BOUNDARY`（规范值 `implementer`/`reviewer`/`critique`/`plan`/`explore` 及别名 `impl`/`review`/`planner`），在 `flow.mjs` 与 `subcommand-meta.mjs` 注册并通过 `cli-parity.mjs` 与 `subcommand-parity.mjs`；作为实时 Git + 存单 + `receipts` + 风险轴的**纯函数**，确定性返回当前步 `requiredSkills`（纯逻辑 Skill 名数组如 `["dev-edit", "dev-flow"]`，零绝对/宿主机路径硬编码）、`legalNextActions`、实时 `HEAD` 与唯一回执命令，未命中 `faultInjectionRequired`/`visualCheckRequired` 时不提前倾倒对应指引；`flow.mjs next` / `doc-plan.mjs next` 输出主 Agent 长上下文实时重锚（`guardrails` + 含逻辑 Skill 名的极短 `dispatchAnchor`）；在 `git reset`/amend/切档等非线性折返后重跑 `orient`/`next` 立即现算合法出口零锁死，且完整支持无 shell `explore` 模式。
 - [ ] C2: Deletion Test 达标：`handoff-package.mjs`（`<= 300L`）、`plan-next.mjs`（`<= 420L`）、`session-orient.mjs`（`<= 520L`）、`context-brief.mjs`（`<= 310L`）四文件总行数从 2,396 行净减 `>= 35%` 至 `<= 1,550` 行（每文件 `< 550L`），`flow-inspect.mjs` `< 745L`、`review-gates.mjs` `< 745L`、`doc-plan-ops.mjs`/`doc-plan.mjs`/`scripts/review.mjs` 均 `< 795L`，且 `--handoff` 与 `fixtures-ux-collab-deentropy.mjs`、`fixtures-collab-prose-unfurl.mjs`、`fixtures-w6c-context-brief.mjs` 全绿兼容。
-- [ ] C3: 统一确定性跑偏回弹契约覆盖 5 类典型跑偏（漏 `edit-gate`、缺真实 E2E/形式验证就 `submit`、未过 `check-empirical`/`check-fault` 看 diff、跨角色 `merge`、改码后 `HEAD` 漂移），每类阻断均返回非零退出码 + 1 行根因 + 1 行精确恢复命令 + 对应 `SKILL.md` 入口；sandbox 上下文抑制失配 `flow start --case 3`；`flow status` 与 `scripts/review.mjs`（经 `session-orient.mjs` + `scripts/lib/review-helpers.mjs`）对未批准 SPEC、未勾选 Todo 或缺失审查回执的外环旁路合入痕迹显性报红。
+- [ ] C3: 统一确定性跑偏回弹契约覆盖 5 类典型跑偏（漏 `edit-gate`、缺真实 E2E/形式验证就 `submit`、未过 `check-empirical`/`check-fault` 看 diff、跨角色 `merge`、改码后 `HEAD` 漂移），每类阻断均返回非零退出码 + 1 行根因 + 1 行精确恢复命令 + 逻辑 Skill 名（`requiredSkill`，零硬编码路径）；sandbox 上下文抑制失配 `flow start --case 3`；`flow status` 与 `scripts/review.mjs`（经 `session-orient.mjs` + `scripts/lib/review-helpers.mjs`）对未批准 SPEC、未勾选 Todo 或缺失审查回执的外环旁路合入痕迹显性报红。
 - [ ] C4: 状态机与流转根治经正反用例验证：（a）`flow-merge-claim.mjs` 与 `flow-inspect.mjs:405` 在 `local-only`/`local-ledger-only`/`--offline` 零远端 `git fetch/push`，新 lease commit 为可读首行 + 空行 + JSON 正文且无损解析旧单行 JSON；（b）`doc-plan.mjs init --kind all/pair/spec` 显式写 `caseType: 4`；（c）外环纯文档改动经 `workflow-policy.mjs`/`flow-lifecycle-hooks.mjs`/`flow-verify-fastpath.mjs` 走 `outer-low-risk-doc` 快路径（必跑 `edit-gate --final`、落盘 `inner: false`，被 `submit`/`review-pack` 验真认可；碰高风险文档或代码立即回退全量验证）。
-- [ ] C5: 8 份 `kit/skills/*/SKILL.md`（全员 `<= 180L`）与 `templates/agents-project.md` 完成双向 Skill 激活契约与零跨技能规则冲突对齐；执行 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/compose-agents.mjs . --check`、`node scripts/equip.mjs . --check`、`node scripts/review.mjs .` 与 `node scripts/dev/verify-injections.mjs --jobs 4` 全绿通过。
+- [ ] C5: 8 份 `kit/skills/*/SKILL.md`（全员 `<= 180L`）与 `templates/agents-project.md` 完成主 Agent 实时重锚、逻辑名双向 Skill 激活（原生优先 + 无原生工具回退 `.agents/skills/<name>/SKILL.md`）与零跨技能规则冲突对齐；执行 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/compose-agents.mjs . --check`、`node scripts/equip.mjs . --check`、`node scripts/review.mjs .` 与 `node scripts/dev/verify-injections.mjs --jobs 4` 全绿通过。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径

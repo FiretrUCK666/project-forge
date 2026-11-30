@@ -693,7 +693,7 @@ export async function collectTaskRuntimeSnapshot({
   const policy = determineWorkflowPolicy({
     changedFiles, ownArchived, caseType: ledger?.caseType, highRiskGlobs: profile.highRisk, doNotEditGlobs: profile.doNotEdit,
     gateWeakeningHits: gateHits, hasRemote: ledger?.role !== 'local-only', hasCiWorkflow: hasRepoCiWorkflow(policyRoot),
-    visualFilesChanged: changedFiles.filter((f) => isUiVisualFile(f, { repoRoot: policyRoot })), profile, hasDevReview: effectiveHasDevReview, repoRoot: policyRoot,
+    visualFilesChanged: changedFiles.filter((f) => isUiVisualFile(f, { repoRoot: policyRoot })), diffText: diffRawRes?.ok ? (diffRawRes.diffText ?? null) : null, profile, hasDevReview: effectiveHasDevReview, repoRoot: policyRoot,
   })
   const evidence = readVerificationEvidence(effectiveGitDir, ledger?.taskId)
   const evidenceValidation = validateVerificationEvidence({ policy, evidence, headSha, profile })

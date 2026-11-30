@@ -31,6 +31,7 @@ import {
   detectGitHooksState,
 } from './lib/survey-docs.mjs'
 import { readDecisionMap } from '../kit/skills/lib/profile.mjs'
+import { summarizeCustomSkills } from '../kit/skills/lib/skill-discovery.mjs'
 import { detectOptionalNativeCheckers } from '../kit/skills/lib/profile-sniffer.mjs'
 import { resolveDocRequirements } from '../kit/skills/lib/doc-requirements.mjs'
 import { detectTddShapes, tddDropSections } from '../kit/skills/lib/tdd-shape.mjs'
@@ -115,8 +116,11 @@ export function computeArtifactPlan(facts) {
 
   // 3. 受管 .agents/skills/ 与自有扩展技能（统一全量装配 + v2 墓碑/定制保护）
   const customSkills = kit.customSkills ?? []
-  const customNote = customSkills.length > 0
-    ? `；原样保留自有扩展技能（${customSkills.map((s) => s.path).join('、')}）`
+  const customSum = summarizeCustomSkills(customSkills, { threshold: 10, sampleCount: 5 })
+  const customNote = customSum.total > 0
+    ? (customSum.collapsed
+        ? `；原样保留自有扩展技能（${customSum.text}）`
+        : `；原样保留自有扩展技能（${customSkills.map((s) => s.path).join('、')}）`)
     : ''
   const customizedNote = (kit.customizedFiles?.length ?? 0) > 0
     ? `（含 ${kit.customizedFiles.length} 个已豁免定制文件）`

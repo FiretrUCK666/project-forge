@@ -11,6 +11,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import { checkMermaidLabelWidth } from './docs.mjs'
 import { evaluateStoredVisualEvidence, precheckVisualAndArtifacts } from './empirical-artifacts.mjs'
+import { isPureTextStructuralDocChange } from './evidence-substance.mjs'
 import { validateE2eEvidenceText } from './feature-map.mjs'
 import { posixPath, readJsonSafe, readTextSafe, unescapeGitPath, updateJsonLockedSync } from './git.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
@@ -75,8 +76,9 @@ const MANIFEST_HIGH_BASENAMES = new Set([
   'pubspec.yaml', 'mix.exs', 'package.swift', '.gitattributes', 'skill.md', 'license', 'releasing.md',
 ])
 const LOW_RISK_EXCLUDED_EXACT = new Set([
-  'agents.md', 'docs/tdd.md', 'architecture.md', 'releasing.md', 'skill.md', '.gitattributes', '.gitignore',
+  'agents.md', 'releasing.md', 'skill.md', '.gitattributes', '.gitignore',
 ])
+const STRUCTURAL_DOC_EXACT = new Set(['docs/tdd.md', 'architecture.md'])
 const SECRET_LITERALS = [
   { label: 'GitHub token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b/ },
   { label: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{40,}\b/ },
@@ -125,12 +127,13 @@ export function resolveRequiredGates(riskTier, profile = null) {
   return []
 }
 
-function isLowRiskExcluded(rel, highRiskGlobs, doNotEditGlobs, ownArchivedSet) {
+function isLowRiskExcluded(rel, highRiskGlobs, doNotEditGlobs, ownArchivedSet, diffText = null) {
   const low = rel.toLowerCase()
   if (LOW_RISK_EXCLUDED_EXACT.has(low) || low.endsWith('/agents.md') || low.endsWith('/skill.md')) return true
   if (low.startsWith('.github/') || low.startsWith('.agents/')) return true
   if (highRiskGlobs.some((pat) => matchGlob(rel, pat))) return true
   if (!ownArchivedSet.has(rel) && doNotEditGlobs.some((pat) => matchGlob(rel, pat))) return true
+  if (STRUCTURAL_DOC_EXACT.has(low)) return !isPureTextStructuralDocChange(rel, diffText)
   return false
 }
 
@@ -173,6 +176,7 @@ export function determineWorkflowPolicy({
   hasCiWorkflow = false,
   visualFilesChanged = [],
   diffBytes = 0,
+  diffText = null,
   profile = null,
   hasDevReview = true,
   repoRoot = null,
@@ -204,7 +208,7 @@ export function determineWorkflowPolicy({
     && effectiveVisual.length === 0
     && files.length > 0
     && Number(caseType) < 4
-    && files.every((f) => LOW_RISK_TEXT_EXT_RE.test(f) && !isLowRiskExcluded(f, hrList, dneList, ownSet))
+    && files.every((f) => LOW_RISK_TEXT_EXT_RE.test(f) && !isLowRiskExcluded(f, hrList, dneList, ownSet, diffText))
 
   const riskTier = isHigh ? 'high' : (isLow ? 'low' : 'medium')
   if (riskTier === 'low') reasons.push('全部变更命中纯非可执行文档白名单')

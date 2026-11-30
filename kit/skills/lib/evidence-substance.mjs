@@ -14,6 +14,9 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
 /** 无信息的水话：整段等于它们（或去掉标点后等于）就不是实证。 */
 export const SHALLOW_EXACT_SET = new Set([
   'ok', 'okay', 'k', 'pass', 'passed', 'passing', 'lgtm', 'done', 'good', 'fine',
@@ -183,4 +186,109 @@ export function formatReleaseRecord({ kind, reason, by = null, at = null, bypass
     rendered: `${kind}（${stamp}${by ? `，${by}` : ''}）：${String(reason ?? '').trim()}`
       + (items.length > 0 ? `；被绕过：${items.join('、')}` : ''),
   }
+}
+
+const TDD_STRUCTURAL_CONTRACT_RE = /\barch-rules\s*:|\bDev\s+Profile\b|\b(?:quick-test|full-test|smoke-verify|merge-gate|high-risk|do-not-edit|evergreen-docs|max-file-lines)\s*:|<!--\s*(?:\/?section\s*:|project-forge\s*:)/i
+const NODE_PM_CMD_RE = /(?:^|&&|\|\||;|\|)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:pnpm|yarn|npm|npx|pnpx)\b(?:\s+([^\s;|&]+))?/i
+const NODE_PM_NON_RUN_SUBS = new Set(['-v', '--version', 'version', 'help', '-h', '--help', 'install', 'i', 'ci', 'add', 'config', 'whoami', 'ping'])
+const ENV_MISSING_BINARY_RE = /command not found|is not recognized as an internal or external command|The term ['"][^'"]+['"] is not recognized|\b(?:spawn|exec)\s+\S+\s+ENOENT\b/i
+const ENV_MISSING_DEPS_RE = /Cannot find module\b|ERR_MODULE_NOT_FOUND|ERR_PNPM_NO_IMPORTER_MANIFEST_FOUND|Modules directory .* is missing|ModuleNotFoundError:|No module named\b|missing go\.sum entry|cannot find package\b/i
+const ASSERTION_FAILURE_RE = /AssertionError|Expected:[\s\S]{0,80}Received:|expect\([^)]*\)\./i
+
+function normalizeDiffPath(raw) {
+  return String(raw ?? '').trim().replace(/^"(.*)"$/, '$1').replace(/^[ab]\//, '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
+}
+
+function extractFileDiffSlice(rel, diffText) {
+  const target = normalizeDiffPath(rel)
+  if (!target || typeof diffText !== 'string' || !diffText.trim()) return null
+  const text = diffText.replace(/\r\n/g, '\n')
+  const chunks = /^diff --git /m.test(text) ? text.split(/(?=^diff --git )/m) : [text]
+  for (const chunk of chunks) {
+    const gitHdr = /^diff --git\s+("?a\/[^"\n]+"?|\S+)\s+("?b\/[^"\n]+"?|\S+)/m.exec(chunk)
+    if (gitHdr && (normalizeDiffPath(gitHdr[1]) === target || normalizeDiffPath(gitHdr[2]) === target)) {
+      return chunk
+    }
+    const minusHdr = /^---\s+([^\n]+)/m.exec(chunk)
+    const plusHdr = /^\+\+\+\s+([^\n]+)/m.exec(chunk)
+    if ((minusHdr && normalizeDiffPath(minusHdr[1]) === target) || (plusHdr && normalizeDiffPath(plusHdr[1]) === target)) {
+      return chunk
+    }
+  }
+  return null
+}
+
+/** 检测单个结构性文档（如 `docs/TDD.md`）的 diff hunk 是否触及结构契约行；缺失/空 diff 一律 fail-closed 返回 true。 */
+export function diffTouchesTddStructuralContract(fileDiffText) {
+  const raw = String(fileDiffText ?? '').replace(/\r\n/g, '\n')
+  if (!raw.trim()) return true
+  const changedLines = raw.split('\n').filter((l) => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---')))
+  if (changedLines.length === 0) return true
+  return changedLines.some((l) => TDD_STRUCTURAL_CONTRACT_RE.test(l.slice(1)))
+}
+
+/** 判断目标结构文档变更是否仅为纯 Markdown 文本澄清；无 `diffText` 或缺目标文件切片一律 fail-closed 返回 false。 */
+export function isPureTextStructuralDocChange(rel, diffText) {
+  if (typeof diffText !== 'string' || !diffText.trim()) return false
+  const slice = extractFileDiffSlice(rel, diffText)
+  if (!slice || /^Binary files /m.test(slice)) return false
+  return !diffTouchesTddStructuralContract(slice)
+}
+
+/** 构造审查只读工作树安全执行环境，强制禁止 pnpm/npm 隐式触发依赖安装。 */
+export function buildSafeReviewExecEnv(baseEnv = process.env) {
+  return {
+    ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}),
+    PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false',
+    npm_config_verify_deps_before_run: 'false',
+  }
+}
+
+/** 检测包管理器驱动命令是否在当前目录至 `.git` 边界/盘根之间缺失 `node_modules`。 */
+export function hasMissingNodeModulesForCmd(cmd, cwd) {
+  const m = NODE_PM_CMD_RE.exec(String(cmd ?? '').trim())
+  if (!m) return false
+  const sub = String(m[1] ?? '').trim().toLowerCase()
+  if (sub && NODE_PM_NON_RUN_SUBS.has(sub)) return false
+  if (!cwd) return false
+  let dir = resolve(String(cwd))
+  while (true) {
+    if (existsSync(join(dir, 'node_modules'))) return false
+    if (existsSync(join(dir, '.git'))) break
+    const parent = dirname(dir)
+    if (!parent || parent === dir) break
+    dir = parent
+  }
+  return true
+}
+
+/** 确定性识别实证命令因缺失二进制或依赖导致的环境不可用；真实断言失败返回 null。 */
+export function classifyEmpiricalEnvFailure(failedCmdRes, { cwd } = {}) {
+  if (!failedCmdRes || typeof failedCmdRes !== 'object') return null
+  if (failedCmdRes.envFailure) return failedCmdRes.envFailure
+  const exitCode = Number(failedCmdRes.exitCode ?? failedCmdRes.status ?? 0)
+  const errText = typeof failedCmdRes.error === 'string' ? failedCmdRes.error : String(failedCmdRes.error?.message ?? '')
+  const combined = [failedCmdRes.stderr, failedCmdRes.stdout, errText].filter(Boolean).join('\n')
+  if (exitCode === 127 || exitCode === 9009 || failedCmdRes.error?.code === 'ENOENT' || ENV_MISSING_BINARY_RE.test(combined)) {
+    return {
+      kind: 'env-missing-binary',
+      code: 'BLOCKED_ENV_UNAVAILABLE',
+      reason: `实证命令执行环境缺少所需二进制/可执行程序（exit=${exitCode}）`,
+    }
+  }
+  if (!ASSERTION_FAILURE_RE.test(combined) && ENV_MISSING_DEPS_RE.test(combined)) {
+    return {
+      kind: 'env-missing-deps',
+      code: 'BLOCKED_ENV_UNAVAILABLE',
+      reason: '实证命令执行环境缺少项目依赖（模块或依赖目录未安装）',
+    }
+  }
+  if (exitCode !== 0 && failedCmdRes.cmd && cwd && hasMissingNodeModulesForCmd(failedCmdRes.cmd, cwd)) {
+    return {
+      kind: 'env-missing-deps',
+      code: 'BLOCKED_ENV_UNAVAILABLE',
+      reason: '实证工作树缺少 node_modules 依赖目录，已跳过隐式装包',
+    }
+  }
+  return null
 }

@@ -115,7 +115,7 @@ export function extractLinePathCandidates(strippedLine) {
   const cands = new Set()
   for (const bm of strippedLine.matchAll(/`([^`\n]+)`/g)) {
     const tok = bm[1].trim().replace(/\s*(?:\(\s*new\s*\)|（\s*new\s*）|\[\s*new\s*\]|新建|新增)\s*$/i, '').trim()
-    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.*{}/-]*$/.test(tok) && !tok.includes(' ')) {
+    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.*{}-][A-Za-z0-9_.*{}/-]*$/.test(tok) && !tok.includes(' ')) {
       if (PATH_PREFIX_RE.test(tok) || /\.[a-z]{1,5}$/i.test(tok)) cands.add(tok)
     }
   }

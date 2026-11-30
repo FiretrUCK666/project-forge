@@ -12,7 +12,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { formatNextStepLines, resolveAvailableSkills } from '../../lib/cli.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
-import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
+import {
+  buildSafeReviewExecEnv, classifyEmpiricalEnvFailure, evaluateReleaseReason, hasMissingNodeModulesForCmd,
+} from '../../lib/evidence-substance.mjs'
 import { artifactPathsOf, evaluateObservationSubstance, validateArtifactsAndVisual } from '../../lib/empirical-artifacts.mjs'
 import { shouldAutoEscalateFailure } from '../../lib/gate-receipt.mjs'
 import {
@@ -654,28 +656,56 @@ export function checkUntrustedBeforeExec({ opts, task, mode, headSha, prNo, rece
 
 export async function runCommandList(commands, { cwd, env, stopOnFail = true }) {
   const results = []
+  const safeEnv = buildSafeReviewExecEnv(env)
   for (const cmd of commands) {
+    if (hasMissingNodeModulesForCmd(cmd, cwd)) {
+      const envFailure = {
+        kind: 'env-missing-deps',
+        code: 'BLOCKED_ENV_UNAVAILABLE',
+        reason: `实证工作树缺少 node_modules 依赖目录，已跳过执行并避免隐式装包：${cmd}`,
+      }
+      results.push({
+        cmd,
+        exitCode: 127,
+        executed: false,
+        succeeded: false,
+        errorOnly: false,
+        ok: false,
+        timedOut: false,
+        durationMs: 0,
+        stdoutExcerpt: '',
+        stderrExcerpt: envFailure.reason,
+        envFailure,
+      })
+      if (stopOnFail) break
+      continue
+    }
     const t0 = performance.now()
-    const res = await execShellCommand(cmd, cwd, { timeout: 300000, env })
+    const res = await execShellCommand(cmd, cwd, { timeout: 300000, env: safeEnv })
     const durationMs = Math.round(performance.now() - t0)
     const scored = scoreExecutionResult({
       executed: !res?.skipped,
       exitCode: res?.code ?? 1,
       errorOnly: Boolean(res?.errorOnly || (!res?.ok && res?.code === 0)),
     })
+    const ok = Boolean(res.ok && scored.ok)
+    const envFailure = ok ? null : classifyEmpiricalEnvFailure({
+      cmd, exitCode: res.code, stdout: res.stdout, stderr: res.stderr, error: res.error,
+    }, { cwd })
     results.push({
       cmd,
       exitCode: res.code,
       executed: scored.executed,
       succeeded: scored.succeeded,
       errorOnly: scored.errorOnly,
-      ok: Boolean(res.ok && scored.ok),
+      ok,
       timedOut: Boolean(res.timedOut),
       durationMs,
       stdoutExcerpt: String(res.stdout ?? '').slice(0, 600),
       stderrExcerpt: String(res.stderr ?? '').slice(0, 600),
+      ...(envFailure ? { envFailure } : {}),
     })
-    if (stopOnFail && (!res.ok || !scored.ok)) break
+    if (stopOnFail && !ok) break
   }
   return results
 }
@@ -717,10 +747,18 @@ export async function handleEmpiricalE2eFailure({
     '## NextSteps',
     ...diagnostic.NextSteps.map((l) => `- ${l}`),
   ].join('\n')
+  const envFailure = failedCmdRes?.envFailure ?? classifyEmpiricalEnvFailure({
+    cmd: failedCmdRes?.cmd ?? '',
+    exitCode: failedCmdRes?.exitCode ?? 1,
+    stdout: failedCmdRes?.stdoutExcerpt ?? '',
+    stderr: failedCmdRes?.stderrExcerpt ?? '',
+  })
   const escPolicy = shouldAutoEscalateFailure({ stage: 'review', mode, ledger: task, opts })
   let escalation = null
   if (!escPolicy.escalate) {
     escalation = { ok: true, skipped: true, reason: escPolicy.reason }
+  } else if (envFailure) {
+    escalation = { ok: true, skipped: true, reason: envFailure.kind }
   } else {
     try {
       escalation = await escalateToBackend({
@@ -753,5 +791,5 @@ export async function handleEmpiricalE2eFailure({
       escalation = { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
-  return { diagnostic, escalation }
+  return { diagnostic, escalation, ...(envFailure ? { envFailure } : {}) }
 }

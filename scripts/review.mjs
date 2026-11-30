@@ -15,7 +15,7 @@ import { survey } from './survey.mjs'
 import { flushAndExit, isMainModule, readJsonSafe, readTextSafe } from './lib/text.mjs'
 import { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, measureAgentsBytes, parseMarkers } from './lib/protocol.mjs'
 import { CLAIM_IDS, verifyClaims } from './lib/claims.mjs'
-import { inspectKitManifestForReview, validateDevProfileRegion } from './lib/agents-sections.mjs'
+import { hasIntentRoutingEntry, inspectKitManifestForReview, validateDevProfileRegion } from './lib/agents-sections.mjs'
 import {
   checkGovernancePrdCoverage,
   collectMissingRemoteCapabilities,
@@ -110,13 +110,20 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
     } else {
       const placeholder = placeholderIdentity(facts.git.identity.name, facts.git.identity.email)
       if (placeholder.length > 0) {
-        // 报 `missing` 而不报「齐」，也不报「可以更好」：这类署名推上去之后
-        // 历史里的提交追溯不到人，而写下来的动作收不回来。确认是本人之后补上真署名即可。
-        add(finding('missing', 'git', 'git.identity.placeholder',
-          `${placeholder.join('；')}——推上去之后历史里的提交追溯不到人，而写下来就撤不回来。先确认这是谁`, {
-            ...(facts.git.role === 'local-only' ? { decision: 'git-identity' } : {}),
+        const isReadonlyOrCleanUpstream = facts.git.role === 'clone-readonly'
+          || (Boolean(facts.git.remote) && Boolean(facts.git.upstream) && Number(facts.git.commits ?? 0) > 0 && Number(facts.git.ahead ?? 0) === 0)
+        add(finding(
+          isReadonlyOrCleanUpstream ? 'notice' : 'missing',
+          'git',
+          'git.identity.placeholder',
+          isReadonlyOrCleanUpstream
+            ? `${placeholder.join('；')}——当前为只读克隆或已有上游跟踪且零待推新提交，请勿静默改写 git config；提交前确认真署名或在「取舍」登记 \`git-identity\``
+            : `${placeholder.join('；')}——推上去之后历史里的提交追溯不到人，而写下来就撤不回来。先确认这是谁`,
+          {
+            decision: 'git-identity',
             ref: { file: 'references/version-control.md', section: '提交署名' },
-          }))
+          },
+        ))
       } else {
         add(finding('ok', 'git', 'git.identity.ok',
           `提交署名是 ${facts.git.identity.name} <${facts.git.identity.email}>（来自 ${facts.git.identity.scope} 层）`))
@@ -356,6 +363,21 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         add(finding('notice', 'agents', 'agents.skipped-by-heading',
           `${facts.docs.agents.file} 因既有同名标题跳过自动注入 ${contract.health.skippedByHeading.length} 节（${contract.health.skippedByHeading.map((s) => `${s.id}<-"${s.heading}"`).join('、')}）`))
       }
+    }
+    const kitPresentForRouting = Boolean(
+      facts.kit?.installed
+      || facts.kit?.manifestExists
+      || facts.kit?.present
+      || (facts.kit?.installedSkills?.length ?? 0) > 0,
+    )
+    if (kitPresentForRouting && !decisions.has('no-kit') && !hasIntentRoutingEntry(agentsText)) {
+      const routingCmd = (facts.docs.agentsMarkers?.regions?.length ?? 0) === 0
+        ? 'node scripts/compose-agents.mjs . --upgrade'
+        : 'node scripts/compose-agents.mjs .'
+      add(finding('missing', 'agents', 'agents.missing-intent-routing',
+        `${facts.docs.agents.file} 缺少意图路由入口（已装配 \`.agents/skills/\`，但既无受管「意图路由」区间也无 \`.agents/skills/\` 技能指针）——请运行 \`${routingCmd}\` 或补齐紧凑路由入口`, {
+          ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
+        }))
     }
     if (facts.docs.otherAiConventions.length > 0) {
       add(finding('notice', 'agents', 'agents.other-conventions',

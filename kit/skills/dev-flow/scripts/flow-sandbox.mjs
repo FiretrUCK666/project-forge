@@ -120,6 +120,7 @@ export async function handleSandboxStart({
 }) {
   const { startIdentity, implementerId } = resolveStartIdentity({ isPlanning: false, state, opts })
   const explicitActor = opts.agent ?? opts.implementer
+  const isPendingClaim = explicitActor === undefined
   const effectiveActor = explicitActor !== undefined ? explicitActor : implementerId
   const writeScope = normalizeWriteScope(opts['write-scope'])
   const now = new Date().toISOString()
@@ -133,8 +134,17 @@ export async function handleSandboxStart({
     && existing.worktreePath
     && existsSync(join(roots.mainRoot, existing.worktreePath))
   ) {
-    const reg = registerImplementer(existing, { actor: effectiveActor, writeScope, phase: 'sandbox' })
+    const reusePending = isPendingClaim && existing.pendingClaim === true && (!Array.isArray(existing.implementers) || existing.implementers.length === 0)
+    const reuseActor = explicitActor !== undefined ? explicitActor : (existing.implementerId || effectiveActor)
+    const reg = reusePending
+      ? { ok: true, actor: null, writeScope, implementers: [] }
+      : registerImplementer(existing, { actor: reuseActor, writeScope, phase: 'sandbox' })
     if (!reg.ok) return emitBlockedStart(opts, reg)
+    if (!reusePending) {
+      existing.pendingClaim = false
+      if (!existing.implementerId) existing.implementerId = reg.actor
+      if (!existing.agent) existing.agent = reg.actor
+    }
     if (linkedIssues.length > 0) {
       existing.linkedIssues = [...new Set([...(existing.linkedIssues ?? []), ...linkedIssues])]
       if (existing.issueBinding?.mode !== 'reused') {
@@ -143,7 +153,12 @@ export async function handleSandboxStart({
     }
     const { ledger: updatedReuse } = await updateTaskLedger(roots.mainRoot, existing.taskId, (cur) => {
       const next = { ...cur }
-      registerImplementer(next, { actor: effectiveActor, writeScope, phase: 'sandbox' })
+      if (!reusePending) {
+        registerImplementer(next, { actor: reuseActor, writeScope, phase: 'sandbox' })
+        next.pendingClaim = false
+        if (!next.implementerId) next.implementerId = reg.actor
+        if (!next.agent) next.agent = reg.actor
+      }
       const syncedScope = collectTaskDeclaredScope(next)
       if (syncedScope.length > 0) next.scopeFiles = syncedScope
       if (linkedIssues.length > 0) {
@@ -162,7 +177,9 @@ export async function handleSandboxStart({
     if (opts.json) {
       process.stdout.write(`${JSON.stringify(withNextSteps({ ...existing, registeredImplementer: reg.actor, writeScope: reg.writeScope }, reuseSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     } else {
-      process.stdout.write(`沙箱任务 ${taskId} 已登记实施者 ${reg.actor}（writeScope=${reg.writeScope.join(',') || '**'}，共 ${existing.implementers.length} 人）。\n`)
+      process.stdout.write(reusePending
+        ? `沙箱任务 ${taskId} 保持待认领态（pendingClaim=true）。\n`
+        : `沙箱任务 ${taskId} 已登记实施者 ${reg.actor}（writeScope=${reg.writeScope.join(',') || '**'}，共 ${existing.implementers.length} 人）。\n`)
       printNextStep(reuseSteps, { repoRoot: roots.mainRoot })
     }
     return { exitCode: EXIT.OK }
@@ -182,7 +199,9 @@ export async function handleSandboxStart({
     })
   }
 
-  const probeReg = registerImplementer({ implementers: [] }, { actor: effectiveActor, writeScope, phase: 'sandbox' })
+  const probeReg = isPendingClaim
+    ? { ok: true, actor: null, writeScope, implementers: [] }
+    : registerImplementer({ implementers: [] }, { actor: explicitActor, writeScope, phase: 'sandbox' })
   if (!probeReg.ok) return emitBlockedStart(opts, probeReg)
 
   const baseInfo = await resolveSandboxBaseRef(opts, roots, state)
@@ -259,11 +278,12 @@ export async function handleSandboxStart({
     prdFile: opts.prd ?? null,
     linkedIssues: [...linkedIssues],
     issueBinding,
-    implementerId: probeReg.actor,
+    implementerId: isPendingClaim ? null : probeReg.actor,
     account: startIdentity.account,
     verifiedPlatformLogin: startIdentity.verifiedPlatformLogin,
-    agent: probeReg.actor,
-    implementers: probeReg.implementers,
+    agent: isPendingClaim ? null : probeReg.actor,
+    implementers: isPendingClaim ? [] : probeReg.implementers,
+    pendingClaim: isPendingClaim,
     ...(probeReg.writeScope.length > 0 ? { scopeFiles: [...probeReg.writeScope] } : {}),
     sandboxMode: true,
     promotedFromSandbox: false,
@@ -290,7 +310,7 @@ export async function handleSandboxStart({
   } else {
     process.stdout.write(`隔离沙箱任务 ${taskId} 已就绪：\n`)
     process.stdout.write(`- 沙箱工作位: ${sandboxRel}（分支: ${branch}，依赖模式: ${depMount.mode}）\n`)
-    process.stdout.write(`- 实施者: ${probeReg.actor}（writeScope=${probeReg.writeScope.join(',') || '**'}） | 工单绑定: ${issueBinding.mode}${issueBinding.exemptKind ? `(${issueBinding.exemptKind})` : ''}\n`)
+    process.stdout.write(`- 实施者: ${isPendingClaim ? '待认领（pendingClaim）' : probeReg.actor}（writeScope=${probeReg.writeScope.join(',') || '**'}） | 工单绑定: ${issueBinding.mode}${issueBinding.exemptKind ? `(${issueBinding.exemptKind})` : ''}\n`)
     for (const w of sbWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
     for (const rl of formatConcurrencyRadarLines(sbRadar)) process.stdout.write(`${rl}\n`)
     printNextStep(nextSteps, { repoRoot: roots.mainRoot })
@@ -489,6 +509,7 @@ export async function handlePromote(opts, roots) {
     hasRemote: ledger.role !== 'local-only',
     hasCiWorkflow: hasRepoCiWorkflow(workRoot),
     visualFilesChanged: changedFiles.filter((f) => isUiVisualFile(f, { repoRoot: workRoot })),
+    diffText,
     profile,
     hasDevReview,
     repoRoot: workRoot,
@@ -563,10 +584,34 @@ export async function handlePromote(opts, roots) {
   const hasAddedCoreModule = diffEntries.some(
     (e) => /^[AR]/i.test(String(e.status ?? '')) && CODE_EXT_RE.test(e.file ?? '') && !TEST_FILE_RE.test(e.file ?? '') && !/^docs\//.test(e.file ?? ''),
   )
+  const isLowRiskPurePromote = !approvedSpecRel && !todoRel
+    && policy.riskTier === 'low'
+    && (policy.highRiskHits?.length ?? 0) === 0
+    && (policy.oneWayBoundaryHits?.length ?? 0) === 0
+    && !policy.visualCheckRequired
   const resolvedCase = approvedSpecRel
     ? 4
-    : ((todoRel || hasAddedCoreModule || (policy.highRiskHits?.length ?? 0) > 0 || coreDomains.length >= 2 || changedFiles.length >= 4) ? 3 : 2)
-  const primaryImplementer = pickPrimaryImplementer(ledger, opts)
+    : (isLowRiskPurePromote
+        ? 1
+        : ((todoRel || hasAddedCoreModule || (policy.highRiskHits?.length ?? 0) > 0 || coreDomains.length >= 2 || changedFiles.length >= 4) ? 3 : 2))
+  const rawPromoteActor = opts.agent ?? opts.implementer
+  const explicitPromoteActor = typeof rawPromoteActor === 'string' && rawPromoteActor.trim() ? rawPromoteActor.trim() : null
+  if (explicitPromoteActor && (!isValidActorName(explicitPromoteActor) || isNonImplRoleActor(explicitPromoteActor))) {
+    return emitBlockedSandbox(opts, roots, {
+      code: 'BLOCKED_MISSING_ACTOR',
+      exitCode: EXIT.USAGE,
+      taskId,
+      reason: `promote 的 --agent 不能为协调者/审查者或占位角色（${explicitPromoteActor}），请传入真实实施代理名。`,
+    })
+  }
+  const keepPendingClaim = Boolean(
+    ledger.pendingClaim === true
+    && !explicitPromoteActor
+    && !ledger.implementerId
+    && !ledger.claimedBy
+    && (!Array.isArray(ledger.implementers) || ledger.implementers.length === 0),
+  )
+  const primaryImplementer = keepPendingClaim ? null : (explicitPromoteActor ?? pickPrimaryImplementer(ledger, opts))
 
   const fastCfg = roots.gitDir ? readGitConfigFast(roots.gitDir) : null
   const remoteRes = fastCfg ? { ok: true, stdout: fastCfg.remoteText } : await gitRun(roots.mainRoot, ['remote', '-v'])
@@ -642,15 +687,21 @@ export async function handlePromote(opts, roots) {
   ledger.issueBinding = bindRes.issueBinding
   if (specRel) ledger.specFile = specRel
   if (todoRel) ledger.todoFile = todoRel
-  if (!ledger.claimedAt) {
-    ledger.claimedAt = now
-    ledger.claimedBy = primaryImplementer
-  }
-  if (!ledger.implementerId || ledger.implementerId === 'local-agent') {
-    ledger.implementerId = primaryImplementer
-  }
-  if (!Array.isArray(ledger.implementers) || ledger.implementers.length === 0) {
-    ledger.implementers = [{ actor: primaryImplementer, writeScope: [], phase: 'sandbox', registeredAt: now, updatedAt: now }]
+  if (!keepPendingClaim) {
+    ledger.pendingClaim = false
+    if (!ledger.claimedAt) {
+      ledger.claimedAt = now
+      ledger.claimedBy = primaryImplementer
+    }
+    if (!ledger.implementerId || ledger.implementerId === 'local-agent') {
+      ledger.implementerId = primaryImplementer
+    }
+    if (!ledger.agent && explicitPromoteActor) {
+      ledger.agent = explicitPromoteActor
+    }
+    if (!Array.isArray(ledger.implementers) || ledger.implementers.length === 0) {
+      ledger.implementers = [{ actor: primaryImplementer, writeScope: [], phase: 'sandbox', registeredAt: now, updatedAt: now }]
+    }
   }
   if (resolvedCase >= 3 && !ledger.explored?.at) {
     inheritExploredCredentials({ mainRoot: roots.mainRoot, docRoot: workRoot, ledger, implementerId: primaryImplementer })
@@ -660,7 +711,7 @@ export async function handlePromote(opts, roots) {
         source: 'sandbox-promote',
         tier: 'sandbox-diff',
         symbolCount: changedFiles.length,
-        by: primaryImplementer,
+        by: primaryImplementer ?? 'pending-claim',
       })
     }
   }
@@ -668,13 +719,15 @@ export async function handlePromote(opts, roots) {
     ...cur,
     sandboxMode: false, promotedFromSandbox: true, promotedAt: now, pocStatus: 'in-place-promoted',
     caseType: resolvedCase, status: 'started', verifiedHead: null, lastVerifyExitCode: null,
+    pendingClaim: keepPendingClaim,
     linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...ledger.linkedIssues])],
     issueBinding: ledger.issueBinding,
     ...(specRel ? { specFile: specRel } : {}),
     ...(todoRel ? { todoFile: todoRel } : {}),
-    ...(!cur.claimedAt ? { claimedAt: now, claimedBy: primaryImplementer } : {}),
-    ...(!cur.implementerId || cur.implementerId === 'local-agent' ? { implementerId: primaryImplementer } : {}),
-    ...(!Array.isArray(cur.implementers) || cur.implementers.length === 0 ? { implementers: ledger.implementers } : {}),
+    ...(!keepPendingClaim && !cur.claimedAt ? { claimedAt: now, claimedBy: primaryImplementer } : {}),
+    ...(!keepPendingClaim && (!cur.implementerId || cur.implementerId === 'local-agent') ? { implementerId: primaryImplementer } : {}),
+    ...(!keepPendingClaim && !cur.agent && explicitPromoteActor ? { agent: explicitPromoteActor } : {}),
+    ...(!keepPendingClaim && (!Array.isArray(cur.implementers) || cur.implementers.length === 0) ? { implementers: ledger.implementers } : {}),
     ...(ledger.explored ? { explored: ledger.explored } : {}),
   }), { createIfMissing: true, defaults: ledger })
 

@@ -288,8 +288,6 @@ export function updateDocFrontmatter(filePath, patch = {}, { defaultKeyOrder = [
   return { file: filePath, data: merged }
 }
 
-const STANDARD_FORGE_PLAN_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)-(prd|spec|todo)\.md$/
-
 /**
  * 判断 `docs/{prd,specs,todo}/*` 下的 Markdown 文档是否属于本工具受管规划文档。
  * 目标仓原生的普通文档（无论无 frontmatter 或带自定义元数据）返回 false 并由调用方原样 preserve；
@@ -298,7 +296,6 @@ const STANDARD_FORGE_PLAN_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9
 export function isManagedPlanDoc(rel, text = '') {
   const normRel = String(rel ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
   if (!/\.md$/i.test(normRel)) return false
-  const base = normRel.split('/').pop() ?? ''
   const normText = String(text ?? '').replace(/\r\n/g, '\n')
   const head = normText.split('\n').slice(0, 60).join('\n')
 
@@ -316,7 +313,6 @@ export function isManagedPlanDoc(rel, text = '') {
   if (/^(?:-\s+)?(?:\*\*)?Planned at(?:\*\*)?\s*[:：]/im.test(head)) return true
   if (/^#\s*(?:PRD|SPEC|Todo)\s*[:：]/m.test(head)) return true
   if (/<!--\s*(?:project-forge:|section:)/i.test(normText)) return true
-  if (STANDARD_FORGE_PLAN_NAME_RE.test(base)) return true
   return false
 }
 

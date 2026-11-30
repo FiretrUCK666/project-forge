@@ -554,3 +554,32 @@ export function discoverCustomSkillsWithMirrors(repoRoot, managedSet = new Set()
 export function discoverCustomSkills(repoRoot, managedSet = new Set(), manifest = null) {
   return discoverCustomSkillsWithMirrors(repoRoot, managedSet, manifest).customSkills
 }
+
+/**
+ * 将自有技能列表按父目录聚合计数并在超过阈值时折叠为紧凑摘要（单源，供 agents-defaults / render / survey 共用）。
+ */
+export function summarizeCustomSkills(customSkills, { threshold = 10, sampleCount = 5 } = {}) {
+  const list = Array.isArray(customSkills) ? customSkills.filter(Boolean) : []
+  const total = list.length
+  if (total === 0) {
+    return { total: 0, collapsed: false, breakdown: '', samples: '', text: '', entries: [] }
+  }
+  const byContainer = new Map()
+  for (const s of list) {
+    const norm = String(s.path ?? '').replace(/\\/g, '/').replace(/\/SKILL\.md$/i, '').replace(/\/+$/, '')
+    const parts = norm.split('/').filter(Boolean)
+    const container = parts.length >= 2 ? `${parts.slice(0, -1).join('/')}/` : `${parts[0] ?? '.agents/skills'}/`
+    byContainer.set(container, (byContainer.get(container) ?? 0) + 1)
+  }
+  const entries = [...byContainer.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const breakdown = entries.map(([dir, cnt]) => `\`${dir}\`（${cnt} 个）`).join('、')
+  const samples = list
+    .slice(0, sampleCount)
+    .map((s) => `\`${s.name || (String(s.path ?? '').split('/').filter(Boolean).pop() ?? 'skill')}\``)
+    .join('、')
+  const collapsed = total > threshold
+  const text = collapsed
+    ? `共 ${total} 个：${breakdown}（示例：${samples} 等）`
+    : list.map((s) => `\`${s.path}\`${s.summary ? `（${s.summary}）` : ''}`).join('、')
+  return { total, collapsed, breakdown, samples, text, entries }
+}

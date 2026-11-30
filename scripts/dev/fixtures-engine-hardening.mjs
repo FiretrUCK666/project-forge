@@ -381,14 +381,19 @@ export function registerEngineHardeningCases(cases) {
         return `非法 schemaVersion=99 竟判 valid=true：${JSON.stringify(resBadSchema.kitManifest)}`
       }
 
-      // 反面 3：非 vendored 自有大文件 >256KB 仍须触发 truncated 且 --verify 返回 3
-      writeFileSync(join(dir, 'docs/huge-own.md'), 'x'.repeat(270 * 1024), 'utf8')
-      const resOwnLarge = JSON.parse((await runNode('handoff.mjs', [dir, '--scan', '--json'])).stdout)
-      if (!resOwnLarge.truncated || (resOwnLarge.scanCoverage?.skippedLarge ?? 0) < 1) {
-        return `自有大文件未触发 truncated 告警：${JSON.stringify(resOwnLarge.scanCoverage)}`
+      // 反面 3：非 vendored 自有大文件 >256KB 走 64KB 流式实扫（干净 exit 0，尾部埋标记 exit 1，超限 exit 3 + unscannedFiles）
+      const bigPath = join(dir, 'docs/huge-own.md')
+      writeFileSync(bigPath, `${'正文内容\n'.repeat(30000)}`, 'utf8')
+      const resOwnLargeClean = JSON.parse((await runNode('handoff.mjs', [dir, '--scan', '--json'])).stdout)
+      if (resOwnLargeClean.truncated || (resOwnLargeClean.scanCoverage?.streamScannedLarge ?? 0) < 1) {
+        return `自有 270KB 干净大文本应走流式实扫而非截断：${JSON.stringify(resOwnLargeClean.scanCoverage)}`
       }
-      const verTrunc = await runNode('handoff.mjs', [dir, '--verify'])
-      if (verTrunc.status !== 3) return `自有大文件截断时 --verify 应返回 3，实为 ${verTrunc.status}`
+      const verOwnClean = await runNode('handoff.mjs', [dir, '--verify'])
+      if (verOwnClean.status !== 0) return `自有 270KB 干净大文本 --verify 应返回 0，实为 ${verOwnClean.status}`
+
+      writeFileSync(bigPath, `${'正文内容\n'.repeat(30000)}\n<!-- project-forge: fill 尾部残留 -->\n`, 'utf8')
+      const verOwnDirty = await runNode('handoff.mjs', [dir, '--verify'])
+      if (verOwnDirty.status !== 1) return `自有 270KB 大文本尾部埋标记时 --verify 应返回 1，实为 ${verOwnDirty.status}`
 
       return true
     } finally {

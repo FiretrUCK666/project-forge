@@ -595,8 +595,8 @@ cases.push(['govern-docs.mjs：跳过 docs/archive/ 历史归档死链并持续�
     'README.md': '# archive-deadlink-demo\n',
     'AGENTS.md': '# archive-deadlink-demo\n',
     'docs/TDD.md': '# TDD\n',
-    'docs/archive/specs/261115-issue11-m1-spec.md': '# Archived M1\n\n- [总控 PRD](../../prd/261115-master-prd.md)\n',
-    'docs/specs/261116-issue12-m2-spec.md': '# Active M2\n\n- [坏掉的活跃链接](../../prd/missing-active.md)\n',
+    'docs/archive/specs/261115-issue11-m1-spec.md': '---\nkind: spec\nstatus: implemented\n---\n# Archived M1\n\n- [总控 PRD](../../prd/261115-master-prd.md)\n',
+    'docs/specs/261116-issue12-m2-spec.md': '---\nkind: spec\nstatus: approved\n---\n# Active M2\n\n- [坏掉的活跃链接](../../prd/missing-active.md)\n',
   })
   gitInit(dir, { branch: 'main', name: 't', email: 't@t.t' })
   try {

@@ -108,6 +108,7 @@ export function computeEmpiricalRequirements({
     gateWeakeningHits: gateWeakenedHits,
     visualFilesChanged: behavioralGate?.visualFilesChanged ?? [],
     diffBytes: diff?.bytes ?? 0,
+    diffText: diff?.text ?? null,
     repoRoot,
     hasCiWorkflow: repoRoot ? hasRepoCiWorkflow(repoRoot) : false,
     profile: {
@@ -470,12 +471,15 @@ export async function handleCheckEmpirical(ctx) {
       const failReport = await handleEmpiricalE2eFailure({
         mainRoot, gitDir, task, mode, failedCmdRes: failed, headSha, changedFiles, opts,
       })
-      const msg = `BLOCKED_EMPIRICAL_FAILED: 实证命令失败 (exit=${failed.exitCode}): ${failed.cmd}`
+      const failCode = failReport.envFailure ? 'BLOCKED_ENV_UNAVAILABLE' : 'BLOCKED_EMPIRICAL_FAILED'
+      const msg = failReport.envFailure
+        ? `${failCode}: ${failReport.envFailure.reason} (${failed.cmd})`
+        : `${failCode}: 实证命令失败 (exit=${failed.exitCode}): ${failed.cmd}`
       return emitGateBlock({
-        opts, code: 'BLOCKED_EMPIRICAL_FAILED',
-        payload: { status: 'BLOCKED_EMPIRICAL_FAILED', code: 'BLOCKED_EMPIRICAL_FAILED', exitCode: EXIT.FACT, mode, round, headSha, workspaceFingerprint: currentFingerprint, commands: cmdResults, diagnostic: failReport.diagnostic, escalatedIssue: failReport.escalation, error: msg },
+        opts, code: failCode,
+        payload: { status: failCode, code: failCode, exitCode: EXIT.FACT, mode, round, headSha, workspaceFingerprint: currentFingerprint, commands: cmdResults, diagnostic: failReport.diagnostic, ...(failReport.envFailure ? { envFailure: failReport.envFailure } : {}), escalatedIssue: failReport.escalation, error: msg },
         textLines: [
-          'BLOCKED_EMPIRICAL_FAILED',
+          failCode,
           `Command  : ${failed.cmd} (exit=${failed.exitCode})`,
           ...(failed.stdoutExcerpt ? [`Stdout   : ${failed.stdoutExcerpt}`] : []),
           ...(failed.stderrExcerpt ? [`Stderr   : ${failed.stderrExcerpt}`] : []),

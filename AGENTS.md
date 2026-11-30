@@ -6,7 +6,7 @@
 <!-- project-forge: begin 意图路由 -->
 ## 意图路由（静默触发，不反问）
 
-命中自然语言意图时**静默读取对应 `SKILL.md` 并先跑引擎脚本**，不反问也不要求 `/skill`：
+命中意图时**静默读 `SKILL.md` 并先跑脚本**，不反问：
 
 | 用户自然语言意图 | 加载本地 Skill | 先跑引擎脚本（按需传参） |
 | --- | --- | --- |
@@ -21,16 +21,15 @@
 | 加验证脚本 / 跑端到端验证 / 维护功能地图 / 过时校验与清理 | `.agents/skills/dev-verify-tools/SKILL.md` | `node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs` (`audit` / `run` / `create`) |
 | 代码体检 / 清技术债 / 更新长青文档 / 同步功能地图与架构文档 / 复盘下沉 | `.agents/skills/dev-govern/SKILL.md` | `node .agents/skills/dev-govern/scripts/govern-audit.mjs` (`audit` / `reconcile` / `retro`) |
 | 补测试 / 扩展回归・集成・E2E・性能测试 / 盲区压测 | `.agents/skills/dev-iterate/SKILL.md` | `node .agents/skills/dev-iterate/scripts/iterate.mjs` (`plan` / `generate` / `run` / `cycle`) |
-| 首次规范化接管 / 规范项目 / 初始化 / 标准化配置 / 升级规范与本地技能 / 交棒清理 | 调用治理技能（`survey` / `equip` / `review` / `handoff`） | 始终先只读 `survey.mjs`，不直接写业务代码 |
+| 首次规范化接管 / 初始化 / 升级规范与本地技能 / 交棒 | 治理技能（`survey`/`equip`/`review`/`handoff`） | 先只读 `survey.mjs` |
 <!-- project-forge: end 意图路由 -->
 
 <!-- project-forge: begin 行事总纲 -->
 ## 行事总纲与决策准则
 
-- **四条准则与高维认知**：1. 治本不治标（锚定业务目标先质疑前提）；2. 写原则不写死；3. 融入结构（先做 Deletion Test，能删/合单源不叠抽象）；4. 保持清朗（清废弃路径与已证伪死路）。
-- **先例与反证研究**：非平凡架构/选型先查开源先例与官方标准；调研凭一手信源与**反证优先**（先找反例与边界，涉公开接口/持久化数据明示兼容、迁移与恢复），并行防拖死并标明未决/冲突，单向门交独立内审/审查核验。
-- **信任倒金字塔**：`确定性静态/类型门禁（类型/Schema/arch-rules） > 真实启动与端到端实证（测试/smoke-verify/UI 截图/CLI） > 静态读代码与独立审查 > 文档约定`；同类纠偏复发满 2 次沉入重构或静态门禁并清死代码。
-- **改前改后与验收**：先给最优解；改前查复用、并发雷达并判 `two-way`/`one-way`；无子代理宿主按 `hostCapability: serial-fallback` 分片降级；改后凭实证汇报；只锁客观输出边界（产物/接口/断言），不锁私有过程。
+- **准则**：治本不治标、写原则不写死、融入结构（先做 Deletion Test，能删/合单源不叠抽象）、保持清朗。
+- **信任倒金字塔**：`静态门禁（类型/Schema/arch-rules） > 端到端实证（测试/smoke-verify/UI/CLI） > 独立审查 > 文档约定`；同类纠偏满 2 次沉入重构或门禁。
+- **改前改后**：非平凡选型反证优先；改前查复用、并发雷达并判 `two-way`/`one-way`；无子代理按 `hostCapability: serial-fallback` 降级；改后凭实证汇报。
 <!-- project-forge: end 行事总纲 -->
 <!-- project-forge: begin 项目定位 -->
 ## 项目定位
@@ -63,9 +62,9 @@ do-not-edit: docs/archive/, docs/release-notes/
 <!-- project-forge: begin 上下文阅读护栏 -->
 ## 上下文阅读护栏
 
-- **按序按需定位**：`AGENTS.md` -> `docs/TDD.md`（若存在）-> `<subdir>/AGENTS.md` -> 用 `doc-locate.mjs`/`repo-map.mjs` 定位切片，再 `flow.mjs inspect`。
-- **演进跳读**：`docs/TDD.md`（若存在）按节跳读；`docs/feature-map.json`（若存在）按切片查询并派生 `docs/architecture-map.html`（`no-architecture-html` 可豁免）；Case 3/4 维护仓外 Living Visual Brief（`doc-plan.mjs brief`）。
-- **默认不读**：`docs/archive/`、`node_modules/`、`dist/`、`build/`、`.worktrees/`、锁文件全文与构建缓存（`do-not-edit` 仅禁手改归档，允许 `finalize`/`archive`）。
+- **按序定位**：`AGENTS.md` -> `docs/TDD.md`（若存在）-> `<subdir>/AGENTS.md` -> `doc-locate.mjs`/`repo-map.mjs` -> `flow.mjs inspect`。
+- **演进跳读**：`docs/TDD.md`（若存在）按节跳读；`docs/feature-map.json`（若存在）按切片查并派生 `docs/architecture-map.html`（`no-architecture-html` 可豁免）。
+- **默认不读**：`docs/archive/`、`node_modules/`、`dist/`、`build/`、`.worktrees/`、锁文件与构建缓存（`do-not-edit` 仅禁手改归档）。
 <!-- project-forge: end 上下文阅读护栏 -->
 
 <!-- project-forge: begin 探索策略 -->
@@ -139,11 +138,11 @@ node scripts/dev/verify-injections.mjs --jobs 4
 <!-- project-forge: begin 修改守则 -->
 ## 工程修改守则与硬性规范
 
-- **严控范围与依赖**：改前读邻近实现并清旧逻辑；禁擅增第三方依赖，确需引入先说明并获确认。
-- **测试正反双向与分层控频**：修缺陷先写失败测试（Red-Green）；新判定/解析配正反用例。编码跑 `--tier quick --target <path>`，合前跑 `full-test`/`merge-gate`；禁零断言、纯 Mock 自证、`>=1s` sleep 与弱化门禁；单测超 800 行拆分。
-- **禁坏味注释与文档同步**：只写现状——**禁履历/死代码注释**及无故压制（`HACK`/`WORKAROUND`/`TEMP`/`@ts-ignore`/`eslint-disable`/`# type: ignore`/`# noqa`/`#[allow(`）；改导出/CLI/边界同步 `docs/TDD.md`（若存在）、`README.md`、`AGENTS.md`。
+- **范围与依赖**：改前读邻近实现并清旧逻辑；禁擅增第三方依赖。
+- **测试与控频**：修缺陷 Red-Green，新判定配正反用例；编码跑 `--tier quick`，合前跑 `full-test`/`merge-gate`；禁零断言、纯 Mock 自证、`>=1s` sleep 与弱化门禁；单测超 800 行拆分。
+- **注释与同步**：只写现状，**禁履历/死代码**及无故压制（`HACK`/`WORKAROUND`/`TEMP`/`@ts-ignore`/`eslint-disable`/`# type: ignore`/`# noqa`/`#[allow(`）；改导出/CLI 同步 `docs/TDD.md`（若存在）、`README.md`、`AGENTS.md`。
 - 本项目历史提交用的是「类型: 说明」的约定式格式——沿用它，不要混用第二套格式，不用内部编号充当说明
-- **多语文档成对同步**：本仓库有 `README.md`、`README.en.md`，改任一版本必须同步另一份并保持双向链接有效。
+- **多语同步**：本仓有 `README.md`、`README.en.md`，改任一须同步另一份。
 <!-- project-forge: end 修改守则 -->
 
 
@@ -157,40 +156,40 @@ node scripts/dev/verify-injections.mjs --jobs 4
 <!-- project-forge: begin 版本与发布 -->
 ## 版本管理与回滚底线
 
-- **提交纪律**：一实质变更一独立提交，写清改了什么与为什么，不用内部编号充当说明；高风险前留存档点；产物或锁文件同提交更新。
-- **回滚四档**：未提交丢工作区；已提交未推回存档点；**已推远端一律反向提交，严禁强推或改历史**；已发布只能发递增新版本。
+- **提交纪律**：一实质变更一提交，写清改动与原因，不用内部编号充当说明；高风险前留存档点；产物/锁文件同提交。
+- **回滚四档**：未提交丢工作区；未推回存档点；**已推远端反向提交，禁强推改历史**；已发布发新版本。
 
 ### 版本号与发版死锁防护
 
-版本号以 `SKILL.md` 为唯一权威；**兼容性下限只上移、不下移、默认不动**。**日常与发版分开，默认只做日常**：
-- **日常（分档看能不能撤回）**：推自己的分支、开 PR、改 PR 撤得回来属日常（不打标签不发制品库）；合并默认分支、发版、改可见性、改写历史撤不回来，强推永不自动执行。
-- **发版**：不自己判断该发版，只有人明确说要发版时才按 `RELEASING.md` 先推发布说明（`docs/release-notes/<标签>.md`）到 `main`，再打标签并回读确认发布页与制品就位。
+版本号以 `SKILL.md` 为唯一权威；**兼容性下限只上移不动**。**日常与发版分开**：
+- **日常**：推自己分支、开/改 PR 属日常（不打标签不发制品库）；合并主干、发版与改历史不可撤，强推永不自动执行。
+- **发版**：不自己判断该发版，仅人明确说时按 `RELEASING.md` 先推 `docs/release-notes/<标签>.md` 到 `main`，再打标签回读。
 <!-- project-forge: end 版本与发布 -->
 
 <!-- project-forge: begin 日常协作与风险分流 -->
 ## 日常协作：改动怎么落地
 
-- **第一步：双轴五态身份判定与入站分诊**——
-  先核对远端与源仓库：`origin` 一致且有写权为 **maintainer**（分支开 PR，禁直推主干）。多协作者团队：① 新成员先 `flow.mjs inspect --probe-auth` 验写权；② `flow.mjs claim` 防撞车，接管须 `--takeover --reason` 双写 Issue+PR（弃领 `release`）；③ 守 `CODEOWNERS`/Merge Queue；④ 互审（保守仓写 `merge-authority: human`）。Fork 为 **contributor-fork**（推 fork 向 `upstream` 开 PR，禁自合与提前删分支，标签 403 降级）；只读为 **clone-readonly**；未注册主机退化 `generic-git`（手工 MR，merge 四态核验）；新增单经 `flow.mjs intake` 分诊。
+完整参数与状态码见上方意图路由对应技能文档；以下为核心红线：
 
-- **第二步：纯调度分波、确定性三出口与三轴正交双环**——主调度**只调度与验收，不改业务源码、不代提合入单**，探索/规划/实施/审查均派独立隔离代理（`--host-mode single-session --human-approved` 仅限无子代理单会话宿主且经人授权）。跑 `flow.mjs next --handoff`（`Wave 1 >= 2` 并行）或 `doc-plan.mjs triage`（确定性输出 `recommendedEntry: direct | sandbox | plan-first` 与单一 `[NEXT STEP]`，按需投影 Living Visual Brief）；弹性探索按范围选直跑 `doc-locate`/`repo-map` 或并行 `explore`，外部调研注明来源且仓内路径/符号/命令必经本地验真。`commits > 0` 默认分支 `doc-plan.mjs init` 自动隔离进 `.worktrees/impl-<taskId>/`（先 `flow.mjs start --planning` 则同位复用）：
+- **第一步：身份与团队协同**——
+  先核对远端与源仓库，按写权分 `maintainer`/`contributor-fork`/`clone-readonly`/`generic-git`（禁直推主干）。多协作者团队先 `flow.mjs inspect --probe-auth` 验写权，`flow.mjs claim` 防撞车（接管 `--takeover --reason`），守 `CODEOWNERS`/互审；入站走 `flow.mjs intake`。
 
-  | 档位 | 触发特征 | 文档与检查动作 |
+- **第二步：分流与三轴正交双环**——主调度不改源码、不代提合入单；`flow.mjs next` / `doc-plan.mjs triage` 路由：
+
+  | 档位 | 特征 | 文档与动作 |
   | --- | --- | --- |
-  | **Case 1** | 纯问答 / 错别字 / 单行格式 | 0 文档，允许原地微调，跑对应检验（`docs:`） |
-  | **Case 2** | 明确局部缺陷，不改对外契约 | 0 文档，**先写失败测试再修（Red-Green，`fix:`）** |
-  | **Case 3** | `L2` 功能调整，不改外部契约 | `docs/todo/` 建 Todo 冻结 `C1..Cn`；跑 `doc-plan.mjs audit` 自净化直通（Critique 仅建议） |
-  | **Case 4** | `L3` 跨模块/契约变更或高风险 | `docs/specs/` + `docs/todo/` Todo；经 `audit` + 3 轮 Critique（禁自审）-> `approve` |
-  | **Case 5** | 与 `docs/TDD.md`（若存在）或生效 `SPEC` 冲突 | **阻断并先更新 `docs/TDD.md`**（若存在），内审获批后继续 |
+  | **Case 1** | 问答 / 错别字 / 单行 | 0 文档，可原地微调（`docs:`） |
+  | **Case 2** | 局部缺陷，不改契约 | 0 文档，Red-Green（`fix:`） |
+  | **Case 3** | `L2` 调整，不改契约 | `docs/todo/` Todo + `doc-plan.mjs audit` |
+  | **Case 4** | `L3` 跨模块/契约/高风险 | `docs/specs/` + `docs/todo/` Todo，Critique -> `approve` |
+  | **Case 5** | 冲突 `docs/TDD.md`（若存在） | **阻断先改 `docs/TDD.md`**（若存在），内审获批继续 |
 
-  三轴正交策略：`riskTier`（`low` 纯文本排除视觉 / `medium` 常规与局部 UI / `high` 高风险、`one-way`、弱化门禁或 `Case>=4`）、`visualCheckRequired`（视觉独立于 `high`）、`faultInjectionRequired`（仅绑 `high`/`one-way`/`Case>=4`）；`evidence.json` 拦 `quick --target` 顶替全量并由外环硬拒内环 `inner: true`；Case 2-4 在隔离 `impl` 位派 `impl` 代理（Case 1 允许原地微调）。
+  三轴正交策略（`riskTier`/`visualCheckRequired`/`faultInjectionRequired`）；`evidence.json` 拦 `quick --target` 顶替全量并由外环硬拒内环 `inner: true`；Case 2-4 在隔离 `impl` 位派 `impl` 代理（Case 1 允许原地微调）。
 
-- **第三步：隔离沙箱双环、Worktree 隔离与共享依赖**——`commits === 0` 且非 `--parallel` 或 `Case 1` 允许原地微调；**`commits > 0` 的 `Case >= 2`** 禁在脏主仓原地开工（`BLOCKED_MAIN_SLOT_VIOLATION`），可逆探索走 `flow.mjs start --sandbox` 入 `.worktrees/sandbox-<taskId>/`（隔离沙箱不污染主仓、记 `implementers[]` 与互不重叠 `writeScope`、内环快检标 `inner: true` 且失败不刷远端 Issue），拍板后 `flow.mjs promote` 按真实差分路由（`Case 2/3` 原地晋升 / `Case 4` PoC 转规划 / `Case 5` 阻断）；常规外环建 `.worktrees/impl-<taskId>/` + `.worktrees/review-<taskId>/`。卸 worktree 前先 `worktree-deps.mjs` 解绑链接，禁递归直删。**只读探索转非 `Case 1` 写改必先 `flow.mjs start` 隔离 worktree，改后经 `edit-gate` 与 `review-pack`。**
+- **第三步：沙箱双环与 Worktree 隔离**——`commits > 0` 的 `Case >= 2` 禁脏主仓开工：可逆探索用 `flow.mjs start --sandbox`（隔离沙箱不污染主仓、内环 `inner: true`），拍板后 `flow.mjs promote` 按真实差分路由；外环经 `flow.mjs start` 隔离 worktree，改后经 `edit-gate` 与 `review-pack`，卸前 `worktree-deps.mjs` 解绑依赖。
 
-- **第四步：认领、确定性 Issue 绑定与 PR 前文档同步**——`flow.mjs start` 对 `Case >= 2` 先复用已有单据，非豁免（`no-auto-issue` / `--no-issue --reason`）时 `Case 3/4` 由验真文档自动建单回链、`Case 2` 无单且缺合规 `--body`/`--body-file` 报 `BLOCKED_MISSING_ISSUE_BINDING`。**谁改代码谁认领并负责 `finalize`/`verify`（前置 `edit-gate --final` 且禁 `--skip-edit-gate`）/`submit --agent <id>`**（禁协调/审查者代提，同名作者拦 `BLOCKED_AUTHOR_IS_IMPLEMENTER`）；外部 PR 入 `.worktrees/review-pr-<M>/` 先扫高危；PR 前跑 `flow.mjs finalize`（全勾 `[x]`、成对归档，`1:N` PRD 走四态），`submit` 零写回跟踪文件。
-
-- **第五步：独立审查与合并**——**独立审查通过（`--enforce-gates`、`reviewToken` 绑定、`fail` 为空、`reviewPassedHead === HEAD`）后由审查者直接合（A3 允许调度者执行 `flow.mjs merge`，严禁实施者自合）**（Round 2+ 换全新上下文，受同 `HEAD`/增量视野/全历史换人与 3 轮停损约束；UI 缺真实 `--artifact`/`--visual-blocked-reason` 阻断；触高风险须故障注入；**仅弱化门禁须人点头**，退出码 4；「取舍」写 `merge-authority: human` 收回人合；`contributor-fork` 禁自合；`generic-git` 推分支交手工 MR，merge 核四态）。合前强校三方 `headSha` 与干净工作区。
-
+- **第四步：认领与同步**——谁改谁跑 `claim` -> `finalize` -> `verify`（前置 `edit-gate --final`）-> `submit --agent <id>`（禁协调/审查者代提，外部 PR 先扫高危）。
+- **第五步：审查与合并**——**独立审查通过（`reviewPassedHead === HEAD`）后由审查者直接合**（A3 允许调度者 `flow.mjs merge`，禁实施者自合；高风险须故障注入；**仅弱化门禁须人点头**，退出码 4；保守仓写 `merge-authority: human`；fork 禁自合）。
 - **第六步：合并收尾与平台防乱码**——固定 7 步，顺序不能调：
   1. **把要写的东西写完，并纳入这次 PR**：Todo 完成记录与勾选归档进 `docs/archive/todo/`、`docs/specs/` 标 `implemented`、随同分支提交；
   2. 合并 PR（不勾选自动删分支）；
@@ -200,7 +199,7 @@ node scripts/dev/verify-injections.mjs --jobs 4
   6. 再删本地分支：`git branch -d <分支>`（不是 `-D`）；
   7. **删远端分支前查两件事**：远端还在不在（`git ls-remote --heads origin <分支>`，多远端换写权远端名）、有没有下游堆叠 PR 以该分支为 base（Fork 另查上游 PR 非 `OPEN`）；两件都清了才 `git push origin --delete <分支>`（多远端换对应写权远端名）。
 
-  **第 5 步前先把要删的清单列出来问一次**：哪个 worktree、哪条本地分支、哪条远端分支及干净状态；**问到人点头才删**（`flow.mjs cleanup --confirm --preview-hash <hash>`）。平台命令含非 ASCII/反引号正文优先用工具或单引号 `@'...'@` 写临时 UTF-8 文件经 `--body-file`/`--notes-file` 提交后删（禁 `pwsh` 双引号/`@"..."@`）。
+  **第 5 步前先把要删的清单列出来问一次**：哪个 worktree、哪条本地分支、哪条远端分支及干净状态；**问到人点头才删**（`flow.mjs cleanup --confirm --preview-hash <hash>`）。含非 ASCII/反引号正文用临时 UTF-8 文件经 `--body-file`/`--notes-file` 提交后删（禁 `pwsh` 双引号/`@"..."@`）。
 
 - **日常到此为止**：合并即改动终点，发版必须人明令。
 - **同步不变量**：本节改动须与协作判据同提交对齐；指路只用标题名。

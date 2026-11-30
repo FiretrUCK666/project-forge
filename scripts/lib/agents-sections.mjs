@@ -547,6 +547,21 @@ export function inspectKitManifestForReview(root, kit) {
   }
 }
 
+const INTENT_ROUTING_ENTRY_RE = /\.agents\/skills\/[a-z0-9._-]+\/(?:SKILL\.md|scripts\/)/i
+
+/** 判定契约文件是否含有效意图路由入口（受管 `意图路由` 区间或围栏外显式 `.agents/skills/` 技能指针）。 */
+export function hasIntentRoutingEntry(agentsText) {
+  const text = String(agentsText ?? '').replace(/\r\n/g, '\n')
+  if (!text.trim()) return false
+  const { regions } = markerRegions(text, 'AGENTS.md')
+  if (regions.some((r) => r.id === '意图路由')) return true
+  for (const info of scanLines(text)) {
+    if (info.inFence) continue
+    if (INTENT_ROUTING_ENTRY_RE.test(info.line)) return true
+  }
+  return false
+}
+
 /** 核对 AGENTS.md 意图路由引用的 `.agents/skills/<name>/SKILL.md` 是否真实存在于磁盘。 */
 export function findMissingIntentRoutingSkills(root, agentsText) {
   if (!root || (!existsSync(join(root, '.agents')) && !existsSync(join(root, PF_MANIFEST_REL)))) {

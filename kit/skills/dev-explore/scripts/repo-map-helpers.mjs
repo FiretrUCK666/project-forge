@@ -14,7 +14,7 @@ import { posixPath, readJsonSafe, readTextSafe } from '../../lib/git.mjs'
 import {
   buildDirFileIndex, extractImportsForArch, resolveLocalImportTarget, resolveWorkspaceImportContext,
 } from '../../lib/import-graph.mjs'
-import { isProfileExplicitNone } from '../../lib/profile.mjs'
+import { isProfileExplicitNone, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import { extractStructuredCiSteps, scanDeclaredTaskRunners } from '../../lib/profile-sniffer.mjs'
 import { isTestOrFixtureFile } from '../../lib/static-gates.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
@@ -104,7 +104,8 @@ function extractFeatureTableCellPaths(root, rawCell) {
 export function buildFeatureMap(root, entrypoints, testFiles, profile, runners, packages, projectCodeFiles = []) {
   const features = []
   const seen = new Set()
-  const tddText = readTextSafe(join(root, 'docs', 'TDD.md'))
+  const authTdd = resolveAuthoritativeTddPath(root)
+  const tddText = authTdd ? readTextSafe(join(root, authTdd)) : null
   if (tddText) {
     const fmIdx = tddText.search(/^##.*(?:Feature\s*Map|功能与入口地图|模块拓扑)/mi)
     if (fmIdx >= 0) {
@@ -126,7 +127,7 @@ export function buildFeatureMap(root, entrypoints, testFiles, profile, runners, 
             ...(extracted.paths.length > 1 ? { sources: extracted.paths } : {}),
             ...(extracted.symbols.length > 0 ? { symbols: extracted.symbols } : {}),
             verifyCmd: c3 || profile.smokeVerify || profile.quickTest || '待补充',
-            origin: 'docs/TDD.md',
+            origin: authTdd,
           })
         }
       }
@@ -242,7 +243,9 @@ export function buildBusinessFlows(root, files, entrypoints, cliEntrypoints) {
 
   const audienceCues = []
   let primaryDocText = ''
-  for (const cand of ['README.md', 'README.zh-CN.md', 'README.en.md', 'ARCHITECTURE.md', 'docs/TDD.md']) {
+  const authTdd = resolveAuthoritativeTddPath(root)
+  const docCands = [...new Set(['README.md', 'README.zh-CN.md', 'README.en.md', 'ARCHITECTURE.md', ...(authTdd ? [authTdd] : [])])]
+  for (const cand of docCands) {
     const txt = readTextSafe(join(root, cand))
     if (!txt) continue
     primaryDocText += `\n${txt}`

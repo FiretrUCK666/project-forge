@@ -19,7 +19,7 @@ import {
   posixPath, readTextSafe, resolveDefaultBranch, resolveRepoRoots, samePath, writeAtomic,
 } from '../../lib/git.mjs'
 import { readGitIndexPathsFast, readHeadFast } from '../../lib/git-fast.mjs'
-import { parseDevProfile, readDecisions } from '../../lib/profile.mjs'
+import { parseDevProfile, readDecisions, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import { buildDeEntropyPool } from '../../lib/entropy-signals.mjs'
 import { buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
 import { analyzeRepoStatic } from '../../lib/static-analyzer.mjs'
@@ -301,16 +301,17 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
     if (hr.ok && hr.stdout.trim()) headSha = hr.stdout.trim()
   }
 
+  const agentsRootForDecisions = existsSync(join(workTreeRoot, 'AGENTS.md')) ? workTreeRoot : mainRoot
+  const agentsDecisions = readDecisions(readTextSafe(join(agentsRootForDecisions, 'AGENTS.md')) ?? '')
+  const authoritativeTddPath = resolveAuthoritativeTddPath(workTreeRoot, agentsDecisions)
   const fastChangedMode = Boolean(runLiveAudit && opts.changed && !opts.all && !opts.saveBaseline && !opts.reconcile)
   const preChangedSet = fastChangedMode ? await collectChangedFilesSet(workTreeRoot, isGit, defaultBranch) : null
   const scopedFiles = (fastChangedMode && opts.quiet && preChangedSet)
-    ? files.filter((f) => preChangedSet.has(f.rel) || f.rel === 'AGENTS.md' || f.rel === 'docs/TDD.md')
+    ? files.filter((f) => preChangedSet.has(f.rel) || f.rel === 'AGENTS.md' || (authoritativeTddPath && f.rel === authoritativeTddPath))
     : files
 
   const devProfile = parseDevProfile(workTreeRoot)
   const rawAgentsMeta = parseRawAgentsMeta(workTreeRoot)
-  const agentsRootForDecisions = existsSync(join(workTreeRoot, 'AGENTS.md')) ? workTreeRoot : mainRoot
-  const agentsDecisions = readDecisions(readTextSafe(join(agentsRootForDecisions, 'AGENTS.md')) ?? '')
   const secretsArePlaceholders = agentsDecisions.has('secrets-are-placeholders')
   const rawFindings = []
   let testsMeta = { ciRunSteps: [], testInventory: null }
@@ -501,9 +502,10 @@ async function finishAudit({
           ...evDiscovery.markdownDocs.slice(0, 6).map((d) => `node ".agents/skills/dev-explore/scripts/doc-locate.mjs" --file "${d.path}"`),
         ]
       : []
+    const finishTddPath = resolveAuthoritativeTddPath(workTreeRoot)
     reconcileSummary = {
       agentsBytes: agentsInfo?.text ? Buffer.byteLength(agentsInfo.text, 'utf8') : null,
-      tddPresent: existsSync(join(workTreeRoot, 'docs', 'TDD.md')),
+      tddPresent: Boolean(finishTddPath && existsSync(join(workTreeRoot, finishTddPath))),
       evergreenDocs,
       duplicateGroups,
       docGraph: docGraphSummary,

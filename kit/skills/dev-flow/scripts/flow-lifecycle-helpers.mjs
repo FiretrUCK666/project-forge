@@ -383,7 +383,7 @@ export function recordVerifyEvidenceForFlow({
   gateConfigHash = null, deductedFromGate = false, smokeDeductedFromGate = false,
   fullCmd = null, fullExitCode = null, fullDeductedFromGate = false,
   artifacts = [], visualCheckedRaw = false, visualBlockedReason = '', precheckResult = undefined,
-  inner = Boolean(ledger?.sandboxMode === true),
+  inner = Boolean(ledger?.sandboxMode === true), fastPathKind = null, editGatePassed = null,
 }) {
   const isInner = Boolean(inner)
   const precheck = precheckResult !== undefined
@@ -489,6 +489,8 @@ export function recordVerifyEvidenceForFlow({
     const carriedVisual = precheckVisual ?? (sameClean ? (prev?.visual ?? null) : null)
     savedEvidence = {
       taskId, baseSha: ledger.baseSha, headSha: currentHead, dirty, inner: isInner,
+      ...(fastPathKind ? { fastPathKind } : {}),
+      ...(editGatePassed !== null ? { editGatePassed: Boolean(editGatePassed) } : {}),
       riskTier: policy.riskTier, mode: modeName, target: targetVal, exitCode: finalOverallExit,
       executed: !explicitNoneSkipped, succeeded: finalOverallExit === 0 && !errorOnly, errorOnly: Boolean(errorOnly),
       smokeVerifiedOnHead, e2eObservation,

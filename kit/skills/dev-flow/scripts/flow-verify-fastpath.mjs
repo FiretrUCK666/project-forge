@@ -20,17 +20,18 @@ import {
   handleVerifyPrecheckBlock,
   runFlowVerifyPrecheck,
   runLifecycleGovernHook,
+  runPreVerifyEditGateHook,
 } from './flow-lifecycle-hooks.mjs'
 import {
   emitFlowSignal,
-  formatAgentCliArg,
   recordVerifyEvidenceForFlow,
 } from './flow-lifecycle-helpers.mjs'
 
 /**
  * 执行免外部命令验证快路径：
  * - `explicit-none`：`Dev Profile` 显式配置 `none`；
- * - `inner-low-risk-doc`：沙箱内环（`--inner` 且无 `--cmd`）命中低风险纯文档改动，无条件执行 `runLowRiskDocStaticCheck`。
+ * - `inner-low-risk-doc`：沙箱内环（`--inner` 且无 `--cmd`）命中低风险纯文档改动，无条件执行 `runLowRiskDocStaticCheck`；
+ * - `outer-low-risk-doc`：外环纯文档低风险改动，强制先过 `edit-gate --final` 与 `runLowRiskDocStaticCheck`，落盘 `inner: false`。
  */
 export async function runVerifyFastPath({
   reasonKind = 'explicit-none',
@@ -44,6 +45,7 @@ export async function runVerifyFastPath({
   sbVerify,
   opts,
   verifySnap,
+  editGateRes = null,
   e2eEvidenceInput,
   artifactsInput,
   visualCheckedRawInput,
@@ -51,9 +53,20 @@ export async function runVerifyFastPath({
   hasVisualCheckFlag,
 }) {
   const isInnerDocFastPath = reasonKind === 'inner-low-risk-doc'
+  const isOuterDocFastPath = reasonKind === 'outer-low-risk-doc'
+  const isDocFastPath = isInnerDocFastPath || isOuterDocFastPath
+  let resolvedEditGate = editGateRes
+  if (isOuterDocFastPath && (!resolvedEditGate || resolvedEditGate.skipped)) {
+    resolvedEditGate = await runPreVerifyEditGateHook({ mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
+    if (!resolvedEditGate.ok) {
+      if (opts.json) process.stdout.write(`${JSON.stringify(resolvedEditGate, null, 2)}\n`)
+      process.stderr.write(`${resolvedEditGate.message}\n`)
+      return { exitCode: resolvedEditGate.exitCode ?? EXIT.FACT }
+    }
+  }
   const { currentHead, dirty, stStdout, changedFiles, policy, diffText } = verifySnap
   const preRunPrecheck = runFlowVerifyPrecheck({
-    implRoot, roots, taskId, headSha: currentHead, dirty, policy, mode, isInner: sbVerify.inner,
+    implRoot, roots, taskId, headSha: currentHead, dirty, policy, mode, isInner: isOuterDocFastPath ? false : sbVerify.inner,
     artifacts: artifactsInput, visualCheckedRaw: visualCheckedRawInput,
     visualBlockedReason: visualBlockedReasonInput, observationSummary: e2eEvidenceInput,
   })
@@ -63,15 +76,19 @@ export async function runVerifyFastPath({
     return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: preRunPrecheck }, finalExit: preRunPrecheck.exitCode ?? EXIT.FACT, updateTaskLedger })
   }
 
-  const runDocStatic = isInnerDocFastPath || policy.staticDocCheckRequired
+  const runDocStatic = isDocFastPath || policy.staticDocCheckRequired
   const docStaticRes = runDocStatic ? runLowRiskDocStaticCheck(implRoot, changedFiles, { diffText }) : null
   const docOk = !docStaticRes || docStaticRes.ok
-  const cmdLabel = isInnerDocFastPath ? 'static-doc-check (inner-low-risk-doc)' : 'none (explicitly disabled)'
+  const cmdLabel = isOuterDocFastPath
+    ? 'static-doc-check (outer-low-risk-doc)'
+    : (isInnerDocFastPath ? 'static-doc-check (inner-low-risk-doc)' : 'none (explicitly disabled)')
 
   const evRec = recordVerifyEvidenceForFlow({
     roots, implRoot, taskId, ledger, profileKey, currentHead, dirty, policy, modeName: mode, targetVal: rawTarget,
     cmdStr: cmdLabel, customCmd: false, exitCode: EXIT.OK,
-    explicitNoneSkipped: true, docStaticRes, inner: sbVerify.inner,
+    explicitNoneSkipped: !isOuterDocFastPath, docStaticRes, inner: isOuterDocFastPath ? false : sbVerify.inner,
+    fastPathKind: isDocFastPath ? reasonKind : null,
+    editGatePassed: isOuterDocFastPath ? Boolean(resolvedEditGate?.ok) : null,
     e2eObservationText: e2eEvidenceInput,
     artifacts: artifactsInput,
     visualCheckedRaw: visualCheckedRawInput,
@@ -152,7 +169,8 @@ export async function runVerifyFastPath({
     mode,
     cmd: ledger.verifiedCmd,
     skippedReason: reasonKind,
-    inner: sbVerify.inner,
+    ...(isDocFastPath ? { fastPathKind: reasonKind } : {}),
+    inner: isOuterDocFastPath ? false : sbVerify.inner,
     ok: true,
     exitCode: EXIT.OK,
     verifiedHead: currentHead,
@@ -162,9 +180,11 @@ export async function runVerifyFastPath({
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(withNextSteps(jsonPayload, nextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   } else {
-    const summaryLine = isInnerDocFastPath
-      ? `verify (${mode}): 沙箱纯文档低风险改动已通过静态文档检查（inner=true），绑定 HEAD=${currentHead ?? 'unborn'}\n`
-      : `verify (${mode}): AGENTS.md Dev Profile 显式配置 \`${profileKey}: none\`，已放行并绑定 HEAD=${currentHead ?? 'unborn'}\n`
+    const summaryLine = isOuterDocFastPath
+      ? `verify (${mode}): 外环纯文档低风险改动已通过 edit-gate 与静态文档检查（outer-low-risk-doc, inner=false），绑定 HEAD=${currentHead ?? 'unborn'}\n`
+      : (isInnerDocFastPath
+          ? `verify (${mode}): 沙箱纯文档低风险改动已通过静态文档检查（inner=true），绑定 HEAD=${currentHead ?? 'unborn'}\n`
+          : `verify (${mode}): AGENTS.md Dev Profile 显式配置 \`${profileKey}: none\`，已放行并绑定 HEAD=${currentHead ?? 'unborn'}\n`)
     process.stdout.write(summaryLine)
     printNextStep(nextSteps, { repoRoot: roots.mainRoot })
   }

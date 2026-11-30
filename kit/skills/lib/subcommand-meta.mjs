@@ -13,6 +13,7 @@ export const SUBCOMMAND_META = Object.freeze({
     subcommands: Object.freeze([
       entry('inspect', false),
       entry('next', false),
+      entry('orient', false),
       entry('explore', true),
       entry('intake', true),
       entry('start', true),

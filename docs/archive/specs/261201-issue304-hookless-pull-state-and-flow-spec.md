@@ -1,20 +1,20 @@
 ---
 kind: spec
 title: 无Hook拉取式协作内核与状态机闭环对齐
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
-issue: null
+issue: 304
 pr: null
-branch: feat/architectural-de-entropy
+branch: feat/hookless-pull-state-and-flow
 owner: planner-de-entropy-e13
 plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=40f6cc471f63, summary=R2 核验通过：subcommand-meta/flow.mjs role valueFlag/cli-parity与subcommand-parity双对拍、ROLE_BOUNDARY单源复用、无shell explore模式、4简报逐文件预算(<=1550L)、opts.offline与outer-low-risk-doc全链路接线均闭环；新增三大核心机制(逻辑Skill名激活零路径硬编码、纯函数状态驱动渐进披露+非线性折返零锁死、主Agent长上下文实时重锚+统一确定性跑偏回弹)高内聚零冲突且与8份SKILL.md及AGENTS.md预算兼容；无残余 blocker/major。)"
-related_prd: ../prd/261201-architectural-de-entropy-prd.md
-related_todo: ../todo/261201-hookless-pull-state-and-flow-todo.md
+related_prd: ../../prd/261201-architectural-de-entropy-prd.md
+related_todo: ../todo/261201-issue304-hookless-pull-state-and-flow-todo.md
 high_risk_paths: [kit/, scripts/, templates/, AGENTS.md]
 task_id: hookless-pull-state-and-flow
 depends_on: [de-entropy-core-primitives, streaming-scan-and-gate-truth]
@@ -27,13 +27,13 @@ scope_files: [kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨技能状态驱动渐进拉取协议、双向 Skill 激活、确定性跑偏回弹与流转状态机根治；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
-| 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/hookless-pull-state-and-flow` / #304 / 未关联 |
 | 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（前置依赖 Slice 1 与 Slice 2，与 Slice 2 零文件交集） |
-| 关联 PRD / Todo | `../prd/261201-architectural-de-entropy-prd.md` / `../todo/261201-hookless-pull-state-and-flow-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/archive/todo/261201-issue304-hookless-pull-state-and-flow-todo.md` |
 
 - **变更一句话**：落地「状态驱动渐进拉取（纯函数 + 非线性折返零锁死）+ 双向 Skill 激活（`requiredSkills`）+ 统一确定性跑偏回弹」的 `flow.mjs orient` 内核，消除 8 份 `SKILL.md` 与 `AGENTS.md` 跨技能规则冲突，瘦身 4 套 2,396L 简报模块至 `<= 1,550L`，并根治离线/`--offline` claim、`caseType: 4` 与外环纯文档快路径闭环。
 
@@ -177,11 +177,11 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: `flow.mjs orient --task <id> --role <role> --json` 复用 `handoff-package.mjs:83-173` `ROLE_BOUNDARY`（规范值 `implementer`/`reviewer`/`critique`/`plan`/`explore` 及别名 `impl`/`review`/`planner`），在 `flow.mjs` 与 `subcommand-meta.mjs` 注册并通过 `cli-parity.mjs` 与 `subcommand-parity.mjs`；作为实时 Git + 存单 + `receipts` + 风险轴的**纯函数**，确定性返回当前步 `requiredSkills`（纯逻辑 Skill 名数组如 `["dev-edit", "dev-flow"]`，零绝对/宿主机路径硬编码）、`legalNextActions`、实时 `HEAD` 与唯一回执命令，未命中 `faultInjectionRequired`/`visualCheckRequired` 时不提前倾倒对应指引；`flow.mjs next` / `doc-plan.mjs next` 输出主 Agent 长上下文实时重锚（`guardrails` + 含逻辑 Skill 名的极短 `dispatchAnchor`）；在 `git reset`/amend/切档等非线性折返后重跑 `orient`/`next` 立即现算合法出口零锁死，且完整支持无 shell `explore` 模式。
-- [ ] C2: Deletion Test 达标：`handoff-package.mjs`（`<= 300L`）、`plan-next.mjs`（`<= 420L`）、`session-orient.mjs`（`<= 520L`）、`context-brief.mjs`（`<= 310L`）四文件总行数从 2,396 行净减 `>= 35%` 至 `<= 1,550` 行（每文件 `< 550L`），`flow-inspect.mjs` `< 745L`、`review-gates.mjs` `< 745L`、`doc-plan-ops.mjs`/`doc-plan.mjs`/`scripts/review.mjs` 均 `< 795L`，且 `--handoff` 与 `fixtures-ux-collab-deentropy.mjs`、`fixtures-collab-prose-unfurl.mjs`、`fixtures-w6c-context-brief.mjs` 全绿兼容。
-- [ ] C3: 统一确定性跑偏回弹契约覆盖 5 类典型跑偏（漏 `edit-gate`、缺真实 E2E/形式验证就 `submit`、未过 `check-empirical`/`check-fault` 看 diff、跨角色 `merge`、改码后 `HEAD` 漂移），每类阻断均返回非零退出码 + 1 行根因 + 1 行精确恢复命令 + 逻辑 Skill 名（`requiredSkill`，零硬编码路径）；sandbox 上下文抑制失配 `flow start --case 3`；`flow status` 与 `scripts/review.mjs`（经 `session-orient.mjs` + `scripts/lib/review-helpers.mjs`）对未批准 SPEC、未勾选 Todo 或缺失审查回执的外环旁路合入痕迹显性报红。
-- [ ] C4: 状态机与流转根治经正反用例验证：（a）`flow-merge-claim.mjs` 与 `flow-inspect.mjs:405` 在 `local-only`/`local-ledger-only`/`--offline` 零远端 `git fetch/push`，新 lease commit 为可读首行 + 空行 + JSON 正文且无损解析旧单行 JSON；（b）`doc-plan.mjs init --kind all/pair/spec` 显式写 `caseType: 4`；（c）外环纯文档改动经 `workflow-policy.mjs`/`flow-lifecycle-hooks.mjs`/`flow-verify-fastpath.mjs` 走 `outer-low-risk-doc` 快路径（必跑 `edit-gate --final`、落盘 `inner: false`，被 `submit`/`review-pack` 验真认可；碰高风险文档或代码立即回退全量验证）。
-- [ ] C5: 8 份 `kit/skills/*/SKILL.md`（全员 `<= 180L`）与 `templates/agents-project.md` 完成主 Agent 实时重锚、逻辑名双向 Skill 激活（原生优先 + 无原生工具回退 `.agents/skills/<name>/SKILL.md`）与零跨技能规则冲突对齐；执行 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/compose-agents.mjs . --check`、`node scripts/equip.mjs . --check`、`node scripts/review.mjs .` 与 `node scripts/dev/verify-injections.mjs --jobs 4` 全绿通过。
+- [x] C1: `flow.mjs orient --task <id> --role <role> --json` 复用 `handoff-package.mjs:83-173` `ROLE_BOUNDARY`（规范值 `implementer`/`reviewer`/`critique`/`plan`/`explore` 及别名 `impl`/`review`/`planner`），在 `flow.mjs` 与 `subcommand-meta.mjs` 注册并通过 `cli-parity.mjs` 与 `subcommand-parity.mjs`；作为实时 Git + 存单 + `receipts` + 风险轴的**纯函数**，确定性返回当前步 `requiredSkills`（纯逻辑 Skill 名数组如 `["dev-edit", "dev-flow"]`，零绝对/宿主机路径硬编码）、`legalNextActions`、实时 `HEAD` 与唯一回执命令，未命中 `faultInjectionRequired`/`visualCheckRequired` 时不提前倾倒对应指引；`flow.mjs next` / `doc-plan.mjs next` 输出主 Agent 长上下文实时重锚（`guardrails` + 含逻辑 Skill 名的极短 `dispatchAnchor`）；在 `git reset`/amend/切档等非线性折返后重跑 `orient`/`next` 立即现算合法出口零锁死，且完整支持无 shell `explore` 模式。
+- [x] C2: Deletion Test 达标：`handoff-package.mjs`（`<= 300L`）、`plan-next.mjs`（`<= 420L`）、`session-orient.mjs`（`<= 520L`）、`context-brief.mjs`（`<= 310L`）四文件总行数从 2,396 行净减 `>= 35%` 至 `<= 1,550` 行（每文件 `< 550L`），`flow-inspect.mjs` `< 745L`、`review-gates.mjs` `< 745L`、`doc-plan-ops.mjs`/`doc-plan.mjs`/`scripts/review.mjs` 均 `< 795L`，且 `--handoff` 与 `fixtures-ux-collab-deentropy.mjs`、`fixtures-collab-prose-unfurl.mjs`、`fixtures-w6c-context-brief.mjs` 全绿兼容。
+- [x] C3: 统一确定性跑偏回弹契约覆盖 5 类典型跑偏（漏 `edit-gate`、缺真实 E2E/形式验证就 `submit`、未过 `check-empirical`/`check-fault` 看 diff、跨角色 `merge`、改码后 `HEAD` 漂移），每类阻断均返回非零退出码 + 1 行根因 + 1 行精确恢复命令 + 逻辑 Skill 名（`requiredSkill`，零硬编码路径）；sandbox 上下文抑制失配 `flow start --case 3`；`flow status` 与 `scripts/review.mjs`（经 `session-orient.mjs` + `scripts/lib/review-helpers.mjs`）对未批准 SPEC、未勾选 Todo 或缺失审查回执的外环旁路合入痕迹显性报红。
+- [x] C4: 状态机与流转根治经正反用例验证：（a）`flow-merge-claim.mjs` 与 `flow-inspect.mjs:405` 在 `local-only`/`local-ledger-only`/`--offline` 零远端 `git fetch/push`，新 lease commit 为可读首行 + 空行 + JSON 正文且无损解析旧单行 JSON；（b）`doc-plan.mjs init --kind all/pair/spec` 显式写 `caseType: 4`；（c）外环纯文档改动经 `workflow-policy.mjs`/`flow-lifecycle-hooks.mjs`/`flow-verify-fastpath.mjs` 走 `outer-low-risk-doc` 快路径（必跑 `edit-gate --final`、落盘 `inner: false`，被 `submit`/`review-pack` 验真认可；碰高风险文档或代码立即回退全量验证）。
+- [x] C5: 8 份 `kit/skills/*/SKILL.md`（全员 `<= 180L`）与 `templates/agents-project.md` 完成主 Agent 实时重锚、逻辑名双向 Skill 激活（原生优先 + 无原生工具回退 `.agents/skills/<name>/SKILL.md`）与零跨技能规则冲突对齐；执行 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/compose-agents.mjs . --check`、`node scripts/equip.mjs . --check`、`node scripts/review.mjs .` 与 `node scripts/dev/verify-injections.mjs --jobs 4` 全绿通过。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -199,6 +199,10 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
 
-- **实际落地摘要**：待实现阶段补齐
-- **与草案的差异**：待实现阶段补齐
-- **关联同步文件**：待实现阶段补齐
+- **实际落地摘要**：
+  - 新增纯函数拉取入口 `flow.mjs orient --task <id> --role <role> [--json]`（注册于 `subcommand-meta.mjs` 与 `flow.mjs`），复用 `handoff-package.mjs` `ROLE_BOUNDARY` 并支持 `impl`/`review`/`planner`/`critic` 别名、纯逻辑名 `requiredSkills`、按风险轴条件渐进披露、非线性 `reset`/`amend` 即时重算 `staleReceipts` 与无 shell 只读 `explore` 模式；`flow.mjs next` 与 `doc-plan.mjs next` 输出主 Agent 紧凑重锚 `{ guardrails, dispatchAnchor }`。
+  - 完成 4 套简报 Deletion Test 瘦身至合计 1,393L（`handoff-package.mjs` 298L、`plan-next.mjs` 347L、`session-orient.mjs` 464L、`context-brief.mjs` 284L），贴顶文件均守预算（`flow-inspect.mjs` 741L、`review-gates.mjs` 739L、`doc-plan-ops.mjs` 784L、`doc-plan.mjs` 786L、`scripts/review.mjs` 785L）。
+  - 在 `session-orient.mjs` 收口 `formatDriftRecoveryError`（覆盖 5 类跑偏，输出 1 行根因 + 1 行恢复命令 + 纯逻辑名 `requiredSkill`）与 `runBypassAudit`（接线 `flow status` 并经 `scripts/lib/review-helpers.mjs` 桥接至 `scripts/review.mjs` `docs.bypass-audit`）；sandbox 内 `doc-plan audit` 抑制误导性 `flow start --case 3`。
+  - 状态机闭环：`flow-merge-claim.mjs` 与 `flow-inspect.mjs` 在 `local-only`/`local-ledger-only`/`--offline` 零远端 `git fetch/push`，两段式可读 lease commit 双向兼容旧单行 JSON；`doc-plan-ops.mjs` `init --kind pair/all/spec` 写入 `caseType: 4`；外环纯非高风险文档过 `edit-gate --final` 走 `outer-low-risk-doc` 快路径（`inner: false`）。
+- **与草案的差异**：无核心契约偏差；`flow.mjs status` 单任务与 `--all` 均接入 `bypassAudit`；`buildPlanHandoff` 保留旧 `requiredSkill` 兼容字段并新增纯逻辑名 `requiredSkills`。
+- **关联同步文件**：`templates/agents-project.md`、`AGENTS.md`、`docs/TDD.md`、8 份 `kit/skills/*/SKILL.md`、`.agents/skills/`（via `compose-agents.mjs .` & `equip.mjs .`）、`scripts/dev/fixtures-hookless-pull-flow.mjs`。

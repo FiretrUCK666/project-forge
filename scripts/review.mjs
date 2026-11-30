@@ -18,6 +18,7 @@ import { CLAIM_IDS, verifyClaims } from './lib/claims.mjs'
 import { hasIntentRoutingEntry, inspectKitManifestForReview, validateDevProfileRegion } from './lib/agents-sections.mjs'
 import {
   checkGovernancePrdCoverage,
+  collectBypassAuditFindings,
   collectMissingRemoteCapabilities,
   collectReleaseTagIssues,
   collectSecretsSummary,
@@ -489,6 +490,11 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         add(finding('ok', 'docs', 'docs.architecture-map', '离线架构图 `docs/architecture-map.html` 已与 `docs/feature-map.json` 同步'))
       }
     }
+  }
+  const bypassAudit = collectBypassAuditFindings(root)
+  if (bypassAudit.count > 0) {
+    add(finding('missing', 'docs', 'docs.bypass-audit',
+      `检测到 ${bypassAudit.count} 处疑似绕过 flow 的状态旁路（${bypassAudit.findings.slice(0, 4).map((f) => `${f.code}: ${f.file ?? f.taskId}`).join('；')}）`))
   }
 
   // ── 工程套件（.agents/skills/，兼容 v1/v2 manifest）─────────────────

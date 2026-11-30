@@ -460,6 +460,14 @@ export async function runPreVerifyEditGateHook({ mainRoot, implRoot, taskId, led
   return { ok: true, executed: true, scriptPath }
 }
 
+/** 统一判定外环纯文档快路径（`outer-low-risk-doc`）是否满足策略与 `edit-gate --final` 前置门禁。 */
+export function canUseOuterLowRiskDocFastPath(policy, { isInner = false, hasExplicitCmd = false, hasTarget = false, editGateRes = null } = {}) {
+  if (isInner || hasExplicitCmd || hasTarget) return false
+  if (policy?.outerLowRiskDocEligible !== true) return false
+  if (editGateRes && editGateRes.ok !== true) return false
+  return true
+}
+
 /**
  * `finalize` / `verify` / `merge` / `cleanup` 条件治理钩子分发器：
  * 支持 `--skip-govern` 记账，在 `finalize` 同步核对 `docs/feature-map.json`，

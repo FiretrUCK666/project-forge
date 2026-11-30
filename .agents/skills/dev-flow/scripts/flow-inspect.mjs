@@ -309,10 +309,7 @@ export async function handleStart(opts, roots) {
     ?? (state.identity.role === 'inbound-external-pr' ? (prNumber ?? state.inputs.prs[0]?.number ?? null) : null)
   if (effectiveExternalPr && !prNumber) prNumber = effectiveExternalPr
   if (effectiveExternalPr && !hasSkillSupport(roots.mainRoot, 'dev-review')) {
-    const msg = `BLOCKED_REQUIRES_DEV_REVIEW: 外部 PR #${effectiveExternalPr} 的不可信扫描与隔离审查需要 dev-review 技能，当前仓库未装配该技能；请通过 project-forge 运行 equip 补齐工具包后重试。`
-    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_REQUIRES_DEV_REVIEW', prNumber: effectiveExternalPr, message: msg }, null, 2)}\n`)
-    process.stderr.write(`${msg}\n`)
-    return { exitCode: EXIT.FACT }
+    return emitBlockedStart(opts, { code: 'BLOCKED_REQUIRES_DEV_REVIEW', prNumber: effectiveExternalPr, exitCode: EXIT.FACT, message: `BLOCKED_REQUIRES_DEV_REVIEW: 外部 PR #${effectiveExternalPr} 的不可信扫描与隔离审查需要 dev-review 技能，当前仓库未装配该技能；请通过 project-forge 运行 equip 补齐工具包后重试。` })
   }
   if (!effectiveExternalPr && state.inputs.reuseExistingPr) {
     if (!prNumber && state.inputs.reuseExistingPr.prNumber) prNumber = state.inputs.reuseExistingPr.prNumber
@@ -361,28 +358,14 @@ export async function handleStart(opts, roots) {
     } else throw new Error(`--clone-choice 仅支持 fork | standalone | local，收到：${choice}`)
   }
 
-  const depCheck = checkUnresolvedDependencies(state.inputs?.graph, {
-    force: Boolean(opts.force),
-    strictDeps: Boolean(opts['strict-deps']),
-  })
-  if (depCheck.blocked) {
-    if (opts.json) process.stdout.write(`${JSON.stringify(depCheck, null, 2)}\n`)
-    process.stderr.write(`${depCheck.message}\n`)
-    return { exitCode: depCheck.exitCode ?? EXIT.FACT }
-  }
+  const depCheck = checkUnresolvedDependencies(state.inputs?.graph, { force: Boolean(opts.force), strictDeps: Boolean(opts['strict-deps']) })
+  if (depCheck.blocked) return emitBlockedStart(opts, depCheck)
   if (!effectiveExternalPr && state.inputs.reuseExistingPr) {
     const reqBranch = opts.branch ? String(opts.branch).trim() : null
     const reuseBr = state.inputs.reuseExistingPr.branch
     if (opts['new-pr'] || (reqBranch && reuseBr && reqBranch !== reuseBr)) {
-      const dup = assertNoDuplicatePrForTask({
-        ledger: { prNumber: state.inputs.reuseExistingPr.prNumber },
-        graph: state.inputs.graph,
-      })
-      if (dup.blocked) {
-        if (opts.json) process.stdout.write(`${JSON.stringify(dup, null, 2)}\n`)
-        process.stderr.write(`${dup.message}\n`)
-        return { exitCode: dup.exitCode ?? EXIT.FACT }
-      }
+      const dup = assertNoDuplicatePrForTask({ ledger: { prNumber: state.inputs.reuseExistingPr.prNumber }, graph: state.inputs.graph })
+      if (dup.blocked) return emitBlockedStart(opts, dup)
     }
   }
 
@@ -402,7 +385,9 @@ export async function handleStart(opts, roots) {
   }
 
   const isPlanning = Boolean(opts.planning)
-  await fetchGitClaimRefs(roots.mainRoot, { remoteUrls: state.remoteUrls ?? {}, role, opts })
+  if (!opts.offline && role !== 'local-only' && role !== 'local-ledger-only') {
+    await fetchGitClaimRefs(roots.mainRoot, { remoteUrls: state.remoteUrls ?? {}, role, opts })
+  }
   const existing = readTaskLedger(roots.mainRoot, taskId)
   if (existing && existing.status !== 'cleaned' && existing.status !== 'aborted' && (
     (existing.worktreePath && existsSync(join(roots.mainRoot, existing.worktreePath)))
@@ -625,12 +610,8 @@ export async function handleStart(opts, roots) {
     return emitBlockedStart(opts, authCheck)
   }
 
-  const slotChk = await checkStartMainCleanAndSlot(roots.mainRoot, {
-    caseType, commits: state.commits, creatingIsolatedWorktree: state.commits > 0 && caseType >= 2,
-  })
-  if (!slotChk.ok) {
-    return emitBlockedStart(opts, slotChk)
-  }
+  const slotChk = await checkStartMainCleanAndSlot(roots.mainRoot, { caseType, commits: state.commits, creatingIsolatedWorktree: state.commits > 0 && caseType >= 2 })
+  if (!slotChk.ok) return emitBlockedStart(opts, slotChk)
 
   const bindRes = await resolveOrBindStartIssue({
     roots, docRoot: roots.mainRoot, state, role, providerId, prelimTaskId: taskId,

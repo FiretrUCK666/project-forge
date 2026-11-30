@@ -167,17 +167,17 @@ do-not-edit: {{PROFILE_DO_NOT_EDIT}}
 <!-- project-forge: begin 日常协作与风险分流 -->
 ## 日常协作：改动怎么落地
 
-完整参数与状态码见上方意图路由对应技能文档；以下为核心红线：
+完整参数见意图路由对应技能；核心红线：
 
-- **第一步：身份与团队协同**——
+- **第一步：身份与协同**——
 <!-- project-forge: if has-remote -->
-  先核对远端与源仓库，按写权分 `maintainer`/`contributor-fork`/`clone-readonly`/`generic-git`（禁直推主干）。多协作者团队先 `flow.mjs inspect --probe-auth` 验写权，`flow.mjs claim` 防撞车（接管 `--takeover --reason`），守 `CODEOWNERS`/互审；入站走 `flow.mjs intake`。
+  先核对远端与源仓库，分 `maintainer`/`contributor-fork`/`clone-readonly`/`generic-git`（禁直推主干）；团队协作者先 `inspect --probe-auth`、`claim`（接管 `--takeover --reason`），守 `CODEOWNERS`/互审，入站走 `intake`。
 <!-- project-forge: endif -->
 <!-- project-forge: if no-remote -->
-  还没有远端时按 `local-only` 走本地分支与 `--detach` 试合推进主干；高风险/`one-way` 须独立审查，提案走 `flow.mjs intake`。
+  还没有远端按 `local-only` 走本地分支与 `--detach` 试合推进主干；高风险/`one-way` 须独立审查，提案走 `intake`。
 <!-- project-forge: endif -->
 
-- **第二步：分流与三轴正交双环**——主调度不改源码、不代提不代合；`flow.mjs next` / `doc-plan.mjs triage` 路由：
+- **第二步：分流与三轴双环**——主调度不改源码、不代提不代合；`flow.mjs next` / `doc-plan.mjs triage` 路由：
 
   | 档位 | 特征 | 文档与动作 |
   | --- | --- | --- |
@@ -187,26 +187,25 @@ do-not-edit: {{PROFILE_DO_NOT_EDIT}}
   | **Case 4** | `L3` 跨模块/契约/高风险 | `docs/specs/` + `{{WORK_DIR}}` Todo，Critique -> `approve` |
   | **Case 5** | 冲突 `docs/TDD.md`（若存在） | **阻断先改 `docs/TDD.md`**（若存在），内审获批继续 |
 
-  三轴正交策略（`riskTier`/`visualCheckRequired`/`faultInjectionRequired`）；`evidence.json` 拦 `quick --target` 顶替全量并由外环硬拒内环 `inner: true`；Case 2-4 在隔离 `impl` 位派 `impl` 代理（Case 1 允许原地微调）。
+  三轴正交策略（`riskTier`/`visualCheckRequired`/`faultInjectionRequired`）；`evidence.json` 拦 `quick --target` 顶替全量并由外环硬拒内环 `inner: true`；纯非高风险文档走 `outer-low-risk-doc`；Case 2-4 在隔离 `impl` 位派 `impl` 代理（Case 1 允许原地微调）。主 Agent 传 `next` 锚点，子代理首步 `flow.mjs orient` 按逻辑名载 `requiredSkills`（原生优先，无则读 `.agents/skills/<name>/SKILL.md`），后台无本地事等唤醒。
 
-- **第三步：沙箱双环与 Worktree 隔离**——`commits > 0` 的 `Case >= 2` 禁脏主仓开工：可逆探索用 `flow.mjs start --sandbox`（隔离沙箱不污染主仓、内环 `inner: true`），拍板后 `flow.mjs promote` 按真实差分路由；外环经 `flow.mjs start` 隔离 worktree，改后经 `edit-gate` 与 `review-pack`，卸前 `worktree-deps.mjs` 解绑依赖。
+- **第三步：沙箱与 Worktree 隔离**——`commits > 0` 的 `Case >= 2` 禁脏主仓：探索用 `flow.mjs start --sandbox`（隔离沙箱不污染主仓、内环 `inner: true`），拍板后 `flow.mjs promote` 按真实差分路由；外环经 `flow.mjs start` 隔离，改后过 `edit-gate`/`review-pack`，卸前解绑依赖。
 
 <!-- project-forge: if has-remote -->
-- **第四步：认领与同步**——谁改谁跑 `claim` -> `finalize` -> `verify`（前置 `edit-gate --final`）-> `submit --agent <id>`（禁协调/审查者代提，外部 PR 先扫高危）。
-- **第五步：审查与合并**——**独立审查通过（`reviewPassedHead === HEAD`）且 CI 绿灯后由审查者直接合**（`flow.mjs merge --agent <id>`，禁自合与调度代合；高风险须故障注入；**仅弱化门禁须人点头**，退出码 4；保守仓写 `merge-authority: human`；fork 禁自合）。
-- **第六步：合并收尾与平台防乱码**——固定 7 步，顺序不能调：
+- **第四步：认领与同步**——谁改谁跑 `claim`/`finalize`/`verify`（前置 `edit-gate --final`）/`submit --agent <id>`（禁代提，外部 PR 先扫高危）。
+- **第五步：审查与合并**——**独立审查通过（`reviewPassedHead === HEAD`）且 CI 绿灯后由审查者直接合**（`merge --agent <id>`，禁自合与代合；高风险须故障注入；**弱化门禁须人点头**，退出码 4；保守仓 `merge-authority: human`；fork 禁自合）。
+- **第六步：合并收尾与防乱码**——固定 7 步不调序：
   1. **把要写的东西写完，并纳入这次 PR**：Todo 完成记录与勾选归档进 `docs/archive/todo/`、`docs/specs/` 标 `implemented`、随同分支提交；
   2. 合并 PR（不勾选自动删分支）；
   3. 回读确认 `state=MERGED`；
   4. `git switch {{DEFAULT_BRANCH}} && git pull`；
   5. **先卸 worktree**：`git worktree remove <路径>`（先 `worktree-deps` 解绑共享依赖链接）；
   6. 再删本地分支：`git branch -d <分支>`（不是 `-D`）；
-  7. **删远端分支前查两件事**：远端还在不在（`git ls-remote --heads origin <分支>`，多远端换写权远端名）、有没有下游堆叠 PR 以该分支为 base（Fork 另查上游 PR 非 `OPEN`）；两件都清了才 `git push origin --delete <分支>`（多远端换对应写权远端名）。
+  7. 删远端分支前查：远端还在不在（`git ls-remote --heads origin <分支>`）、有没有下游堆叠 PR 以该分支为 base（Fork 查上游非 `OPEN`），清后 `git push origin --delete <分支>`。
 
-  **第 5 步前先把要删的清单列出来问一次**：哪个 worktree、哪条本地分支、哪条远端分支及干净状态；**问到人点头才删**（`flow.mjs cleanup --confirm --preview-hash <hash>`）。含非 ASCII/反引号正文用临时 UTF-8 文件经 `--body-file`/`--notes-file` 提交后删（禁 `pwsh` 双引号/`@"..."@`）。
+  **第 5 步前先把要删的清单列出来问一次**：哪个 worktree、哪条本地分支、哪条远端分支及干净状态；**问到人点头才删**（`flow.mjs cleanup --confirm --preview-hash <hash>`）。含非 ASCII/反引号正文用临时 UTF-8 文件经 `--body-file`/`--notes-file` 传后删。
 
-- **日常到此为止**：合并即改动终点，发版必须人明令。
-- **同步不变量**：本节改动须与协作判据同提交对齐；指路只用标题名。
+- **日常到此为止**：合并即终点，发版须人明令；本节与协作判据同提交对齐，指路只用标题名。
 <!-- project-forge: endif -->
 <!-- project-forge: if no-remote -->
 - **第四步：认领与归档**——谁改谁跑 `claim`/`finalize`/`verify`/`submit`。

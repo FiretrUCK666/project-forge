@@ -621,50 +621,37 @@ export async function initDoc({
   }
   if (effTaskId && (effWorktree || !(effectiveKind === 'prd' && multiSpec))) {
     if (isGit) await ensureWorktreesIgnored(mainRoot, gitDir)
-    const derivedRemote = isGit
-      ? deriveEffectivePlanRemoteRole({ repoRoot: writeRoot, mainRoot, gitDir })
-      : { role: 'local-only', providerId: 'none' }
+    const derivedRemote = isGit ? deriveEffectivePlanRemoteRole({ repoRoot: writeRoot, mainRoot, gitDir }) : { role: 'local-only', providerId: 'none' }
+    const resolvedCaseType = Number.isInteger(caseType)
+      ? caseType
+      : (['all', 'pair', 'spec'].includes(effectiveKind) || Boolean(relatedSpec) ? 4 : null)
+    const syncedBriefKey = briefMigration?.briefKey || (briefSyncRes?.summary ? briefSyncRes.briefKey : null)
     await updateTaskLedger(mainRoot, effTaskId, (cur) => {
       const next = { ...cur }
-      const curRole = String(cur?.role ?? '').trim().toLowerCase()
-      const curProv = String(cur?.providerId ?? '').trim().toLowerCase()
-      if ((!curRole || curRole === 'local-only') && derivedRemote.role !== 'local-only') next.role = derivedRemote.role
-      if ((!curProv || curProv === 'none') && derivedRemote.providerId !== 'none') next.providerId = derivedRemote.providerId
+      if ((!String(cur?.role ?? '').trim() || String(cur.role).trim().toLowerCase() === 'local-only') && derivedRemote.role !== 'local-only') next.role = derivedRemote.role
+      if ((!String(cur?.providerId ?? '').trim() || String(cur.providerId).trim().toLowerCase() === 'none') && derivedRemote.providerId !== 'none') next.providerId = derivedRemote.providerId
+      if (resolvedCaseType !== null && (cur?.caseType == null || resolvedCaseType > Number(cur.caseType))) next.caseType = resolvedCaseType
       for (const item of planned) {
         if (item.kind === 'prd') next.prdFile = item.file
         else if (item.kind === 'spec') next.specFile = item.file
         else if (item.kind === 'todo') next.todoFile = item.file
       }
-      if (issueNum && Array.isArray(next.linkedIssues) && !next.linkedIssues.includes(issueNum)) {
-        next.linkedIssues = [...next.linkedIssues, issueNum]
-      }
+      if (issueNum && Array.isArray(next.linkedIssues) && !next.linkedIssues.includes(issueNum)) next.linkedIssues = [...next.linkedIssues, issueNum]
       if (milestone) next.milestone = milestone
-      const syncedBriefKey = briefMigration?.briefKey || (briefSyncRes?.summary ? briefSyncRes.briefKey : null)
       if (syncedBriefKey) next.briefKey = syncedBriefKey
       if (effWorktree) {
-        next.isolation = 'worktree'
-        next.worktreePath = planningWorktreeRel
-        next.branch = planningBranch
-        if (!cur.status || cur.status === 'planned' || cur.status === 'planning') {
-          next.status = 'planning'
-          next.planning = true
-        }
+        Object.assign(next, { isolation: 'worktree', worktreePath: planningWorktreeRel, branch: planningBranch })
+        if (!cur.status || cur.status === 'planned' || cur.status === 'planning') Object.assign(next, { status: 'planning', planning: true })
       }
       return next
     }, {
       createIfMissing: true,
       defaults: {
-        taskId: effTaskId, slug: safeSlug,
-        role: derivedRemote.role,
-        providerId: derivedRemote.providerId,
-        ...((briefMigration?.briefKey || (briefSyncRes?.summary ? briefSyncRes.briefKey : null))
-          ? { briefKey: briefMigration?.briefKey || briefSyncRes.briefKey }
-          : {}),
-        isolation: effWorktree ? 'worktree' : null,
-        worktreePath: effWorktree ? planningWorktreeRel : null,
-        branch: effWorktree ? planningBranch : null,
-        planning: effWorktree,
-        status: effWorktree ? 'planning' : 'planned',
+        taskId: effTaskId, slug: safeSlug, role: derivedRemote.role, providerId: derivedRemote.providerId,
+        ...(resolvedCaseType !== null ? { caseType: resolvedCaseType } : {}),
+        ...(syncedBriefKey ? { briefKey: syncedBriefKey } : {}),
+        isolation: effWorktree ? 'worktree' : null, worktreePath: effWorktree ? planningWorktreeRel : null,
+        branch: effWorktree ? planningBranch : null, planning: effWorktree, status: effWorktree ? 'planning' : 'planned',
       },
     })
     ledgerUpdated = true

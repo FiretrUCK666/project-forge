@@ -14,7 +14,7 @@ metadata:
 
 # dev-edit：改码边界、复用前导与词法静态门禁
 
-本技能覆盖仓库内**全部改码入口**（`Case 1-4`、`rework` 返工、测试补修与脱离 `dev-flow` 的独立急改），在代码提交与 `flow.mjs verify` 前把确定性静态缺陷挡在源头，绝不取代 `dev-review` 独立双门实证。
+本技能覆盖仓库内**全部改码入口**（`Case 1-4`、`rework` 返工、测试补修与脱离 `dev-flow` 的独立急改），在代码提交与 `flow.mjs verify` 前把确定性静态缺陷挡在源头，绝不取代 `dev-review` 独立双门实证。进入实施工作位时，子代理首步应拉取 `flow.mjs orient --task <id> --role implementer --json` 按逻辑名加载 `requiredSkills`（`dev-edit` / `dev-flow`）；漏跑或强跳 `edit-gate` 将触发确定性回弹（`requiredSkill: dev-edit`）。
 
 ## 改前与改后三件事
 

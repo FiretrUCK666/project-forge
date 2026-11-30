@@ -683,51 +683,32 @@ export function formatPackText(pack, fullDiffText = '', includeFullDiff = false)
   for (const r of da.reasons) lines.push(`  - Reason   : ${r}`)
   lines.push(`  - Rollback : ${da.rollbackPath}`)
 
-  lines.push('', '--- Empirical Test & Fault Injection Checklist ---')
-  const cmds = [
-    ...(pack.devProfile['quick-test'] ?? []),
-    ...(pack.devProfile['smoke-verify'] ?? []),
-    ...(pack.devProfile['full-test'] ?? []),
-    ...(pack.devProfile['merge-gate'] ?? []),
-  ]
-  if (cmds.length > 0) {
-    lines.push('  Run project verification commands (do not guess pass/fail):')
-    for (const cmd of cmds) lines.push(`    $ ${cmd}`)
-  } else {
-    lines.push('  No Dev Profile test commands in AGENTS.md; run repository test suite manually.')
-  }
-  if (pack.highRiskHits.length > 0) {
-    lines.push('  HIGH-RISK PATHS TOUCHED (mandatory fault injection in detached review worktree):')
-    for (const h of pack.highRiskHits) lines.push(`    - ${h.file} (rule: ${h.rule})`)
-  }
-  lines.push('  Verification Precedence: Formal static gates + empirical E2E execution/observation > adversarial code reading.')
+  const cmds = ['quick-test', 'smoke-verify', 'full-test', 'merge-gate'].flatMap((k) => pack.devProfile[k] ?? [])
+  lines.push(
+    '', '--- Empirical Test & Fault Injection Checklist ---',
+    ...(cmds.length > 0 ? ['  Run project verification commands (do not guess pass/fail):', ...cmds.map((c) => `    $ ${c}`)] : ['  No Dev Profile test commands in AGENTS.md; run repository test suite manually.']),
+    ...(pack.highRiskHits.length > 0 ? ['  HIGH-RISK PATHS TOUCHED (mandatory fault injection in detached review worktree):', ...pack.highRiskHits.map((h) => `    - ${h.file} (rule: ${h.rule})`)] : []),
+    '  Verification Precedence: Formal static gates + empirical E2E execution/observation > adversarial code reading.',
+  )
   if (bg.smokeRequired) {
-    lines.push('  Generic E2E Run + Observe Checklist (unit tests do NOT replace end-to-end runtime proof):')
-    lines.push('    - [ ] Execute real end-to-end command (`smoke-verify:` or explicit runtime entrypoint) against the review target')
-    lines.push('    - [ ] Observe real exit code, output, state transitions, and pass `--e2e-evidence "<observation>"`')
+    lines.push('  Generic E2E Run + Observe Checklist: execute real `smoke-verify` command and pass `--e2e-evidence "<observation>"`.')
   }
   if (bg.empiricalVisualCheckRequired) {
-    lines.push('  Visual / UI Empirical Checklist (actual render + interaction + screenshots; never judge from reading code alone):')
-    lines.push('    - [ ] Inspect the actual rendered page, component, or SVG in a live runtime/renderer (confirm clean render and zero console/load errors)')
-    lines.push('    - [ ] Walk through interactive user flows end-to-end (inputs, state transitions, error/empty states)')
-    lines.push('    - [ ] Capture and inspect Light & Dark theme screenshots for contrast, clipping, text overlap, and legibility')
-    lines.push('    - [ ] Pass each real output with `--artifact <path>` (non-empty regular file) or record the render observation; `--visual-checked` alone is not accepted')
-    lines.push('    - [ ] No render environment here? Declare `--visual-blocked-reason "<reason>"` so the gap is disclosed instead of faked')
+    lines.push(
+      '  Visual / UI Empirical Checklist (actual render + interaction + Light & Dark screenshots):',
+      '    - [ ] Inspect rendered UI + interactive flows + Light & Dark screenshots; pass `--artifact <path>` (or `--visual-blocked-reason "<reason>"` if headless).',
+    )
   }
-  lines.push('  Post-Unlock Substance & Fault Injection Protocol (after --include-diff, judge C* & business-flows substance/root cause; NO subjective nitpicks):')
-  lines.push('    1. Temporarily break 1 core branch/guard in the review worktree and run test -> MUST FAIL.')
-  lines.push('    2. Restore cleanly (`git checkout -- .`) and re-run test -> MUST PASS.')
-  lines.push('    3. Classify findings strictly: Must Fix / Should Fix / Pre-existing (list all R1 locations at once).')
+  lines.push(
+    '  Post-Unlock Substance & Fault Injection Protocol (after --include-diff; NO subjective nitpicks):',
+    '    1. Break 1 core guard -> MUST FAIL; restore (`git checkout -- .`) -> MUST PASS; classify Must Fix / Should Fix / Pre-existing.',
+  )
 
   if (pack.empiricalGate) {
     const eg = pack.empiricalGate
-    lines.push('', '--- Empirical-First Gate ---')
-    lines.push(`  Required   : ${eg.required} | FaultRequired=${eg.faultRequired} | ReadyForDiff=${eg.readyForDiff}`)
-    lines.push(`  Fingerprint: ${eg.workspaceFingerprint ?? 'none'}`)
+    lines.push('', '--- Empirical-First Gate ---', `  Required   : ${eg.required} | FaultRequired=${eg.faultRequired} | ReadyForDiff=${eg.readyForDiff}`, `  Fingerprint: ${eg.workspaceFingerprint ?? 'none'}`)
     if ((eg.missingSteps ?? []).length > 0) {
-      lines.push(`  Missing    : ${eg.missingSteps.join(', ')}`)
-      lines.push('  Unblock    :')
-      for (const cmd of eg.unblockCommands ?? []) lines.push(`    - ${cmd}`)
+      lines.push(`  Missing    : ${eg.missingSteps.join(', ')}`, '  Unblock    :', ...(eg.unblockCommands ?? []).map((cmd) => `    - ${cmd}`))
     } else {
       lines.push('  Status     : empirical & fault-injection gate ready for --include-diff.')
     }

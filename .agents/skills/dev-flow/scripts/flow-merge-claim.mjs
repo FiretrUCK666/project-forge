@@ -223,13 +223,22 @@ export function evaluateMasterIssueCloseGuard({
 
 const claimRef = (taskId) => `refs/pf/claims/${sanitizeTaskId(taskId)}`
 const claimWildcardSpec = () => ['+refs/pf/claims/', '*:refs/pf/claims/', '*'].join('')
-const claimRemote = (remoteUrls, role) => (!remoteUrls || Object.keys(remoteUrls).length === 0 || role === 'local-only') ? null : (remoteUrls.origin ? 'origin' : Object.keys(remoteUrls)[0])
+const isLocalOrOfflineClaim = (role, opts) => role === 'local-only' || role === 'local-ledger-only' || Boolean(opts?.offline)
+const claimRemote = (remoteUrls, role, opts = {}) => (!remoteUrls || Object.keys(remoteUrls).length === 0 || isLocalOrOfflineClaim(role, opts)) ? null : (remoteUrls.origin ? 'origin' : Object.keys(remoteUrls)[0])
 export async function fetchGitClaimRefs(mainRoot, { remoteUrls = {}, role = 'local-only', branch = null, opts = {} } = {}) {
-  const remote = claimRemote(remoteUrls, role)
+  const remote = claimRemote(remoteUrls, role, opts)
   if (!remote || opts?.['skip-fetch'] || opts?._ghClient) return { ok: false, skipped: true, remote }
   const res = await gitRun(mainRoot, ['fetch', '--no-tags', remote, claimWildcardSpec()]).catch(() => ({ ok: false }))
   if (branch) await gitRun(mainRoot, ['fetch', '--no-tags', remote, branch]).catch(() => null)
   return { ok: Boolean(res?.ok), remote }
+}
+function parseClaimCommitBody(raw) {
+  const txt = String(raw ?? '').trim()
+  if (!txt) return {}
+  try { return JSON.parse(txt) } catch { /* fall through to two-paragraph format */ }
+  const splitIdx = txt.search(/\r?\n\r?\n/)
+  const jsonPart = splitIdx >= 0 ? txt.slice(splitIdx).trim() : txt.slice(txt.indexOf('{')).trim()
+  try { return JSON.parse(jsonPart) } catch { return {} }
 }
 export async function readGitClaimLease(mainRoot, taskId) {
   const ref = claimRef(taskId)
@@ -237,7 +246,7 @@ export async function readGitClaimLease(mainRoot, taskId) {
   if (!show?.ok) return null
   const oid = show.stdout.trim().split(/\s+/)[0]
   const body = await gitRun(mainRoot, ['log', '-1', '--format=%B', oid]).catch(() => ({ ok: false, stdout: '' }))
-  try { return { ref, oid, ...(JSON.parse(body.stdout.trim() || '{}')) } } catch { return { ref, oid } }
+  return { ref, oid, ...parseClaimCommitBody(body.stdout) }
 }
 export async function acquireGitClaimLease(mainRoot, taskId, payload = {}, { remoteUrls = {}, role = 'local-only', takeover = false, opts = {} } = {}) {
   await fetchGitClaimRefs(mainRoot, { remoteUrls, role, branch: payload.branch, opts })
@@ -247,13 +256,15 @@ export async function acquireGitClaimLease(mainRoot, taskId, payload = {}, { rem
   if (existing && !takeover && (!prevActor || !nextActor || prevActor !== nextActor)) return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', lease: existing }
   const treeRes = await gitRun(mainRoot, ['mktree'], { input: '' }).catch(() => ({ ok: false, stdout: '' }))
   const treeOid = (treeRes?.ok && treeRes.stdout.trim()) ? treeRes.stdout.trim() : '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
-  const commit = await gitRun(mainRoot, ['-c', 'user.name=pf', '-c', 'user.email=pf@local', 'commit-tree', treeOid, '-m', JSON.stringify(payload)])
+  const subjectActor = String(payload.actor || payload.agent || payload.account || 'local').trim() || 'local'
+  const commitMsg = `chore(claim): ${takeover ? 'takeover' : 'claim'} ${sanitizeTaskId(taskId)} by ${subjectActor}\n\n${JSON.stringify(payload)}`
+  const commit = await gitRun(mainRoot, ['-c', 'user.name=pf', '-c', 'user.email=pf@local', 'commit-tree', treeOid, '-m', commitMsg])
   if (!commit.ok) return { ok: true, skipped: true }
   const newOid = commit.stdout.trim()
   const ref = claimRef(taskId)
   const cas = await gitRun(mainRoot, ['update-ref', ref, newOid, existing?.oid ?? ''])
   if (!cas.ok) return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', lease: await readGitClaimLease(mainRoot, taskId) }
-  const remote = claimRemote(remoteUrls, role)
+  const remote = claimRemote(remoteUrls, role, opts)
   if (remote && !opts?.['skip-push'] && !opts?._ghClient) {
     const pushRes = await gitRun(mainRoot, ['push', remote, `${ref}:${ref}`, `--force-with-lease=${ref}:${existing?.oid ?? ''}`])
     if (!pushRes.ok && /(stale info|rejected|failed to push)/i.test(pushRes.stderr || '')) {
@@ -267,7 +278,7 @@ export async function acquireGitClaimLease(mainRoot, taskId, payload = {}, { rem
 export async function releaseGitClaimLease(mainRoot, taskId, { remoteUrls = {}, role = 'local-only', opts = {} } = {}) {
   const ref = claimRef(taskId)
   await gitRun(mainRoot, ['update-ref', '-d', ref]).catch(() => null)
-  const remote = claimRemote(remoteUrls, role)
+  const remote = claimRemote(remoteUrls, role, opts)
   if (remote && !opts?.['skip-push'] && !opts?._ghClient) await gitRun(mainRoot, ['push', remote, `:${ref}`]).catch(() => null)
 }
 
@@ -410,7 +421,7 @@ export async function handleClaim(opts, roots) {
   const targetCtx = buildTargetRepoContext(ledger.role, remoteUrls, declaredRepo, null, { cwd: roots.mainRoot, providerHint: ledger.providerId })
   const { targetRepo } = targetCtx
 
-  const skipApi = ledger.role === 'local-only' || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || (ledger.linkedIssues ?? []).length === 0 || !targetRepo
+  const skipApi = Boolean(opts.offline) || ledger.role === 'local-only' || ledger.role === 'local-ledger-only' || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || (ledger.linkedIssues ?? []).length === 0 || !targetRepo
   if (skipApi) {
     const gitNameRes = await gitRun(roots.mainRoot, ['config', 'user.name']).catch(() => ({ ok: false, stdout: '' }))
     const localLayers = resolveIdentityLayers({
@@ -454,7 +465,7 @@ export async function handleClaim(opts, roots) {
     const casClaim = await acquireGitClaimLease(roots.mainRoot, taskId, {
       taskId, actor: String(opts.agent ?? '').trim() || localLayers.agent || localLayers.account || null,
       branch: ledger.branch, claimedAt: new Date().toISOString(), takeover: isTakeover,
-    }, { remoteUrls, role: ledger.role, takeover: isTakeover, opts })
+    }, { remoteUrls, role: 'local-ledger-only', takeover: isTakeover, opts })
     if (casClaim?.blocked) {
       const msg = `BLOCKED_ISSUE_ALREADY_CLAIMED: 任务 ${taskId} 的 Git 租约 ${casClaim.lease?.ref ?? ''} 已被 ${casClaim.lease?.actor ?? '他人'} 持有，如需接管请传 --takeover --agent <id> --reason "<原因>"。`
       if (opts.json) process.stdout.write(`${JSON.stringify({ blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', taskId, lease: casClaim.lease }, null, 2)}\n`)

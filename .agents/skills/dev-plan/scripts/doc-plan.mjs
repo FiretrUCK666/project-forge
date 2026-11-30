@@ -29,7 +29,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { flushAndExit, parseStandardCli, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
-import { buildPlanHandoff, evaluatePlanNextState } from '../../lib/plan-next.mjs'
+import { buildPlanHandoff, buildPlanReanchor, evaluatePlanNextState, isSandboxPlanContext } from '../../lib/plan-next.mjs'
 import { indexPlanDocs, resolveExplicitDoc } from '../../lib/plan-index.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
@@ -207,12 +207,13 @@ async function main(argv) {
         planOnly: Boolean(opts['plan-only']),
         auditDocFn: auditDoc,
       })
+      const reanchor = buildPlanReanchor({ state })
       const payload = opts.handoff
         ? (() => {
             const h = buildPlanHandoff({ state, deliveryMode: state.deliveryMode })
-            return { ...state, handoff: h.fields, handoffPrompt: h.prompt }
+            return { ...state, ...reanchor, handoff: h.fields, handoffPrompt: h.prompt }
           })()
-        : state
+        : { ...state, ...reanchor }
       const nextStepItems = [{ skill: 'dev-plan', text: payload.command }]
       if (cli.json) {
         process.stdout.write(`${JSON.stringify(withNextSteps(payload, nextStepItems, { repoRoot: mainRoot }), null, 2)}\n`)
@@ -448,9 +449,11 @@ async function main(argv) {
             { skill: 'dev-plan', text: `2. TDD 架构基线须经独立架构 Critique 确认与 AGENTS.md 模块边界、arch-rules 对齐【须派发独立只读子代理/新会话，严禁在当前实现/规划上下文自跑】：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-pass --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
           ]
         } else if (res.docType === 'todo' && !fm.data?.related_spec) {
-          auditNextSteps = [
-            { skill: 'dev-flow', text: `Todo 自审通过（Case 3 自检直通，Critique 仅建议不强制），移交 dev-flow 启动隔离实施【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case 3 --todo "${res.file}" --agent <id>` },
-          ]
+          const inSandbox = isSandboxPlanContext({ repoRoot: auditRoot, mainRoot })
+          const tid = fm.data?.task_id ?? slugVal
+          auditNextSteps = inSandbox
+            ? [{ skill: 'dev-flow', text: `Todo 自审通过（当前处于 sandbox 沙箱，完成后执行 promote 升级外环）：node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${tid} --todo "${res.file}"` }]
+            : [{ skill: 'dev-flow', text: `Todo 自审通过（Case 3 自检直通，Critique 仅建议不强制），移交 dev-flow 启动隔离实施【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${tid} --slug ${slugVal} --case 3 --todo "${res.file}" --agent <id>` }]
         } else if (res.docType === 'todo') {
           const specRef = repoSpecPath ?? String(fm.data.related_spec).trim()
           const specDoc = resolveExplicitDoc(auditRoot, mainRoot, specRef)

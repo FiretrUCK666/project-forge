@@ -31,52 +31,50 @@ metadata:
 
 ## 核心规则
 
-1. **先 `next` / `inspect` / `intake` 再动手（`TaskBackend` 抹平三态，默认并行优先）**：
-   - `flow.mjs next [--probe-auth]` 是跨会话唯一入口：`idle`/`ambiguous` 态扫描未 `start` 的就绪 `docs/specs/*.md`，`Wave 1 >= 2` 时返回 `parallelDispatch: true` 供主会话纯调度并行派发；每次只输出单一 `[NEXT STEP]`，审查阶段附 `excludedReviewers`。
-   - `flow.mjs inspect [Issue/PR/Milestone URL...]` 识别五态身份（`local-only` / `maintainer` / `contributor-fork` / `clone-readonly` / `inbound-external-pr` / `generic-git`），解析多 Issue 依赖、已有 OPEN PR 与裸 Milestone URL；`flow.mjs milestone` 管理跨后端里程碑（新建 PR 自动继承关联 Issue 里程碑）。
-   - `flow.mjs intake --pr <M> | --issue <N>` 执行五态业务分诊（`accept` / `reject` / `merge-duplicate` / `needs-info` / `defer`）：适用外部提案与未经内部审批的新增需求/缺陷，已 `approved` 自研规划自动豁免；默认预演，`--apply` 写回结构化评论并贴标/关单。
+1. **先 `next` / `orient` / `inspect` / `intake` 再动手（纯函数拉取、双向逻辑名激活、默认并行优先）**：
+   - `flow.mjs next [--probe-auth]` 是主 Agent 跨会话唯一入口：扫描未 `start` 就绪切片（`Wave 1 >= 2` 返 `parallelDispatch: true`），输出单一 `[NEXT STEP]` 与紧凑 `{ guardrails, dispatchAnchor }`；派发子代理只带极短锚点，有后台子代理运行且无本地工作时直接结束当前轮等待自动唤醒，不空转轮询。
+   - `flow.mjs orient [--task <id>] --role <implementer|reviewer|critique|plan|explore> [--json]` 是子代理首步拉取入口（兼容别名 `impl`/`review`/`planner`/`critic`）：作为实时 Git + 账本 + `receipts` + 风险轴的**纯函数**，按当前态渐进披露纯逻辑名 `requiredSkills`（优先宿主原生加载，无原生则回退读 `.agents/skills/<name>/SKILL.md`）、`legalNextActions`、`staleReceipts`（`reset`/`amend`/切档即时重算永不锁死）与条件指引（仅命中 `faultInjectionRequired`/`visualCheckRequired` 才披露）；无 shell 只读 `explore` 走 `shellMode: optional-readonly`。
+   - `flow.mjs inspect [URL...]` 识别五态身份并解析依赖拓扑；`flow.mjs intake --pr <M> | --issue <N>` 做五态分诊（已 `approved` 自研规划豁免，`--apply` 写回）；`flow.mjs status [--all]` 附 `bypassAudit` 暴露绕过 `flow` 的未批准 SPEC、未归档 Todo 或缺审查回执合入记录。
 2. **沙箱双环、Worktree 隔离与规划/实施衔接**：
-   - `commits > 0` 的 `Case >= 2` 一律隔离（原地主仓改码或合入拦 `BLOCKED_MAIN_SLOT_VIOLATION`/`BLOCKED_DIRTY_MAIN`，新开隔离 worktree 时主仓脏改动降级为非阻断预警并附并发雷达）；`Case 1` 可原地微调；无子代理宿主显式标 `hostCapability: serial-fallback` 分片串行；外部 PR 入 `.worktrees/review-pr-<M>` 先过 `--untrusted-scan`。
-   - **高频沙箱内环与真实差分晋升**：可逆迭代用 `start --sandbox [--write-scope a,b]` 建 `.worktrees/sandbox-<id>`（未传 `--issue` 记 `exempt(sandbox)`；互不重叠 `writeScope` 记入 `ledger.implementers[]`，碰撞报 `BLOCKED_SANDBOX_WRITE_SCOPE_OVERLAP`；未晋升禁 `finalize`/`submit` 报 `BLOCKED_SANDBOX_PROMOTE_REQUIRED`）。内环 `verify --inner` 标 `inner: true`（失败仅写本地诊断不刷远端 Issue）。拍板后 `promote` 按真实 `git diff` 路由：TDD 冲突报 `BLOCKED_CASE_5_TDD_CONFLICT`；`Case 2/3` 原地晋升衔接认领与单据；`Case 4`/`one-way` 标为已验证 PoC `SANDBOX_PROMOTE_NEEDS_SPEC`。
-   - **规划退场与槽复用**：`start --case 3|4` 前置 `plan-exit-gate`（未就绪报 `BLOCKED_PLAN_NOT_READY`，规划 PR 加 `--allow-plan-bootstrap`）；每任务复用 1 实施/沙箱槽 + 1 审查槽（`--reset-review-slot` 清残留）。
-3. **谁改谁认领、确定性 Issue 绑定与全员改审分离**：
-   - `start` 对非沙箱 `Case >= 2` 按「`--issue` -> `ledger` -> 设计文档」复用，命中豁免放行，否则 `Case 3/4` 自动质量建单回链，无文档且缺 `--body`/`--body-file` 的 `Case 2` 报 `BLOCKED_MISSING_ISSUE_BINDING`（`3`）。
-   - **谁改代码谁跑完 `claim` -> `finalize` -> `verify` -> `submit --agent <id>`**（禁 `coordinator-*`/`reviewer-*` 代提，报 `BLOCKED_MISSING_ACTOR`/`BLOCKED_SUBMIT_OWNERSHIP_MISMATCH`；同名作者拦 `BLOCKED_AUTHOR_IS_IMPLEMENTER`；`--host-mode single-session --human-approved` 仅限无子代理宿主经人授权）。接管须 `--takeover --reason`，弃领用 `release`。
-4. **文档同步锁（`1:N` 四态闭环）与单源三轴 `evidence.json`**：
-   - `finalize [--strict-sync] [--include-master-prd]`：核 `C1..Cn` 全勾 `[x]`、`docs/TDD.md` 与「改哪看哪」，默认轻量 `dev-govern`（`--skip-govern --reason` 留痕），成对 `git mv` 归档进 `docs/archive/`；`1:N` 总控 PRD 100% 覆盖且全勾 `[x]` 自动同分支归档，留 `[ ]` 报 `BLOCKED_LAST_SLICE_MASTER_PRD_UNCLOSED`。
-   - `verify --mode quick|smoke|full|gate [--inner]`：前置 `edit-gate --final`（干净 HEAD 复用 `gate-receipt.json`），绑定 `verifiedHead === HEAD`；外环硬拒 `inner: true`（`BLOCKED_INNER_EVIDENCE_FORBIDDEN_IN_OUTER`）及 `quick --target` 顶替全量；UI 变更缺真实 `--artifact`/`--visual-evidence`/`--visual-blocked-reason` 报 `BLOCKED_UI_ARTIFACT_REQUIRED`。`submit` 推后零跟踪文件写回；输出 `[SHOW USER]` 时向用户呈递可点击 `htmlUri`。`submit`/`merge`/`finalize` 支持 `--note` 或 `--note-file`（互斥，退出码 `2`；多行或含反引号写临时 UTF-8 文件经 `--note-file` 传入后删除）。
+   - `commits > 0` 的 `Case >= 2` 一律隔离（主仓直改拦 `BLOCKED_MAIN_SLOT_VIOLATION`/`BLOCKED_DIRTY_MAIN`）；`Case 1` 可原地微调；无子代理宿主标 `hostCapability: serial-fallback` 分片串行；外部 PR 入 `.worktrees/review-pr-<M>` 先过 `--untrusted-scan`。
+   - **可逆沙箱内环 vs 已定案外环**：不确定/可逆探索用 `start --sandbox [--write-scope a,b]` 建 `.worktrees/sandbox-<id>`（内环 `verify --inner` 标 `inner: true`，未晋升禁 `finalize`/`submit`），拍板后 `promote` 按真实 `git diff` 路由；已定案的 `Case 2/3/4` 可直走 `start` 外环隔离 worktree。`start --case 3|4` 前置 `plan-exit-gate`（规划 PR 加 `--allow-plan-bootstrap`）；每任务复用 1 实施槽 + 1 审查槽。
+3. **谁改谁认领、离线零网络租约与全员改审分离**：
+   - `start` 按「`--issue` -> `ledger` -> 设计文档」绑定工单；`local-only` / `local-ledger-only` / `--offline` 下 `claim`/`start` 严禁触发远端 `git fetch/push`，lease commit 采用可读首行 + 空行 + JSON 正文（兼容旧单行 JSON）。
+   - **谁改代码谁跑完 `claim` -> `finalize` -> `verify` -> `submit --agent <id>`**（禁 `coordinator-*`/`reviewer-*` 代提，报 `BLOCKED_SUBMIT_OWNERSHIP_MISMATCH`；跨角色或漏跑门禁触发确定性非零回弹并给 1 行 `rootCause` + 1 行 `recoveryCmd` + 纯逻辑名 `requiredSkill`；接管须 `--takeover --reason`，弃领用 `release`）。
+4. **文档同步锁与单源三轴 `evidence.json`（含外环纯文档快路径）**：
+   - `finalize [--strict-sync] [--include-master-prd]` 核 `C1..Cn` 全勾 `[x]`、`docs/TDD.md` 与「改哪看哪」，默认轻量 `dev-govern` 并成对 `git mv` 归档（`1:N` 总控 PRD 全覆盖且全勾自动同分支归档）。
+   - `verify --mode quick|smoke|full|gate [--inner]` 前置 `edit-gate --final` 绑定 `verifiedHead === HEAD`；外环硬拒 `inner: true` 与 `quick --target` 顶替全量；纯非高风险文档变更在外环通过 `edit-gate --final` 与静态文档门禁后走 `outer-low-risk-doc` 快路径（`inner: false`，碰高风险文档或代码即回退全量）；UI 变更缺真实产物报 `BLOCKED_UI_ARTIFACT_REQUIRED`。`submit`/`merge`/`finalize` 长正文或含反引号写临时 UTF-8 文件经 `--note-file` 传入后删。
 5. **独立审查本人直合、`generic-git` 防越权与 7 步确认清理**：
-   - 独立审查 PASS（`reviewPassed === true && reviewPassedHead === HEAD`；`low` 风险可免审查直接合或可选写状态单）且 CI 绿灯后，由**通过审查的独立审查者本人**执行 `flow.mjs merge --agent <reviewerId>`（严禁实施者自合，主调度不改源码、不代提不代合；校验 `verifiedHead === HEAD`、远端 CI 绿灯与堆叠父 PR 已合）；`merge` 与 `batch merge-queue` 共享合后回写同步 Issue `C1..Cn` 勾选框与关闭 E2E 升级工单；`generic-git` 禁本地强合（`3`，现场取回远端四态核验）；本地合入须先 `--detach` 试合复测；弱化门禁或停损解锁（`4`）必传 `--human-approved --reason`。
-   - `cleanup` 先列清单与 `--preview-hash` 请人确认，再带 `--confirm --preview-hash <hash>` 先 `unlinkSync` 解绑共享依赖后删 worktree 与分支。
+   - 独立审查 PASS（`reviewPassedHead === HEAD`）且 CI 绿灯后，由**通过审查的独立审查者本人**执行 `flow.mjs merge --agent <reviewerId>`（禁实施者自合与主调度代合；弱化门禁或停损解锁退出码 `4` 须 `--human-approved --reason`）；`generic-git` 禁本地强合；`cleanup` 先列清单与 `--preview-hash` 请人确认，再带 `--confirm --preview-hash <hash>` 解绑共享依赖后删 worktree 与分支。
 
 ## 标准命令流
 
 ```sh
-# 1. 状态重水合 / 身份与多链接探测 / 全局业务分诊 / 工单与里程碑管理
+# 1. 状态重水合 / 拉取式实时定向 / 身份探测 / 分诊 / 工单与看板
 node ".agents/skills/dev-flow/scripts/flow.mjs" next [--task <id>] [--probe-auth] [--handoff] [--json]
+node ".agents/skills/dev-flow/scripts/flow.mjs" orient [--task <id>] --role <implementer|reviewer|critique|plan|explore> [--json]
 node ".agents/skills/dev-flow/scripts/flow.mjs" inspect [Issue/PR/Milestone URL...] [--probe-auth]
-node ".agents/skills/dev-flow/scripts/flow.mjs" intake (--pr <M> | --issue <N>) [--decision <accept|reject|merge-duplicate|needs-info|defer>] [--rationale "<说明>" | --rationale-file <路径>] [--duplicate-of <N>] [--feature-ref <path>] [--apply | --dry-run] [--json]
-node ".agents/skills/dev-flow/scripts/flow.mjs" issue <create|list|view|comment|close|migrate> [--issue <N>] [--title "<标题>"] [--case <1..5>] [--spec <path>] [--todo <path>] [--prd <path>] [--files <a,b>] [--body "<内容>" | --body-file <路径>] [--labels a,b] [--milestone <N|标题>] [--state open|closed|all] [--reason "<原因>"] [--json]
+node ".agents/skills/dev-flow/scripts/flow.mjs" intake (--pr <M> | --issue <N>) [--decision <accept|reject|merge-duplicate|needs-info|defer>] [--rationale "<说明>" | --rationale-file <路径>] [--apply | --dry-run] [--json]
+node ".agents/skills/dev-flow/scripts/flow.mjs" issue <create|list|view|comment|close|migrate> [--issue <N>] [--title "<标题>"] [--case <1..5>] [--body "<内容>" | --body-file <路径>] [--json]
 node ".agents/skills/dev-flow/scripts/flow.mjs" close --issue <N> [--into <targetIssue>] --reason "<原因>" [--task <id>] [--json]
 node ".agents/skills/dev-flow/scripts/flow.mjs" milestone <create|list|assign|close> [--milestone <N|标题|URL>] [--issue <N>] [--task <id>] [--json]
 node ".agents/skills/dev-flow/scripts/flow.mjs" status [--task <id>] [--all] [--json]
 
-# 2. 启动工作位（--sandbox / --worktree / --planning）、真实差分晋升、变基同步与并行队列
-node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <id> --slug <slug> [--case <1..5>] [--sandbox] [--worktree] [--write-scope a,b] [--agent <id>] [--base <branch>] [--planning] [--issue <N|URL>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--body "<内容>" | --body-file <路径>] [--spec <path>] [--todo <path>] [--prd <path>] [--pr <M|URL>] [--milestone <N|标题|URL>] [--after <parent>] [--files a,b] [--parallel] [--external-pr <M|URL>] [--allow-plan-bootstrap]
-node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task <id> [--issue <N|URL>] [--body "<内容>" | --body-file <路径>] [--todo <path>] [--no-issue --reason "<原因>"] [--conflicts-tdd] [--json]
+# 2. 启动工作位（--sandbox / --worktree / --planning）、晋升、同步与并行队列
+node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <id> --slug <slug> [--case <1..5>] [--sandbox] [--worktree] [--write-scope a,b] [--agent <id>] [--base <branch>] [--planning] [--issue <N|URL>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--spec <path>] [--todo <path>] [--prd <path>] [--external-pr <M|URL>] [--allow-plan-bootstrap] [--offline]
+node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task <id> [--issue <N|URL>] [--todo <path>] [--no-issue --reason "<原因>"] [--conflicts-tdd] [--json]
 node ".agents/skills/dev-flow/scripts/flow.mjs" sync [--task <id>] [--onto <branch>]
 node ".agents/skills/dev-flow/scripts/flow.mjs" batch <plan|check-disjoint|merge-queue|resume-session> [--tasks <a,b>] [--enqueue <id>] [--handoff]
 node ".agents/skills/dev-flow/scripts/flow.mjs" abort [--task <id>] [--confirm] [--allow-outbound <路径>]
 
 # 3. 实施者探索 / 认领 / 释放 / 归档锁与内环/外环分层实证
 node ".agents/skills/dev-flow/scripts/flow.mjs" explore [--task <id>] [--mode <mode>] [--agent <id>] [--focus <dir>]
-node ".agents/skills/dev-flow/scripts/flow.mjs" claim [--agent <id>] [--issue <N|URL>] [--takeover --reason "<接管原因>"]
+node ".agents/skills/dev-flow/scripts/flow.mjs" claim [--agent <id>] [--issue <N|URL>] [--takeover --reason "<接管原因>"] [--offline]
 node ".agents/skills/dev-flow/scripts/flow.mjs" release [--task <id>] [--reason "<释放原因>"]
 node ".agents/skills/dev-flow/scripts/flow.mjs" finalize [--note <text> | --note-file <path>] [--strict-sync] [--include-master-prd]
-node ".agents/skills/dev-flow/scripts/flow.mjs" verify --mode quick [--target <file>] [--inner]
-node ".agents/skills/dev-flow/scripts/flow.mjs" verify --mode smoke|full|gate [--inner] [--e2e-evidence "<运行观察>"] [--visual-evidence "<视觉观察>"] [--artifact <path>]... [--visual-checked] [--visual-blocked-reason "<原因>"]
+node ".agents/skills/dev-flow/scripts/flow.mjs" verify --mode quick|smoke|full|gate [--target <file>] [--inner] [--e2e-evidence "<观察>"] [--visual-evidence "<视觉>"] [--artifact <path>]... [--visual-checked] [--visual-blocked-reason "<原因>"]
 
-# 4. 实施者提交待审 -> 移交 dev-review -> 返工 -> 审查者合入 -> 确认清理
+# 4. 实施者提审 -> 移交 dev-review -> 返工 -> 审查者合入 -> 确认清理
 node ".agents/skills/dev-flow/scripts/flow.mjs" submit --agent <id> [--note <text> | --note-file <path>] [--host-mode <multi-agent|single-session>] [--human-approved] [--draft] [--new-pr] [--offline] [--reset-review-slot]
 node ".agents/skills/dev-flow/scripts/flow.mjs" rework [--reopen --reason "<原因>"] [--rebut "<findingId>: <reason>"]
 node ".agents/skills/dev-flow/scripts/flow.mjs" merge [--agent <reviewerId> | --reviewer-id <id>] [--method merge|squash|rebase] [--note <text> | --note-file <path>] [--human-approved] [--reason "<原因>"]

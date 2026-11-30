@@ -55,7 +55,7 @@ node .agents/skills/dev-govern/scripts/govern-audit.mjs release-prep [--from <ta
 
 怀疑契约文档、架构边界或隔离目录漂移时运行只读 `node .agents/skills/dev-govern/scripts/govern-audit.mjs reconcile`：
 
-- **契约体积与引用**：`AGENTS.md` 达 `24576` B 预警、超 `30720` B 报危；校验反引号路径、默认分支与 `Dev Profile`（含零匹配 `docs.devprofile-unmatched-high-risk`）。
+- **契约体积、无损归属与引用**：`AGENTS.md` 仅工具受管区设 `24576` B 硬上限（超限报危），项目手写/自定义内容致总长超 `30720` B 一律无损保留并报 `info`（提示宿主 32KB 截断风险）；整理超长 `AGENTS.md` 或其他大文档时**严禁删减或概括有效业务条款**，唯一合法瘦身方式是在理解业务后经人明确确认执行**无损外置指针**（原样迁至 `<subdir>/AGENTS.md` 或 `docs/TDD.md` 并留索引指针）；同步校验反引号路径、默认分支与 `Dev Profile`（含零匹配 `docs.devprofile-unmatched-high-risk`）。
 - **文档温差、死链与 Frontmatter**：对照最近 80 次提交热点查滞后（`docs.stale-vs-churn`），扫描活跃目录死链（`docs.dead-link`，跳过 `docs/archive/`）、Mermaid `16/12` 宽度（`docs.mermaid-label-width`）、`docs/TDD.md` 漂移（遵循 `no-tdd`/既有文档豁免）及活跃 `docs/{prd,specs,todo}/` YAML Frontmatter、`-issue<N>-` 与 `related_*` 互链。
 - **结构腐化与跨层边界**：拦截墓碑注释（`hygiene.tombstone-comment`）、压制标记（`hygiene.excuse-suppression`）、连续注释死代码（`deadcode.commented-block`）、`>800`/`>1500` 行大文件（`hygiene.god-file`）与 `arch-rules:` 跨层违规（`hygiene.arch-boundary`）。
 - **测试覆盖与 CI 对齐**：聚合多生态脚本、`Dev Profile` 及 CI 配置（`.github/workflows/`、`.circleci/config.yml`、`azure-pipelines.yml`、`Jenkinsfile` 等）产出 `testInventory`，识别零断言、全跳过与孤儿测试套件（`tests.orphan-suite`）。

@@ -132,7 +132,7 @@ export function extractLineCommentInfo(line, inBlock = false, ext = '') {
     if (ch === '/' && next === '/') {
       codeText += s.slice(segStart, i)
       segStart = s.length
-      if (!prevSig && s[i + 2] !== '/') pureSingleLine = true
+      if (!prevSig && s[i + 2] !== '/' && s[i + 2] !== '!') pureSingleLine = true
       commentParts.push(s.slice(i + 2))
       break
     }
@@ -398,7 +398,7 @@ export function isCallbackSpyTest(codeOnlyText = '') {
 }
 
 const TEST_SUPPORT_BASENAME_RE = /\.(?:setup|helpers?|fixtures?)\./i
-const EXPLICIT_TEST_BASENAME_RE = /\.(?:[Tt][Ee][Ss][Tt]|[Ss][Pp][Ee][Cc])\.[^/]+$|_[Tt][Ee][Ss][Tt]\.[^/]+$|^[Tt][Ee][Ss][Tt]_[^/]+\.[Pp][Yy]$|(?:Tests?|IT)\.(?:java|kt|cs|swift)$|_[Uu][Nn][Ii][Tt][Tt][Ee][Ss][Tt]\.(?:[Cc][Cc]|[Cc][Pp][Pp])$/
+const EXPLICIT_TEST_BASENAME_RE = /\.(?:[Tt][Ee][Ss][Tt]|[Ss][Pp][Ee][Cc])\.[^/]+$|_[Tt][Ee][Ss][Tt]\.[^/]+$|_[Tt][Ee][Ss][Tt]s?\.[Rr][Ss]$|^[Tt][Ee][Ss][Tt]_[^/]+\.[Pp][Yy]$|(?:Tests?|IT)\.(?:java|kt|cs|swift)$|_[Uu][Nn][Ii][Tt][Tt][Ee][Ss][Tt]\.(?:[Cc][Cc]|[Cc][Pp][Pp])$/
 
 /** 单源判定文件名是否属于显式测试文件（排除 `.setup.`/`.helper.`/`.fixture.` 支撑文件且保留 Java/Kotlin/C#/Swift 大小写精确匹配）。 */
 export function isExplicitTestFileName(baseName, testDeclCount = 0) {
@@ -578,4 +578,74 @@ export function hasBehavioralAssertion(codeOnlyText, { ext = '', assertionRe = n
   if (hasReceiverAssertionMethod(code)) return true
   if (/^(?:py|pyi)$/i.test(ext) && /\bpytest\.warns\s*\(/.test(code)) return true
   return false
+}
+
+function countRawLines(text) {
+  const normalized = String(text ?? '').replace(/\r\n/g, '\n')
+  if (normalized === '') return 0
+  const lines = normalized.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  return lines.length
+}
+
+/**
+ * 统计 Rust 源码的有效生产行数：仅当顶层 `#[cfg(test)]` + 内联 `mod <ident> { ... }`
+ * 位于文件末尾且闭合后无后续生产代码时扣除测试模块行数，防头部恶意置入绕过。
+ */
+export function countRustProductionLines(text) {
+  const total = countRawLines(text)
+  if (total === 0) return 0
+  const codeLines = buildLexedViews(text, 'rs').codeNoLiteralLines
+  const cfgTestMods = []
+  let depth = 0
+  for (let i = 0; i < codeLines.length; i += 1) {
+    const line = codeLines[i] ?? ''
+    if (depth === 0 && /^\s*#\[\s*cfg\s*\(\s*test\s*\)\s*\]/.test(line)) {
+      let j = i + 1
+      while (j < codeLines.length && (!codeLines[j].trim() || /^\s*#\[/.test(codeLines[j]))) j += 1
+      if (j < codeLines.length && /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\b/.test(codeLines[j])) {
+        let modDepth = 0
+        let seenOpen = false
+        let k = j
+        for (; k < codeLines.length; k += 1) {
+          const cur = codeLines[k] ?? ''
+          for (const ch of cur) {
+            if (ch === '{') { modDepth += 1; seenOpen = true }
+            else if (ch === '}' && modDepth > 0) modDepth -= 1
+          }
+          if (seenOpen && modDepth === 0) break
+          if (!seenOpen && cur.includes(';')) break
+        }
+        if (seenOpen && modDepth === 0) {
+          cfgTestMods.push({ start: i, end: k })
+          i = k
+          continue
+        }
+      }
+    }
+    for (const ch of line) {
+      if (ch === '{') depth += 1
+      else if (ch === '}' && depth > 0) depth -= 1
+    }
+  }
+  if (cfgTestMods.length === 0) return total
+  let tailBoundary = codeLines.length
+  let deducted = 0
+  for (let idx = cfgTestMods.length - 1; idx >= 0; idx -= 1) {
+    const blk = cfgTestMods[idx]
+    let hasTrailingProd = false
+    for (let l = blk.end + 1; l < tailBoundary; l += 1) {
+      if ((codeLines[l] ?? '').trim().length > 0) { hasTrailingProd = true; break }
+    }
+    if (hasTrailingProd) break
+    deducted += (blk.end - blk.start + 1)
+    tailBoundary = blk.start
+  }
+  return Math.max(0, total - deducted)
+}
+
+/** 单源计算有效源码行数（`.rs` 剥离末尾 `#[cfg(test)] mod`，其余语言与 `countTextLines` 一致）。 */
+export function countEffectiveSourceLines(text, fileRel = '') {
+  if (/\.rs$/i.test(String(fileRel ?? ''))) return countRustProductionLines(text)
+  return countRawLines(text)
 }

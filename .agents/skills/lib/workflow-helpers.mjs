@@ -6,13 +6,17 @@
 
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
+import { verifyArchitectureMapFast } from './architecture-map-verify.mjs'
 import { buildMultiTaskWavePlan, scanUnstartedReadySlices } from './doc-slice-graph.mjs'
-import { gitRun, posixPath, resolveDefaultBranch } from './git.mjs'
+import { gitRun, posixPath, readTextSafe, resolveDefaultBranch } from './git.mjs'
 import { resolveRefShaFast } from './git-fast.mjs'
+import { indexPlanDocs } from './plan-index.mjs'
 import { parseBodyRelations } from './platform.mjs'
 import { buildVerificationEvidenceSection, hydratePrTemplateBody, resolveReadablePrTitle, resolveReadablePrTitleWithSource } from './pr-template-hydrate.mjs'
+import { computeSignalFingerprint, readSignalsJsonl } from './signals.mjs'
+import { AGENTS_MAX_BYTES, measureAgentsManagedBreakdown } from './tool-owned.mjs'
 
 export { buildMultiTaskWavePlan, buildVerificationEvidenceSection, hydratePrTemplateBody, resolveReadablePrTitle, resolveReadablePrTitleWithSource, scanUnstartedReadySlices }
 
@@ -302,4 +306,110 @@ export function buildInspectNextSteps({ role, teamProbeHint, extPrNum, reuseExis
     ]
   }
   return [{ skill: 'dev-plan', text: '1. 按任务规模运行 doc-plan.mjs triage；2. 执行 flow.mjs start --task <id>' }]
+}
+
+const COEXISTING_AI_CONVENTION_FILES = Object.freeze([
+  'CLAUDE.md',
+  'GEMINI.md',
+  '.cursorrules',
+  '.windsurfrules',
+  '.github/copilot-instructions.md',
+])
+
+/**
+ * 轻量只读探测自然里程碑节点的全仓治理机会（仅查 3 类跨项目客观信号，零全仓遍历）。
+ * 仅在 `flow next` 的 `idle` 态与 `flow merge` 刚合完单后调用。
+ */
+export function detectMilestoneGovernOpportunity({ mainRoot, gitDir = null, isGit = false, retroHint = null } = {}) {
+  if (!mainRoot) return null
+  const signals = []
+
+  // 1. signals.jsonl 未消化复发聚簇（同指纹 >= 2）
+  try {
+    let clusterCount = typeof retroHint?.undigestedClusterCount === 'number' ? retroHint.undigestedClusterCount : null
+    if (clusterCount === null) {
+      const { events } = readSignalsJsonl({ mainRoot, gitDir, isGit })
+      const counts = new Map()
+      for (const ev of events ?? []) {
+        const sev = String(ev?.severity ?? 'medium').toLowerCase()
+        const pat = String(ev?.pattern ?? 'signal')
+        if (sev === 'info' || /\.pass$/.test(pat)) continue
+        const fp = ev.fingerprint || computeSignalFingerprint({
+          ruleId: ev.ruleId || pat,
+          defectClass: ev.defectClass || 'general',
+          moduleRoot: ev.module || 'repo',
+        })
+        counts.set(fp, (counts.get(fp) ?? 0) + 1)
+      }
+      clusterCount = [...counts.values()].filter((n) => n >= 2).length
+    }
+    if (clusterCount >= 1) {
+      signals.push({ kind: 'signals-cluster', count: clusterCount, summary: `signals.jsonl 存在 ${clusterCount} 组同指纹复发信号未消化` })
+    }
+  } catch { /* ignore */ }
+
+  // 2. 活跃规划文档图谱断链或架构图指纹漂移
+  try {
+    const activeDocs = indexPlanDocs(mainRoot, { includeArchive: false, includeWorktrees: false })
+    const brokenLinks = []
+    for (const doc of activeDocs) {
+      for (const key of ['related_prd', 'related_spec', 'related_todo']) {
+        const raw = doc?.data?.[key]
+        if (typeof raw !== 'string') continue
+        const trimmed = raw.trim()
+        if (!trimmed || /^(?:null|none|无)$/i.test(trimmed)) continue
+        const targetAbs = resolve(mainRoot, dirname(doc.rel), trimmed)
+        if (!existsSync(targetAbs)) brokenLinks.push(`${doc.rel}:${key}`)
+      }
+    }
+    if (brokenLinks.length > 0) {
+      signals.push({ kind: 'doc-graph-broken', count: brokenLinks.length, items: brokenLinks.slice(0, 4), summary: `活跃文档存在 ${brokenLinks.length} 处断链（${brokenLinks.slice(0, 2).join('、')}）` })
+    }
+  } catch { /* ignore */ }
+
+  try {
+    if (existsSync(join(mainRoot, 'docs/feature-map.json'))) {
+      const archChk = verifyArchitectureMapFast(mainRoot)
+      if (archChk && archChk.ok === false) {
+        signals.push({ kind: 'architecture-map-drift', reason: archChk.reason ?? 'drift', summary: 'docs/architecture-map.html 缺失或与 docs/feature-map.json 漂移' })
+      }
+    }
+  } catch { /* ignore */ }
+
+  // 3. 存量 AGENTS.md 无损保留超 30KB 或存在并存 AI 约定文件
+  try {
+    const agentsPath = join(mainRoot, 'AGENTS.md')
+    if (existsSync(agentsPath)) {
+      const agentsText = readTextSafe(agentsPath, 512 * 1024)
+      if (agentsText) {
+        const bd = measureAgentsManagedBreakdown(agentsText)
+        if (bd.unmanagedBytes > 0 && bd.bytes > AGENTS_MAX_BYTES) {
+          signals.push({
+            kind: 'brownfield-agents-oversize',
+            bytes: bd.bytes,
+            unmanagedBytes: bd.unmanagedBytes,
+            summary: `存量 AGENTS.md 当前 ${bd.bytes}B（原手写 ${bd.unmanagedBytes}B，超过 30KB 参考线）`,
+          })
+        }
+      }
+    }
+  } catch { /* ignore */ }
+
+  try {
+    const coexisting = COEXISTING_AI_CONVENTION_FILES.filter((rel) => existsSync(join(mainRoot, rel)))
+    if (coexisting.length > 0) {
+      signals.push({
+        kind: 'coexisting-ai-conventions',
+        files: coexisting,
+        summary: `存在并存 AI 约定文件（${coexisting.join('、')}）`,
+      })
+    }
+  } catch { /* ignore */ }
+
+  if (signals.length === 0) return null
+  return {
+    code: 'WARN_GOVERN_OPPORTUNITY',
+    signals,
+    message: `当前处于自然收口节点，发现可顺手整理的治理信号（${signals.map((s) => s.summary).join('；')}）；可顺口询问用户是否现在整理，点头后自动执行全仓梳理。`,
+  }
 }

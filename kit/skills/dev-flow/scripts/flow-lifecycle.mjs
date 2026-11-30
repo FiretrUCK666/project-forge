@@ -35,6 +35,7 @@ import {
 import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
 import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
+import { runVerifyFastPath } from './flow-verify-fastpath.mjs'
 import {
   assertSubmitOwnership, buildVerifyLedgerPatch, checkCase2StructuralDriftOnVerify, checkLifecyclePreconditions,
   checkTaskSlotBoundaryOrEmit, handleVerifyPrecheckBlock, normalizeArtifactList, refreshExistingPrBodyForSubmit, runFlowVerifyPrecheck, runLifecycleGovernHook, runLifecycleVisualBriefHook, runPreVerifyEditGateHook,
@@ -161,92 +162,31 @@ export async function handleVerify(opts, roots) {
   const visualBlockedReasonInput = typeof opts['visual-blocked-reason'] === 'string' ? opts['visual-blocked-reason'].trim() : ''
   const hasVisualCheckFlag = Boolean(visualCheckedRawInput || opts['visual-evidence'] || opts['e2e-evidence'] || artifactsInput.length > 0 || visualBlockedReasonInput)
 
+  let preRunSnap = null
   if (!cmd && isExplicitNone) {
-    const { currentHead, dirty, stStdout, changedFiles, policy, diffText } = await computeVerifyPolicy()
-    const preRunPrecheck = runFlowVerifyPrecheck({
-      implRoot, roots, taskId, headSha: currentHead, dirty, policy, mode, isInner: sbVerify.inner,
-      artifacts: artifactsInput, visualCheckedRaw: visualCheckedRawInput,
-      visualBlockedReason: visualBlockedReasonInput, observationSummary: e2eEvidenceInput,
+    preRunSnap = await computeVerifyPolicy()
+    return await runVerifyFastPath({
+      reasonKind: 'explicit-none',
+      roots, implRoot, taskId, ledger, mode, profileKey, rawTarget, sbVerify, opts,
+      verifySnap: preRunSnap,
+      e2eEvidenceInput, artifactsInput, visualCheckedRawInput, visualBlockedReasonInput, hasVisualCheckFlag,
     })
-    if (preRunPrecheck?.blocked) {
-      const preMsg = `${preRunPrecheck.code ?? 'BLOCKED_VERIFY_PRECHECK'}: ${preRunPrecheck.reason ?? preRunPrecheck.message ?? '实证前置校验未通过'}`
-      process.stderr.write(`${preMsg}\n`)
-      return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: preRunPrecheck }, finalExit: preRunPrecheck.exitCode ?? EXIT.FACT, updateTaskLedger })
+  }
+  if (sbVerify.inner && !opts.cmd) {
+    preRunSnap = await computeVerifyPolicy()
+    if (preRunSnap.policy?.riskTier === 'low') {
+      return await runVerifyFastPath({
+        reasonKind: 'inner-low-risk-doc',
+        roots, implRoot, taskId, ledger, mode, profileKey, rawTarget, sbVerify, opts,
+        verifySnap: preRunSnap,
+        e2eEvidenceInput, artifactsInput, visualCheckedRawInput, visualBlockedReasonInput, hasVisualCheckFlag,
+      })
     }
-    const docStaticRes = policy.staticDocCheckRequired ? runLowRiskDocStaticCheck(implRoot, changedFiles, { diffText }) : null
-    const docOk = !docStaticRes || docStaticRes.ok
-    const evRec = recordVerifyEvidenceForFlow({
-      roots, implRoot, taskId, ledger, profileKey, currentHead, dirty, policy, modeName: mode, targetVal: rawTarget,
-      cmdStr: 'none (explicitly disabled)', customCmd: false, exitCode: EXIT.OK,
-      explicitNoneSkipped: true, docStaticRes, inner: sbVerify.inner,
-      e2eObservationText: e2eEvidenceInput,
-      artifacts: artifactsInput,
-      visualCheckedRaw: visualCheckedRawInput,
-      visualBlockedReason: visualBlockedReasonInput,
-      precheckResult: preRunPrecheck,
-    })
-    if (evRec.precheck?.blocked) {
-      return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec, finalExit: evRec.overallExit || EXIT.FACT, updateTaskLedger })
-    }
-    const allOk = docOk && evRec.overallExit === 0
-    if (allOk && roots.gitDir && artifactsInput.length > 0) {
-      await stageAndSyncTaskArtifacts({
-        repoRoot: implRoot, gitCommonDir: roots.gitDir, mainRoot: roots.mainRoot, taskId,
-        evidencePath: verificationEvidencePath(roots.gitDir, taskId),
-        records: readVerificationEvidence(roots.gitDir, taskId)?.artifacts ?? [],
-        artifacts: artifactsInput, backend: null, observationSummary: e2eEvidenceInput,
-      }).catch(() => null)
-    }
-    ledger.verifiedHead = allOk ? currentHead : null
-    ledger.verifiedCmd = 'none (explicitly disabled)'
-    ledger.verifiedMode = mode
-    ledger.verifiedTarget = rawTarget
-    ledger.verifiedDirtyHash = sha256Text(stStdout)
-    ledger.lastVerifyExitCode = allOk ? 0 : (evRec.overallExit || EXIT.FACT)
-    ledger.visualFilesChanged = policy.visualFilesChanged
-    ledger.empiricalVisualCheckRequired = policy.visualFilesChanged.length > 0
-    if (allOk && hasVisualCheckFlag) {
-      ledger.visualVerifiedHead = currentHead
-      const priorEvidence = typeof ledger.visualCheckEvidence === 'string' ? ledger.visualCheckEvidence.trim() : ''
-      ledger.visualCheckEvidence = e2eEvidenceInput || priorEvidence || null
-    }
-    ledger.status = sbVerify.nextStatus(allOk, dirty)
-    const governRes = await runLifecycleGovernHook({ stage: 'verify', mainRoot: roots.mainRoot, implRoot, taskId, ledger, opts })
-    if (!governRes.ok) {
-      ledger.verifiedHead = null
-      ledger.status = 'verify-failed'
-      await updateTaskLedger(roots.mainRoot, taskId, (cur) => buildVerifyLedgerPatch(cur, ledger, { allOk, currentHead, hasVisualCheckFlag, e2eEvidenceInput, governFailed: true }), { createIfMissing: true, defaults: ledger })
-      if (opts.json) process.stdout.write(`${JSON.stringify(governRes, null, 2)}\n`)
-      process.stderr.write(`${governRes.message}\n`)
-      return { exitCode: governRes.exitCode ?? EXIT.FACT }
-    }
-    await updateTaskLedger(roots.mainRoot, taskId, (cur) => buildVerifyLedgerPatch(cur, ledger, { allOk, currentHead, hasVisualCheckFlag, e2eEvidenceInput }), { createIfMissing: true, defaults: ledger })
-    await emitFlowSignal(roots, { category: allOk ? 'tests' : 'docs', module: 'workflow', pattern: allOk ? `verify.${mode}.pass` : `verify.${mode}.doc-static-fail`, severity: docOk ? 'info' : 'medium', source: 'flow-verify', file: docStaticRes?.errors?.[0]?.file ?? '', taskId, message: allOk ? `verify (${mode}) explicit-none pass` : `verify (${mode}) explicit-none failed` })
-    if (!docOk) {
-      const msg = `BLOCKED_STATIC_DOC_CHECK_FAILED: 无 CI 低风险静态必检未通过：${docStaticRes.errors.map((e) => e.message).slice(0, 3).join('；')}`
-      if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, code: 'BLOCKED_STATIC_DOC_CHECK_FAILED', errors: docStaticRes.errors }, null, 2)}\n`)
-      process.stderr.write(`${msg}\n`)
-      return { exitCode: EXIT.FACT }
-    }
-    if (!allOk) {
-      if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, taskId, mode, code: evRec.shallowE2eEvidence?.code ?? 'BLOCKED_VERIFY_EVIDENCE', exitCode: evRec.overallExit || EXIT.FACT, reason: evRec.shallowE2eEvidence?.reason ?? null }, null, 2)}\n`)
-      return { exitCode: evRec.overallExit || EXIT.FACT }
-    }
-    const submitAgent = formatAgentCliArg(ledger.claimedBy ?? ledger.implementerId ?? '<id>')
-    const explicitNoneNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${taskId} --agent ${submitAgent}` }]
-    if (opts.json) {
-      process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, mode, cmd: ledger.verifiedCmd, skippedReason: 'explicit-none', ok: true, exitCode: EXIT.OK, verifiedHead: currentHead, riskTier: policy.riskTier, docStatic: docStaticRes }, explicitNoneNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
-    } else {
-      process.stdout.write(`verify (${mode}): AGENTS.md Dev Profile 显式配置 \`${profileKey}: none\`，已放行并绑定 HEAD=${currentHead ?? 'unborn'}\n`)
-      printNextStep(explicitNoneNext, { repoRoot: roots.mainRoot })
-    }
-    return { exitCode: EXIT.OK }
   }
 
   let gateDeduct = null
-  let preRunSnap = null
   if (!opts.cmd && !rawTarget && (mode === 'gate' || mode === 'full' || mode === 'smoke')) {
-    preRunSnap = await computeVerifyPolicy()
+    preRunSnap = preRunSnap ?? await computeVerifyPolicy()
     gateDeduct = resolveMergeGateDeduction({
       implRoot, profile, mode, prevEvidence: readVerificationEvidence(roots.gitDir, taskId),
       currentHead: preRunSnap.currentHead, dirty: preRunSnap.dirty, isInner: sbVerify.inner,

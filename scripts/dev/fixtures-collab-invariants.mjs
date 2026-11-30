@@ -498,8 +498,8 @@ export function registerCollabInvariantsCases(cases) {
         || !afterLoc.body.includes('docs/archive/specs/261129-issue101-s1-spec.md')) {
         return `handleSubmit 本地模式未同步更新 Issue 正文：\nexit=${subRes.exitCode}\n${afterLoc.body}`
       }
-      if (afterLoc.comments.some((c) => c.body.includes('[Plan Sync]'))) {
-        return `handleSubmit 不应额外发送 [Plan Sync] 评论：${JSON.stringify(afterLoc.comments)}`
+      if (afterLoc.comments.some((c) => c.body.includes('<!-- pf:plan-sync'))) {
+        return `handleSubmit 不应额外发送 plan-sync 评论：${JSON.stringify(afterLoc.comments)}`
       }
       assertLocalIssuesWellFormed(dir, 'C4 handleSubmit')
       return true
@@ -532,8 +532,8 @@ export function registerCollabInvariantsCases(cases) {
       }
       const resNew = await syncTaskDocsSafe(dir, createdLedger, { mainRoot: dir, gitDir: roots.gitDir })
       const afterNew = getLocalIssue({ mainRoot: dir, number: createdIss.number })
-      if ((afterNew.comments ?? []).some((c) => c.body.includes('[Plan Sync]'))) {
-        return `新建单不应产生 [Plan Sync] 补录评论：${JSON.stringify(afterNew.comments)}`
+      if ((afterNew.comments ?? []).some((c) => c.body.includes('<!-- pf:plan-sync'))) {
+        return `新建单不应产生 plan-sync 补录评论：${JSON.stringify(afterNew.comments)}`
       }
       if (!afterNew.body.includes('<!-- pf:plan-summary:start -->') || !afterNew.body.includes(`issue${createdIss.number}-c5-new-spec.md`)) {
         return `新建单未静默刷新重命名路径或 4 行摘要块（res=${JSON.stringify(resNew)}）：\n${afterNew.body}`
@@ -666,7 +666,7 @@ export function registerCollabInvariantsCases(cases) {
       const issNum = stObj.linkedIssues?.[0]
       if (!issNum) return `start 未自动建单：${st.stdout}`
       const afterStart = getLocalIssue({ mainRoot: dir, number: issNum })
-      if ((afterStart.comments ?? []).some((c) => c.body.includes('[Plan Sync]'))) {
+      if ((afterStart.comments ?? []).some((c) => c.body.includes('<!-- pf:plan-sync'))) {
         return `start 新建单多发了 plan-backfill 评论：${JSON.stringify(afterStart.comments)}`
       }
       assertLocalIssuesWellFormed(dir, 'C6 after-start')

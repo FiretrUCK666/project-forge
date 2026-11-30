@@ -253,6 +253,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
   }
 
   // ── 契约文件 ──────────────────────────────────────────────────────
+  let agentsSizeInfo = null
   if (!facts.docs.agents) {
     add(finding('missing', 'agents', 'agents.absent',
       '没有 AGENTS.md——AI 每次新开会话都要重新摸一遍这个项目', {
@@ -265,17 +266,18 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
       }))
   } else {
     const sizeInfo = measureAgentsBytes(agentsText, facts.docs.agents.file)
+    agentsSizeInfo = sizeInfo
     const agentsBytes = sizeInfo.bytes
     const managedOversize = sizeInfo.managedOversize
     const customOversize = sizeInfo.customOversize
     if (managedOversize) {
       add(finding('missing', 'agents', 'agents.oversize',
-        `${facts.docs.agents.file} 受管区体积超过 ${AGENTS_MANAGED_MAX_BYTES} 字节上限（managed=${sizeInfo.managedBytes}B，custom=${sizeInfo.customBytes}B，total=${agentsBytes}B）——请将长篇架构设计与细节外置到 docs/TDD.md`, {
+        `${facts.docs.agents.file} 受管区体积超过 ${AGENTS_MANAGED_MAX_BYTES} 字节上限（managed=${sizeInfo.managedBytes}B，custom=${sizeInfo.customBytes}B，unmanaged=${sizeInfo.unmanagedBytes}B，total=${agentsBytes}B）——请将长篇架构设计与细节外置到 docs/TDD.md`, {
           ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
         }))
     } else if (customOversize) {
       add(finding('notice', 'agents', 'agents.custom-oversize',
-        `${facts.docs.agents.file} 总长超过 ${AGENTS_MAX_BYTES} 字节参考线但受管区合规（managed=${sizeInfo.managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B，custom=${sizeInfo.customBytes}B，total=${agentsBytes}B）——不阻断交付，可选紧凑指针模式外置长篇子模块规范到 <subdir>/AGENTS.md 或 docs/TDD.md`, {
+        `${facts.docs.agents.file} 总长超过 ${AGENTS_MAX_BYTES} 字节参考线但受管区合规（managed=${sizeInfo.managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B，custom=${sizeInfo.customBytes}B，unmanaged=${sizeInfo.unmanagedBytes}B，total=${agentsBytes}B；注意部分宿主上下文在 32KB 处存在截断风险）——已无损保留项目原有与自定义内容，首次接入严禁裁切原有章节，留待后续经人确认以无损外置指针整理`, {
           ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
         }))
     } else if (sizeInfo.warn) {
@@ -348,7 +350,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
           `${facts.docs.agents.file} 有 ${contract.health.drifted.length} 段与模板不一致：${contract.health.drifted.join('、')}——这几段本该与模板渲染结果逐字相同`, {
             ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
           }))
-      } else if (!managedOversize) {
+      } else if (!sizeInfo.oversize) {
         const dpChk = validateDevProfileRegion(agentsText)
         if (!dpChk.ok) {
           add(finding('missing', 'agents', 'agents.dev-profile-invalid',
@@ -752,7 +754,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
     }
   }
 
-  return summarizeReviewResults(facts, results)
+  return summarizeReviewResults(facts, results, { agentsSizeInfo })
 }
 
 // ── 命令行入口 ──────────────────────────────────────────────────────────────

@@ -37,8 +37,8 @@ import {
 } from '../../lib/workflow-policy.mjs'
 import { buildTargetRepoContext, resolveAndHydrateTaskContexts } from './flow-context.mjs'
 import {
-  checkStartMainCleanAndSlot, emitBlockedStart, evaluateIssueBindingExemption,
-  inheritExploredCredentials, resolveOrBindStartIssue, resolveStartIdentity,
+  admitStartTaskLocked, checkStartMainCleanAndSlot, emitBlockedStart, evaluateIssueBindingExemption,
+  inheritExploredCredentials, resolveOrBindStartIssue, resolveStartIdentity, rollbackStartingLedger,
 } from './flow-start-helpers.mjs'
 import { mountSharedDeps } from './worktree-deps.mjs'
 
@@ -214,22 +214,6 @@ export async function handleSandboxStart({
   const reviewRel = `.worktrees/review-${taskId}`
   const sandboxAbs = join(roots.mainRoot, sandboxRel)
 
-  if (!existsSync(sandboxAbs)) {
-    const checkedOutAt = (state.worktrees ?? []).find((w) => w.branch === branch)
-    if (checkedOutAt) {
-      const msg = `BLOCKED_BRANCH_IN_USE: 分支 ${branch} 已在工作树 ${checkedOutAt.path} 检出，请传入 --branch <新分支名> 或清理原工作树。`
-      if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_BRANCH_IN_USE', branch, checkedOutAt: checkedOutAt.path }, null, 2)}\n`)
-      process.stderr.write(`${msg}\n`)
-      return { exitCode: EXIT.FACT }
-    }
-    const hasBranch = Boolean(resolveRefShaFast(roots.gitDir, `refs/heads/${branch}`))
-      || (await gitRun(roots.mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])).ok
-    const addArgs = hasBranch ? ['worktree', 'add', sandboxAbs, branch] : ['worktree', 'add', '-b', branch, sandboxAbs, baseSha]
-    const wtRes = await gitRun(roots.mainRoot, addArgs)
-    if (!wtRes.ok) throw new Error(`创建隔离沙箱 worktree 失败：${wtRes.stderr}`)
-  }
-
-  const depMount = mountSharedDeps(roots.mainRoot, sandboxAbs)
   let issueBinding
   if (linkedIssues.length > 0) {
     issueBinding = { mode: 'reused', source: 'args', issues: [...linkedIssues], at: now }
@@ -272,7 +256,7 @@ export async function handleSandboxStart({
     worktreePath: sandboxRel,
     sandboxWorktreePath: sandboxRel,
     reviewWorktreePath: reviewRel,
-    depsMode: depMount.mode,
+    depsMode: null,
     todoFile: opts.todo ?? null,
     specFile: opts.spec ?? null,
     prdFile: opts.prd ?? null,
@@ -296,6 +280,35 @@ export async function handleSandboxStart({
     prContextUnavailable: hydrated.prContextUnavailable,
     ...hydrated.prPatch,
   })
+
+  const admit = admitStartTaskLocked({
+    gitDir: roots.gitDir, mainRoot: roots.mainRoot, taskId, branch, ledger,
+    writeScope, workRoot: sandboxAbs, baseBranch, baseSha,
+    stateWorktrees: state.worktrees ?? [], skipBranchConflictCheck: existsSync(sandboxAbs),
+  })
+  if (!admit.ok) {
+    const msg = `BLOCKED_BRANCH_IN_USE: 分支 ${branch} 已在工作树 ${admit.checkedOutAt} 检出或被并发任务占用，请传入 --branch <新分支名> 或清理原工作树。`
+    if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_BRANCH_IN_USE', branch, checkedOutAt: admit.checkedOutAt, ...(admit.conflictTaskId ? { conflictTaskId: admit.conflictTaskId } : {}) }, null, 2)}\n`)
+    process.stderr.write(`${msg}\n`)
+    return { exitCode: EXIT.FACT }
+  }
+
+  let depMount
+  try {
+    if (!existsSync(sandboxAbs)) {
+      const hasBranch = Boolean(resolveRefShaFast(roots.gitDir, `refs/heads/${branch}`))
+        || (await gitRun(roots.mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])).ok
+      const addArgs = hasBranch ? ['worktree', 'add', sandboxAbs, branch] : ['worktree', 'add', '-b', branch, sandboxAbs, baseSha]
+      const wtRes = await gitRun(roots.mainRoot, addArgs)
+      if (!wtRes.ok) throw new Error(`创建隔离沙箱 worktree 失败：${wtRes.stderr}`)
+    }
+    depMount = mountSharedDeps(roots.mainRoot, sandboxAbs)
+  } catch (err) {
+    if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+    throw err
+  }
+  ledger.depsMode = depMount.mode
+  ledger.status = 'sandbox-iterating'
   recordMountedDepsInLedger(ledger, sandboxRel, depMount)
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
 
@@ -303,7 +316,7 @@ export async function handleSandboxStart({
     { skill: 'dev-flow', text: `1. 在 ${sandboxRel} 高频试错并运行内环快检：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --inner` },
     { skill: 'dev-flow', text: `2. 收敛提交后按真实 diff 晋升：node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${taskId}` },
   ]
-  const sbRadar = projectConcurrencyRadar(roots.mainRoot, { currentTaskId: taskId, currentWorkRoot: sandboxAbs, currentWriteScope: writeScope, baseBranch, baseSha })
+  const sbRadar = admit.radar
   const sbWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(sbRadar.warnings ?? [])]
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, depsMount: depMount, concurrencyRadar: sbRadar, ...(sbWarnings.length > 0 ? { warnings: sbWarnings } : {}) }, nextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)

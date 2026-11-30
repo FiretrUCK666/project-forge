@@ -133,10 +133,11 @@ export async function maybePreWriteBackup(root, existingText, noBackup) {
 export function formatOversizeBreakdown(sizeInfo) {
   const managedLimit = AGENTS_MANAGED_MAX_BYTES
   const managedOversize = Boolean(sizeInfo.managedOversize ?? (sizeInfo.managedBytes > managedLimit))
+  const unmanagedBytes = Number(sizeInfo.unmanagedBytes ?? 0)
   const pointerHint = managedOversize
     ? '请精简受管区或外置长篇架构细节到 docs/TDD.md'
-    : '超限源自项目自定义正文（不阻断交付）；可选紧凑指针模式：将长篇子模块规范外置到 <subdir>/AGENTS.md 或 docs/TDD.md 并在根文件保留指针（兼容 --allow-custom-oversize）'
-  return `total=${sizeInfo.bytes}B（受管区 managed=${sizeInfo.managedBytes}B / 上限 ${managedLimit}B (24KB) + 自定义/正文 custom=${sizeInfo.customBytes}B，总长参考线 ${AGENTS_MAX_BYTES}B / 30KB）；${pointerHint}`
+    : '已无损保留项目原有与自定义内容（不阻断交付，注意部分宿主上下文在 32KB 处存在截断风险）；首次接入严禁裁切或拆移原有章节，留待后续充分理解业务流后再经人确认以无损外置指针整理到 <subdir>/AGENTS.md 或 docs/TDD.md（兼容 --allow-custom-oversize）'
+  return `total=${sizeInfo.bytes}B（受管区 managed=${sizeInfo.managedBytes}B / 上限 ${managedLimit}B (24KB) + 项目自定义 custom=${sizeInfo.customBytes}B，其中原手写 unmanaged=${unmanagedBytes}B，总长参考线 ${AGENTS_MAX_BYTES}B / 30KB）；${pointerHint}`
 }
 
 export function readManifestSafe(root) {

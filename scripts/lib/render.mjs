@@ -21,6 +21,8 @@ export { computeNavigation }
  * 每类至少留一条是硬要求——只剩一句「见 CI」的节等于没有这一节。
  */
 export const ECO_COMMANDS_SHOWN_PER_KIND = 3
+export const ECO_BUCKETS_MAX = 8
+export const SUBDIRS_MAX = 8
 
 const MATURITY_TEXT = {
   empty: '空目录 —— 先让项目存在（选技术栈、写源码），再回来配工程设施',
@@ -111,25 +113,18 @@ export function toMarkdown(facts) {
   lines.push('')
   if (facts.explorationStrategy) {
     const es = facts.explorationStrategy
-    const shardNames = (es.shards ?? []).map((s) => `\`${s.id}\`(${s.scope})`).join('、')
+    const shardIds = (es.shards ?? []).map((s) => `\`${s.id}\``).join('、')
     lines.push(`- **探索策略（explorationStrategy）**：\`${es.tier}\`${es.reason ? ` —— ${es.reason}` : ''}`)
-    if (shardNames) lines.push(`  - 分片清单：${shardNames}`)
+    if (shardIds) lines.push(`  - 分片清单：${shardIds}（完整范围与目标见「探索与接入策略」节）`)
     if ((es.shards ?? []).length > 0) {
       lines.push(`  - 无子代理降级（\`serial-fallback\`）：单会话宿主按上述 ${(es.shards ?? []).length} 个分片顺序逐片只读勘察后汇总，不跳过分片`)
     }
   }
   const allGaps = Array.isArray(facts.gaps) ? facts.gaps : []
   if (allGaps.length > 0) {
-    const sevCounts = {}
-    for (const g of allGaps) {
-      const k = g.severity ?? g.level ?? 'gap'
-      sevCounts[k] = (sevCounts[k] ?? 0) + 1
-    }
-    const countStr = Object.entries(sevCounts).map(([k, v]) => `${k}=${v}`).join('，')
-    lines.push(`- **核心缺口摘要**：共 ${allGaps.length} 项（${countStr}）`)
-    for (const g of allGaps.slice(0, 5)) {
-      lines.push(`  - \`${g.id ?? g.code ?? 'gap'}\`：${String(g.text ?? g.title ?? g.detail ?? g.summary ?? '').slice(0, 120)}`)
-    }
+    const gapIds = allGaps.slice(0, 6).map((g) => `\`${g.id ?? g.code ?? 'gap'}\``).join('、')
+    const more = allGaps.length > 6 ? ` 等 ${allGaps.length} 项` : ''
+    lines.push(`- **核心缺口摘要**：共 ${allGaps.length} 项（${gapIds}${more}，详见「缺口」节）`)
   } else {
     lines.push('- **核心缺口摘要**：0 项')
   }
@@ -208,7 +203,8 @@ export function toMarkdown(facts) {
   if (ecoKeys.length > 1) {
     lines.push('')
     lines.push('**按生态分开的命令**（每个都要出现在契约与 CI 里，别只取一份）：')
-    for (const kind of ecoKeys) {
+    const shownEcoKeys = ecoKeys.slice(0, ECO_BUCKETS_MAX)
+    for (const kind of shownEcoKeys) {
       const pairs = Object.entries(byEco[kind])
       const shown = pairs.slice(0, ECO_COMMANDS_SHOWN_PER_KIND).map(([k, v]) => `${label[k] ?? k} \`${v}\``)
       lines.push(`- **${kind}**：${shown.join('；')}`)
@@ -216,13 +212,19 @@ export function toMarkdown(facts) {
         lines.push(`  - 另有 ${pairs.length - shown.length} 条同类命令未展开，完整清单见该生态的 CI 配置与任务运行器文件`)
       }
     }
+    if (ecoKeys.length > ECO_BUCKETS_MAX) {
+      lines.push(`- 另有 ${ecoKeys.length - ECO_BUCKETS_MAX} 个子包/生态命令桶已折叠，完整列表见 facts.workspace.packages 与各子目录清单`)
+    }
   }
 
   // 子目录里的生态（前后端分离那种布局）：根目录没有清单，命令藏在子目录里。
   const subdirs = facts.ecosystem?.subdirs ?? []
   if (subdirs.length > 0) {
     lines.push('')
-    lines.push('**根目录没有清单，命令在子目录里**：' + subdirs.map((s) => `\`${s.dir}/\`（${s.kinds.join('、')}）`).join('、')
+    const shownSubdirs = subdirs.slice(0, SUBDIRS_MAX)
+    const subdirText = shownSubdirs.map((s) => `\`${s.dir}/\`（${s.kinds.join('、')}）`).join('、')
+    const moreText = subdirs.length > SUBDIRS_MAX ? ` 等共 ${subdirs.length} 个子目录` : ''
+    lines.push('**根目录没有清单，命令在子目录里**：' + subdirText + moreText
       + '——写契约与 CI 时要带上目录前缀，否则命令在仓库根跑不起来')
   }
   lines.push('')
@@ -272,8 +274,9 @@ export function toMarkdown(facts) {
     lines.push('')
     lines.push(`- **策略级别**：\`${facts.explorationStrategy.tier}\` —— ${facts.explorationStrategy.reason}`)
     for (const shard of facts.explorationStrategy.shards ?? []) {
-      const targets = (shard.targets ?? []).length > 0
-        ? `（目标：${shard.targets.map((t) => `\`${t}\``).join('、')}）`
+      const rawTargets = shard.targets ?? []
+      const targets = rawTargets.length > 0
+        ? `（目标：${rawTargets.slice(0, 4).map((t) => `\`${t}\``).join('、')}${rawTargets.length > 4 ? ` 等 ${rawTargets.length} 项` : ''}）`
         : ''
       lines.push(`  - 分片 \`${shard.id}\`（${shard.scope}）：${shard.focus}${targets}`)
     }

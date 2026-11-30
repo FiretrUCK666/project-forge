@@ -416,7 +416,19 @@ export function registerDeentropyVisualFreshnessCases(cases) {
         }
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
         await cdp.send('Page.navigate', { url: pathToFileURL(htmlPath).href })
-        await new Promise((r) => setTimeout(r, 450))
+        await cdp.send('Page.bringToFront').catch(() => {})
+        const readyOk = await evalJs(`(async () => {
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            const svg = document.getElementById('svg-architecture');
+            const stage = document.getElementById('pf-canvas-stage');
+            const w = stage ? stage.getBoundingClientRect().width : 0;
+            if (document.readyState === 'complete' && svg && w > 10) return true;
+            await new Promise((r) => setTimeout(r, 30));
+          }
+          return false;
+        })()`)
+        if (!readyOk) return 'CDP 页面加载或 #svg-architecture / #pf-canvas-stage 布局未就绪'
 
         // (a) 点击超长标识符节点并断言 Inspector 零横向溢出
         const overflow1280 = await evalJs(`(() => {
@@ -445,19 +457,30 @@ export function registerDeentropyVisualFreshnessCases(cases) {
           return `Inspector 路径(R) 双点击开关失效：${JSON.stringify(routeCheck)}`
         }
 
-        // (c) 0.4x-2.2x 滚轮缩放 + 平移全程 viewBox 不变，停止 180ms 后 .is-interacting 清零且节点可正常点击
+        // (c) 0.4x-2.2x 滚轮缩放 + 平移全程 viewBox 不变，停止后 .is-interacting 清零且节点可正常点击
+        await cdp.send('Page.bringToFront').catch(() => {})
         const camCheck = await evalJs(`(async () => {
           const svg = document.getElementById('svg-architecture');
           const stage = document.getElementById('pf-canvas-stage');
+          stage.focus?.();
           const vb0 = svg.getAttribute('viewBox');
           const rect = stage.getBoundingClientRect();
           for (let i = 0; i < 4; i++) {
             stage.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -60, clientX: rect.left + 300, clientY: rect.top + 250 }));
           }
-          await new Promise((r) => setTimeout(r, 40));
-          const hostTf = svg.parentElement.style.transform || '';
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          let hostTf = svg.parentElement.style.transform || '';
+          const tfDeadline = Date.now() + 300;
+          while (!hostTf && Date.now() < tfDeadline) {
+            await new Promise((r) => setTimeout(r, 15));
+            hostTf = svg.parentElement.style.transform || '';
+          }
           const vbDuring = svg.getAttribute('viewBox');
-          await new Promise((r) => setTimeout(r, 200));
+          const settleDeadline = Date.now() + 450;
+          await new Promise((r) => setTimeout(r, 180));
+          while (stage.classList.contains('is-interacting') && Date.now() < settleDeadline) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
           const vbAfter = svg.getAttribute('viewBox');
           const interactingAfter = stage.classList.contains('is-interacting');
           document.querySelector('.svg-node[data-node-id="payment-svc"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

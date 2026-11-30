@@ -414,14 +414,14 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
       action: 'Create AGENTS.md with Dev Profile and repository invariants.',
     })
   } else {
-    const { bytes, managedBytes, customBytes } = measureAgentsManagedBreakdown(agentsInfo.text)
+    const { bytes, managedBytes, customBytes, unmanagedBytes } = measureAgentsManagedBreakdown(agentsInfo.text)
     if (managedBytes > AGENTS_WARN_BYTES) {
       addFinding(findings, {
         id: 'docs.agents-over-30kb',
         category: 'docs',
         severity: 'critical',
         file: 'AGENTS.md',
-        title: `AGENTS.md managed regions are ${managedBytes} bytes (> ${AGENTS_WARN_BYTES} byte managed cap; total=${bytes}B, custom=${customBytes}B)`,
+        title: `AGENTS.md managed regions are ${managedBytes} bytes (> ${AGENTS_WARN_BYTES} byte managed cap; total=${bytes}B, custom=${customBytes}B, unmanaged=${unmanagedBytes}B)`,
         action: 'Trim project-forge managed sections or enable compact pointer mode.',
       })
     } else if (bytes > AGENTS_MAX_BYTES) {
@@ -430,8 +430,8 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
         category: 'docs',
         severity: 'info',
         file: 'AGENTS.md',
-        title: `AGENTS.md is ${bytes} bytes (> ${AGENTS_MAX_BYTES}B advisory; managed=${managedBytes}B <= ${AGENTS_WARN_BYTES}B, custom=${customBytes}B)`,
-        action: 'Optional: move project-specific prose to <subdir>/AGENTS.md or docs/TDD.md without truncating existing clauses.',
+        title: `AGENTS.md is ${bytes} bytes (> ${AGENTS_MAX_BYTES}B advisory, 32KB host truncation risk; managed=${managedBytes}B <= ${AGENTS_WARN_BYTES}B, custom=${customBytes}B, unmanaged=${unmanagedBytes}B)`,
+        action: 'Preserved losslessly; never delete or summarize valid business clauses—only externalize verbatim to <subdir>/AGENTS.md or docs/TDD.md with human-confirmed pointers.',
       })
     } else if (bytes > AGENTS_WARN_BYTES) {
       addFinding(findings, {

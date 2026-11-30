@@ -46,7 +46,7 @@
   2. **`行事总纲与决策准则`**（四条准则、信任倒金字塔与同类纠偏满 2 次沉入结构重构或静态检查、最优解与 UX/DX/AX 取舍、不当人肉代理）与**测试分层与控频**；
   3. 受管 **`Dev Profile`**（`quick-test` / `full-test` / `smoke-verify` / `merge-gate` / `arch-rules` / `high-risk` / `do-not-edit` 供引擎统一从 `profile.mjs` 读取，**显式 `none` 视为合法禁用态绝不回退覆盖**）；
   4. **上下文阅读护栏**、五档分流、身份与隔离收尾、`高风险路径`、`改哪看哪` 联动表及 `取舍` 人工手写节。
-- **体积、保护与重入校准**：硬上限 **`30KB`（30720 字节）**、**`24KB`（24576 字节）起预警**，默认空模板约 `15KB`；遵循**严进常删**与子目录就近 `<subdir>/AGENTS.md`；缺 `agentsRegions` 基线时对既有非空区段默认采取 `protect` 不覆盖，已删区间记入 `removedAgentsRegions` 不强行插回；跨月重入时先核对 `reentry` 信号（`staleAgentPaths` / `staleAgentScripts` / `unregisteredTopDirs`），完整保留手写规范与 `.agents/skills/<custom>/`。
+- **统一归属权边界、无损保护与只减不增棘轮**：按 `managedBytes`（受管自动维护区）、`userFillBytes`（受管填充/定制区）与 `unmanagedBytes`（受管标记外实质手写正文）三元切分归属权；`compose-agents`/`review`/`govern-docs` 的唯一硬红线仅约束工具受管区 **`managedBytes <= 24KB`（24576 字节）**，绝不对任何用户/项目内容硬阻断。项目内容致总长超 **`30KB`（30720 字节）** 时统一输出非阻断提示与宿主 32KB 截断风险：**首次接入严禁裁切或拆移既有章节**；日常编辑由 `edit-gate.mjs` 的 `edit.agents-oversized-growth` 只减不增棘轮防止继续堆肥超长根 `AGENTS.md`（支持在「## 取舍」登记 `oversized-allow: AGENTS.md` 豁免）。通过 `dev-govern` 整理超长 `AGENTS.md` 或其他大文档时，**严禁删减或概括有效业务条款**，唯一合法瘦身方式是在充分理解业务后、经人明确确认执行**无损外置指针**（原样迁出至 `<subdir>/AGENTS.md` 或 `docs/TDD.md` 并在根文件保留索引指针）。缺 `agentsRegions` 基线时对既有非空区段默认采取 `protect` 不覆盖，已删区间记入 `removedAgentsRegions` 不强行插回；跨月重入时先核对 `reentry` 信号，完整保留手写规范与 `.agents/skills/<custom>/`。
 
 ## 四、`README`：给人看的门面
 

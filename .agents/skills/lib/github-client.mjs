@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { execSafe } from './git.mjs'
-import { platformHttpRequest } from './platform-http.mjs'
+import { defaultSleep, platformHttpRequest } from './platform-http.mjs'
 import { assertWellFormedMarkdownBody, normalizeEscapedNewlinesSafe } from './markdown-scan.mjs'
 import {
   DEFAULT_GITHUB_CONCURRENCY, addLabelsWithEnsureAndReadback, closePrViaRest,
@@ -32,10 +32,6 @@ export {
 }
 
 let ghTmpCounter = 0
-
-function defaultSleep(ms) {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
-}
 
 export function githubHttpsRequest(method, apiPath, token, bodyObj, { timeoutMs = 10000, redirect = 'manual' } = {}) {
   const headers = {

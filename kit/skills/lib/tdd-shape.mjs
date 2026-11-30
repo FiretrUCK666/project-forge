@@ -1,5 +1,7 @@
 
 /** 一个形状开关的定义：`id` 与模板章节 id 对应，`when` 说明它凭什么被打开。 */
+import { CODE_EXT_RE } from './ecosystem-registry.mjs'
+
 export const TDD_SHAPES = Object.freeze([
   {
     id: 'stack',
@@ -78,7 +80,7 @@ const PATH_PROBES = Object.freeze({
     /(?:^|\/)(?:migrations?|migrate)\//i,
     /(?:^|\/)schema\.(?:sql|prisma|graphql)$/i,
     /(?:^|\/)prisma\/schema\.prisma$/i,
-    /(?:^|\/)(?:models?|entities)\/.*\.(?:py|ts|js|java|go|rb|php|cs)$/i,
+    /(?:^|\/)(?:models?|entities)\//i,
     /(?:^|\/)alembic\.ini$/i,
     /(?:^|\/)flyway|(?:^|\/)liquibase/i,
   ],
@@ -124,7 +126,7 @@ const PATH_PROBES = Object.freeze({
   migration: [
     /(?:^|\/)(?:migrations?|migrate)\//i,
     /(?:^|\/)alembic\.ini$/i,
-    /(?:^|\/)(?:v1|v2)\/.*\.(?:mjs|ts|js|go|py|java)$/i,
+    /(?:^|\/)(?:v1|v2)\/[^/]+\.[a-z0-9]+$/i,
     /(?:^|\/)(?:CHANGELOG|MIGRATION)\.md$/i,
   ],
 })
@@ -165,7 +167,7 @@ export function detectTddShapes(facts = {}) {
 
   // 代码量足够大时，性能是可观测的问题而不是空谈
   if ((facts.codeFiles ?? 0) >= 300 && !enabled.has('perf')) {
-    const bench = paths.find((p) => /(?:^|\/)(?:test|tests)\//i.test(p) && /\.(?:mjs|js|ts|py|go|rs|java)$/i.test(p))
+    const bench = paths.find((p) => /(?:^|\/)(?:test|tests)\//i.test(p) && CODE_EXT_RE.test(p))
     if (bench) {
       enabled.add('perf')
       reasons.perf = `代码 ${facts.codeFiles} 个文件，且已有测试目录`

@@ -8,7 +8,9 @@
 import { existsSync } from 'node:fs'
 import { basename, join, posix } from 'node:path'
 
-import { posixPath, readJsonSafe, readTextSafe, sha256Text } from './git-core.mjs'
+import { ECO_BY_EXT, posixPath, readJsonSafe, readTextSafe, sha256Text, uniqStrings } from './git-core.mjs'
+
+export { uniqStrings }
 
 export const SUPPORTED_FEATURE_MAP_VERSIONS = Object.freeze([1, 2])
 export const MAX_FEATURE_CLUSTERS = 30
@@ -33,16 +35,6 @@ export function normRelPath(p) {
 export function isValidFeaturePath(normPath) {
   if (!normPath || /\s/.test(normPath)) return false
   return !normPath.includes('..') && !/[<>*?`'"|]/.test(normPath)
-}
-
-export function uniqStrings(arr) {
-  const out = []
-  const seen = new Set()
-  for (const item of Array.isArray(arr) ? arr : []) {
-    const s = String(item ?? '').trim()
-    if (s && !seen.has(s)) { seen.add(s); out.push(s) }
-  }
-  return out
 }
 
 export function uniqPaths(arr, { strictFeaturePath = false } = {}) {
@@ -452,7 +444,7 @@ function toSlimNeighborPointer(feat) {
   }
 }
 
-function collectFlowFeatureIds(fl) {
+export function collectFlowFeatureIds(fl) {
   const ids = new Set()
   for (const fid of Array.isArray(fl?.features) ? fl.features : []) {
     if (String(fid ?? '').trim()) ids.add(String(fid).trim())
@@ -597,16 +589,6 @@ export function sliceFeatureMapContext(map, matchedOrOpts = {}, maybeOpts = {}) 
 
   return { domainSummary, upstream, downstream, matchedFlows }
 }
-
-const ECO_BY_EXT = new Map([
-  ...['js', 'mjs', 'cjs', 'mts', 'cts', 'ts', 'tsx', 'jsx', 'vue', 'svelte', 'astro'].map((e) => [e, 'jsts']),
-  ['py', 'python'], ['go', 'go'], ['rs', 'rust'],
-  ...['java', 'kt', 'kts', 'scala', 'groovy'].map((e) => [e, 'jvm']),
-  ...['cs', 'fs', 'vb'].map((e) => [e, 'dotnet']),
-  ['rb', 'ruby'], ['php', 'php'], ['swift', 'swift'], ['dart', 'dart'],
-  ...['c', 'cc', 'cpp', 'cxx', 'h', 'hpp'].map((e) => [e, 'cpp']),
-  ...['sh', 'bash', 'zsh', 'ps1'].map((e) => [e, 'shell']),
-])
 
 function ecosystemOfPath(relPath) {
   const ext = posixPath(relPath).split('.').pop()?.toLowerCase() ?? ''

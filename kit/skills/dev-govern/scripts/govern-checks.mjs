@@ -5,6 +5,7 @@
  * Self-contained module: uses Node 18+ built-in `node:*` modules and `kit/skills/lib/` only.
  */
 
+import { TEXT_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -36,7 +37,7 @@ export const GOD_FILE_HIGH_LINES = 1500
 const LARGE_FILE_BYTES = 1024 * 1024
 const MAX_READ_BYTES = 512 * 1024
 
-export const TEXT_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|vue|svelte|py|rs|go|java|kt|kts|rb|php|cs|fs|c|cc|cpp|h|hpp|swift|dart|sh|bash|ps1|md|mdx|txt|rst|ya?ml|json|toml|ini|cfg|env)$/i
+export { TEXT_EXT_RE }
 const BOM_EXEMPT_EXT_RE = /\.(?:cs|fs|vb|csproj|fsproj|vbproj|sln)$/i
 
 const BACKUP_FILE_RE = /\.(?:bak|orig|old|tmp)$|~$/i

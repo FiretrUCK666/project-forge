@@ -10,10 +10,11 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { findAffectedFeatures, readFeatureMapSafe } from './feature-map.mjs'
-import { posixPath, readTextSafe } from './git.mjs'
+import { normRel, readTextSafe } from './git.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 import { readSignalsJsonl } from './signals.mjs'
 import { analyzeRepoStaticSync, isStaticAnalysisExcludedPath } from './static-analyzer.mjs'
+import { countLinesFast } from './static-gates.mjs'
 import { isTestOrFixtureFile, NEAR_LIMIT_LINES } from './static-gates-comment-hygiene.mjs'
 
 export const HOTSPOT_EXPANSION_SCORE = 8
@@ -48,16 +49,8 @@ export function computeEntropyScore({
   return { score, active: true, activity }
 }
 
-function normRel(p) {
-  return posixPath(String(p ?? '').trim()).replace(/^\.\//, '')
-}
-
 function countLinesQuick(absPath) {
-  const txt = readTextSafe(absPath, 512 * 1024)
-  if (!txt) return 0
-  const parts = txt.replace(/\r\n/g, '\n').split('\n')
-  if (parts[parts.length - 1] === '') parts.pop()
-  return parts.length
+  return countLinesFast(readTextSafe(absPath, 512 * 1024) ?? '')
 }
 
 function resolveFileFeatureDomain(featureMap, fileRel) {

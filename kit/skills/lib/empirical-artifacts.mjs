@@ -12,7 +12,8 @@ import { EXIT } from './exit-codes.mjs'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { posixPath, readTextSafe, sha256File, updateJsonLockedSync } from './git.mjs'
+import { IMAGE_EXT_RE } from './ecosystem-registry.mjs'
+import { normRel, posixPath, readTextSafe, sha256File, updateJsonLockedSync } from './git.mjs'
 import { containsHomedirLeak } from './git-core.mjs'
 import { SYNTHETIC_OBSERVATION_TEXTS, evaluateTextSubstance, isSyntheticObservationText } from './evidence-substance.mjs'
 import { redactHostAbsolutePaths } from './markdown-scan.mjs'
@@ -36,10 +37,6 @@ export function parseArtifactStageInput(raw) {
 
 function normStage(stage) {
   return String(stage ?? 'after').trim().toLowerCase() === 'before' ? 'before' : 'after'
-}
-
-function normRel(p) {
-  return posixPath(String(p ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
 }
 
 /** 把 CLI 的 `--artifact`（单值、多值或逗号分隔）统一成路径数组。 */
@@ -320,7 +317,6 @@ export function mergeArtifactRecords(previous = [], next = []) {
   return [...byKey.values()].sort((a, b) => a.relPath.localeCompare(b.relPath) || (a.stage === 'before' ? -1 : 1) - (b.stage === 'before' ? -1 : 1))
 }
 
-const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i
 
 export function guessArtifactContentType(filename) {
   switch (extname(String(filename ?? '')).toLowerCase()) {

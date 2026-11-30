@@ -10,7 +10,7 @@
 
 import { join } from 'node:path'
 
-const CODE_SAFE_EXT_RE = /\.(?:m?js|cjs|tsx?|jsx?|mts|cts|json|sh|bash|ps1|bat|cmd|py|go|rs|java|kt|cs|rb|php|swift|c|cc|cpp|h|hpp|ya?ml|toml)$/i
+import { CODE_SAFE_EXT_RE } from '../../kit/skills/lib/ecosystem-registry.mjs'
 
 export const CONFLICT_MARKER_RE = /^(?:<<<<<<<|=======|>>>>>>>)\b/m
 

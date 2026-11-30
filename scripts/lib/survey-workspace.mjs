@@ -2,6 +2,7 @@
  * survey-workspace.mjs —— 版本控制、工作区扫描、文档/工作流/设计体系与套件清单探测。
  */
 
+import { countLinesFast } from '../../kit/skills/lib/static-gates.mjs'
 import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFile, readFileSync, realpathSync, stat, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -362,18 +363,6 @@ export async function detectGit(root, opts = {}) {
 const SECRET_FAST_PRECHECK_RE = /(?:\b(?:gh[pousr]_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}|npm_[A-Za-z0-9]{20}|pypi-[A-Za-z0-9_-]{20}|sk-(?:proj-)?[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16})|-----BEGIN [A-Z ]*PRIVATE KEY-----)/
 const DEPENDENCY_OUTPUT_DIRS = new Set(['node_modules', '.venv', '__pycache__', 'target'])
 const WORKSPACE_EXTRA_SKIP_DIRS = new Set(['benches', 'benchmarks', 'vendored'])
-
-function countLinesFast(text) {
-  if (!text) return 0
-  let count = 1
-  let idx = text.indexOf('\n')
-  while (idx !== -1) {
-    count += 1
-    idx = text.indexOf('\n', idx + 1)
-  }
-  if (text.charCodeAt(text.length - 1) === 10) count -= 1
-  return count
-}
 
 function processFileBuffer(rec, buf, homeFastRe, homeRe, homeIsAscii = true) {
   if (buf === undefined || (buf.length > 4096 ? buf.subarray(0, 4096) : buf).includes(0)) {

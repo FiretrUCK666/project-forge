@@ -9,8 +9,9 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { resolveAvailableSkills } from '../../lib/cli.mjs'
+import { README_DOC_EXT_SRC, REPO_PATH_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { extractContractClaims, parseCommandCwdAndTargets } from '../../lib/doc-facts.mjs'
-import { stripDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
+import { extractFrontmatterIssueInt, isPfFrontmatterManagedDoc, stripDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
 import { TRANSLATED_DOCS_DIR_RE, decodeUriSafe, detectVitePressRoots, markdownTargetExists } from '../../lib/doc-graph.mjs'
 import {
   buildDocFilename, checkMermaidLabelWidth, docDateTag, isManagedPlanDoc, parseDocFilename,
@@ -19,26 +20,28 @@ import {
 import { gitRun, isMacOsJunkPath, posixPath, readJsonSafe } from '../../lib/git.mjs'
 import { collectAncestorsDagFast, readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { scanLines } from '../../lib/markdown-scan.mjs'
+import { isUriWithScheme } from '../../lib/path-intent.mjs'
 import { readDecisions, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import { CODE_EXT_RE, isDoNotEditPath, isTestOrFixtureFile, matchGlob } from '../../lib/static-gates.mjs'
 import { checkTddStructure } from '../../lib/tdd-structure.mjs'
-import { PF_MANIFEST_REL, measureAgentsManagedBreakdown } from '../../lib/tool-owned.mjs'
-import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, addFinding, readTextStrictInfo } from './govern-checks.mjs'
+import {
+  AGENTS_MANAGED_MAX_BYTES, AGENTS_MANAGED_WARN_BYTES, PF_MANIFEST_REL, assessAgentsBudget,
+} from '../../lib/tool-owned.mjs'
+import { AGENTS_MAX_BYTES, addFinding, readTextStrictInfo } from './govern-checks.mjs'
 import {
   checkEvergreenAuthorityDocs, discoverCodeModules, discoverEvergreenAuthorityDocs,
 } from './govern-evergreen.mjs'
 
 export { discoverEvergreenAuthorityDocs }
 
-const REPO_PATH_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|ps1|rs|go|java|kt|cs|json|ya?ml|toml|lock|txt|cfg|ini|md)$/i
+const ROOT_README_RE = new RegExp(`^readme(?:\\.[a-z0-9_.-]+)?\\.(?:${README_DOC_EXT_SRC})$`, 'i')
 
 export function isTranslatedDocPath(rel) {
   return TRANSLATED_DOCS_DIR_RE.test(posixPath(String(rel ?? '')).replace(/^\.\//, ''))
 }
 
 function isRootReadmeRel(rel) {
-  return /^readme$/i.test(rel)
-    || /^readme(?:\.[a-z0-9_.-]+)?\.(?:md|mdx|markdown|rst|txt|adoc|asciidoc|org)$/i.test(rel)
+  return /^readme$/i.test(rel) || ROOT_README_RE.test(rel)
 }
 
 function findPrimaryReadmeRel(repoRoot) {
@@ -159,9 +162,7 @@ function checkMarkdownDeadLinks(repoRoot, files, findings, devProfile = null) {
 
       for (const raw of candidates) {
         const noTitle = raw.trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '').trim()
-        if (!noTitle || noTitle.startsWith('#')) continue
-        if (/^(?:https?:|mailto:|tel:|data:|javascript:|file:)/i.test(noTitle)) continue
-        if (/[<>\{\}*?]/.test(noTitle)) continue
+        if (!noTitle || noTitle.startsWith('#') || isUriWithScheme(noTitle) || /[<>\{\}*?]/.test(noTitle)) continue
         const clean = noTitle.split(/[?#]/)[0].trim()
         if (!clean) continue
         const decoded = decodeUriSafe(clean)
@@ -272,25 +273,18 @@ async function checkDocChurnStaleness(repoRoot, isGit, scopeRel, findings, autho
 
 function extractTddBacktickPaths(rawTok) {
   const tok = String(rawTok ?? '').trim()
-  if (!tok || /^(?:https?:|mailto:|git@|ssh:|\/|[A-Za-z]:|<)/.test(tok)) return []
-  if (/[\s;|&]/.test(tok)) {
-    const out = []
-    for (const word of tok.split(/[\s,;()'"`]+/)) {
-      const clean = word.trim().replace(/^\.\//, '')
-      if (!clean || !clean.includes('/') || clean.endsWith('/')) continue
-      if (clean.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(clean)) continue
-      if (/^(?:https?:|mailto:|git@|ssh:|\/|[A-Za-z]:|<)/.test(clean)) continue
-      if (/[<>*?{}$]/.test(clean) || clean.includes('..')) continue
-      if (!REPO_PATH_EXT_RE.test(clean)) continue
-      out.push(clean)
-    }
-    return out
+  if (!tok || isUriWithScheme(tok) || /^(?:git@|\/|[A-Za-z]:|<)/.test(tok)) return []
+  const words = /[\s;|&]/.test(tok) ? tok.split(/[\s,;()'"`]+/) : [tok]
+  const out = []
+  for (const word of words) {
+    const clean = word.trim().replace(/^\.\//, '')
+    if (!clean || !clean.includes('/') || clean.endsWith('/')) continue
+    if (clean.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(clean)) continue
+    if (isUriWithScheme(clean) || /^(?:git@|\/|[A-Za-z]:|<)/.test(clean)) continue
+    if (/[<>*?{}$]/.test(clean) || clean.includes('..') || !REPO_PATH_EXT_RE.test(clean)) continue
+    out.push(clean)
   }
-  const clean = tok.replace(/^\.\//, '')
-  if (!clean.includes('/') || clean.endsWith('/')) return []
-  if (/[<>*?{}$]/.test(clean) || clean.includes('..')) return []
-  if (!REPO_PATH_EXT_RE.test(clean)) return []
-  return [clean]
+  return out
 }
 
 function hasExistingArchitectureDocs(repoRoot) {
@@ -335,19 +329,6 @@ function tddShellReasons(text) {
   return reasons
 }
 
-function isPfFrontmatterManagedDoc(relDoc, text) {
-  const norm = String(text ?? '').replace(/\r\n/g, '\n')
-  if (!norm.startsWith('---\n')) {
-    return /<!--\s*(?:project-forge:|section:)/i.test(norm)
-  }
-  const fmClose = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(norm)
-  const fmBlock = fmClose ? fmClose[1] : norm.split('\n').slice(1, 60).join('\n')
-  if (/^\s*kind\s*:\s*['"]?(?:prd|specs?|todos?|plan)['"]?(?:\s*#.*)?$/im.test(fmBlock)) return true
-  if (/^\s*(?:plan_critique|plan|planned_at|related_prd|related_spec|related_todo|high_risk_paths)\s*:/im.test(fmBlock)) return true
-  if (/^\s*task_id\s*:/im.test(fmBlock) && /^\s*(?:status|approved|owner|branch)\s*:/im.test(fmBlock)) return true
-  return false
-}
-
 export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranch, scopeRel, rawAgentsMeta, findings, opts = {}) {
   const allDocs = Boolean(opts?.allDocs)
   const hasCode = files.some((f) => CODE_EXT_RE.test(f.name))
@@ -375,34 +356,32 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
       action: 'Create AGENTS.md with Dev Profile and repository invariants.',
     })
   } else {
-    const { bytes, managedBytes, customBytes, unmanagedBytes } = measureAgentsManagedBreakdown(agentsInfo.text)
-    if (managedBytes > AGENTS_WARN_BYTES) {
-      addFinding(findings, {
-        id: 'docs.agents-over-30kb',
-        category: 'docs',
-        severity: 'critical',
-        file: 'AGENTS.md',
-        title: `AGENTS.md managed regions are ${managedBytes} bytes (> ${AGENTS_WARN_BYTES} byte managed cap; total=${bytes}B, custom=${customBytes}B, unmanaged=${unmanagedBytes}B)`,
+    const budget = assessAgentsBudget(agentsInfo.text)
+    const { bytes, managedBytes, customBytes, unmanagedBytes } = budget
+    const budgetFindings = {
+      'managed-over-24kb': {
+        id: 'docs.agents-over-30kb', severity: 'critical',
+        title: `AGENTS.md managed regions are ${managedBytes} bytes (> ${AGENTS_MANAGED_MAX_BYTES}B managed cap; total=${bytes}B, custom=${customBytes}B, unmanaged=${unmanagedBytes}B)`,
         action: 'Trim project-forge managed sections or enable compact pointer mode.',
-      })
-    } else if (bytes > AGENTS_MAX_BYTES) {
-      addFinding(findings, {
-        id: 'docs.agents-over-30kb',
-        category: 'docs',
-        severity: 'info',
-        file: 'AGENTS.md',
-        title: `AGENTS.md is ${bytes} bytes (> ${AGENTS_MAX_BYTES}B advisory, 32KB host truncation risk; managed=${managedBytes}B <= ${AGENTS_WARN_BYTES}B, custom=${customBytes}B, unmanaged=${unmanagedBytes}B)`,
+      },
+      'managed-near-24kb': {
+        id: 'docs.agents-managed-near-24kb', severity: 'medium',
+        title: `AGENTS.md managed regions are ${managedBytes} bytes (approaching ${AGENTS_MANAGED_MAX_BYTES}B cap; warn >= ${AGENTS_MANAGED_WARN_BYTES}B, total=${bytes}B)`,
+        action: 'Keep project-forge managed regions compact and move long details to docs/TDD.md.',
+      },
+      'total-over-30kb-brownfield': {
+        id: 'docs.agents-over-30kb', severity: 'info',
+        title: `AGENTS.md is ${bytes} bytes (> ${AGENTS_MAX_BYTES}B advisory, 32KB host truncation risk; managed=${managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B, custom=${customBytes}B, unmanaged=${unmanagedBytes}B)`,
         action: 'Preserved losslessly; never delete or summarize valid business clauses—only externalize verbatim to <subdir>/AGENTS.md or docs/TDD.md with human-confirmed pointers.',
-      })
-    } else if (bytes > AGENTS_WARN_BYTES) {
-      addFinding(findings, {
-        id: 'docs.agents-near-24kb',
-        category: 'docs',
-        severity: 'medium',
-        file: 'AGENTS.md',
-        title: `AGENTS.md is ${bytes} bytes (approaching ${AGENTS_MAX_BYTES} byte cap; warn >= ${AGENTS_WARN_BYTES})`,
-        action: 'Keep AGENTS.md compact by trimming obsolete notes and linking to docs/TDD.md.',
-      })
+      },
+      'total-near-30kb': {
+        id: 'docs.agents-near-24kb', severity: 'info',
+        title: `AGENTS.md is ${bytes} bytes (managed=${managedBytes}B < ${AGENTS_MANAGED_WARN_BYTES}B; approaching ${AGENTS_MAX_BYTES}B advisory line)`,
+        action: 'Keep AGENTS.md compact by linking long architecture notes to docs/TDD.md.',
+      },
+    }
+    if (budgetFindings[budget.code]) {
+      addFinding(findings, { category: 'docs', file: 'AGENTS.md', ...budgetFindings[budget.code] })
     }
     checkAgentsPathsAndRefs(repoRoot, agentsInfo.text, devProfile, defaultBranch, findings, decisions)
     if (!scopeRel && rawAgentsMeta.hasHighRiskKey && Array.isArray(devProfile['high-risk']) && devProfile['high-risk'].length > 0) {
@@ -592,20 +571,9 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
       if (fm.hasFrontmatter) {
         const kindVal = fm.data.kind
         const statusVal = typeof fm.data.status === 'string' ? fm.data.status.toLowerCase() : ''
-        const rawIssue = fm.data.issue
-        let issueNum = null
-        let issueInvalid = false
-        if (rawIssue !== undefined && rawIssue !== null && rawIssue !== '') {
-          if (typeof rawIssue === 'number') {
-            if (Number.isInteger(rawIssue) && rawIssue > 0) issueNum = rawIssue
-            else issueInvalid = true
-          } else {
-            const s = String(rawIssue).trim()
-            const m = /^#?(\d+)$/.exec(s) ?? /\/issues\/(\d+)(?:[/?#]|$)/.exec(s)
-            if (m && Number(m[1]) > 0) issueNum = Number(m[1])
-            else issueInvalid = true
-          }
-        }
+        const parsedIssue = extractFrontmatterIssueInt(fm.data.issue)
+        const issueInvalid = Number.isNaN(parsedIssue)
+        const issueNum = issueInvalid ? null : parsedIssue
 
         if (!kindVal || kindVal !== expectedKind || !statusVal || !activeDocStatus[expectedKind].has(statusVal) || issueInvalid) {
           addFinding(findings, {

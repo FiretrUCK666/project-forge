@@ -14,32 +14,22 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { CODE_EXT_RE, ECOSYSTEM_MANIFEST_TABLE, UI_COMPONENT_EXT_RE } from './ecosystem-registry.mjs'
 import { gitLsFilesTextAndCode, readTextSafe } from './git.mjs'
 import { resolveDocRequirements } from './doc-requirements.mjs'
 import { isProfileExplicitNone, parseAgentsProfile } from './profile.mjs'
 import { detectTddShapes, tddDropSections } from './tdd-shape.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
 
-/** 清单文件 -> 生态。顺序即判定优先级：一个仓可以同时命中多个。 */
+/** 清单文件 -> 生态。由唯一生态注册表派生并补充 Makefile/SKILL.md，顺序即判定优先级。 */
 const MANIFEST_ECOSYSTEM = Object.freeze([
-  ['package.json', 'node'],
+  ...ECOSYSTEM_MANIFEST_TABLE.flatMap((entry) => {
+    const kind = entry.kind === 'c_cpp' ? 'cpp' : entry.kind
+    const names = entry.kind === 'dotnet' ? ['*.csproj'] : entry.manifests
+    return names.map((m) => [m, kind])
+  }),
   ['pnpm-workspace.yaml', 'node'],
-  ['pyproject.toml', 'python'],
-  ['requirements.txt', 'python'],
-  ['setup.py', 'python'],
   ['Pipfile', 'python'],
-  ['pom.xml', 'java'],
-  ['build.gradle', 'java'],
-  ['build.gradle.kts', 'java'],
-  ['go.mod', 'go'],
-  ['Cargo.toml', 'rust'],
-  ['Gemfile', 'ruby'],
-  ['composer.json', 'php'],
-  ['*.csproj', 'dotnet'],
-  ['pubspec.yaml', 'dart'],
-  ['Package.swift', 'swift'],
-  ['mix.exs', 'elixir'],
-  ['CMakeLists.txt', 'cpp'],
   ['Makefile', 'make'],
   ['SKILL.md', 'skill'],
 ])
@@ -140,7 +130,7 @@ export async function collectTddFacts(root) {
   const kinds = [...new Set(manifestHits.map((h) => h.kind))]
 
   // 纯文档仓：没有任何代码文件
-  const hasCode = filePaths.some((p) => /\.(?:mjs|js|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|swift|dart|ex|exs|c|cpp|h|hpp)$/i.test(p))
+  const hasCode = filePaths.some((p) => CODE_EXT_RE.test(p))
   if (!hasCode && kinds.length === 0) kinds.push('docs-only')
 
   // 版本号从命中的**真实位置**读；同一个生态取第一个读得出的。
@@ -156,13 +146,13 @@ export async function collectTddFacts(root) {
     paths: filePaths,
     kinds,
     runtimeRequirements,
-    codeFiles: filePaths.filter((p) => /\.(?:mjs|js|ts|py|go|rs|java|rb|php|cs)$/i.test(p)).length,
+    codeFiles: filePaths.filter((p) => CODE_EXT_RE.test(p)).length,
   })
 
   const topLevelDirs = [...new Set(filePaths.map((p) => p.split('/')[0]).filter((d) => d && !d.includes('.')))]
   const cliFlows = filePaths.filter((p) => !isToolOwnedPath(p) && /(?:^|\/)cmd\/[^/]+\/main\.go$/i.test(p))
   const routeFlows = filePaths.filter((p) => !isToolOwnedPath(p) && /(?:^|\/)(?:routes?|routers?|controllers?|handlers?|openapi|swagger)\b/i.test(p))
-  const uiFlows = filePaths.filter((p) => !isToolOwnedPath(p) && /\.(?:tsx|jsx|vue|svelte|astro)$/i.test(p))
+  const uiFlows = filePaths.filter((p) => !isToolOwnedPath(p) && UI_COMPONENT_EXT_RE.test(p))
   const hasRemote = existsSync(join(root, '.git', 'config'))
     ? /\[remote\s+"origin"\]/.test(readTextSafe(join(root, '.git', 'config')) ?? '')
     : false
@@ -194,6 +184,6 @@ export async function collectTddFacts(root) {
       topLevelDirs,
       filePaths,
     },
-    scale: { codeFiles: filePaths.filter((p) => /\.(?:mjs|js|ts|py|go|rs|java|rb|php|cs)$/i.test(p)).length },
+    scale: { codeFiles: filePaths.filter((p) => CODE_EXT_RE.test(p)).length },
   }
 }

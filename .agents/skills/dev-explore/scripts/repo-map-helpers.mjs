@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 import { validateExecutableCommandShape } from '../../lib/command-lex.mjs'
+import { REPO_PATH_EXT_RE, UI_FILE_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { deriveFeatureId, isNonFeatureArtifactPath, matchTestsForSourceFile, slugifyFeatureId } from '../../lib/feature-map.mjs'
 import { MAX_FEATURE_ENTRIES, normRelPath, selectFeatureClusters } from '../../lib/feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe } from '../../lib/git.mjs'
@@ -229,7 +230,7 @@ export function buildBusinessFlows(root, files, entrypoints, cliEntrypoints) {
     .map((f) => f.rel).slice(0, 15)
   const ui = nonTool
     .filter((f) => (
-      /(?:^|\/)(?:pages|screens|views|app)\/(?:[^/]+\/)?(?:index|page|layout|App|Home|Main|route)\.(?:tsx|jsx|vue|svelte|astro|html)$/i.test(f.rel)
+      (/(?:^|\/)(?:pages|screens|views|app)\/(?:[^/]+\/)?(?:index|page|layout|App|Home|Main|route)\./i.test(f.rel) && UI_FILE_EXT_RE.test(f.rel))
       || /^(?:src\/)?(?:App|Main)\.(?:tsx|jsx|vue|svelte)$/i.test(f.rel)
     ))
     .map((f) => f.rel).slice(0, 15)
@@ -271,7 +272,7 @@ export function buildBusinessFlows(root, files, entrypoints, cliEntrypoints) {
     for (const m of primaryDocText.matchAll(/`([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]+)?)`/g)) {
       const p = m[1].replace(/^\.\//, '')
       if (p.includes('<') || p.includes('*') || /^https?:/.test(p) || isToolOwnedPath(p)) continue
-      if (!/\.(?:mjs|cjs|js|ts|tsx|jsx|py|go|rs|java|kt|sh|ya?ml|json|toml|proto)$/i.test(p)) continue
+      if (!REPO_PATH_EXT_RE.test(p)) continue
       if (!fileSet.has(p) && !existsSync(join(root, p)) && !seenGap.has(p)) {
         seenGap.add(p)
         docCodeGaps.push({ kind: 'missing-doc-path', path: p, detail: `文档引用的路径 ${p} 在源码树中不存在` })

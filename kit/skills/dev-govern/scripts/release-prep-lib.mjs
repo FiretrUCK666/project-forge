@@ -8,6 +8,7 @@
 import { posix } from 'node:path'
 
 import { printNextStep } from '../../lib/cli.mjs'
+import { CODE_EXT_RE, PURE_DOC_EXT_SRC, SCRIPT_EXT_RE, isTestOrFixtureFile } from '../../lib/ecosystem-registry.mjs'
 import { gitRun, posixPath } from '../../lib/git.mjs'
 import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import {
@@ -21,7 +22,6 @@ import {
   resolveBaseAndRange,
 } from './release-prep-collect.mjs'
 
-const TEST_OR_FIXTURE_RE = /(?:^|\/)(?:test|tests|__tests__|spec|specs|e2e|fixtures?)\/|\.(?:test|spec)\.[^/]+$|_test\.[^/]+$|test_[^/]+\.py$|(?:Tests?|IT)\.(?:java|kt|cs)$/i
 const CI_OR_INTERNAL_CONFIG_RE = /^(?:\.github\/|\.circleci\/|\.husky\/|\.vscode\/|\.idea\/|\.(?:eslint|prettier|stylelint|editorconfig|gitattributes|gitignore|travis\.yml|drone\.yml)|Jenkinsfile|azure-pipelines\.ya?ml)/i
 const INTERNAL_PREFIX_RE = /^(?:test|tests|chore|ci|build|style|refactor)(?:\([^)]*\))?:\s*/i
 const TYPO_OR_FORMAT_RE = /^(?:(?:docs|style|chore)(?:\([^)]*\))?:\s*)?(?:fix\s+typos?|typos?|formatting|format\s+code|lint(?:\s+fix)?|whitespace|prettier|eslint|错别字|错字|排版|格式(?:整理|微调)?)\b/i
@@ -29,23 +29,23 @@ const VAGUE_SUBJECT_RE = /^(?:update|updates|updated|wip|misc|cleanup|clean\s*up
 
 function classifyPublicSurface(relPosix, pkgPublicPaths) {
   const f = posixPath(relPosix)
-  if (TEST_OR_FIXTURE_RE.test(f)) return null
+  if (isTestOrFixtureFile(f)) return null
   if (pkgPublicPaths.has(f)) return 'package-entrypoint'
   if (/^SKILL\.md$/i.test(f) || /^kit\/skills\/[^/]+\/SKILL\.md$/i.test(f)) return 'skill-entry'
-  if (/^README(?:\.[A-Za-z0-9_.-]+)?\.(?:md|mdx|rst|txt|adoc)$/i.test(f) || /^README$/i.test(f)) return 'readme'
+  if (new RegExp("^README(?:\\.[A-Za-z0-9_.-]+)?\\.(?:" + PURE_DOC_EXT_SRC + ")$", "i").test(f) || /^README$/i.test(f)) return 'readme'
   if (/^(?:RELEASING|CHANGELOG|CONTRIBUTING|SECURITY)(?:\.[A-Za-z0-9_.-]+)?\.md$/i.test(f)) return 'project-guide'
   if (/(?:^|\/)(?:package\.json|pyproject\.toml|Cargo\.toml|go\.mod|manifest\.json|pom\.xml|build\.gradle(?:\.kts)?)$/i.test(f) || /\.csproj$/i.test(f)) return 'manifest'
   if (/^(?:templates|kit)\//i.test(f)) return 'distributed-asset'
   if (/^(?:bin|cmd|cli)\//i.test(f)) return 'cli-entrypoint'
   if (/^(?:(?:packages|apps)\/[^/]+\/)?(?:src\/)?(?:index|main|cli|app|server|mod|lib)\.[^/]+$/i.test(f)) return 'top-level-entry'
   if (/^src\/[^/]+\/__init__\.py$/i.test(f)) return 'python-package-entry'
-  if (/^[^/]+\.(?:mjs|cjs|js|ts|py|go|rs)$/i.test(f)) return 'root-module'
-  if (/^scripts\/[^/]+\.(?:mjs|js|ts|py|sh)$/i.test(f)) return 'top-level-script'
+  if (!f.includes('/') && CODE_EXT_RE.test(f)) return 'root-module'
+  if (/^scripts\/[^/]+$/i.test(f) && SCRIPT_EXT_RE.test(f)) return 'top-level-script'
   return null
 }
 
 function isContractDocFile(relPosix) {
-  return /^(?:README(?:\.[A-Za-z0-9_.-]+)?\.(?:md|mdx|rst|txt|adoc)|README|SKILL\.md|(?:CHANGELOG|CONTRIBUTING|SECURITY|RELEASING)(?:\.[A-Za-z0-9_.-]+)?\.md|docs\/specs\/.+\.md|docs\/TDD\.md)$/i.test(posixPath(relPosix))
+  return new RegExp("^(?:README(?:\\.[A-Za-z0-9_.-]+)?\\.(?:" + PURE_DOC_EXT_SRC + ")|README|SKILL\\.md|(?:CHANGELOG|CONTRIBUTING|SECURITY|RELEASING)(?:\\.[A-Za-z0-9_.-]+)?\\.md|docs\\/specs\\/.+\\.md|docs\\/TDD\\.md)$", "i").test(posixPath(relPosix))
 }
 
 function cleanCommitSubject(subject) {
@@ -93,7 +93,7 @@ function isInternalNoiseCommit(commit, pkgPublicPaths) {
     return { filtered: true, reason: 'merge-housekeeping' }
   }
   const allInternalFiles = files.length > 0 && files.every((f) => (
-    f.startsWith('.worktrees/') || TEST_OR_FIXTURE_RE.test(f) || CI_OR_INTERNAL_CONFIG_RE.test(f)
+    f.startsWith('.worktrees/') || isTestOrFixtureFile(f) || CI_OR_INTERNAL_CONFIG_RE.test(f)
   ))
   if (allInternalFiles) return { filtered: true, reason: 'tests-ci-or-worktree-only' }
   const touchesPublicOrContract = files.some((f) => classifyPublicSurface(f, pkgPublicPaths) !== null || isContractDocFile(f))

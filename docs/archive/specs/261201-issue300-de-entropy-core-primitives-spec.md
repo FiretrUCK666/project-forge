@@ -1,20 +1,20 @@
 ---
 kind: spec
 title: 单一真相源核心原语与生态路径内核
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
-issue: null
+issue: 300
 pr: null
-branch: feat/architectural-de-entropy
+branch: feat/de-entropy-core-primitives
 owner: planner-de-entropy-e13
 plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-de-entropy-r3, round=3, sha=d30501d5791d, summary=Verified single-line section-number pointer fix to heading name; zero scope regression)"
-related_prd: ../prd/261201-architectural-de-entropy-prd.md
-related_todo: ../todo/261201-de-entropy-core-primitives-todo.md
+related_prd: ../../prd/261201-architectural-de-entropy-prd.md
+related_todo: ../todo/261201-issue300-de-entropy-core-primitives-todo.md
 high_risk_paths: [kit/, scripts/lib/]
 task_id: de-entropy-core-primitives
 depends_on: []
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/ecosystem-registry.mjs, kit/skills/lib/path-intent.
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、底层共享内核抽离与高风险路径改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
-| 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/de-entropy-core-primitives` / #300 / 未关联 |
 | 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（前置依赖为空，本切片为后续全部切片的唯一底座） |
-| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-de-entropy-core-primitives-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/archive/todo/261201-issue300-de-entropy-core-primitives-todo.md` |
 
 - **变更一句话**：建立全仓唯一的生态注册表 `kit/skills/lib/ecosystem-registry.mjs (new)` 与有界路径意图内核 `kit/skills/lib/path-intent.mjs (new)`，将标记词法与单调 `AGENTS.md` 三分分级下沉至 `kit/skills/lib/tool-owned.mjs`（保 E11 brownfield 无损契约），清净 `kit/skills/lib/doc-graph.mjs` 宿主目录名并把 15 组具名非导出重复原语并入既有底层库。
 
@@ -166,11 +166,11 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: `kit/skills/lib/ecosystem-registry.mjs (new)` 成为全仓唯一生态清单、扩展名正则与测试文件判定源；27 处生产文件中的跨 `>= 3` 生态且 `>= 6` 扩展名硬编码多语言大正则与 18 处测试文件重复判定全部迁空；未知语言返回 `null` 并回退 CI/文件系统实证，经 `node scripts/dev/fixtures.mjs` 正反用例验证通过。
-- [ ] C2: `kit/skills/lib/path-intent.mjs (new)`（`<= 350` 行）与 `kit/skills/lib/command-lex.mjs:isTestCommandIntent` 经正反双向 fixture 验证通过全部 5 项能力：（a）中英文否定句覆盖 `doc-audit.mjs:156-170` 与 `triage-rules.mjs`（「仅改文档，不改外部契约」不误升 Case 4，「不改旧接口，但新增公开 API」仍判 Case 4）；（b）`classpath:app.yml`、`jar:file:///a.jar!/b`、`urn:isbn:123` 不报死路径，Windows 盘符与真实坏路径仍按路径校验；（c）monorepo 子包相对路径解析成功；（d）空仓带 `(new)` 嵌套路径不再报 `NEW_PATH_MISSING_PARENT`，含 `..` 路径仍阻断；（e）`isPureDocPath("docs/todo")` 返回 `true`（`triage-rules.mjs:47` 重导出兼容），`collectConfiguredTestEntries` 排除打包/安装/引导脚本。
-- [ ] C3: `scripts/lib/protocol.mjs` 删除魔数 `22528`，与 `kit/skills/lib/tool-owned.mjs`、`govern-docs.mjs`、`scripts/review.mjs`、`profile.mjs` 共用标记词法与单调 `assessAgentsBudget`：`managedBytes > 24576B` 报 `critical`、`managedBytes` 处于 `[22528B, 24576B]` 报 `medium`（`docs.agents-managed-near-24kb`）、`managedBytes < 22528B` 且总字节 `> 24576B`（含 29.7KB 与 31KB）统一报 `info` 消除严重度反转且 `scripts/dev/fixtures-ownership-concurrency-rust.mjs:133` 原样通过，正确兼容 `customized` 标记。
-- [ ] C4: `kit/skills/lib/doc-graph.mjs` 零宿主目录名硬编码且压至 `< 740L`；`govern-docs.mjs` 压至 `< 730L`、`doc-audit.mjs` 压至 `< 745L`；「接口 / 数据结构变更」节列出的全部 15 组具名非导出重复原语（`normRel`/`normRelPath`、`uniqStrings`、`quoteCliArg`、`parsePositiveInt`、`splitCsv`、`emitOut`、`readUtf8FileSafe`、`writeAtomic`、`countLinesFast`、`balanceInlineBackticks`、`blockOf`、`normalizeStatus`、`collectFlowFeatureIds`、`defaultSleep`、`isTextBuffer`）均并入既有底层库且不新建 `fs-utils.mjs`，净删重复代码 `>= 250` 行。
-- [ ] C5: 执行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/equip.mjs . --check`、`node scripts/compose-agents.mjs . --check`、`node scripts/review.mjs .` 与 `node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部绿灯通过。
+- [x] C1: `kit/skills/lib/ecosystem-registry.mjs (new)` 成为全仓唯一生态清单、扩展名正则与测试文件判定源；27 处生产文件中的跨 `>= 3` 生态且 `>= 6` 扩展名硬编码多语言大正则与 18 处测试文件重复判定全部迁空；未知语言返回 `null` 并回退 CI/文件系统实证，经 `node scripts/dev/fixtures.mjs` 正反用例验证通过。
+- [x] C2: `kit/skills/lib/path-intent.mjs (new)`（`<= 350` 行）与 `kit/skills/lib/command-lex.mjs:isTestCommandIntent` 经正反双向 fixture 验证通过全部 5 项能力：（a）中英文否定句覆盖 `doc-audit.mjs:156-170` 与 `triage-rules.mjs`（「仅改文档，不改外部契约」不误升 Case 4，「不改旧接口，但新增公开 API」仍判 Case 4）；（b）`classpath:app.yml`、`jar:file:///a.jar!/b`、`urn:isbn:123` 不报死路径，Windows 盘符与真实坏路径仍按路径校验；（c）monorepo 子包相对路径解析成功；（d）空仓带 `(new)` 嵌套路径不再报 `NEW_PATH_MISSING_PARENT`，含 `..` 路径仍阻断；（e）`isPureDocPath("docs/todo")` 返回 `true`（`triage-rules.mjs:47` 重导出兼容），`collectConfiguredTestEntries` 排除打包/安装/引导脚本。
+- [x] C3: `scripts/lib/protocol.mjs` 删除魔数 `22528`，与 `kit/skills/lib/tool-owned.mjs`、`govern-docs.mjs`、`scripts/review.mjs`、`profile.mjs` 共用标记词法与单调 `assessAgentsBudget`：`managedBytes > 24576B` 报 `critical`、`managedBytes` 处于 `[22528B, 24576B]` 报 `medium`（`docs.agents-managed-near-24kb`）、`managedBytes < 22528B` 且总字节 `> 24576B`（含 29.7KB 与 31KB）统一报 `info` 消除严重度反转且 `scripts/dev/fixtures-ownership-concurrency-rust.mjs:133` 原样通过，正确兼容 `customized` 标记。
+- [x] C4: `kit/skills/lib/doc-graph.mjs` 零宿主目录名硬编码且压至 `< 740L`；`govern-docs.mjs` 压至 `< 730L`、`doc-audit.mjs` 压至 `< 745L`；「接口 / 数据结构变更」节列出的全部 15 组具名非导出重复原语（`normRel`/`normRelPath`、`uniqStrings`、`quoteCliArg`、`parsePositiveInt`、`splitCsv`、`emitOut`、`readUtf8FileSafe`、`writeAtomic`、`countLinesFast`、`balanceInlineBackticks`、`blockOf`、`normalizeStatus`、`collectFlowFeatureIds`、`defaultSleep`、`isTextBuffer`）均并入既有底层库且不新建 `fs-utils.mjs`，净删重复代码 `>= 250` 行。
+- [x] C5: 执行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/equip.mjs . --check`、`node scripts/compose-agents.mjs . --check`、`node scripts/review.mjs .` 与 `node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部绿灯通过。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -187,6 +187,15 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
 
-- **实际落地摘要**：待实现阶段补齐
-- **与草案的差异**：待实现阶段补齐
-- **关联同步文件**：待实现阶段补齐
+- **实际落地摘要**：
+  - 新增 `kit/skills/lib/ecosystem-registry.mjs`（396L，零上游依赖），迁空全仓生产代码中全部跨 `>= 3` 生态且 `>= 6` 扩展名的硬编码多语言大正则（残留 0 处）与 18 处测试文件重复判定，未知生态返回 `null`；
+  - 新增 `kit/skills/lib/path-intent.mjs`（156L `<= 350L`）并在 `kit/skills/lib/command-lex.mjs` 归位 `isTestCommandIntent`，接入 `triage-rules.mjs`、`doc-audit.mjs`（703L `< 745L`）、`doc-audit-helpers.mjs` 与 `suite-inventory.mjs`；
+  - 下沉标记解析与单调 `assessAgentsBudget`（命名常量 `AGENTS_MANAGED_WARN_BYTES = 22 * 1024`，清除 `scripts/lib/protocol.mjs` 魔数 `22528`）至 `kit/skills/lib/tool-owned.mjs`，接入 `protocol.mjs`、`govern-docs.mjs`（721L `< 730L`）、`scripts/review.mjs`（780L `< 795L`）与 `profile.mjs`（兼容 `customized`）；
+  - 清除 `kit/skills/lib/doc-graph.mjs`（724L `< 740L`）宿主目录名硬编码，收口全部 15 组具名非导出重复原语及 `scripts/lib/text.mjs:quoteCliArg` 至既有底层库（不新建 `fs-utils.mjs`），71 份既有生产文件合计删除 1,127 行、净删 262 行。
+- **与草案的差异**：
+  - `feature-map-graph.mjs` 为严格遵守 `FMv2 C1` 叶子导入边界（仅允许 `node:*` 与 `./git-core.mjs`），经 `git-core.mjs` 薄重导出 `ECO_BY_EXT` 消费唯一生态注册表；
+  - `gate-truth.mjs` 与 `session-orient.mjs` 中同名的 `blockOf` 语义完全不同（执行块构造 vs 文档阻断摘要），采用语义重命名（`makeExecBlock` / `docBlockersOf`）替代强行合并；
+  - 响应 Critic R2 建议，同步将 `scripts/lib/text.mjs:quoteCliArg` 委托至 `kit/skills/lib/cli.mjs` 单源。
+- **关联同步文件**：
+  - `node scripts/equip.mjs .` 已同步 `.agents/skills/`（198 个脚本与 `.pf-manifest.json`）；
+  - 新增 `scripts/dev/fixtures-core-primitives.mjs` 并在 `scripts/dev/fixtures.mjs` 注册 `core-primitives` 测试域。

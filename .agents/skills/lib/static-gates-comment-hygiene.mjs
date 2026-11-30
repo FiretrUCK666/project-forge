@@ -9,6 +9,10 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, posix, resolve } from 'node:path'
 
 import { findSccs } from './doc-graph.mjs'
+import {
+  CODE_EXT_RE, FIXTURE_FILE_RE, REPO_PATH_EXT_RE, TEST_FILE_RE, TEST_PATH_CORE_SOURCE,
+  TYPE_CONTRACT_EXT_RE, isTestOrFixtureFile,
+} from './ecosystem-registry.mjs'
 import { matchGlob } from './git-core.mjs'
 import { isInsideDir, posixPath, readTextSafe } from './git.mjs'
 import {
@@ -20,16 +24,7 @@ import { CHANGELOG_VOICE_TOMBSTONE_RE } from './no-changelog-voice.mjs'
 import { buildLexedViews, countEffectiveSourceLines, detectCommentedDeadCodeBlocks } from './static-gates-lexer.mjs'
 import { extractSymbols } from './symbol-index.mjs'
 
-export const TEST_PATH_CORE_SOURCE = '(?:^|\\/)(?:[Tt][Ee][Ss][Tt][Ss]?|__[Tt][Ee][Ss][Tt][Ss]__|[Ss][Pp][Ee][Cc][Ss]?|[Ee]2[Ee]|[Ss][Rr][Cc]\\/[Tt][Ee][Ss][Tt]|[Ss][Rr][Cc]\\/[Ii][Tt])\\/|\\.(?:[Tt][Ee][Ss][Tt]|[Ss][Pp][Ee][Cc])\\.[^/]+$|_[Tt][Ee][Ss][Tt]\\.[^/]+$|_[Tt][Ee][Ss][Tt]s?\\.[Rr][Ss]$|(?:^|\\/)[Tt][Ee][Ss][Tt]_[^/]+\\.[Pp][Yy]$|(?:Tests?|IT)\\.(?:java|kt|cs|swift)$|_[Uu][Nn][Ii][Tt][Tt][Ee][Ss][Tt]\\.(?:[Cc][Cc]|[Cc][Pp][Pp])$|\\.[Tt][Ee][Ss][Tt][Ss]\\/'
-export const TEST_FILE_RE = new RegExp(
-  `^(?!(?:\\.\\/)?(?:.*\\/)?[Dd][Oo][Cc][Ss]\\/(?:[Ss][Pp][Ee][Cc][Ss]?|[Pp][Rr][Dd]|[Tt][Oo][Dd][Oo]|[Aa][Rr][Cc][Hh][Ii][Vv][Ee])\\/|.*\\.(?:[Mm][Dd][Xx]?|[Rr][Ss][Tt]|[Tt][Xx][Tt]|[Aa][Dd][Oo][Cc])$)(?:.*(?:${TEST_PATH_CORE_SOURCE}))`,
-)
-export const FIXTURE_FILE_RE = /(?:^|\/)(?:fixtures?|__fixtures__|testdata|__mocks__)\/|(?:\.(?:fixtures?|mocks?|testdata)\.[^/]+$)|(?:^|\/)fixtures(?:-[^/]+)?\.[^/]+$|(?:^|\/)injections-data(?:-[^/]+)?\.[^/]+$/i
-
-export function isTestOrFixtureFile(rel) {
-  const p = posixPath(rel)
-  return TEST_FILE_RE.test(p) || FIXTURE_FILE_RE.test(p)
-}
+export { FIXTURE_FILE_RE, TEST_FILE_RE, TEST_PATH_CORE_SOURCE, isTestOrFixtureFile }
 
 export const TOMBSTONE_COMMENT_RE = CHANGELOG_VOICE_TOMBSTONE_RE
 export const TOMBSTONE_DATE_RE = /\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s*(?:fixed|changed|updated|migrated|removed|replaced|修复|改为|改成|迁移|删除|替换)/i
@@ -43,7 +38,7 @@ export const NEAR_LIMIT_LINES = 730
 
 const BACKTICK_SPAN_RE = /`([^`\n]{2,140})`/g
 const PATH_LINE_ANCHOR_RE = /(?::\d+(?:-\d+)?|#L\d+(?:-L\d+)?)$/
-const CODE_OR_DOC_EXT_RE = /\.(?:m?[jt]sx?|cjs|py|rs|go|java|rb|php|cs|dart|swift|ex|exs|md|json|ya?ml|sh|sql|css|html)$/i
+const CODE_OR_DOC_EXT_RE = REPO_PATH_EXT_RE
 const KNOWN_DIR_PREFIX_RE = /^(?:\.agents|\.github|docs|kit|scripts|templates|references|src|lib|app|packages|tests?|spec)\//i
 const PLACEHOLDER_PATH_RE = /^(?:path\/to|your[-_]|example|foo|bar|baz|tmp|var|etc|usr|opt)\b/i
 const VIRTUAL_PREFIX_RE = /^(?:\.?git\/|\.worktrees\/|node_modules\/|dist\/|build\/|docs\/adr\/|node:)/i
@@ -261,7 +256,6 @@ export function classifyDeclarativeDataFile({ fullText, ext = '', fullLineCount 
 
 const DOC_OVERSIZED_EXT_RE = /^(?:md|mdx|rst|txt)$/i
 const TYPE_DECL_FILE_RE = /\.(?:d\.[cm]?ts|pyi|proto|graphql|gql)$/i
-const TYPE_CONTRACT_EXT_RE = /^(?:ts|mts|cts|tsx|rs|go|java|kt|kts|cs|swift|py)$/i
 const SQL_DDL_RE = /\b(?:CREATE|ALTER|DROP|TRUNCATE|INSERT|COMMENT|GRANT|TABLE|INDEX|VIEW|SCHEMA|TYPE|CONSTRAINT|FOREIGN\s+KEY|PRIMARY\s+KEY)\b/i
 const TYPE_DEF_KEYWORD_RE = /\b(?:interface|type|enum|struct|record|protocol|typedef)\b/
 const RUNTIME_ARROW_DECL_RE = /^\s*(?:export\s+)?(?:const|let|var)\s+[^:=]+=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/
@@ -414,7 +408,7 @@ export function checkMechanicalSplitName(fileRel) {
   }
 }
 
-const MULTI_LANG_IMPORT_EXT_RE = /\.(?:m?[jt]sx?|c[jt]s|py|go|java|kts?|rs)$/i
+const MULTI_LANG_IMPORT_EXT_RE = CODE_EXT_RE
 const TYPE_ONLY_IMPORT_LINE_RE = /^\s*(?:import|export)\s+type\b/
 const DISK_FALLBACK_EXTS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.mts', '.cts', '.py', '.rs', '.go', '.java', '.kt', '.kts']
 const DISK_INDEX_FILES = ['index.ts', 'index.tsx', 'index.js', 'index.mjs', 'index.cjs', 'index.jsx', '__init__.py', 'mod.rs']

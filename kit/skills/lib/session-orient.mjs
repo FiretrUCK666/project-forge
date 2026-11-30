@@ -46,7 +46,7 @@ import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
 /** 这份文档当前卡在哪一格。空数组表示它不需要人管。 */
-function blockOf(doc, kind) {
+function docBlockersOf(doc, kind) {
   const out = []
   const status = String(doc.status ?? '').toLowerCase()
   if (kind === 'prd' && !APPROVED_STATUS_BY_KIND.prd.has(status) && status !== 'dropped' && status !== 'superseded') {
@@ -74,7 +74,7 @@ function summarize(kind, doc) {
     status: doc.status ?? null,
     issue: doc.issue ?? null,
     checks,
-    blockedBy: blockOf(doc, kind),
+    blockedBy: docBlockersOf(doc, kind),
   }
 }
 

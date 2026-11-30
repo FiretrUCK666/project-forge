@@ -14,11 +14,12 @@ import { checkMermaidLabelWidth } from './docs.mjs'
 import { evaluateStoredVisualEvidence, precheckVisualAndArtifacts } from './empirical-artifacts.mjs'
 import { isPureTextStructuralDocChange } from './evidence-substance.mjs'
 import { validateE2eEvidenceText } from './feature-map.mjs'
-import { posixPath, readJsonSafe, readTextSafe, unescapeGitPath, updateJsonLockedSync } from './git.mjs'
+import { normRel, posixPath, readJsonSafe, readTextSafe, unescapeGitPath, updateJsonLockedSync } from './git.mjs'
 import { containsHomedirLeak } from './git-core.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
 import { findHostAbsolutePathLeaks, scanLines } from './markdown-scan.mjs'
 import { discoverWorkspacePackages, isProfileExplicitNone, resolveTierCommand } from './profile.mjs'
+import { IMAGE_EXT_RE, PURE_DOC_EXT_RE, classifyEcosystemByExt, classifyEcosystemByManifest } from './ecosystem-registry.mjs'
 import { GATE_WORKFLOW_FILE_RE, CODE_EXT_RE, LOCKFILE_NAMES, TEST_FILE_RE, isUiVisualFile, matchGlob } from './static-gates.mjs'
 import { PF_MANIFEST_REL } from './tool-owned.mjs'
 import { isEquivalentConcurrentCommand, normalizeConcurrentVerifyCommand } from './workflow-policy-next.mjs'
@@ -47,10 +48,6 @@ const LOW_RISK_EXCLUDED_EXACT = new Set([
   'agents.md', 'releasing.md', 'skill.md', '.gitattributes', '.gitignore',
 ])
 const STRUCTURAL_DOC_EXACT = new Set(['docs/tdd.md', 'architecture.md'])
-
-function normRel(p) {
-  return posixPath(String(p ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
-}
 
 /** 探测仓库是否配置了会在提案或推默认分支时自动触发的检查工作流（读触发键，不认文件名）。 */
 export function hasRepoCiWorkflow(repoRoot) {
@@ -567,30 +564,21 @@ export function validateVerificationEvidence({ policy, evidence, headSha, profil
   return { ok: true, code: null, exitCode: EXIT.OK }
 }
 
-const PURE_DOC_ASSET_RE = /^(?:docs\/|README|CHANGELOG|LICENSE|\.gitignore)|\.(?:md|mdx|txt|png|jpg|jpeg|svg|webp)$/i
+const PURE_DOC_PREFIX_RE = /^(?:docs\/|README|CHANGELOG|LICENSE|\.gitignore)/i
 
 function inferFileStack(relFile) {
   const f = posixPath(String(relFile ?? '')).replace(/^\.\//, '')
   const low = f.toLowerCase()
-  const base = basename(low)
-  if (!f || PURE_DOC_ASSET_RE.test(f)) return 'doc'
-  if (/\.(?:mjs|cjs|js|jsx|ts|tsx|mts|cts|vue|svelte|astro)$/.test(low)
-    || /^(?:package(?:-lock)?\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|tsconfig(?:\.[^.]+)?\.json|vite\.config\.[^/]+|vitest\.config\.[^/]+)$/.test(base)) {
-    return 'node'
-  }
-  if (/\.(?:py|pyi|pyx)$/.test(low) || /^(?:pyproject\.toml|setup\.py|setup\.cfg|pipfile|uv\.lock|poetry\.lock)$/.test(base) || /^requirements.*\.txt$/.test(base)) {
-    return 'python'
-  }
-  if (/\.rs$/.test(low) || base === 'cargo.toml' || base === 'cargo.lock') return 'rust'
-  if (/\.go$/.test(low) || base === 'go.mod' || base === 'go.sum' || base === 'go.work') return 'go'
-  if (/\.(?:java|kt|kts|groovy|scala)$/.test(low) || base === 'pom.xml' || /^build\.gradle(?:\.kts)?$/.test(base)) return 'java'
-  if (/\.rb$/.test(low) || base === 'gemfile' || base === 'rakefile') return 'ruby'
-  if (/\.(?:cs|fs|vb)$/.test(low) || /\.(?:csproj|fsproj|sln)$/.test(base)) return 'dotnet'
-  if (/\.php$/.test(low) || base === 'composer.json' || base === 'composer.lock') return 'php'
-  if (/\.dart$/.test(low) || base === 'pubspec.yaml') return 'dart'
-  if (/\.swift$/.test(low) || base === 'package.swift') return 'swift'
-  if (/\.(?:ex|exs)$/.test(low) || base === 'mix.exs') return 'elixir'
-  if (/\.(?:c|cc|cpp|cxx|h|hpp)$/.test(low) || base === 'cmakelists.txt') return 'cpp'
+  const base = basename(f)
+  const lowBase = base.toLowerCase()
+  if (!f || PURE_DOC_PREFIX_RE.test(f) || PURE_DOC_EXT_RE.test(f) || IMAGE_EXT_RE.test(f)) return 'doc'
+  const byExt = classifyEcosystemByExt(f)
+  if (byExt && byExt !== 'shell') return byExt
+  const byManifest = classifyEcosystemByManifest(base)
+  if (byManifest) return byManifest === 'deno' ? 'node' : byManifest
+  if (/^(?:tsconfig(?:\.[^.]+)?\.json|vite\.config\.[^/]+|vitest\.config\.[^/]+)$/.test(lowBase)) return 'node'
+  if (/\.(?:pyi|pyx)$/.test(low)) return 'python'
+  if (lowBase === 'rakefile') return 'ruby'
   return 'shared'
 }
 

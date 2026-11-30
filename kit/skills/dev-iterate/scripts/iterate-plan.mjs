@@ -4,6 +4,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块与 `kit/skills/lib/`）。
  */
 
+import { collectFlowFeatureIds } from '../../lib/feature-map-graph.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { basename, join, posix } from 'node:path'
@@ -71,22 +72,6 @@ export function extractFocusKeywords(focusText) {
   const asciiTokens = raw.match(/[a-z0-9_./-]{2,}/g) ?? []
   const cjkChunks = raw.match(/[\u4e00-\u9fff]{2,}/g) ?? []
   return [...new Set([...asciiTokens, ...cjkChunks])].slice(0, 12)
-}
-
-function collectFlowFeatureIds(fl) {
-  const ids = new Set()
-  for (const fid of Array.isArray(fl?.features) ? fl.features : []) {
-    if (String(fid ?? '').trim()) ids.add(String(fid).trim())
-  }
-  for (const st of Array.isArray(fl?.steps) ? fl.steps : []) {
-    if (typeof st?.feature === 'string' && st.feature.trim()) ids.add(st.feature.trim())
-    if (typeof st?.toFeature === 'string' && st.toFeature.trim()) ids.add(st.toFeature.trim())
-  }
-  for (const br of Array.isArray(fl?.branches) ? fl.branches : []) {
-    if (typeof br?.fromFeature === 'string' && br.fromFeature.trim()) ids.add(br.fromFeature.trim())
-    if (typeof br?.toFeature === 'string' && br.toFeature.trim()) ids.add(br.toFeature.trim())
-  }
-  return [...ids]
 }
 
 function computeIncomingDependentCounts(features = []) {

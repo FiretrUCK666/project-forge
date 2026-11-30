@@ -9,10 +9,13 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
-import { COMMON_SKIP_DIRS, isInsideDir, isMacOsJunkPath, posixPath, readTextSafe } from './git.mjs'
+import { SPEC_ARTIFACT_EXT_RE } from './ecosystem-registry.mjs'
+import { COMMON_OUTPUT_DIRS, COMMON_SKIP_DIRS, isInsideDir, isMacOsJunkPath, normRel, posixPath, readTextSafe } from './git.mjs'
 import { extractHeadingSlugs, findFrontmatterEndLine, scanLines, slugifyHeading } from './markdown-scan.mjs'
+import { isUriWithScheme } from './path-intent.mjs'
 import { PLATFORM_TEMPLATE_DOC_RE } from './platform-registry.mjs'
 import { parseAgentsDocLists, readDecisionMap } from './profile-sniffer-packages.mjs'
+import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 
 export const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\/(?:prd|specs|todo|archive|release-notes|bugs|test-cases)\/|templates\/|\.worktrees\/|\.agents\/|\.git\/|node_modules\/)/i
 const ENTRY_DOC_RE = /^(?:(?:.+\/)?AGENTS\.md|README(?:\.[a-z0-9_-]+)?\.mdx?)$/i
@@ -23,14 +26,16 @@ const TEMPLATE_OR_KIT_DOC_RE = /^kit\/skills\/(?:templates\/|[^/]+\/SKILL\.md$)/
 const TEST_DOC_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|fixtures|test-case|test-cases|bugs)\//i
 const DIRECTORY_SCOPED_STEMS = new Set(['skill', 'readme', 'index', 'agents', 'changelog'])
 const MD_EXT_RE = /\.(?:md|mdx)$/i
-const SPEC_ARTIFACT_EXT_RE = /\.(?:md|mdx|ya?ml|json|proto|prisma|graphql|gql|sql|toml)$/i
 const CONTAINER_ABS_PATH_RE = /^\/(?:app|etc|var|usr|opt|tmp|proc)(?:\/|$)/i
-const CLASSPATH_URI_RE = /^classpath\*?:/i
-const IGNORED_LINK_DIR_RE = /^(?:\.\/)?(?:(?:dist|build|\.next|out|coverage|target)\/|\.(?:claude|cursor|codex|windsurf|gemini|vscode|idea|agents)\/)/i
+const IGNORED_OUTPUT_DIR_SET = new Set([...COMMON_OUTPUT_DIRS, '.next'])
 const MAX_GRAPH_FILE_BYTES = 512 * 1024
 
-function normRel(raw) {
-  return posixPath(String(raw ?? '').trim()).replace(/^\.\//, '')
+function isIgnoredLinkDir(rel) {
+  const clean = normRel(rel)
+  if (!clean) return false
+  const firstSeg = clean.split('/')[0]
+  if (IGNORED_OUTPUT_DIR_SET.has(firstSeg)) return true
+  return isNonRuntimeArtifactPath(clean, { ignoreDocsAndFixtures: false })
 }
 
 export function decodeUriSafe(raw) {
@@ -95,34 +100,45 @@ export function detectVitePressRoots(repoRoot) {
   return [...roots]
 }
 
+function expandRouteCandidates(route) {
+  const cands = [route, `${route}.md`, `${route}/index.md`]
+  if (/\.html$/i.test(route)) {
+    const stem = route.replace(/\.html$/i, '')
+    cands.push(`${stem}.md`, `${stem}/index.md`)
+  }
+  return cands
+}
+
+function matchesHeadingSlug(slugs, fragment) {
+  const low = fragment.toLowerCase()
+  const dash = low.replace(/_/g, '-').replace(/-{2,}/g, '-')
+  return slugs.has(low) || slugs.has(slugifyHeading(fragment)) || slugs.has(low.replace(/-{2,}/g, '-')) || slugs.has(dash)
+}
+
 /** 解析 Markdown 相对链接目标存在性（支持 VitePress 根路由及 `.github/*.md` 仓库根目录回退；排除无扩展名站内路由、构建产物与隐藏代理目录）。 */
 export function markdownTargetExists(repoRoot, fromFileAbs, decoded, vitePressRoots = []) {
   const normDecoded = posixPath(String(decoded ?? '')).trim()
   if (!normDecoded) return true
-  if (CLASSPATH_URI_RE.test(normDecoded) || CONTAINER_ABS_PATH_RE.test(normDecoded) || IGNORED_LINK_DIR_RE.test(normDecoded)) return true
+  if (isUriWithScheme(normDecoded) || CONTAINER_ABS_PATH_RE.test(normDecoded) || isIgnoredLinkDir(normDecoded)) return true
   if (normDecoded.startsWith('/')) {
     const route = normDecoded.replace(/^\/+/, '').replace(/\/+$/, '')
-    if (!route || IGNORED_LINK_DIR_RE.test(route)) return true
-    const candidates = [route, `${route}.md`, `${route}/index.md`]
-    if (/\.html$/i.test(route)) {
-      const stem = route.replace(/\.html$/i, '')
-      candidates.push(`${stem}.md`, `${stem}/index.md`)
-    }
+    if (!route || isIgnoredLinkDir(route)) return true
+    const candidates = expandRouteCandidates(route)
     for (const vpRoot of ['', ...vitePressRoots]) {
       const prefix = vpRoot ? `${vpRoot}/` : ''
       for (const c of candidates) if (c && existsSync(join(repoRoot, `${prefix}${c}`))) return true
     }
     return !/\.[A-Za-z0-9]{1,8}$/.test(route)
   }
-  if (existsSync(resolve(dirname(fromFileAbs), decoded))) return true
-  if (/\.html$/i.test(decoded) && existsSync(resolve(dirname(fromFileAbs), decoded.replace(/\.html$/i, '.md')))) return true
   const fromRel = posixPath(relative(repoRoot, fromFileAbs))
-  if (fromRel === '.github' || fromRel.startsWith('.github/')) {
-    const repoFallback = resolve(repoRoot, decoded)
-    if (isInsideDir(repoFallback, repoRoot) && existsSync(repoFallback)) return true
-    if (/\.html$/i.test(decoded)) {
-      const repoMdAlt = resolve(repoRoot, decoded.replace(/\.html$/i, '.md'))
-      if (isInsideDir(repoMdAlt, repoRoot) && existsSync(repoMdAlt)) return true
+  const bases = (fromRel === '.github' || fromRel.startsWith('.github/'))
+    ? [{ dir: dirname(fromFileAbs), checkInside: false }, { dir: repoRoot, checkInside: true }]
+    : [{ dir: dirname(fromFileAbs), checkInside: false }]
+  const relCandidates = /\.html$/i.test(decoded) ? [decoded, decoded.replace(/\.html$/i, '.md')] : [decoded]
+  for (const { dir, checkInside } of bases) {
+    for (const cand of relCandidates) {
+      const target = resolve(dir, cand)
+      if ((!checkInside || isInsideDir(target, repoRoot)) && existsSync(target)) return true
     }
   }
   return false
@@ -173,30 +189,14 @@ function createCandidateResolver(repoRoot, fileSet = new Set(), walkedDirs = nul
 function resolveFileCandidate(repoRoot, fromRel, rawTarget, vitePressRoots = [], resolver = null) {
   const decoded = decodeUriSafe(String(rawTarget ?? '').trim())
   if (!decoded) return { exists: false, resolvedRel: '' }
-  const checkRel = resolver?.checkRel ?? ((relCand) => {
-    const clean = normRel(relCand)
-    if (!clean || clean === '.' || clean === '..' || clean.startsWith('../')) return null
-    const absCand = resolve(repoRoot, clean)
-    if (!isInsideDir(absCand, repoRoot)) return null
-    try {
-      if (existsSync(absCand) && statSync(absCand).isFile()) {
-        return normRel(posix.relative(posixPath(repoRoot), posixPath(absCand)))
-      }
-    } catch { return null }
-    return null
-  })
+  const { checkRel } = resolver ?? createCandidateResolver(repoRoot)
   if (decoded.startsWith('/')) {
     const route = decoded.replace(/^\/+/, '').replace(/\/+$/, '')
-    const cands = [route, `${route}.md`, `${route}/index.md`]
-    if (/\.html$/i.test(route)) {
-      const stem = route.replace(/\.html$/i, '')
-      cands.push(`${stem}.md`, `${stem}/index.md`)
-    }
+    const cands = expandRouteCandidates(route)
     for (const vpRoot of ['', ...vitePressRoots]) {
       const pre = vpRoot ? `${vpRoot}/` : ''
       for (const c of cands) {
-        if (!c) continue
-        const hit = checkRel(`${pre}${c}`)
+        const hit = c ? checkRel(`${pre}${c}`) : null
         if (hit) return { exists: true, resolvedRel: hit }
       }
     }
@@ -240,10 +240,7 @@ export function resolveDocAnchor(repoRoot, rawAnchor, slugCache = new Map()) {
     slugs = extractHeadingSlugs(text)
     slugCache.set(targetRel, slugs)
   }
-  const fragLow = fragment.toLowerCase()
-  const headingFound = slugs.has(fragLow)
-    || slugs.has(slugifyHeading(fragment))
-    || slugs.has(fragLow.replace(/-{2,}/g, '-'))
+  const headingFound = matchesHeadingSlug(slugs, fragment)
   return { exists: true, headingFound, targetRel, fragment }
 }
 
@@ -292,7 +289,7 @@ function extractMarkdownLinksAndRefs(repoRoot, fromRel, text, vitePressRoots, re
       if (refM) cands.push(refM[1])
       for (const raw of cands) {
         const noTitle = raw.trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '').trim()
-        if (!noTitle || /^(?:https?:|mailto:|tel:|data:|javascript:|file:)/i.test(noTitle) || /[<>\{\}*?]/.test(noTitle)) continue
+        if (!noTitle || isUriWithScheme(noTitle) || /[<>\{\}*?]/.test(noTitle)) continue
         const hashIdx = noTitle.indexOf('#')
         const pathPart = (hashIdx >= 0 ? noTitle.slice(0, hashIdx) : noTitle).split('?')[0].trim()
         const frag = hashIdx >= 0 ? decodeUriSafe(noTitle.slice(hashIdx + 1)).trim() : ''
@@ -478,54 +475,31 @@ export function accountActiveDocs(repoRoot, options = {}) {
     return res
   }
 
-  const queue = [...entrySet]
-  for (const r of registeredMap.keys()) if (MD_EXT_RE.test(r)) queue.push(r)
-  const visitedBfs = new Set(queue)
   const reachableFromEntry = new Set()
-  const entryQueue = [...entrySet]
-  const visitedEntry = new Set(entrySet)
-
-  const enqueueGraphTargets = (fromRel, isFromEntry) => {
-    const parsed = parseEdgesFor(fromRel)
-    const targets = [
-      ...parsed.mdLinks.filter((l) => l.exists && l.to !== fromRel).map((l) => l.to),
-      ...parsed.backtickRefs
-        .filter((b) => MD_EXT_RE.test(b.to) || (isFromEntry && SPEC_ARTIFACT_EXT_RE.test(b.to)) || fromRel === 'AGENTS.md')
-        .map((b) => b.to),
-    ]
-    return targets
-  }
-
-  while (entryQueue.length > 0) {
-    const cur = entryQueue.shift()
-    const fromEntry = entrySet.has(cur)
-    for (const tgt of enqueueGraphTargets(cur, fromEntry)) {
-      if (!isTransient(tgt) && !explicitNonGovSet.has(tgt)) {
-        if (!entrySet.has(tgt)) {
-          registerAuth(tgt, fromEntry ? 'entry-link' : 'graph-link')
-          reachableFromEntry.add(tgt)
-        }
-        if (!visitedEntry.has(tgt) && MD_EXT_RE.test(tgt)) {
-          visitedEntry.add(tgt)
-          entryQueue.push(tgt)
-        }
+  const walkGraphFrom = (seeds, markReachable) => {
+    const q = [...seeds]
+    const seen = new Set(q)
+    while (q.length > 0) {
+      const cur = q.shift()
+      if (!MD_EXT_RE.test(cur)) continue
+      const fromEntry = entrySet.has(cur)
+      const parsed = parseEdgesFor(cur)
+      const targets = [
+        ...parsed.mdLinks.filter((l) => l.exists && l.to !== cur).map((l) => l.to),
+        ...parsed.backtickRefs
+          .filter((b) => MD_EXT_RE.test(b.to) || (fromEntry && SPEC_ARTIFACT_EXT_RE.test(b.to)) || cur === 'AGENTS.md')
+          .map((b) => b.to),
+      ]
+      for (const tgt of targets) {
+        if (isTransient(tgt) || explicitNonGovSet.has(tgt) || entrySet.has(tgt)) continue
+        registerAuth(tgt, fromEntry ? 'entry-link' : 'graph-link')
+        if (markReachable) reachableFromEntry.add(tgt)
+        if (!seen.has(tgt) && MD_EXT_RE.test(tgt)) { seen.add(tgt); q.push(tgt) }
       }
     }
   }
-
-  while (queue.length > 0) {
-    const cur = queue.shift()
-    if (!MD_EXT_RE.test(cur)) continue
-    for (const tgt of enqueueGraphTargets(cur, entrySet.has(cur))) {
-      if (!isTransient(tgt) && !explicitNonGovSet.has(tgt) && !entrySet.has(tgt)) {
-        registerAuth(tgt, entrySet.has(cur) ? 'entry-link' : 'graph-link')
-        if (!visitedBfs.has(tgt) && MD_EXT_RE.test(tgt)) {
-          visitedBfs.add(tgt)
-          queue.push(tgt)
-        }
-      }
-    }
-  }
+  walkGraphFrom(entrySet, true)
+  walkGraphFrom([...registeredMap.keys()].filter((r) => MD_EXT_RE.test(r)), false)
 
   const registeredAuthority = [...registeredMap.values()].sort((a, b) => a.path.localeCompare(b.path))
   const transientOrArchived = [...transientSet].sort().map((path) => ({ path, kind: 'transient' }))
@@ -628,13 +602,8 @@ export function buildDocGraph(repoRoot, options = {}) {
       }
       outSet.add(lk.to)
       if (parsed.isThinStub || normalizeAuthorityStem(lk.to) === relStem) addPointerEdge(lk.from, lk.to)
-      if (lk.fragment && MD_EXT_RE.test(lk.to)) {
-        const slugs = getSlugs(lk.to)
-        const fragLow = lk.fragment.toLowerCase()
-        const fragDash = fragLow.replace(/_/g, '-').replace(/-{2,}/g, '-')
-        if (!slugs.has(fragLow) && !slugs.has(slugifyHeading(lk.fragment)) && !slugs.has(fragLow.replace(/-{2,}/g, '-')) && !slugs.has(fragDash)) {
-          brokenAnchors.push({ file: lk.from, line: lk.line, target: lk.raw, resolvedTarget: lk.to, fragment: lk.fragment })
-        }
+      if (lk.fragment && MD_EXT_RE.test(lk.to) && !matchesHeadingSlug(getSlugs(lk.to), lk.fragment)) {
+        brokenAnchors.push({ file: lk.from, line: lk.line, target: lk.raw, resolvedTarget: lk.to, fragment: lk.fragment })
       }
     }
     for (const br of parsed.backtickRefs) {
@@ -744,25 +713,11 @@ export function buildDocGraph(repoRoot, options = {}) {
 
   return {
     accounted: {
-      entry: acc.entry,
-      registeredAuthority: acc.registeredAuthority,
-      transientOrArchived: acc.transientOrArchived,
-      explicitNonGoverned: acc.explicitNonGoverned,
-      unaccounted: acc.unaccounted,
+      entry: acc.entry, registeredAuthority: acc.registeredAuthority, transientOrArchived: acc.transientOrArchived,
+      explicitNonGoverned: acc.explicitNonGoverned, unaccounted: acc.unaccounted,
     },
-    docs,
-    markdownDocs,
-    nonMarkdownDocs,
-    featureMap,
-    unaccountedDocs: acc.unaccounted,
-    duplicateGroups,
-    brokenLinks,
-    brokenAnchors,
-    anchorWarnings,
-    cycles,
-    redirectChains,
-    entryDivergence,
-    orphans,
+    docs, markdownDocs, nonMarkdownDocs, featureMap, unaccountedDocs: acc.unaccounted,
+    duplicateGroups, brokenLinks, brokenAnchors, anchorWarnings, cycles, redirectChains, entryDivergence, orphans,
     edges: allEdges,
   }
 }

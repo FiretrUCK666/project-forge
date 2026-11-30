@@ -12,6 +12,7 @@ export const AGENTS_MAX_BYTES = 30720
 export const AGENTS_COMPACT_RECOMMENDED_BYTES = 24576
 export const AGENTS_WARN_BYTES = AGENTS_COMPACT_RECOMMENDED_BYTES
 export const AGENTS_MANAGED_MAX_BYTES = AGENTS_WARN_BYTES
+export const AGENTS_MANAGED_WARN_BYTES = 22 * 1024
 export const KIT_SKILL_WARN_BYTES = 14 * 1024
 export const KIT_SKILL_MAX_BYTES = 16 * 1024
 /** 受管套件清单相对路径（全仓单源）。 */
@@ -28,7 +29,93 @@ export const USER_FILL_REGION_IDS = Object.freeze(new Set([
   '取舍',
 ]))
 
-const AGENTS_REGION_MARK_RE = /^\s*<!--\s*project-forge:\s*(begin|end)\s+(.+?)\s*-->\s*$/
+const MARKER_NS_DEFAULT = 'project-forge'
+const MARKER_KIND_RE = /^(generated|begin|end|fill)\b\s*([\s\S]*)$/
+
+function escapeNsRe(ns) {
+  return String(ns ?? MARKER_NS_DEFAULT).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** `begin`/`end` 正文解析：剥离可选的 `customized` 后缀（全仓唯一实现）。 */
+export function parseBeginMark(rest) {
+  const text = String(rest ?? '').trim()
+  const m = /^(.*?)\s+customized$/.exec(text)
+  if (m === null) return { id: text, customized: false }
+  return { id: m[1].trim(), customized: true }
+}
+
+/** 判断单行是否属于行内代码反引号包裹的标记示例（防误判正文示例为真实标记）。 */
+export function isInlineMarkerExample(line, ns = MARKER_NS_DEFAULT) {
+  const s = String(line ?? '')
+  if (!s.includes('`')) return false
+  const nsRe = escapeNsRe(ns)
+  return /`[^`]*<!--|<!--[^>]*-->`/.test(s) || new RegExp(`\`[^\`]*#\\s*${nsRe}:`).test(s)
+}
+
+/** 单行提取标记正文（支持 HTML 注释与 YAML `#` 注释）；非标记行返回 `undefined`。 */
+export function extractMarkerBody(line, ns = MARKER_NS_DEFAULT) {
+  const s = String(line ?? '')
+  const nsRe = escapeNsRe(ns)
+  const html = new RegExp(`^\\s*<!--\\s*${nsRe}:\\s*([\\s\\S]*?)\\s*-->\\s*$`).exec(s)
+  if (html) return html[1].trim()
+  const hash = new RegExp(`^\\s*#\\s*${nsRe}:\\s*(.*?)\\s*$`).exec(s)
+  if (hash) return hash[1].trim()
+  return undefined
+}
+
+/** 解析单行受管标记为结构化记录 `{ body, kind, id, what, customized }`；非合法标记返回 `null`。 */
+export function parseMarkerLine(line, ns = MARKER_NS_DEFAULT) {
+  if (isInlineMarkerExample(line, ns)) return null
+  const body = extractMarkerBody(line, ns)
+  if (body === undefined) return null
+  const m = MARKER_KIND_RE.exec(body)
+  if (!m) return null
+  const kind = m[1]
+  const rest = m[2].trim()
+  if (kind === 'begin' || kind === 'end') {
+    const parsed = parseBeginMark(rest)
+    return { body, kind, rawId: rest, id: parsed.id, customized: parsed.customized, what: undefined }
+  }
+  return { body, kind, rawId: undefined, id: undefined, customized: false, what: kind === 'fill' ? rest : undefined }
+}
+
+/**
+ * 单源扫描文档全部受管标记与 `begin`/`end` 配对区间（跳过围栏代码块与行内反引号示例，兼容 `customized` 后缀）。
+ */
+export function scanManagedMarkers(text, { ns = MARKER_NS_DEFAULT } = {}) {
+  const raw = String(text ?? '').replace(/\r\n/g, '\n')
+  const scanned = scanLines(raw)
+  const markers = []
+  const regions = []
+  const broken = []
+  const open = new Map()
+  for (const info of scanned) {
+    if (info.inFence) continue
+    const parsed = parseMarkerLine(info.line, ns)
+    if (!parsed) continue
+    markers.push({
+      body: parsed.body,
+      kind: parsed.kind,
+      id: parsed.kind === 'begin' || parsed.kind === 'end' ? parsed.rawId : undefined,
+      parsedId: parsed.id,
+      customized: parsed.customized,
+      what: parsed.what,
+      line: info.index + 1,
+      index: info.index,
+    })
+    if (parsed.kind === 'begin') {
+      if (open.has(parsed.id)) broken.push(parsed.id)
+      open.set(parsed.id, { index: info.index, customized: parsed.customized })
+    } else if (parsed.kind === 'end') {
+      const opened = open.get(parsed.id)
+      if (opened === undefined) { broken.push(parsed.id); continue }
+      open.delete(parsed.id)
+      regions.push({ id: parsed.id, start: opened.index, end: info.index, customized: opened.customized })
+    }
+  }
+  for (const id of open.keys()) broken.push(id)
+  return { markers, regions, broken, lines: raw.split('\n') }
+}
 
 /**
  * 单源计量 `AGENTS.md` 总字节、纯工具托管区字节、用户填充/定制区间字节与受管区外实质手写字节（供 protocol.mjs、govern-docs.mjs、edit-gate.mjs 与 workflow-helpers.mjs 共用）。
@@ -37,35 +124,17 @@ const AGENTS_REGION_MARK_RE = /^\s*<!--\s*project-forge:\s*(begin|end)\s+(.+?)\s
 export function measureAgentsManagedBreakdown(text) {
   const raw = String(text ?? '').replace(/\r\n/g, '\n')
   const bytes = Buffer.byteLength(raw, 'utf8')
-  const scanned = scanLines(raw)
-  const lines = raw.split('\n')
+  const { regions, lines } = scanManagedMarkers(raw)
   const inRegion = new Uint8Array(lines.length)
-  const open = new Map()
   let managedBytes = 0
   let userFillBytes = 0
-  for (const info of scanned) {
-    if (info.inFence) continue
-    if (info.line.includes('`') && /`[^`]*<!--|<!--[^>]*-->`/.test(info.line)) continue
-    const m = AGENTS_REGION_MARK_RE.exec(info.line)
-    if (!m) continue
-    const kind = m[1]
-    const rest = m[2].trim()
-    const custMatch = /^(.*?)\s+customized$/.exec(rest)
-    const id = custMatch ? custMatch[1].trim() : rest
-    const customized = Boolean(custMatch)
-    if (kind === 'begin') {
-      open.set(id, { index: info.index, customized })
-    } else if (kind === 'end') {
-      const opened = open.get(id)
-      if (!opened) continue
-      open.delete(id)
-      for (let idx = opened.index; idx <= info.index; idx += 1) inRegion[idx] = 1
-      const segBytes = Buffer.byteLength(lines.slice(opened.index, info.index + 1).join('\n'), 'utf8')
-      if (opened.customized || USER_FILL_REGION_IDS.has(id)) {
-        userFillBytes += segBytes
-      } else {
-        managedBytes += segBytes
-      }
+  for (const reg of regions) {
+    for (let idx = reg.start; idx <= reg.end; idx += 1) inRegion[idx] = 1
+    const segBytes = Buffer.byteLength(lines.slice(reg.start, reg.end + 1).join('\n'), 'utf8')
+    if (reg.customized || USER_FILL_REGION_IDS.has(reg.id)) {
+      userFillBytes += segBytes
+    } else {
+      managedBytes += segBytes
     }
   }
   const unmanagedLines = []
@@ -88,6 +157,53 @@ export function measureAgentsManagedBreakdown(text) {
   const unmanagedBytes = unmanagedLines.length > 0 ? Buffer.byteLength(unmanagedLines.join('\n'), 'utf8') : 0
   const customBytes = Math.max(0, bytes - managedBytes)
   return { bytes, managedBytes, customBytes, userFillBytes, unmanagedBytes }
+}
+
+/**
+ * 全仓单源 `AGENTS.md` 三分体积评估（严格单调，保 E11 brownfield 无损契约）：
+ * - `managedBytes > 24576B` -> `critical` / `managed-over-24kb`
+ * - `managedBytes` 处于 `[22528B, 24576B]` -> `medium` / `managed-near-24kb`
+ * - `managedBytes < 22528B` 且 `bytes > 30720B` -> `info` / `total-over-30kb-brownfield`
+ * - `managedBytes < 22528B` 且 `bytes` 处于 `(24576B, 30720B]` -> `info` / `total-near-30kb`
+ * - 其余 -> `ok` / `ok`
+ */
+export function assessAgentsBudget(text) {
+  const { bytes, managedBytes, customBytes, userFillBytes, unmanagedBytes } = measureAgentsManagedBreakdown(text)
+  const totalOversize = bytes > AGENTS_MAX_BYTES
+  const managedOversize = managedBytes > AGENTS_MANAGED_MAX_BYTES
+  const managedNearLimit = !managedOversize && managedBytes >= AGENTS_MANAGED_WARN_BYTES
+  const brownfieldOversize = !managedOversize && totalOversize && unmanagedBytes > 0
+  const customOversize = !managedOversize && totalOversize
+  let level = 'ok'
+  let code = 'ok'
+  if (managedOversize) {
+    level = 'critical'
+    code = 'managed-over-24kb'
+  } else if (managedNearLimit) {
+    level = 'medium'
+    code = 'managed-near-24kb'
+  } else if (totalOversize) {
+    level = 'info'
+    code = 'total-over-30kb-brownfield'
+  } else if (bytes > AGENTS_MANAGED_MAX_BYTES) {
+    level = 'info'
+    code = 'total-near-30kb'
+  }
+  return {
+    level,
+    code,
+    bytes,
+    managedBytes,
+    customBytes,
+    userFillBytes,
+    unmanagedBytes,
+    totalOversize,
+    managedOversize,
+    customOversize,
+    brownfieldOversize,
+    oversize: managedOversize,
+    warn: managedNearLimit,
+  }
 }
 
 /** 判定根 `AGENTS.md` 超 30KB 时的只减不增棘轮状态（首接仅查 `unmanagedBytes`，日常查 `userFillBytes + unmanagedBytes`）。 */
@@ -201,7 +317,7 @@ export const NON_RUNTIME_SEGMENT_NAMES = Object.freeze(new Set([
  * - 隐藏点目录采用通用宿主中性规则（排除所有非 `.github` 的隐藏父目录），绝不硬编码特定 AI 宿主名；
  * - `preserveUserExtensions: true` 时放行用户自定义 `.agents/skills/<custom>/` 与 `USER_EXTENSION_SLOTS`。
  */
-export function isNonRuntimeArtifactPath(rel, { preserveUserExtensions = false } = {}) {
+export function isNonRuntimeArtifactPath(rel, { preserveUserExtensions = false, ignoreDocsAndFixtures = true } = {}) {
   const raw = normalizeRelPath(rel)
   if (!raw) return false
   const isExplicitDir = raw.endsWith('/')
@@ -211,6 +327,7 @@ export function isNonRuntimeArtifactPath(rel, { preserveUserExtensions = false }
   if (isToolOwnedPath(p)) return true
 
   if (p === '.github/workflows' || p.startsWith('.github/workflows/')) {
+    if (!ignoreDocsAndFixtures) return false
     const tailSegs = p.slice('.github/workflows'.length).split('/').filter(Boolean)
     return tailSegs.some((s) => NON_RUNTIME_SEGMENT_NAMES.has(s.toLowerCase()))
   }
@@ -233,11 +350,12 @@ export function isNonRuntimeArtifactPath(rel, { preserveUserExtensions = false }
       if (segs[i + 1]?.toLowerCase() === 'actions') return true
       continue
     }
-    if (seg.startsWith('.') && seg.length > 1) return true
-    if (NON_RUNTIME_SEGMENT_NAMES.has(low)) return true
+    if (seg.startsWith('.') && seg.length > 1 && seg !== '..') return true
+    if (ignoreDocsAndFixtures && NON_RUNTIME_SEGMENT_NAMES.has(low)) return true
   }
 
   const last = segs[segs.length - 1]?.toLowerCase() ?? ''
-  if (NON_RUNTIME_HIDDEN_DIRS.has(last) || NON_RUNTIME_SEGMENT_NAMES.has(last)) return true
+  if (NON_RUNTIME_HIDDEN_DIRS.has(last)) return true
+  if (ignoreDocsAndFixtures && NON_RUNTIME_SEGMENT_NAMES.has(last)) return true
   return false
 }

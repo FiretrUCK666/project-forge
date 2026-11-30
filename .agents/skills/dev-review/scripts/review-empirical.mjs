@@ -668,7 +668,7 @@ export async function handleCheckFault(ctx) {
       })
     }
     const diffCheck = await gitRun(reviewRoot, ['diff', '--unified=0', 'HEAD'])
-    const untrackedCode = dirtyEntries.filter((e) => e.xy === '??').map((e) => e.file).filter((f) => /\.(?:mjs|cjs|js|ts|tsx|jsx|vue|svelte|py|go|rs|java|kt|kts|rb|php|cs|c|cc|cpp|h|hpp|swift|dart|sh|bash|ps1)$/i.test(f))
+    const untrackedCode = dirtyEntries.filter((e) => e.xy === '??').map((e) => e.file).filter((f) => CODE_EXT_RE.test(f))
     const mut = hasExecutableCodeMutation(diffCheck.ok ? diffCheck.stdout : '', untrackedCode)
     if (!mut.hasMutation) {
       const msg = 'BLOCKED_FAULT_INJECTION_NOOP: 故障注入 diff 仅含注释、空白或非可执行变更，禁止以空故障绕过故障注入门禁。'

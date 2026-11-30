@@ -22,7 +22,8 @@ export const INJECTIONS_CORE = [
   {
     id: 'I3',
     what: '受管区间的 customized 标记失效',
-    file: 'scripts/lib/protocol.mjs',
+    file: 'kit/skills/lib/tool-owned.mjs',
+    alsoDropIn: ['.agents/skills/lib/tool-owned.mjs'],
     from: '  return { id: m[1].trim(), customized: true }',
     to: '  return { id: m[1].trim(), customized: false }',
     expect: 'customized',
@@ -301,9 +302,10 @@ export const INJECTIONS_CORE = [
   },
   {
     id: 'I24',
-    what: '关闭 protocol.mjs measureAgentsBytes 24576 字节受管区上限阻断门禁',
-    file: 'scripts/lib/protocol.mjs',
-    from: '  const managedOversize = managedBytes > _AGENTS_MANAGED_MAX_BYTES',
+    what: '关闭 tool-owned.mjs assessAgentsBudget 24576 字节受管区上限阻断门禁',
+    file: 'kit/skills/lib/tool-owned.mjs',
+    alsoDropIn: ['.agents/skills/lib/tool-owned.mjs'],
+    from: '  const managedOversize = managedBytes > AGENTS_MANAGED_MAX_BYTES',
     to: '  const managedOversize = false',
     expect: '24576',
     domain: 'claims',

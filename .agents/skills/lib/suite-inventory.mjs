@@ -4,9 +4,11 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），供 dev-govern/govern-tests.mjs 与 dev-iterate/iterate.mjs 共用。
  */
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
 
+import { isTestCommandIntent } from './command-lex.mjs'
+import { SCRIPT_EXT_RE } from './ecosystem-registry.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe, updateFeatureMapTestRefs } from './feature-map.mjs'
 import { posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import {
@@ -30,19 +32,8 @@ export {
 const PRIORITY_SCRIPT_HINTS = ['test', 'spec', 'e2e', 'lint', 'check', 'type', 'build', 'verify', 'ci']
 const JUST_RECIPE_RE = /^@?([A-Za-z_][A-Za-z0-9_-]*)(?:\s+[^:\n]*)?:(?!=)/gm
 
-function readUtf8FileSafe(absPath) {
-  if (!existsSync(absPath)) return null
-  try {
-    const buf = readFileSync(absPath)
-    if (buf.subarray(0, 4096).includes(0)) return null
-    return buf.toString('utf8').replace(/\r\n/g, '\n')
-  } catch {
-    return null
-  }
-}
-
 export function collectMakefileTargets(repoRoot) {
-  const text = readUtf8FileSafe(join(repoRoot, 'Makefile'))
+  const text = readTextSafe(join(repoRoot, 'Makefile'), null)
   if (!text) return { targets: [], recipes: new Map() }
   const targets = []
   const recipes = new Map()
@@ -66,7 +57,7 @@ export function collectMakefileTargets(repoRoot) {
 
 export function collectJustfileRecipes(repoRoot) {
   for (const name of ['justfile', 'Justfile', '.justfile']) {
-    const text = readUtf8FileSafe(join(repoRoot, name))
+    const text = readTextSafe(join(repoRoot, name), null)
     if (!text) continue
     const list = []
     for (const m of text.matchAll(JUST_RECIPE_RE)) {
@@ -194,7 +185,7 @@ export function collectConfiguredTestEntries(repoRoot, files, expandedCommands) 
 
   for (const rawCmd of expandedCommands ?? []) {
     const cmd = String(rawCmd ?? '').trim()
-    if (!cmd || /no test specified/i.test(cmd)) continue
+    if (!cmd || /no test specified/i.test(cmd) || !isTestCommandIntent(cmd)) continue
     if (runnerRe.test(cmd)) hasExecutableRunner = true
     for (const tok of cmd.split(/[\s"'`;|&()]+/)) {
       const clean = posixPath(tok).replace(/^\.\//, '')
@@ -235,7 +226,7 @@ export function collectTestInventory(repoRoot, files, testFiles, ciSteps, ciConf
   if (justRecipes.length > 0) definedScripts.justfile = justRecipes
 
   const scriptsDirFiles = (files ?? [])
-    .filter((f) => f.rel.startsWith('scripts/') && /\.(?:sh|py|mjs|cjs|js|ts|ps1)$/i.test(f.name))
+    .filter((f) => f.rel.startsWith('scripts/') && SCRIPT_EXT_RE.test(f.name))
     .map((f) => f.rel)
     .slice(0, 25)
   if (scriptsDirFiles.length > 0) definedScripts.scriptsDir = scriptsDirFiles

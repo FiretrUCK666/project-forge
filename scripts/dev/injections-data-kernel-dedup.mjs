@@ -17,8 +17,8 @@ export const INJECTIONS_KERNEL_DEDUP = [
     what: 'static-gates.mjs: countTextLines 漏剥离末尾换行空行',
     file: 'kit/skills/lib/static-gates.mjs',
     alsoDropIn: ['.agents/skills/lib/static-gates.mjs'],
-    from: "  const lines = normalized.split('\\n')\n  if (lines[lines.length - 1] === '') lines.pop()\n  return lines.length",
-    to: "  return normalized.split('\\n').length",
+    from: '  if (src.charCodeAt(src.length - 1) === 10) count -= 1',
+    to: '  if (false) count -= 1',
     expect: 'C1：countTextLines 799/800 行边界语义对等',
   },
   {

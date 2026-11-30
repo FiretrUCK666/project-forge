@@ -17,7 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } 
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
-import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
+import { emitOut, flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import {
   computeFeatureFingerprint, ensureTaskScratchDir, evaluateToolStaleness,
@@ -158,11 +158,6 @@ export function extractPfArtifactsFromStdout(stdout, workRoot) {
     }
   }
   return out
-}
-
-function emitOut(opts, payload, lines) {
-  if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-  else process.stdout.write(`${lines.join('\n')}\n`)
 }
 
 export async function handleCreate(opts, roots) {

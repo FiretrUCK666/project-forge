@@ -5,6 +5,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块与 kit/skills/lib/）。
  */
 
+import { REPO_PATH_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
@@ -17,7 +18,6 @@ import { addFinding, readTextStrictInfo } from './govern-checks.mjs'
 
 export { markdownTargetExists }
 
-const REPO_PATH_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|ps1|rs|go|java|kt|cs|json|ya?ml|toml|lock|txt|cfg|ini|md)$/i
 const CONTAINER_ABS_PATH_RE = /^\/(?:app|etc|var|usr|opt|tmp|proc)(?:\/|$)/i
 const CLASSPATH_URI_RE = /^classpath\*?:/i
 

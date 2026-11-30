@@ -170,15 +170,22 @@ export const GATE_CI_PERM_WRITE_RE = /\b(?:contents|id-token|packages|security-e
 export const GATE_SHELL_BYPASS_RE = /(?:^|[\s;|&"'])\|\|\s*true(?:\s|$|["';&|])/
 
 /**
- * 统计文本行数：统一将 CRLF 转为 LF 并剥离末尾换行产生的空行，保证 799/800 行边界口径在全仓一致。
+ * 统计文本行数（单源高效实现，免数组分配）：兼容 LF/CRLF 并剥离末尾换行空行，保证 799/800 行边界口径一致。
  */
 export function countTextLines(text) {
-  const normalized = String(text ?? '').replace(/\r\n/g, '\n')
-  if (normalized === '') return 0
-  const lines = normalized.split('\n')
-  if (lines[lines.length - 1] === '') lines.pop()
-  return lines.length
+  const src = String(text ?? '')
+  if (src === '') return 0
+  let count = 1
+  let idx = src.indexOf('\n')
+  while (idx !== -1) {
+    count += 1
+    idx = src.indexOf('\n', idx + 1)
+  }
+  if (src.charCodeAt(src.length - 1) === 10) count -= 1
+  return count
 }
+
+export const countLinesFast = countTextLines
 
 export { extractImportsForArch, parseArchRuleItem, resolveGoModules, resolveWorkspaceImportContext }
 

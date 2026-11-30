@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 
-import { flushAndExit, assertNoAsciiControlChars, parseStandardCli, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { flushAndExit, assertNoAsciiControlChars, parseStandardCli, printNextStep, splitCsv as parseCsvList, withNextSteps } from '../../lib/cli.mjs'
 import { isMainModule, resolveRepoRoots, sha256Text, withFileLock } from '../../lib/git.mjs'
 import { stripPfStateTags } from '../../lib/github-client.mjs'
 import {
@@ -30,11 +30,6 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { inspectWorkspace } from './flow-inspect.mjs'
 
 export { evaluateIntakeTriage, isApprovedInternalPlan, readIntakeRecord, writeIntakeRecord }
-
-function parseCsvList(raw) {
-  if (!raw) return []
-  return String(raw).split(',').map((s) => s.trim()).filter(Boolean)
-}
 
 function readRationaleText(mainRoot, opts = {}) {
   const fileArg = opts['rationale-file'] ?? opts.rationaleFile

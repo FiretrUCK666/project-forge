@@ -180,15 +180,10 @@ export function repoPath(value) {
   return /^[^/\s]+\/[^/\s]+$/.test(s) ? s : undefined
 }
 
-export { flushAndExit } from '../../kit/skills/lib/cli.mjs'
+import { flushAndExit, quoteCliArg } from '../../kit/skills/lib/cli.mjs'
+export { flushAndExit, quoteCliArg }
 
 const ENGINE_SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..').replace(/\\/g, '/')
-
-/** 按需为含空白的 CLI 参数加双引号。 */
-export function quoteCliArg(value) {
-  const s = String(value ?? '')
-  return /\s/.test(s) ? `"${s}"` : s
-}
 
 /** 解析本 skill 引擎脚本的绝对路径（POSIX 斜杠，含空格自动加双引号）。 */
 export function resolveEngineScript(fileName) {

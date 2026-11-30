@@ -385,7 +385,7 @@ export function platformHttpRequest({
   })
 }
 
-function defaultSleep(ms) {
+export function defaultSleep(ms) {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
 }
 

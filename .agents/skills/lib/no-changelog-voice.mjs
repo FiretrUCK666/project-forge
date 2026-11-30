@@ -30,6 +30,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { CODE_EXT_RE } from './ecosystem-registry.mjs'
 import { readTextSafe } from './git.mjs'
 import { buildLexedViews } from './static-gates-lexer.mjs'
 
@@ -59,7 +60,7 @@ const CHANGELOG_PRECHECK_RE = new RegExp(
 /** 同一行里出现这些，说明是在做新旧对照。 */
 const CONTRAST = /(?:现在|改成|换成|改为|变成)/
 
-const CODE_FILE_EXT_RE = /\.(m?[jt]sx?|cjs|py|rs|go|java|kt|kts|cs|c|cc|cpp|cxx|h|hpp|swift|dart|rb|php|sh|bash|ps1)$/i
+const CODE_FILE_EXT_RE = CODE_EXT_RE
 
 /** 文档里本来就该出现这些词的场景：讲现状的章节标题、引用原文、规则条文本身。 */
 const LEGIT_LINE = [
@@ -86,7 +87,7 @@ export function findChangelogVoice(text, opts = {}) {
   const codeMatch = CODE_FILE_EXT_RE.exec(fileRel)
   const rawLines = raw.split('\n')
   const scanLines = codeMatch
-    ? buildLexedViews(raw, codeMatch[1].toLowerCase()).commentLines
+    ? buildLexedViews(raw, codeMatch[0].slice(1).toLowerCase()).commentLines
     : rawLines
 
   for (let i = 0; i < scanLines.length; i += 1) {

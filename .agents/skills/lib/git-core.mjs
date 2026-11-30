@@ -11,6 +11,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { execSafe, withFileLock, withFileLockSync } from './exec.mjs'
+export { BROAD_CODE_EXT_RE, CODE_EXT_RE, ECO_BY_EXT } from './ecosystem-registry.mjs'
 
 export const LIKELY_DEFAULT_BRANCHES = Object.freeze([
   'main', 'master', 'trunk', 'develop', 'default', 'development',
@@ -67,6 +68,33 @@ let atomicCounter = 0
 /** 路径统一归一化为正斜杠，避免跨平台集合比对失配。 */
 export function posixPath(p) {
   return String(p ?? '').replace(/\\/g, '/')
+}
+
+/** 单源相对路径归一：转 POSIX 斜杠、去首尾空白与前导 `./`、`/`。 */
+export function normRel(p) {
+  return posixPath(String(p ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
+}
+
+/** 单源字符串数组去重与去空白（保序）。 */
+export function uniqStrings(arr) {
+  const out = []
+  const seen = new Set()
+  for (const item of Array.isArray(arr) ? arr : []) {
+    const s = String(item ?? '').trim()
+    if (s && !seen.has(s)) { seen.add(s); out.push(s) }
+  }
+  return out
+}
+
+/** 单源判定 Buffer 是否为合法 UTF-8 文本（无前 8KB NUL 字节且严格 UTF-8 可解码）。 */
+export function isTextBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.subarray(0, 8192).includes(0)) return false
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function getHomeMarkers() {
@@ -394,9 +422,6 @@ export function unescapeGitPath(rawPath) {
   }
   return posixPath(Buffer.from(bytes).toString('utf8'))
 }
-
-export const CODE_EXT_RE = /\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx|vue|svelte|py|rs|go|java|kt|kts|rb|php|cs|fs|c|cc|cpp|h|hpp|swift|dart|sh|bash|ps1)$/i
-export const BROAD_CODE_EXT_RE = /\.(?:js|mjs|cjs|mts|cts|ts|tsx|jsx|vue|svelte|astro|py|rs|go|java|kt|kts|scala|groovy|c|cc|cpp|cxx|h|hpp|m|mm|cs|fs|rb|php|sh|bash|zsh|ps1|psm1|lua|r|swift|dart|ex|exs|clj|hs|erl|jl|zig|nim|sol|sql|proto)$/i
 
 export function matchGlob(filePath, pattern) {
   const f = posixPath(filePath).replace(/^\.\//, '').replace(/^\/+/, '')

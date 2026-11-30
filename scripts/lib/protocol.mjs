@@ -49,27 +49,33 @@ export {
 } from '../../kit/skills/lib/verdict.mjs'
 
 import {
-  AGENTS_MANAGED_MAX_BYTES as _AGENTS_MANAGED_MAX_BYTES,
-  AGENTS_MAX_BYTES as _AGENTS_MAX_BYTES,
-  AGENTS_WARN_BYTES as _AGENTS_WARN_BYTES,
-  measureAgentsManagedBreakdown,
+  assessAgentsBudget,
+  extractMarkerBody,
+  isInlineMarkerExample,
+  parseBeginMark,
+  scanManagedMarkers,
 } from '../../kit/skills/lib/tool-owned.mjs'
 
 export {
   AGENTS_COMPACT_RECOMMENDED_BYTES,
   AGENTS_MANAGED_MAX_BYTES,
+  AGENTS_MANAGED_WARN_BYTES,
   AGENTS_MAX_BYTES,
   AGENTS_WARN_BYTES,
   KIT_SKILL_MAX_BYTES,
   KIT_SKILL_WARN_BYTES,
   USER_FILL_REGION_IDS,
+  assessAgentsBudget,
   hasRealContent,
   isToolOwnedPath,
   isToolSkeletonFile,
   isUserExtensionSlot,
   measureAgentsManagedBreakdown,
   normalizeRelPath,
+  parseBeginMark,
+  parseMarkerLine,
   projectOwnedPaths,
+  scanManagedMarkers,
   TOOL_OWNED_PREFIXES,
   TOOL_SKELETON_FILES,
   USER_EXTENSION_SLOTS,
@@ -92,12 +98,6 @@ export const NS = 'project-forge'
  * 抄一遍的后果是「加了一类但解析不认」，而它不会有任何报错——那一类标记会被静默忽略。
  */
 export const MARKER_KINDS = Object.freeze(['generated', 'begin', 'end', 'fill'])
-
-/** 按 `MARKER_KINDS` 拼出的「标记正文开头」正则。加一类只需要改上面那个数组。 */
-const MARKER_KIND_RE = new RegExp(`^(${MARKER_KINDS.join('|')})\\b\\s*([\\s\\S]*)$`)
-
-/** 转义成正则字面量，供下面按 `NS` 拼出的两条解析正则使用。 */
-const NS_RE = NS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** 旧版留下的标记。只用于报告，不解释、不生成。 */
 export const LEGACY_MARKERS = Object.freeze([
@@ -126,176 +126,46 @@ export function markerSyntaxFor(file) {
   return null
 }
 
-/** 从一行里取出标记正文；不是标记行返回 undefined。 */
+/** 从一行里取出标记正文；不是标记行返回 undefined（委托 `tool-owned.mjs` 单源）。 */
 export function markerBodyOf(line) {
-  const html = new RegExp(`^\\s*<!--\\s*${NS_RE}:\\s*([\\s\\S]*?)\\s*-->\\s*$`).exec(line)
-  if (html) return html[1].trim()
-  const hash = new RegExp(`^\\s*#\\s*${NS_RE}:\\s*(.*?)\\s*$`).exec(line)
-  if (hash) return hash[1].trim()
-  return undefined
+  return extractMarkerBody(line, NS)
 }
 
-/**
- * 解析一份文本里的全部标记，返回按行号排列的记录。
- *
- * 每条形如 `{ body, kind, id, what, line, index }`：`line` 是从 1 开始的行号，`index`
- * 是从 0 开始的行下标。`kind` 为 `begin`/`end` 时 `id` 是节名，为 `fill` 时 `what` 是待填内容。
- *
- * **代码围栏里的东西不算标记。** 一份文档可能正当地引用标记的写法（`references/handoff.md`
- * 就要解释它长什么样），那些示例是**内容**，不是 markup。把它们当成真标记的后果很具体：
- * 一份写在代码块里的示例会让「交棒」永远判不干净，而用户看到的是「这里还有痕迹」，
- * 却找不到任何能删的东西。
- *
- * ## 围栏判定只有一份实现
- *
- * 走 `markdown.scanLines`，不在这里手写状态机。手写那一版有两个具体错法，都实测过：
- *
- *   - **不校验闭合长度**：` ```` ` 开的块会被 ` ``` ` 关掉，于是围栏分界与读者看到的不一样，
- *     后面的正文被当成代码、或者代码被当成正文；
- *   - **不看行尾字符**：` ```js ` 这种带语言标记的起始行会被当成「闭合」，一开一关只隔一行，
- *     后面整段正文于是落到围栏「之外」——示例里的标记被当成真标记。
- *
- * 两处各写一份，同一个文件、同一种损坏会得到两个答案，而错的那一个通常是静默的。
- */
+/** 解析一份文本里的全部标记（委托 `tool-owned.mjs:scanManagedMarkers` 单源，跳过围栏与行内反引号示例）。 */
 export function parseMarkers(text, file) {
   if (markerSyntaxFor(file) === null) return []
-  const out = []
-  for (const info of scanLines(String(text ?? '').replace(/\r\n/g, '\n'))) {
-    if (info.inFence) continue
-    const body = markerBodyOf(info.line)
-    if (body === undefined) continue
-    const m = MARKER_KIND_RE.exec(body)
-    if (!m) continue
-    const kind = m[1]
-    const rest = m[2].trim()
-    out.push({
-      body,
-      kind,
-      id: kind === 'begin' || kind === 'end' ? rest : undefined,
-      what: kind === 'fill' ? rest : undefined,
-      line: info.index + 1,
-      index: info.index,
-    })
-  }
-  return out
+  return scanManagedMarkers(text, { ns: NS }).markers.map((m) => ({
+    body: m.body,
+    kind: m.kind,
+    id: m.id,
+    what: m.what,
+    line: m.line,
+    index: m.index,
+  }))
 }
 
-/**
- * 剥掉所有标记行，其余字节一个不动。
- *
- * 用于 `--clean`：围栏之外、又不是行内举例的标记行**全部**去掉——`generated`、`fill`、
- * `begin`、`end` 一视同仁。这么做是因为 `--clean` 的承诺是「把痕迹清干净」：
- * 留下孤零零的 begin/end 等于把「受脚本托管的配对标记」写进用户文件，
- * 而配对关系已经随命令一起消失了。**配对判断不在这一步**——那是 compose 的事，
- * 它比这里更清楚该留下哪一段正文。
- *
- * **围栏里的与行内反引号里的都不碰。** 这条不是洁癖：一份文档完全可能**正当地把标记
- * 写进示例**（`references/handoff.md` 就在讲它长什么样，README 里也会举一个填好的样子）。
- * 把那些一起剥掉，等于替使用者删掉了他自己的正文——而命令还报「已剥掉全部标记」。
- * 行内反引号那一档同理：`<!-- project-forge: begin X -->` 写在行内当例子，也是内容。
- */
+/** 剥掉所有围栏外、非行内举例的标记行，其余字节不动。 */
 export function stripMarkers(text, file) {
   if (markerSyntaxFor(file) === null) return text
   const source = String(text ?? '')
   const eol = source.includes('\r\n') ? '\r\n' : '\n'
   const kept = scanLines(source.replace(/\r\n/g, '\n'))
-    // 只删「围栏之外、又不是行内举例」的标记行。围栏本身与围栏里的内容原样留下——
-    // 围栏是结构的骨架，删掉它等于把这门示例变成正文。
-    .filter((info) => info.inFence || insideInlineCode(info.line)
+    .filter((info) => info.inFence || isInlineMarkerExample(info.line, NS)
       || markerBodyOf(info.line) === undefined)
     .map((info) => info.raw)
   return kept.join(eol)
 }
 
-/**
- * 这一行里，紧贴行首/行尾的标记是不是被反引号包着。
- *
- * 判据刻意放松：只要这一行**同时含有**反引号与标记，就当成「举例」而不剥。
- * 收紧一点（精确配对反引号区间、判断标记落在哪一对之间）当然做得到，但那需要一套
- * 行内代码解析器；而这里要防的是「把示例当标记删掉」，误判的代价只是**少删一行**
- * ——用户看到它还留着，手工删掉即可。反过来误删是**删掉正文**，不可逆。
- * 两个方向的代价不对称，所以选宽松的那一侧。
- */
-function insideInlineCode(line) {
-  if (!line.includes('`')) return false
-  return new RegExp('`[^`]*<!--|<!--[^>]*-->`').test(line)
-    || new RegExp('`[^`]*#\\s*' + NS_RE + ':').test(line)
-}
-
-/**
- * 找出文本里的 `begin <id>` / `end <id>` 配对区间，返回 `[{ id, start, end, customized }]`。
- *
- * `start`/`end` 都是标记行本身的下标，**区间内容不含这两行**。配不上对的区间不返回，
- * 而是在 `broken` 里报出——半对锚点意味着文件被手工改坏了，此时正确动作是报出来让人看，
- * 不是猜一个位置去覆盖。
- *
- * ## `customized`：这一段归人了
- *
- * 模板里的受管区间分两种：**由事实推出来的**（命令、分支名、协作流程）与**要人写的**
- * （项目定位、关键不变量）。前者一个字节都不该跟模板不同，后者一旦填过就不该再动。
- *
- * 但还有第三种情况，它本来无处安放：**人把项目自己的规矩融合进了事实推出的那一段**。
- * 例如这个项目用 changesets 发版、用 GitFlow 切分支——模板那套默认话术对它是错的，
- * 而改写之后本该保留。用「有没有 `fill`」判不出来（那一节没有 fill），于是：
- *
- *   - 改写它 → `--check` 报漂移；
- *   - 不跑刷新 → 模板以后加的规则永远进不来；
- *   - 跑一次刷新 → 改写被冲掉。
- *
- * `begin <id> customized` 把这一段的归属明确成「人接管了」：刷新不碰、漂移不比、
- * 报告里点名。它的语义只有这一条，不引入新的标记类别——`end` 只按 id 配，
- * 不看这个 flag。
- */
+/** 找出文本里的 `begin <id>` / `end <id>` 配对区间，返回 `{ regions, broken }`（委托 `tool-owned.mjs` 单源）。 */
 export function markerRegions(text, file) {
-  const markers = parseMarkers(text, file)
-  const regions = []
-  const broken = []
-  const open = new Map()
-  for (const mark of markers) {
-    if (mark.kind === 'begin') {
-      const { id, customized } = parseBeginMark(mark.id)
-      if (open.has(id)) broken.push(id)
-      open.set(id, { index: mark.index, customized })
-    } else if (mark.kind === 'end') {
-      const { id } = parseBeginMark(mark.id)
-      const opened = open.get(id)
-      if (opened === undefined) { broken.push(id); continue }
-      open.delete(id)
-      regions.push({ id, start: opened.index, end: mark.index, customized: opened.customized })
-    }
-  }
-  for (const id of open.keys()) broken.push(id)
+  if (markerSyntaxFor(file) === null) return { regions: [], broken: [] }
+  const { regions, broken } = scanManagedMarkers(text, { ns: NS })
   return { regions, broken }
 }
 
-/** `begin` 那一行正文的解析：`<id>` 后面可以跟一个 `customized`。**只有这一处**。 */
-export function parseBeginMark(rest) {
-  const text = String(rest ?? '').trim()
-  const m = /^(.*?)\s+customized$/.exec(text)
-  if (m === null) return { id: text, customized: false }
-  return { id: m[1].trim(), customized: true }
-}
-
-/** 统一分解 `AGENTS.md` 受管区、用户填充区与受管外手写正文字节（单源供 survey/compose/review/govern 共享）。 */
+/** 统一分解 `AGENTS.md` 受管区、用户填充区与受管外手写正文字节（委托 `tool-owned.mjs:assessAgentsBudget` 单源）。 */
 export function measureAgentsBytes(text) {
-  const { bytes, managedBytes, customBytes, userFillBytes, unmanagedBytes } = measureAgentsManagedBreakdown(text)
-  const totalOversize = bytes > _AGENTS_MAX_BYTES
-  const managedOversize = managedBytes > _AGENTS_MANAGED_MAX_BYTES
-  const brownfieldOversize = !managedOversize && totalOversize && unmanagedBytes > 0
-  const customOversize = !managedOversize && totalOversize
-  return {
-    bytes,
-    managedBytes,
-    customBytes,
-    userFillBytes,
-    unmanagedBytes,
-    totalOversize,
-    managedOversize,
-    customOversize,
-    brownfieldOversize,
-    oversize: managedOversize,
-    warn: !managedOversize && managedBytes >= 22528,
-  }
+  return assessAgentsBudget(text)
 }
 
 /**

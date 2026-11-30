@@ -12,6 +12,7 @@ import * as protocol from './protocol.mjs'
 const { discoverKitSkills, hasRealContent } = protocol
 import { DEFAULT_KIT_SKILLS_DIR, discoverCustomSkillsWithMirrors, listCustomContainers } from '../../kit/skills/lib/skill-discovery.mjs'
 import { isManagedPlanDoc } from '../../kit/skills/lib/doc-frontmatter.mjs'
+import { CODE_SAFE_EXT_RE } from '../../kit/skills/lib/ecosystem-registry.mjs'
 import { scanLines } from '../../kit/skills/lib/markdown-scan.mjs'
 
 export { isManagedPlanDoc }
@@ -340,7 +341,7 @@ export function detectKit(root, { kitDir, rawFiles } = {}) {
   }
 }
 
-const TDD_SOURCE_PATH_EXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|mts|cts|py|go|rs|java|kt|kts|rb|php|cs|c|cpp|cc|h|hpp|m|mm|swift|sh|ps1|json|ya?ml|toml|sql|vue|svelte)$/i
+const TDD_SOURCE_PATH_EXT = CODE_SAFE_EXT_RE
 const TDD_IGNORED_PREFIXES = ['docs/', 'node_modules/', '.worktrees/', '.git/']
 const UNREGISTERED_SKIP_TOP_DIRS = new Set([
   ...SKIP_DIRS,

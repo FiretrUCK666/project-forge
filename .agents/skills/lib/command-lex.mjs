@@ -1,4 +1,6 @@
 
+import { SCRIPT_TOKEN_RE } from './ecosystem-registry.mjs'
+
 /** 段与段之间的分隔：`&&`、`||`、`;`、`|`、换行。`|` 要在 `||` 之后判，否则会切成两个空串。 */
 const SEGMENT_OPERATORS = ['&&', '||', ';', '|', '\n']
 
@@ -244,4 +246,44 @@ export function validateExecutableCommandShape(raw, { allowNone = true } = {}) {
     heads.push(head)
   }
   return { ok: true, isNone: false, segments, heads }
+}
+
+const TEST_RUNNER_INTENT_RE = /\b(?:node\s+--test|vitest|jest|mocha|ava|tap|bun\s+test|pytest|uv\s+run\s+pytest|poetry\s+run\s+pytest|python3?\s+-m\s+(?:pytest|unittest)|go\s+test|cargo\s+test|mvn\b[^\n]*\b(?:test|verify)|\.?\/?mvnw\b[^\n]*\b(?:test|verify)|gradle\b[^\n]*\b(?:test|check)|\.?\/?gradlew\b[^\n]*\b(?:test|check)|dotnet\s+test|swift\s+test|ctest|meson\s+test|dart\s+test|mix\s+test|bundle\s+exec\s+(?:rspec|rake\s+test)|phpunit|(?:make|just|task)\s+(?:test|tests|check|verify|spec|e2e))\b/i
+const NON_TEST_TOOL_HEADS = new Set([
+  'git', 'gh', 'curl', 'wget', 'tar', 'zip', 'unzip', 'mkdir', 'cp', 'mv', 'rm', 'echo', 'printf',
+  'docker', 'kubectl', 'helm', 'cmake', 'twine', 'vsce', 'chmod', 'chown', 'ln', 'touch', 'cat',
+])
+const NON_TEST_VERB_RE = /^(?:install|ci|build|compile|pack|package|bundle|publish|release|deploy|format|fmt|clean|setup|bootstrap|init|login|logout|push|pull|fetch|clone|archive|tag|upload|download)$/i
+const NON_TEST_SCRIPT_SEG_RE = /(?:^|[/_.-])(?:bundle|pack|package|install|uninstall|setup|bootstrap|welcome|onboard|release|publish|deploy|dist|build|compile|format|fmt|clean|migrate|seed|start|dev|serve|watch|postinstall|preinstall|prepare|upload|download|sign|notarize|archive)(?:[/_.-]|$)/i
+const TEST_SCRIPT_HINT_RE = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?)\/|(?:^|[/_.-])(?:test|tests|spec|specs|fixture|fixtures|verify|check|preflight|audit|gate|e2e|smoke|assert|lint|injection|parity|coverage|harness|bench)(?:[/_.-]|$)/i
+
+/**
+ * 判定一条命令是否表达真实测试/校验意图（供 `suite-inventory.mjs` 排除打包、安装、欢迎引导与发布脚本）。
+ */
+export function isTestCommandIntent(rawCmd) {
+  const cmd = String(rawCmd ?? '').trim()
+  if (!cmd || /no test specified/i.test(cmd)) return false
+  for (const seg of splitCommandSegments(cmd)) {
+    if (TEST_RUNNER_INTENT_RE.test(seg)) return true
+    const headRaw = commandHeadOf(seg)
+    if (!headRaw) continue
+    const head = commandNameOf(headRaw.replace(/^['"]|['"]$/g, '')).toLowerCase()
+    const verb = commandNameOf(String(commandVerbOf(seg) ?? '').replace(/^['"]|['"]$/g, '')).toLowerCase()
+    if (NON_TEST_TOOL_HEADS.has(head)) continue
+    if (/^(?:npm|pnpm|yarn|bun|pip|pip3|uv|poetry|cargo|go|dotnet|composer|bundle)$/.test(head) && NON_TEST_VERB_RE.test(verb)) {
+      continue
+    }
+    const hasVerifyFlag = /(?:^|\s)--(?:test|check|verify|lint|audit)\b/i.test(seg)
+    const tokens = seg.split(/[\s"'`;|&()]+/).map((t) => t.replace(/^\.\//, '')).filter(Boolean)
+    const scriptTokens = tokens.filter((t) => !t.startsWith('-') && SCRIPT_TOKEN_RE.test(t))
+    if (scriptTokens.length > 0) {
+      const anyTestScript = scriptTokens.some((t) => TEST_SCRIPT_HINT_RE.test(t))
+      if (anyTestScript || hasVerifyFlag) return true
+      const allNonTestScripts = scriptTokens.every((t) => NON_TEST_SCRIPT_SEG_RE.test(t))
+      if (allNonTestScripts) continue
+      return true
+    }
+    if (TEST_SCRIPT_HINT_RE.test(head) || TEST_SCRIPT_HINT_RE.test(verb) || hasVerifyFlag) return true
+  }
+  return false
 }

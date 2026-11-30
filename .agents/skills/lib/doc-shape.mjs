@@ -12,6 +12,7 @@ import { COMMON_SKIP_DIRS, gitLsFilesTextAndCode, posixPath, readTextSafe } from
 import { scanLines } from './markdown-scan.mjs'
 import { parseAgentsProfile } from './profile.mjs'
 import { FORM_INDEPENDENT_CORE, resolveDocRequirements } from './doc-requirements.mjs'
+import { CODE_EXT_RE, UI_FILE_EXT_RE, classifyEcosystemByManifest } from './ecosystem-registry.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
 
 export const DOC_SHAPE_SIGNALS = Object.freeze([
@@ -24,7 +25,7 @@ export const DOC_SHAPE_SIGNALS = Object.freeze([
 ])
 
 const NOT_PROJECT_DIRS_RE = /^(?:node_modules|dist|build|target|vendor|__pycache__|\.git|\.worktrees|coverage|out)\//i
-const CODE_OR_MANIFEST_RE = /(?:\.(?:mjs|cjs|js|ts|tsx|jsx|py|go|rs|java|kt|cs|rb|php|swift|dart|ex|exs|c|cpp|h|hpp)$|(?:^|\/)(?:package\.json|go\.mod|Cargo\.toml|pyproject\.toml|pom\.xml|build\.gradle(?:\.kts)?|Gemfile|composer\.json|mix\.exs|pubspec\.yaml|Package\.swift)$)/i
+const isCodeOrManifestPath = (p) => CODE_EXT_RE.test(p) || Boolean(classifyEcosystemByManifest(p))
 
 const SECTION_TAGS = Object.freeze({
   users: 'users(roles)',
@@ -115,7 +116,7 @@ export function analyzeDocShapeFromPaths(repoRoot, filePaths = []) {
 
   const nonArchive = cleanPaths.filter((p) => !/^docs\/archive\//i.test(p))
   const nonDocPaths = nonArchive.filter((p) => !/^docs\//i.test(p))
-  const hasCode = nonDocPaths.some((p) => CODE_OR_MANIFEST_RE.test(p))
+  const hasCode = nonDocPaths.some((p) => isCodeOrManifestPath(p))
   const manifestText = repoRoot ? readPkgDepsText(repoRoot, nonDocPaths) : ''
 
   const authHit = nonDocPaths.find((p) => /(?:^|\/)(?:auth|authn|authz|rbac|acl|permissions?|roles?|login|logout|sessions?|jwt|oauth|oidc|sso|security|guards?)(?:\/|[._-]|$)/i.test(p))
@@ -127,7 +128,7 @@ export function analyzeDocShapeFromPaths(repoRoot, filePaths = []) {
     || /\.(?:sql|prisma|graphql)$/i.test(p))
   const stateRules = Boolean(stateHit)
 
-  const uiHit = nonDocPaths.find((p) => /\.(?:tsx|jsx|vue|svelte|astro|html|css|scss|less)$/i.test(p)
+  const uiHit = nonDocPaths.find((p) => UI_FILE_EXT_RE.test(p)
     || /(?:^|\/)(?:vite|next|nuxt|svelte|astro|webpack|tailwind)\.config\./i.test(p))
   const uiDeps = /"(?:react|vue|svelte|next|nuxt|@angular\/core)"\s*:/.test(manifestText)
   const uiFrontend = Boolean(uiHit || uiDeps)
@@ -149,7 +150,7 @@ export function analyzeDocShapeFromPaths(repoRoot, filePaths = []) {
     || /^[^/]+(?:\/[^/]+)*\/(?:AGENTS|CLAUDE)\.md$/i.test(p))
   const codeTopDirs = new Set(
     nonDocPaths
-      .filter((p) => CODE_OR_MANIFEST_RE.test(p) && p.includes('/'))
+      .filter((p) => isCodeOrManifestPath(p) && p.includes('/'))
       .map((p) => p.split('/')[0]),
   )
   const workspacePackages = new Set(
@@ -165,7 +166,7 @@ export function analyzeDocShapeFromPaths(repoRoot, filePaths = []) {
   )
 
   const perfHit = nonDocPaths.find((p) => /(?:^|\/)(?:bench(?:mark)?s?|perf)\//i.test(p) || /\.bench\./i.test(p))
-  const codeFileCount = nonDocPaths.filter((p) => /\.(?:mjs|cjs|js|ts|tsx|jsx|py|go|rs|java|kt|cs|rb|php)$/i.test(p)).length
+  const codeFileCount = nonDocPaths.filter((p) => CODE_EXT_RE.test(p)).length
 
   return {
     hasCode,

@@ -5,6 +5,7 @@
  * 供 `escalation.mjs`、`flow-issues.mjs` 与 `govern-audit.mjs` 统一在 `TaskBackend.createIssue` 前拦截低质量建单。
  */
 
+import { REPO_PATH_EXT_RE } from './ecosystem-registry.mjs'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
@@ -416,7 +417,7 @@ function checkSelfContainedEvidence(sections, cleanBody, repoRoot) {
     for (const cm of info.line.matchAll(/`([^`\n]+)`/g)) {
       const tok = cm[1].trim()
       if (!tok || PLACEHOLDER_TEXT_RE.test(tok)) continue
-      if (/\s/.test(tok) || /\.(?:mjs|cjs|js|ts|py|go|rs|sh|json|md)\b/i.test(tok) || /^--[a-z]/i.test(tok)) {
+      if (/\s/.test(tok) || REPO_PATH_EXT_RE.test(tok) || /^--[a-z]/i.test(tok)) {
         hasCodeCmd = true
       }
     }

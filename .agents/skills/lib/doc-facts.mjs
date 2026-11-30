@@ -39,15 +39,16 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, join, posix, relative, resolve } from 'node:path'
 
 import { DOC_CMD_RE } from './doc-facts-commands.mjs'
+import { CODE_DOC_CONFIG_EXT_SRC, REPO_PATH_EXT_RE } from './ecosystem-registry.mjs'
 
 /** 反引号里的东西。 */
 const TICK_RE = /`([^`\n]+)`/g
 
 /** 看起来像仓库相对路径：有斜杠、有扩展名、不带空格。 */
-const PATH_RE = /^(?<![\w./-])((?:[\w.-]+\/)+[\w.-]+\.(?:mjs|js|cjs|mts|cts|ts|tsx|jsx|vue|svelte|astro|py|rs|go|java|kt|kts|scala|cs|fs|vb|csproj|fsproj|vbproj|slnx?|swift|dart|c|cc|cpp|cxx|h|hpp|rb|php|ex|exs|zig|sh|bash|ps1|md|mdx|json|ya?ml|toml|sql|proto|gradle|xml))$/i
+const PATH_RE = new RegExp("^(?<![\\w./-])((?:[\\w.-]+\\/)+[\\w.-]+\\.(?:" + CODE_DOC_CONFIG_EXT_SRC + "))$", "i")
 
 /** 契约路径校验允许的扩展名（与 claims.mjs / govern-docs.mjs 共用单源）。 */
-const CLAIM_PATH_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|py|sh|ps1|rs|go|java|kt|cs|json|ya?ml|toml|lock|txt|cfg|ini|mdx?|xml|gradle)$/i
+const CLAIM_PATH_EXT_RE = REPO_PATH_EXT_RE
 
 const CLAIM_NOT_A_PATH = [
   /^https?:/i,

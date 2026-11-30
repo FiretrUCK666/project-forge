@@ -268,21 +268,22 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
     const sizeInfo = measureAgentsBytes(agentsText, facts.docs.agents.file)
     agentsSizeInfo = sizeInfo
     const agentsBytes = sizeInfo.bytes
-    const managedOversize = sizeInfo.managedOversize
-    const customOversize = sizeInfo.customOversize
-    if (managedOversize) {
+    if (sizeInfo.code === 'managed-over-24kb') {
       add(finding('missing', 'agents', 'agents.oversize',
         `${facts.docs.agents.file} 受管区体积超过 ${AGENTS_MANAGED_MAX_BYTES} 字节上限（managed=${sizeInfo.managedBytes}B，custom=${sizeInfo.customBytes}B，unmanaged=${sizeInfo.unmanagedBytes}B，total=${agentsBytes}B）——请将长篇架构设计与细节外置到 docs/TDD.md`, {
           ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
         }))
-    } else if (customOversize) {
-      add(finding('notice', 'agents', 'agents.custom-oversize',
-        `${facts.docs.agents.file} 总长超过 ${AGENTS_MAX_BYTES} 字节参考线但受管区合规（managed=${sizeInfo.managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B，custom=${sizeInfo.customBytes}B，unmanaged=${sizeInfo.unmanagedBytes}B，total=${agentsBytes}B；注意部分宿主上下文在 32KB 处存在截断风险）——已无损保留项目原有与自定义内容，首次接入严禁裁切原有章节，留待后续经人确认以无损外置指针整理`, {
-          ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
-        }))
-    } else if (sizeInfo.warn) {
-      add(finding('notice', 'agents', 'agents.near-limit',
-        `${facts.docs.agents.file} 受管区体积已逼近上限（当前 managed=${sizeInfo.managedBytes} / ${AGENTS_MANAGED_MAX_BYTES} 字节，total=${agentsBytes}B）——新增内容请优先外置到 docs/TDD.md`))
+    } else {
+      if (sizeInfo.warn) {
+        add(finding('notice', 'agents', 'agents.near-limit',
+          `${facts.docs.agents.file} 受管区体积已逼近上限（当前 managed=${sizeInfo.managedBytes} / ${AGENTS_MANAGED_MAX_BYTES} 字节，total=${agentsBytes}B）——新增内容请优先外置到 docs/TDD.md`))
+      }
+      if (sizeInfo.customOversize) {
+        add(finding('notice', 'agents', 'agents.custom-oversize',
+          `${facts.docs.agents.file} 总长超过 ${AGENTS_MAX_BYTES} 字节参考线但受管区合规（managed=${sizeInfo.managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B，custom=${sizeInfo.customBytes}B，unmanaged=${sizeInfo.unmanagedBytes}B，total=${agentsBytes}B；注意部分宿主上下文在 32KB 处存在截断风险）——已无损保留项目原有与自定义内容，首次接入严禁裁切原有章节，留待后续经人确认以无损外置指针整理`, {
+            ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
+          }))
+      }
     }
 
     const fills = parseMarkers(agentsText, facts.docs.agents.file).filter((m) => m.kind === 'fill')

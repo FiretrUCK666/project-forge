@@ -193,8 +193,8 @@ export const INJECTIONS_GATES = [
     id: 'I128',
     what: 'triage 关闭代码与工具符号掩码（doc-plan / doc-audit / docs.mjs 再次误命中 docs 面并落回 Case 1）',
     file: 'kit/skills/dev-plan/scripts/triage-rules.mjs',
-    from: '  const { masked: maskedText, codePathsInText, toolTokens, flagTokens, commentOutTokens } = maskCodeAndToolTokens(rawText)',
-    to: '  const { masked: maskedText, codePathsInText, toolTokens, flagTokens, commentOutTokens } = { masked: rawText, codePathsInText: [], toolTokens: [], flagTokens: [], commentOutTokens: [] }',
+    from: '  const { masked: maskedText, codePathsInText, toolTokens, flagTokens, commentOutTokens } = maskCodeAndToolTokens(effectiveText)',
+    to: '  const { masked: maskedText, codePathsInText, toolTokens, flagTokens, commentOutTokens } = { masked: effectiveText, codePathsInText: [], toolTokens: [], flagTokens: [], commentOutTokens: [] }',
     expect: 'triage 工具名等价性与去特例',
   },
   {
@@ -470,8 +470,8 @@ export const INJECTIONS_GATES = [
   {
     id: 'I159',
     what: 'FIXTURE_FILE_RE 误写为宽匹配 scripts/dev/（放行普通超长工具脚本漏报 god-file）',
-    file: 'kit/skills/lib/static-gates-comment-hygiene.mjs',
-    alsoDropIn: ['.agents/skills/lib/static-gates-comment-hygiene.mjs'],
+    file: 'kit/skills/lib/ecosystem-registry.mjs',
+    alsoDropIn: ['.agents/skills/lib/ecosystem-registry.mjs'],
     from: "export const FIXTURE_FILE_RE = /(?:^|\\/)(?:fixtures?|__fixtures__|testdata|__mocks__)\\/|(?:\\.(?:fixtures?|mocks?|testdata)\\.[^/]+$)|(?:^|\\/)fixtures(?:-[^/]+)?\\.[^/]+$|(?:^|\\/)injections-data(?:-[^/]+)?\\.[^/]+$/i",
     to: 'export const FIXTURE_FILE_RE = /(?:^|\\/)scripts\\/dev\\//i',
     expect: 'FIXTURE_FILE_RE 豁免夹具/注入且不放行普通长脚本',

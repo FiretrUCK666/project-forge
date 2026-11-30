@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 单一真相源核心原语与生态路径内核
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
@@ -10,14 +10,14 @@ pr: null
 branch: feat/architectural-de-entropy
 owner: planner-de-entropy-e13
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=97bf47f663e7, summary=R2 核验通过：assessAgentsBudget单调分级严格对齐govern-docs枚举并保E11 brownfield无损契约与fixtures-ownership-concurrency-rust.mjs:133；fs-utils已移除，15组具名非导出原语并入既有底层库且对齐preflight-kernel-parity.mjs；补齐doc-audit-helpers/profile/git-core等scope_files并保留triage-rules.mjs:47重导出；isTestCommandIntent归回command-lex.mjs；无残余 blocker/major。)"
 related_prd: ../prd/261201-architectural-de-entropy-prd.md
 related_todo: ../todo/261201-de-entropy-core-primitives-todo.md
+high_risk_paths: [kit/, scripts/lib/]
 task_id: de-entropy-core-primitives
 depends_on: []
-high_risk_paths: [kit/, scripts/lib/]
 scope_files: [kit/skills/lib/ecosystem-registry.mjs, kit/skills/lib/path-intent.mjs, kit/skills/lib/tool-owned.mjs, kit/skills/lib/git-core.mjs, kit/skills/lib/cli.mjs, kit/skills/lib/markdown-scan.mjs, kit/skills/lib/doc-frontmatter.mjs, kit/skills/lib/feature-map-graph.mjs, kit/skills/lib/platform-http.mjs, kit/skills/lib/command-lex.mjs, kit/skills/lib/profile.mjs, kit/skills/lib/doc-graph.mjs, kit/skills/lib/suite-inventory.mjs, kit/skills/dev-plan/scripts/triage-rules.mjs, kit/skills/dev-plan/scripts/doc-audit.mjs, kit/skills/dev-plan/scripts/doc-audit-repo.mjs, kit/skills/dev-plan/scripts/doc-audit-helpers.mjs, kit/skills/dev-govern/scripts/govern-docs.mjs, scripts/lib/protocol.mjs, scripts/lib/survey-ecosystem.mjs, scripts/lib/merge3.mjs, scripts/lib/survey-reentry.mjs]
 ---
 
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/ecosystem-registry.mjs, kit/skills/lib/path-intent.
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、底层共享内核抽离与高风险路径改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-de-entropy-e13 / `pending` |
+| 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（前置依赖为空，本切片为后续全部切片的唯一底座） |
-| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-de-entropy-core-primitives-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-architectural-de-entropy-prd.md` / `../todo/261201-de-entropy-core-primitives-todo.md` |
 
 - **变更一句话**：建立全仓唯一的生态注册表 `kit/skills/lib/ecosystem-registry.mjs (new)` 与有界路径意图内核 `kit/skills/lib/path-intent.mjs (new)`，将标记词法与单调 `AGENTS.md` 三分分级下沉至 `kit/skills/lib/tool-owned.mjs`（保 E11 brownfield 无损契约），清净 `kit/skills/lib/doc-graph.mjs` 宿主目录名并把 15 组具名非导出重复原语并入既有底层库。
 

@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 跨层去重瘦身、输出预算、高共变收敛与防漂移守卫升级
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
@@ -10,14 +10,14 @@ pr: null
 branch: feat/architectural-de-entropy
 owner: planner-de-entropy-e13
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=40ab6e67ecd1, summary=R2 核验通过：4份超600字符/行文档先清后开闸且实测FULL_READ(449/1000L)/REFS(1009/2400L)预算充裕；跨>=3生态且>=6扩展名正则守卫与SINGLE_SOURCE_DEFS 15组原语追加精准不重叠；docs/TDD.md 4处既有门禁硬锚点与逐节预算对齐；visual-*.mjs 17->12合并映射(全员<740L)与refactoringPool<32物理可行；survey-git-fast保留非config探针导出；无残余 blocker/major。)"
 related_prd: ../prd/261201-architectural-de-entropy-prd.md
 related_todo: ../todo/261201-cross-layer-dedup-output-and-guards-todo.md
+high_risk_paths: [scripts/lib/, kit/, templates/, scripts/dev/preflight.mjs, AGENTS.md]
 task_id: cross-layer-dedup-output-and-guards
 depends_on: [de-entropy-core-primitives, streaming-scan-and-gate-truth, hookless-pull-state-and-flow]
-high_risk_paths: [scripts/lib/, kit/, templates/, scripts/dev/preflight.mjs, AGENTS.md]
 scope_files: [scripts/lib/platform/index.mjs, scripts/lib/survey-git-fast.mjs, kit/skills/lib/git-fast.mjs, scripts/lib/survey-workspace.mjs, kit/skills/lib/profile-sniffer-packages.mjs, kit/skills/lib/tool-owned.mjs, kit/skills/lib/visual-render-client.mjs, kit/skills/lib/visual-render.mjs, kit/skills/lib/visual-brief.mjs, kit/skills/lib/visual-brief-store.mjs, kit/skills/lib/visual-layout.mjs, kit/skills/lib/visual-router.mjs, scripts/lib/render.mjs, scripts/lib/review-helpers.mjs, scripts/lib/agents-defaults.mjs, scripts/lib/survey-questions.mjs, scripts/lib/survey-docs.mjs, scripts/lib/protocol.mjs, scripts/equip.mjs, scripts/lib/equip-bootstrap.mjs, kit/skills/dev-verify-tools/scripts/verify-tools-audit.mjs, kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs, kit/skills/dev-govern/scripts/govern-state.mjs, templates/agents-project.md, references/collaboration.md, references/docs-set.md, references/survey.md, kit/skills/dev-plan/SKILL.md, scripts/dev/preflight-kernel-parity.mjs, docs/TDD.md]
 ---
 
@@ -27,13 +27,13 @@ scope_files: [scripts/lib/platform/index.mjs, scripts/lib/survey-git-fast.mjs, k
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨层去重收官、高共变收敛、`docs/TDD.md` 保锚瘦身与先清后开闸 `preflight` 守卫升级；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-de-entropy-e13 / `pending` |
+| 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（收官切片，依赖 Slice 1、2、3 全部合入） |
-| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-cross-layer-dedup-output-and-guards-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-architectural-de-entropy-prd.md` / `../todo/261201-cross-layer-dedup-output-and-guards-todo.md` |
 
 - **变更一句话**：执行跨层 Deletion Test 瘦身 `scripts/lib/platform/index.mjs`、`scripts/lib/survey-git-fast.mjs`、`scripts/lib/survey-workspace.mjs`、`visual-*.mjs`（17->12 文件）与 `docs/TDD.md`（保全部门禁硬锚点压至 `< 35KB`），为 `scripts/lib/render.mjs` 建输出预算并校准接入边界缺陷，先清净 4 份存量超长行文档与散落大正则后开闸 `scripts/dev/preflight-kernel-parity.mjs` 三项防回潮机械守卫。
 

@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 流式文件扫描解耦、语言作用域静态门禁与edit-gate契约对齐
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
@@ -10,14 +10,14 @@ pr: null
 branch: feat/architectural-de-entropy
 owner: planner-de-entropy-e13
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=0705f429a4ed, summary=R2 核验通过：static-gates-lexer.mjs:321-361、doc-audit-helpers.mjs:86-95、edit-gate.mjs:410,481,504与entropy-signals.mjs:56源码定位与4处512KB流式分层快路径全部闭环；edit-gate-scope.mjs(new)拆瘦与oversized-allow棘轮封堵+fixHint+fixtures-ownership-concurrency-rust.mjs:172-182同步完整；govern-tests无CI orphan-suite与edit-gate/doc-audit报错自解释干净归口S2；无残余 blocker/major。)"
 related_prd: ../prd/261201-architectural-de-entropy-prd.md
 related_todo: ../todo/261201-streaming-scan-and-gate-truth-todo.md
+high_risk_paths: [kit/]
 task_id: streaming-scan-and-gate-truth
 depends_on: [de-entropy-core-primitives]
-high_risk_paths: [kit/]
 scope_files: [kit/skills/lib/static-analyzer.mjs, kit/skills/lib/entropy-signals.mjs, kit/skills/lib/static-gates.mjs, kit/skills/lib/static-gates-lexer.mjs, kit/skills/dev-govern/scripts/govern-checks.mjs, kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs, kit/skills/dev-govern/scripts/govern-tests.mjs, kit/skills/dev-edit/scripts/edit-gate.mjs, kit/skills/dev-edit/scripts/edit-gate-scope.mjs, kit/skills/dev-plan/scripts/doc-audit.mjs, kit/skills/dev-plan/scripts/doc-audit-helpers.mjs, scripts/dev/fixtures-ownership-concurrency-rust.mjs]
 ---
 
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/static-analyzer.mjs, kit/skills/lib/entropy-signals
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块门禁语义重塑、四处 512KB 盲区补洞与高风险质量守卫改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-de-entropy-e13 / `pending` |
+| 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（前置依赖 Slice 1 `de-entropy-core-primitives`，与 Slice 3 零文件交集） |
-| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-streaming-scan-and-gate-truth-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-architectural-de-entropy-prd.md` / `../todo/261201-streaming-scan-and-gate-truth-todo.md` |
 
 - **变更一句话**：对 4 处 512KB 硬截断入口实施分层流式计行（`<= 512KB` 单次读取零性能回退、`> 512KB` 流式计行 + 受控词法分析），落地 `LANG_STATIC_RULES` 与 `static-gates-lexer.mjs` 注释卫生，抽出 `edit-gate-scope.mjs (new)` 压降 `edit-gate.mjs` 至 `< 650L` 并封堵 `AGENTS.md` 净增绕过，同时统一吸收 `govern-tests.mjs` 无 CI `orphan-suite` 与 `edit-gate`/`doc-audit` 报错自解释。
 

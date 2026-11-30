@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 无Hook拉取式协作内核与状态机闭环对齐
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
@@ -10,14 +10,14 @@ pr: null
 branch: feat/architectural-de-entropy
 owner: planner-de-entropy-e13
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=40f6cc471f63, summary=R2 核验通过：subcommand-meta/flow.mjs role valueFlag/cli-parity与subcommand-parity双对拍、ROLE_BOUNDARY单源复用、无shell explore模式、4简报逐文件预算(<=1550L)、opts.offline与outer-low-risk-doc全链路接线均闭环；新增三大核心机制(逻辑Skill名激活零路径硬编码、纯函数状态驱动渐进披露+非线性折返零锁死、主Agent长上下文实时重锚+统一确定性跑偏回弹)高内聚零冲突且与8份SKILL.md及AGENTS.md预算兼容；无残余 blocker/major。)"
 related_prd: ../prd/261201-architectural-de-entropy-prd.md
 related_todo: ../todo/261201-hookless-pull-state-and-flow-todo.md
+high_risk_paths: [kit/, scripts/, templates/, AGENTS.md]
 task_id: hookless-pull-state-and-flow
 depends_on: [de-entropy-core-primitives, streaming-scan-and-gate-truth]
-high_risk_paths: [kit/, scripts/, templates/, AGENTS.md]
 scope_files: [kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/flow-context.mjs, kit/skills/dev-flow/scripts/flow-next.mjs, kit/skills/dev-flow/scripts/flow-inspect.mjs, kit/skills/dev-flow/scripts/flow-merge-claim.mjs, kit/skills/dev-flow/scripts/flow-lifecycle.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs, kit/skills/dev-flow/scripts/flow-verify-fastpath.mjs, kit/skills/lib/subcommand-meta.mjs, kit/skills/lib/workflow-policy.mjs, kit/skills/lib/handoff-package.mjs, kit/skills/lib/plan-next.mjs, kit/skills/lib/session-orient.mjs, kit/skills/lib/context-brief.mjs, kit/skills/dev-plan/scripts/doc-plan-ops.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-review/scripts/review-pack.mjs, kit/skills/dev-review/scripts/review-gates.mjs, scripts/lib/review-helpers.mjs, scripts/review.mjs, templates/agents-project.md, kit/skills/dev-explore/SKILL.md, kit/skills/dev-plan/SKILL.md, kit/skills/dev-edit/SKILL.md, kit/skills/dev-flow/SKILL.md, kit/skills/dev-verify-tools/SKILL.md, kit/skills/dev-review/SKILL.md, kit/skills/dev-govern/SKILL.md, kit/skills/dev-iterate/SKILL.md]
 ---
 
@@ -27,13 +27,13 @@ scope_files: [kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨技能状态驱动渐进拉取协议、双向 Skill 激活、确定性跑偏回弹与流转状态机根治；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-de-entropy-e13 / `pending` |
+| 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（前置依赖 Slice 1 与 Slice 2，与 Slice 2 零文件交集） |
-| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-hookless-pull-state-and-flow-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-architectural-de-entropy-prd.md` / `../todo/261201-hookless-pull-state-and-flow-todo.md` |
 
 - **变更一句话**：落地「状态驱动渐进拉取（纯函数 + 非线性折返零锁死）+ 双向 Skill 激活（`requiredSkills`）+ 统一确定性跑偏回弹」的 `flow.mjs orient` 内核，消除 8 份 `SKILL.md` 与 `AGENTS.md` 跨技能规则冲突，瘦身 4 套 2,396L 简报模块至 `<= 1,550L`，并根治离线/`--offline` claim、`caseType: 4` 与外环纯文档快路径闭环。
 

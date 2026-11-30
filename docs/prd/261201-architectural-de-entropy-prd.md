@@ -1,17 +1,17 @@
 ---
 kind: prd
 title: 全生命周期降熵归一化与无Hook拉取式协作架构重构
-status: draft
+status: active
 created: 2026-12-01
 updated: 2026-12-01
 issue: null
 pr: null
 owner: planner-de-entropy-e13
 plan_mode: autonomous
-multi_spec: true
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=c14569bedf55, summary=R2 核验通过：S1->S2->S3->S4 线性拓扑与 S2/S3 零文件交集已落地；贴顶>=750L目标校准为<=40并附14份逐文件物理压降账本与5份贴顶防爆约束；C6量化阈值与两处有意识契约迁移声明清晰；无残余 blocker/major。)"
 related_spec: null
 related_todo: null
+multi_spec: true
 ---
 
 # 全生命周期降熵归一化与无Hook拉取式协作架构重构 — 产品需求说明（PRD）
@@ -20,7 +20,7 @@ related_todo: null
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
+| 当前状态 | `active`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 关联 Issue / PR | 未关联 / 未关联 |
 | 提出方 / 负责人 | planner-de-entropy-e13 |

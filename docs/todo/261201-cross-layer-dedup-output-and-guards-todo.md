@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 跨层去重瘦身、输出预算、高共变收敛与防漂移守卫升级
-status: draft
+status: active
 created: 2026-12-01
 updated: 2026-12-01
 issue: null
@@ -23,7 +23,7 @@ related_spec: ../specs/261201-cross-layer-dedup-output-and-guards-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / 基线 | `feat/architectural-de-entropy` @ `115d6bf` |
 | 任务编号 | `cross-layer-dedup-output-and-guards` |
@@ -72,7 +72,7 @@ related_spec: ../specs/261201-cross-layer-dedup-output-and-guards-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`draft`（等待独立 Critic Round 2 复审、批准及前置切片 Slice 1、2、3 合入）
+- **当前状态**：`进行中`（等待独立 Critic Round 2 复审、批准及前置切片 Slice 1、2、3 合入）
 - **待拍板事项**：无
 - **下一步第一件事**：前置切片全部合入且本 SPEC 获批后，先执行步骤 1 补全 Red 复现用例
 

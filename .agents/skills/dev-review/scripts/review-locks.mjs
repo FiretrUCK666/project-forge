@@ -434,8 +434,20 @@ export function checkHistoricalStopLoss(prevRounds, ledger, opts = {}) {
   }
 }
 
-/** 锁 B：Round 2+ 硬拒相同 HEAD 原地复审（退出码 2）。 */
-export function checkSameHeadRereview({ round, prevRound, headSha }) {
+/** 锁 B：硬拒任意轮次（含 Round 1）同 (round, headSha) 重复记账及 Round 2+ 相同 HEAD 原地复审（退出码 3）。 */
+export function checkSameHeadRereview({ round, prevRound, prevRounds = [], headSha }) {
+  const validHead = Boolean(headSha && headSha !== 'UNBORN')
+  if (validHead && Array.isArray(prevRounds)) {
+    const dup = prevRounds.find((r) => Number(r?.round) === Number(round) && r?.headSha && r.headSha !== 'UNBORN' && r.headSha === headSha)
+    if (dup) {
+      return {
+        blocked: true,
+        code: 'BLOCKED_SAME_HEAD_REREVIEW',
+        exitCode: EXIT.FACT,
+        message: `BLOCKED_SAME_HEAD_REREVIEW: Round ${round} 在当前 HEAD (${headSha.slice(0, 7)}) 已有审查记录，禁止重复记账或重复发表评审评论；若已修复请提交新 commit 后推进至下一轮。`,
+      }
+    }
+  }
   if (round >= 2 && prevRound?.headSha && prevRound.headSha !== 'UNBORN' && headSha && headSha !== 'UNBORN' && prevRound.headSha === headSha) {
     return {
       blocked: true,

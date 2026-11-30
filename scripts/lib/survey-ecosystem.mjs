@@ -425,9 +425,18 @@ export function detectSkillKind(root) {
   return undefined
 }
 
+function detectRootWorkspaceEcosystems(root) {
+  const ecos = new Set()
+  const cargoToml = readTextSafe(join(root, 'Cargo.toml'))
+  if (cargoToml && /^\s*\[workspace\]\s*$/m.test(cargoToml)) ecos.add('rust')
+  if (existsSync(join(root, 'go.work'))) ecos.add('go')
+  return ecos
+}
+
 function scanSubdirectories(root, s, fileRelList = null) {
   const filteredFiles = Array.isArray(fileRelList) ? fileRelList.filter((rel) => !isVendoredOrEmbeddedPackageDir(rel)) : null
   const rootHasManifestOrCmd = s.manifests.length > 0 || Object.keys(s.commands).length > 0
+  const rootWorkspaceEcos = detectRootWorkspaceEcosystems(root)
   if (Array.isArray(s.packageScripts) && !s.packageScriptsByDir['']) {
     s.packageScriptsByDir[''] = [...s.packageScripts]
   }
@@ -455,6 +464,8 @@ function scanSubdirectories(root, s, fileRelList = null) {
     for (const req of sub.runtimeRequirements) {
       if (!s.runtimeRequirements.includes(req)) s.runtimeRequirements.push(req)
     }
+    const coveredByRootWorkspace = rootWorkspaceEcos.size > 0 && sub.kinds.every((k) => rootWorkspaceEcos.has(k))
+    if (coveredByRootWorkspace) continue
     const mergedSubCmds = { ...sub.commands }
     for (const ecoCmd of Object.values(pkg.commands ?? {})) {
       if (ecoCmd.quickTest) mergedSubCmds.test = ecoCmd.quickTest

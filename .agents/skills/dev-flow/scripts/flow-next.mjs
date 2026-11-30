@@ -23,6 +23,7 @@ import { collectTaskLivenessBuckets, ensureReviewToken, nextReviewRound, remembe
 import { detectDeclaredRepo, detectGitModeMarkers, isVerifiedTier, parsePfStateTags, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveProviderHint } from '../../lib/platform.mjs'
 import { collectAllImplementerActors, collectTaskDeclaredScope } from '../../lib/sandbox-scope.mjs'
 import { computeSignalFingerprint, readSignalsJsonl } from '../../lib/signals.mjs'
+import { detectMilestoneGovernOpportunity } from '../../lib/workflow-helpers.mjs'
 import { evaluateNextState } from '../../lib/workflow-policy.mjs'
 import { resolveCoordinatorNextStepCommand } from '../../lib/workflow-policy-next.mjs'
 import { buildTargetRepoContext, detectRemoteDriftWarnings, getChangedFiles } from './flow-context.mjs'
@@ -433,6 +434,21 @@ export async function handleNext(opts, roots) {
       mergedWarnings.push({ code: retroHint.code, message: retroHint.message })
     }
     out = { ...out, warnings: mergedWarnings }
+  }
+  if (out.phase === 'idle') {
+    const governOpp = detectMilestoneGovernOpportunity({
+      mainRoot: roots.mainRoot,
+      gitDir: roots.gitDir,
+      isGit: roots.isGit,
+      retroHint,
+    })
+    if (governOpp) {
+      const mergedWarnings = [...(out.warnings ?? [])]
+      if (!mergedWarnings.some((w) => w.code === governOpp.code)) {
+        mergedWarnings.push(governOpp)
+      }
+      out = { ...out, warnings: mergedWarnings }
+    }
   }
 
   const orient = out.phase === 'idle' ? buildSessionOrientation(roots.mainRoot, { retroHint }) : null

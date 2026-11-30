@@ -16,7 +16,7 @@ import { readBlobBatch } from '../../lib/git-fast-objects.mjs'
 import { collectGateReceiptKey, hasReusableGateCheck } from '../../lib/gate-receipt.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import {
-  CODE_EXT_RE, TEST_FILE_RE, checkProcessArtifactFilename, countTextLines, evaluateArchRules,
+  CODE_EXT_RE, TEST_FILE_RE, checkProcessArtifactFilename, countEffectiveSourceLines, countTextLines, evaluateArchRules,
   evaluateFileHygiene, extractLineCommentInfo, isDoNotEditPath, isTestOrFixtureFile, looksLikeCommentedCode,
 } from '../../lib/static-gates.mjs'
 import { scanBrokenCommentPaths } from '../../lib/static-gates-comment-hygiene.mjs'
@@ -537,7 +537,7 @@ function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLine
     }
     ctx.codeRelList.push(f.rel)
     const lines = getLines() ?? []
-    const lineCount = countTextLines(info.text)
+    const lineCount = countEffectiveSourceLines(info.text, f.rel)
     const skipFixtureHygiene = isTestOrFixtureFile(f.rel)
     const structCheck = evaluateFileHygiene({
       fileRel: f.rel, lines, fullText: info.text, fullLineCount: lineCount,
@@ -618,7 +618,7 @@ async function finalizeHygieneRepoLevel(workRoot, mainRoot, isGit, defaultBranch
       : await readBlobBatch(workRoot, cmpRef, pendingRatchetFiles.map((x) => x.rel))
     for (const item of pendingRatchetFiles) {
       const baseText = ratchetBlobMap.get(item.rel) ?? null
-      const baseLineCount = baseText ? countTextLines(baseText) : 0
+      const baseLineCount = baseText ? countEffectiveSourceLines(baseText, item.rel) : 0
       const ratchetPass = Boolean(baseText && baseLineCount > GOD_FILE_WARN_LINES && (item.lineCount - baseLineCount) <= 80)
       if (!ratchetPass) {
         const isHigh = item.lineCount > GOD_FILE_HIGH_LINES

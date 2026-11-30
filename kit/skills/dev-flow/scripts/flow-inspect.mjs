@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
-import { applyRadarCurrentOverlap, formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
+import { applyRadarCurrentOverlap, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { slugify } from '../../lib/docs.mjs'
 import {
   canonicalPath, detectCommitStyle, detectInProgressGitOp, ensureWorktreesIgnored,
@@ -246,10 +246,10 @@ export async function handleStart(opts, roots) {
   if (!roots.isGit) throw new Error('当前目录还不是 Git 仓库，请先初始化版本库')
   const [
     {
-      ackInboundExternalPr, applyLocalAutoClaim, backfillCriteriaFingerprint, buildStartReuseNextSteps, calibrateLedgerBaseBranch, checkStartAuthorSeparation,
+      ackInboundExternalPr, admitStartTaskLocked, applyLocalAutoClaim, backfillCriteriaFingerprint, buildStartReuseNextSteps, calibrateLedgerBaseBranch, checkStartAuthorSeparation,
       checkStartMainCleanAndSlot, checkStartTriageDowngrade, collectDocIssueNumbers, emitBlockedStart,
-      inheritExploredCredentials, markStartTriageConsumed, promotePlanningToStarted,
-      resolveLocalBranchRef, resolveOrBindStartIssue, resolveStartIdentity, runStartPlanGate, validateStartIssueFlags,
+      emitTier1StartOutput, emitTier2StartOutput, inheritExploredCredentials, markStartTriageConsumed, promotePlanningToStarted,
+      resolveLocalBranchRef, resolveOrBindStartIssue, resolveStartIdentity, rollbackStartingLedger, runStartPlanGate, validateStartIssueFlags,
     },
     { fetchGitClaimRefs },
     { runLifecycleVisualBriefHook },
@@ -685,47 +685,18 @@ export async function handleStart(opts, roots) {
     if (linkedIssues.length > 0) await syncTaskDocsSafe(roots.mainRoot, ledger, { mainRoot: roots.mainRoot, gitDir: roots.gitDir, _ghClient: opts._ghClient, _ghProbe: opts._ghProbe, skipPlanBackfill: Boolean(opts.knownIssueStates && !opts._ghClient && !opts._ghProbe) })
     await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
     markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
-    const nextTier1 = isPlanning
-      ? [
-          { skill: 'dev-plan', text: `1. 在分支 ${ledger.branch} 起草规划文档并经 critique-pass 与 approve` },
-          { skill: 'dev-flow', text: `2. 过审后执行 flow.mjs start --task ${taskId} 转入实施` },
-        ]
-      : [
-          { skill: 'dev-flow', text: `1. 执行 flow.mjs claim 认领任务：node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${taskId}` },
-          { skill: 'dev-flow', text: `2. 完成实施并提交后运行：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId}` },
-        ]
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, ...(createdIssue ? { createdIssue } : {}) }, nextTier1, { repoRoot: roots.mainRoot }), null, 2)}\n`)
-    else {
-      if (createdIssue) process.stdout.write(`已创建工单 #${createdIssue.number}${createdIssue.url ? ` (${createdIssue.url})` : ''}。\n`)
-      process.stdout.write(`任务 ${taskId} 已就绪（Tier 1 ${inPlaceOnExisting ? 'Case 1 原地微调' : '初始无提交分支'}模式${isPlanning ? '·规划阶段' : ''}）：branch=${ledger.branch}, role=${role}\n`)
-      printNextStep(nextTier1, { repoRoot: roots.mainRoot })
-    }
-    return { exitCode: EXIT.OK }
+    return emitTier1StartOutput({ opts, roots, ledger, taskId, isPlanning, inPlaceOnExisting, role, createdIssue })
   }
 
   // commits > 0 且 Case >= 2 全量进入 Tier 2 Worktree 隔离，不再允许在主仓原地切换分支
   const implRel = `.worktrees/impl-${taskId}`
   const reviewRel = `.worktrees/review-${taskId}`
   const implAbs = join(roots.mainRoot, implRel)
+  const finalStatus = isPlanning ? 'planning' : 'started'
 
-  if (!existsSync(implAbs)) {
-    const checkedOutAt = (state.worktrees ?? []).find((w) => w.branch === branch)
-    if (checkedOutAt) {
-      const msg = `BLOCKED_BRANCH_IN_USE: 分支 ${branch} 已在工作树 ${checkedOutAt.path} 检出，请传入 --branch <新分支名> 或清理原工作树。`
-      if (opts.json) process.stdout.write(`${JSON.stringify({ blocked: true, code: 'BLOCKED_BRANCH_IN_USE', branch, checkedOutAt: checkedOutAt.path }, null, 2)}\n`)
-      process.stderr.write(`${msg}\n`)
-      return { exitCode: EXIT.FACT }
-    }
-    const hasBranch = await checkBranchRef()
-    const addArgs = hasBranch.ok ? ['worktree', 'add', implAbs, branch] : ['worktree', 'add', '-b', branch, implAbs, baseSha]
-    const wtRes = await gitRun(roots.mainRoot, addArgs)
-    if (!wtRes.ok) throw new Error(`创建实施 worktree 失败：${wtRes.stderr}`)
-  }
-
-  const depMount = isPlanning ? { mode: 'deferred-planning', mounted: [], mountedPaths: [] } : mountSharedDeps(roots.mainRoot, implAbs)
   const ledger = createDefaultLedger({
     taskId, slug, caseType, tier: 2, isolation: 'worktree', role, providerId, branch, baseBranch, baseSha,
-    worktreePath: implRel, reviewWorktreePath: reviewRel, depsMode: depMount.mode,
+    worktreePath: implRel, reviewWorktreePath: reviewRel, depsMode: isPlanning ? 'deferred-planning' : null,
     todoFile: initialTodo ?? null, specFile: initialSpec ?? null, prdFile: initialPrd ?? null,
     linkedIssues, issueBinding: bindRes.issueBinding, prNumber, implementerId,
     account: startIdentity.account, verifiedPlatformLogin: startIdentity.verifiedPlatformLogin, agent: startIdentity.agent,
@@ -737,9 +708,33 @@ export async function handleStart(opts, roots) {
     explored: null,
     ...stackFields, ...depMeta, ...(milestoneVal ? { milestone: milestoneVal } : {}), ...(filesList.length > 0 ? { files: filesList } : {}),
   })
+
+  const admit = admitStartTaskLocked({
+    gitDir: roots.gitDir, mainRoot: roots.mainRoot, taskId, branch, ledger,
+    files: filesList, workRoot: implAbs, baseBranch, baseSha,
+    stateWorktrees: state.worktrees ?? [], skipBranchConflictCheck: existsSync(implAbs),
+  })
+  if (!admit.ok) {
+    const msg = `BLOCKED_BRANCH_IN_USE: 分支 ${branch} 已在工作树 ${admit.checkedOutAt} 检出或被并发任务占用，请传入 --branch <新分支名> 或清理原工作树。`
+    if (opts.json) process.stdout.write(`${JSON.stringify({ blocked: true, code: 'BLOCKED_BRANCH_IN_USE', branch, checkedOutAt: admit.checkedOutAt, ...(admit.conflictTaskId ? { conflictTaskId: admit.conflictTaskId } : {}) }, null, 2)}\n`)
+    process.stderr.write(`${msg}\n`)
+    return { exitCode: EXIT.FACT }
+  }
+  let depMount = { mode: 'deferred-planning', mounted: [], mountedPaths: [] }
+  try {
+    if (!existsSync(implAbs)) {
+      const hasBranch = await checkBranchRef()
+      const wtRes = await gitRun(roots.mainRoot, hasBranch.ok ? ['worktree', 'add', implAbs, branch] : ['worktree', 'add', '-b', branch, implAbs, baseSha])
+      if (!wtRes.ok) throw new Error(`创建实施 worktree 失败：${wtRes.stderr}`)
+    }
+    depMount = isPlanning ? depMount : mountSharedDeps(roots.mainRoot, implAbs)
+  } catch (err) {
+    if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+    throw err
+  }
+  Object.assign(ledger, { depsMode: depMount.mode, status: finalStatus })
   applyLocalAutoClaim(ledger, { role, isPlanning, implementerId, opts })
   recordMountedDepsInLedger(ledger, implRel, depMount)
-
   const migratedDocs = await migrateUncommittedPlanDocs(roots.mainRoot, implAbs, ledger, state.dirty)
   const wtExtraDocs = isBootstrap && !ledger.prdFile
     ? filterBootstrapAutoAttachDocs(((await gitStatusPorcelainZ(implAbs)).entries ?? []).map((e) => posixPath(e.file ?? '')), { isBootstrap, explicitSpec: opts.spec, explicitTodo: opts.todo })
@@ -750,48 +745,15 @@ export async function handleStart(opts, roots) {
     explicit: { prd: opts.prd, spec: opts.spec, todo: opts.todo },
     isBootstrap, findStrict: findMatchingDocStrict,
   })
-  ledger.prdFile = wtResolved.prdFile
-  ledger.specFile = wtResolved.specFile
-  ledger.todoFile = wtResolved.todoFile
+  Object.assign(ledger, { prdFile: wtResolved.prdFile, specFile: wtResolved.specFile, todoFile: wtResolved.todoFile })
   const specIssueWt = collectDocIssueNumbers(roots, [ledger.specFile], implAbs)[0] ?? null
-  if (specIssueWt && !ledger.linkedIssues.includes(specIssueWt)) {
-    ledger.linkedIssues = [...ledger.linkedIssues, specIssueWt]
-  }
+  if (specIssueWt && !ledger.linkedIssues.includes(specIssueWt)) ledger.linkedIssues = [...ledger.linkedIssues, specIssueWt]
   if (!isPlanning) inheritExploredCredentials({ mainRoot: roots.mainRoot, docRoot: implAbs, ledger })
   backfillCriteriaFingerprint(implAbs, ledger)
   if (ledger.linkedIssues.length > 0) await syncTaskDocsSafe(implAbs, ledger, { mainRoot: roots.mainRoot, gitDir: roots.gitDir, _ghClient: opts._ghClient, _ghProbe: opts._ghProbe, skipPlanBackfill: Boolean(opts.knownIssueStates && !opts._ghClient && !opts._ghProbe) })
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
   markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
   await runLifecycleVisualBriefHook({ stage: 'start', mainRoot: roots.mainRoot, implRoot: implAbs, taskId, ledger, opts })
-
-  const nextTier2 = isPlanning
-    ? [
-        { skill: 'dev-plan', text: `1. 在 ${implRel} 内编写/完善 SPEC 与 Todo 并完成 critique-pass 与 approve` },
-        { skill: 'dev-flow', text: `2. 过审后在同工作区执行 flow.mjs start --task ${taskId} 转入实施阶段` },
-      ]
-    : [
-        { skill: 'dev-flow', text: `1. 先执行 flow.mjs claim 认领任务：node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${taskId}` },
-        `2. 在 ${implRel} 中推进实施、验证与提审（提交评审时将自动同步创建 ${reviewRel} 审查工作树）。`,
-      ]
-  const startRadar = projectConcurrencyRadar(roots.mainRoot, { currentTaskId: taskId, currentWorkRoot: implAbs, currentFiles: filesList, baseBranch, baseSha })
-  const startWarnings = [
-    ...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []),
-    ...(startRadar.warnings ?? []),
-  ]
-  if (opts.json) {
-    process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, depsMount: depMount, migratedDocs, concurrencyRadar: startRadar, ...(startWarnings.length > 0 ? { warnings: startWarnings } : {}), ...(createdIssue ? { createdIssue } : {}) }, nextTier2, { repoRoot: roots.mainRoot }), null, 2)}\n`)
-  } else {
-    if (createdIssue) process.stdout.write(`已创建工单 #${createdIssue.number}${createdIssue.url ? ` (${createdIssue.url})` : ''}。\n`)
-    process.stdout.write(`任务 ${taskId} 已就绪（Tier 2 Worktree 模式${isPlanning ? '·规划隔离' : ''}）：\n`)
-    process.stdout.write(`- 实施位: ${implRel}（分支: ${branch}，依赖模式: ${depMount.mode}）\n`)
-    if (migratedDocs.length > 0) process.stdout.write(`- 已迁入规划文档: ${migratedDocs.join(', ')}\n`)
-    process.stdout.write(`- 角色: ${role} | 基线: ${baseBranch}@${(baseSha ?? '').slice(0, 7)}\n`)
-    for (const w of startWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
-    for (const rl of formatConcurrencyRadarLines(startRadar)) process.stdout.write(`${rl}\n`)
-    if (Array.isArray(state.driftWarnings)) {
-      for (const w of state.driftWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
-    }
-    printNextStep(nextTier2, { repoRoot: roots.mainRoot })
-  }
-  return { exitCode: EXIT.OK }
+  const startWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(admit.radar.warnings ?? [])]
+  return emitTier2StartOutput({ opts, roots, ledger, taskId, isPlanning, implRel, reviewRel, branch, depMount, migratedDocs, role, baseBranch, baseSha, startRadar: admit.radar, startWarnings, state, createdIssue })
 }

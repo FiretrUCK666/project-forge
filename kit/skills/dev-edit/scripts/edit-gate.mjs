@@ -41,6 +41,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { ARCHITECTURE_MAP_REL, isArchitectureMapOptedOut, verifyArchitectureMapSync } from '../../lib/architecture-map.mjs'
 import { FEATURE_MAP_REL } from '../../lib/feature-map.mjs'
 import { collectGateReceiptKey, writeGateReceipt } from '../../lib/gate-receipt.mjs'
+import { AGENTS_MAX_BYTES, evaluateAgentsOversizedGrowth } from '../../lib/tool-owned.mjs'
 import { reconcileWorktreeDeps } from '../../lib/worktree-dep-pool.mjs'
 
 export { EXIT }
@@ -483,6 +484,20 @@ export async function runEditGate(opts = {}) {
           const cls = classifyOversizedFile({ fileRel: rel, fullText: docTxt, fullLineCount: docLines, warnLines: lineCap, gitAttributesText })
           if (cls?.downgrade) warnings.push({ ruleId: 'edit.oversized-downgraded', severity: 'low', file: rel, lines: docLines, category: cls.category, message: `非运行逻辑文件超出 ${lineCap} 行（${cls.category}，${docLines} 行），已自动降级放行：${rel}` })
         }
+        if (docTxt && rel.toLowerCase() === 'agents.md') {
+          const growth = evaluateAgentsOversizedGrowth(docTxt, isGit ? (baseBlobMap.get(rel) ?? null) : null)
+          if (growth.oversize) {
+            const exempt = resolveOversizedExemption({ fileRel: rel, agentsText: docTxt, forgeHooksConfig })
+            if (exempt.exempt) warnings.push({ ruleId: 'edit.oversized-exempt', severity: 'low', file: rel, bytes: growth.cur.bytes, source: exempt.source, message: `超限 ${rel} 命中审查豁免（${exempt.source}，${growth.cur.bytes}B）` })
+            else if (growth.grew) {
+              blockers.push({
+                ruleId: 'edit.agents-oversized-growth', defectClass: 'file-bloat', severity: 'high', file: rel, line: 1, bytes: growth.cur.bytes, baseBytes: growth.base.bytes,
+                message: `根 ${rel} 已超 ${AGENTS_MAX_BYTES}B 参考线（当前 ${growth.cur.bytes}B，custom=${growth.cur.customBytes}B，unmanaged=${growth.cur.unmanagedBytes}B）且净增项目正文，触发只减不增棘轮。`,
+                fixHint: '将新增细节写入 <subdir>/AGENTS.md 或 docs/TDD.md 并在根 AGENTS.md 只留一行索引指针；若确需保留请在「## 取舍」登记 `oversized-allow`: AGENTS.md。',
+              })
+            }
+          }
+        }
       }
       continue
     }
@@ -692,19 +707,9 @@ function formatText(res) {
       if (b.fixHint) lines.push(`      Fix: ${b.fixHint}`)
     }
   }
-  if (res.warnings?.length > 0) {
-    lines.push('', '--- Warnings ---')
-    for (const w of res.warnings) lines.push(`  - [${w.ruleId}] ${w.file || 'repo'}: ${w.message}`)
-  }
-  if (res.reuseHints?.length > 0) {
-    lines.push('', '--- Adjacent Reuse Hints ---')
-    for (const h of res.reuseHints) {
-      lines.push(`  - ${h.dir}: ${h.siblings.map((s) => `${s.file} (${s.symbols.slice(0, 4).join(', ')})`).join(' | ')}`)
-    }
-  }
-  if (res.entropySummary?.factsLines?.length > 0) {
-    lines.push('', '--- Structural Entropy Hints ---', ...res.entropySummary.factsLines.slice(0, 3).map((fl) => `  - ${fl}`))
-  }
+  if (res.warnings?.length > 0) lines.push('', '--- Warnings ---', ...res.warnings.map((w) => `  - [${w.ruleId}] ${w.file || 'repo'}: ${w.message}`))
+  if (res.reuseHints?.length > 0) lines.push('', '--- Adjacent Reuse Hints ---', ...res.reuseHints.map((h) => `  - ${h.dir}: ${h.siblings.map((s) => `${s.file} (${s.symbols.slice(0, 4).join(', ')})`).join(' | ')}`))
+  if (res.entropySummary?.factsLines?.length > 0) lines.push('', '--- Structural Entropy Hints ---', ...res.entropySummary.factsLines.slice(0, 3).map((fl) => `  - ${fl}`))
   lines.push(...formatPreEditEnrichmentLines(res))
   return lines.join('\n')
 }

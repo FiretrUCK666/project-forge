@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 import { readTextSafe } from './text.mjs'
-import { parseMarkers } from './protocol.mjs'
+import { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, measureAgentsBytes, parseMarkers } from './protocol.mjs'
 import { detectTrackedBuildArtifacts } from './agents-defaults.mjs'
 import { COMMAND_DISPLAY_MAX_BYTES, splitCommandSegments, truncateCommandForDisplay } from '../../kit/skills/lib/command-lex.mjs'
 import { parseDocFrontmatter } from '../../kit/skills/lib/doc-frontmatter.mjs'
@@ -50,12 +50,106 @@ export function placeholderIdentity(name, email) {
   return hits
 }
 
-export function summarizeReviewResults(facts, results) {
+/** 构造 S4 交棒人话摘要（精确字节归属、已纳管设施、无损保留资产、既有规范冲突与自然使用建议）。 */
+export function buildReviewHandoffBrief(facts, results = [], { agentsSizeInfo = null } = {}) {
+  const agentsInfo = facts?.docs?.agents ?? null
+  let sizeInfo = agentsSizeInfo
+  if (!sizeInfo && agentsInfo?.file && facts?.target?.root) {
+    const raw = readTextSafe(join(facts.target.root, agentsInfo.file))
+    if (raw !== undefined) sizeInfo = measureAgentsBytes(raw)
+  }
+  const bytes = Number(sizeInfo?.bytes ?? agentsInfo?.bytes ?? 0)
+  const managedBytes = Number(sizeInfo?.managedBytes ?? 0)
+  const unmanagedBytes = Number(sizeInfo?.unmanagedBytes ?? 0)
+  const customBytes = Number(sizeInfo?.customBytes ?? Math.max(0, bytes - managedBytes))
+  const managedOversize = Boolean(sizeInfo?.managedOversize ?? (managedBytes > AGENTS_MANAGED_MAX_BYTES))
+  const brownfieldOversize = Boolean(sizeInfo?.brownfieldOversize ?? (!managedOversize && bytes > AGENTS_MAX_BYTES && unmanagedBytes > 0))
+  const agentsSummary = !agentsInfo?.file
+    ? '尚未生成根 AGENTS.md 工程契约。'
+    : managedOversize
+      ? `${agentsInfo.file} 受管区当前 ${managedBytes}B 已超 ${AGENTS_MANAGED_MAX_BYTES}B 上限（总长 ${bytes}B，原手写正文 ${unmanagedBytes}B），请精简受管区或外置长篇架构至 docs/TDD.md。`
+      : bytes > AGENTS_MAX_BYTES
+        ? `${agentsInfo.file} 当前总长 ${bytes}B（受管区 ${managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B，项目自定义 ${customBytes}B，原手写正文 ${unmanagedBytes}B），已完整无损保留、未裁切任何原有章节（注意部分宿主上下文在 32KB 处存在截断风险）。`
+        : `${agentsInfo.file} 当前总长 ${bytes}B（受管区 ${managedBytes}B <= ${AGENTS_MANAGED_MAX_BYTES}B，原手写正文 ${unmanagedBytes}B），体积合规。`
+  const agentsBudget = {
+    file: agentsInfo?.file ?? null,
+    bytes,
+    managedBytes,
+    unmanagedBytes,
+    customBytes,
+    managedOversize,
+    brownfieldOversize,
+    summary: agentsSummary,
+  }
+
+  const addedOrManaged = []
+  const okIds = new Set(results.filter((r) => r.level === 'ok').map((r) => r.id))
+  const skillCount = facts?.kit?.installedSkills?.length ?? 0
+  if (facts?.kit?.installed || facts?.kit?.manifestExists || skillCount > 0 || okIds.has('kit.ready')) {
+    addedOrManaged.push(skillCount > 0 ? `.agents/skills/ 统一研发技能套件（${skillCount} 个技能）` : '.agents/skills/ 统一研发技能套件')
+  }
+  const regionCount = facts?.docs?.agentsMarkers?.regions?.length ?? 0
+  if (agentsInfo?.file && (regionCount > 0 || okIds.has('agents.ready'))) {
+    addedOrManaged.push(regionCount > 0 ? `${agentsInfo.file} 受管区间（${regionCount} 节）` : `${agentsInfo.file} 工程契约`)
+  }
+  if (facts?.docs?.tdd) addedOrManaged.push(`${facts.docs.tdd} 常青技术设计文档`)
+  if ((facts?.docs?.workflows?.length ?? 0) > 0) {
+    addedOrManaged.push(`CI 工作流（${facts.docs.workflows.map((w) => `.github/workflows/${w}`).join('、')}）`)
+  }
+  if (okIds.has('git.hooks')) addedOrManaged.push('.githooks/pre-push 本地推送门禁')
+  if (okIds.has('git.attributes')) addedOrManaged.push('.gitattributes 与 Git 基线配置')
+
+  const preservedOrDeferred = []
+  if (agentsInfo?.file && bytes > AGENTS_MAX_BYTES && !managedOversize) {
+    preservedOrDeferred.push(`既有超长 ${agentsInfo.file}（${bytes}B，原手写正文 ${unmanagedBytes}B，完整无损保留未裁切）`)
+  }
+  if (facts?.docs?.readme) preservedOrDeferred.push(`存量文档 ${facts.docs.readme}`)
+  if (facts?.docs?.license) preservedOrDeferred.push(`存量许可证 ${facts.docs.license}`)
+  if ((facts?.docs?.existingDesignDocs?.length ?? 0) > 0) {
+    preservedOrDeferred.push(`存量架构/设计文档（${facts.docs.existingDesignDocs.join('、')}）`)
+  }
+  if ((facts?.kit?.customSkills?.length ?? 0) > 0) {
+    const names = facts.kit.customSkills.map((s) => s?.dirName ?? s?.name ?? String(s)).filter(Boolean)
+    if (names.length > 0) preservedOrDeferred.push(`项目自有技能（${names.join('、')}）`)
+  }
+  if (results.some((r) => r.id === 'git.hooks-conflict')) {
+    preservedOrDeferred.push('既有本地 Git Hook（冲突保留，未覆盖）')
+  }
+
+  const existingConflicts = []
+  if ((facts?.docs?.otherAiConventions?.length ?? 0) > 0) {
+    existingConflicts.push(`并存 AI 约定文件（${facts.docs.otherAiConventions.join('、')}）——需确认其与 ${agentsInfo?.file ?? 'AGENTS.md'} 规则一致`)
+  }
+  const conflictIds = new Set([
+    'agents.commands-stale', 'agents.tradeoff-contradiction', 'agents.do-not-edit-tracked-build',
+    'agents.drifted', 'agents.broken', 'agents.skipped-by-heading', 'docs.tdd-drift', 'docs.architecture-map-stale',
+  ])
+  for (const r of results) {
+    if (r.level === 'pending') {
+      existingConflicts.push(`待定取舍（${r.decision ?? r.id}）：${r.title}`)
+    } else if (conflictIds.has(r.id) && r.level !== 'ok') {
+      existingConflicts.push(r.title)
+    }
+  }
+
+  const howToStart = '现在直接提新需求或修 bug 即可（系统会按改动规模自动走对应研发流程，无需记住任何技能名或命令）；若后续想整理留置的大文档或并存规范，随时说一句「体检」或「整理」即可自动衔接全仓梳理（整理大文档严禁删减或概括有效业务条款，仅在经你确认后执行无损外置指针）。'
+
+  return {
+    agentsBudget,
+    addedOrManaged,
+    preservedOrDeferred,
+    existingConflicts,
+    howToStart,
+  }
+}
+
+export function summarizeReviewResults(facts, results, opts = {}) {
   const by = (level) => results.filter((r) => r.level === level)
   const missing = by('missing')
   const pending = by('pending')
   const notice = by('notice')
   const ok = by('ok')
+  const handoffBrief = buildReviewHandoffBrief(facts, results, opts)
   return {
     target: facts.target,
     maturity: facts.maturity,
@@ -68,6 +162,7 @@ export function summarizeReviewResults(facts, results) {
     pending,
     notice,
     ok,
+    handoffBrief,
     unscanned: results.filter((r) => r.verdictBlocked === true).map((r) => r.id),
     verdict: missing.length > 0 ? 'missing'
       : pending.length > 0 ? 'pending'
@@ -378,6 +473,17 @@ export function renderReviewReport(result, strict) {
     }
   }
 
+  if (result.handoffBrief) {
+    const hb = result.handoffBrief
+    lines.push('')
+    lines.push('交棒说明：')
+    lines.push(`  - 契约体积与归属：${hb.agentsBudget.summary}`)
+    if (hb.addedOrManaged.length > 0) lines.push(`  - 本次新增/接管：${hb.addedOrManaged.join('；')}`)
+    if (hb.preservedOrDeferred.length > 0) lines.push(`  - 无损保留/暂缓：${hb.preservedOrDeferred.join('；')}`)
+    lines.push(`  - 既有文档与规范现状：${hb.existingConflicts.length > 0 ? hb.existingConflicts.join('；') : '未发现既有规范冲突'}`)
+    lines.push(`  - 下一步怎么用：${hb.howToStart}`)
+  }
+
   return lines.join('\n')
 }
 
@@ -401,6 +507,7 @@ export async function runReviewCli(argv, reviewFn) {
         git: result.git,
         verdict: result.verdict,
         results: result.results,
+        handoffBrief: result.handoffBrief,
       }, null, 2)}\n`
       : `${renderReviewReport(result, parsed.strict)}\n`
     if (parsed.outPath) {

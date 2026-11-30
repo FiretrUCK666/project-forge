@@ -544,9 +544,12 @@ export async function contractHealth(root, { facts: precomputedFacts } = {}) {
       bytes: 0,
       managedBytes: 0,
       customBytes: 0,
+      userFillBytes: 0,
+      unmanagedBytes: 0,
       totalOversize: false,
       managedOversize: false,
       customOversize: false,
+      brownfieldOversize: false,
       oversize: false,
     }
   }
@@ -556,7 +559,10 @@ export async function contractHealth(root, { facts: precomputedFacts } = {}) {
     ? manifest.data.removedAgentsRegions : [])
   const info = inspectAgentsFile(agentsPath, rendered, removedSet, agentsName)
   const existing = (readTextSafe(agentsPath) ?? '').replace(/\r\n/g, '\n')
-  const { bytes, managedBytes, customBytes, totalOversize, managedOversize, customOversize } = measureAgentsBytes(existing, agentsName)
+  const {
+    bytes, managedBytes, customBytes, userFillBytes, unmanagedBytes,
+    totalOversize, managedOversize, customOversize, brownfieldOversize,
+  } = measureAgentsBytes(existing, agentsName)
   return {
     broken: info.broken ?? [],
     missing: info.regions.length === 0 ? [] : info.missingRegions ?? [],
@@ -567,9 +573,12 @@ export async function contractHealth(root, { facts: precomputedFacts } = {}) {
     bytes,
     managedBytes,
     customBytes,
+    userFillBytes,
+    unmanagedBytes,
     totalOversize,
     managedOversize,
     customOversize,
+    brownfieldOversize,
     oversize: managedOversize,
   }
 }

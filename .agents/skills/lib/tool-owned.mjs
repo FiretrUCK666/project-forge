@@ -29,16 +29,18 @@ export const USER_FILL_REGION_IDS = Object.freeze(new Set([
 const AGENTS_REGION_MARK_RE = /^\s*<!--\s*project-forge:\s*(begin|end)\s+(.+?)\s*-->\s*$/
 
 /**
- * 单源计量 `AGENTS.md` 总字节、纯工具托管区字节与用户自定义/填充字节（供 protocol.mjs 与 govern-docs.mjs 共用）。
- * 跳过围栏代码块、标有 `customized` 的区间以及 `USER_FILL_REGION_IDS` 用户填充节。
+ * 单源计量 `AGENTS.md` 总字节、纯工具托管区字节、用户填充/定制区间字节与受管区外实质手写字节（供 protocol.mjs、govern-docs.mjs、edit-gate.mjs 与 workflow-helpers.mjs 共用）。
+ * 跳过围栏代码块与行内示例标记，将配对区间按归属拆分为 `managedBytes` 与 `userFillBytes`，区间外实质正文计入 `unmanagedBytes`。
  */
 export function measureAgentsManagedBreakdown(text) {
   const raw = String(text ?? '').replace(/\r\n/g, '\n')
   const bytes = Buffer.byteLength(raw, 'utf8')
   const scanned = scanLines(raw)
   const lines = raw.split('\n')
+  const inRegion = new Uint8Array(lines.length)
   const open = new Map()
   let managedBytes = 0
+  let userFillBytes = 0
   for (const info of scanned) {
     if (info.inFence) continue
     if (info.line.includes('`') && /`[^`]*<!--|<!--[^>]*-->`/.test(info.line)) continue
@@ -55,12 +57,46 @@ export function measureAgentsManagedBreakdown(text) {
       const opened = open.get(id)
       if (!opened) continue
       open.delete(id)
-      if (opened.customized || USER_FILL_REGION_IDS.has(id)) continue
-      managedBytes += Buffer.byteLength(lines.slice(opened.index, info.index + 1).join('\n'), 'utf8')
+      for (let idx = opened.index; idx <= info.index; idx += 1) inRegion[idx] = 1
+      const segBytes = Buffer.byteLength(lines.slice(opened.index, info.index + 1).join('\n'), 'utf8')
+      if (opened.customized || USER_FILL_REGION_IDS.has(id)) {
+        userFillBytes += segBytes
+      } else {
+        managedBytes += segBytes
+      }
     }
   }
+  const unmanagedLines = []
+  let sawStdH1 = false
+  let skippedStdIntro = false
+  for (let i = 0; i < lines.length; i += 1) {
+    if (inRegion[i]) continue
+    const trimmed = lines[i].trim()
+    if (!trimmed) continue
+    if (!sawStdH1 && unmanagedLines.length === 0 && /^#\s+.+—\s*项目工程契约/.test(trimmed)) {
+      sawStdH1 = true
+      continue
+    }
+    if (sawStdH1 && !skippedStdIntro && /^(?:AI\s*新会话先读本文件|本文件面向\s*AI\s*会话)/.test(trimmed)) {
+      skippedStdIntro = true
+      continue
+    }
+    unmanagedLines.push(lines[i])
+  }
+  const unmanagedBytes = unmanagedLines.length > 0 ? Buffer.byteLength(unmanagedLines.join('\n'), 'utf8') : 0
   const customBytes = Math.max(0, bytes - managedBytes)
-  return { bytes, managedBytes, customBytes }
+  return { bytes, managedBytes, customBytes, userFillBytes, unmanagedBytes }
+}
+
+/** 判定根 `AGENTS.md` 超 30KB 时的只减不增棘轮状态（首接仅查 `unmanagedBytes`，日常查 `userFillBytes + unmanagedBytes`）。 */
+export function evaluateAgentsOversizedGrowth(curText, baseText = null) {
+  const cur = measureAgentsManagedBreakdown(curText)
+  if (cur.bytes <= AGENTS_MAX_BYTES) return { oversize: false, grew: false, cur, base: null }
+  const base = typeof baseText === 'string' ? measureAgentsManagedBreakdown(baseText) : null
+  const grew = base !== null && (base.managedBytes === 0
+    ? cur.unmanagedBytes > base.unmanagedBytes
+    : (cur.userFillBytes + cur.unmanagedBytes) > (base.userFillBytes + base.unmanagedBytes))
+  return { oversize: true, grew, cur, base }
 }
 
 /**

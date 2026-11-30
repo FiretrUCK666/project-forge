@@ -30,7 +30,7 @@ import {
 import { DEFAULT_HIGH_RISK_PATHS, hasHumanMergeAuthority, parseArchRuleItem } from './profile.mjs'
 import {
   ASSERTION_FAMILIES, ASSERTION_RE, NON_ASSERTION_RECEIVER_METHODS, buildLexedViews, checkProcessArtifactFilename,
-  detectCommentedDeadCodeBlocks, extractLineCommentInfo, findProcessArtifactFilenameViolations,
+  countEffectiveSourceLines, countRustProductionLines, detectCommentedDeadCodeBlocks, extractLineCommentInfo, findProcessArtifactFilenameViolations,
   HARD_SLEEP_RULES, hasBehavioralAssertion, isCallbackSpyTest, isExplicitTestFileName, isRustLifetimeAt, isTimeoutGuardSleep,
   looksLikeCommentedCode, maskLiteralsInCodeLine, MOCK_SETUP_RE, MOCK_SPY_ASSERT_RE,
   PROCESS_ARTIFACT_EXCLUDED_DIR_RE, PROCESS_ARTIFACT_FILENAME_RE, scanTestAntiCheat, stripCodeCommentsLines,
@@ -38,7 +38,7 @@ import {
 
 export {
   ASSERTION_FAMILIES, ASSERTION_RE, NON_ASSERTION_RECEIVER_METHODS, buildLexedViews, checkProcessArtifactFilename,
-  detectCommentedDeadCodeBlocks, extractLineCommentInfo, findProcessArtifactFilenameViolations,
+  countEffectiveSourceLines, countRustProductionLines, detectCommentedDeadCodeBlocks, extractLineCommentInfo, findProcessArtifactFilenameViolations,
   HARD_SLEEP_RULES, hasBehavioralAssertion, isCallbackSpyTest, isExplicitTestFileName, isRustLifetimeAt, isTimeoutGuardSleep,
   looksLikeCommentedCode, maskLiteralsInCodeLine, MOCK_SETUP_RE, MOCK_SPY_ASSERT_RE,
   PROCESS_ARTIFACT_EXCLUDED_DIR_RE, PROCESS_ARTIFACT_FILENAME_RE, scanTestAntiCheat, stripCodeCommentsLines,
@@ -163,7 +163,7 @@ export const TAUTOLOGY_ASSERT_RE = new RegExp([
   `\\bassert_eq!\\s*\\(\\s*(${TAUT_ATOM})\\s*,\\s*\\5\\s*(?:,|\\))`,
 ].join('|'))
 export const GATE_ASSERTION_RE = ASSERTION_RE
-export const TEST_CASE_RE = /(?<![.\w$])(?:it|test|describe|context|suite)(?:\.(?:skip|only|todo))?\s*\(|(?<![.\w$])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\bdef\s+test_|#\[\s*test\s*\]|\bfunc\s+Test[A-Z]|@(?:Test|ParameterizedTest)\b|\[(?:Fact|Theory)\b/
+export const TEST_CASE_RE = /(?<![.\w$])(?:it|test|describe|context|suite)(?:\.(?:skip|only|todo))?\s*\(|(?<![.\w$])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\bdef\s+test_|#\[\s*(?:[a-z_][a-z0-9_]*::)*test\b|\bfunc\s+Test[A-Z]|@(?:Test|ParameterizedTest)\b|\[(?:Fact|Theory)\b/
 export const TEST_SKIP_RE = GATE_SKIP_RE
 export const GATE_CI_PERM_WRITE_RE = /\b(?:contents|id-token|packages|security-events|actions|pull-requests|checks|deployments|issues)\s*:\s*write\b/i
 export const GATE_SHELL_BYPASS_RE = /(?:^|[\s;|&"'])\|\|\s*true(?:\s|$|["';&|])/
@@ -230,7 +230,8 @@ export function evaluateArchRules(repoRoot, fileRelList = [], archRules = []) {
   for (const rawFile of fileRelList) {
     const rel = posixPath(rawFile).replace(/^\.\//, '').replace(/^\/+/, '')
     if (!rel) continue
-    const matchedRules = rules.filter((r) => matchGlob(rel, r.from))
+    const isExampleFile = /(?:^|\/)examples\//i.test(rel)
+    const matchedRules = rules.filter((r) => (!isExampleFile || /\bexamples\b/i.test(r.from)) && matchGlob(rel, r.from))
     if (matchedRules.length === 0) continue
 
     const text = readTextSafe(join(repoRoot, rel))

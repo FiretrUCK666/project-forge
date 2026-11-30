@@ -27,6 +27,7 @@ import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { syncLocalDefaultBranchAfterMerge } from '../../lib/task-backend-local.mjs'
 import { markTriageConsumed } from '../../lib/session-state.mjs'
 import { checkStackedParentMerged, checkUnresolvedDependencies } from '../../lib/task-graph.mjs'
+import { detectMilestoneGovernOpportunity } from '../../lib/workflow-helpers.mjs'
 import {
   hasRepoCiWorkflow,
   resolveEffectiveBaseSha, validatePreMergeShaAndWorktree, validateReviewRecordClosure,
@@ -702,8 +703,10 @@ async function runHandleMergeLocked(opts, roots) {
     knownCleanWorktrees: ledger.worktreePath ? [ledger.worktreePath] : [],
   })
   const unreported = mergeComments.filter((c) => !c.ok)
+  const governOpp = detectMilestoneGovernOpportunity({ mainRoot: roots.mainRoot, gitDir: roots.gitDir, isGit: roots.isGit })
+  const warnings = governOpp ? [governOpp] : []
   const mergeNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" cleanup --task ${taskId}` }]
-  if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, status: ledger.status, mergeRes, pendingCleanupChecklist: checklist, ...(issueCloseDecisions.length > 0 ? { issueCloseDecisions } : {}), ...(mergeComments.length > 0 ? { mergeComments } : {}), ...(unreported.length > 0 ? { unreportedComments: unreported } : {}), ...(syncFailures.length > 0 ? { syncFailures } : {}) }, mergeNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+  if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, status: ledger.status, mergeRes, pendingCleanupChecklist: checklist, ...(warnings.length > 0 ? { warnings } : {}), ...(issueCloseDecisions.length > 0 ? { issueCloseDecisions } : {}), ...(mergeComments.length > 0 ? { mergeComments } : {}), ...(unreported.length > 0 ? { unreportedComments: unreported } : {}), ...(syncFailures.length > 0 ? { syncFailures } : {}) }, mergeNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   else {
     process.stdout.write(`合并状态已确认（task=${taskId}, status=${ledger.status}）。未自动删除任何分支或 Worktree。\n`)
     for (const d of issueCloseDecisions.filter((x) => x.action === 'kept-open')) {
@@ -719,6 +722,9 @@ async function runHandleMergeLocked(opts, roots) {
         const num = u.number ?? String(u.target).replace(/^[^#]*#/, '')
         process.stdout.write(`  补发命令：node .agents/skills/dev-flow/scripts/flow.mjs issue comment --issue ${num} --body "<回告正文>"\n`)
       }
+    }
+    for (const w of warnings) {
+      process.stdout.write(`提醒 ${w.code}: ${w.message}\n`)
     }
     printCleanupChecklistText(checklist)
     printNextStep(mergeNext, { repoRoot: roots.mainRoot })

@@ -65,13 +65,16 @@ export function buildMockHelperLineMask(lines = [], ext = '') {
     let seenOpen = false
     for (let j = i; j < codeLines.length; j += 1) {
       const cur = codeLines[j] ?? ''
+      if (j > i && !seenOpen && !cur.includes('{')) {
+        if (cur.trim()) break
+        continue
+      }
       mask[j] = true
       for (const ch of cur) {
         if (ch === '{') { depth += 1; seenOpen = true }
         else if (ch === '}' && depth > 0) depth -= 1
       }
       if (seenOpen && depth === 0) { i = j; break }
-      if (!seenOpen && j > i && cur.trim()) break
     }
   }
   return mask

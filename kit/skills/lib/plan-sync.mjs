@@ -373,7 +373,7 @@ function buildPlanSyncBody({ phase, title, relDoc, files = [], round, summary, a
   const docDisplay = docList.length > 0 ? docList.map((f) => `\`${f}\``).join('、') : '`(未指定)`'
   const lines = [
     `<!-- pf:plan-sync phase=${phase} round=${round ?? 0} -->`,
-    `### [Plan Sync] ${title}`,
+    `### ${title}`,
     `- 文档：${docDisplay}`,
   ]
   const roundNum = Number(round)

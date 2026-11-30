@@ -26,7 +26,7 @@ export { readPlanningProvenanceIndex, verifyPlanningProvenance }
 const TERMINAL_TASK_STATUSES = new Set(['cleaned', 'aborted'])
 const TERMINAL_DOC_STATUSES = new Set(['implemented', 'done', 'archived', 'superseded', 'dropped'])
 const PRE_SUBMIT_STATUSES = new Set(['planned', 'planning', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec'])
-const OPEN_TASK_STATUSES = new Set(['planned', 'planning', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec', 'finalized', 'verified', 'verify-failed', 'submitted', 'rework', 'review-ready', 'awaiting-upstream-merge', 'local-ready'])
+const OPEN_TASK_STATUSES = new Set(['planned', 'planning', 'starting', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec', 'finalized', 'verified', 'verify-failed', 'submitted', 'rework', 'review-ready', 'awaiting-upstream-merge', 'local-ready'])
 
 /**
  * 单源任务活性分类：`'active' | 'terminal-pending-cleanup' | 'terminal'`。
@@ -38,6 +38,11 @@ export function classifyTaskLiveness(ledger, { repoRoot = null, graph = null, he
   const status = String(ledger.status ?? '').trim().toLowerCase()
   if (TERMINAL_TASK_STATUSES.has(status)) return 'terminal'
   if (status === 'merged') return 'terminal-pending-cleanup'
+
+  if (status === 'starting') {
+    const startTs = Date.parse(ledger.updatedAt || ledger.startedAt || '')
+    if (Number.isFinite(startTs) && (Date.now() - startTs) < 60_000) return 'active'
+  }
 
   if (repoRoot) {
     if (ledger.worktreePath && !existsSync(resolve(repoRoot, ledger.worktreePath))) {

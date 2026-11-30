@@ -26,7 +26,7 @@ import {
 import { addFinding, readTextStrictInfo } from './govern-checks.mjs'
 
 const HEAVY_E2E_TOOL_RE = /\b(?:playwright|cypress|puppeteer|selenium|testcontainers|docker(?:\s+|-)compose)\b/i
-const TARGET_FILTER_RE = /--changed|--related|--filter|-k\b|--grep\b|--testNamePattern|-t\b|--run\b/
+const TARGET_FILTER_RE = /--changed|--related|--filter|-k\b|--grep\b|--testNamePattern|-t\b|--run\b|-p\b|--package\b/
 const UNIT_SCOPED_QUICK_RE = /(?:test:unit\b|--lib\b|-m\s+["']?not\s+(?:e2e|integration|slow)|(?:^|\s)tests?\/unit\b)/i
 
 const TEST_ONLY_RE = /(?:\b(?:it|test|describe|context|suite)\.only\s*\(|\b(?:fit|fdescribe)\s*\(|\{\s*only\s*:\s*true\b)/

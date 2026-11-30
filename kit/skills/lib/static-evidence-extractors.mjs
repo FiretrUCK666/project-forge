@@ -13,6 +13,9 @@ export const RUST_NOISE_TRAITS = Object.freeze(new Set([
   'Eq', 'PartialEq', 'Ord', 'PartialOrd', 'Hash', 'Display',
   'From', 'Into', 'TryFrom', 'TryInto', 'AsRef', 'AsMut', 'Deref', 'DerefMut',
   'Serialize', 'Deserialize', 'Send', 'Sync', 'Sized',
+  'Add', 'AddAssign', 'Sub', 'SubAssign', 'Mul', 'Div',
+  'Borrow', 'BorrowMut', 'Error', 'Iterator', 'IntoIterator', 'FromIterator',
+  'FromStr', 'Index', 'IndexMut', 'Future', 'Read', 'Write', 'ToOwned', 'ToString',
 ]))
 
 const JS_TS_CLASS_EXTS = new Set(['ts', 'tsx', 'js', 'mjs', 'cjs', 'jsx', 'mts', 'cts'])

@@ -276,19 +276,23 @@ export function parseBeginMark(rest) {
   return { id: m[1].trim(), customized: true }
 }
 
-/** 统一分解 `AGENTS.md` 受管区字节与用户自定义正文字节（单源供 survey/compose/review/govern 共享）。 */
+/** 统一分解 `AGENTS.md` 受管区、用户填充区与受管外手写正文字节（单源供 survey/compose/review/govern 共享）。 */
 export function measureAgentsBytes(text) {
-  const { bytes, managedBytes, customBytes } = measureAgentsManagedBreakdown(text)
+  const { bytes, managedBytes, customBytes, userFillBytes, unmanagedBytes } = measureAgentsManagedBreakdown(text)
   const totalOversize = bytes > _AGENTS_MAX_BYTES
   const managedOversize = managedBytes > _AGENTS_MANAGED_MAX_BYTES
+  const brownfieldOversize = !managedOversize && totalOversize && unmanagedBytes > 0
   const customOversize = !managedOversize && totalOversize
   return {
     bytes,
     managedBytes,
     customBytes,
+    userFillBytes,
+    unmanagedBytes,
     totalOversize,
     managedOversize,
     customOversize,
+    brownfieldOversize,
     oversize: managedOversize,
     warn: !managedOversize && managedBytes >= 22528,
   }

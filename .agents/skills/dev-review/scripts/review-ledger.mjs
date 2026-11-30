@@ -239,7 +239,7 @@ export async function handleRecord(opts, roots) {
     ? (prevRound.mustFix ?? []).filter((m) => m.status !== 'rebutted' && m.status !== 'resolved')
     : []
 
-  const sameHeadLock = checkSameHeadRereview({ round, prevRound, headSha })
+  const sameHeadLock = checkSameHeadRereview({ round, prevRound, prevRounds, headSha })
   if (sameHeadLock.blocked) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ status: sameHeadLock.code, exitCode: sameHeadLock.exitCode, taskId, round, headSha, error: sameHeadLock.message }, null, 2)}\n`)
     else process.stdout.write(`${sameHeadLock.message}\n`)

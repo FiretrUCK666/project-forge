@@ -16,10 +16,10 @@ import {
   resolveLocalImportTarget, resolveWorkspaceImportContext,
 } from './import-graph.mjs'
 import { CHANGELOG_VOICE_TOMBSTONE_RE } from './no-changelog-voice.mjs'
-import { buildLexedViews, detectCommentedDeadCodeBlocks } from './static-gates-lexer.mjs'
+import { buildLexedViews, countEffectiveSourceLines, detectCommentedDeadCodeBlocks } from './static-gates-lexer.mjs'
 import { extractSymbols } from './symbol-index.mjs'
 
-export const TEST_PATH_CORE_SOURCE = '(?:^|\\/)(?:[Tt][Ee][Ss][Tt][Ss]?|__[Tt][Ee][Ss][Tt][Ss]__|[Ss][Pp][Ee][Cc][Ss]?|[Ee]2[Ee]|[Ss][Rr][Cc]\\/[Tt][Ee][Ss][Tt]|[Ss][Rr][Cc]\\/[Ii][Tt])\\/|\\.(?:[Tt][Ee][Ss][Tt]|[Ss][Pp][Ee][Cc])\\.[^/]+$|_[Tt][Ee][Ss][Tt]\\.[^/]+$|(?:^|\\/)[Tt][Ee][Ss][Tt]_[^/]+\\.[Pp][Yy]$|(?:Tests?|IT)\\.(?:java|kt|cs|swift)$|_[Uu][Nn][Ii][Tt][Tt][Ee][Ss][Tt]\\.(?:[Cc][Cc]|[Cc][Pp][Pp])$|\\.[Tt][Ee][Ss][Tt][Ss]\\/'
+export const TEST_PATH_CORE_SOURCE = '(?:^|\\/)(?:[Tt][Ee][Ss][Tt][Ss]?|__[Tt][Ee][Ss][Tt][Ss]__|[Ss][Pp][Ee][Cc][Ss]?|[Ee]2[Ee]|[Ss][Rr][Cc]\\/[Tt][Ee][Ss][Tt]|[Ss][Rr][Cc]\\/[Ii][Tt])\\/|\\.(?:[Tt][Ee][Ss][Tt]|[Ss][Pp][Ee][Cc])\\.[^/]+$|_[Tt][Ee][Ss][Tt]\\.[^/]+$|_[Tt][Ee][Ss][Tt]s?\\.[Rr][Ss]$|(?:^|\\/)[Tt][Ee][Ss][Tt]_[^/]+\\.[Pp][Yy]$|(?:Tests?|IT)\\.(?:java|kt|cs|swift)$|_[Uu][Nn][Ii][Tt][Tt][Ee][Ss][Tt]\\.(?:[Cc][Cc]|[Cc][Pp][Pp])$|\\.[Tt][Ee][Ss][Tt][Ss]\\/'
 export const TEST_FILE_RE = new RegExp(
   `^(?!(?:\\.\\/)?(?:.*\\/)?[Dd][Oo][Cc][Ss]\\/(?:[Ss][Pp][Ee][Cc][Ss]?|[Pp][Rr][Dd]|[Tt][Oo][Dd][Oo]|[Aa][Rr][Cc][Hh][Ii][Vv][Ee])\\/|.*\\.(?:[Mm][Dd][Xx]?|[Rr][Ss][Tt]|[Tt][Xx][Tt]|[Aa][Dd][Oo][Cc])$)(?:.*(?:${TEST_PATH_CORE_SOURCE}))`,
 )
@@ -747,22 +747,23 @@ export function scanStructuralHygiene({
     deadCodeBlocks.push(...seg.deadCodeBlocks)
   }
 
+  const effectiveLineCount = (effectiveFullText && /\.rs$/i.test(rel)) ? countEffectiveSourceLines(effectiveFullText, rel) : fullLineCount
   const isCheckableSrc = (skipFixtureCheck || !isTestOrFixtureFile(rel)) && !rel.endsWith('.min.js') && !generatedExempt
-  const oversizedClass = (isCheckableSrc && fullLineCount > warnLines)
-    ? classifyOversizedFile({ fileRel: rel, fullText: effectiveFullText, ext, fullLineCount, warnLines, gitAttributesText })
+  const oversizedClass = (isCheckableSrc && effectiveLineCount > warnLines)
+    ? classifyOversizedFile({ fileRel: rel, fullText: effectiveFullText, ext, fullLineCount: effectiveLineCount, warnLines, gitAttributesText })
     : null
   const declMeta = oversizedClass?.category === 'declarative-data'
     ? oversizedClass
-    : (isCheckableSrc && fullLineCount > warnLines && effectiveFullText
-      ? classifyDeclarativeDataFile({ fullText: effectiveFullText, ext, fullLineCount, warnLines })
+    : (isCheckableSrc && effectiveLineCount > warnLines && effectiveFullText
+      ? classifyDeclarativeDataFile({ fullText: effectiveFullText, ext, fullLineCount: effectiveLineCount, warnLines })
       : null)
   const declarativeDataFile = declMeta ? { file: rel, ...declMeta } : null
   const downgraded = Boolean(oversizedClass?.downgrade) || Boolean(declarativeDataFile)
-  const godFile = (isCheckableSrc && !downgraded && fullLineCount > warnLines)
-    ? { file: rel, lines: fullLineCount, severity: fullLineCount > highLines ? 'high' : 'warn' }
+  const godFile = (isCheckableSrc && !downgraded && effectiveLineCount > warnLines)
+    ? { file: rel, lines: effectiveLineCount, severity: effectiveLineCount > highLines ? 'high' : 'warn' }
     : null
-  const nearLimitFile = (isCheckableSrc && !downgraded && fullLineCount >= nearLimitLines && fullLineCount <= warnLines)
-    ? { file: rel, lines: fullLineCount, limit: warnLines }
+  const nearLimitFile = (isCheckableSrc && !downgraded && effectiveLineCount >= nearLimitLines && effectiveLineCount <= warnLines)
+    ? { file: rel, lines: effectiveLineCount, limit: warnLines }
     : null
   return { generatedExempt, oversizedClass, declarativeDataFile, tombstoneComments, excuseSuppressions, deadCodeBlocks, godFile, nearLimitFile }
 }

@@ -21,6 +21,8 @@ export { computeNavigation }
  * 每类至少留一条是硬要求——只剩一句「见 CI」的节等于没有这一节。
  */
 export const ECO_COMMANDS_SHOWN_PER_KIND = 3
+export const ECO_BUCKETS_MAX = 8
+export const SUBDIRS_MAX = 8
 
 const MATURITY_TEXT = {
   empty: '空目录 —— 先让项目存在（选技术栈、写源码），再回来配工程设施',
@@ -208,7 +210,8 @@ export function toMarkdown(facts) {
   if (ecoKeys.length > 1) {
     lines.push('')
     lines.push('**按生态分开的命令**（每个都要出现在契约与 CI 里，别只取一份）：')
-    for (const kind of ecoKeys) {
+    const shownEcoKeys = ecoKeys.slice(0, ECO_BUCKETS_MAX)
+    for (const kind of shownEcoKeys) {
       const pairs = Object.entries(byEco[kind])
       const shown = pairs.slice(0, ECO_COMMANDS_SHOWN_PER_KIND).map(([k, v]) => `${label[k] ?? k} \`${v}\``)
       lines.push(`- **${kind}**：${shown.join('；')}`)
@@ -216,13 +219,19 @@ export function toMarkdown(facts) {
         lines.push(`  - 另有 ${pairs.length - shown.length} 条同类命令未展开，完整清单见该生态的 CI 配置与任务运行器文件`)
       }
     }
+    if (ecoKeys.length > ECO_BUCKETS_MAX) {
+      lines.push(`- 另有 ${ecoKeys.length - ECO_BUCKETS_MAX} 个子包/生态命令桶已折叠，完整列表见 facts.workspace.packages 与各子目录清单`)
+    }
   }
 
   // 子目录里的生态（前后端分离那种布局）：根目录没有清单，命令藏在子目录里。
   const subdirs = facts.ecosystem?.subdirs ?? []
   if (subdirs.length > 0) {
     lines.push('')
-    lines.push('**根目录没有清单，命令在子目录里**：' + subdirs.map((s) => `\`${s.dir}/\`（${s.kinds.join('、')}）`).join('、')
+    const shownSubdirs = subdirs.slice(0, SUBDIRS_MAX)
+    const subdirText = shownSubdirs.map((s) => `\`${s.dir}/\`（${s.kinds.join('、')}）`).join('、')
+    const moreText = subdirs.length > SUBDIRS_MAX ? ` 等共 ${subdirs.length} 个子目录` : ''
+    lines.push('**根目录没有清单，命令在子目录里**：' + subdirText + moreText
       + '——写契约与 CI 时要带上目录前缀，否则命令在仓库根跑不起来')
   }
   lines.push('')

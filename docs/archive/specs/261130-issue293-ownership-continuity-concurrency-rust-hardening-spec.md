@@ -6,7 +6,7 @@ tier: L3
 created: 2026-11-30
 updated: 2026-11-30
 issue: 293
-pr: null
+pr: 294
 branch: feat/ownership-continuity-concurrency-rust-hardening
 owner: plan-slice-e11
 plan_mode: autonomous
@@ -27,7 +27,7 @@ high_risk_paths: [scripts/lib/, kit/, SKILL.md]
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、接口/契约变更或高风险改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-30` / `2026-11-30` |
-| 分支 / Issue / PR | `feat/ownership-continuity-concurrency-rust-hardening` / #293 / 未关联 |
+| 分支 / Issue / PR | `feat/ownership-continuity-concurrency-rust-hardening` / #293 / #294 |
 | 负责人 / 内审状态 | plan-slice-e11 / `passed` |
 | 规划态 | `autonomous`（无单向门架构冲突或真业务歧义，默认推进至待内审） |
 | 关联 PRD / Todo | 未关联 / `docs/archive/todo/261130-issue293-ownership-continuity-concurrency-rust-hardening-todo.md` |

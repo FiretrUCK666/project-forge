@@ -5,7 +5,7 @@ status: done
 created: 2026-11-30
 updated: 2026-11-30
 issue: 293
-pr: null
+pr: 294
 branch: feat/ownership-continuity-concurrency-rust-hardening
 owner: plan-slice-e11
 plan_mode: autonomous
@@ -29,7 +29,7 @@ related_spec: ../specs/261130-issue293-ownership-continuity-concurrency-rust-har
 | 任务编号 | `ownership-continuity-concurrency-rust-hardening` |
 | 负责人 / 审批 | plan-slice-e11 / `false` |
 | 规划态 | `autonomous`（无单向门架构冲突或真业务歧义，推进至待内审） |
-| 关联 Issue / PR / SPEC | #293 / 未关联 / `docs/archive/specs/261130-issue293-ownership-continuity-concurrency-rust-hardening-spec.md` |
+| 关联 Issue / PR / SPEC | #293 / #294 / `docs/archive/specs/261130-issue293-ownership-continuity-concurrency-rust-hardening-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 

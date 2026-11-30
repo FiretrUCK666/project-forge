@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 单一真相源核心原语与生态路径内核
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
@@ -10,9 +10,9 @@ pr: null
 branch: feat/architectural-de-entropy
 owner: planner-de-entropy-e13
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=97bf47f663e7, summary=R2 核验通过：assessAgentsBudget单调分级严格对齐govern-docs枚举并保E11 brownfield无损契约与fixtures-ownership-concurrency-rust.mjs:133；fs-utils已移除，15组具名非导出原语并入既有底层库且对齐preflight-kernel-parity.mjs；补齐doc-audit-helpers/profile/git-core等scope_files并保留triage-rules.mjs:47重导出；isTestCommandIntent归回command-lex.mjs；无残余 blocker/major。)"
+plan_critique: "passed (reviewer=critic-de-entropy-r3, round=3, sha=d30501d5791d, summary=Verified single-line section-number pointer fix to heading name; zero scope regression)"
 related_prd: ../prd/261201-architectural-de-entropy-prd.md
 related_todo: ../todo/261201-de-entropy-core-primitives-todo.md
 high_risk_paths: [kit/, scripts/lib/]
@@ -27,7 +27,7 @@ scope_files: [kit/skills/lib/ecosystem-registry.mjs, kit/skills/lib/path-intent.
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、底层共享内核抽离与高风险路径改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |

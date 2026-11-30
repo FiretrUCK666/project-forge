@@ -10,11 +10,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { findAffectedFeatures, readFeatureMapSafe } from './feature-map.mjs'
-import { normRel, readTextSafe } from './git.mjs'
+import { normRel } from './git.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 import { readSignalsJsonl } from './signals.mjs'
-import { analyzeRepoStaticSync, isStaticAnalysisExcludedPath } from './static-analyzer.mjs'
-import { countLinesFast } from './static-gates.mjs'
+import { analyzeRepoStaticSync, isStaticAnalysisExcludedPath, measureFileMetricsStreaming } from './static-analyzer.mjs'
 import { isTestOrFixtureFile, NEAR_LIMIT_LINES } from './static-gates-comment-hygiene.mjs'
 
 export const HOTSPOT_EXPANSION_SCORE = 8
@@ -49,8 +48,10 @@ export function computeEntropyScore({
   return { score, active: true, activity }
 }
 
-function countLinesQuick(absPath) {
-  return countLinesFast(readTextSafe(absPath, 512 * 1024) ?? '')
+function measureLinesStreamingSafe(absPath) {
+  const m = measureFileMetricsStreaming(absPath)
+  if (!m || m.isBinary) return { lines: 0, truncatedAnalysis: false }
+  return { lines: m.lineCount, truncatedAnalysis: m.truncatedAnalysis }
 }
 
 function resolveFileFeatureDomain(featureMap, fileRel) {
@@ -163,6 +164,7 @@ export function buildDeEntropyPool(repoRoot, {
       active,
       activity,
       lines,
+      truncatedAnalysis: Boolean(node?.truncatedAnalysis),
       churn,
       fanIn,
       scc,
@@ -254,10 +256,11 @@ export function summarizeTargetEntropy(repoRoot, targetFiles = [], {
     let info = pool.byFile[file]
     if (!info) {
       const abs = repoRoot ? join(repoRoot, file) : ''
-      const lines = abs && existsSync(abs) ? countLinesQuick(abs) : 0
+      const measured = abs && existsSync(abs) ? measureLinesStreamingSafe(abs) : { lines: 0, truncatedAnalysis: false }
       info = {
-        file, score: 0, active: false, activity: 0, lines, churn: 0, fanIn: 0, scc: 0, sccNodes: [],
-        inCycle: false, repeatSignals: 0, coChangeCount: 0, coChangePeers: [], coords: [lines, 0, 0, 0],
+        file, score: 0, active: false, activity: 0, lines: measured.lines, truncatedAnalysis: measured.truncatedAnalysis,
+        churn: 0, fanIn: 0, scc: 0, sccNodes: [], inCycle: false, repeatSignals: 0, coChangeCount: 0, coChangePeers: [],
+        coords: [measured.lines, 0, 0, 0],
       }
     }
     coordsByFile[file] = info.coords

@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
+import { MEDIA_ASSET_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { findCommandMissingNodeScripts } from '../../lib/doc-facts.mjs'
 import {
   FEATURE_MAP_REL, detectScratchSolidificationHints, evaluateToolStaleness,
@@ -30,6 +31,106 @@ import { PF_MANIFEST_REL } from '../../lib/tool-owned.mjs'
 const OUTPUT_DIRS = [...COMMON_OUTPUT_DIRS, '.worktrees']
 const MOCK_HELPER_FILE_RE = /(?:^|\/)(?:mock_[^/]+|[^/]+_mock)\.[^/]+$/i
 const MOCK_HELPER_FN_RE = /\b(?:(?:async\s+)?function\s+mock_\w+|(?:const|let|var)\s+mock_\w+\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$]\w*)\s*=>|(?:def|async\s+def|fn|func)\s+mock_\w+\s*\()|^\s*(?:(?:public|private|protected|static|async|export)\s+)*mock_\w+\s*\(/
+
+function stripYamlCommentLine(rawLine) {
+  let quote = ''
+  for (let i = 0; i < rawLine.length; i += 1) {
+    const ch = rawLine[i]
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < rawLine.length) { i += 1; continue }
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '\'' || ch === '"') { quote = ch; continue }
+    if (ch === '#' && (i === 0 || /\s/.test(rawLine[i - 1]))) return rawLine.slice(0, i)
+  }
+  return rawLine
+}
+
+/** 精准核验 GitHub Actions workflow 是否在 `on:` 触发 `pull_request_target` 且同一 step 内检出 `github.event.pull_request.head`。 */
+export function hasUnsafePullRequestTargetCheckout(yamlText) {
+  const lines = String(yamlText ?? '').replace(/\r\n/g, '\n').split('\n').map((l) => stripYamlCommentLine(l))
+  let hasPrTargetTrigger = false
+  let inOnBlock = false
+  let onIndent = -1
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const indent = line.length - line.trimStart().length
+    if (inOnBlock && indent <= onIndent) inOnBlock = false
+    const onMatch = /^['"]?on['"]?\s*:\s*(.*)$/.exec(trimmed)
+    if (onMatch && indent === 0) {
+      const rest = onMatch[1].trim()
+      if (/\bpull_request_target\b/.test(rest)) { hasPrTargetTrigger = true; break }
+      if (!rest) { inOnBlock = true; onIndent = indent }
+      continue
+    }
+    if (inOnBlock && /^(?:-\s+)?['"]?pull_request_target['"]?(?:\s*:|$)/.test(trimmed)) { hasPrTargetTrigger = true; break }
+  }
+  if (!hasPrTargetTrigger) return false
+  let inSteps = false
+  let stepsIndent = -1
+  let curStepLines = []
+  const flushStep = () => {
+    if (curStepLines.length === 0) return false
+    const joined = curStepLines.join('\n')
+    curStepLines = []
+    return /(?:^|\n)\s*(?:-\s+)?uses\s*:\s*['"]?actions\/checkout(?:@|\s|$)/i.test(joined)
+      && /(?:^|\n)\s*ref\s*:\s*[^\n]*github\.event\.pull_request\.head\b/.test(joined)
+  }
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const indent = line.length - line.trimStart().length
+    if (inSteps && indent <= stepsIndent && !trimmed.startsWith('-')) {
+      if (flushStep()) return true
+      inSteps = false
+    }
+    if (/^steps\s*:\s*$/.test(trimmed)) {
+      if (flushStep()) return true
+      inSteps = true
+      stepsIndent = indent
+      continue
+    }
+    if (!inSteps) continue
+    if (/^-\s+/.test(trimmed) && indent <= stepsIndent + 2) {
+      if (flushStep()) return true
+      curStepLines = [line]
+    } else if (curStepLines.length > 0) curStepLines.push(line)
+  }
+  return flushStep()
+}
+
+/** 构造 `hygiene.large-file` 发现项：区分媒体静态资产与源码/二进制产物，并尊重 `AGENTS.md` 的 `ignore-tracked-legacy` 降级放行历史大资产。 */
+export function buildLargeFileFinding(f, { trackedSet = null, decisions = null, changedSet = null } = {}) {
+  const sizeMb = (f.size / (1024 * 1024)).toFixed(2)
+  const isMediaAsset = MEDIA_ASSET_EXT_RE.test(f.name)
+  const allowTrackedLegacy = Boolean(decisions?.has('ignore-tracked-legacy'))
+  const isTrackedLegacy = Boolean(trackedSet?.has(f.rel) && !changedSet?.has(f.rel))
+  if (isMediaAsset) {
+    const downgraded = allowTrackedLegacy && (isTrackedLegacy || !trackedSet)
+    return {
+      id: `hygiene.large-file.${f.rel}`,
+      category: 'hygiene',
+      severity: downgraded ? 'info' : 'low',
+      file: f.rel,
+      title: downgraded
+        ? `Tracked legacy static media asset (${sizeMb} MB, downgraded via ignore-tracked-legacy): ${f.rel}`
+        : `Large static media asset (${sizeMb} MB): ${f.rel}`,
+      action: downgraded
+        ? 'Allowed by AGENTS.md `ignore-tracked-legacy` decision; consider Git LFS or CDN for future media additions.'
+        : 'Consider Git LFS/CDN, or record `ignore-tracked-legacy` in AGENTS.md ## 取舍 for intentional tracked static assets.',
+    }
+  }
+  return {
+    id: `hygiene.large-file.${f.rel}`,
+    category: 'hygiene',
+    severity: 'medium',
+    file: f.rel,
+    title: `Large file (${sizeMb} MB): ${f.rel}`,
+    action: 'Exclude build/binary artifact via .gitignore or move out of repo.',
+  }
+}
 
 /** 判定路径是否属于 `mock_*` / `*_mock` 测试辅助模块文件。 */
 export function isMockHelperFile(rel) {

@@ -72,15 +72,22 @@ export function collectFrontmatterPlaceholderErrors(fmData, lines, fmEndIdx, err
   }
 }
 
-/** 收集单行文本或 Frontmatter 字符串字段中的未清理占位符错误。 */
+const ZERO_COUNT_PLACEHOLDER_RE = /(?:(?:0|零|无|没有)\s*(?:处|个|条|项)?\s*(?:剩余|遗留|未决|未清理)?\s*(?:待补齐|待补充|待填写|待核实|\bTBD\b|\bFIXME\b)|\b(?:0|zero|no(?:\s+remaining|\s+open|\s+unresolved)?)\s+(?:TBD|FIXME)s?\b|(?:\b(?:TBD|FIXME)\b|待补齐|待补充|待填写|待核实)\s*(?:[:：=]\s*0\b|(?:为|共|计)?\s*0\s*(?:处|个|条|项)))/gi
+
+/** 收集单行文本或 Frontmatter 字符串字段中的未清理占位符错误（排除零计数/统计语境并输出精确命中词）。 */
 export function collectPlaceholderErrors(rawText, strippedText, lineNo, errors) {
   const nonCodeText = stripMarkdownCodeSpans(strippedText, { preserveBareAngle: true })
-  if (PLACEHOLDER_TEXT_RE.test(nonCodeText) || FILL_COMMENT_RE.test(rawText)) {
+  const effectiveText = nonCodeText.replace(ZERO_COUNT_PLACEHOLDER_RE, ' ')
+  const phMatch = PLACEHOLDER_TEXT_RE.exec(effectiveText)
+  const fillMatch = phMatch ? null : FILL_COMMENT_RE.exec(rawText)
+  if (phMatch || fillMatch) {
+    const trigger = (phMatch?.[0] ?? fillMatch?.[0] ?? 'placeholder').trim()
     errors.push({
       code: 'UNRESOLVED_PLACEHOLDER',
       line: lineNo,
-      message: `第 ${lineNo} 行包含未清理占位符文本`,
-      fixHint: '请将「待补充/TBD/FIXME/fill」替换为真实结论、路径或可运行验证命令。',
+      trigger,
+      message: `第 ${lineNo} 行包含未清理占位符文本「${trigger}」`,
+      fixHint: `请将第 ${lineNo} 行的「${trigger}」替换为真实结论、路径或可运行验证命令（统计语境请写明「0 处 ${trigger}」或用反引号包裹规则名）。`,
     })
   }
   for (const am of nonCodeText.matchAll(ANGLE_PLACEHOLDER_RE)) {
@@ -94,8 +101,9 @@ export function collectPlaceholderErrors(rawText, strippedText, lineNo, errors) 
       errors.push({
         code: 'UNRESOLVED_ANGLE_PLACEHOLDER',
         line: lineNo,
+        trigger: `<${inner}>`,
         message: `第 ${lineNo} 行存在模板尖括号占位 <${inner}>`,
-        fixHint: `请将 <${inner}> 替换为真实具体内容。`,
+        fixHint: `请将第 ${lineNo} 行的 <${inner}> 替换为真实具体内容（如代码示例或命令行占位请用反引号包裹）。`,
       })
     }
   }
@@ -282,8 +290,10 @@ export function auditDocBodyPaths({ repoRoot, absDoc, relDoc, bodyLines, package
           code: 'HALLUCINATED_PATH',
           line: item.lineNo,
           path: resolved.cleanRel,
+          trigger: resolved.cleanRel,
           message: `第 ${item.lineNo} 行引用了仓库中不存在的路径 "${resolved.cleanRel}"（疑似未核实编造路径）`,
-          fixHint: '先通过 dev-explore 核对真实文件名；若确实为本任务拟新建文件，请在其后标注 (new) 并保证父目录存在。',
+          fixHint: `先核对真实路径；若确实为本任务拟新建文件，请写成 \`${resolved.cleanRel} (new)\` 并保证父目录存在。`,
+          fixCmd: `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file "${resolved.cleanRel}"`,
         })
       }
     }

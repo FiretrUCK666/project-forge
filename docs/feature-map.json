@@ -595,6 +595,7 @@
       ],
       "modules": [
         "kit/skills/dev-edit/scripts/edit-gate.mjs",
+        "kit/skills/dev-edit/scripts/edit-gate-scope.mjs",
         "kit/skills/lib/import-graph.mjs",
         "kit/skills/lib/import-graph-workspace.mjs",
         "kit/skills/lib/static-gates.mjs",
@@ -632,7 +633,9 @@
         "scripts/dev/fixtures-iterate-hotspots.mjs",
         "scripts/dev/fixtures-s2-harness-multisession.mjs",
         "scripts/dev/fixtures-collab-sync.mjs",
-        "scripts/dev/injections-data-collab-sync.mjs"
+        "scripts/dev/injections-data-collab-sync.mjs",
+        "scripts/dev/fixtures-streaming-gate.mjs",
+        "scripts/dev/injections-data-streaming-gate.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#八个技能分工与确定性阻断点"

@@ -316,24 +316,33 @@ export function classifyOversizedFile({
 
 const EXEMPT_NONE_RE = /^(?:none|null|n\/a|不适用|无|-)$/i
 
+function parseOversizedAllowSpec(rawVal) {
+  const maxM = /\bmax\s*=\s*(\d+)\s*(kb|b)?\b/i.exec(rawVal)
+  const maxBytes = maxM
+    ? Number.parseInt(maxM[1], 10) * (maxM[2]?.toLowerCase() === 'kb' ? 1024 : 1)
+    : null
+  const val = rawVal.replace(/\bmax\s*=\s*\d+\s*(?:kb|b)?\b/gi, '').split(/[（(]/)[0].trim()
+  const out = []
+  for (const seg of val.split(/[,，\s]+/)) {
+    const clean = seg.trim().replace(/^`+|`+$/g, '')
+    if (clean && !EXEMPT_NONE_RE.test(clean)) out.push({ pattern: clean, maxBytes })
+  }
+  return out
+}
+
 function extractOversizedPatternsFromAgents(agentsText) {
   if (typeof agentsText !== 'string' || !agentsText) return []
   const lines = agentsText.replace(/\r\n/g, '\n').split('\n')
-  const patterns = []
+  const entries = []
   let inTradeoffs = false
   for (const line of lines) {
     if (/^##\s+取舍(?:\s|$|[（(:：])/.test(line.trim())) { inTradeoffs = true; continue }
     if (inTradeoffs && /^#{1,2}\s+/.test(line)) break
     if (!inTradeoffs) continue
     const m = /^\s*(?:[-*]\s*)?`?oversized-allow`?\s*[:：]\s*(.+)$/.exec(line)
-    if (!m) continue
-    const val = m[1].split(/[（(]/)[0].trim()
-    for (const seg of val.split(/[,，\s]+/)) {
-      const clean = seg.trim().replace(/^`+|`+$/g, '')
-      if (clean && !EXEMPT_NONE_RE.test(clean)) patterns.push(clean)
-    }
+    if (m) entries.push(...parseOversizedAllowSpec(m[1]))
   }
-  return patterns
+  return entries
 }
 
 function extractOversizedPatternsFromHooks(forgeHooksConfig) {
@@ -341,32 +350,32 @@ function extractOversizedPatternsFromHooks(forgeHooksConfig) {
   const raw = forgeHooksConfig['oversized-allow'] ?? forgeHooksConfig.oversizedAllow
   if (!raw) return []
   const out = []
-  const pushPat = (p) => {
+  const pushPat = (p, maxBytes = null) => {
     const clean = String(p ?? '').trim().replace(/^`+|`+$/g, '')
-    if (clean && !EXEMPT_NONE_RE.test(clean)) out.push(clean)
+    if (clean && !EXEMPT_NONE_RE.test(clean)) out.push({ pattern: clean, maxBytes })
   }
-  if (typeof raw === 'string') {
-    for (const seg of raw.split(/[,，\s]+/)) pushPat(seg)
-  } else if (Array.isArray(raw)) {
+  if (typeof raw === 'string') out.push(...parseOversizedAllowSpec(raw))
+  else if (Array.isArray(raw)) {
     for (const item of raw) {
-      if (typeof item === 'string') pushPat(item)
-      else if (item && typeof item === 'object') pushPat(item.pattern ?? item.file ?? item.glob)
+      if (typeof item === 'string') out.push(...parseOversizedAllowSpec(item))
+      else if (item && typeof item === 'object') {
+        const mb = Number(item.maxBytes ?? item.max)
+        pushPat(item.pattern ?? item.file ?? item.glob, Number.isFinite(mb) && mb > 0 ? mb : null)
+      }
     }
   }
   return out
 }
 
-/**
- * 解析经审查确认的窄范围超限架构豁免（仅读取 AGENTS.md「## 取舍」或 forge-hooks 配置，绝不读取源码行内自豁免注释）。
- */
+/** 解析经审查确认的窄范围超限架构豁免（仅读取 AGENTS.md「## 取舍」或 forge-hooks 配置，绝不读取源码行内自豁免注释）。 */
 export function resolveOversizedExemption({ fileRel = '', agentsText = null, forgeHooksConfig = null } = {}) {
   const rel = posixPath(fileRel).replace(/^\.\//, '')
   if (!rel) return { exempt: false }
-  for (const pat of extractOversizedPatternsFromAgents(agentsText)) {
-    if (matchGlob(rel, pat)) return { exempt: true, source: 'agents-tradeoffs', pattern: pat }
+  for (const ent of extractOversizedPatternsFromAgents(agentsText)) {
+    if (matchGlob(rel, ent.pattern)) return { exempt: true, source: 'agents-tradeoffs', pattern: ent.pattern, maxBytes: ent.maxBytes }
   }
-  for (const pat of extractOversizedPatternsFromHooks(forgeHooksConfig)) {
-    if (matchGlob(rel, pat)) return { exempt: true, source: 'forge-hooks', pattern: pat }
+  for (const ent of extractOversizedPatternsFromHooks(forgeHooksConfig)) {
+    if (matchGlob(rel, ent.pattern)) return { exempt: true, source: 'forge-hooks', pattern: ent.pattern, maxBytes: ent.maxBytes }
   }
   return { exempt: false }
 }
@@ -694,7 +703,7 @@ function scanSegmentHygiene({ rel, ext, rawLines, lineNumbers, isFixture, genera
 export function scanStructuralHygiene({
   fileRel, lines = [], hunks = null, fullText = null, fullLineCount = 0,
   warnLines = 800, highLines = 1500, nearLimitLines = NEAR_LIMIT_LINES,
-  skipFixtureCheck = false, gitAttributesText = '',
+  skipFixtureCheck = false, gitAttributesText = '', truncatedAnalysis = false,
 }) {
   const rel = posixPath(fileRel)
   const ext = rel.split('.').pop()?.toLowerCase() ?? ''
@@ -737,20 +746,21 @@ export function scanStructuralHygiene({
     deadCodeBlocks.push(...seg.deadCodeBlocks)
   }
 
-  const effectiveLineCount = (effectiveFullText && /\.rs$/i.test(rel)) ? countEffectiveSourceLines(effectiveFullText, rel) : fullLineCount
+  const effectiveLineCount = (!truncatedAnalysis && effectiveFullText && /\.rs$/i.test(rel)) ? countEffectiveSourceLines(effectiveFullText, rel) : fullLineCount
   const isCheckableSrc = (skipFixtureCheck || !isTestOrFixtureFile(rel)) && !rel.endsWith('.min.js') && !generatedExempt
+  const clsText = truncatedAnalysis ? '' : effectiveFullText
   const oversizedClass = (isCheckableSrc && effectiveLineCount > warnLines)
-    ? classifyOversizedFile({ fileRel: rel, fullText: effectiveFullText, ext, fullLineCount: effectiveLineCount, warnLines, gitAttributesText })
+    ? classifyOversizedFile({ fileRel: rel, fullText: clsText, ext, fullLineCount: effectiveLineCount, warnLines, gitAttributesText })
     : null
   const declMeta = oversizedClass?.category === 'declarative-data'
     ? oversizedClass
-    : (isCheckableSrc && effectiveLineCount > warnLines && effectiveFullText
-      ? classifyDeclarativeDataFile({ fullText: effectiveFullText, ext, fullLineCount: effectiveLineCount, warnLines })
+    : (isCheckableSrc && effectiveLineCount > warnLines && clsText
+      ? classifyDeclarativeDataFile({ fullText: clsText, ext, fullLineCount: effectiveLineCount, warnLines })
       : null)
   const declarativeDataFile = declMeta ? { file: rel, ...declMeta } : null
   const downgraded = Boolean(oversizedClass?.downgrade) || Boolean(declarativeDataFile)
   const godFile = (isCheckableSrc && !downgraded && effectiveLineCount > warnLines)
-    ? { file: rel, lines: effectiveLineCount, severity: effectiveLineCount > highLines ? 'high' : 'warn' }
+    ? { file: rel, lines: effectiveLineCount, severity: effectiveLineCount > highLines ? 'high' : 'warn', ...(truncatedAnalysis ? { truncatedAnalysis: true } : {}) }
     : null
   const nearLimitFile = (isCheckableSrc && !downgraded && effectiveLineCount >= nearLimitLines && effectiveLineCount <= warnLines)
     ? { file: rel, lines: effectiveLineCount, limit: warnLines }
@@ -762,11 +772,11 @@ export function scanStructuralHygiene({
 export function evaluateFileHygiene({
   fileRel, lines = [], hunks = null, fullText = null, fullLineCount = 0,
   warnLines = 800, highLines = 1500, nearLimitLines = NEAR_LIMIT_LINES,
-  skipFixtureCheck = false, gitAttributesText = '', agentsText = null, forgeHooksConfig = null,
+  skipFixtureCheck = false, gitAttributesText = '', agentsText = null, forgeHooksConfig = null, truncatedAnalysis = false,
 } = {}) {
   const hyg = scanStructuralHygiene({
     fileRel, lines, hunks, fullText, fullLineCount,
-    warnLines, highLines, nearLimitLines, skipFixtureCheck, gitAttributesText,
+    warnLines, highLines, nearLimitLines, skipFixtureCheck, gitAttributesText, truncatedAnalysis,
   })
   const oversizedExempt = hyg.godFile
     ? resolveOversizedExemption({ fileRel, agentsText, forgeHooksConfig })

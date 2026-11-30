@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { readTextSafe } from '../../lib/git.mjs'
+import { readJsonSafe, readTextSafe } from '../../lib/git.mjs'
 import { resolveCommonGitDir, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { detectGitModeMarkers } from '../../lib/platform.mjs'
 import { TARGET_PLACEHOLDER_RE, discoverWorkspacePackages, isProfileExplicitNone, readDecisions } from '../../lib/profile.mjs'
@@ -17,8 +17,9 @@ import {
 } from '../../lib/profile-sniffer.mjs'
 import {
   CODE_EXT_RE, HARD_SLEEP_RULES, MOCK_SETUP_RE, MOCK_SPY_ASSERT_RE,
-  TEST_CASE_RE, TEST_FILE_RE, TEST_SKIP_RE, hasBehavioralAssertion, isCallbackSpyTest,
-  isExplicitTestFileName, isMetaTestHarness, isTestOrFixtureFile, isTimeoutGuardSleep, stripCodeCommentsLines,
+  TEST_CASE_RE, TEST_FILE_RE, hasBehavioralAssertion, isCallbackSpyTest,
+  isExplicitTestFileName, isMetaTestHarness, isTestOrFixtureFile, isTimeoutGuardSleep,
+  matchesTestSkipRule, stripCodeCommentsLines,
 } from '../../lib/static-gates.mjs'
 import {
   cmdCoversTestFile, collectConfiguredTestEntries, collectTestInventory, expandVerificationCommands,
@@ -120,14 +121,30 @@ function resolveInheritedTestCapabilities(parents, classIndex) {
   return { hasAssertions, hasTests }
 }
 
-function hasClassLevelSkipMarker(codeLines) {
+function hasClassLevelSkipMarker(codeLines, ext) {
   for (let i = 0; i < codeLines.length; i += 1) {
-    if (!TEST_SKIP_RE.test(codeLines[i])) continue
+    if (!matchesTestSkipRule(codeLines[i], ext)) continue
     for (let j = i; j <= Math.min(codeLines.length - 1, i + 2); j += 1) {
       if (CLASS_DECL_LINE_RE.test(codeLines[j])) return true
     }
   }
   return false
+}
+
+/** 无 CI 仓补充清单声明的默认测试入口（如 package.json scripts.test / Cargo.toml / go.mod），避免把已有本地测试入口误标 orphan-suite。 */
+function collectNoCiManifestTestCommands(repoRoot) {
+  const cmds = []
+  const pkg = readJsonSafe(join(repoRoot, 'package.json'))
+  if (pkg?.scripts && typeof pkg.scripts === 'object') {
+    for (const [k, v] of Object.entries(pkg.scripts)) {
+      if (typeof v !== 'string') continue
+      if ((k === 'test' || k.startsWith('test:')) && !/no test specified/i.test(v)) cmds.push(v)
+    }
+  }
+  if (existsSync(join(repoRoot, 'Cargo.toml'))) cmds.push('cargo test')
+  if (existsSync(join(repoRoot, 'go.mod'))) cmds.push('go test ./...')
+  if (existsSync(join(repoRoot, 'pyproject.toml')) || existsSync(join(repoRoot, 'pytest.ini'))) cmds.push('pytest')
+  return cmds
 }
 
 export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings) {
@@ -145,6 +162,10 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
   const codeFiles = files.filter((f) => CODE_EXT_RE.test(f.name) && !isTestOrFixtureFile(f.rel) && !configuredSet.has(f.rel))
   const testFiles = files.filter((f) => CODE_EXT_RE.test(f.name) && TEST_FILE_RE.test(f.rel))
   const testInventory = collectTestInventory(repoRoot, files, testFiles, ciSteps, ciConfigFiles, devProfile, discovery, configuredTestEntries)
+  const noCiManifestCmds = !testInventory.hasCiConfig
+    ? expandVerificationCommands(repoRoot, collectNoCiManifestTestCommands(repoRoot).map((cmd) => ({ cmd })), {}, discovery)
+    : []
+  const orphanCheckCommands = noCiManifestCmds.length > 0 ? [...expandedCommands, ...noCiManifestCmds] : expandedCommands
 
   if (codeFiles.length > 0 && testInventory.totalTestFiles === 0 && configuredTestEntries.length === 0 && !hasExecutableRunner) {
     addFinding(findings, {
@@ -193,9 +214,10 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
   const testClassIndex = new Map()
   for (const f of testFiles) {
     const info = readTextStrictInfo(f.full)
-    if (!info?.text) continue
+    if (!info || info.binary || typeof info.text !== 'string') continue
     const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
     const lines = info.text.split('\n')
+    const fileLineCount = info.truncatedAnalysis ? info.lineCount : lines.length
     const codeLines = stripCodeCommentsLines(info.text, ext)
     const codeOnlyText = codeLines.join('\n')
     const classInfo = extractTestClassInheritance(codeOnlyText, ext)
@@ -205,12 +227,12 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
       if (!testClassIndex.has(cls.name)) testClassIndex.set(cls.name, [])
       testClassIndex.get(cls.name).push({ file: f.rel, parents: cls.parents, hasAssertions, hasTests })
     }
-    parsedTestFiles.push({ f, info, ext, lines, codeLines, codeOnlyText, classInfo })
+    parsedTestFiles.push({ f, info, ext, lines, fileLineCount, codeLines, codeOnlyText, classInfo })
   }
 
   for (const item of parsedTestFiles) {
-    const { f, info, ext, lines, codeLines, codeOnlyText, classInfo } = item
-    totalTestLines += lines.length
+    const { f, info, ext, lines, fileLineCount, codeLines, codeOnlyText, classInfo } = item
+    totalTestLines += fileLineCount
     const { tier: fileTier } = classifyTestFileTier(f.rel, info.text, tierMeta)
     tierCounts[fileTier] = (tierCounts[fileTier] ?? 0) + 1
     const isUnitTier = fileTier === 'unit'
@@ -222,7 +244,7 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
 
     for (let i = 0; i < lines.length; i += 1) {
       if (TEST_CASE_RE.test(codeLines[i])) testDeclCount += 1
-      if (TEST_SKIP_RE.test(codeLines[i])) {
+      if (matchesTestSkipRule(codeLines[i], ext)) {
         if (!TEST_ONLY_RE.test(codeLines[i])) actualSkipCount += 1
         addFinding(findings, {
           id: `tests.skip.${f.rel}:${i + 1}`,
@@ -237,7 +259,7 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
       }
     }
 
-    if (actualSkipCount > 0 && testDeclCount <= actualSkipCount && (!inherited.hasTests || hasClassLevelSkipMarker(codeLines))) {
+    if (actualSkipCount > 0 && testDeclCount <= actualSkipCount && (!inherited.hasTests || hasClassLevelSkipMarker(codeLines, ext))) {
       addFinding(findings, {
         id: `tests.all-skipped.${f.rel}`,
         category: 'tests',
@@ -255,7 +277,8 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
     const isGoBenchOrExampleOnly = isGoTest && !hasGoUnitTestFunc && (
       /_(?:bench|example)_test\.go$/i.test(f.name) || hasGoBenchOrExampleFunc
     )
-    if (isExplicitTestFile && !isGoBenchOrExampleOnly && !hasBehavioralAssertion(codeOnlyText, { ext }) && !inherited.hasAssertions) {
+    const isRustSupportWithoutTestDecl = ext === 'rs' && testDeclCount === 0
+    if (isExplicitTestFile && !isGoBenchOrExampleOnly && !isRustSupportWithoutTestDecl && !hasBehavioralAssertion(codeOnlyText, { ext }) && !inherited.hasAssertions) {
       addFinding(findings, {
         id: `tests.zero-assertion.${f.rel}`,
         category: 'tests',
@@ -266,7 +289,7 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
       })
     }
 
-    if (hasRunnerConfig && isExplicitTestFile && !cmdCoversTestFile(expandedCommands, f.rel)) {
+    if (hasRunnerConfig && isExplicitTestFile && !isRustSupportWithoutTestDecl && !cmdCoversTestFile(orphanCheckCommands, f.rel)) {
       addFinding(findings, {
         id: `tests.orphan-suite.${f.rel}`,
         category: 'tests',
@@ -337,14 +360,16 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
       }
     }
 
-    if (isUnitTier && lines.length > 800) {
+    if ((isUnitTier || info.truncatedAnalysis) && fileLineCount > 800) {
       addFinding(findings, {
         id: `tests.oversized-file.${f.rel}`,
         category: 'tests',
-        severity: 'low',
+        severity: info.truncatedAnalysis ? 'medium' : 'low',
         file: f.rel,
-        title: `Oversized unit test file (${lines.length} lines > 800): ${f.rel}`,
+        title: `Oversized unit test file (${fileLineCount} lines > 800): ${f.rel}`,
+        detail: info.truncatedAnalysis ? `Truncated lexical analysis at first ${info.analyzedBytes}B; exact streaming line count: ${fileLineCount}.` : '',
         action: 'Split oversized test file by feature/module so quick-test {target} stays fast.',
+        truncatedAnalysis: Boolean(info.truncatedAnalysis),
       })
     }
 

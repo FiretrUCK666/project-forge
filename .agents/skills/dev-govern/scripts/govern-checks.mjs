@@ -6,7 +6,7 @@
  */
 
 import { TEXT_EXT_RE } from '../../lib/ecosystem-registry.mjs'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 
@@ -16,9 +16,11 @@ import {
 import { readBlobBatch } from '../../lib/git-fast-objects.mjs'
 import { collectGateReceiptKey, hasReusableGateCheck } from '../../lib/gate-receipt.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
+import { readDecisions } from '../../lib/profile.mjs'
+import { MAX_ANALYZE_FILE_BYTES, measureFileMetricsStreaming } from '../../lib/static-analyzer.mjs'
 import {
-  CODE_EXT_RE, TEST_FILE_RE, checkProcessArtifactFilename, countEffectiveSourceLines, countTextLines, evaluateArchRules,
-  evaluateFileHygiene, extractLineCommentInfo, isDoNotEditPath, isTestOrFixtureFile, looksLikeCommentedCode,
+  CODE_EXT_RE, TEST_FILE_RE, buildLexedViews, checkProcessArtifactFilename, countEffectiveSourceLines,
+  detectCommentedDeadCodeBlocks, evaluateArchRules, evaluateFileHygiene, isDoNotEditPath, isTestOrFixtureFile,
 } from '../../lib/static-gates.mjs'
 import { scanBrokenCommentPaths } from '../../lib/static-gates-comment-hygiene.mjs'
 import {
@@ -27,15 +29,16 @@ import {
 } from '../../lib/credential-scan.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES } from '../../lib/tool-owned.mjs'
 import {
-  auditUnignoredOutputDirs, buildMockHelperLineMask, inspectManifest, inspectWorktrees,
+  auditUnignoredOutputDirs, buildLargeFileFinding, buildMockHelperLineMask,
+  hasUnsafePullRequestTargetCheckout, inspectManifest, inspectWorktrees,
   isMockHelperFile, resolveOversizedChurnMap,
 } from './govern-checks-hygiene.mjs'
 
-export { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, inspectManifest, inspectWorktrees }
+export { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, hasUnsafePullRequestTargetCheckout, inspectManifest, inspectWorktrees }
 export const GOD_FILE_WARN_LINES = 800
 export const GOD_FILE_HIGH_LINES = 1500
 const LARGE_FILE_BYTES = 1024 * 1024
-const MAX_READ_BYTES = 512 * 1024
+const MAX_READ_BYTES = MAX_ANALYZE_FILE_BYTES
 
 export { TEXT_EXT_RE }
 const BOM_EXEMPT_EXT_RE = /\.(?:cs|fs|vb|csproj|fsproj|vbproj|sln)$/i
@@ -43,121 +46,21 @@ const BOM_EXEMPT_EXT_RE = /\.(?:cs|fs|vb|csproj|fsproj|vbproj|sln)$/i
 const BACKUP_FILE_RE = /\.(?:bak|orig|old|tmp)$|~$/i
 
 export function readTextStrictInfo(filePath) {
-  try {
-    const st = statSync(filePath)
-    if (!st.isFile()) return undefined
-    if (st.size > MAX_READ_BYTES) return { tooLarge: true, size: st.size }
-    const buf = readFileSync(filePath)
-    const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf
-    if (buf.subarray(0, 4096).includes(0)) return { binary: true, size: st.size }
-    return {
-      text: buf.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'),
-      hasBom,
-      size: st.size,
-    }
-  } catch {
-    return undefined
+  const m = measureFileMetricsStreaming(filePath, { maxLexBytes: MAX_READ_BYTES })
+  if (!m) return undefined
+  if (m.isBinary) return { binary: true, size: m.bytes }
+  return {
+    text: m.text,
+    hasBom: m.hasBom,
+    size: m.bytes,
+    lineCount: m.lineCount,
+    truncatedAnalysis: m.truncatedAnalysis,
+    analyzedBytes: m.analyzedBytes,
   }
-}
-
-function parseCommentLines(lines, ext) {
-  const parsed = new Array(lines.length)
-  let inBlock = false
-  for (let i = 0; i < lines.length; i += 1) {
-    const res = extractLineCommentInfo(lines[i], inBlock, ext)
-    inBlock = res.nextInBlock
-    parsed[i] = res
-  }
-  return parsed
-}
-
-function stripYamlCommentLine(rawLine) {
-  let quote = ''
-  for (let i = 0; i < rawLine.length; i += 1) {
-    const ch = rawLine[i]
-    if (quote) {
-      if (ch === '\\' && quote === '"' && i + 1 < rawLine.length) { i += 1; continue }
-      if (ch === quote) quote = ''
-      continue
-    }
-    if (ch === '\'' || ch === '"') { quote = ch; continue }
-    if (ch === '#' && (i === 0 || /\s/.test(rawLine[i - 1]))) return rawLine.slice(0, i)
-  }
-  return rawLine
-}
-
-/**
- * 精准核验 GitHub Actions workflow 是否在 `on:` 触发 `pull_request_target` 且同一 step 内
- * 使用 `actions/checkout` 检出 `github.event.pull_request.head`（剥离 `#` 注释，防止注释/跨步误报）。
- */
-export function hasUnsafePullRequestTargetCheckout(yamlText) {
-  const rawLines = String(yamlText ?? '').replace(/\r\n/g, '\n').split('\n')
-  const lines = rawLines.map((l) => stripYamlCommentLine(l))
-  let hasPrTargetTrigger = false
-  let inOnBlock = false
-  let onIndent = -1
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    const indent = line.length - line.trimStart().length
-    if (inOnBlock && indent <= onIndent) inOnBlock = false
-    const onMatch = /^['"]?on['"]?\s*:\s*(.*)$/.exec(trimmed)
-    if (onMatch && indent === 0) {
-      const rest = onMatch[1].trim()
-      if (/\bpull_request_target\b/.test(rest)) {
-        hasPrTargetTrigger = true
-        break
-      }
-      if (!rest) { inOnBlock = true; onIndent = indent }
-      continue
-    }
-    if (inOnBlock && /^(?:-\s+)?['"]?pull_request_target['"]?(?:\s*:|$)/.test(trimmed)) {
-      hasPrTargetTrigger = true
-      break
-    }
-  }
-  if (!hasPrTargetTrigger) return false
-
-  let inSteps = false
-  let stepsIndent = -1
-  let curStepLines = []
-  const flushStep = () => {
-    if (curStepLines.length === 0) return false
-    const joined = curStepLines.join('\n')
-    const hasCheckout = /(?:^|\n)\s*(?:-\s+)?uses\s*:\s*['"]?actions\/checkout(?:@|\s|$)/i.test(joined)
-    const hasHeadRef = /(?:^|\n)\s*ref\s*:\s*[^\n]*github\.event\.pull_request\.head\b/.test(joined)
-    curStepLines = []
-    return hasCheckout && hasHeadRef
-  }
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    const indent = line.length - line.trimStart().length
-    if (inSteps && indent <= stepsIndent && !trimmed.startsWith('-')) {
-      if (flushStep()) return true
-      inSteps = false
-    }
-    if (/^steps\s*:\s*$/.test(trimmed)) {
-      if (flushStep()) return true
-      inSteps = true
-      stepsIndent = indent
-      continue
-    }
-    if (!inSteps) continue
-    if (/^-\s+/.test(trimmed) && indent <= stepsIndent + 2) {
-      if (flushStep()) return true
-      curStepLines = [line]
-    } else if (curStepLines.length > 0) {
-      curStepLines.push(line)
-    }
-  }
-  return flushStep()
 }
 
 export function addFinding(findings, item) {
-  findings.push({
+  const rec = {
     id: item.id,
     category: item.category,
     severity: item.severity,
@@ -166,7 +69,9 @@ export function addFinding(findings, item) {
     title: item.title,
     detail: item.detail ?? '',
     action: item.action ?? '',
-  })
+  }
+  if (item.truncatedAnalysis) rec.truncatedAnalysis = true
+  findings.push(rec)
 }
 
 const GOVERN_EXTRA_SKIP_DIRS = new Set(['_build', 'htmlcov', '.nox'])
@@ -353,36 +258,22 @@ function auditDeadcodeForFile(f, findings, getInfo, getLines) {
   if (!info?.text) return
   const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
   const lines = getLines() ?? []
-  const parsedComments = parseCommentLines(lines, ext)
-  let todoCount = 0
-  let commentRun = []
-
-  const flushCommentRun = () => {
-    if (commentRun.length >= 4) {
-      const startLine = commentRun[0].line
-      if (startLine > 12 || !commentRun.some((c) => /copyright|license|spdx/i.test(c.body))) {
-        const codeLines = commentRun.filter((c) => looksLikeCommentedCode(c.body)).length
-        if (codeLines >= 3) {
-          addFinding(findings, {
-            id: `deadcode.commented-block.${f.rel}:${startLine}`,
-            category: 'deadcode',
-            severity: 'medium',
-            file: f.rel,
-            line: startLine,
-            title: `Commented-out dead code block (${commentRun.length} lines) at ${f.rel}:${startLine}`,
-            detail: commentRun[0].body.slice(0, 100),
-            action: 'Delete commented-out code (rely on git history instead of leaving dead blocks).',
-          })
-        }
-      }
-    }
-    commentRun = []
+  const views = buildLexedViews(info.text, ext)
+  for (const blk of detectCommentedDeadCodeBlocks(views)) {
+    addFinding(findings, {
+      id: `deadcode.commented-block.${f.rel}:${blk.startLine}`,
+      category: 'deadcode',
+      severity: 'medium',
+      file: f.rel,
+      line: blk.startLine,
+      title: `Commented-out dead code block (${blk.length} lines) at ${f.rel}:${blk.startLine}`,
+      detail: blk.excerpt,
+      action: 'Delete commented-out code (rely on git history instead of leaving dead blocks).',
+    })
   }
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const { commentText, pureSingleLine } = parsedComments[i]
-    if (pureSingleLine && commentText) commentRun.push({ line: i + 1, body: commentText })
-    else flushCommentRun()
+  let todoCount = 0
+  for (let i = 0; i < views.commentLines.length; i += 1) {
+    const commentText = views.commentLines[i]
     if (commentText && /\b(?:TODO|FIXME|HACK|XXX)\b/.test(commentText)) {
       todoCount += 1
       if (todoCount <= 3) {
@@ -393,13 +284,12 @@ function auditDeadcodeForFile(f, findings, getInfo, getLines) {
           file: f.rel,
           line: i + 1,
           title: `Deferred code marker at ${f.rel}:${i + 1}`,
-          detail: lines[i].trim().slice(0, 100),
+          detail: (lines[i] ?? '').trim().slice(0, 100),
           action: 'Resolve or convert into a tracked task/issue.',
         })
       }
     }
   }
-  flushCommentRun()
 }
 
 export function auditDeadcode(files, findings) {
@@ -474,31 +364,26 @@ async function prepareHygieneContext(workRoot, mainRoot, isGit, files, devProfil
   const homeRe = home.length > 4 ? new RegExp(home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : undefined
   const gitAttributesText = readTextSafe(join(workRoot, '.gitattributes'), 64 * 1024) ?? ''
   const agentsText = readTextSafe(join(workRoot, 'AGENTS.md'), 64 * 1024) ?? ''
+  const decisions = readDecisions(agentsText)
+  const trackedSet = opts?.trackedSet instanceof Set ? opts.trackedSet : null
   const forgeHooksConfig = loadForgeHooksConfig(mainRoot, workRoot)?.config ?? null
   const changedCodeRels = (isGit && changedSet)
     ? files.filter((f) => CODE_EXT_RE.test(f.name) && changedSet.has(f.rel) && !isTestOrFixtureFile(f.rel)).map((f) => f.rel)
     : []
   const headBlobMap = changedCodeRels.length > 0 ? await readBlobBatch(workRoot, 'HEAD', changedCodeRels) : new Map()
   return {
-    changedSet, reusedHygiene, reusedArch, homeRe, gitAttributesText, agentsText, forgeHooksConfig,
+    changedSet, reusedHygiene, reusedArch, homeRe, gitAttributesText, agentsText, decisions, trackedSet, forgeHooksConfig,
     headBlobMap, oversizedNonExemptFiles: [], pendingRatchetFiles: [], codeRelList: [],
   }
 }
 
 function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLines) {
   if (f.size > LARGE_FILE_BYTES) {
-    addFinding(findings, {
-      id: `hygiene.large-file.${f.rel}`,
-      category: 'hygiene',
-      severity: 'medium',
-      file: f.rel,
-      title: `Large file (${(f.size / (1024 * 1024)).toFixed(2)} MB): ${f.rel}`,
-      action: 'Exclude build/binary artifact via .gitignore or move out of repo.',
-    })
+    addFinding(findings, buildLargeFileFinding(f, { trackedSet: ctx.trackedSet, decisions: ctx.decisions, changedSet: ctx.changedSet }))
   }
   if (!TEXT_EXT_RE.test(f.name)) return
   const info = getInfo()
-  if (!info || info.tooLarge || info.binary) return
+  if (!info || info.binary) return
   if (info.hasBom && !BOM_EXEMPT_EXT_RE.test(f.name)) {
     addFinding(findings, {
       id: `hygiene.bom.${f.rel}`,
@@ -509,7 +394,7 @@ function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLine
       action: 'Re-save file as UTF-8 without BOM.',
     })
   }
-  if (ctx.homeRe && ctx.homeRe.test(info.text)) {
+  if (ctx.homeRe && info.text && ctx.homeRe.test(info.text)) {
     addFinding(findings, {
       id: `hygiene.home-path.${f.rel}`,
       category: 'hygiene',
@@ -538,17 +423,18 @@ function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLine
     }
     ctx.codeRelList.push(f.rel)
     const lines = getLines() ?? []
-    const lineCount = countEffectiveSourceLines(info.text, f.rel)
+    const lineCount = info.truncatedAnalysis ? info.lineCount : countEffectiveSourceLines(info.text, f.rel)
     const skipFixtureHygiene = isTestOrFixtureFile(f.rel)
     const structCheck = evaluateFileHygiene({
       fileRel: f.rel, lines, fullText: info.text, fullLineCount: lineCount,
       warnLines: GOD_FILE_WARN_LINES, highLines: GOD_FILE_HIGH_LINES,
-      skipFixtureCheck: true, gitAttributesText: ctx.gitAttributesText, agentsText: ctx.agentsText, forgeHooksConfig: ctx.forgeHooksConfig,
+      skipFixtureCheck: true, gitAttributesText: ctx.gitAttributesText, agentsText: ctx.agentsText,
+      forgeHooksConfig: ctx.forgeHooksConfig, truncatedAnalysis: Boolean(info.truncatedAnalysis),
     })
-      if (!isTestOrFixtureFile(f.rel) && !f.name.endsWith('.min.js') && lines.length > GOD_FILE_WARN_LINES) {
+    if (!isTestOrFixtureFile(f.rel) && !f.name.endsWith('.min.js') && lineCount > GOD_FILE_WARN_LINES) {
       if (structCheck.godFile && !structCheck.oversizedExempt?.exempt) {
         if (ctx.changedSet && ctx.changedSet.has(f.rel) && isGit) {
-          ctx.pendingRatchetFiles.push({ rel: f.rel, lineCount })
+          ctx.pendingRatchetFiles.push({ rel: f.rel, lineCount, truncatedAnalysis: Boolean(info.truncatedAnalysis) })
         } else {
           const isHigh = lineCount > GOD_FILE_HIGH_LINES
           ctx.oversizedNonExemptFiles.push({ rel: f.rel, lines: lineCount })
@@ -558,7 +444,9 @@ function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLine
             severity: isHigh ? 'high' : 'medium',
             file: f.rel,
             title: `Oversized source file (${lineCount} lines > ${isHigh ? GOD_FILE_HIGH_LINES : GOD_FILE_WARN_LINES}): ${f.rel}`,
+            detail: info.truncatedAnalysis ? `Truncated lexical analysis at first ${info.analyzedBytes}B; exact streaming line count: ${lineCount}.` : '',
             action: 'Split cohesive responsibilities into smaller focused modules rather than expanding a god file.',
+            truncatedAnalysis: Boolean(info.truncatedAnalysis),
           })
         }
       }
@@ -631,6 +519,7 @@ async function finalizeHygieneRepoLevel(workRoot, mainRoot, isGit, defaultBranch
           file: item.rel,
           title: `Oversized source file (${item.lineCount} lines > ${isHigh ? GOD_FILE_HIGH_LINES : GOD_FILE_WARN_LINES}): ${item.rel}`,
           action: 'Split cohesive responsibilities into smaller focused modules rather than expanding a god file.',
+          truncatedAnalysis: Boolean(item.truncatedAnalysis),
         })
       }
     }
@@ -743,7 +632,7 @@ export async function auditFilesStreaming({
 
   if (runPerf) auditPerfRepoLevel(workRoot, findings)
   const hygCtx = runHyg
-    ? await prepareHygieneContext(workRoot, mainRoot, isGit, scopedFiles, devProfile, opts)
+    ? await prepareHygieneContext(workRoot, mainRoot, isGit, scopedFiles, devProfile, { ...opts, trackedSet })
     : null
 
   for (const f of scopedFiles) {

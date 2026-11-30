@@ -8,6 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import { getLangProfile } from './ecosystem-registry.mjs'
 import { verifyArchitectureMapHeader } from './feature-map-graph.mjs'
 import { CODE_EXT_RE, matchGlob } from './git-core.mjs'
 import { gitRun, gitRunBuffer, posixPath, readTextSafe, unescapeGitPath } from './git.mjs'
@@ -148,7 +149,25 @@ export function isMetaTestHarness(fileRel, text = '') {
 
 export const GATE_WORKFLOW_FILE_RE = /(?:^|\/)(?:\.github\/(?:workflows|actions)\/[^/]+\.ya?ml|\.circleci\/config\.ya?ml|azure-pipelines\.ya?ml|Jenkinsfile)$/i
 export const GATE_SHELL_OR_SCRIPT_RE = /(?:^|\/)(?:\.github\/(?:workflows|actions)\/[^/]+\.ya?ml|package\.json|Makefile|justfile|Taskfile\.ya?ml)$|\.(?:sh|bash|ps1)$/i
-export const GATE_SKIP_RE = /(?:^|[^\w.])(?:(?:it|test|describe|context|suite)\.(?:skip|only)\s*\(|(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|@(?:pytest\.mark\.skip(?:if)?|unittest\.skip|Disabled|Ignore)\b|#\[\s*ignore\b|\bt\.Skip(?:f|Now)?\s*\(|\[(?:Fact|Theory)\s*\([^\)]*\bSkip\s*=)|\bDISABLED_[A-Za-z0-9_]+|\{\s*(?:skip|only)\s*:\s*true\b/
+export const GTEST_DISABLED_TEST_RE = /\b(?:TEST(?:_F|_P)?|TYPED_TEST(?:_P)?)\s*\([^,\n]*,\s*DISABLED_[A-Za-z0-9_]+\s*\)|\b(?:TEST(?:_F|_P)?|TYPED_TEST(?:_P)?)\s*\(\s*DISABLED_[A-Za-z0-9_]+\s*,/
+export const LANG_STATIC_RULES = Object.freeze({
+  cpp: Object.freeze({
+    skipTestRe: GTEST_DISABLED_TEST_RE,
+  }),
+})
+export const GATE_SKIP_RE = /(?:^|[^\w.])(?:(?:it|test|describe|context|suite)\.(?:skip|only)\s*\(|(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|@(?:pytest\.mark\.skip(?:if)?|unittest\.skip|Disabled|Ignore)\b|#\[\s*ignore\b|\bt\.Skip(?:f|Now)?\s*\(|\[(?:Fact|Theory)\s*\([^\)]*\bSkip\s*=)|\{\s*(?:skip|only)\s*:\s*true\b/
+
+/** 语言作用域隔离的测试跳过检测：`DISABLED_*` 严格限定于 C/C++ GoogleTest 宏上下文，绝不误伤 Rust/其他语言常量。 */
+export function matchesTestSkipRule(codeLine, extOrPath = '') {
+  const s = String(codeLine ?? '')
+  if (!s.trim()) return false
+  if (GATE_SKIP_RE.test(s)) return true
+  const raw = String(extOrPath ?? '').trim()
+  const ext = raw.includes('.') ? raw.split('.').pop().toLowerCase() : raw.toLowerCase()
+  const prof = ext ? getLangProfile(ext) : null
+  const langRule = prof?.langScope ? LANG_STATIC_RULES[prof.langScope] : null
+  return Boolean(langRule?.skipTestRe?.test(s))
+}
 const TAUT_ATOM = "(?:-?\\d+(?:\\.\\d+)?|'(?:[^'\\\\]|\\\\.)*'|\"(?:[^\"\\\\]|\\\\.)*\"|`(?:[^`\\\\]|\\\\.)*`|\\b(?:true|false|True|False|null|None|nil|undefined)\\b|[A-Za-z_$][A-Za-z0-9_$.]*)"
 const TAUT_TRUTHY = "(?:true|True|[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*|'(?:[^'\\\\]|\\\\.)+'|\"(?:[^\"\\\\]|\\\\.)+\"|`(?:[^`\\\\]|\\\\.)+`)"
 export const TAUTOLOGY_ASSERT_RE = new RegExp([
@@ -164,7 +183,7 @@ export const TAUTOLOGY_ASSERT_RE = new RegExp([
   `\\bassert_eq!\\s*\\(\\s*(${TAUT_ATOM})\\s*,\\s*\\5\\s*(?:,|\\))`,
 ].join('|'))
 export const GATE_ASSERTION_RE = ASSERTION_RE
-export const TEST_CASE_RE = /(?<![.\w$])(?:it|test|describe|context|suite)(?:\.(?:skip|only|todo))?\s*\(|(?<![.\w$])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\bdef\s+test_|#\[\s*(?:[a-z_][a-z0-9_]*::)*test\b|\bfunc\s+Test[A-Z]|@(?:Test|ParameterizedTest)\b|\[(?:Fact|Theory)\b/
+export const TEST_CASE_RE = /(?<![.\w$])(?:it|test|describe|context|suite)(?:\.(?:skip|only|todo))?\s*\(|(?<![.\w$])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\bdef\s+test_|#\[\s*(?:[a-z_][a-z0-9_]*::)*(?:test|rstest)\b|\bproptest!\s*\{|\bfunc\s+Test[A-Z]|@(?:Test|ParameterizedTest)\b|\[(?:Fact|Theory)\b/
 export const TEST_SKIP_RE = GATE_SKIP_RE
 export const GATE_CI_PERM_WRITE_RE = /\b(?:contents|id-token|packages|security-events|actions|pull-requests|checks|deployments|issues)\s*:\s*write\b/i
 export const GATE_SHELL_BYPASS_RE = /(?:^|[\s;|&"'])\|\|\s*true(?:\s|$|["';&|])/
@@ -526,7 +545,7 @@ export function detectGateWeakeningInEntry({ file, status, added = [], removed =
     inBlock = nextInBlock
     const trimmed = line.trim()
 
-    if (isTest && codeText.trim() && GATE_SKIP_RE.test(codeText) && !isRegexLine(line)) {
+    if (isTest && codeText.trim() && matchesTestSkipRule(codeText, ext) && !isRegexLine(line)) {
       hits.push({ type: 'test-skip-or-only', category: 'gate-weakening', severity: 'deterministic', file: rel, reason: '新增测试 skip/only/ignore 跳过标记', detail: trimmed.slice(0, 120), excerpt: [`+ ${line}`] })
     }
     if (isTest && codeText.trim() && TAUTOLOGY_ASSERT_RE.test(codeText) && !isRegexLine(line)) {

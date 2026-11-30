@@ -317,10 +317,15 @@ export function buildLexedViews(text, ext = '') {
   }
 }
 
-/** 判定单行注释正文是否疑似被注释掉的死代码。 */
+const DOC_COMMENT_HEADER_RE = /^(?:SAFETY|Examples?|Notes?|Invariants?|Panics|Errors|Returns|Arguments|Usage|Warning|Caution|See|Ref)\s*[:：]/i
+const DOC_COMMENT_MD_HEADING_RE = /^#{1,4}\s+(?:Safety|Examples?|Notes?|Invariants?|Panics|Errors|Usage)\b/i
+const COMMENT_FENCE_RE = /^(?:`{3,}|~{3,})/
+
+/** 判定单行注释正文是否疑似被注释掉的死代码（显式排除 SAFETY:/Example:/Note:/Invariant: 与 Markdown 围栏）。 */
 export function looksLikeCommentedCode(body) {
   const t = String(body ?? '').trim()
   if (!t || t.startsWith('@') || /^[-=*#]{3,}$/.test(t)) return false
+  if (COMMENT_FENCE_RE.test(t) || DOC_COMMENT_HEADER_RE.test(t) || DOC_COMMENT_MD_HEADING_RE.test(t)) return false
   if (/[{};]\s*$/.test(t)) return true
   if (/^(?:const|let|var|function|async\s+function|class|if|else\s+if|for|while|switch|return|import|export|def|async\s+def|try|except|finally|fn|pub\s+fn|func)\b/.test(t)) return true
   if (/^[A-Za-z_][A-Za-z0-9_.]*\s*(?:=|:=|\([^)]*\)\s*(?:=>|\{|$))/.test(t)) return true
@@ -328,7 +333,7 @@ export function looksLikeCommentedCode(body) {
   return false
 }
 
-/** 扫描词法视图中的连续注释死代码块（>=4 行纯单行注释且含 >=3 行代码特征）。 */
+/** 扫描词法视图中的连续注释死代码块（>=4 行纯单行注释且含 >=3 行代码特征；跳过安全/示例文档注释段与注释内围栏代码块）。 */
 export function detectCommentedDeadCodeBlocks(views, { minRun = 4, minCodeLines = 3 } = {}) {
   const blocks = []
   let run = []
@@ -336,8 +341,17 @@ export function detectCommentedDeadCodeBlocks(views, { minRun = 4, minCodeLines 
     if (run.length >= minRun) {
       const startLine = run[0].line
       const isLicenseHeader = startLine <= 12 && run.some((c) => /copyright|license|spdx/i.test(c.body))
-      if (!isLicenseHeader) {
-        const codeCount = run.filter((c) => looksLikeCommentedCode(c.body)).length
+      const firstBody = String(run[0].body ?? '').trim()
+      const isDocSection = DOC_COMMENT_HEADER_RE.test(firstBody) || DOC_COMMENT_MD_HEADING_RE.test(firstBody)
+      if (!isLicenseHeader && !isDocSection) {
+        let inFence = false
+        let codeCount = 0
+        for (const c of run) {
+          const trimmed = String(c.body ?? '').trim()
+          if (COMMENT_FENCE_RE.test(trimmed)) { inFence = !inFence; continue }
+          if (inFence) continue
+          if (looksLikeCommentedCode(trimmed)) codeCount += 1
+        }
         if (codeCount >= minCodeLines) {
           blocks.push({
             startLine,
@@ -426,20 +440,23 @@ export function scanTestAntiCheat({
   const testDeclCount = views.codeLines.filter((l) => testCaseRe.test(l)).length
   const baseName = String(fileRel ?? '').split('/').pop() ?? ''
   const isExplicitTest = isExplicitTestFileName(baseName, testDeclCount)
+  const isRustWithoutTestDecl = extNorm === 'rs' && testDeclCount === 0
 
-  if (isExplicitTest && !checkAssert(codeOnlyText)) {
+  if (isExplicitTest && !isRustWithoutTestDecl && !checkAssert(codeOnlyText)) {
     findings.push({
       ruleId: 'edit.test-zero-assertion',
+      code: 'BLOCKED_TEST_ZERO_ASSERTION',
+      trigger: fileRel,
       defectClass: 'mock-only-test',
       severity: 'high',
       file: fileRel,
       line: 1,
       message: `测试文件缺少真实断言（零断言用例）：${fileRel}`,
-      fixHint: '补充针对真实输出或状态转换的 assert/expect 断言，避免空跑假绿。',
+      fixHint: '补充针对真实输出或状态转换的 assert/expect 断言（如 assert.equal / expect / assert_eq!），避免空跑假绿。',
     })
   }
 
-  if (isExplicitTest) {
+  if (isExplicitTest && !isRustWithoutTestDecl) {
     const mockCount = (codeNoLiterals.match(MOCK_SETUP_RE) ?? []).length
     const hasSpyAssert = MOCK_SPY_ASSERT_RE.test(codeOnlyText)
     const nonSpyCode = codeOnlyText.replace(new RegExp(MOCK_SPY_ASSERT_RE.source, 'g'), '')
@@ -447,6 +464,8 @@ export function scanTestAntiCheat({
     if (mockCount >= 5 && hasSpyAssert && !hasRealAssertion && !isCallbackSpyTest(codeOnlyText)) {
       findings.push({
         ruleId: 'edit.test-mock-tautology',
+        code: 'BLOCKED_TEST_MOCK_TAUTOLOGY',
+        trigger: `mocks=${mockCount}`,
         defectClass: 'mock-only-test',
         severity: 'high',
         file: fileRel,
@@ -463,6 +482,8 @@ export function scanTestAntiCheat({
         if (isTimeoutGuardSleep(views.codeNoLiteralLines, i)) continue
         findings.push({
           ruleId: 'edit.test-hard-sleep',
+          code: 'BLOCKED_TEST_HARD_SLEEP',
+          trigger: views.codeNoLiteralLines[i].trim().slice(0, 80),
           defectClass: 'race-condition',
           severity: 'high',
           file: fileRel,
@@ -485,6 +506,8 @@ export function scanTestAntiCheat({
   if (explicitHeaded || touchesRealHome) {
     findings.push({
       ruleId: 'edit.test-non-headless',
+      code: 'BLOCKED_TEST_NON_HEADLESS',
+      trigger: explicitHeaded ? 'headed-browser-or-gui' : 'host-home-path',
       defectClass: 'missing-runtime-proof',
       severity: 'high',
       file: fileRel,
@@ -514,6 +537,8 @@ export function checkProcessArtifactFilename(fileRel) {
   const token = m[0].replace(/^[-_.]+|[-_.]+$/g, '')
   return {
     ruleId: 'naming.process-artifact-filename',
+    code: 'BLOCKED_PROCESS_ARTIFACT_FILENAME',
+    trigger: token,
     defectClass: 'stale-contract',
     severity: 'high',
     file: norm,
@@ -547,7 +572,9 @@ export const ASSERTION_FAMILIES = Object.freeze({
   selfOrThisReceiver: /\bself\.assert[A-Za-z0-9_]*\s*\(|\$this->assert[A-Za-z0-9_]*\s*\(/,
   rubyAssertOrRefute: /\b(?:assert_[a-z0-9_]+|refute(?:_[a-z0-9_]+)?)\s*(?:\(|(?![=.:])[^\s;)}\]\n])/,
   swiftMacroExpect: /#\s*(?:expect|require)\s*\(/,
-  rustMacroAssert: /\b(?:assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|debug_assert_ne)!\s*\(/,
+  rustMacroAssert: /\b(?:assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|debug_assert_ne|prop_assert|prop_assert_eq|prop_assert_ne|assert_matches)!\s*\(/,
+  rustSpecialAssert: /#\[\s*should_panic\b|\btrybuild::TestCases\b|\bTestCases::new\s*\(/,
+  shellExitAssert: /\bset\s+(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)\b|\bexit\s+[1-9]\d*\b|\|\|\s*exit\b/,
   javaJunitAssert: /\bAssertions\.[A-Za-z0-9_]+\s*\(/,
 })
 
@@ -576,7 +603,10 @@ export function hasBehavioralAssertion(codeOnlyText, { ext = '', assertionRe = n
   if (ASSERTION_FAMILIES.rustMacroAssert.test(code)) return true
   if (ASSERTION_FAMILIES.javaJunitAssert.test(code)) return true
   if (hasReceiverAssertionMethod(code)) return true
-  if (/^(?:py|pyi)$/i.test(ext) && /\bpytest\.warns\s*\(/.test(code)) return true
+  const extLow = String(ext ?? '').toLowerCase().replace(/^\./, '')
+  if (extLow === 'rs' && ASSERTION_FAMILIES.rustSpecialAssert.test(code)) return true
+  if (/^(?:sh|bash|zsh|ksh)$/i.test(extLow) && ASSERTION_FAMILIES.shellExitAssert.test(code)) return true
+  if (/^(?:py|pyi)$/i.test(extLow) && /\bpytest\.warns\s*\(/.test(code)) return true
   return false
 }
 

@@ -16,9 +16,9 @@ plan_critique: pending
 related_prd: ../prd/261201-architectural-de-entropy-prd.md
 related_todo: ../todo/261201-streaming-scan-and-gate-truth-todo.md
 task_id: streaming-scan-and-gate-truth
-high_risk_paths: [kit/]
-scope_files: [kit/skills/dev-govern/scripts/govern-checks.mjs, kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs, kit/skills/dev-govern/scripts/govern-tests.mjs, kit/skills/lib/static-analyzer.mjs, kit/skills/lib/static-gates.mjs, kit/skills/lib/static-gates-comment-hygiene.mjs, kit/skills/dev-edit/scripts/edit-gate.mjs, kit/skills/dev-plan/scripts/doc-audit.mjs]
 depends_on: [de-entropy-core-primitives]
+high_risk_paths: [kit/]
+scope_files: [kit/skills/lib/static-analyzer.mjs, kit/skills/lib/entropy-signals.mjs, kit/skills/lib/static-gates.mjs, kit/skills/lib/static-gates-lexer.mjs, kit/skills/dev-govern/scripts/govern-checks.mjs, kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs, kit/skills/dev-govern/scripts/govern-tests.mjs, kit/skills/dev-edit/scripts/edit-gate.mjs, kit/skills/dev-edit/scripts/edit-gate-scope.mjs, kit/skills/dev-plan/scripts/doc-audit.mjs, kit/skills/dev-plan/scripts/doc-audit-helpers.mjs, scripts/dev/fixtures-ownership-concurrency-rust.mjs]
 ---
 
 # 流式文件扫描解耦、语言作用域静态门禁与edit-gate契约对齐 — 功能设计规范（SPEC）
@@ -28,144 +28,142 @@ depends_on: [de-entropy-core-primitives]
 | 项目 | 内容 |
 | --- | --- |
 | 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
-| 规划级别 | `L3`（跨模块门禁语义重塑与高风险质量守卫改造；未 `approved` 前不编码） |
+| 规划级别 | `L3`（跨模块门禁语义重塑、四处 512KB 盲区补洞与高风险质量守卫改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-de-entropy-e13 / `pending` |
-| 规划态 | `autonomous`（依赖 Slice 1 `ecosystem-registry.mjs` 语言能力表） |
+| 规划态 | `autonomous`（前置依赖 Slice 1 `de-entropy-core-primitives`，与 Slice 3 零文件交集） |
 | 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-streaming-scan-and-gate-truth-todo.md` |
 
-- **变更一句话**：将流式行数/体积计量与受控内存词法分析彻底解耦以消灭 512KB 以上超大源码漏报盲区，消费 Slice 1 语言能力表实施语言作用域静态门禁与断言族，并修补 `edit-gate.mjs` 基线误选与 `AGENTS.md` 棘轮绕过漏洞。
+- **变更一句话**：对 4 处 512KB 硬截断入口实施分层流式计行（`<= 512KB` 单次读取零性能回退、`> 512KB` 流式计行 + 受控词法分析），落地 `LANG_STATIC_RULES` 与 `static-gates-lexer.mjs` 注释卫生，抽出 `edit-gate-scope.mjs (new)` 压降 `edit-gate.mjs` 至 `< 650L` 并封堵 `AGENTS.md` 净增绕过，同时统一吸收 `govern-tests.mjs` 无 CI `orphan-suite` 与 `edit-gate`/`doc-audit` 报错自解释。
 
 ## 系统变更全景
 
 ```mermaid
 flowchart LR
-  File["源码与测试"] --> Stream["流式计行"]
+  File["源码与测试"] --> Fast["<=512KB直读"]
+  File --> Stream[">512KB流式计行"]
   Stream --> Oversize["超大文件告警"]
-  File --> Lex["受控词法"]
-  Eco["生态能力表"] --> Rules["语言门禁"]
-  Lex --> Rules
-  Rules --> Gates["三端门禁"]
+  Eco["生态能力表"] --> Rules["语言作用域门禁"]
+  Fast --> Rules
+  Rules --> Gates["四端自解释门禁"]
 ```
 
 | 模块 / 文件 | 变更性质 | 核心职责 |
 | --- | --- | --- |
-| `kit/skills/lib/static-analyzer.mjs` | 改造 | 拆离流式字节计行/大小统计与 `MAX_ANALYZE_FILE_BYTES` 词法分析，超限标 `truncatedAnalysis: true` |
-| `kit/skills/dev-govern/scripts/govern-checks.mjs` | 改造 | 永不跳过超 512KB 代码文件的行数/体积告警，统一消费流式计数结果 |
-| `kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs` | 改造 | `hygiene.large-file` 区分媒体/示例资产与 `ignore-tracked-legacy` |
-| `kit/skills/dev-govern/scripts/govern-tests.mjs` | 改造 | 超大测试文件零漏报；按语言作用域执行 `tests.zero-assertion` 与断言族 |
-| `kit/skills/lib/static-gates.mjs` | 改造 | 落地 `LANG_STATIC_RULES`，将 `DISABLED_*` 严格限定于 C/C++ GoogleTest |
-| `kit/skills/lib/static-gates-comment-hygiene.mjs` | 改造 | `looksLikeCommentedCode` 跳过 `// SAFETY:`/`Example:`/`Note:` 与注释内围栏代码块 |
-| `kit/skills/dev-edit/scripts/edit-gate.mjs` | 改造 | `resolveCompareBaseSha` 严格优先 `taskLedger.baseSha`，封堵 `AGENTS.md` 棘轮绕过并补 `(24KB, 30KB]` 提醒 |
-| `kit/skills/dev-plan/scripts/doc-audit.mjs` | 改造 | `UNRESOLVED_PLACEHOLDER` 排除计数/统计语境，消除合法零计数说明误杀 |
+| `kit/skills/lib/static-analyzer.mjs` | 改造 | 导出 `measureFileMetricsStreaming` 分层计量，超 512KB 必报行数/体积并标 `truncatedAnalysis: true` |
+| `kit/skills/lib/entropy-signals.mjs` | 改造 | 修复第 56 行 512KB 静默跳过，改为接入流式计量并保留大文件体量信号 |
+| `kit/skills/dev-govern/scripts/govern-checks.mjs` & `govern-checks-hygiene.mjs` | 改造 | 永不跳过超 512KB 源码告警（`govern-checks.mjs` 压至 `< 740L`）；`hygiene.large-file` 区分媒体资产与 `ignore-tracked-legacy` |
+| `kit/skills/dev-govern/scripts/govern-tests.mjs` | 改造 | 超大测试文件零漏报；Rust `testDeclCount > 0` 与 Rust/Shell 断言族；无 CI 仓不把 `package.json test` 误标 `orphan-suite` |
+| `kit/skills/lib/static-gates.mjs` & `kit/skills/lib/static-gates-lexer.mjs` | 改造 | `LANG_STATIC_RULES` 限定 `DISABLED_*` 仅 C/C++ GoogleTest；修复 `static-gates-lexer.mjs:321-361` `looksLikeCommentedCode`/`detectCommentedDeadCodeBlocks` 跳过 `// SAFETY:`/`Example:`/`Note:` 与注释围栏代码块 |
+| `kit/skills/dev-edit/scripts/edit-gate.mjs` & `kit/skills/dev-edit/scripts/edit-gate-scope.mjs (new)` | 改造 / 新增 | 抽出 `edit-gate-scope.mjs (new)` 承载基线、manifest 跳过与大文件计量（`edit-gate.mjs` 压至 `< 650L`）；修复 `410/481/504` 行 512KB 跳过、封堵 `oversized-allow: AGENTS.md` 净增绕过并改 `496` 行 `fixHint`、补 `(24KB, 30KB]` 提醒与自解释报错 |
+| `kit/skills/dev-plan/scripts/doc-audit.mjs` & `kit/skills/dev-plan/scripts/doc-audit-helpers.mjs` | 改造 | 修复 `doc-audit-helpers.mjs:86-95` `UNRESOLVED_PLACEHOLDER` 排除计数/统计语境；补齐 `doc-audit` 高频阻断最小可执行修复命令 |
+| `scripts/dev/fixtures-ownership-concurrency-rust.mjs` | 改造 | 同步第 172–182 行断言以匹配收紧后的 `oversized-allow: AGENTS.md` 棘轮契约（仅豁免净增 `<= 0`） |
 
 ## 一、背景与边界声明
 
-- **要改什么**：重构文件扫描的计量与词法分层，按语言作用域约束静态规则与测试断言检查，校准 `edit-gate.mjs` 变更基线与 `AGENTS.md` 体积棘轮，修复 `doc-audit.mjs` 占位词统计语境误报。
-- **不改什么**：不修改 `ecosystem-registry.mjs` 与 `path-intent.mjs` 的顶层契约（归 Slice 1）；不改动 `flow.mjs` 拉取协作内核（归 Slice 3）；不改动 `scripts/lib/platform/index.mjs` 或 `render.mjs`（归 Slice 4）。
-- **本期不做**：不放宽任何现有硬阻断阈值（800 行代码红线、30KB `AGENTS.md` 上限均保持不变）；不引入任何外部 AST 解析器依赖。
-- **复用既有模块**：Slice 1 提供的 `kit/skills/lib/ecosystem-registry.mjs (new)`（`getLangProfile`、`MEDIA_ASSET_EXT_RE`、`isTestFilePath`）与 `kit/skills/lib/tool-owned.mjs`（`evaluateAgentsSizeStatus`、`evaluateAgentsOversizedGrowth`）；`kit/skills/lib/static-gates-lexer.mjs`。
-- **架构基线关系**：遵循 `docs/TDD.md` 零外部依赖与单向依赖边界，所有新增扫描逻辑仅使用 `node:fs` 分块流式 `openSync`/`readSync`（64KB 固定缓冲）或 `createReadStream`。
+- **要改什么**：统一修补 4 处 512KB 整文件静默跳过盲区（`static-analyzer.mjs`、`govern-checks.mjs`、`edit-gate.mjs:410,481,504`、`entropy-signals.mjs:56`）；落地语言作用域静态规则、注释卫生与 Rust/Shell 断言族；归口修复 `govern-tests.mjs` 无 CI `orphan-suite` 与 `doc-audit-helpers.mjs:86-95` 占位统计语境；抽出 `edit-gate-scope.mjs (new)` 压降 `edit-gate.mjs` 并封堵 `AGENTS.md` 净增绕过；为 `edit-gate` 与 `doc-audit` 阻断报错补充最小可执行修复命令（彻底清零与 Slice 3 的文件交集）。
+- **不改什么**：不修改 `ecosystem-registry.mjs (new)`、`path-intent.mjs (new)` 顶层契约（归 Slice 1）；不改动 `flow.mjs` 拉取协作内核与状态机（归 Slice 3）；不改动 `scripts/lib/platform/index.mjs` 或 `render.mjs`（归 Slice 4）。
+- **本期不做**：不放宽 800 行代码红线与 30KB `AGENTS.md` 截断上限；不引入外部 AST 解析器依赖。
+- **复用既有模块**：Slice 1 的 `kit/skills/lib/ecosystem-registry.mjs (new)`（`getLangProfile`、`MEDIA_ASSET_EXT_RE`、`isTestFilePath`）与 `kit/skills/lib/tool-owned.mjs`（`assessAgentsBudget`、`evaluateAgentsOversizedGrowth`）；`kit/skills/lib/static-gates-lexer.mjs`。
+- **架构基线关系**：仅使用 `node:fs` 同步分块读（64KB 固定缓冲），常规 `<= 512KB` 文件维持单次读取快路径，保证 `bench.mjs` 零劣化。
 
 ## 二、设计方案与契约变更
 
 ### 接口 / 数据结构变更
 
-1. **流式计行与受控内存词法分析解耦（`static-analyzer.mjs`、`govern-checks.mjs`、`govern-tests.mjs`）**：
-   - 在 `kit/skills/lib/static-analyzer.mjs` 导出 `measureFileMetricsStreaming(absPath)`：以 64KB 固定 Buffer 循环读取文件字节，精确统计 `bytes`、`lineCount`、`isBinary`（前 8KB NUL 探测），不将整文件载入堆内存，永不因 `st.size > 512 * 1024` 跳过任何源码或测试文件。
-   - 当源码/测试文件 `bytes > MAX_ANALYZE_FILE_BYTES`（512KB）时：
-     - 计量阶段照常输出准确 `lineCount` 与 `bytes`，强制触发超大源码/超大测试文件独立告警（彻底消除盲测中漏报 26,644 行神文件与 52,145 行测试文件的 P0 盲区）；
-     - 词法深扫阶段仅分析前 `MAX_ANALYZE_FILE_BYTES` 受控切片并在结果对象显式标记 `truncatedAnalysis: true` 与 `analyzedBytes`，绝不静默丢弃整文件记录。
-   - `govern-checks.mjs` 的 `readTextStrictInfo` 拆分为计量（`measureFileMetricsStreaming`）与受控文本读取（返回 `{ text, bytes, lineCount, truncatedAnalysis }`），消费方显式处理超大文件告警。
+1. **分层流式计行与受控词法解耦（4 处 512KB 盲区全覆盖）**：
+   - 在 `kit/skills/lib/static-analyzer.mjs` 导出 `measureFileMetricsStreaming(absPath, { maxLexBytes = MAX_ANALYZE_FILE_BYTES })`：
+     - **分层快路径**：`st.size <= maxLexBytes`（512KB）时直接单次 `readFileSync` 读取并返回 `{ text, bytes, lineCount, isBinary, truncatedAnalysis: false }`，零额外 syscall 与性能回退；
+     - **流式大文件路径**：`st.size > maxLexBytes` 时以 64KB 固定 Buffer 循环 `openSync`/`readSync` 精确统计全文件 `lineCount` 与 `bytes`（首 8KB 检出 `\0` 立即标 `isBinary: true` 中止），同时保留前 512KB 受控切片用于词法分析并显式标 `truncatedAnalysis: true` 与 `analyzedBytes`。
+   - 四处消费入口全部接入，彻底清零静默跳过：
+     - `kit/skills/lib/static-analyzer.mjs`：超大源码/测试文件保留完整 `lineCount`、`bytes`、`truncatedAnalysis: true`；
+     - `kit/skills/dev-govern/scripts/govern-checks.mjs` 与 `govern-tests.mjs`：超大源码与超大测试文件必报行数/体量告警并带 `truncatedAnalysis: true`；
+     - `kit/skills/dev-edit/scripts/edit-gate.mjs`（原 410、481、504 行）：变更文件超 512KB 时不再 `continue` 静默跳过，照常执行 800 行红线/棘轮阻断与前 512KB 静态词法检查并输出 `edit.truncated-analysis` 提示；
+     - `kit/skills/lib/entropy-signals.mjs`（原 56 行）：超 512KB 文件计入流式行数与大文件熵增信号，不再返回 `null` 静默丢失。
 
-2. **语言作用域静态规则（`LANG_STATIC_RULES`）与语言断言族**：
-   - 消费 Slice 1 `ecosystem-registry.mjs:getLangProfile(ext)` 返回的语言标识与断言族定义，在 `kit/skills/lib/static-gates.mjs` 建立 `LANG_STATIC_RULES` 路由表：
-     - `DISABLED_*` 跳过测试规则仅在 `lang in ['c', 'cpp']` 且处于 GoogleTest 宏/函数声明上下文时触发，严禁误伤 Rust `const DISABLED_FLAG`、枚举变体或结构体字段。
-   - 在 `kit/skills/dev-govern/scripts/govern-tests.mjs` 精准化 `tests.zero-assertion`：
-     - 对 Rust（`.rs`）文件强制要求 `testDeclCount > 0`（统计 `#[test]`、`#[tokio::test]`、`#[gpui::test]`、`#[rstest]`、`proptest!` 等真实测试声明），自动排除纯 `mod` 聚合文件、proptest 策略模块与 `xtask` 代码生成器；
-     - 语言断言族补齐 Rust `prop_assert!` / `prop_assert_eq!` / `prop_assert_ne!`、`trybuild::TestCases`、`#[should_panic]` 及 Shell `set -e` / `set -euo pipefail` / `exit 1` / `[ ... ] || exit` 失败断言模式。
-   - 在 `kit/skills/lib/static-gates-comment-hygiene.mjs` 精准化 `looksLikeCommentedCode`：
-     - 显式跳过 Rust/通用文档注释规范段落：`// SAFETY:`、`/// # Examples` / `Example:`、`// Note:`、`// Invariant:`；
-     - 识别并跳过注释块内的 Markdown 围栏代码块（`/// \`\`\`` ... `/// \`\`\`` 或 `/* ... \`\`\` ... \`\`\` ... */`），不把文档示例代码误报为注释死代码。
-   - 在 `kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs` 精准化 `hygiene.large-file`：
-     - 消费 `MEDIA_ASSET_EXT_RE` 区分图片/音视频/字体/示例静态资产与真实代码文件；
-     - 读取 `AGENTS.md` `## 取舍` 的 `ignore-tracked-legacy`（或匹配路径声明）对历史遗留大资产降级放行，而对新增无豁免超大源码保持告警。
-   - 在 `kit/skills/dev-plan/scripts/doc-audit.mjs` 精准化 `UNRESOLVED_PLACEHOLDER`：
-     - 排除前置零计数/统计语境（如「0 处」「零处」「0 个」「no remaining」「zero 」紧跟占位词或处于反引号内作为规则名称引用时），保留对真实未填待办占位符的硬拦截。
+2. **语言作用域静态规则（`LANG_STATIC_RULES`）、注释卫生与精准断言族**：
+   - `kit/skills/lib/static-gates.mjs`：消费 `ecosystem-registry.mjs (new):getLangProfile(ext)` 建立 `LANG_STATIC_RULES`，将 `DISABLED_*` 跳过测试规则严格限定于 `lang in ['c', 'cpp']` 的 GoogleTest 宏/函数声明上下文，绝不误伤 Rust `const DISABLED_*` 或枚举变体。
+   - `kit/skills/lib/static-gates-lexer.mjs:321-361`：升级 `looksLikeCommentedCode` 与 `detectCommentedDeadCodeBlocks`，显式跳过文档安全/示例注释头（`// SAFETY:`、`/// # Examples`、`Example:`、`// Note:`、`// Invariant:`）以及注释块内的 Markdown 围栏代码块（`/// \`\`\`` ... `/// \`\`\`` 或多行块注释内围栏），保留对真实注释掉业务代码的硬拦截。
+   - `kit/skills/dev-govern/scripts/govern-tests.mjs`：
+     - Rust `.rs` 触发 `tests.zero-assertion` 强制要求 `testDeclCount > 0`（匹配 `#[test]`、`#[tokio::test]`、`#[gpui::test]`、`#[rstest]`、`proptest!`），自动排除纯 `mod` 聚合、`proptest` 策略模块与 `xtask` 生成器；
+     - 断言族补齐 Rust `prop_assert!` / `prop_assert_eq!` / `prop_assert_ne!`、`trybuild::TestCases`、`#[should_panic]` 及 Shell `set -e` / `set -euo pipefail` / `exit 1` / `|| exit`；
+     - 无 CI 仓（不存在 `.github/workflows/` 及其他 CI 配置文件）将 `package.json` `scripts.test`（及生态默认清单测试入口）视为已声明测试入口，不再误标 `tests.orphan-suite`。
+   - `kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs`：`hygiene.large-file` 消费 `MEDIA_ASSET_EXT_RE` 区分媒体/示例静态资产与源码，并尊重 `AGENTS.md` `## 取舍` 的 `ignore-tracked-legacy` 降级放行历史大资产。
+   - `kit/skills/dev-plan/scripts/doc-audit-helpers.mjs:86-95`：`UNRESOLVED_PLACEHOLDER` 排除前置零计数/统计语境（如「0 处」「零处」「0 个」「no remaining」「zero 」紧跟占位词或反引号规则名引用），对真实未决待办占位符仍硬阻断。
 
-3. **`edit-gate.mjs` 契约校准（P0 漏洞封堵与基线修正）**：
-   - `resolveCompareBaseSha` 严格按优先级解析比较基线：
-     1. 显式传入 `--base <ref>`；
-     2. `taskLedger?.baseSha`（验真为有效 commit SHA 且为 `HEAD` 祖先或可做 `merge-base`）；
-     3. 本地默认分支 `merge-base`（`main`/`master`）；
-     4. 仅在本地默认分支缺失时才回退 `origin/<defaultBranch>`；
-     彻底根治离线/过期 `origin/<branch>` 导致单文件改动吞入 220 个无关文件的误判。
-   - 托管套件跳过机制：读取 `.agents/skills/.pf-manifest.json` 校验哈希，凡未偏离 manifest 校验和的托管 `.agents/skills/**` 文件在目标仓改码门禁中跳过重复扫描，仅对用户手工改动或校验和漂移的文件执行检查。
-   - 封堵 `oversized-allow: AGENTS.md` 绕过棘轮漏洞（P0）：修改 `kit/skills/dev-edit/scripts/edit-gate.mjs:487-500`，当 `growth.oversize` 为真时：
-     - 若 `growth.grew`（项目正文字节较基线净增）为真，**无论是否登记 `oversized-allow: AGENTS.md`，均强制触发 `edit.agents-oversized-growth` 硬阻断**；`oversized-allow` 仅豁免「存量已超限但本次净增 `<= 0`」的常规修改，绝不放行净增膨胀。
-   - 补齐 `(24KB, 30KB]` 区间净增提醒：当 `AGENTS.md` 处于 `(AGENTS_WARN_BYTES, AGENTS_MAX_BYTES]` 且较基线净增时，输出明确的 `edit.agents-approaching-cap` warning 及拆分指路（`<subdir>/AGENTS.md` 或 `docs/TDD.md`）。
+3. **`edit-gate.mjs` 拆分与四项契约校准 + `edit-gate`/`doc-audit` 报错自解释**：
+   - 新建 `kit/skills/dev-edit/scripts/edit-gate-scope.mjs (new)` 承接 `resolveCompareBaseSha`、`.pf-manifest.json` 托管文件哈希比对与流式文件读取辅助，将 `kit/skills/dev-edit/scripts/edit-gate.mjs` 从 752 行压降至 `< 650` 行。
+   - `resolveCompareBaseSha` 严格按优先级解析基线：（1）显式 `--base <ref>`；（2）`taskLedger?.baseSha`（验真为有效 commit SHA）；（3）本地默认分支 `merge-base`；（4）仅本地默认分支缺失时回退 `origin/<defaultBranch>`，彻底消除落后远端分支吞入 220+ 无关文件。
+   - **区分本仓自举与目标仓语义的托管套件跳过**：读取 `.agents/skills/.pf-manifest.json`，仅对「目标仓内与 manifest 校验和一致且未被本次改动偏离的 `.agents/skills/**` 文件」跳过重复扫描；在本仓自举场景下对真源 `kit/skills/**` 照常全量检查，对用户手工篡改或校验和漂移的 `.agents/skills/**` 也照常拦截。
+   - **封堵 `oversized-allow: AGENTS.md` 绕过净增棘轮（P0，同步更新文案与夹具）**：修改 `kit/skills/dev-edit/scripts/edit-gate.mjs:487-500`：
+     - 当 `growth.oversize && growth.grew`（超 30KB 且净增项目正文）时，**无论是否登记 `oversized-allow: AGENTS.md`，均强制阻断 `edit.agents-oversized-growth`**；
+     - `oversized-allow: AGENTS.md` 仅豁免「存量超 30KB 但本次净增 `<= 0`」的修改；
+     - 同步改写 `edit-gate.mjs:496` `fixHint` 文案（删除「登记 `oversized-allow` 即可保留新增正文」的误导指引，改为明确说明须外置至 `<subdir>/AGENTS.md` 或 `docs/TDD.md`）并同步更新 `scripts/dev/fixtures-ownership-concurrency-rust.mjs:172-182`（断言「登记 `oversized-allow` 且净增仍阻断；登记 `oversized-allow` 且净增 `<= 0` 降级放行」）。
+   - 补齐 `(24KB, 30KB]` 净增提醒：当 `AGENTS.md` 处于 `(AGENTS_WARN_BYTES, AGENTS_MAX_BYTES]` 且较基线净增时输出 `edit.agents-approaching-cap` 告警。
+   - **`edit-gate` 与 `doc-audit` 高频门禁报错自解释化**：每条 blocker 输出稳定 `code`/`ruleId`、触发值与 `fixCmd`/`fixHint` 最小可执行修复命令或字段语法示例，消除子代理翻源码猜参数。
 
 ### 数据与状态变更
 
-- `static-analyzer.mjs` 缓存记录对象新增可选布尔字段 `truncatedAnalysis`（默认 `false`）与数值字段 `lineCount`（来自流式统计）；老缓存读取时向后兼容缺省 `false`。
+- `static-analyzer.mjs` 缓存对象新增可选字段 `truncatedAnalysis`（默认 `false`）与 `lineCount`，向后兼容历史缓存。
+- 有意识契约迁移：`oversized-allow: AGENTS.md` 不再绕过 `growth.grew` 净增棘轮（已同步登记在总控 PRD 并同步修改 `fixtures-ownership-concurrency-rust.mjs:172-182`）。
 
 ### 异常、回退与安全边界
 
-- 二进制文件探测：流式读取首块（8KB）发现 `\0` 字节时立即标记 `isBinary: true` 并中止计行，避免在大型二进制资产上消耗无效 CPU。
-- 棘轮基线兜底：若处于浅克隆或 `taskLedger.baseSha` 在当前对象库不可达，输出显性 `baseFallbackReason` 告警并降级至 `HEAD~1`，绝不静默跳过棘轮。
+- 二进制大文件（首 8KB 含 `\0`）立即标 `isBinary: true` 中止计行，不误报源码超大告警。
+- 若 `taskLedger.baseSha` 因浅克隆不可达，输出显性 `baseFallbackReason` 告警并降级至 `HEAD~1`，绝不静默跳过棘轮。
 
 ### 实现顺序
 
-1. 在 `scripts/dev/fixtures.mjs` 新增本切片全部 Red 复现用例（>512KB 合成大源码/大测试、Rust `DISABLED_*` 与零断言、注释围栏示例、`edit-gate` `baseSha` 优先级与 `oversized-allow: AGENTS.md` 净增绕过、占位计数语境）。
-2. 实现 `static-analyzer.mjs` 流式计行解耦并贯通 `govern-checks.mjs`、`govern-checks-hygiene.mjs`、`govern-tests.mjs`。
-3. 落地 `LANG_STATIC_RULES`、语言断言族、`looksLikeCommentedCode` 跳过规则与 `doc-audit.mjs` 占位统计语境修复。
-4. 校准 `edit-gate.mjs` 四项契约，运行 `node scripts/equip.mjs .` 同步 `.agents/skills/` 并全绿验收。
+1. 在 `scripts/dev/fixtures.mjs` 与 `fixtures-ownership-concurrency-rust.mjs` 补齐 Red 用例（4 处 >512KB 大文件盲区、Rust `DISABLED_*` 与零断言、无 CI `orphan-suite`、注释围栏示例、占位统计语境、`edit-gate` 基线与 `oversized-allow` 净增阻断）。
+2. 在 `static-analyzer.mjs` 实现分层 `measureFileMetricsStreaming` 并接入 `govern-checks.mjs`、`govern-checks-hygiene.mjs`、`govern-tests.mjs`、`entropy-signals.mjs`。
+3. 在 `static-gates.mjs`、`static-gates-lexer.mjs`、`govern-tests.mjs`、`doc-audit-helpers.mjs`、`doc-audit.mjs` 落地 `LANG_STATIC_RULES`、注释卫生、无 CI `orphan-suite`、占位统计语境与自解释报错。
+4. 抽出 `kit/skills/dev-edit/scripts/edit-gate-scope.mjs (new)` 并完成 `edit-gate.mjs` 四项契约校准与自解释报错（压至 `< 650L`）。
+5. 运行 `node scripts/equip.mjs .` 同步 `.agents/skills/` 并全绿跑通门禁与故障注入。
 
 ## 三、备选方案与否决理由
 
 | 方案 | 怎么做的 | 为什么没选 | 什么情况下该改回它 |
 | --- | --- | --- | --- |
-| 流式计量 + 受控切片词法分析（已选） | 64KB 分块计行统计永不跳过；词法深扫限 512KB 并标 `truncatedAnalysis` | 兼顾内存上限安全与大文件 100% 可见性，零依赖且延迟极低 | 仅当未来要求对 10MB 单文件做全量符号提取时再升级流式词法器 |
-| 简单把 `MAX_READ_BYTES` 调大到 10MB | 仍用 `readFileSync` 整读大文件 | 会导致大仓 OOM 或 GC 抖动，且对 >10MB 文件仍存在同类硬截断盲区 | 不改回 |
-| 用 `oversized-allow` 完全关闭 `AGENTS.md` 检查 | 保留现状放行带豁免的净增改动 | 允许存量超标 `AGENTS.md` 无限膨胀突破宿主 32KB 截断线，违背只减不增棘轮 | 永不改回 |
+| 分层直读 + 超限流式计行（已选） | `<= 512KB` 单次直读；`> 512KB` 64KB 固定缓冲流式计行 + 前 512KB 词法扫描标 `truncatedAnalysis` | 常规文件零性能损耗，超大文件 100% 检出且零 OOM 风险 | 仅当未来要求对 >10MB 单文件全量语法解析时再引入流式词法器 |
+| 将 `govern-tests.mjs` 与 `doc-audit.mjs` 拆在 Slice 2 与 Slice 3 并行改 | 两个切片同时修改同一组文件 | 制造伪并行与高概率合并冲突，违反切片正交性 | 永不改回 |
+| 允许 `oversized-allow: AGENTS.md` 继续绕过净增棘轮 | 保持 `edit-gate.mjs:491` 原逻辑 | 允许超 30KB 契约文件无限膨胀突破宿主 32KB 截断线 | 永不改回 |
 
 ## 四、改动清单与影响面
 
 | 文件 / 目录 | 改动性质 | 改什么 | 谁会被影响 |
 | --- | --- | --- | --- |
-| `kit/skills/lib/static-analyzer.mjs` | 修改 | 新增 `measureFileMetricsStreaming`，拆离流式计行与 512KB 词法截断并标记 `truncatedAnalysis` | `govern-checks`、`govern-tests`、静态分析缓存 |
-| `kit/skills/dev-govern/scripts/govern-checks.mjs` | 修改 | 移除超 512KB 静默跳过，改为必报超大源码告警 + `truncatedAnalysis` | `govern-audit` |
-| `kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs` | 修改 | `hygiene.large-file` 区分媒体/示例资产与 `ignore-tracked-legacy` | `govern-audit` |
-| `kit/skills/dev-govern/scripts/govern-tests.mjs` | 修改 | 超大测试文件零漏报；Rust `testDeclCount > 0` 与 Rust/Shell 断言族补全 | `govern-audit`、`dev-iterate` |
-| `kit/skills/lib/static-gates.mjs` | 修改 | 新增 `LANG_STATIC_RULES`，限定 `DISABLED_*` 仅作用 C/C++ GoogleTest | `edit-gate`、`govern-checks` |
-| `kit/skills/lib/static-gates-comment-hygiene.mjs` | 修改 | `looksLikeCommentedCode` 跳过 `// SAFETY:`/`Example:`/`Note:` 与注释围栏代码块 | `edit-gate`、`govern-checks` |
-| `kit/skills/dev-edit/scripts/edit-gate.mjs` | 修改 | `resolveCompareBaseSha` 优先 `taskLedger.baseSha`；跳过未改动托管文件；封堵 `oversized-allow: AGENTS.md` 绕过棘轮；补 `(24KB, 30KB]` 提醒 | `dev-edit`、`flow verify` |
-| `kit/skills/dev-plan/scripts/doc-audit.mjs` | 修改 | `UNRESOLVED_PLACEHOLDER` 排除计数/统计语境 | `doc-plan audit` |
-| `scripts/dev/fixtures.mjs`（及对应子 fixture） | 修改 | 补齐本切片全部正反双向用例与故障注入场景 | 本地与 CI 门禁 |
+| `kit/skills/lib/static-analyzer.mjs` | 修改 | 新增分层 `measureFileMetricsStreaming`，超 512KB 标 `truncatedAnalysis: true` | `govern-*`、`edit-gate`、`entropy-signals` |
+| `kit/skills/lib/entropy-signals.mjs` | 修改 | 修复第 56 行 512KB 静默跳过，接入流式计量 | 熵增信号采集 |
+| `kit/skills/dev-govern/scripts/govern-checks.mjs` & `govern-checks-hygiene.mjs` | 修改 | 超 512KB 必报告警（`govern-checks.mjs` `< 740L`）；`hygiene.large-file` 区分媒体资产与 `ignore-tracked-legacy` | `govern-audit` |
+| `kit/skills/dev-govern/scripts/govern-tests.mjs` | 修改 | 超大测试零漏报；Rust `testDeclCount > 0` 与 Rust/Shell 断言族；无 CI 仓认可 `package.json test` 不误标 `orphan-suite` | `govern-audit`、`dev-iterate` |
+| `kit/skills/lib/static-gates.mjs` & `kit/skills/lib/static-gates-lexer.mjs` | 修改 | `LANG_STATIC_RULES` 限定 `DISABLED_*` 于 C/C++；修复 `static-gates-lexer.mjs:321-361` 跳过文档注释与围栏示例 | `edit-gate`、`govern-checks` |
+| `kit/skills/dev-edit/scripts/edit-gate.mjs` & `kit/skills/dev-edit/scripts/edit-gate-scope.mjs (new)` | 修改 / 新增 | 抽出 `edit-gate-scope.mjs (new)`（`edit-gate.mjs` `< 650L`）；修 410/481/504 行 512KB 跳过、基线优先级、manifest 跳过、封堵 `oversized-allow` 净增绕过与 `496` 行 `fixHint`、`(24KB, 30KB]` 提醒与自解释报错 | `dev-edit`、`flow verify` |
+| `kit/skills/dev-plan/scripts/doc-audit.mjs` & `kit/skills/dev-plan/scripts/doc-audit-helpers.mjs` | 修改 | 修复 `doc-audit-helpers.mjs:86-95` 占位统计语境；补齐 `doc-audit` 阻断自解释修复提示 | `doc-plan audit` |
+| `scripts/dev/fixtures-ownership-concurrency-rust.mjs` & `scripts/dev/fixtures.mjs` | 修改 | 同步第 172–182 行 `oversized-allow` 棘轮断言，补齐本切片全量正反双向用例 | 本地与 CI 门禁 |
 
-- **对外可见的变化**：`govern-audit` 与 `static-analyzer` JSON 产出新增 `truncatedAnalysis` 字段；`edit-gate` 对已超 30KB 且净增的 `AGENTS.md` 不再因 `oversized-allow` 放行，并在 `(24KB, 30KB]` 净增时给出明确告警。
-- **需要同步改的地方**：执行 `node scripts/equip.mjs .` 同步 `.agents/skills/`；同步故障注入数据（`scripts/dev/injections-data-*.mjs`）。
+- **对外可见的变化**：`govern-audit`、`static-analyzer`、`edit-gate` 新增 `truncatedAnalysis` 标记；`oversized-allow: AGENTS.md` 不再绕过净增棘轮；`edit-gate` 与 `doc-audit` 高频阻断输出含最小可执行修复命令。
+- **需要同步改的地方**：运行 `node scripts/equip.mjs .` 同步 `.agents/skills/`；同步故障注入数据（`scripts/dev/injections-data-*.mjs`）。
 
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: 合成 `> 512KB`（如 600KB、20,000+ 行）源码文件与测试文件运行 `govern-checks.mjs`、`govern-tests.mjs`、`static-analyzer.mjs`，均准确报告真实行数与超大文件告警并标 `truncatedAnalysis: true`，零静默跳过；二进制大文件正确探测 `isBinary: true` 不误报源码告警。
-- [ ] C2: `LANG_STATIC_RULES` 与语言断言族经正反用例验证：（a）Rust 源码含 `const DISABLED_MODE` 不误报，C++ GoogleTest `TEST(Suite, DISABLED_Foo)` 仍精准拦截；（b）Rust 纯 `mod` 聚合、proptest 策略模块与 `xtask` 生成器不误报 `tests.zero-assertion`，含 `prop_assert_eq!` / `#[should_panic]` / `trybuild` 及 Shell `set -e` / `exit 1` 的测试文件不误报，真正无断言的测试仍拦截；（c）`// SAFETY:`、`Example:`、`Note:` 及注释围栏代码块不误报注释死代码，真实注释掉的业务代码仍拦截；（d）`hygiene.large-file` 区分媒体/示例资产与 `ignore-tracked-legacy`；（e）`doc-audit.mjs` 不对计数统计语境下的占位词描述误杀，对真实未决占位符仍硬阻断。
-- [ ] C3: `edit-gate.mjs` 四项契约经正反用例验证：（a）存在 `taskLedger.baseSha` 且 `origin/<branch>` 过期落后 200+ 提交时，仅扫描 `taskLedger.baseSha..HEAD` 实际改动文件；（b）目标仓内与 `.pf-manifest.json` 哈希一致的未改动 `.agents/skills/**` 文件跳过重复检查，被手工篡改的仍触发检查；（c）超 30KB 的 `AGENTS.md` 即使在 `## 取舍` 登记了 `oversized-allow: AGENTS.md`，只要净增项目正文仍强制触发 `edit.agents-oversized-growth` 阻断，净增 `<= 0` 则放行；（d）处于 `(24KB, 30KB]` 的 `AGENTS.md` 净增时产出 `edit.agents-approaching-cap` 告警。
-- [ ] C4: 完成 Deletion Test：清理 `govern-checks.mjs`、`govern-tests.mjs`、`static-gates.mjs` 中被 `LANG_STATIC_RULES` 与流式计量取代的重复分支逻辑，零残留 `512 * 1024` 静默丢弃分支。
-- [ ] C5: 执行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/equip.mjs . --check`、`node scripts/dev/verify-injections.mjs --jobs 4` 与 `node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部绿灯通过。
+- [ ] C1: 合成 `> 512KB`（如 600KB、20,000+ 行）源码与测试文件，分别运行 `static-analyzer.mjs`、`govern-checks.mjs`、`govern-tests.mjs`、`edit-gate.mjs` 与 `entropy-signals.mjs`，4 处扫描入口均准确报告真实行数与超大文件告警并标 `truncatedAnalysis: true`，零静默跳过；常规 `<= 512KB` 文件维持单次读取且 `bench.mjs` 不劣化；二进制大文件正确探测 `isBinary: true` 不误报源码告警。
+- [ ] C2: 语言作用域门禁与精准过滤经正反用例验证：（a）Rust `const DISABLED_MODE` 不误报，C++ GoogleTest `TEST(Suite, DISABLED_Foo)` 精准拦截；（b）Rust 纯 `mod` 聚合、proptest 策略模块与 `xtask` 生成器不误报 `tests.zero-assertion`，含 `prop_assert_eq!` / `#[should_panic]` / `trybuild` 及 Shell `set -e` / `exit 1` 的测试不误报，无断言测试仍拦截；（c）无 CI 仓 `govern-tests.mjs` 不把 `package.json test` 误标 `orphan-suite`；（d）`static-gates-lexer.mjs:321-361` 跳过 `// SAFETY:`/`Example:`/`Note:` 与注释围栏代码块，真实注释业务代码仍拦截；（e）`hygiene.large-file` 区分媒体资产与 `ignore-tracked-legacy`；（f）`doc-audit-helpers.mjs:86-95` 排除零计数/统计语境占位词描述，真实未决占位符仍硬阻断。
+- [ ] C3: `edit-gate.mjs` 拆分与四项契约经正反用例验证：（a）抽出 `kit/skills/dev-edit/scripts/edit-gate-scope.mjs (new)` 后 `edit-gate.mjs` `< 650L`、`govern-checks.mjs` `< 740L`；（b）`resolveCompareBaseSha` 在 `taskLedger.baseSha` 存在且 `origin/<branch>` 落后 200+ 提交时仅扫 `baseSha..HEAD`；（c）目标仓与 `.pf-manifest.json` 一致的未改动 `.agents/skills/**` 跳过重复检查，本仓 `kit/skills/**` 与被篡改文件照常拦截；（d）超 30KB `AGENTS.md` 即使登记 `oversized-allow: AGENTS.md`，净增正文仍触发 `edit.agents-oversized-growth` 硬阻断，净增 `<= 0` 降级放行（同步更新 `edit-gate.mjs:496` 与 `fixtures-ownership-concurrency-rust.mjs:172-182`）；（e）`(24KB, 30KB]` 净增产出 `edit.agents-approaching-cap` 告警。
+- [ ] C4: `edit-gate.mjs` 与 `doc-audit.mjs` 的高频阻断报错均输出稳定错误码与最小可执行修复命令/语法示例；Deletion Test 确认全仓 4 处扫描入口零残留 `512 * 1024` 静默丢弃分支。
+- [ ] C5: 执行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/equip.mjs . --check`、`node scripts/dev/bench.mjs`、`node scripts/dev/verify-injections.mjs --jobs 4` 与 `node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 全部绿灯通过。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
 
 - **门型与回滚路径**：`two-way`；回滚做法：`git revert` 并重跑 `node scripts/equip.mjs .`。
-- **高风险路径**：`kit/`（覆盖 `edit-gate.mjs`、`static-gates.mjs`、`govern-checks.mjs`、`govern-tests.mjs` 核心质量门禁）。
-- **故障注入预演**：独立审查阶段必须执行故障注入验证：（1）破坏 `oversized-allow` 净增拦截逻辑验证测试立即转红；（2）破坏超 512KB 流式计数回调验证大文件告警用例立即转红；（3）放宽 C++ `DISABLED_*` 作用域验证正反用例立即抓出，并全量跑通 `node scripts/dev/verify-injections.mjs --jobs 4`。
+- **高风险路径**：`kit/`（覆盖 `edit-gate.mjs`、`static-gates.mjs`、`static-gates-lexer.mjs`、`govern-checks.mjs`、`govern-tests.mjs`、`doc-audit-helpers.mjs` 核心质量门禁）。
+- **故障注入预演**：独立审查阶段执行故障注入：（1）破坏 `oversized-allow` 净增阻断验证新夹具即刻转红；（2）破坏 `edit-gate.mjs` / `entropy-signals.mjs` / `govern-checks.mjs` 任一处超 512KB 流式分支验证大文件用例即刻转红；（3）放宽 C++ `DISABLED_*` 或围栏注释跳过规则验证正反断言即刻抓出，并全量跑通 `node scripts/dev/verify-injections.mjs --jobs 4`。
 
 ## 澄清与补充记录
 
-- （本轮无额外澄清补充；所有边界已对齐总控 PRD `docs/prd/261201-architectural-de-entropy-prd.md`）
+- 已确认（Critic R1 闭环）：修正 `looksLikeCommentedCode`（`static-gates-lexer.mjs:321-361`）与 `UNRESOLVED_PLACEHOLDER`（`doc-audit-helpers.mjs:86-95`）源码路径；补全 `edit-gate.mjs:410,481,504` 与 `entropy-signals.mjs:56` 512KB 盲区；抽出 `edit-gate-scope.mjs (new)` 防 `edit-gate.mjs` 爆 800L；同步修改 `edit-gate.mjs:496` 与 `fixtures-ownership-concurrency-rust.mjs:172-182`；统一吸收 `govern-tests.mjs` 无 CI `orphan-suite` 与 `edit-gate`/`doc-audit` 报错自解释。
 
 ## 实现说明
 

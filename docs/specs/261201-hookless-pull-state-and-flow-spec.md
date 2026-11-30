@@ -16,9 +16,9 @@ plan_critique: pending
 related_prd: ../prd/261201-architectural-de-entropy-prd.md
 related_todo: ../todo/261201-hookless-pull-state-and-flow-todo.md
 task_id: hookless-pull-state-and-flow
-high_risk_paths: [kit/, scripts/]
-scope_files: [kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/flow-merge-claim.mjs, kit/skills/dev-flow/scripts/flow-lifecycle.mjs, kit/skills/dev-flow/scripts/flow-verify-fastpath.mjs, kit/skills/lib/handoff-package.mjs, kit/skills/lib/plan-next.mjs, kit/skills/lib/session-orient.mjs, kit/skills/lib/context-brief.mjs, kit/skills/dev-plan/scripts/doc-plan-ops.mjs, kit/skills/dev-govern/scripts/govern-tests.mjs, scripts/review.mjs]
-depends_on: [de-entropy-core-primitives]
+depends_on: [de-entropy-core-primitives, streaming-scan-and-gate-truth]
+high_risk_paths: [kit/, scripts/, templates/, AGENTS.md]
+scope_files: [kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/flow-context.mjs, kit/skills/dev-flow/scripts/flow-next.mjs, kit/skills/dev-flow/scripts/flow-inspect.mjs, kit/skills/dev-flow/scripts/flow-merge-claim.mjs, kit/skills/dev-flow/scripts/flow-lifecycle.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs, kit/skills/dev-flow/scripts/flow-verify-fastpath.mjs, kit/skills/lib/subcommand-meta.mjs, kit/skills/lib/workflow-policy.mjs, kit/skills/lib/handoff-package.mjs, kit/skills/lib/plan-next.mjs, kit/skills/lib/session-orient.mjs, kit/skills/lib/context-brief.mjs, kit/skills/dev-plan/scripts/doc-plan-ops.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-review/scripts/review-pack.mjs, kit/skills/dev-review/scripts/review-gates.mjs, scripts/lib/review-helpers.mjs, scripts/review.mjs, templates/agents-project.md, kit/skills/dev-explore/SKILL.md, kit/skills/dev-plan/SKILL.md, kit/skills/dev-edit/SKILL.md, kit/skills/dev-flow/SKILL.md, kit/skills/dev-verify-tools/SKILL.md, kit/skills/dev-review/SKILL.md, kit/skills/dev-govern/SKILL.md, kit/skills/dev-iterate/SKILL.md]
 ---
 
 # 无Hook拉取式协作内核与状态机闭环对齐 — 功能设计规范（SPEC）
@@ -28,153 +28,170 @@ depends_on: [de-entropy-core-primitives]
 | 项目 | 内容 |
 | --- | --- |
 | 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
-| 规划级别 | `L3`（跨技能协作协议重塑、4 套简报模块瘦身合并与流转状态机根治；未 `approved` 前不编码） |
+| 规划级别 | `L3`（跨技能状态驱动渐进拉取协议、双向 Skill 激活、确定性跑偏回弹与流转状态机根治；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-de-entropy-e13 / `pending` |
-| 规划态 | `autonomous`（落实用户拍板的第一性原理「极短锚点 + 按需实时拉取」） |
+| 规划态 | `autonomous`（前置依赖 Slice 1 与 Slice 2，与 Slice 2 零文件交集） |
 | 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/todo/261201-hookless-pull-state-and-flow-todo.md` |
 
-- **变更一句话**：以 `flow.mjs orient` 无 Hook 实时拉取内核取代冗长拷贝式简报，收口瘦身 4 套 2,396 行简报模块，为高频门禁注入自解释修复命令，并根治离线 claim 联网、`caseType: 4` 缺失、外环纯文档快路径与无 CI `orphan-suite` 误报。
+- **变更一句话**：落地「状态驱动渐进拉取（纯函数 + 非线性折返零锁死）+ 双向 Skill 激活（`requiredSkills`）+ 统一确定性跑偏回弹」的 `flow.mjs orient` 内核，消除 8 份 `SKILL.md` 与 `AGENTS.md` 跨技能规则冲突，瘦身 4 套 2,396L 简报模块至 `<= 1,550L`，并根治离线/`--offline` claim、`caseType: 4` 与外环纯文档快路径闭环。
 
 ## 系统变更全景
 
 ```mermaid
 flowchart LR
-  Coord["主Agent锚点"] --> Pull["实时拉取"]
-  Ledger["账本与HEAD"] --> Pull
-  Pull --> Sub["子代理执行"]
-  Sub --> Receipt["唯一回执"]
-  Receipt --> Final["旁路终检"]
+  Coord["主Agent锚点"] --> Pull["纯函数orient"]
+  Truth["Git与存单实态"] --> Pull
+  Pull --> Skill["首步加载Skill"]
+  Skill --> Act["执行与实证"]
+  Act --> Bounce["跑偏确定回弹"]
+  Act --> Final["回执与旁路检"]
 ```
 
 | 模块 / 文件 | 变更性质 | 核心职责 |
 | --- | --- | --- |
-| `kit/skills/lib/session-orient.mjs` | 改造 | 升级为唯一单源实时拉取投影内核，承接 `flow.mjs orient` 与精简 `next` 投影 |
-| `kit/skills/lib/handoff-package.mjs`、`plan-next.mjs`、`context-brief.mjs` | 改造 / 瘦身 | 删除与 `session-orient.mjs` 重复的散文拼接逻辑，保留旧 `--handoff` 薄兼容层 |
-| `kit/skills/dev-flow/scripts/flow.mjs` & `flow-context.mjs` & `flow-next.mjs` | 改造 | 新增 `orient --task <id> --role <role>` 子命令；`flow status` 暴露外环旁路合入痕迹 |
-| `kit/skills/dev-flow/scripts/flow-merge-claim.mjs` | 改造 | `local-ledger-only`/离线零 `git fetch/push`；lease commit 改为可读首行 + 空行 + JSON 正文 |
-| `kit/skills/dev-flow/scripts/flow-lifecycle.mjs` & `flow-verify-fastpath.mjs` | 改造 | 外环纯文档 quick-verify 快路径支持与统一前置校验收口；门禁报错输出最小可执行修复命令 |
-| `kit/skills/dev-plan/scripts/doc-plan-ops.mjs` & `doc-plan.mjs` | 改造 | `init --kind all/pair/spec` 显式写入 `caseType: 4`；上下文感知削减失配 `[NEXT STEP]` |
-| `kit/skills/dev-review/scripts/review-pack.mjs` & `scripts/review.mjs` | 改造 | 门禁报错自解释化；`review.mjs` 显性暴露未批准 SPEC、未勾选 Todo 与缺失审查回执 |
-| `kit/skills/dev-govern/scripts/govern-tests.mjs` | 改造 | 无 CI 仓不把 `package.json` `scripts.test` 误标 `orphan-suite` |
-| `kit/skills/dev-flow/SKILL.md` 等入口文档 | 改造 | 明确无 Hook 1–3 行锚点拉取法、异步子代理等待原则与无 shell `explore` 工具边界 |
+| `kit/skills/lib/session-orient.mjs` | 改造（`<= 520L`） | 状态驱动渐进拉取纯函数投影器（含 `requiredSkills` 与按风险轴条件披露）、统一跑偏回弹格式化与 `bypassAudit` |
+| `kit/skills/lib/handoff-package.mjs`、`plan-next.mjs`、`context-brief.mjs` | 改造 / 瘦身 | 分别压至 `<= 300L`、`<= 420L`、`<= 310L`（4 模块合计 `<= 1,550L`），保留 `ROLE_BOUNDARY` 单源与 `--handoff` 薄兼容 |
+| `kit/skills/dev-flow/scripts/flow.mjs` & `kit/skills/lib/subcommand-meta.mjs` | 改造 | 注册 `orient` 与 `valueFlags` 中的 `role`、更新 `printHelp()` 并过 `cli-parity.mjs` + `subcommand-parity.mjs` |
+| `kit/skills/dev-flow/scripts/flow-context.mjs`、`flow-next.mjs`、`flow-inspect.mjs` | 改造 | 接入 `orient`、`flow status` 旁路检测与 `flow-inspect.mjs:405` 拦截 `opts.offline`（`flow-inspect.mjs` `< 745L`） |
+| `kit/skills/dev-flow/scripts/flow-merge-claim.mjs` | 改造 | `local-only`/`local-ledger-only`/`opts.offline` 零远端 `git fetch/push`；lease commit 改为可读首行 + 空行 + JSON 正文（兼容旧单行） |
+| `kit/skills/lib/workflow-policy.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle.mjs`、`flow-lifecycle-hooks.mjs`、`flow-verify-fastpath.mjs` | 改造 | 纯函数状态推导（非线性折返零锁死）、外环纯文档 `outer-low-risk-doc` 快路径完整接线（必跑 `edit-gate --final`、`inner: false`、`submit`/`review-pack` 验真）与跑偏确定性回弹 |
+| `kit/skills/dev-plan/scripts/doc-plan-ops.mjs` & `doc-plan.mjs` | 改造（防爆 800L） | `init --kind all/pair/spec` 写 `caseType: 4`；sandbox 上下文去噪（逻辑复用 `plan-next.mjs`，保持 `< 795L`） |
+| `kit/skills/dev-review/scripts/review-pack.mjs`、`review-gates.mjs`、`scripts/lib/review-helpers.mjs`、`scripts/review.mjs` | 改造（防爆 800L） | 跑偏确定性回弹（`review-gates.mjs` `< 745L`）；`bypassAudit` 桥接写入 `scripts/lib/review-helpers.mjs`，`scripts/review.mjs` 仅薄调用（`< 785L`） |
+| `templates/agents-project.md` 与 8 份 `kit/skills/*/SKILL.md` | 改造（`<= 180L`） | 对齐「主代理带锚点 + 子代理首步加载 `requiredSkills` 再干活」双向契约，消除 8 技能与 `AGENTS.md` 规则冲突（同步跑 `compose-agents.mjs .`） |
 
 ## 一、背景与边界声明
 
-- **要改什么**：重构无 Hook 多代理交接架构为「极短锚点 + 按需实时拉取（Pull-Based Orient）」；合并瘦身四套重复简报构造器；升级高频门禁报错为自解释修复语法并消减失配 `[NEXT STEP]`；修复离线 claim、账本 `caseType`、外环纯文档快路径与无 CI 孤儿测试误报；增加外环旁路合入检测。
-- **不改什么**：不引入宿主私有 Hook 或后台守护进程；不删除既有 `--handoff` CLI 参数或破坏现有 `--json` 核心字段；不修改 Slice 1 底层原语契约与 Slice 4 跨层平台/渲染模块。
-- **本期不做**：不改变独立 Critique 不可自审/3 轮停损硬规则；不弱化任何合并门禁。
-- **复用既有模块**：Slice 1 的 `kit/skills/lib/path-intent.mjs (new)`（`isPureDocPath`）；既有 `kit/skills/lib/ledger.mjs`、`kit/skills/lib/workflow-policy-next.mjs`、`kit/skills/lib/critique-rounds.mjs`、`kit/skills/lib/gate-receipt.mjs`。
-- **架构基线关系**：遵循 `docs/TDD.md` 跨宿主零绑定原则与 `SKILL_MAX_LINES` / `KIT_SKILL_MAX_LINES`（180 行）预算红线。
+- **要改什么**：落地以真实世界状态为输入的无 Hook 纯函数渐进拉取内核（`flow.mjs orient`），将 `requiredSkills` 双向 Skill 激活、非线性折返零锁死、8 份 `SKILL.md` + `AGENTS.md` 零冲突对齐与统一确定性跑偏回弹闭环一体化实现；瘦身 4 套 2,396L 简报模块；修复离线/`--offline` claim、`caseType: 4` 与外环纯文档快路径接线。
+- **不改什么**：不触碰 Slice 2 负责的 `govern-tests.mjs`、`edit-gate.mjs`、`doc-audit.mjs`、`doc-audit-helpers.mjs`（零文件交集）；不引入宿主私有 Hook；不删 `--handoff` 旧别名；不触碰 `templates/agents-project.md` 中的 `Dev Profile` `arch-rules` 注释（归 Slice 4）。
+- **本期不做**：不放宽独立 Critique 不可自审/3 轮停损硬规则；不弱化任何合并门禁。
+- **复用既有模块**：Slice 1 的 `kit/skills/lib/path-intent.mjs (new)`（`isPureDocPath`）；既有 `kit/skills/lib/handoff-package.mjs`（`ROLE_BOUNDARY`）、`kit/skills/lib/ledger.mjs`、`kit/skills/lib/workflow-policy-next.mjs`、`kit/skills/lib/critique-rounds.mjs`、`kit/skills/lib/gate-receipt.mjs`。
+- **架构基线关系**：严守 `KIT_SKILL_MAX_LINES <= 180`、`AGENTS.md` 受管区 `< 24KB` 与贴顶文件零原地膨胀（`doc-plan-ops.mjs` 798L、`doc-plan.mjs` 784L、`scripts/review.mjs` 779L 均 `< 795L`）。
 
 ## 二、设计方案与契约变更
 
 ### 接口 / 数据结构变更
 
-1. **无 Hook 极短锚点 + 按需实时拉取内核（`flow.mjs orient` + 四套简报收口）**：
-   - **第一性原理协议**：主 Agent 根据真实业务与交互上下文自由编写子代理 Prompt，仅需附带 1–3 行不可变锚点（`taskId`、`role`、`workRoot` 或唯一拉取命令，其中 `--role` 支持 `impl`、`review`、`explore`、`plan` 四种角色枚举）：
-     ```sh
-     node .agents/skills/dev-flow/scripts/flow.mjs orient --task de-entropy-core-primitives --role impl --json
-     ```
-     （独立规划评审角色对应既有的 `node .agents/skills/dev-plan/scripts/doc-plan.mjs critique-scope --file <specPath> --reviewer <id>`。）
-   - **`flow.mjs orient` 实时投影字段（零陈旧拷贝）**：
-     - 现场读取任务账本、当前真实 `HEAD` SHA 与相对 `baseSha` 的变更文件摘要（彻底消灭主 Agent 贴过期 SHA）；
-     - 现场提取冻结的 `C1..Cn` 验收条款、关联 PRD/SPEC/Todo 路径与审批状态；
-     - 按 `--role` 精准投影角色红线（如 `impl` 禁自审自合、`review` 禁改源码、`explore` 严禁写操作且无 shell 时说明只读边界）；
-     - 现场输出本仓真实 Dev Profile 验证命令（`quick-test`、`full-test`、`smoke-verify`、`merge-gate`）与高风险路径提示；
-     - 给出完成后**唯一闭环回执命令**（如 `impl` 的 `flow.mjs verify` -> `submit --agent <id>`，`review` 的 `review-pack.mjs` -> `flow.mjs merge --agent <id>`），彻底打通主->子 `taskId`/角色/实证/回执链路。
-   - **Deletion Test 收口四套简报构造器**：
-     - 现状 4 个模块共 2,396 行：`handoff-package.mjs`（791 行）、`plan-next.mjs`（644 行）、`session-orient.mjs`（478 行）、`context-brief.mjs`（483 行）。
-     - 将公共数据组装（任务切片、账本状态、常青目录、角色红线、闭环命令）收敛至 `session-orient.mjs` 唯一结构化投影器；
-     - `handoff-package.mjs` 瘦身为薄适配层（仅保留面向旧 `--handoff` 参数的 1–3 行锚点提示与兼容字段投影），`plan-next.mjs` 与 `context-brief.mjs` 删除重复散文段落与二次扫描逻辑，四文件总行数净减 `>= 35%`（降至 `<= 1,550` 行），且不破坏既有导出符号签名。
+1. **状态驱动渐进拉取内核（`flow.mjs orient` 核心不变量）**：
+   - **第一性原理 1 — 纯函数渐进披露（绝不一次性倾倒全流程）**：`orient` / `next` 是「当前真实世界状态」（实时 `git status`、当前 `HEAD`、工作树类型 `sandbox`/`impl`/`main`、已落盘且有效的 `receipts`、真实改动文件触发的风险轴 `riskTier` / `smoke` / `faultInjectionRequired` / `visualCheckRequired`）的**纯函数**：
+     - 只披露**当前这一步**需要的 `requiredSkills`、冻结条款 `C1..Cn`、与**从当前态出发的所有合法下一步动作**（`legalNextActions`）；
+     - 仅在真实改动命中 `faultInjectionRequired` 时才披露故障注入指引，仅在命中 `visualCheckRequired` 时才披露视觉核验指引，绝不提前剧透后续 10 步。
+   - **第一性原理 2 — 允许非线性折返，永不靠线性步数锁死**：
+     - 严禁依赖写死的线性步数计数器推进状态；无论子代理中间发生改后回退（`git reset`/`checkout`）、先补测试再 `amend`、或发现跨模块边界切档，只要重跑 `flow.mjs orient` / `next`，引擎即按最新 Git + 存单真相现算当下合法出口与失效回执（例如 `amend` 后 `HEAD` 变化自动判旧实证失效并给出重跑命令），既不被流程卡死，也不能跳步作弊。
+   - **第一性原理 3 — 主 Agent 自由 Prompt + 双向 Skill 激活（消除 0/11 断链）**：
+     - 主 Agent 始终按真实业务上下文自由编写 Prompt（最高优先级），仅附加 1–3 行不可变锚点（`taskId`、`role`、`workRoot` 或唯一拉取命令）；
+     - `flow.mjs orient` 按 `role + taskState + riskTier/smoke/faultInjection` 确定性计算并返回 `requiredSkills`（精确到 `.agents/skills/<name>/SKILL.md` 路径列表）：
+       - `implementer` -> `[.agents/skills/dev-edit/SKILL.md, .agents/skills/dev-flow/SKILL.md]`（缺验真工具或命中 `verify-tools` 盲区时按需追加 `.agents/skills/dev-verify-tools/SKILL.md`）；
+       - `reviewer` -> `[.agents/skills/dev-review/SKILL.md, .agents/skills/dev-flow/SKILL.md]`；
+       - `critique` / `plan` -> `[.agents/skills/dev-plan/SKILL.md]`；
+       - `explore` -> `[.agents/skills/dev-explore/SKILL.md]`；
+     - **双形态派发**：有 shell 子代理启动后首步执行 `flow.mjs orient`，随后立即读取返回的 `requiredSkills` 并按其执行；无 shell 只读 `explore` 子代理由主 Agent 派发前预跑 `flow.mjs orient --role explore` 或直接在锚点中指向 `.agents/skills/dev-explore/SKILL.md` 与目标目录/文档，绝不要求无 shell 子代理跑终端命令。
+   - **唯一角色枚举与 CLI 双对拍**：
+     - `--role` 单源复用 `handoff-package.mjs:83-173` `ROLE_BOUNDARY`（规范值 `implementer`/`reviewer`/`critique`/`plan`/`explore`，兼容别名 `impl`/`review`/`planner`）；
+     - 在 `kit/skills/lib/subcommand-meta.mjs` 登记 `orient`，在 `kit/skills/dev-flow/scripts/flow.mjs:82-92` `valueFlags` 注册 `role` 并更新 `printHelp()`，确保 `node scripts/dev/cli-parity.mjs` 与 `node scripts/dev/subcommand-parity.mjs` 全绿：
+       ```sh
+       node .agents/skills/dev-flow/scripts/flow.mjs orient --task de-entropy-core-primitives --role implementer --json
+       ```
 
-2. **消灭「84 次源码反查税」与上下文感知噪音削减**：
-   - 高频门禁自解释报错规范：改造 `doc-plan.mjs audit`、`flow.mjs start`/`verify`、`edit-gate.mjs`、`review-pack.mjs` 的阻断输出，每条 blocker 必须包含：
-     - `code`（稳定错误码）+ 触发字段与实际值；
-     - `fixSyntax` / `fixCmd`（最小可执行修复命令或精确字段语法示例，例如缺少 `--agent`、缺少 `--e2e-evidence`、Todo 格式不符等，直接给出可运行修复命令，避免子代理翻脚本源码猜参数）。
-   - 上下文感知 `[NEXT STEP]` 与告警去噪：
-     - 在 sandbox 内执行 `doc-plan audit` 或 `flow verify --inner` 时，根据当前工作树类型（`sandbox-*` vs `impl-*`）抑制失配建议（如不再对 sandbox 提示 `flow start --case 3`，改为提示 `flow promote` 或继续内环迭代）；
-     - 折叠低价值信息性 warning，在首屏突出硬阻断（`BLOCKER`）与高风险路径触发器（`high-risk` / 故障注入要求）。
-   - 外环旁路合入痕迹检测：
-     - 在 `flow status` 与 `scripts/review.mjs` 增加 `bypassAudit` 显性检查项：核查已关联或近期合入分支/当前仓是否存在未 `approved: true` 的活动 SPEC、已完成分支遗留未勾选的 Todo、或缺少有效审查回执（`reviewPassedHead` / `gate-receipt`），发现即显性标红告警，绝不静默放行。
-   - 入口技能精简同步：在 `kit/skills/dev-flow/SKILL.md`、`kit/skills/dev-plan/SKILL.md`、`kit/skills/dev-review/SKILL.md`、`kit/skills/dev-explore/SKILL.md` 同步极短锚点拉取法、异步子代理等待原则（派发后等待回执而非空转轮询）与无 shell `explore` 只读工具边界，并严守 `KIT_SKILL_MAX_LINES <= 180` 预算。
+2. **跨技能 8 份 `SKILL.md` + `AGENTS.md` 零冲突对齐与统一确定性跑偏回弹契约**：
+   - **8 技能与 `AGENTS.md` 一致性核查**：逐一审校全部 8 份 `kit/skills/*/SKILL.md` 与 `templates/agents-project.md`（经 `compose-agents.mjs .` 同步至 `AGENTS.md`），消除任何重复说教与规则冲突，统一以下四处边界表述：
+     1. 双向 Skill 激活契约：主代理带 1–3 行锚点派发 + 子代理首步跑 `orient` 并按 `requiredSkills` 加载对应 `SKILL.md` 再干活；
+     2. sandbox 内环 vs 外环边界（sandbox 内 `audit`/校验绝不误导调用外环 `flow start --case 3`）；
+     3. 有 shell 子代理 vs 无 shell 只读 `explore` 子代理分工；
+     4. 异步子代理派发后静待回执通知、不空转轮询。
+   - **统一确定性跑偏回弹契约（Deterministic Drift-Recovery）**：在 `kit/skills/lib/session-orient.mjs` 建立共享错误构造器 `formatDriftRecoveryError({ code, rootCause, recoveryCmd, skillPath })`，覆盖全部 5 类高频跑偏场景（由 `flow start`/`verify`/`submit`/`merge` 与 `review-pack` 统一调用）：
+     1. 漏跑 `edit-gate` 就 `verify`/`submit`；
+     2. 未跑真实 E2E/形式验证（缺 `evidence.json` 或缺 `--e2e-evidence`）就 `submit`；
+     3. 审查者未做 `check-empirical` / `check-fault` 直接看 diff 或签 `pass`；
+     4. 跨角色越权 `submit`/`merge`（如自审自合或调度代提代合）；
+     5. 改码/amend 后 `HEAD` 漂移导致已落盘实证或审查令牌失效。
+     每条阻断强制返回：**确定性非零退出码 + 1 行根因（`rootCause`）+ 1 行精确最小可执行恢复命令（`recoveryCmd`）+ 对应 `SKILL.md` 入口（`skillPath`）**；同时将 `review-gates.mjs` 压至 `< 745L`、`flow-inspect.mjs` 压至 `< 745L`。
 
-3. **状态机与流转契约根治**：
-   - **`flow-merge-claim.mjs`（P0 离线阻塞修复）**：
-     - 当拓扑角色为 `local-only` / `local-ledger-only` 或传入离线/无远端模式时，`fetchGitClaimRefs`、`acquireGitClaimLease`、`releaseGitClaimLease` 严禁调用任何远端 `git fetch` 或 `git push`，完全在本地账本与本地 claim ref 闭环；
-     - lease commit message 格式升级为：首行人类可读摘要（如 `chore(claim): acquire <taskId> by <agentId>`）+ 空行 + 规范 JSON 正文；解析函数 `readGitClaimLease` 双向兼容新版两段格式与历史单行 JSON 格式。
-   - **`doc-plan-ops.mjs` 账本 `caseType` 修复**：
-     - `initDoc` 在 `--kind all`、`--kind pair`、`--kind spec` 且未显式指定 `--case` 时，显式向账本写入 `caseType: 4`（而非遗留 `null`/未定义导致下游路由退化）。
-   - **`flow-lifecycle.mjs` & `flow-verify-fastpath.mjs` 外环纯文档快路径与前置收口**：
-     - 统一消费 Slice 1 `path-intent.mjs:isPureDocPath`，在外环 `flow verify` 面对 100% 纯文档改动（不触碰代码、脚本、模板或高风险路径）且显式请求或策略命中低风险文档路径时，允许走 `outer-low-risk-doc` quick-verify 快路径（必跑 `runLowRiskDocStaticCheck` + `edit-gate --final` 并落盘有效 `evidence.json`，绝不伪造 `inner: true`）；
-     - 将分散在 `flow-lifecycle.mjs` 与 `flow-verify-fastpath.mjs` 的重复前置校验收口至唯一前置校验函数。
-   - **`govern-tests.mjs` 无 CI 仓 `orphan-suite` 修复**：
-     - 当仓库不存在 `.github/workflows/` 或其他 CI 配置时，将 `package.json` `scripts.test`（及其他生态清单默认测试入口）视作有效已声明测试入口，不再把该仓正常测试套件误标为 `tests.orphan-suite`。
+3. **四套简报模块逐文件瘦身预算与既有 Fixture 兼容策略**：
+   - 现状 4 模块共 2,396 行，瘦身后每文件 `< 550L`、总计 `<= 1,550L`（净减 `>= 35%`）：
+
+     | 模块文件 | 现状行数 | 瘦身后预算 | 职责边界 |
+     | --- | --- | --- | --- |
+     | `kit/skills/lib/session-orient.mjs` | 478 | `<= 520` | 状态驱动纯函数拉取器（含 `requiredSkills`）、`formatDriftRecoveryError` 与 `bypassAudit` |
+     | `kit/skills/lib/handoff-package.mjs` | 791 | `<= 300` | 保留 `ROLE_BOUNDARY` 权威表与 `--handoff` 薄兼容（输出 1–3 行锚点 + 兼容字段） |
+     | `kit/skills/lib/plan-next.mjs` | 644 | `<= 420` | 删重复散文拼接，专注规划主题状态与上下文感知 `[NEXT STEP]` |
+     | `kit/skills/lib/context-brief.mjs` | 483 | `<= 310` | 删重复常青扫描与长文本排版，复用 `session-orient.mjs` 投影 |
+     | **合计** | **2,396** | **`<= 1,550`** | 净减 `>= 846` 行（`>= 35%`） |
+
+   - **受影响既有 Fixture 兼容**：`scripts/dev/fixtures-ux-collab-deentropy.mjs`、`scripts/dev/fixtures-collab-prose-unfurl.mjs`、`scripts/dev/fixtures-w6c-context-brief.mjs` 保持导出函数名与 `--handoff`/`--json` 必填顶层键兼容；仅同步更新绑定旧冗余散文段落的断言，不弱化语义校验。
+
+4. **状态机根治与外环旁路检测（贴顶文件零原地膨胀）**：
+   - **`flow-merge-claim.mjs`（226–272 行）与 `flow-inspect.mjs`（405 行）离线零网络（P0）**：`local-only`/`local-ledger-only`/无远端或 `opts.offline` 一律跳过远端 `git fetch`/`git push`；lease commit 升级为可读首行（`chore(claim): <action> <taskId> by <agentId>`）+ 空行 + JSON 正文，`readGitClaimLease` 双向兼容旧单行 JSON。
+   - **`doc-plan-ops.mjs` 账本 `caseType: 4`**：`initDoc` 创建 `--kind all`/`pair`/`spec` 且未传 `--case` 时显式写 `caseType: 4`（严保 `doc-plan-ops.mjs` `< 795L`）。
+   - **外环纯文档快路径完整接线（`workflow-policy.mjs`、`flow-lifecycle.mjs`、`flow-lifecycle-hooks.mjs`、`flow-verify-fastpath.mjs`）**：基于 `path-intent.mjs (new):isPureDocPath` 与非 `high-risk` 判定，命中 `outer-low-risk-doc` 时必先跑 `edit-gate --final` 与 `runLowRiskDocStaticCheck`，在 `evidence.json` 写 `fastPathKind: 'outer-low-risk-doc'` 与 `inner: false`，被 `submit` 与 `review-pack` 验真认可（同时继续硬拒 `inner: true`）；收口重复前置校验。
+   - **外环旁路合入检测（`bypassAudit`）**：核心逻辑落 `session-orient.mjs`，由 `flow status` 直接消费，并经 `scripts/lib/review-helpers.mjs` 桥接至 `scripts/review.mjs`（保持 `< 785L`），显性报红未批准 SPEC、未勾选 Todo 与缺失审查回执。
 
 ### 数据与状态变更
 
-- Lease commit message 从单行 JSON 升级为「人类可读首行 + 空行 + JSON 正文」，解析层向下兼容历史单行 JSON。
-- `doc-plan-ops.mjs` 写入任务账本的 `caseType` 对 `all`/`pair`/`spec` 默认落盘为 `4`。
-- `flow.mjs orient --json` 新增标准化拉取协议结构 `{ taskId, role, headSha, baseSha, changedFiles, criteria, roleConstraints, devProfile, receiptCommand }`。
+- `flow.mjs orient --json` 标准化结构：`{ taskId, role, headSha, baseSha, worktreeKind, changedFiles, riskAxes, requiredSkills, criteria, roleConstraints, legalNextActions, devProfile, receiptCommand }`（完全由实时 Git + 存单推导，无持久化步数计数器）。
+- 跑偏错误 JSON 新增统一字段 `{ code, rootCause, recoveryCmd, skillPath }`。
+- Lease commit 升级两段式（兼容旧单行）；`doc-plan-ops.mjs` 写入 `caseType: 4`；`evidence.json` 增加 `fastPathKind: 'outer-low-risk-doc'`。
 
 ### 异常、回退与安全边界
 
-- `flow.mjs orient` 严禁执行任何写操作（纯只读查询），若 `taskId` 不存在则返回稳定非零退出码及「列出活跃任务 / 初始化任务」的最小可执行修复命令。
-- 外环纯文档快路径（`outer-low-risk-doc`）必须严格检验全部变更文件均满足 `isPureDocPath` 且不命中 `high-risk` 路径（`AGENTS.md`、`SKILL.md`、`.github/workflows/` 等高风险文档绝不走快路径跳过全量验证）。
+- `flow.mjs orient` 纯只读零写入，非法 `--role` 或不存在的 `taskId` 返回非零码及 `formatDriftRecoveryError` 恢复指引。
+- `outer-low-risk-doc` 严禁跳过 `edit-gate --final`，触碰任意高风险文档或代码立即回退全量验证。
+- 8 份 `kit/skills/*/SKILL.md` 均严守 `<= 180` 行与 `<= 16KB` 预算；`templates/agents-project.md` 新增双向契约精炼控制在 2–3 行以内，确保 `AGENTS.md` 受管区严守 `< 24KB`。
 
 ### 实现顺序
 
-1. 在 `scripts/dev/fixtures.mjs` 补齐 Red 用例：离线 claim 零网络、新版/旧版 lease commit 双向解析、`init --kind pair` 写入 `caseType: 4`、无 CI 仓 `orphan-suite`、`flow.mjs orient` 拉取字段、外环纯文档快路径正反边界、外环旁路合入检出。
-2. 根治 `flow-merge-claim.mjs`、`doc-plan-ops.mjs`、`flow-lifecycle.mjs`、`flow-verify-fastpath.mjs`、`govern-tests.mjs`。
-3. 升级 `session-orient.mjs` 与 `flow.mjs orient`，对 `handoff-package.mjs`、`plan-next.mjs`、`context-brief.mjs` 执行 Deletion Test 瘦身并保持 `--handoff` 兼容。
-4. 升级高频门禁报错自解释提示、上下文感知 `[NEXT STEP]`、`review.mjs`/`flow status` 旁路检测与 4 份 `SKILL.md` 说明。
-5. 运行 `node scripts/equip.mjs .` 同步 `.agents/skills/` 并跑通全套门禁。
+1. 在 `scripts/dev/fixtures.mjs` 补齐 Red 用例：纯函数渐进披露（未命中风险轴不提前剧透）、非线性折返（`git reset`/amend 后 `orient` 重算合法出口）、`requiredSkills` 按角色/风险轴确定性返回、5 类跑偏统一回弹字段、离线/`--offline` claim、`caseType: 4`、外环纯文档快路径闭环与 `bypassAudit`。
+2. 根治 `flow-merge-claim.mjs`、`flow-inspect.mjs:405`、`doc-plan-ops.mjs`、`workflow-policy.mjs`、`flow-lifecycle.mjs`、`flow-lifecycle-hooks.mjs`、`flow-verify-fastpath.mjs`。
+3. 登记 `subcommand-meta.mjs` 与 `flow.mjs`（`orient` + `--role` + `printHelp`），实现 `session-orient.mjs` 纯函数渐进投影器 + `formatDriftRecoveryError` + `bypassAudit`，按预算瘦身 `handoff-package.mjs`、`plan-next.mjs`、`context-brief.mjs`（合计 `<= 1,550L`）。
+4. 核查并统一 8 份 `kit/skills/*/SKILL.md` 与 `templates/agents-project.md` 双向 Skill 激活契约及零冲突边界，跑 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .`。
+5. 跑通 `cli-parity.mjs`、`subcommand-parity.mjs`、`preflight.mjs`、`fixtures.mjs`、`review.mjs .` 与 `verify-injections.mjs --jobs 4`。
 
 ## 三、备选方案与否决理由
 
 | 方案 | 怎么做的 | 为什么没选 | 什么情况下该改回它 |
 | --- | --- | --- | --- |
-| 极短锚点 + 按需实时拉取（已选） | 主 Agent 自由写 Prompt 附 1–3 行锚点，子代理启动跑 `flow.mjs orient` 现场拉最新状态 | 彻底适配主 Agent 真实自由交互，零过期 SHA、零粘贴断链、跨宿主无 Hook 依赖 | 永不改回粘贴式 |
-| 继续扩写 `handoff-package` 大段拷贝包 | 脚本生成数百行交接文本要求主 Agent 原样粘贴给子代理 | 主 Agent 实际会自由改写/删减 Prompt，导致锚点丢失、SHA 过期与 2,396 行维护负担 | 永不改回 |
-| 依赖特定宿主 PreToolUse / SubagentStart Hook 注入上下文 | 为特定 IDE/CLI 编写私有 Hook 脚本 | 违反本项目「不绑定具体 AI 宿主」红线，换宿主即失效 | 仅可作为外部宿主用户的可选扩展，不进核心产品层 |
+| 纯函数状态驱动渐进披露 + 双向 Skill 激活（已选） | `orient` 基于实时 Git/存单/风险轴现算当前步 `requiredSkills` 与合法动作，支持任意折返 | 消除长文本拷贝、0/11 Skill 断链与线性流程卡死，本质上更简单 | 永不改回线性步数机或拷贝包 |
+| 在账本中维护刚性 `stepIndex: 1..10` 线性状态机 | 每执行一条命令加一步数，禁止回退 | 子代理回退、amend 或临时补测时会被步数锁死，迫使人工改账本 | 永不改回 |
+| 一次性在 `orient` 输出全流程 10 步攻略与全部 8 个 Skill | 每次拉取倾倒数千字全生命周期说明 | 噪音淹没当前步关键动作，诱发模型跳步或忽视真实风险轴 | 永不改回 |
 
 ## 四、改动清单与影响面
 
 | 文件 / 目录 | 改动性质 | 改什么 | 谁会被影响 |
 | --- | --- | --- | --- |
-| `kit/skills/lib/session-orient.mjs` | 修改 | 升级为唯一结构化实时拉取内核，服务 `flow.mjs orient` 与精简投影 | `dev-flow`、`dev-plan`、`dev-review` |
-| `kit/skills/lib/handoff-package.mjs`、`plan-next.mjs`、`context-brief.mjs` | 修改 / 瘦身 | 删除重复散文构造，收敛调用 `session-orient.mjs`，保留 `--handoff` 兼容 | 旧调用方与子代理启动流 |
-| `kit/skills/dev-flow/scripts/flow.mjs`、`flow-context.mjs`、`flow-next.mjs` | 修改 | 新增 `orient` 子命令；`status` 增加旁路合入痕迹检测；消减失配 `[NEXT STEP]` | 多代理协作主流程 |
-| `kit/skills/dev-flow/scripts/flow-merge-claim.mjs` | 修改 | `local-ledger-only`/离线零 `git fetch/push`；可读两段式 lease commit 并兼容旧格式 | 离线/本地仓库与多协作者认领 |
-| `kit/skills/dev-flow/scripts/flow-lifecycle.mjs` & `flow-verify-fastpath.mjs` | 修改 | 外环纯文档 quick-verify 快路径、统一前置校验、自解释门禁报错 | `flow verify` / `submit` |
-| `kit/skills/dev-plan/scripts/doc-plan-ops.mjs` & `doc-plan.mjs` | 修改 | `init --kind all/pair/spec` 显式写 `caseType: 4`；自解释报错与上下文 `[NEXT STEP]` | `doc-plan init` / `audit` |
-| `kit/skills/dev-review/scripts/review-pack.mjs` & `scripts/review.mjs` | 修改 | 自解释门禁报错；`review.mjs` 增加外环旁路合入检测 | 审查与交付终检 |
-| `kit/skills/dev-govern/scripts/govern-tests.mjs` | 修改 | 无 CI 仓认可 `package.json` `scripts.test` 不误标 `orphan-suite` | 无 CI 目标仓体检 |
-| `kit/skills/dev-flow/SKILL.md`、`kit/skills/dev-plan/SKILL.md`、`kit/skills/dev-review/SKILL.md`、`kit/skills/dev-explore/SKILL.md` | 修改 | 精简写入拉取法、异步子代理等待与无 shell 只读边界 | 全部子代理会话 |
+| `kit/skills/lib/session-orient.mjs` | 修改（`<= 520L`） | 纯函数渐进拉取投影器（含 `requiredSkills`、按风险轴条件披露）、`formatDriftRecoveryError`、`bypassAudit` | 全部多代理协作会话 |
+| `kit/skills/lib/handoff-package.mjs`、`plan-next.mjs`、`context-brief.mjs` | 修改 / 瘦身 | 压至 `<= 300L`、`<= 420L`、`<= 310L`（合计 `<= 1,550L`），保 `ROLE_BOUNDARY` 与 `--handoff` 兼容 | 旧调用方与 3 份 collab/brief 夹具 |
+| `kit/skills/dev-flow/scripts/flow.mjs` & `kit/skills/lib/subcommand-meta.mjs` | 修改 | 注册 `orient` 与 `--role`、更新帮助与子命令元数据 | `cli-parity`、`subcommand-parity` |
+| `kit/skills/dev-flow/scripts/flow-context.mjs`、`flow-next.mjs`、`flow-inspect.mjs` | 修改 | 接入 `orient`、`flow status` `bypassAudit`、`flow-inspect.mjs:405` `opts.offline` 拦截（`< 745L`） | 多代理流转与离线协作 |
+| `kit/skills/dev-flow/scripts/flow-merge-claim.mjs` | 修改 | 离线/`--offline` 零远端 `git fetch/push`；两段式可读 lease commit 并兼容旧格式 | 离线/本地仓库与认领 |
+| `kit/skills/lib/workflow-policy.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle.mjs`、`flow-lifecycle-hooks.mjs`、`flow-verify-fastpath.mjs` | 修改 | 纯函数状态推导、`outer-low-risk-doc` 全链路接线与跑偏确定性回弹 | `flow verify` / `submit` / `review-pack` |
+| `kit/skills/dev-plan/scripts/doc-plan-ops.mjs` & `doc-plan.mjs` | 修改（`< 795L`） | `init --kind all/pair/spec` 写 `caseType: 4`；sandbox 上下文去噪 | `doc-plan init` / `audit` |
+| `kit/skills/dev-review/scripts/review-pack.mjs`、`review-gates.mjs`、`scripts/lib/review-helpers.mjs`、`scripts/review.mjs` | 修改 | 跑偏确定性回弹（`review-gates.mjs` `< 745L`）；`review.mjs` 经 `review-helpers.mjs` 薄调用 `bypassAudit` | 审查与交付终检 |
+| `templates/agents-project.md` 与 8 份 `kit/skills/*/SKILL.md` | 修改（`<= 180L`） | 双向 Skill 激活契约与 8 技能 + `AGENTS.md` 零冲突对齐 | 全部主/子代理会话与本仓 `AGENTS.md` |
 
-- **对外可见的变化**：新增 `node .agents/skills/dev-flow/scripts/flow.mjs orient --task <id> --role <role> [--json]` 子命令；高频阻断报错增加最小可执行修复命令；`--handoff` 与既有子命令保持兼容。
-- **需要同步改的地方**：运行 `node scripts/equip.mjs .` 同步 `.agents/skills/`；同步 `scripts/dev/subcommand-parity.mjs`（登记 `orient`）与 `scripts/dev/fixtures.mjs`。
+- **对外可见的变化**：新增 `flow.mjs orient --task <id> --role <role> [--json]`（返回 `requiredSkills` 与 `legalNextActions`）；5 类跑偏统一返回确定性非零码 + 1 行根因 + 1 行恢复命令 + `SKILL.md` 入口；`--handoff` 保持向后兼容；外环纯文档变更支持 `outer-low-risk-doc` 快路径。
+- **需要同步改的地方**：运行 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .` 同步 `AGENTS.md` 与 `.agents/skills/`；核验 3 份既有 collab/brief 夹具。
 
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: `node .agents/skills/dev-flow/scripts/flow.mjs orient --task <id> --role <impl|review|explore|plan> --json` 实时返回当前 `HEAD` SHA、变更范围、冻结 `C1..Cn`、角色边界红线、本仓真实 Dev Profile 命令与唯一闭环回执命令；主 Agent 仅传 1–3 行锚点即可无损续接，零陈旧 SHA 拷贝。
-- [ ] C2: Deletion Test 达标：`kit/skills/lib/handoff-package.mjs`、`plan-next.mjs`、`session-orient.mjs`、`context-brief.mjs` 四文件总行数由 2,396 行净减 `>= 35%`（降至 `<= 1,550` 行），且 `--handoff` 旧别名及全量既有 fixture 全部兼容通过。
-- [ ] C3: 自解释报错与旁路检测达标：`doc-plan audit`、`flow start`、`flow verify`、`edit-gate`、`review-pack` 高频阻断输出全部包含稳定错误码与最小可执行修复命令；sandbox 上下文下不再产出失配 `flow start --case 3` 建议；`flow status` 与 `scripts/review.mjs` 对未批准 SPEC、未勾选 Todo 或缺失审查回执的外环旁路合入痕迹给出显性告警。
-- [ ] C4: 状态机与流转根治经正反用例验证：（a）`flow-merge-claim.mjs` 在 `local-ledger-only`/离线模式零远端 `git fetch/push` 调用，新 lease commit 具备人类可读首行 + 空行 + JSON 正文且无损解析旧单行 JSON；（b）`doc-plan.mjs init --kind all/pair/spec` 显式写入 `caseType: 4` 进账本；（c）外环纯文档改动可走 `outer-low-risk-doc` quick-verify 快路径（碰高风险文档或代码时严格回退全量验证）；（d）无 CI 仓 `govern-tests.mjs` 不把 `package.json test` 误标 `orphan-suite`。
-- [ ] C5: 4 份受改 `kit/skills/*/SKILL.md` 均满足 `<= 180` 行且清晰写明锚点拉取、异步子代理等待与无 shell 只读边界；执行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/equip.mjs . --check` 与 `node scripts/review.mjs .` 全绿通过。
+- [ ] C1: `flow.mjs orient --task <id> --role <role> --json` 复用 `handoff-package.mjs:83-173` `ROLE_BOUNDARY`（规范值 `implementer`/`reviewer`/`critique`/`plan`/`explore` 及别名 `impl`/`review`/`planner`），在 `flow.mjs` 与 `subcommand-meta.mjs` 注册并通过 `cli-parity.mjs` 与 `subcommand-parity.mjs`；作为实时 Git + 存单 + `receipts` + 风险轴的**纯函数**，确定性返回当前步 `requiredSkills`（精确 `.agents/skills/<name>/SKILL.md`）、`legalNextActions`、实时 `HEAD` 与唯一回执命令，未命中 `faultInjectionRequired`/`visualCheckRequired` 时不提前倾倒对应指引；在 `git reset`/amend/切档等非线性折返后重跑 `orient` 立即现算合法出口零锁死，且完整支持无 shell `explore` 模式。
+- [ ] C2: Deletion Test 达标：`handoff-package.mjs`（`<= 300L`）、`plan-next.mjs`（`<= 420L`）、`session-orient.mjs`（`<= 520L`）、`context-brief.mjs`（`<= 310L`）四文件总行数从 2,396 行净减 `>= 35%` 至 `<= 1,550` 行（每文件 `< 550L`），`flow-inspect.mjs` `< 745L`、`review-gates.mjs` `< 745L`、`doc-plan-ops.mjs`/`doc-plan.mjs`/`scripts/review.mjs` 均 `< 795L`，且 `--handoff` 与 `fixtures-ux-collab-deentropy.mjs`、`fixtures-collab-prose-unfurl.mjs`、`fixtures-w6c-context-brief.mjs` 全绿兼容。
+- [ ] C3: 统一确定性跑偏回弹契约覆盖 5 类典型跑偏（漏 `edit-gate`、缺真实 E2E/形式验证就 `submit`、未过 `check-empirical`/`check-fault` 看 diff、跨角色 `merge`、改码后 `HEAD` 漂移），每类阻断均返回非零退出码 + 1 行根因 + 1 行精确恢复命令 + 对应 `SKILL.md` 入口；sandbox 上下文抑制失配 `flow start --case 3`；`flow status` 与 `scripts/review.mjs`（经 `session-orient.mjs` + `scripts/lib/review-helpers.mjs`）对未批准 SPEC、未勾选 Todo 或缺失审查回执的外环旁路合入痕迹显性报红。
+- [ ] C4: 状态机与流转根治经正反用例验证：（a）`flow-merge-claim.mjs` 与 `flow-inspect.mjs:405` 在 `local-only`/`local-ledger-only`/`--offline` 零远端 `git fetch/push`，新 lease commit 为可读首行 + 空行 + JSON 正文且无损解析旧单行 JSON；（b）`doc-plan.mjs init --kind all/pair/spec` 显式写 `caseType: 4`；（c）外环纯文档改动经 `workflow-policy.mjs`/`flow-lifecycle-hooks.mjs`/`flow-verify-fastpath.mjs` 走 `outer-low-risk-doc` 快路径（必跑 `edit-gate --final`、落盘 `inner: false`，被 `submit`/`review-pack` 验真认可；碰高风险文档或代码立即回退全量验证）。
+- [ ] C5: 8 份 `kit/skills/*/SKILL.md`（全员 `<= 180L`）与 `templates/agents-project.md` 完成双向 Skill 激活契约与零跨技能规则冲突对齐；执行 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/compose-agents.mjs . --check`、`node scripts/equip.mjs . --check`、`node scripts/review.mjs .` 与 `node scripts/dev/verify-injections.mjs --jobs 4` 全绿通过。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
 
-- **门型与回滚路径**：`two-way`；回滚做法：`git revert` 并重跑 `node scripts/equip.mjs .`。
-- **高风险路径**：`kit/`（协作状态机、审批与验证流转核心）、`scripts/review.mjs`。
-- **故障注入预演**：独立审查阶段必须执行故障注入验证：（1）在离线 claim 路径注入伪 `git fetch` 调用验证离线断言即刻阻断；（2）对外环纯文档快路径注入 `AGENTS.md` 高风险文件验证其拒绝走快路径；（3）抹除审查回执验证 `review.mjs`/`flow status` 显性报出旁路痕迹，并跑通 `node scripts/dev/verify-injections.mjs --jobs 4`。
+- **门型与回滚路径**：`two-way`；回滚做法：`git revert` 并重跑 `node scripts/compose-agents.mjs .` 与 `node scripts/equip.mjs .`。
+- **高风险路径**：`kit/`、`scripts/review.mjs`、`scripts/lib/review-helpers.mjs`、`templates/`、`AGENTS.md`。
+- **故障注入预演**：独立审查阶段执行故障注入：（1）在离线/`--offline` claim 注入伪 `git fetch` 验证拦截；（2）对外环纯文档快路径注入 `AGENTS.md` 或绕过 `edit-gate --final` 验证拒绝；（3）触发 5 类跑偏之一（如 `HEAD` 漂移或跳过 `check-empirical`）验证确定性回弹含恢复命令与 `SKILL.md` 入口；（4）抹除审查回执验证 `flow status` 与 `scripts/review.mjs` 报出旁路痕迹，并全量跑通 `node scripts/dev/verify-injections.mjs --jobs 4`。
 
 ## 澄清与补充记录
 
-- 已确认（用户拍板）：放弃让主 Agent 照贴大段脚本生成文本的补丁式交接，采用「自由业务 Prompt + 1–3 行不可变锚点 + `flow.mjs orient` 实时拉取」。
+- 已确认（用户拍板）：无 Hook 协作采用「主 Agent 自由业务 Prompt + 1–3 行不可变锚点 + `flow.mjs orient` 纯函数状态驱动渐进披露 + 子代理首步主动加载 `requiredSkills` + 统一确定性跑偏回弹契约 + 非线性折返零锁死」。
+- 已确认（Critic R1 闭环）：纳入 `subcommand-meta.mjs` 与 `cli-parity.mjs`；统一复用 `ROLE_BOUNDARY`；明确无 shell `explore` 模式；给出 4 简报逐文件预算与 3 份 fixture 兼容；移除 `govern-tests.mjs` 彻底清零与 Slice 2 文件交集；补齐 `opts.offline` 与外环纯文档快路径完整接线；守住贴顶文件零原地膨胀。
 
 ## 实现说明
 

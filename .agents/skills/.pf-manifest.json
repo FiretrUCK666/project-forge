@@ -1,13 +1,13 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-30T04:35:06.639Z",
+  "installedAt": "2026-11-30T05:03:47.029Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
     },
     "dev-edit/scripts/edit-gate.mjs": {
-      "sha256": "169f37d4f981efb0a7ee87609e97fde83065fe62e10cad17f7a3c80d944c48de"
+      "sha256": "669a186e3411b76897774359f65906c21829a69838a5a10e5a458e7a481c12d3"
     },
     "dev-explore/SKILL.md": {
       "sha256": "c5e9c7b673fbe5d86d593657ab88774c61e45f51765d0115b2ae9761155aa1e9"

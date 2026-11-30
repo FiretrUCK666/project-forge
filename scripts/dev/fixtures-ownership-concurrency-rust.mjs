@@ -72,6 +72,7 @@ function makeBrownfieldHandwrittenAgents(extraKb = 34) {
 
 function makeCleanMiniRepo(extraFiles = {}) {
   const dir = tmpProject({
+    '.gitignore': '.worktrees/\n',
     'package.json': JSON.stringify({ name: 'e11-demo', version: '1.0.0', scripts: { test: 'node --version' } }, null, 2),
     'README.md': '# e11-demo\n\nDemo project.\n',
     'src/index.mjs': 'export const ok = true\n',
@@ -292,7 +293,45 @@ export function registerOwnershipConcurrencyRustCases(cases) {
         return `活跃开发态误出 WARN_GOVERN_OPPORTUNITY：${JSON.stringify(activeNextJson.warnings)}`
       }
 
-      // 4. 探测器单源直测：零信号返回 null，活跃文档断链返回信号
+      // 4. 真实 flow merge 端到端实测：有信号仓合入后挂出 WARN_GOVERN_OPPORTUNITY，干净仓不输出
+      const mergeProfile = '# demo\n\n## Dev Profile\n```yaml\nquick-test: node --version\nfull-test: node --version\nsmoke-verify: none\nmerge-gate: none\narch-rules: none\nhigh-risk: none\ndo-not-edit: none\n```\n'
+      const runMergeCase = async (withSignal) => {
+        const mDir = makeCleanMiniRepo({
+          '.gitignore': '.worktrees/\n.agents/\n',
+          'AGENTS.md': mergeProfile,
+          ...(withSignal ? { 'CLAUDE.md': '# Coexisting AI instructions\n' } : {}),
+        })
+        gitSync(mDir, ['config', 'user.name', 'Test User'])
+        gitSync(mDir, ['config', 'user.email', 'test@example.com'])
+        try {
+          const stM = await runAbsAsync(FLOW_SCRIPT, ['start', '--task', 'c3-merge-opp', '--case', '2', '--no-issue', '--reason', 'local merge test', '--agent', 'impl-m', '--json'], { cwd: mDir })
+          if (stM.status !== 0) return { err: `merge start 失败：${stM.stderr}` }
+          const wtM = join(mDir, '.worktrees', 'impl-c3-merge-opp')
+          writeFileSync(join(wtM, 'README.md'), '# e11-demo\n\nMerge test doc.\n', 'utf8')
+          gitCommitFast(wtM, 'docs: update readme for merge')
+          const verM = await runAbsAsync(FLOW_SCRIPT, ['verify', '--task', 'c3-merge-opp', '--json'], { cwd: wtM })
+          if (verM.status !== 0) return { err: `merge verify 失败：${verM.stdout}${verM.stderr}` }
+          const subM = await runAbsAsync(FLOW_SCRIPT, ['submit', '--task', 'c3-merge-opp', '--agent', 'impl-m', '--json'], { cwd: wtM })
+          if (subM.status !== 0) return { err: `merge submit 失败：${subM.stdout}${subM.stderr}` }
+          const mg = await runAbsAsync(FLOW_SCRIPT, ['merge', '--task', 'c3-merge-opp', '--agent', 'coord-m', '--json'], { cwd: mDir })
+          if (mg.status !== 0) return { err: `flow merge 失败：${mg.stdout}${mg.stderr}` }
+          return { json: JSON.parse(mg.stdout) }
+        } finally {
+          rmTree(mDir)
+        }
+      }
+      const sigMerge = await runMergeCase(true)
+      if (sigMerge.err) return sigMerge.err
+      if (!(sigMerge.json.warnings ?? []).some((w) => w.code === 'WARN_GOVERN_OPPORTUNITY')) {
+        return `信号仓 flow merge 未输出 WARN_GOVERN_OPPORTUNITY：${JSON.stringify(sigMerge.json)}`
+      }
+      const cleanMerge = await runMergeCase(false)
+      if (cleanMerge.err) return cleanMerge.err
+      if ((cleanMerge.json.warnings ?? []).some((w) => w.code === 'WARN_GOVERN_OPPORTUNITY')) {
+        return `干净仓 flow merge 误出 WARN_GOVERN_OPPORTUNITY：${JSON.stringify(cleanMerge.json.warnings)}`
+      }
+
+      // 5. 探测器单源直测：零信号返回 null，活跃文档断链返回信号
       if (detectMilestoneGovernOpportunity({ mainRoot: cleanDir, isGit: true }) !== null) {
         return '干净仓 detectMilestoneGovernOpportunity 应返回 null'
       }

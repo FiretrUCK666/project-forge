@@ -113,25 +113,18 @@ export function toMarkdown(facts) {
   lines.push('')
   if (facts.explorationStrategy) {
     const es = facts.explorationStrategy
-    const shardNames = (es.shards ?? []).map((s) => `\`${s.id}\`(${s.scope})`).join('、')
+    const shardIds = (es.shards ?? []).map((s) => `\`${s.id}\``).join('、')
     lines.push(`- **探索策略（explorationStrategy）**：\`${es.tier}\`${es.reason ? ` —— ${es.reason}` : ''}`)
-    if (shardNames) lines.push(`  - 分片清单：${shardNames}`)
+    if (shardIds) lines.push(`  - 分片清单：${shardIds}（完整范围与目标见「探索与接入策略」节）`)
     if ((es.shards ?? []).length > 0) {
       lines.push(`  - 无子代理降级（\`serial-fallback\`）：单会话宿主按上述 ${(es.shards ?? []).length} 个分片顺序逐片只读勘察后汇总，不跳过分片`)
     }
   }
   const allGaps = Array.isArray(facts.gaps) ? facts.gaps : []
   if (allGaps.length > 0) {
-    const sevCounts = {}
-    for (const g of allGaps) {
-      const k = g.severity ?? g.level ?? 'gap'
-      sevCounts[k] = (sevCounts[k] ?? 0) + 1
-    }
-    const countStr = Object.entries(sevCounts).map(([k, v]) => `${k}=${v}`).join('，')
-    lines.push(`- **核心缺口摘要**：共 ${allGaps.length} 项（${countStr}）`)
-    for (const g of allGaps.slice(0, 5)) {
-      lines.push(`  - \`${g.id ?? g.code ?? 'gap'}\`：${String(g.text ?? g.title ?? g.detail ?? g.summary ?? '').slice(0, 120)}`)
-    }
+    const gapIds = allGaps.slice(0, 6).map((g) => `\`${g.id ?? g.code ?? 'gap'}\``).join('、')
+    const more = allGaps.length > 6 ? ` 等 ${allGaps.length} 项` : ''
+    lines.push(`- **核心缺口摘要**：共 ${allGaps.length} 项（${gapIds}${more}，详见「缺口」节）`)
   } else {
     lines.push('- **核心缺口摘要**：0 项')
   }
@@ -281,8 +274,9 @@ export function toMarkdown(facts) {
     lines.push('')
     lines.push(`- **策略级别**：\`${facts.explorationStrategy.tier}\` —— ${facts.explorationStrategy.reason}`)
     for (const shard of facts.explorationStrategy.shards ?? []) {
-      const targets = (shard.targets ?? []).length > 0
-        ? `（目标：${shard.targets.map((t) => `\`${t}\``).join('、')}）`
+      const rawTargets = shard.targets ?? []
+      const targets = rawTargets.length > 0
+        ? `（目标：${rawTargets.slice(0, 4).map((t) => `\`${t}\``).join('、')}${rawTargets.length > 4 ? ` 等 ${rawTargets.length} 项` : ''}）`
         : ''
       lines.push(`  - 分片 \`${shard.id}\`（${shard.scope}）：${shard.focus}${targets}`)
     }

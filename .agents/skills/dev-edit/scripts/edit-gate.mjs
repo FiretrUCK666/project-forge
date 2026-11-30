@@ -30,7 +30,7 @@ import {
 import { appendGovernSignal, inferSignalModule } from '../../lib/signals.mjs'
 import {
   ASSERTION_RE, CODE_EXT_RE, FIXTURE_FILE_RE, NEAR_LIMIT_LINES, TEST_CASE_RE, TEST_FILE_RE,
-  checkProcessArtifactFilename, countTextLines, evaluateArchRules, evaluateFileHygiene, hasBehavioralAssertion, isLegalArchiveMove, isMetaTestHarness, isReleaseNotesDocPath, isTestOrFixtureFile, matchGlob, scanTestAntiCheat, splitDiffByFile, summarizeHunkChanges,
+  checkProcessArtifactFilename, countEffectiveSourceLines, countTextLines, evaluateArchRules, evaluateFileHygiene, hasBehavioralAssertion, isLegalArchiveMove, isMetaTestHarness, isReleaseNotesDocPath, isTestOrFixtureFile, matchGlob, scanTestAntiCheat, splitDiffByFile, summarizeHunkChanges,
 } from '../../lib/static-gates.mjs'
 import {
   buildSplitReuseGuidance, checkMechanicalSplitName, classifyOversizedFile, detectLineSquashCheat,
@@ -512,7 +512,7 @@ export async function runEditGate(opts = {}) {
     const parsedChunk = fileChunk !== null ? summarizeHunkChanges(fileChunk) : null
     const lines = parsedChunk !== null ? parsedChunk.added : txt.replace(/\r\n/g, '\n').split('\n')
     const hunks = parsedChunk !== null ? parsedChunk.hunks : null
-    const fullLineCount = countTextLines(txt)
+    const fullLineCount = countEffectiveSourceLines(txt, rel)
     const hyg = evaluateFileHygiene({ fileRel: rel, lines, hunks, fullText: txt, fullLineCount, warnLines: lineCap, nearLimitLines: nearCap, gitAttributesText, agentsText, forgeHooksConfig })
     for (const s of hyg.excuseSuppressions) {
       const isIssueMissing = s.kind === 'missing-issue-link'
@@ -539,7 +539,7 @@ export async function runEditGate(opts = {}) {
     }
     const baseText = (!isNewEntry && isGit && ratchetInfo.baseRef) ? (baseBlobMap.get(rel) ?? null) : null
     if (typeof baseText === 'string') baseTextMap.set(rel, baseText)
-    const baseLineCount = baseText !== null ? countTextLines(baseText) : null
+    const baseLineCount = baseText !== null ? countEffectiveSourceLines(baseText, rel) : null
     if (baseText !== null && baseLineCount > NEAR_LIMIT_LINES) {
       const squashHit = detectLineSquashCheat({ fileRel: rel, ext, baseText, currentText: txt, baseLineCount, currentLineCount: fullLineCount })
       if (squashHit) blockers.push(squashHit)

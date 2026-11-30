@@ -107,10 +107,8 @@ export function computeNavigation(facts) {
 
   const strategy = facts.explorationStrategy
   if (strategy?.tier === 'parallel-subagents' && (strategy.shards?.length ?? 0) > 0) {
-    const shardList = strategy.shards
-      .map((s) => `\`${s.id}\`（${s.focus}${(s.targets?.length ?? 0) > 0 ? `；目标：${s.targets.join('、')}` : ''}）`)
-      .join('；')
-    items.push(`**并行只读探索（${strategy.reason}）**：在定范围与落盘前先并行派 ${strategy.shards.length} 个互不重叠的只读子 Agent 摸底——${shardList}`)
+    const shardIds = strategy.shards.map((s) => `\`${s.id}\``).join('、')
+    items.push(`**并行只读探索（${strategy.reason}）**：在定范围与落盘前按「探索与接入策略」节并行派 ${strategy.shards.length} 个互不重叠只读子 Agent 摸底（${shardIds}）`)
   }
 
   const customSkills = facts.kit?.customSkills ?? []

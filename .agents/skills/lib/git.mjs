@@ -18,9 +18,9 @@ import {
   BROAD_CODE_EXT_RE, CODE_EXT_RE, COMMON_OUTPUT_DIRS, COMMON_SKIP_DIRS, DEFAULT_WALK_SKIP_DIRS,
   LIKELY_DEFAULT_BRANCHES, MIN_COMMIT_STYLE_SAMPLES, appendUniqueLinesLockedSync, canonicalPath,
   detectCommitStyle, ensureGitInfoExcludeLines, gitRun, gitRunBuffer, isInsideDir,
-  isMacMetadataName, isMacOsJunkPath, isMainModule, posixPath, readJsonSafe, readTextSafe,
-  resolveFlowStateRoot, samePath, sha256File, sha256Text, unescapeGitPath, updateJsonLocked,
-  updateJsonLockedSync, withMergeLock, writeAtomic, writeJsonAtomic,
+  isMacMetadataName, isMacOsJunkPath, isMainModule, isTextBuffer, normRel, posixPath, readJsonSafe,
+  readTextSafe, resolveFlowStateRoot, samePath, sha256File, sha256Text, unescapeGitPath, uniqStrings,
+  updateJsonLocked, updateJsonLockedSync, withMergeLock, writeAtomic, writeJsonAtomic,
 } from './git-core.mjs'
 import {
   countCommitsAheadDagFast, getCachedNameStatus, hasUnmergedIndexFast,
@@ -58,6 +58,9 @@ export {
   isInsideDir,
   isMacMetadataName,
   isMacOsJunkPath,
+  isTextBuffer,
+  normRel,
+  uniqStrings,
   isMainModule,
   killProcessTree,
   parseWorktreeListPorcelain,

@@ -4,8 +4,12 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），供 doc-audit.mjs 与测试夹具调用。
  */
 
+import { CODE_AND_CONFIG_EXT_SRC } from '../../lib/ecosystem-registry.mjs'
 import { posixPath } from '../../lib/git.mjs'
+import { isPureDocPath, stripNegatedClauses } from '../../lib/path-intent.mjs'
 import { allSubcommandNames } from '../../lib/subcommand-meta.mjs'
+
+export { isPureDocPath }
 
 export const CONCERN_FACES = [
   { id: 'docs', re: /\bdocs?\b|readme|contributing|changelog|文档|说明|指南|文案|错别字|拼写|注释|翻译/i },
@@ -22,7 +26,7 @@ export const DOC_CUE_RE = /\b(?:typo|spelling|phrasing|wording|docs?(?:-only)?|r
 export const EXPLICIT_FEATURE_RE = /\b(?:feat|feature|implement|add\s+(?:support|command|subcommand|flag|option|param(?:eter)?|endpoint|api))\b|新功能|新增功能|开发新|(?:加一个|增加|添加|新增|支持)[^\n]{0,30}(?:参数|选项|标志|子命令|命令|flag|option|支持)/i
 export const READONLY_RESEARCH_RE = /(?:只读调研|仅调研|判断是否需要|评估是否需要|仅评估|只看代码|read-?only(?:\s+(?:research|audit|check|analysis))?)/i
 
-const CODE_PATH_IN_TEXT_RE = /(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]+\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx|vue|svelte|go|py|rs|java|kt|kts|rb|php|cs|fs|c|cc|cpp|h|hpp|swift|dart|sh|bash|ps1|yml|yaml|json|toml|lock|ini|cfg|sql|proto|graphql|css|scss|html))(?![A-Za-z0-9_.-])/gi
+const CODE_PATH_IN_TEXT_RE = new RegExp(`(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]+\\.(?:${CODE_AND_CONFIG_EXT_SRC}))(?![A-Za-z0-9_.-])`, 'gi')
 const GITHUB_CFG_IN_TEXT_RE = /(?<![A-Za-z0-9_./-])(\.github\/[A-Za-z0-9_./*-]*)/gi
 const CLI_FLAG_IN_TEXT_RE = /(^|[\s(（"'`])(--[a-z0-9][a-z0-9-]*)(?=$|[\s)）"'`,，。])/gi
 const SUBCOMMAND_ALT = [...new Set([...allSubcommandNames(), 'check', 'create', 'restore'])]
@@ -38,24 +42,6 @@ const PURE_QA_RE = /(?:^|[\s，。？?])(?:explain(?:\s+(?:how|what|why|the))?|w
 const EDIT_VERB_RE = /\b(?:fix|update|modify|edit|change|refactor|implement|add|remove|delete|drop|strip|rename|replace|write|create|patch|disable|enable)\b|修复|修一下|修正|修改|改动|更改|更新|重构|实现|加一个|增加|添加|新增|删除|删掉|移除|去掉|补充|替换为/gi
 const CI_IMPL_RE = /\.github\/|workflow|actions|流水线|持续集成|\bci\b(?:\s*(?:流水线|配置|脚本|检查|门禁|失败|报错))|(?:配置|配|修改|新增|修复|启用|调整|接入)\s*(?:ci|发布|发版|release|门禁|自动化)/i
 const DOC_TOPIC_PHRASE_RE = /(?:发版|发布|ci|workflow|actions|门禁|自动化|发布流程)(?:说明|文档|指南|章节|示例|介绍)/gi
-
-const PURE_DOC_EXT_RE = /\.(?:md|markdown|mdx|txt|rst|adoc)$/i
-const PURE_DOC_NAME_RE = /(?:^|\/)(?:README|CONTRIBUTING|CHANGELOG|LICENSE|COPYING|NOTICE|AUTHORS|SECURITY|CODE_OF_CONDUCT)(?:\.[A-Za-z0-9_-]+)?$/i
-const NON_DOC_AREA_RE = /^(?:\.[^/]+|templates|kit)\//i
-
-/** 判断单个仓库相对路径是否属于纯文档资产（排除 .github/、代码、脚本与配置）。 */
-export function isPureDocPath(filePath) {
-  const norm = posixPath(String(filePath ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
-  if (!norm || NON_DOC_AREA_RE.test(norm)) return false
-  if (norm === 'SKILL.md' || norm === 'AGENTS.md' || norm.endsWith('/SKILL.md') || norm.endsWith('/AGENTS.md')) {
-    return false
-  }
-  if (PURE_DOC_EXT_RE.test(norm)) return true
-  if (PURE_DOC_NAME_RE.test(norm) && !/\.(?:mjs|cjs|js|ts|tsx|jsx|yml|yaml|json|toml|sh|ps1)$/i.test(norm)) {
-    return true
-  }
-  return false
-}
 
 function addUnique(bucket, val) {
   const clean = String(val ?? '').trim()
@@ -101,12 +87,13 @@ function maskCodeAndToolTokens(rawText) {
 /** 提取分流所需的掩码文本、代码符号、缺陷词、文档目标与路径白名单状态。 */
 export function extractTriageSignals(text, paths = []) {
   const rawText = String(text ?? '')
+  const effectiveText = stripNegatedClauses(rawText)
   const cleanPaths = (Array.isArray(paths) ? paths : []).map((p) => posixPath(String(p ?? '')).trim()).filter(Boolean)
   const docPaths = cleanPaths.filter((p) => isPureDocPath(p))
   const nonDocPaths = cleanPaths.filter((p) => !isPureDocPath(p))
   const pathsVerifiedDocOnly = nonDocPaths.length === 0
 
-  const { masked: maskedText, codePathsInText, toolTokens, flagTokens, commentOutTokens } = maskCodeAndToolTokens(rawText)
+  const { masked: maskedText, codePathsInText, toolTokens, flagTokens, commentOutTokens } = maskCodeAndToolTokens(effectiveText)
 
   const logicTokens = []
   for (const m of maskedText.matchAll(LOGIC_SIGNAL_RE)) addUnique(logicTokens, m[0])

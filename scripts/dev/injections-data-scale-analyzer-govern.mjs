@@ -6,8 +6,8 @@ export const INJECTIONS_SCALE_ANALYZER_GOVERN = [
   {
     id: 'I1301',
     what: '恢复 TEST_FILE_RE 全局 /i 标志导致 RateLimit.java 等生产类误判为测试文件',
-    file: 'kit/skills/lib/static-gates-comment-hygiene.mjs',
-    alsoDropIn: ['.agents/skills/lib/static-gates-comment-hygiene.mjs'],
+    file: 'kit/skills/lib/ecosystem-registry.mjs',
+    alsoDropIn: ['.agents/skills/lib/ecosystem-registry.mjs'],
     from: '(?:.*(?:${TEST_PATH_CORE_SOURCE}))`,\n)',
     to: "(?:.*(?:${TEST_PATH_CORE_SOURCE}))`,\n  'i',\n)",
     expect: 'TEST_FILE_RE false positive on',

@@ -5,6 +5,7 @@
  * 彻底消除热渲染阶段对业务源码的 3 遍重复读盘；严格仅依赖 `./static-gates-lexer.mjs`（SCC = 0）。
  */
 
+import { ORM_MODEL_EXT_RE } from './ecosystem-registry.mjs'
 import { stripCodeCommentsLines } from './static-gates-lexer.mjs'
 
 /** Rust 标准库与 serde 通用派生/标记 trait 噪音集合（保留领域 trait）。 */
@@ -320,7 +321,7 @@ export function extractFileErdEvidence(rel, rawText, extArg = null) {
       addEntity(toTbl, [], 'table')
       addRelation(fromTbl, toTbl, fkCol || 'fk')
     }
-  } else if (/^(?:ts|tsx|js|mjs|py|go|rs|java|kt|kts|rb)$/.test(ext)) {
+  } else if (ORM_MODEL_EXT_RE.test(ext)) {
     const text = stripCodeCommentsLines(rawText, ext).join('\n')
     if (/^(?:ts|tsx|js|mjs)$/.test(ext) && /@(?:Entity|Table)\b/.test(text)) {
       for (const m of text.matchAll(/((?:@[A-Za-z_][A-Za-z0-9_]*(?:\s*\([^)]*\))?\s*)+)(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)[^{]*\{([\s\S]*?)\n\}/g)) {

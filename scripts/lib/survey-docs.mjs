@@ -10,6 +10,7 @@ import * as protocol from './protocol.mjs'
 import { isMacMetadataName, readJsonSafe, readTextSafe } from './text.mjs'
 import { scanNeutralCiSteps } from '../../kit/skills/lib/profile-sniffer.mjs'
 import { isManagedPlanDoc } from '../../kit/skills/lib/doc-frontmatter.mjs'
+import { PURE_DOC_EXT_RE as DOC_EXT_RE, PURE_DOC_EXT_SRC, README_DOC_EXT_SRC } from '../../kit/skills/lib/ecosystem-registry.mjs'
 import {
   ARCHITECTURE_MAP_REL,
   DEFAULT_FEATURE_MAP_REL as FEATURE_MAP_REL,
@@ -19,7 +20,6 @@ import { discoverDesignDocs } from '../../kit/skills/lib/profile.mjs'
 
 const { LIKELY_DEFAULT_BRANCHES } = protocol
 const parseMarkers = protocol.parseMarkers
-const DOC_EXT_RE = /\.(?:md|mdx|markdown|rst|txt|adoc|asciidoc)$/i
 const SKIP_SCAN_DIRS = new Set([
   '.git', '.worktrees', 'node_modules', 'vendor', 'third_party',
   'dist', 'build', 'out', 'target', '__pycache__', '.venv', 'venv', 'fixtures',
@@ -354,13 +354,13 @@ export function detectDocs(root, opts = {}) {
 
   const readmes = sortPrimaryFirst(
     fileEntries.filter((e) => /^readme$/i.test(e)
-      || /^readme(?:\.[a-z0-9_.-]+)?\.(?:md|mdx|markdown|rst|txt|adoc|asciidoc|org)$/i.test(e)),
+      || new RegExp("^readme(?:\\.[a-z0-9_.-]+)?\\.(?:" + README_DOC_EXT_SRC + ")$", "i").test(e)),
     'readme.md',
     'readme.en.md',
   )
   const agents = find('AGENTS.md')
   const contributingFiles = sortPrimaryFirst(
-    fileEntries.filter((e) => /^contributing(?:\.[a-z0-9_.-]+)?\.(?:md|mdx|markdown|rst|txt|adoc)$/i.test(e)),
+    fileEntries.filter((e) => new RegExp("^contributing(?:\\.[a-z0-9_.-]+)?\\.(?:" + PURE_DOC_EXT_SRC + ")$", "i").test(e)),
     'contributing.md',
     'contributing.en.md',
   )

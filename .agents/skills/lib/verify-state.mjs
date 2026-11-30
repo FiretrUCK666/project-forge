@@ -10,8 +10,8 @@ import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 
 import {
-  canonicalPath, gitRun, isInsideDir, posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot,
-  samePath, sha256File, sha256Text, updateJsonLockedSync,
+  canonicalPath, gitRun, isInsideDir, normRel, posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot,
+  samePath, sha256File, sha256Text, uniqStrings, updateJsonLockedSync,
 } from './git.mjs'
 import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from './git-fast.mjs'
 import { evaluateTextSubstance } from './evidence-substance.mjs'
@@ -23,22 +23,7 @@ export { resolveFlowStateRoot }
 
 export const VALID_RISK_LEVELS = Object.freeze(['low', 'medium', 'high'])
 
-function normRelPath(p) {
-  return posixPath(String(p ?? '').trim()).replace(/^\.\//, '').replace(/^\/+/, '')
-}
-
-function uniqPaths(arr) {
-  const out = []
-  const seen = new Set()
-  for (const item of Array.isArray(arr) ? arr : []) {
-    const s = normRelPath(item)
-    if (s && !seen.has(s)) {
-      seen.add(s)
-      out.push(s)
-    }
-  }
-  return out
-}
+const uniqPaths = (arr) => uniqStrings((Array.isArray(arr) ? arr : []).map(normRel))
 
 /** 校验 `--e2e-evidence` 是否写清执行入口与观察到的真实输出/状态，拦截水话与占位符。 */
 export function validateE2eEvidenceText(raw) {
@@ -208,7 +193,7 @@ export function detectScratchSolidificationHints({ gitCommonDir, mainRoot = proc
     bucket.taskIds.add(tid)
     bucket.totalEvents += 1
     for (const m of Array.isArray(ev.meta?.modules) ? ev.meta.modules : []) {
-      if (m) bucket.modules.add(normRelPath(m))
+      if (m) bucket.modules.add(normRel(m))
     }
   }
   const hints = []
@@ -339,7 +324,7 @@ export async function computeFeatureFingerprint(repoRoot, feature, { ref = null,
 
   let scriptHash = null
   if (tool?.scriptPath) {
-    const scriptRel = normRelPath(tool.scriptPath)
+    const scriptRel = normRel(tool.scriptPath)
     if (!isInsideDir(resolve(repoRoot, scriptRel), repoRoot)) {
       scriptHash = 'OUTSIDE_REPO'
     } else {

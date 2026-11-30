@@ -6,6 +6,7 @@
  * Python SQLAlchemy / Django `models.Model`、Ruby ActiveRecord（`schema.rb`）、Go GORM 与 Rust Diesel。
  */
 
+import { ERD_SOURCE_EXT_RE as ERD_EXT_RE } from './ecosystem-registry.mjs'
 import { join } from 'node:path'
 
 import { readTextSafe } from './git.mjs'
@@ -16,7 +17,6 @@ import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 
 export const MAX_ERD_ENTITY_FIELDS = 48
 
-const ERD_EXT_RE = /\.(?:prisma|sql|ts|tsx|js|mjs|py|go|rs|java|kt|kts|rb)$/i
 const ERD_TIER0_RE = /(?:^|\/)(?:schema\.prisma|schema\.rb)$|(?:^|\/)(?:migrations?|schema|schemas|models?|entities|db)\//i
 const ERD_MIGRATION_DIR_RE = /(?:^|\/)migrations?\//i
 const ERD_TIER2_RE = /(?:^|\/)(?:deploy|docker|infra|helm|k8s|charts|initdb)\//i

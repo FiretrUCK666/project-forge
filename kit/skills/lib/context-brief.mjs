@@ -13,32 +13,16 @@ import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { discoverContextDocs, locateTopSlicesForPaths } from './doc-locator.mjs'
 import { matchFeatureMapForPaths, readFeatureMapStatus, sliceFeatureMapContext } from './feature-map.mjs'
 import { canonicalPath, posixPath, readTextSafe } from './git.mjs'
+import { quoteCliArg } from './cli.mjs'
+import { normRel, uniqStrings } from './git-core.mjs'
 import { indexMarkdownSections } from './markdown-scan.mjs'
 import { discoverEvergreenDocs, resolveAuthoritativeTddPath } from './profile.mjs'
 
-function quoteCliArg(value) {
-  return `"${String(value ?? '').replace(/"/g, '\\"')}"`
-}
-
 function buildDocLocateCmd(relPath, sectionTitle = null) {
-  const base = `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(relPath)}`
+  const base = `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(relPath, { always: true })}`
   if (!sectionTitle) return base
   const sec = sectionTitle.length > 44 ? sectionTitle.slice(0, 40).trimEnd() : sectionTitle
-  return `${base} --section ${quoteCliArg(sec)}`
-}
-
-function normRelPath(raw) {
-  return posixPath(String(raw ?? '').trim()).replace(/^\.\//, '')
-}
-
-function uniqStrings(arr) {
-  const out = []
-  const seen = new Set()
-  for (const item of Array.isArray(arr) ? arr : []) {
-    const s = String(item ?? '').trim()
-    if (s && !seen.has(s)) { seen.add(s); out.push(s) }
-  }
-  return out
+  return `${base} --section ${quoteCliArg(sec, { always: true })}`
 }
 
 /**
@@ -59,13 +43,13 @@ export function extractDocPaths(text) {
   const fm = parseDocFrontmatter(body)
   const found = []
   for (const s of Array.isArray(fm?.data?.scope_files) ? fm.data.scope_files : []) {
-    const rel = normRelPath(s)
+    const rel = normRel(s)
     if (rel && !/[*?{}]/.test(rel) && !/\s/.test(rel)) found.push(rel)
   }
 
   for (const part of parts) {
     for (const m of part.matchAll(/`([^`\n]+)`/g)) {
-      const rel = normRelPath(m[1])
+      const rel = normRel(m[1])
       if (!/[/\\]/.test(rel)) continue
       if (/^(?:TODO|TBD)$/i.test(rel)) continue
       if (/[*?{}]/.test(rel)) continue
@@ -190,10 +174,10 @@ export function buildContextBrief(repoRoot, {
     return emptyBrief()
   }
 
-  const normPaths = uniqStrings((paths ?? []).map(normRelPath))
-  const normExcludes = new Set(uniqStrings([...(excludeFiles ?? []), 'AGENTS.md'].map(normRelPath)))
+  const normPaths = uniqStrings((paths ?? []).map(normRel))
+  const normExcludes = new Set(uniqStrings([...(excludeFiles ?? []), 'AGENTS.md'].map(normRel)))
   const authTddPath = (() => {
-    try { return normRelPath(resolveAuthoritativeTddPath(root, profile?.decisions) ?? '') } catch { return '' }
+    try { return normRel(resolveAuthoritativeTddPath(root, profile?.decisions) ?? '') } catch { return '' }
   })()
   const cleanKeywords = uniqStrings(keywords)
   const kwTokens = cleanKeywords
@@ -206,12 +190,12 @@ export function buildContextBrief(repoRoot, {
   try {
     const ev = discoverEvergreenDocs(root, profile ? { profile } : {})
     for (const d of ev?.markdownDocs ?? []) {
-      const p = normRelPath(d?.path)
+      const p = normRel(d?.path)
       if (!p || normExcludes.has(p) || byPath.has(p)) continue
       byPath.set(p, { path: p, source: d.source ?? 'convention', family: d.family ?? '', stem: d.stem ?? '' })
     }
     for (const u of ev?.docGraph?.unaccountedDocs ?? []) {
-      const p = normRelPath(u?.path)
+      const p = normRel(u?.path)
       if (!p || normExcludes.has(p) || byPath.has(p)) continue
       byPath.set(p, { path: p, source: 'unaccounted', family: u.stem ?? '', stem: u.stem ?? '' })
     }
@@ -236,7 +220,7 @@ export function buildContextBrief(repoRoot, {
   try {
     const ctxDocs = discoverContextDocs(root)
     for (const sub of ctxDocs?.subAgents ?? []) {
-      const p = normRelPath(sub?.file)
+      const p = normRel(sub?.file)
       if (!p || normExcludes.has(p) || byPath.has(p)) continue
       byPath.set(p, { path: p, source: 'sub-agents', family: 'agents', stem: 'agents' })
     }

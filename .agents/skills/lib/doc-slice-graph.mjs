@@ -22,7 +22,7 @@
 
 import { basename, dirname, relative, resolve } from 'node:path'
 
-import { isManagedPlanDoc, parseDocFilename } from './doc-frontmatter.mjs'
+import { normalizeStatus, isManagedPlanDoc, parseDocFilename } from './doc-frontmatter.mjs'
 import { compileScopePattern, posixPath, scopePatternPairOverlaps } from './git-core.mjs'
 import { parseBodyRelations } from './github-parse.mjs'
 import { scanLines } from './markdown-scan.mjs'
@@ -55,10 +55,6 @@ export const SLICE_GRAPH_CODES = Object.freeze({
   cycle: 'BLOCKED_SLICE_CYCLE',
   overlap: 'BLOCKED_SLICE_OVERLAP',
 })
-
-function normalizeStatus(value) {
-  return typeof value === 'string' ? value.trim().toLowerCase() : ''
-}
 
 /** `related_prd` / `related_spec` 这类相对链接统一折算成仓内相对路径。 */
 function resolveRelLink(fromAbs, raw, repoRoot) {

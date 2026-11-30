@@ -11,6 +11,7 @@ import { basename, join, posix } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
 import { discoverContextDocs } from '../../lib/doc-locator.mjs'
+import { BROAD_CODE_EXT_RE, DOC_OR_DATA_EXT_RE, SCRIPT_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { FEATURE_MAP_REL, isNonFeatureArtifactPath, prefillFeatureMapFromRepoMap } from '../../lib/feature-map.mjs'
 import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import {
@@ -29,8 +30,7 @@ import {
   extractCiRunSteps, extractTaskRunners, formatRepoMapText, inferLayer1Topology,
 } from './repo-map-helpers.mjs'
 
-const CODE_RE = /\.(?:js|mjs|cjs|mts|cts|ts|tsx|jsx|vue|svelte|py|rs|go|java|kt|kts|scala|groovy|rb|php|cs|fs|vb|c|cc|cpp|cxx|h|hpp|m|mm|swift|dart|ex|exs|erl|sh|bash|zsh|ps1|sql|lua|r|zig|nim|hs)$/i
-const DOC_OR_DATA_EXT_RE = /\.(?:md|mdx|txt|rst|json|ya?ml|toml|xml|csv|tsv|ini|cfg|lock|lockb|svg|png|jpg|jpeg|gif|webp|ico|pdf|woff2?)$/i
+const CODE_RE = BROAD_CODE_EXT_RE
 const STORYBOOK_OR_SNAPSHOT_RE = /\.(?:stories|story)\.[^/]+$|\.mdx$|\.snap$|(?:^|\/)__snapshots__\//i
 const ENTRY_NAMES = new Set([
   'index.js', 'index.mjs', 'index.ts', 'index.tsx', 'main.js', 'main.mjs', 'main.ts', 'main.tsx',
@@ -252,8 +252,8 @@ function detectEntrypoints(root, files, packages) {
   for (const f of files) {
     if (isHiddenAgentOrArtifactFile(f.rel) || isNonFeatureArtifactPath(f.rel)) continue
     if (ENTRY_NAMES.has(f.name)
-      || /(?:Application|Main|Server|App)\.(?:java|kt|cs|swift|ts|tsx)$/i.test(f.name)
-      || /^(?:bin|cmd|scripts)\/[^/]+\.(?:js|mjs|ts|py|go|sh)$/i.test(f.rel)) {
+      || (/(?:Application|Main|Server|App)\./i.test(f.name) && BROAD_CODE_EXT_RE.test(f.name))
+      || (/^(?:bin|cmd|scripts)\/[^/]+$/i.test(f.rel) && (SCRIPT_EXT_RE.test(f.name) || /\.go$/i.test(f.name)))) {
       addEntry(f.rel)
     }
   }

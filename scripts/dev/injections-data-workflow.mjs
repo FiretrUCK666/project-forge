@@ -378,9 +378,10 @@ export const INJECTIONS_WORKFLOW = [
   {
     id: 'I96',
     what: '第二遍路径校验不再看 skipPathCheck（讲不做的地方开始误报）',
-    file: 'kit/skills/dev-plan/scripts/doc-audit.mjs',
-    from: '  // Pass 2: 校验全部引用路径（已存在、已迁入归档终态或已在本篇标为 (new)）\n  for (const item of bodyLines) {\n    if (item.skipPathCheck) continue',
-    to: '  // Pass 2: 校验全部引用路径（已存在、已迁入归档终态或已在本篇标为 (new)）\n  for (const item of bodyLines) {',
+    file: 'kit/skills/dev-plan/scripts/doc-audit-helpers.mjs',
+    alsoDropIn: ['.agents/skills/dev-plan/scripts/doc-audit-helpers.mjs'],
+    from: "  for (const item of bodyLines) {\n    if (item.skipPathCheck) continue\n    for (const rawCand of extractLinePathCandidates(item.pathScanLine)) {\n      if (isUriWithScheme(rawCand) || /[*?{}<>]/.test(rawCand)) continue\n      if (rawCand.startsWith('docs/archive/')",
+    to: "  for (const item of bodyLines) {\n    for (const rawCand of extractLinePathCandidates(item.pathScanLine)) {\n      if (isUriWithScheme(rawCand) || /[*?{}<>]/.test(rawCand)) continue\n      if (rawCand.startsWith('docs/archive/')",
     expect: '讲不做与讲删除',
   },
   {

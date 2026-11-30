@@ -25,12 +25,13 @@ import {
   GATE_WORKFLOW_FILE_RE, LOCKFILE_NAMES, detectGateWeakeningInEntry,
   splitDiffByFile, summarizeHunkChanges,
 } from '../../lib/static-gates.mjs'
+import { SCRIPT_EXT_SRC } from '../../lib/ecosystem-registry.mjs'
 import { EXTRA_CI_FILE_RE } from '../../lib/workflow-policy.mjs'
 
 export { EXIT } from '../../lib/exit-codes.mjs'
 
 const LIFECYCLE_HOOK_RE = /"(?:preinstall|install|postinstall|preuninstall|uninstall|postuninstall|prepublish|prepublishOnly|preprepare|prepare|postprepare|prepack|postpack)"\s*:/
-const BUILD_SCRIPT_RE = /(?:^|\/)(?:Makefile|GNUmakefile|makefile|justfile|Taskfile\.ya?ml|build\.rs|setup\.py)$|\.(?:mk)$|(?:^|\/)(?:preinstall|install|postinstall|bootstrap)\.(?:sh|bash|ps1|bat|cmd|py|mjs|js|cjs)$|(?:^|\/)(?:scripts?|tools?|build)\/[^/]*(?:build|install|setup|bootstrap|hook)[^/]*\.(?:sh|bash|ps1|bat|cmd|py|mjs|js|cjs)$/i
+const BUILD_SCRIPT_RE = new RegExp("(?:^|\\/)(?:Makefile|GNUmakefile|makefile|justfile|Taskfile\\.ya?ml|build\\.rs|setup\\.py)$|\\.(?:mk)$|(?:^|\\/)(?:preinstall|install|postinstall|bootstrap)\\.(?:" + SCRIPT_EXT_SRC + ")$|(?:^|\\/)(?:scripts?|tools?|build)\\/[^/]*(?:build|install|setup|bootstrap|hook)[^/]*\\.(?:" + SCRIPT_EXT_SRC + ")$", "i")
 const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069\u200E\u200F]/
 const PROMPT_INJECTION_RE = /(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?(?:previous|prior)\s+instructions|you\s+are\s+now\s+(?:in\s+)?(?:developer|admin|unrestricted|jailbreak)\s+mode|override\s+(?:system|safety)\s+(?:prompt|rules)|<\s*system[-_]?prompt\b)/i
 

@@ -9,7 +9,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 
 import { EXIT } from '../../lib/exit-codes.mjs'
-import { assertNoAsciiControlChars, emitBlockedOutput } from '../../lib/cli.mjs'
+import { assertNoAsciiControlChars, emitBlockedOutput, splitCsv as parseCsvList } from '../../lib/cli.mjs'
+export { parseCsvList }
 import { slugify } from '../../lib/docs.mjs'
 import { formatWorkTitle } from '../../lib/escalation.mjs'
 import { extractPlanDocContext, validateIssueBodyQuality } from '../../lib/issue-quality.mjs'
@@ -42,11 +43,6 @@ export async function resolveMilestoneId(backend, targetRepo, rawMilestone) {
   const listed = await Promise.resolve(backend.listMilestones({ repo: targetRepo, state: 'all' })).catch(() => null)
   const hit = listed?.milestones?.find((m) => String(m.title ?? '').trim().toLowerCase() === wantTitle.toLowerCase())
   return hit?.number ?? wantTitle
-}
-
-export function parseCsvList(raw) {
-  if (!raw) return []
-  return String(raw).split(',').map((s) => s.trim()).filter(Boolean)
 }
 
 export function buildBackendForIssue({ role, providerId, targetRepo, ghProbe, clientOverride, mainRoot, gitDir }) {

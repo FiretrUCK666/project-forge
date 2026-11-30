@@ -6,6 +6,7 @@
  * 并切断 `session-orient.mjs -> dev-plan/scripts/doc-audit.mjs` 反向依赖。
  */
 
+import { parsePositiveInt } from './cli.mjs'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
@@ -64,12 +65,6 @@ export function isPlanDocApproved(doc) {
   return APPROVED_STATUS_BY_KIND.spec.has(status) || doc.data?.approved === true
 }
 
-function parsePositiveInt(val) {
-  if (val === undefined || val === null || val === '') return null
-  const num = Number(String(val).replace(/^#/, '').trim())
-  return Number.isInteger(num) && num > 0 ? num : null
-}
-
 function listMarkdownFilesSafe(dirAbs, { recursive = false } = {}) {
   if (!existsSync(dirAbs)) return []
   const out = []
@@ -111,8 +106,8 @@ function buildIndexedDocEntry({ root, abs, rel, kind, archived, locationType, te
     : (archived ? 'archived' : 'draft')
   const title = /^#\s+(.+)$/m.exec(fm.body || text)?.[1]?.trim() ?? data.title ?? basename(rel)
   const fn = parseDocFilename(rel)
-  const issue = fn?.issue ?? parsePositiveInt(data.issue)
-  const pr = parsePositiveInt(data.pr)
+  const issue = fn?.issue ?? parsePositiveInt(data.issue, { allowHash: true })
+  const pr = parsePositiveInt(data.pr, { allowHash: true })
   const totalChecks = (text.match(/^- \[[ xX]\]/gm) ?? []).length
   const doneChecks = (text.match(/^- \[[xX]\]/gm) ?? []).length
   const doc = {
@@ -465,7 +460,7 @@ export function findDuplicatePlanDocs(repoRoot, {
   includeWorktrees = true,
 } = {}) {
   const cleanSlug = slug ? String(slug).trim().toLowerCase() : null
-  const issueNum = parsePositiveInt(issue)
+  const issueNum = parsePositiveInt(issue, { allowHash: true })
   const targetKinds = new Set((Array.isArray(kinds) ? kinds : []).map((k) => String(k).toLowerCase()).filter(Boolean))
   if (!cleanSlug && !issueNum) return []
 
@@ -542,8 +537,8 @@ export function syncPlanDocBodyMeta(rawText, fmData = {}, extra = {}) {
   const todoRel = extra.todoRel ?? (typeof fmData?.related_todo === 'string' && !/^(?:null|none|无)$/i.test(fmData.related_todo.trim()) ? fmData.related_todo.trim() : null)
   const specRel = extra.specRel ?? (typeof fmData?.related_spec === 'string' && !/^(?:null|none|无)$/i.test(fmData.related_spec.trim()) ? fmData.related_spec.trim() : null)
   const critiquePassed = extra.critiquePassed ?? Boolean(fmData?.approved === true || /^passed/i.test(String(fmData?.plan_critique ?? '')))
-  const issueNum = parsePositiveInt(fmData?.issue)
-  const prNum = parsePositiveInt(fmData?.pr)
+  const issueNum = parsePositiveInt(fmData?.issue, { allowHash: true })
+  const prNum = parsePositiveInt(fmData?.pr, { allowHash: true })
   const branch = typeof fmData?.branch === 'string' && fmData.branch.trim() && !/^(?:null|none|无)$/i.test(fmData.branch.trim()) ? fmData.branch.trim() : null
   const owner = typeof fmData?.owner === 'string' && fmData.owner.trim() && !/^(?:null|none|无)$/i.test(fmData.owner.trim()) ? fmData.owner.trim() : null
   const approvedFlag = (fmData?.approved === true || fmData?.approved === false) ? String(fmData.approved) : null

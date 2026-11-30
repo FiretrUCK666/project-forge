@@ -5,6 +5,7 @@
  * 严禁创建、修改或写入任何文件；不派生外部子进程以保证单次定位控制在 ~40–120ms 预算内。
  */
 
+import { quoteCliArg } from './cli.mjs'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 
@@ -87,18 +88,14 @@ function isDocKind(kind) {
   return kind === 'prd' || kind === 'spec' || kind === 'todo' || kind === 'adr' || kind === 'doc'
 }
 
-function quoteCliArg(value) {
-  return `"${String(value ?? '').replace(/"/g, '\\"')}"`
-}
-
 function buildLocateCommand(relPath, { section = null, symbol = null, query = null } = {}) {
-  const base = `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(relPath)}`
+  const base = `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(relPath, { always: true })}`
   if (section) {
     const secArg = section.length > 44 ? section.slice(0, 40).trimEnd() : section
-    return `${base} --section ${quoteCliArg(secArg)}`
+    return `${base} --section ${quoteCliArg(secArg, { always: true })}`
   }
-  if (symbol) return `${base} --symbol ${quoteCliArg(symbol)}`
-  if (query) return `${base} --query ${quoteCliArg(query)}`
+  if (symbol) return `${base} --symbol ${quoteCliArg(symbol, { always: true })}`
+  if (query) return `${base} --query ${quoteCliArg(query, { always: true })}`
   return base
 }
 
@@ -737,9 +734,9 @@ export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 3
 
   const authTdd = resolveAuthoritativeTddPath(root)
   const docLocateHints = ['node .agents/skills/dev-explore/scripts/doc-locate.mjs --query "<关键词>"']
-  if (architecture) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(architecture.file)}`)
-  if (authTdd && existsSync(join(root, authTdd))) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(authTdd)} --section "<章节名>"`)
-  if (subAgents.length > 0) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(subAgents[0].file)}`)
+  if (architecture) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(architecture.file, { always: true })}`)
+  if (authTdd && existsSync(join(root, authTdd))) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(authTdd, { always: true })} --section "<章节名>"`)
+  if (subAgents.length > 0) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(subAgents[0].file, { always: true })}`)
   return { architecture, subAgents, headlessDocs: headlessDocs.slice(0, maxHeadless), contextIndex: contextIndex.slice(0, maxContext), docLocateHints }
 }
 

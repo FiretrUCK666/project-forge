@@ -12,16 +12,16 @@ import { join } from 'node:path'
 
 import { truncateAtSemanticBoundary } from './collab-render.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
+import { PURE_DOC_EXT_RE } from './ecosystem-registry.mjs'
 import { containsHomedirLeak, posixPath, readTextSafe } from './git-core.mjs'
 import { readGitConfigFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
-import { findHostAbsolutePathLeaks, redactHostAbsolutePaths, scanLines, splitSections } from './markdown-scan.mjs'
+import { balanceInlineBackticks, findHostAbsolutePathLeaks, redactHostAbsolutePaths, scanLines, splitSections } from './markdown-scan.mjs'
 import { buildIssueWebUrl, getHostingProvider, resolveRemoteTarget } from './platform-registry.mjs'
 import { isProfileExplicitNone, parseAgentsProfile } from './profile.mjs'
 
 export const DOC_SYNC_FILE_RE = /^(?:README(?:\.[A-Za-z0-9_-]+)?\.md|AGENTS\.md|CONTRIBUTING\.md|RELEASING\.md|CHANGELOG\.md|ARCHITECTURE\.md|SKILL\.md|docs\/.*\.md|references\/.*\.md)$/i
 export const FIXTURE_OR_TEST_FILE_RE = /(?:^|\/)(?:fixtures(?:-[^/]+)?\.[^/]+|injections-data(?:-[^/]+)?\.[^/]+|[^/]*coverage[^/]*\.[^/]+|[^/]+\.(?:test|spec)\.[^/]+|[^/]+_test\.[^/]+|test_[^/]+\.[^/]+)$/i
 
-const PURE_DOC_EXT_RE = /\.(?:md|mdx|txt|rst|adoc|asciidoc)$/i
 const VALID_ALNUM_IDENT_RE = /^[A-Za-z0-9_-]{3,24}$/
 const ISSUE_WEB_URL_SLUG_RE = /^https?:\/\/[^/\s]+\/(.+?)\/(?:-\/)?issues\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i
 
@@ -32,48 +32,6 @@ export const SELFCHECK_NOTE_PREFIX_RE = /（(?:已实证|已同步|已补\/更�
 export function formatFileSample(list, limit = 3, unit = '项') {
   const shown = list.slice(0, limit).map((f) => `\`${f}\``).join('、')
   return list.length > limit ? `${shown} 等 ${list.length} ${unit}` : shown
-}
-
-function balanceInlineBackticks(str) {
-  const src = String(str ?? '')
-  if (!src.includes('`')) return src
-  const len = src.length
-  let out = ''
-  let i = 0
-  while (i < len) {
-    if (src[i] === '\\' && i + 1 < len && (src[i + 1] === '`' || src[i + 1] === '\\')) {
-      out += src.slice(i, i + 2)
-      i += 2
-      continue
-    }
-    if (src[i] === '`') {
-      let tickEnd = i
-      while (tickEnd < len && src[tickEnd] === '`') tickEnd += 1
-      const tickLen = tickEnd - i
-      let closeStart = -1
-      let j = tickEnd
-      while (j < len) {
-        if (src[j] === '`') {
-          let cEnd = j
-          while (cEnd < len && src[cEnd] === '`') cEnd += 1
-          if (cEnd - j === tickLen) { closeStart = j; break }
-          j = cEnd
-        } else {
-          j += 1
-        }
-      }
-      if (closeStart >= 0) {
-        out += src.slice(i, closeStart + tickLen)
-        i = closeStart + tickLen
-      } else {
-        i = tickEnd
-      }
-      continue
-    }
-    out += src[i]
-    i += 1
-  }
-  return out
 }
 
 /**

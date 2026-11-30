@@ -33,7 +33,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-import { parseDocFrontmatter } from './doc-frontmatter.mjs'
+import { normalizeStatus, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { critiqueTextFingerprint, evaluateCritiqueOverride, parseCritiqueStamp, readPlanCritiqueEntrySync } from './critique-rounds.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { analyzePendingDecisions, planModeErrors } from './pending-decisions.mjs'
@@ -69,10 +69,6 @@ const READY_STATUS = Object.freeze({
  * `Case 4` 则明确要求 SPEC 经独立 Critique 后由人 `approve`，那时 `approved` 就该是 `true`。
  */
 const APPROVAL_REQUIRED = Object.freeze({ 3: false, 4: true })
-
-function normalizeStatus(value) {
-  return typeof value === 'string' ? value.trim().toLowerCase() : ''
-}
 
 function isArchivedFinalizedPrd(doc) {
   return posixPath(String(doc?.rel ?? '')).toLowerCase().startsWith('docs/archive/prd/')

@@ -9,8 +9,10 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { buildDocGraph } from './doc-graph.mjs'
+import { PURE_DOC_EXT_RE } from './ecosystem-registry.mjs'
 import { isMacOsJunkPath, posixPath, readTextSafe } from './git.mjs'
 import { scanLines } from './markdown-scan.mjs'
+import { scanManagedMarkers } from './tool-owned.mjs'
 import {
   discoverWorkspacePackages,
   parseYamlWorkspaceGlobs,
@@ -119,7 +121,7 @@ export function resolveDecisionValue(decisions, agentsText, key) {
   return null
 }
 
-const DESIGN_DOC_EXT_RE = /\.(?:md|mdx|markdown|rst|txt|adoc|asciidoc)$/i
+const DESIGN_DOC_EXT_RE = PURE_DOC_EXT_RE
 const DESIGN_DOC_STEM_RE = /(?:^|[-_.])(?:architecture|design|tdd|rfc|adr|spec)(?:[-_.]|$)/i
 const DESIGN_DOC_ROOT_DIRS = Object.freeze([
   'docs/design', 'docs/architecture', 'docs/adr', 'docs/rfcs',
@@ -289,16 +291,12 @@ export function resolveAuthoritativeTddPath(repoRoot, decisions = null) {
 
 function extractDevProfileLines(agentsText) {
   const norm = String(agentsText ?? '').replace(/\r\n/g, '\n')
-  const beginMarker = /<!--\s*project-forge:\s*begin\s+Dev Profile\s*-->/.exec(norm)
-  const endMarker = beginMarker
-    ? /<!--\s*project-forge:\s*end\s+Dev Profile\s*-->/.exec(norm.slice(beginMarker.index + beginMarker[0].length))
-    : null
-  if (beginMarker && endMarker) {
-    const slice = norm.slice(beginMarker.index + beginMarker[0].length, beginMarker.index + beginMarker[0].length + endMarker.index)
-    return slice.split('\n')
+  const { regions, lines } = scanManagedMarkers(norm)
+  const dpRegion = regions.find((r) => r.id === 'Dev Profile')
+  if (dpRegion) {
+    return lines.slice(dpRegion.start + 1, dpRegion.end)
   }
 
-  const lines = norm.split('\n')
   const secIdx = lines.findIndex((l) => /^##\s+Dev Profile\b/i.test(l.trim()))
   if (secIdx >= 0) {
     const out = []
@@ -661,9 +659,11 @@ export const DAY1_PREMISE_INSTRUCTION = '高维原则：动手前先质疑前提
 /** 单源动态读取主仓 AGENTS.md「行事总纲」核心原则（主会话冷启动与子代理交接包共享，缺省回退单源常量）。 */
 export function readAgentsPrincipleLines(mainRoot) {
   const raw = mainRoot ? readTextSafe(join(mainRoot, 'AGENTS.md')) : null
-  const block = raw?.match(/<!--\s*project-forge:\s*begin\s+行事总纲\s*-->([\s\S]*?)<!--\s*project-forge:\s*end\s+行事总纲\s*-->/)?.[1]
-  if (!block) return [`- ${DAY1_PREMISE_INSTRUCTION}`]
-  const picked = block.split('\n').map((l) => l.trim()).filter((l) => /^-\s*\*\*(?:四条准则与高维认知|先例与反证研究)\*\*/.test(l))
+  if (!raw) return [`- ${DAY1_PREMISE_INSTRUCTION}`]
+  const { regions, lines } = scanManagedMarkers(raw)
+  const reg = regions.find((r) => r.id === '行事总纲')
+  if (!reg) return [`- ${DAY1_PREMISE_INSTRUCTION}`]
+  const picked = lines.slice(reg.start + 1, reg.end).map((l) => l.trim()).filter((l) => /^-\s*\*\*(?:四条准则与高维认知|先例与反证研究)\*\*/.test(l))
   return picked.length > 0 ? picked : [`- ${DAY1_PREMISE_INSTRUCTION}`]
 }
 

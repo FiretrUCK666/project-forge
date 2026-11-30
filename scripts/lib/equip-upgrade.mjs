@@ -4,6 +4,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 `scripts/equip.mjs` 与测试夹具复用。
  */
 
+import { isTextBuffer } from '../../kit/skills/lib/git-core.mjs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -40,16 +41,6 @@ function projectBucket(canonRoot) {
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'project'
   return `${slug}-${hash8}`
-}
-
-function isTextBuffer(buf) {
-  if (!Buffer.isBuffer(buf) || buf.subarray(0, 8192).includes(0)) return false
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(buf)
-    return true
-  } catch {
-    return false
-  }
 }
 
 function decodeNormalizedText(buf) {

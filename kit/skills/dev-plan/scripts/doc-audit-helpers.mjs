@@ -7,11 +7,15 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
-import { parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
+import { extractFrontmatterIssueInt, parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
+export { extractFrontmatterIssueInt }
 import { PLACEHOLDER_TEXT_RE } from '../../lib/doc-substantive.mjs'
 import { isInsideDir, posixPath, readTextSafe } from '../../lib/git.mjs'
 import { TERMINAL_DOC_STATUSES } from '../../lib/ledger.mjs'
 import { stripMarkdownCodeSpans } from '../../lib/markdown-scan.mjs'
+import {
+  buildImplicitNewDirClosure, isUriWithScheme, newPathParentAvailable, resolveRepoPathWithMonorepoFallback,
+} from '../../lib/path-intent.mjs'
 
 const ANGLE_PLACEHOLDER_RE = /<([^>\n]{1,60})>/g
 export const PATH_PREFIX_RE = /^(?:src|lib|kit|scripts|tests?|spec|app|apps|packages|pkg|cmd|internal|docs|templates|references|\.github)\//
@@ -24,20 +28,6 @@ export function findFmKeyLine(lines, fmEndIdx, key) {
     if (re.test(lines[idx])) return idx + 1
   }
   return 1
-}
-
-/** 从 Frontmatter 的 `issue` 字段提取正整数编号（`null` 表示未绑定，`NaN` 表示格式非法）。 */
-export function extractFrontmatterIssueInt(val) {
-  if (val === undefined || val === null || val === '') return null
-  if (typeof val === 'number') return Number.isInteger(val) && val > 0 ? val : NaN
-  const s = String(val).trim()
-  if (!s) return null
-  if (/^#?\d+$/.test(s)) {
-    const n = Number(s.replace(/^#/, ''))
-    return n > 0 ? n : NaN
-  }
-  const urlMatch = /\/issues\/(\d+)(?:[/?#]|$)/.exec(s)
-  return urlMatch ? Number(urlMatch[1]) : NaN
 }
 
 function isGenericOrJsxAngle(rawText, matchIdx, rawMatch, inner) {
@@ -111,18 +101,22 @@ export function collectPlaceholderErrors(rawText, strippedText, lineNo, errors) 
   }
 }
 
-/** 从剥除注释后的正文中提取候选仓库相对路径。 */
+/** 从剥除注释后的正文中提取候选仓库相对路径（自动跳过 RFC 3986 URI）。 */
 export function extractLinePathCandidates(strippedLine) {
   const cands = new Set()
   for (const bm of strippedLine.matchAll(/`([^`\n]+)`/g)) {
     const tok = bm[1].trim().replace(/\s*(?:\(\s*new\s*\)|（\s*new\s*）|\[\s*new\s*\]|新建|新增)\s*$/i, '').trim()
+    if (isUriWithScheme(tok)) continue
     if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.*{}-][A-Za-z0-9_.*{}/-]*$/.test(tok) && !tok.includes(' ')) {
       if (PATH_PREFIX_RE.test(tok) || /\.[a-z]{1,5}$/i.test(tok)) cands.add(tok)
     }
   }
-  const withoutHttpRoutes = strippedLine.replace(/\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/?[A-Za-z0-9_./:-]+/gi, ' ')
-  for (const pm of withoutHttpRoutes.matchAll(/(?:^|[\s(（:：,])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\/?)/g)) {
+  const withoutUris = strippedLine
+    .replace(/\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/?[A-Za-z0-9_./:-]+/gi, ' ')
+    .replace(/[A-Za-z][A-Za-z0-9+.-]+\*?:[^\s`'"()[\]<>，。；,]+/g, (tok) => (isUriWithScheme(tok) ? ' ' : tok))
+  for (const pm of withoutUris.matchAll(/(?:^|[\s(（:：,])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\/?)/g)) {
     const cand = pm[1].trim()
+    if (isUriWithScheme(cand)) continue
     if (PATH_PREFIX_RE.test(cand)) cands.add(cand)
   }
   return [...cands]
@@ -151,12 +145,18 @@ function probeArchivedPlanDoc(repoRoot, cleanRel) {
   return TERMINAL_DOC_STATUSES.has(st) ? archRel : null
 }
 
-/** 解析正文相对路径候选：对 `./` 与 `../` 先按文档目录解析并校验不出 `repoRoot`（支持活跃/归档双态）。 */
-export function resolveDocBodyPathCandidate({ repoRoot, absDoc, rawCand, declaredNewFiles = new Set(), declaredNewDirs = new Set() }) {
+/** 解析正文相对路径候选：支持 `./`/`../`、monorepo 子包回退及活跃/归档双态，严守 `repoRoot` 边界。 */
+export function resolveDocBodyPathCandidate({
+  repoRoot, absDoc, rawCand, declaredNewFiles = new Set(), declaredNewDirs = new Set(), packageRoots = [],
+}) {
   const cleanNoSlash = String(rawCand ?? '').replace(/\/+$/, '')
   const isDotRel = rawCand.startsWith('./') || rawCand.startsWith('../')
   if (!isDotRel) {
-    const directExists = existsSync(join(repoRoot, cleanNoSlash)) || declaredNewFiles.has(cleanNoSlash) || declaredNewDirs.has(cleanNoSlash)
+    let directExists = existsSync(join(repoRoot, cleanNoSlash)) || declaredNewFiles.has(cleanNoSlash) || declaredNewDirs.has(cleanNoSlash)
+    if (!directExists && Array.isArray(packageRoots) && packageRoots.length > 0) {
+      const mono = resolveRepoPathWithMonorepoFallback(repoRoot, cleanNoSlash, { packageRoots })
+      if (mono.exists) directExists = true
+    }
     const archivedAt = !directExists ? probeArchivedPlanDoc(repoRoot, cleanNoSlash) : null
     return {
       insideRepo: true,
@@ -171,11 +171,15 @@ export function resolveDocBodyPathCandidate({ repoRoot, absDoc, rawCand, declare
     return { insideRepo: false, cleanRel: cleanNoSlash, parentRel: null, exists: false }
   }
   const relFromRoot = posixPath(relative(repoRoot, docResolved)).replace(/^\.\//, '')
-  const existsAtDoc = existsSync(docResolved) || declaredNewFiles.has(relFromRoot) || declaredNewDirs.has(relFromRoot)
+  let existsAtDoc = existsSync(docResolved) || declaredNewFiles.has(relFromRoot) || declaredNewDirs.has(relFromRoot)
   if (!existsAtDoc && rawCand.startsWith('./')) {
     const rootCand = cleanNoSlash.replace(/^\.\//, '')
     if (existsSync(join(repoRoot, rootCand)) || declaredNewFiles.has(rootCand) || declaredNewDirs.has(rootCand)) {
       return { insideRepo: true, cleanRel: rootCand, parentRel: posixPath(dirname(rootCand)), exists: true }
+    }
+    if (Array.isArray(packageRoots) && packageRoots.length > 0) {
+      const mono = resolveRepoPathWithMonorepoFallback(repoRoot, rootCand, { packageRoots })
+      if (mono.exists) return { insideRepo: true, cleanRel: mono.resolvedRel, parentRel: posixPath(dirname(mono.resolvedRel)), exists: true }
     }
   }
   const archivedAt = !existsAtDoc ? probeArchivedPlanDoc(repoRoot, relFromRoot) : null
@@ -185,5 +189,103 @@ export function resolveDocBodyPathCandidate({ repoRoot, absDoc, rawCand, declare
     parentRel: posixPath(dirname(relFromRoot)),
     exists: existsAtDoc || Boolean(archivedAt),
     ...(archivedAt ? { archivedAt } : {}),
+  }
+}
+
+const CONVENTION_DOC_DIRS = new Set([
+  'docs/prd', 'docs/specs', 'docs/todo', 'docs/archive', 'docs/archive/prd', 'docs/archive/specs', 'docs/archive/todo',
+])
+
+/** 两遍校验规划文档正文中的 `(new)` 新建路径与引用路径（含隐式父目录闭包、URI 豁免与 monorepo 回退）。 */
+export function auditDocBodyPaths({ repoRoot, absDoc, relDoc, bodyLines, packageRoots = [], errors, warnings }) {
+  const declaredNewDirs = new Set()
+  const declaredNewFiles = new Set()
+  const pendingNewEntries = []
+  const validNewPathsForClosure = []
+  const docsFolderExists = existsSync(join(repoRoot, 'docs'))
+
+  for (const item of bodyLines) {
+    if (item.skipPathCheck) continue
+    for (const rawCand of extractLinePathCandidates(item.pathScanLine)) {
+      if (isUriWithScheme(rawCand) || /[*?{}<>]/.test(rawCand)) continue
+      if (!candHasNewAnnotation(item.pathScanLine, rawCand)) continue
+      const resolved = resolveDocBodyPathCandidate({ repoRoot, absDoc, rawCand, declaredNewFiles, declaredNewDirs, packageRoots })
+      if (!resolved.cleanRel || resolved.cleanRel === relDoc) continue
+      pendingNewEntries.push({ item, rawCand, resolved })
+      if (resolved.insideRepo && !rawCand.includes('..')) {
+        const targetForClosure = rawCand.endsWith('/') ? `${resolved.cleanRel}/` : resolved.cleanRel
+        validNewPathsForClosure.push(targetForClosure)
+      }
+    }
+  }
+
+  const implicitClosure = buildImplicitNewDirClosure(validNewPathsForClosure)
+  for (const d of implicitClosure) declaredNewDirs.add(d)
+
+  for (const { item, rawCand, resolved } of pendingNewEntries) {
+    if (!resolved.insideRepo) {
+      errors.push({
+        code: 'NEW_PATH_MISSING_PARENT',
+        line: item.lineNo,
+        path: resolved.cleanRel,
+        message: `第 ${item.lineNo} 行标注新建路径 "${resolved.cleanRel}" 超出仓库根目录范围`,
+        fixHint: '请使用仓库内部合法相对路径。',
+      })
+      continue
+    }
+    let targetRel = resolved.cleanRel
+    let parentRel = resolved.parentRel
+    let parentExists = newPathParentAvailable(repoRoot, targetRel, declaredNewDirs, implicitClosure)
+    if (!parentExists && rawCand.startsWith('./')) {
+      const rootCand = rawCand.replace(/^\.\//, '').replace(/\/+$/, '')
+      if (newPathParentAvailable(repoRoot, rootCand, declaredNewDirs, implicitClosure)) {
+        targetRel = rootCand
+        parentRel = posixPath(dirname(rootCand))
+        parentExists = true
+      }
+    }
+    if (parentExists) {
+      if (rawCand.endsWith('/')) declaredNewDirs.add(targetRel)
+      declaredNewFiles.add(targetRel)
+    } else {
+      errors.push({
+        code: 'NEW_PATH_MISSING_PARENT',
+        line: item.lineNo,
+        path: targetRel,
+        message: `第 ${item.lineNo} 行标注新建路径 "${targetRel}"，但其父目录 "${parentRel}" 不存在`,
+        fixHint: `请核实父目录 ${parentRel} 真实存在（或先声明上级新建目录并补充真实基础路径）。`,
+      })
+    }
+  }
+
+  for (const item of bodyLines) {
+    if (item.skipPathCheck) continue
+    for (const rawCand of extractLinePathCandidates(item.pathScanLine)) {
+      if (isUriWithScheme(rawCand) || /[*?{}<>]/.test(rawCand)) continue
+      if (rawCand.startsWith('docs/archive/') && /归档|archive/i.test(item.rawLine)) continue
+      if (candHasNewAnnotation(item.pathScanLine, rawCand)) continue
+      const resolved = resolveDocBodyPathCandidate({ repoRoot, absDoc, rawCand, declaredNewFiles, declaredNewDirs, packageRoots })
+      if (!resolved.cleanRel || resolved.cleanRel === relDoc) continue
+      if (resolved.insideRepo && docsFolderExists && CONVENTION_DOC_DIRS.has(resolved.cleanRel)) continue
+      if (resolved.archivedAt) {
+        warnings.push({
+          code: 'WARN_ARCHIVED_LIFECYCLE_PATH',
+          line: item.lineNo,
+          path: resolved.cleanRel,
+          archivedAt: resolved.archivedAt,
+          message: `第 ${item.lineNo} 行引用的 "${resolved.cleanRel}" 已随生命周期归档至 "${resolved.archivedAt}"`,
+        })
+        continue
+      }
+      if (!resolved.insideRepo || !resolved.exists) {
+        errors.push({
+          code: 'HALLUCINATED_PATH',
+          line: item.lineNo,
+          path: resolved.cleanRel,
+          message: `第 ${item.lineNo} 行引用了仓库中不存在的路径 "${resolved.cleanRel}"（疑似未核实编造路径）`,
+          fixHint: '先通过 dev-explore 核对真实文件名；若确实为本任务拟新建文件，请在其后标注 (new) 并保证父目录存在。',
+        })
+      }
+    }
   }
 }

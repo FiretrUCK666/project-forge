@@ -6,6 +6,7 @@
  * 且安全吞掉受限容器或进程瞬态退出异常。
  */
 
+import { parsePositiveInt } from './cli.mjs'
 import os from 'node:os'
 
 export const DEFAULT_RESERVED_CORES = 2
@@ -25,13 +26,6 @@ function normalizeCap(cap) {
   return Math.max(1, Math.floor(n))
 }
 
-function parsePositiveInt(value) {
-  if (value === null || value === undefined || value === '') return null
-  const n = Number(value)
-  if (!Number.isFinite(n) || n < 1) return null
-  return Math.floor(n)
-}
-
 /**
  * 计算后台 worker 安全并发度：
  * - 显式传入合法正整数 `requestedJobs` 时，优先尊重 `--jobs`（仅受 `cap` 约束）；
@@ -44,7 +38,7 @@ export function resolveWorkerConcurrency({
   cpuCount,
 } = {}) {
   const effectiveCap = normalizeCap(cap)
-  const explicit = parsePositiveInt(requestedJobs)
+  const explicit = parsePositiveInt(requestedJobs, { floor: true })
   if (explicit !== null) {
     return Math.max(1, Math.min(explicit, effectiveCap))
   }

@@ -18,7 +18,8 @@ import {
   extractDocSnapshot, resolveBaselineSnapshotSync, VAGUE_FLUFF_RE,
 } from '../../lib/doc-substantive.mjs'
 import { buildContextBrief } from '../../lib/context-brief.mjs'
-import { parseAgentsProfile, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
+import { stripNegatedClauses } from '../../lib/path-intent.mjs'
+import { discoverWorkspacePackages, parseAgentsProfile, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import { readPlanCritiqueEntrySync } from '../../lib/critique-rounds.mjs'
 import { pendingDecisionErrors, planModeErrors } from '../../lib/pending-decisions.mjs'
 import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
@@ -29,13 +30,13 @@ import { checkTddStructure } from '../../lib/tdd-structure.mjs'
 import { classifyDoorType } from '../../lib/static-gates.mjs'
 import {
   CONCERN_FACES, DOC_CUE_RE, EXPLICIT_FEATURE_RE, FIX_VERB_RE, RUNTIME_BUG_RE,
-  evaluatePureDocCheck, extractTriageSignals, facesOf as resolveTriageFaces,
+  evaluatePureDocCheck, extractTriageSignals, facesOf,
   isReadOnlyResearchIntent, normalizeTriageInputs, resolveRecommendedEntry, shouldAutoTriggerBrief,
 } from './triage-rules.mjs'
 import { collectMarkdownFiles, listDocs, runRepoDocsAudit } from './doc-audit-repo.mjs'
 import {
-  candHasNewAnnotation, collectFrontmatterPlaceholderErrors, collectPlaceholderErrors, extractFrontmatterIssueInt,
-  extractLinePathCandidates, findFmKeyLine, resolveDocBodyPathCandidate,
+  auditDocBodyPaths, collectFrontmatterPlaceholderErrors, collectPlaceholderErrors,
+  extractFrontmatterIssueInt, findFmKeyLine,
 } from './doc-audit-helpers.mjs'
 
 export { collectMarkdownFiles, listDocs, stripCritiqueMeta }
@@ -47,7 +48,6 @@ export const VALID_STATUS_BY_TYPE = Object.freeze({
 })
 
 const DOC_CONCRETE_ANCHOR_RE = /(?:`[^`]+`|\bexit\b|退出码|\bassert|expect|返回\s*\d|status\s*=|\.[a-z]{1,4}\b|\d+\s*(?:ms|s|条|项|个|KB|B|行))/i
-const CONVENTION_DOC_DIRS = new Set(['docs/prd', 'docs/specs', 'docs/todo', 'docs/archive', 'docs/archive/prd', 'docs/archive/specs', 'docs/archive/todo'])
 
 function scanActiveContracts(root) {
   const contracts = { tdd: Boolean(resolveAuthoritativeTddPath(root)), activeSpecs: [] }
@@ -73,11 +73,6 @@ function computeCoupledSyncWarnings(repoRoot, paths) {
   if (!agentsText) return []
   const rules = parseCoupledSyncRules(agentsText)
   return rules.length > 0 ? evaluateCoupledSync(paths, rules, repoRoot) : []
-}
-
-/** 这件事同时会碰到哪几个面。 */
-function facesOf(text, preSignals = null) {
-  return resolveTriageFaces(text, preSignals)
 }
 
 function assessPrdNeed({ text, faces, fileCount, isGovernance = false }) {
@@ -155,19 +150,20 @@ export function triageTask({
 
   const conflictRe = /(?:conflicts?\s+(?:with\s+)?tdd|与\s*tdd\s*冲突|打破\s*tdd|推翻.*(?:架构|契约|spec)|违背.*(?:tdd|spec))/i
   const contractRe = /(?:跨模块|cross[- ]?module|external\s+contract|breaking\s+change|外部契约|接口变更|协议变更|schema\s*变更|架构重构|新增命令|新增子命令|api\s*契约|refactor\s+architecture)/i
+  const effectiveText = stripNegatedClauses(text)
 
   const signals = extractTriageSignals(text, effectivePaths)
   const faces = facesOf(text, signals)
-  const isGovernance = GOVERNANCE_RE.test(text)
+  const isGovernance = GOVERNANCE_RE.test(effectiveText)
   const isCrossCutting = faces.length >= 3
-  const prdNeed = assessPrdNeed({ text, faces, fileCount, isGovernance })
+  const prdNeed = assessPrdNeed({ text: effectiveText, faces, fileCount, isGovernance })
 
   const hasRuntimeBug = bugfix || signals.runtimeBugSignals.length > 0 || RUNTIME_BUG_RE.test(signals.maskedText)
   const hasExplicitFeature = EXPLICIT_FEATURE_RE.test(signals.maskedText)
   const isReadOnlyResearch = isReadOnlyResearchIntent({ signals, fileCount, touchesContract, conflictsTdd, bugfix, hasExplicitFeature, hasRuntimeBug })
-  const isConflict = conflictsTdd || conflictRe.test(text)
+  const isConflict = conflictsTdd || conflictRe.test(effectiveText)
   const isContract = touchesContract
-    || contractRe.test(text)
+    || contractRe.test(effectiveText)
     || isCrossCutting
     || isGovernance
     || prdNeed.required
@@ -427,11 +423,7 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
     })
   }
 
-  const declaredNewDirs = new Set()
-  const declaredNewFiles = new Set()
-  const docsFolderExists = existsSync(join(repoRoot, 'docs'))
-
-  // Pass 1: 收集占位、套话与全部 (new) 声明
+  // 占位符、套话校验与两遍路径审计（含隐式新建父目录闭包、URI 豁免与 monorepo 回退）
   for (const item of bodyLines) {
     collectPlaceholderErrors(item.rawLine, item.strippedLine, item.lineNo, errors)
     const isCriterion = /^- \[[ xX]\]\s+C\d+\b/.test(item.rawLine)
@@ -443,80 +435,9 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
         fixHint: '「说人话」规范要求每条 C* 给出真实可执行命令、断言条件、文件路径或精确错误码/退出码。',
       })
     }
-    if (item.skipPathCheck) continue
-    for (const rawCand of extractLinePathCandidates(item.pathScanLine)) {
-      if (/^(?:https?:|file:|mailto:|node:)/i.test(rawCand) || /[*?{}<>]/.test(rawCand)) continue
-      if (!candHasNewAnnotation(item.pathScanLine, rawCand)) continue
-      const resolved = resolveDocBodyPathCandidate({ repoRoot, absDoc: abs, rawCand, declaredNewFiles, declaredNewDirs })
-      if (!resolved.cleanRel || resolved.cleanRel === relDoc) continue
-      if (!resolved.insideRepo) {
-        errors.push({
-          code: 'NEW_PATH_MISSING_PARENT',
-          line: item.lineNo,
-          path: resolved.cleanRel,
-          message: `第 ${item.lineNo} 行标注新建路径 "${resolved.cleanRel}" 超出仓库根目录范围`,
-          fixHint: '请使用仓库内部合法相对路径。',
-        })
-        continue
-      }
-      let targetRel = resolved.cleanRel
-      let parentRel = resolved.parentRel
-      let parentExists = parentRel === '.' || existsSync(join(repoRoot, parentRel)) || declaredNewDirs.has(parentRel)
-      if (!parentExists && rawCand.startsWith('./')) {
-        const rootCand = rawCand.replace(/^\.\//, '').replace(/\/+$/, '')
-        const rootParent = posixPath(dirname(rootCand))
-        if (rootParent === '.' || existsSync(join(repoRoot, rootParent)) || declaredNewDirs.has(rootParent)) {
-          targetRel = rootCand
-          parentRel = rootParent
-          parentExists = true
-        }
-      }
-      if (parentExists) {
-        if (rawCand.endsWith('/')) declaredNewDirs.add(targetRel)
-        declaredNewFiles.add(targetRel)
-      } else {
-        errors.push({
-          code: 'NEW_PATH_MISSING_PARENT',
-          line: item.lineNo,
-          path: targetRel,
-          message: `第 ${item.lineNo} 行标注新建路径 "${targetRel}"，但其父目录 "${parentRel}" 不存在`,
-          fixHint: `请核实父目录 ${parentRel} 真实存在（或先声明上级新建目录并补充真实基础路径）。`,
-        })
-      }
-    }
   }
-
-  // Pass 2: 校验全部引用路径（已存在、已迁入归档终态或已在本篇标为 (new)）
-  for (const item of bodyLines) {
-    if (item.skipPathCheck) continue
-    for (const rawCand of extractLinePathCandidates(item.pathScanLine)) {
-      if (/^(?:https?:|file:|mailto:|node:)/i.test(rawCand) || /[*?{}<>]/.test(rawCand)) continue
-      if (rawCand.startsWith('docs/archive/') && /归档|archive/i.test(item.rawLine)) continue
-      if (candHasNewAnnotation(item.pathScanLine, rawCand)) continue
-      const resolved = resolveDocBodyPathCandidate({ repoRoot, absDoc: abs, rawCand, declaredNewFiles, declaredNewDirs })
-      if (!resolved.cleanRel || resolved.cleanRel === relDoc) continue
-      if (resolved.insideRepo && docsFolderExists && CONVENTION_DOC_DIRS.has(resolved.cleanRel)) continue
-      if (resolved.archivedAt) {
-        warnings.push({
-          code: 'WARN_ARCHIVED_LIFECYCLE_PATH',
-          line: item.lineNo,
-          path: resolved.cleanRel,
-          archivedAt: resolved.archivedAt,
-          message: `第 ${item.lineNo} 行引用的 "${resolved.cleanRel}" 已随生命周期归档至 "${resolved.archivedAt}"`,
-        })
-        continue
-      }
-      if (!resolved.insideRepo || !resolved.exists) {
-        errors.push({
-          code: 'HALLUCINATED_PATH',
-          line: item.lineNo,
-          path: resolved.cleanRel,
-          message: `第 ${item.lineNo} 行引用了仓库中不存在的路径 "${resolved.cleanRel}"（疑似未核实编造路径）`,
-          fixHint: '先通过 dev-explore 核对真实文件名；若确实为本任务拟新建文件，请在其后标注 (new) 并保证父目录存在。',
-        })
-      }
-    }
-  }
+  const packageRoots = discoverWorkspacePackages(repoRoot).packages.map((p) => p.dirRel).filter(Boolean)
+  auditDocBodyPaths({ repoRoot, absDoc: abs, relDoc, bodyLines, packageRoots, errors, warnings })
 
   // Mermaid 防截断显示宽度检查（C4）
   const mermaidCheck = checkMermaidLabelWidth(normRaw)

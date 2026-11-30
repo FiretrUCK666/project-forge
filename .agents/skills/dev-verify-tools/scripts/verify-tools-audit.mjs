@@ -22,14 +22,10 @@ import { resolveClusterForSource, selectFeatureClusters } from '../../lib/featur
 import { listTaskLedgers, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { CODE_EXT_RE, isTestOrFixtureFile } from '../../lib/static-gates.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
+import { emitOut } from '../../lib/cli.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 
 
-
-function emitOut(opts, payload, lines) {
-  if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-  else process.stdout.write(`${lines.join('\n')}\n`)
-}
 
 export function guardExistingFeatureMapForWrite(workRoot, opts) {
   const st = readFeatureMapStatus(workRoot)

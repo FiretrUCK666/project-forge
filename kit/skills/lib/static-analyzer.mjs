@@ -6,6 +6,7 @@
  * 增量缓存落盘至 `<gitCommonDir>/project-forge-flow/analysis-cache.json`（零工作区污染）。
  */
 
+import { countLinesFast } from './static-gates.mjs'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
@@ -56,14 +57,6 @@ export function resolveAnalysisCachePath(repoRoot, cacheRoot = null) {
   const commonDir = resolveCommonGitDir(root)
   if (commonDir) return join(commonDir, 'project-forge-flow', 'analysis-cache.json')
   return join(root, '.worktrees', '.state', 'analysis-cache.json')
-}
-
-function countLinesFast(text) {
-  const norm = String(text ?? '').replace(/\r\n/g, '\n')
-  if (!norm) return 0
-  const parts = norm.split('\n')
-  if (parts[parts.length - 1] === '') parts.pop()
-  return parts.length
 }
 
 function isCodeAnalyzable(rel) {

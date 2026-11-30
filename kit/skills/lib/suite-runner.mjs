@@ -4,24 +4,14 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），供 `suite-inventory.mjs` 与 `dev-iterate` 复用。
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { SCRIPT_EXT_SRC } from './ecosystem-registry.mjs'
+import { existsSync } from 'node:fs'
 import { basename, extname, join, posix } from 'node:path'
 
 import { resolveExecutable } from './exec.mjs'
 import { deriveMergeGate } from './gate-truth.mjs'
-import { posixPath, readJsonSafe } from './git.mjs'
+import { posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import { CODE_EXT_RE } from './static-gates.mjs'
-
-function readUtf8FileSafe(absPath) {
-  if (!existsSync(absPath)) return null
-  try {
-    const buf = readFileSync(absPath)
-    if (buf.subarray(0, 4096).includes(0)) return null
-    return buf.toString('utf8').replace(/\r\n/g, '\n')
-  } catch {
-    return null
-  }
-}
 
 /** 探测 Node/TS 测试运行器（优先读取 package.json 声明与 Dev Profile，避免写死单一运行器）。 */
 export function detectNodeTestRunner(repoRoot, pkg = null, devProfile = null) {
@@ -56,7 +46,7 @@ export function resolveTestRunner(repoRoot, targetRel, opts = {}) {
   const { devProfile = null, fileText = null, env = process.env, nodeVersion = process.versions.node } = opts
   const cleanRel = posixPath(String(targetRel ?? '')).replace(/^\.\//, '')
   const ext = extname(cleanRel).toLowerCase()
-  const txt = fileText ?? readUtf8FileSafe(join(repoRoot, cleanRel)) ?? ''
+  const txt = fileText ?? readTextSafe(join(repoRoot, cleanRel)) ?? ''
   const ok = (runner, command, args) => ({ ok: true, runner, command, args, failureKind: null })
   const miss = (runner, reason, failureKind = 'missing-runner') => ({ ok: false, runner, command: null, args: [], failureKind, reason })
   if (/^\.(?:js|mjs|cjs|jsx|ts|tsx|mts|cts)$/.test(ext)) {
@@ -111,7 +101,7 @@ export function resolveTestRunner(repoRoot, targetRel, opts = {}) {
 }
 
 const CMD_SKIP_RE = /^(?:echo|printf|mkdir|cd|export|set|if|then|else|elif|fi|for|do|done|exit|return|true|false|rm|cp|mv|cat|\{|\}|#|$)(?:\s|$)|^(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|setup|update)\b|^(?:pip3?|uv|poetry)\s+(?:install|sync|add)\b|^(?:cargo\s+fetch|go\s+mod\s+(?:download|tidy)|bundle\s+install|composer\s+install|dotnet\s+restore)\b|\b(?:git\s+(?:push|commit|tag|checkout|reset|clean|rebase|merge)|npm\s+publish|gh\s+(?:release|pr\s+(?:create|merge|edit))|prettier\b[^\n]*--write|eslint\b[^\n]*--fix|ruff\b[^\n]*--fix|biome\b[^\n]*(?:--write|--apply)|gofmt\s+-w)\b|\|\s*(?:sh|bash|zsh)\b/i
-const CMD_MUTATOR_SCRIPT_RE = /(?:^|[/_-])(?:compose|equip|sync|generate|gen|format|fmt|fix|migrate|update|install|setup|bootstrap|scaffold|build|release|publish|deploy)(?:[-_][a-z0-9_.-]*)?\.(?:m?js|cjs|ts|py|sh|ps1)\b/i
+const CMD_MUTATOR_SCRIPT_RE = new RegExp(`(?:^|[/_-])(?:compose|equip|sync|generate|gen|format|fmt|fix|migrate|update|install|setup|bootstrap|scaffold|build|release|publish|deploy)(?:[-_][a-z0-9_.-]*)?\\.(?:${SCRIPT_EXT_SRC})\\b`, 'i')
 const CMD_READONLY_FLAG_RE = /(?:^|\s)(?:--check|--dry-run|--verify|--list|--status|--diff|check|audit|validate|test|lint|review|survey)(?:\s|$)/i
 const CMD_META_AGGREGATE_RE = /(?:^|[\s/"'=])(?:merge[-_]?gate|ci[-_]?all|run[-_]?all[-_]?gates)(?:\.[a-z0-9]+)?(?:\s|$)/i
 const CMD_SERIAL_HEAVY_RE = /\b(?:bench|benchmark|perf|profile|fixtures|e2e|harness|injections?|fuzz|stress|playwright|cypress|selenium|testcontainers|git\s+archive)\b|(?:^|\s)--(?:jobs|concurrency)\b/i

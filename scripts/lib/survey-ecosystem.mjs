@@ -22,7 +22,8 @@ import {
   scanDeclaredTaskRunners,
 } from '../../kit/skills/lib/profile-sniffer.mjs'
 export { isInteractiveWatchTestScript, resolveNodeTestCommand }
-import { BROAD_CODE_EXT_RE, COMMON_OUTPUT_DIRS, matchGlobList } from '../../kit/skills/lib/git-core.mjs'
+import { BROAD_CODE_EXT_RE, SCRIPT_EXT_SRC, TEXT_EXT_RE } from '../../kit/skills/lib/ecosystem-registry.mjs'
+import { COMMON_OUTPUT_DIRS, matchGlobList } from '../../kit/skills/lib/git-core.mjs'
 import { summarizeSkillDescription } from '../../kit/skills/lib/skill-discovery.mjs'
 import { COMMON_SKIP_DIRS } from './protocol.mjs'
 import { isMacMetadataName, isMacMetadataPath, readJsonSafe, readTextSafe } from './text.mjs'
@@ -41,7 +42,7 @@ export const OUTPUT_DIRS = new Set([...COMMON_OUTPUT_DIRS, 'bin'])
 
 export const CODE_EXT = BROAD_CODE_EXT_RE
 
-export const TEXT_EXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|vue|svelte|astro|py|rs|go|java|kt|kts|scala|c|cc|cpp|h|hpp|m|mm|cs|rb|php|sh|bash|zsh|ps1|lua|r|swift|dart|ex|exs|clj|hs|erl|jl|zig|sol|sql|proto|md|mdx|txt|rst|ya?ml|json|toml|html|css|scss|svg)$/i
+export const TEXT_EXT = TEXT_EXT_RE
 
 export const DOC_EXT = /\.(?:md|mdx|txt|rst)$/i
 
@@ -649,7 +650,7 @@ export function detectWorkspace(root, relFiles = null) {
 }
 
 const CONTAINER_FILE_RE = /^(?:Dockerfile(?:\.[^/]+)?|Containerfile(?:\.[^/]+)?|(?:docker-)?compose(?:\.[^/]+)?\.ya?ml|Earthfile|Tiltfile|\.devcontainer\/devcontainer\.json)$/i
-const AUTOMATION_SCRIPT_RE = /^(?:Makefile|GNUmakefile|justfile|Justfile|Taskfile\.ya?ml|Procfile|scripts\/[^/]+\.(?:sh|bash|zsh|ps1|py|mjs|ts))$/i
+const AUTOMATION_SCRIPT_RE = new RegExp(`^(?:Makefile|GNUmakefile|justfile|Justfile|Taskfile\\.ya?ml|Procfile|scripts\\/[^/]+\\.(?:${SCRIPT_EXT_SRC}))$`, 'i')
 
 export function detectArtifacts(root, ecosystem, relFiles = null) {
   const hooks = []

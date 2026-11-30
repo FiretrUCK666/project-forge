@@ -706,3 +706,33 @@ export async function flushAndExit(code = 0) {
   await Promise.all([flushWritable(process.stdout), flushWritable(process.stderr)])
   process.exit(exitCode)
 }
+
+/** 单源 CLI 参数加引号（默认仅含空白时加双引号；`always: true` 恒包裹并转义内部双引号）。 */
+export function quoteCliArg(value, { always = false } = {}) {
+  const s = String(value ?? '')
+  if (always) return `"${s.replace(/"/g, '\\"')}"`
+  return /\s/.test(s) ? `"${s}"` : s
+}
+
+/** 单源正整数解析（`allowHash: true` 兼容 `#123` 工单号；`floor: true` 兼容向下取整）。 */
+export function parsePositiveInt(val, { allowHash = false, floor = false } = {}) {
+  if (val === undefined || val === null || val === '') return null
+  const raw = allowHash ? String(val).replace(/^#/, '').trim() : val
+  const num = Number(raw)
+  if (!Number.isFinite(num) || num < 1) return null
+  if (floor) return Math.floor(num)
+  return Number.isInteger(num) ? num : null
+}
+
+/** 单源逗号列表切分（兼容标量与数组输入，自动去空白与空项）。 */
+export function splitCsv(raw) {
+  if (!raw) return []
+  const list = Array.isArray(raw) ? raw : [raw]
+  return list.flatMap((v) => String(v ?? '').split(',')).map((s) => s.trim()).filter(Boolean)
+}
+
+/** 单源标准输出：JSON 模式输出格式化 JSON，否则逐行打印文本数组。 */
+export function emitOut(opts, payload, lines) {
+  if (opts?.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+  else process.stdout.write(`${(Array.isArray(lines) ? lines : [lines]).join('\n')}\n`)
+}

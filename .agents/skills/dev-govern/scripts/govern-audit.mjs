@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { flushAndExit, parseStandardCli, writeCliOutput } from '../../lib/cli.mjs'
+import { CODE_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import {
   canonicalPath, gitRun, gitRunBuffer, isMacOsJunkPath, isMainModule,
@@ -443,7 +444,7 @@ async function finishAudit({
       ? files
           .map((f) => posixPath(f.rel ?? f))
           .filter((rel) => /^(?:src|lib|kit|app|apps|packages|pkg|cmd|internal|services|scripts)\//.test(rel)
-            && /\.(?:mjs|cjs|js|ts|tsx|py|go|rs|java|rb|php|cs)$/.test(rel)
+            && CODE_EXT_RE.test(rel)
             && !/(?:^|\/)(?:test|tests|__tests__|fixtures|dev)\//i.test(rel)
             && !isMappedSource(rel))
           .slice(0, 20)

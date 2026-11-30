@@ -5,6 +5,7 @@
  * 仅保留引擎侧多远端拓扑解析、双轨探测返回视图、开关 A 分支保护载荷与精简 REST 客户端。
  */
 
+import { defaultSleep } from '../../../kit/skills/lib/platform-http.mjs'
 import { unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -557,10 +558,6 @@ function isPermissionError(err) {
   if (!err) return false
   if (err.status === 403 || err.status === 401) return true
   return /403|forbidden|resource not accessible|must have (?:triage|write|admin) access|permission|upgrade to github pro/i.test(String(err.message ?? ''))
-}
-
-function defaultSleep(ms) {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
 }
 
 function withTempUtf8File(content, fn) {

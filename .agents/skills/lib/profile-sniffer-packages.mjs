@@ -7,32 +7,16 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join, posix as pathPosix, relative } from 'node:path'
 
+import {
+  ECOSYSTEM_MANIFEST_BY_KIND, ECOSYSTEM_MANIFEST_TABLE, classifyEcosystemByManifest,
+} from './ecosystem-registry.mjs'
 import { DEFAULT_WALK_SKIP_DIRS, isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
+
+export { ECOSYSTEM_MANIFEST_BY_KIND, ECOSYSTEM_MANIFEST_TABLE }
 
 export const VENDOR_OR_EXAMPLE_SKIP_DIRS = new Set([
   'vendor', 'vendored', 'third_party', 'examples', 'samples', 'fixtures', 'testdata', '__mocks__',
 ])
-
-/** 跨引擎与套件单源共享的生态清单、工作区清单与锁文件定义表。 */
-export const ECOSYSTEM_MANIFEST_TABLE = Object.freeze([
-  { kind: 'node', bucketKind: 'node', manifests: ['package.json'], workspaceManifests: ['package.json'], extraFiles: ['pnpm-workspace.yaml'], lockfiles: ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'] },
-  { kind: 'deno', bucketKind: 'deno', manifests: ['deno.json', 'deno.jsonc', 'jsr.json', 'jsr.jsonc'], workspaceManifests: ['deno.json', 'deno.jsonc', 'jsr.json', 'jsr.jsonc'], lockfiles: ['deno.lock'] },
-  { kind: 'python', bucketKind: 'python', manifests: ['pyproject.toml', 'requirements.txt', 'setup.py'], workspaceManifests: ['pyproject.toml'], extraFiles: ['setup.cfg', 'pytest.ini', 'Pipfile'], lockfiles: ['poetry.lock', 'uv.lock', 'Pipfile.lock'], filePattern: /^requirements.*\.txt$/i },
-  { kind: 'java', bucketKind: 'java', manifests: ['pom.xml', 'build.gradle', 'build.gradle.kts'], workspaceManifests: ['pom.xml', 'build.gradle', 'build.gradle.kts'], extraFiles: ['settings.gradle', 'settings.gradle.kts', 'mvnw', 'mvnw.cmd', 'gradlew', 'gradlew.bat'], lockfiles: ['gradle.lockfile'] },
-  { kind: 'rust', bucketKind: 'rust', manifests: ['Cargo.toml'], workspaceManifests: ['Cargo.toml'], lockfiles: ['Cargo.lock'] },
-  { kind: 'go', bucketKind: 'go', manifests: ['go.mod'], workspaceManifests: ['go.mod'], extraFiles: ['go.work'], lockfiles: ['go.sum'] },
-  { kind: 'dotnet', bucketKind: 'dotnet', manifests: [], workspaceManifests: [], lockfiles: ['packages.lock.json'], suffixPattern: /\.(?:sln|slnx|csproj|fsproj|vbproj)$/i, workspaceSuffixPattern: /\.(?:csproj|fsproj|vbproj|sln|slnx)$/i },
-  { kind: 'swift', bucketKind: 'apple', manifests: ['Package.swift'], workspaceManifests: [], lockfiles: ['Package.resolved'], suffixPattern: /\.(?:xcodeproj|xcworkspace)$/i },
-  { kind: 'cpp', bucketKind: 'cpp', manifests: ['CMakeLists.txt', 'meson.build'], workspaceManifests: [], lockfiles: [] },
-  { kind: 'php', bucketKind: 'php', manifests: ['composer.json'], workspaceManifests: ['composer.json'], lockfiles: ['composer.lock'] },
-  { kind: 'ruby', bucketKind: 'ruby', manifests: ['Gemfile'], workspaceManifests: ['Gemfile'], lockfiles: ['Gemfile.lock'], suffixPattern: /\.gemspec$/i },
-  { kind: 'dart', bucketKind: 'dart', manifests: ['pubspec.yaml'], workspaceManifests: [], lockfiles: [] },
-  { kind: 'elixir', bucketKind: 'elixir', manifests: ['mix.exs'], workspaceManifests: [], lockfiles: [] },
-])
-
-export const ECOSYSTEM_MANIFEST_BY_KIND = Object.freeze(
-  Object.fromEntries(ECOSYSTEM_MANIFEST_TABLE.map((e) => [e.kind, e])),
-)
 
 export const WORKSPACE_MANIFEST_NAMES = new Set(
   ECOSYSTEM_MANIFEST_TABLE.flatMap((e) => e.workspaceManifests ?? []),
@@ -44,15 +28,7 @@ export function isWorkspaceManifestFile(name) {
 
 /** 按单源清单表将文件名归类到对应子包生态名（未命中返回 null）。 */
 export function classifyManifestEcosystem(base) {
-  for (const entry of ECOSYSTEM_MANIFEST_TABLE) {
-    if (entry.manifests?.includes(base) || entry.extraFiles?.includes(base) || entry.lockfiles?.includes(base)) {
-      return entry.bucketKind
-    }
-    if (entry.filePattern?.test(base) || entry.suffixPattern?.test(base)) {
-      return entry.bucketKind
-    }
-  }
-  return null
+  return classifyEcosystemByManifest(base, { bucket: true })
 }
 
 /** 判断 Python 目录是否具备 pytest 测试配置或测试文件证据（单源复用）。 */

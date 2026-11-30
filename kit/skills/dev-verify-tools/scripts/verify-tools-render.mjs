@@ -22,11 +22,7 @@ import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
 import { guardExistingFeatureMapForWrite } from './verify-tools-audit.mjs'
 
-export function splitCsv(raw) {
-  if (!raw) return []
-  const list = Array.isArray(raw) ? raw : [raw]
-  return list.flatMap((v) => String(v ?? '').split(',')).map((s) => s.trim()).filter(Boolean)
-}
+export { splitCsv } from '../../lib/cli.mjs'
 
 export function normRelFile(repoRoot, raw) {
   const s = String(raw ?? '').trim()

@@ -4,6 +4,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
+import { CODE_DOC_CONFIG_EXT_SRC } from './ecosystem-registry.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -18,6 +19,8 @@ import { DECIDED_RE, analyzePendingDecisions } from './pending-decisions.mjs'
 
 export const VAGUE_FLUFF_RE = /(?:提高质量|提升质量|保证稳定|确保稳定|保持稳定|确保安全|优化体验|提升体验|增强体验|改善体验|完善功能|优化功能|增强功能|做好测试|提升性能|改善性能|优化性能|增强健壮性|提升健壮性|代码整洁|按需处理|合理设计|合理规划|全面优化|整体提升|正常工作|正常运行|improve\s+(?:experience|quality|performance)|enhance\s+(?:experience|stability|quality)|ensure\s+stability|optimize\s+feature)/i
 
+
+const DOC_SUBSTANTIVE_PATH_RE = new RegExp(`(?:^|[\\s(（:：,\`\'"])((?:[A-Za-z0-9_.-]+\\/)*[A-Za-z0-9_.-]+\\.(?:${CODE_DOC_CONFIG_EXT_SRC}))(?=$|[\\s)）:：,;，。\`\'"、])`, 'gi')
 export const PLACEHOLDER_TEXT_RE = /(?:待补齐|待补充|待填写|待核实|\bTBD\b|\bFIXME\b|<!--\s*(?:project-forge:\s*)?fill)/i
 const ANGLE_PLACEHOLDER_RE = /<[^>\n]{1,120}>/g
 const ANGLE_PLACEHOLDER_SINGLE_RE = /<[^>\n]{1,120}>/
@@ -101,7 +104,7 @@ export function extractTechAnchors(text) {
   }
 
   const noAngles = src.replace(ANGLE_PLACEHOLDER_RE, ' ')
-  for (const m of noAngles.matchAll(/(?:^|[\s(（:：,`'"])((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|tsx|jsx|go|py|rs|java|kt|cs|rb|php|swift|dart|md|json|ya?ml|toml|sql|prisma|sh|ps1|html|css|scss))(?=$|[\s)）:：,;，。`'"、])/g)) {
+  for (const m of noAngles.matchAll(DOC_SUBSTANTIVE_PATH_RE)) {
     anchors.add(m[1])
   }
   for (const m of noAngles.matchAll(/\b([A-Z][A-Z0-9_]{2,}|[a-z]+[A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*_[a-z0-9_]+)\b/g)) {

@@ -8,8 +8,9 @@
 export const INJECTIONS_OWNERSHIP_CONCURRENCY_RUST = [
   {
     id: 'I1321',
-    what: 'C1 protocol.mjs: 将 oversize 退回绑定 totalOversize 导致存量手写超 30KB 误阻断',
-    file: 'scripts/lib/protocol.mjs',
+    what: 'C1 tool-owned.mjs: 将 oversize 退回绑定 totalOversize 导致存量手写超 30KB 误阻断',
+    file: 'kit/skills/lib/tool-owned.mjs',
+    alsoDropIn: ['.agents/skills/lib/tool-owned.mjs'],
     from: '    oversize: managedOversize,',
     to: '    oversize: totalOversize,',
     expect: '[E11-C1]',

@@ -479,36 +479,71 @@ export function redactHostAbsolutePaths(text, { replacer, includeAnyWinDrive = f
   return out
 }
 
-function scanInlineBackticks(line) {
-  const src = String(line ?? '')
+function findClosingBacktickRun(src, openStart) {
   const len = src.length
-  let i = 0
+  let tickEnd = openStart
+  while (tickEnd < len && src[tickEnd] === '`') tickEnd += 1
+  const tickLen = tickEnd - openStart
+  let j = tickEnd
+  while (j < len) {
+    if (src[j] === '`') {
+      let cEnd = j
+      while (cEnd < len && src[cEnd] === '`') cEnd += 1
+      if (cEnd - j === tickLen) return { tickEnd, closeIdx: cEnd }
+      j = cEnd
+    } else {
+      j += 1
+    }
+  }
+  return { tickEnd, closeIdx: -1 }
+}
+
+/** 扫描单行全部成对行内反引号区间 `[start, end)` 与首个未闭合反引号下标（全闭合为 `-1`）。 */
+export function scanBacktickSpans(line) {
+  const src = String(line ?? '')
+  const spans = []
+  let unclosedIdx = -1
   let outside = ''
-  while (i < len) {
-    if (src[i] === '\\' && i + 1 < len && (src[i + 1] === '`' || src[i + 1] === '\\')) {
-      outside += src.slice(i, i + 2); i += 2; continue
+  let i = 0
+  while (i < src.length) {
+    if (src[i] === '\\' && i + 1 < src.length && (src[i + 1] === '`' || src[i + 1] === '\\')) {
+      outside += src.slice(i, i + 2)
+      i += 2
+      continue
     }
     if (src[i] === '`') {
-      let tickEnd = i
-      while (tickEnd < len && src[tickEnd] === '`') tickEnd += 1
-      const tickLen = tickEnd - i
-      let closeIdx = -1
-      let j = tickEnd
-      while (j < len) {
-        if (src[j] === '`') {
-          let cEnd = j
-          while (cEnd < len && src[cEnd] === '`') cEnd += 1
-          if (cEnd - j === tickLen) { closeIdx = cEnd; break }
-          j = cEnd
-        } else { j += 1 }
+      const { closeIdx } = findClosingBacktickRun(src, i)
+      if (closeIdx >= 0) {
+        spans.push([i, closeIdx])
+        i = closeIdx
+        continue
       }
-      if (closeIdx >= 0) { i = closeIdx; continue }
-      return { ok: false, unclosedIdx: i, outside }
+      unclosedIdx = i
+      break
     }
     outside += src[i]
     i += 1
   }
-  return { ok: true, unclosedIdx: -1, outside }
+  return { spans, unclosedIdx, ok: unclosedIdx < 0, outside }
+}
+
+/** 单源配平行内反引号：`mode='strip'` 剥离孤立反引号保留正文，`mode='truncate'` 截断至未闭合处并清理尾标点。 */
+export function balanceInlineBackticks(str, { mode = 'strip' } = {}) {
+  let out = String(str ?? '')
+  if (!out.includes('`')) return out
+  for (let guard = 0; guard < 16; guard += 1) {
+    const { unclosedIdx } = scanBacktickSpans(out)
+    if (unclosedIdx < 0) return out
+    if (mode === 'truncate') {
+      out = unclosedIdx > 0
+        ? out.slice(0, unclosedIdx).replace(/[\s、，,;；:：(\[（-]+$/, '').trimEnd()
+        : out.replace(/^`+/, '').trimStart()
+    } else {
+      const { tickEnd } = findClosingBacktickRun(out, unclosedIdx)
+      out = `${out.slice(0, unclosedIdx)}${out.slice(tickEnd)}`
+    }
+  }
+  return out.replace(/`/g, '')
 }
 
 function throwMalformedBody(label, detail) {
@@ -535,7 +570,7 @@ function collectBaselineStats(baselineBody) {
     if (info.inFence) continue
     const k = normalizeLegacyLineKey(info.line)
     if (k) lineCounts.set(k, (lineCounts.get(k) ?? 0) + 1)
-    for (const dm of scanInlineBackticks(info.line).outside.matchAll(DETAILS_TAG_RE)) {
+    for (const dm of scanBacktickSpans(info.line).outside.matchAll(DETAILS_TAG_RE)) {
       detailsDepth += dm[1] === '/' ? -1 : 1
       if (detailsDepth < 0) detailsUnderflow = true
     }
@@ -582,7 +617,7 @@ export function assertWellFormedMarkdownBody(body, label = 'markdown正文', opt
       baseStats.lineCounts.set(k, baseStats.lineCounts.get(k) - 1)
       isLegacy = true
     }
-    const bt = scanInlineBackticks(info.line)
+    const bt = scanBacktickSpans(info.line)
     for (const dm of bt.outside.matchAll(DETAILS_TAG_RE)) {
       detailsDepth += dm[1] === '/' ? -1 : 1
       if (detailsDepth < 0) {
@@ -635,21 +670,7 @@ export function stripHtmlCommentsOutsideFences(md) {
         continue
       }
       if (line[i] === '`') {
-        let tickEnd = i
-        while (tickEnd < len && line[tickEnd] === '`') tickEnd += 1
-        const tickLen = tickEnd - i
-        let closeIdx = -1
-        let j = tickEnd
-        while (j < len) {
-          if (line[j] === '`') {
-            let cEnd = j
-            while (cEnd < len && line[cEnd] === '`') cEnd += 1
-            if (cEnd - j === tickLen) { closeIdx = cEnd; break }
-            j = cEnd
-          } else {
-            j += 1
-          }
-        }
+        const { tickEnd, closeIdx } = findClosingBacktickRun(line, i)
         const spanEnd = closeIdx >= 0 ? closeIdx : tickEnd
         buf += line.slice(i, spanEnd)
         i = spanEnd
@@ -748,50 +769,25 @@ export function displayWidth(str) {
   return w
 }
 
-function expandEscapedNewlinesOutsideInlineCode(line) {
-  if (!line.includes('\\n')) return line
-  let out = ''
-  let i = 0
-  const len = line.length
-  while (i < len) {
-    if (line[i] === '`') {
-      let tickEnd = i
-      while (tickEnd < len && line[tickEnd] === '`') tickEnd += 1
-      const tickLen = tickEnd - i
-      let closeIdx = -1
-      let j = tickEnd
-      while (j < len) {
-        if (line[j] === '`') {
-          let cEnd = j
-          while (cEnd < len && line[cEnd] === '`') cEnd += 1
-          if (cEnd - j === tickLen) { closeIdx = cEnd; break }
-          j = cEnd
-        } else {
-          j += 1
-        }
-      }
-      if (closeIdx >= 0) {
-        out += line.slice(i, closeIdx)
-        i = closeIdx
-        continue
-      }
-      out += line.slice(i, tickEnd)
-      i = tickEnd
-      continue
-    }
-    let nextTick = line.indexOf('`', i)
-    if (nextTick < 0) nextTick = len
-    out += line.slice(i, nextTick).replace(/(?<![A-Za-z]:)\\n/g, '\n')
-    i = nextTick
-  }
-  return out
-}
-
 /** 围栏与行内反引号安全换行归一化：仅在代码围栏与行内反引号外将 `\n` 展开为真实换行，保护 Windows 盘符路径（如 `C:\new`）。 */
 export function normalizeEscapedNewlinesSafe(text) {
   const src = String(text ?? '').replace(/\r\n/g, '\n')
   if (!src.includes('\\n')) return src
-  return scanLines(src)
-    .map((info) => (info.inFence ? info.line : expandEscapedNewlinesOutsideInlineCode(info.line)))
-    .join('\n')
+  const expandLine = (line) => {
+    if (!line.includes('\\n')) return line
+    let out = ''
+    for (let i = 0; i < line.length;) {
+      if (line[i] === '`') {
+        const { tickEnd, closeIdx } = findClosingBacktickRun(line, i)
+        const end = closeIdx >= 0 ? closeIdx : tickEnd
+        out += line.slice(i, end); i = end
+      } else {
+        const nextTick = line.indexOf('`', i)
+        const end = nextTick < 0 ? line.length : nextTick
+        out += line.slice(i, end).replace(/(?<![A-Za-z]:)\\n/g, '\n'); i = end
+      }
+    }
+    return out
+  }
+  return scanLines(src).map((info) => (info.inFence ? info.line : expandLine(info.line))).join('\n')
 }

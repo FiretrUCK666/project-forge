@@ -12,6 +12,25 @@ import { scanLines } from './markdown-scan.mjs'
 export const DOC_STANDARD_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)-(prd|spec|todo)\.md$/
 export const DOC_LEGACY_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)\.md$/
 
+/** 单源状态字面量归一化（去首尾空白并转小写，非字符串返回空串）。 */
+export function normalizeStatus(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
+/** 从 Frontmatter 的 `issue` 字段提取正整数编号（`null` 表示未绑定，`NaN` 表示格式非法）。 */
+export function extractFrontmatterIssueInt(val) {
+  if (val === undefined || val === null || val === '') return null
+  if (typeof val === 'number') return Number.isInteger(val) && val > 0 ? val : NaN
+  const s = String(val).trim()
+  if (!s) return null
+  if (/^#?\d+$/.test(s)) {
+    const n = Number(s.replace(/^#/, ''))
+    return n > 0 ? n : NaN
+  }
+  const urlMatch = /\/issues\/(\d+)(?:[/?#]|$)/.exec(s)
+  return urlMatch ? Number(urlMatch[1]) : NaN
+}
+
 export function parseDocFilename(name) {
   const base = basename(String(name ?? '').trim())
   const std = DOC_STANDARD_NAME_RE.exec(base)
@@ -315,6 +334,17 @@ export function isManagedPlanDoc(rel, text = '') {
   if (/^#\s*(?:PRD|SPEC|Todo)\s*[:：]/m.test(head)) return true
   if (/<!--\s*(?:project-forge:|section:)/i.test(normText)) return true
   return false
+}
+
+/** 严格基于 Frontmatter 或受管注释标记判断规划文档归属（跳过纯手写 brownfield 文档）。 */
+export function isPfFrontmatterManagedDoc(relDoc, text) {
+  const norm = String(text ?? '').replace(/\r\n/g, '\n')
+  if (!norm.startsWith('---\n')) return /<!--\s*(?:project-forge:|section:)/i.test(norm)
+  const fmClose = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(norm)
+  const fmBlock = fmClose ? fmClose[1] : norm.split('\n').slice(1, 60).join('\n')
+  if (/^\s*kind\s*:\s*['"]?(?:prd|specs?|todos?|plan)['"]?(?:\s*#.*)?$/im.test(fmBlock)) return true
+  if (/^\s*(?:plan_critique|plan|planned_at|related_prd|related_spec|related_todo|high_risk_paths)\s*:/im.test(fmBlock)) return true
+  return /^\s*task_id\s*:/im.test(fmBlock) && /^\s*(?:status|approved|owner|branch)\s*:/im.test(fmBlock)
 }
 
 /** 剥离易变生命周期元字段与实现期进展（勾选状态 / 实现说明），确保 link 与 finalize 后不误触发陈旧锁定。 */

@@ -7,6 +7,7 @@
  * - 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
+import { isTextBuffer } from '../../kit/skills/lib/git-core.mjs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, rmdirSync, statSync } from 'node:fs'
@@ -422,11 +423,6 @@ export function createFirstCommit(root, created = [], names = {}) {
 
 export function sha256Buffer(buf) {
   return createHash('sha256').update(buf).digest('hex')
-}
-
-function isTextBuffer(buf) {
-  if (buf.subarray(0, 8192).includes(0)) return false
-  try { new TextDecoder('utf-8', { fatal: true }).decode(buf); return true } catch { return false }
 }
 
 export function normalizeWriteBuffer(buf) {

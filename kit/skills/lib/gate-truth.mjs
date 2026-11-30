@@ -63,7 +63,7 @@ export const GATE_VERDICT = Object.freeze({
 })
 
 /** 一个执行块的来源：文件、起止行、整块文本（多行整体执行，不拆行）。 */
-function blockOf(file, startLine, endLine, text) {
+function makeExecBlock(file, startLine, endLine, text) {
   return { file, startLine, endLine, cmd: text, lineCount: endLine - startLine + 1 }
 }
 
@@ -107,10 +107,10 @@ export function extractExecutionBlocks(relFile, text) {
       if (isMappingDeclaration) continue
       while (body.length > 0 && !body[body.length - 1].trim()) body.pop()
       const cmd = body.join('\n').replace(/\n+$/, '')
-      if (cmd.trim()) blocks.push(blockOf(relFile, startLine, startLine + body.length, cmd))
+      if (cmd.trim()) blocks.push(makeExecBlock(relFile, startLine, startLine + body.length, cmd))
     } else {
       const cmd = tail.replace(/\s+#.*$/, '').trim()
-      if (cmd) blocks.push(blockOf(relFile, startLine, startLine, cmd))
+      if (cmd) blocks.push(makeExecBlock(relFile, startLine, startLine, cmd))
     }
   }
   return blocks

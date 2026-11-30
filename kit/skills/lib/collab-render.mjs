@@ -304,46 +304,6 @@ export function formatStructuredCritique(raw, { summaryFoldThreshold = 160 } = {
   }
 }
 
-function scanBacktickSpans(text) {
-  const src = String(text ?? '')
-  const len = src.length
-  const spans = []
-  let unclosedIdx = -1
-  let i = 0
-  while (i < len) {
-    if (src[i] === '\\' && i + 1 < len && (src[i + 1] === '`' || src[i + 1] === '\\')) {
-      i += 2
-      continue
-    }
-    if (src[i] === '`') {
-      let tickEnd = i
-      while (tickEnd < len && src[tickEnd] === '`') tickEnd += 1
-      const tickLen = tickEnd - i
-      let closeIdx = -1
-      let j = tickEnd
-      while (j < len) {
-        if (src[j] === '`') {
-          let cEnd = j
-          while (cEnd < len && src[cEnd] === '`') cEnd += 1
-          if (cEnd - j === tickLen) { closeIdx = cEnd; break }
-          j = cEnd
-        } else {
-          j += 1
-        }
-      }
-      if (closeIdx >= 0) {
-        spans.push([i, closeIdx])
-        i = closeIdx
-        continue
-      }
-      unclosedIdx = i
-      break
-    }
-    i += 1
-  }
-  return { spans, unclosedIdx }
-}
-
 function collectProtectedInlineSpans(text) {
   const { spans } = scanBacktickSpans(text)
   const linkRe = /!?\[[^\]\n]*\]\([^)\n]*\)/g
@@ -354,20 +314,6 @@ function collectProtectedInlineSpans(text) {
   }
   spans.sort((x, y) => x[0] - y[0])
   return spans
-}
-
-function balanceInlineBackticks(piece) {
-  let out = String(piece ?? '')
-  for (let guard = 0; guard < 16; guard += 1) {
-    const { unclosedIdx } = scanBacktickSpans(out)
-    if (unclosedIdx < 0) return out
-    if (unclosedIdx > 0) {
-      out = out.slice(0, unclosedIdx).replace(/[\s、，,;；:：(\[（-]+$/, '').trimEnd()
-    } else {
-      out = out.replace(/^`+/, '').trimStart()
-    }
-  }
-  return out.replace(/`/g, '')
 }
 
 function isInsideSpan(pos, spans) {
@@ -440,13 +386,13 @@ export function truncateAtSemanticBoundary(text, maxLen = 180) {
   const chosenCut = bestCut > 0 ? bestCut : commaCut
   if (chosenCut > 0) {
     const rawPiece = s.slice(0, chosenCut).trimEnd()
-    const piece = balanceInlineBackticks(rawPiece)
+    const piece = balanceInlineBackticks(rawPiece, { mode: 'truncate' })
     const modified = piece !== rawPiece
     return (bestCut > 0 && terminalPunct && !modified) ? piece : `${piece.replace(/[;；,，]+$/, '').trimEnd()}...`
   }
 
   let cut = stripTrailingUnclosedLink(s.slice(0, limit))
-  cut = balanceInlineBackticks(cut)
+  cut = balanceInlineBackticks(cut, { mode: 'truncate' })
   return `${cut.replace(/[\s、，,;；:：(\[（-]+$/, '').trimEnd()}...`
 }
 
@@ -776,4 +722,4 @@ export function formatDocPathList(paths = [], { buildUrl = null, emptyText = '' 
     const url = typeof buildUrl === 'function' ? String(buildUrl(p) ?? '').trim() : ''
     return /^https?:\/\/[^\s)]+$/i.test(url) ? `[\`${p}\`](${url})` : `\`${p}\``
   }).join('、')
-}
+}import { balanceInlineBackticks, scanBacktickSpans } from './markdown-scan.mjs'

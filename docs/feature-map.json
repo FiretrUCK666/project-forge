@@ -121,6 +121,7 @@
         "kit/skills/lib/credential-scan.mjs",
         "kit/skills/lib/profile-sniffer-packages.mjs",
         "kit/skills/lib/profile-sniffer-ci.mjs",
+        "kit/skills/lib/ecosystem-registry.mjs",
         "scripts/lib/survey-workspace-secrets.mjs"
       ],
       "businessFlows": [
@@ -160,7 +161,8 @@
         "scripts/dev/fixtures-brownfield-onboarding.mjs",
         "scripts/dev/fixtures-onboarding-routing-rootfix.mjs",
         "scripts/dev/fixtures-r5-onboarding.mjs",
-        "scripts/dev/fixtures-w6a-survey-handoff.mjs"
+        "scripts/dev/fixtures-w6a-survey-handoff.mjs",
+        "scripts/dev/fixtures-core-primitives.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#3-外部项目治理与跨代升级s1-s4",
@@ -506,7 +508,8 @@
         "kit/skills/lib/visual-brief-store.mjs",
         "kit/skills/lib/visual-brief-doc-extract.mjs",
         "kit/skills/dev-plan/scripts/doc-plan-brief.mjs",
-        "kit/skills/lib/visual-brief-sync.mjs"
+        "kit/skills/lib/visual-brief-sync.mjs",
+        "kit/skills/lib/path-intent.mjs"
       ],
       "businessFlows": [
         "按 Case 1-5 确定性三出口（direct / sandbox / plan-first）分流生成 PRD/SPEC/Todo 与冻结 C1..Cn（保留 fileCount>=12 PRD 判据与 Case 5/PRD 正交）",
@@ -563,6 +566,7 @@
         "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
         "scripts/dev/fixtures-s3-visual.mjs",
+        "scripts/dev/fixtures-core-primitives.mjs",
         "scripts/dev/injections-data-s3-visual.mjs",
         "scripts/dev/fixtures-deentropy-visual-freshness.mjs",
         "scripts/dev/injections-data-deentropy-visual-freshness.mjs",

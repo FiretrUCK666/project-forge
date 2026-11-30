@@ -16,7 +16,7 @@ import { collectGateReceiptKey, hasReusableGateCheck, writeGateReceipt } from '.
 import {
   checkDistinctRoundReviewer, collectExcludedReviewers, evaluateThreeRoundStopLoss, normActorId,
 } from '../../lib/critique-rounds.mjs'
-import { gitRun, gitRunBuffer, posixPath, readTextSafe, sha256Text } from '../../lib/git.mjs'
+import { gitRun, gitRunBuffer, normRel, posixPath, readTextSafe, sha256Text } from '../../lib/git.mjs'
 import {
   getCachedRangeDiffCommits, isAncestorLinearFast, parseRawAndUnifiedDiff,
   resolveGitDirFast, setCachedRangeDiffCommits,
@@ -102,10 +102,6 @@ const CN_LINE_RE = /第\s*(\d+)(?:\s*[-–—~至到]\s*(\d+))?\s*行/
 const BARE_LINE_RE = /(?:^|[^第\d])\s*(\d+)\s*行/
 /** 盘符前缀：`C:/...` 里的盘符不是文件路径的一部分。字母前不能是字母，否则会误伤 `https://` 的 `s:`。 */
 const DRIVE_PREFIX_RE = /(?<![A-Za-z0-9])[A-Za-z]:(?=\/)/g
-
-function normRel(p) {
-  return posixPath(String(p ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
-}
 
 /**
  * 归一摘要文本里的路径分隔符，供正则抽取文件与行号使用。

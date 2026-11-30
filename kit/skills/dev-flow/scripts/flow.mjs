@@ -43,7 +43,7 @@ function printHelp() {
     '  next      [--task <id>] [--ack-no-issue-context --reason "<原因>"] [--probe-auth] [--handoff] [--json]',
     '  explore   [--task <id>] [--focus <subdir>] [--mode <mode>] [--agent <id>] [--json]',
     '  intake    [--pr <M> | --issue <N>] [--decision <accept|reject|merge-duplicate|needs-info|defer>] [--rationale "<说明>" | --rationale-file <路径>] [--duplicate-of <N>] [--feature-ref <path>] [--context-basis <sha256>] [--apply | --dry-run] [--json]',
-    '  start     [--task <id>] [--base <branch>] [--slug <slug>] [--case <1..5>] [--sandbox] [--write-scope <glob,...>] [--issue <N>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--body "<内容>" | --body-file <路径>] [--spec <path>] [--todo <path>] [--prd <path>] [--pr <M|URL>] [--milestone <N|标题|URL>] [--after <parent>] [--files <a,b>] [--parallel] [--planning] [--external-pr <M>] [--clone-choice <c>] [--strict-deps] [--allow-plan-bootstrap] [--force] [--json]',
+    '  start     [--task <id>] [--base <branch>] [--slug <slug>] [--case <1..5>] [--worktree] [--sandbox] [--write-scope <glob,...>] [--issue <N>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--body "<内容>" | --body-file <路径>] [--spec <path>] [--todo <path>] [--prd <path>] [--pr <M|URL>] [--milestone <N|标题|URL>] [--after <parent>] [--files <a,b>] [--parallel] [--planning] [--external-pr <M>] [--clone-choice <c>] [--strict-deps] [--allow-plan-bootstrap] [--force] [--json]',
     '  promote   [--task <id>] [--issue <N>] [--issues <a,b>] [--body "<内容>" | --body-file <路径>] [--todo <path>] [--no-issue --reason "<原因>"] [--conflicts-tdd] [--agent <id>] [--json]',
     '  issue     <create|list|view|comment|close|migrate> [--issue <N>] [--title "<标题>"] [--case <1..5>] [--spec <path>] [--todo <path>] [--prd <path>] [--files <a,b>] [--body "<内容>" | --body-file <路径>] [--labels a,b] [--milestone <N|标题>] [--state open|closed|all] [--reason "<原因>"] [--json]',
     '  close     --issue <N> [--into <targetIssue>] --reason "<原因>" [--task <id>] [--json]',
@@ -77,7 +77,7 @@ async function main(argv) {
         'create-issue', 'no-issue', 'takeover', 'reset-review-slot',
         'strict-deps', 'enqueue-only', 'new-pr', 'trial-local', 'handoff', 'no-tdd', 'offline',
         'ack-no-issue-context', 'apply', 'dry-run', 'skip-edit-gate', 'skip-govern', 'strict-lifecycle', 'run-govern-hook',
-        'allow-plan-bootstrap', 'planning', 'all', 'reopen', 'sandbox', 'inner', 'conflicts-tdd',
+        'allow-plan-bootstrap', 'planning', 'all', 'reopen', 'sandbox', 'inner', 'conflicts-tdd', 'worktree',
       ],
       valueFlags: [
         'task', 'slug', 'case', 'files', 'external-pr', 'pr', 'issue', 'issues', 'base',

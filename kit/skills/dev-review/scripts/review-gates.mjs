@@ -17,7 +17,7 @@ import { posixPath, readTextSafe } from '../../lib/git.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from '../../lib/master-criteria-sync.mjs'
 import { appendFallbackCriteriaFromTask, extractCriteriaFromBodyText } from '../../lib/plan-sync.mjs'
-import { hasHumanMergeAuthority as checkHumanMergeAuthority } from '../../lib/profile.mjs'
+import { hasHumanMergeAuthority as checkHumanMergeAuthority, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import {
   CODE_EXT_RE, GATE_WORKFLOW_FILE_RE, LOCKFILE_NAMES, TEST_FILE_RE,
   classifyDoorType, countTextLines, detectGateWeakeningInEntry, evaluateArchRules, evaluateFileHygiene,
@@ -45,10 +45,11 @@ export function checkDocCodeParity(repoRoot, mainRoot, diff, devProfile, task) {
       else if (/^(?:contributing|security)(?:\.[A-Za-z0-9_.-]+)?\.md$/i.test(name)) rootReadmes.push(name)
     }
   } catch { /* ignore */ }
-  const docCandidates = [...new Set(['docs/TDD.md', 'README.md', 'README.en.md', 'AGENTS.md', ...rootReadmes])]
+  const authoritativeTdd = resolveAuthoritativeTddPath(repoRoot)
+  const docCandidates = [...new Set([...(authoritativeTdd ? [authoritativeTdd] : []), 'README.md', 'README.en.md', 'AGENTS.md', ...rootReadmes])]
   const existingDocs = docCandidates.filter((d) => existsSync(join(repoRoot, d)))
   const docsTouched = [...changedFiles].filter((f) =>
-    f === 'docs/TDD.md'
+    (authoritativeTdd && f === authoritativeTdd)
     || /^README$/i.test(f)
     || /^README(?:\.[^/]+)?\.(?:md|mdx|rst|txt|adoc)$/i.test(f)
     || /^(?:CONTRIBUTING|SECURITY)(?:\.[^/]+)?\.md$/i.test(f)

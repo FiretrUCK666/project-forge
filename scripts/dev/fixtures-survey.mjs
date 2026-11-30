@@ -170,7 +170,7 @@ cases.push(['只加空 docs 骨架不改变「重入」判定（有内容才算�
       return `只加空骨架就改了 tier：${before.explorationStrategy.tier} -> ${after.explorationStrategy.tier}`
     }
     // 反向：真放了内容就该判重入，保护不能变成失明。
-    writeFileSync(join(dir, 'docs', 'specs', '261117-demo-spec.md'), '# demo spec\n\n真实内容。\n')
+    writeFileSync(join(dir, 'docs', 'specs', '261117-demo-spec.md'), '---\nkind: spec\nstatus: draft\n---\n# demo spec\n\n真实内容。\n')
     const withContent = await survey(dir)
     if (!withContent.reentry.isReentry) return 'SPEC 目录里有真文档时仍判不出「重入」'
     return true

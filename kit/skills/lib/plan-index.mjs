@@ -13,6 +13,7 @@ import { isManagedPlanDoc, parseDocFilename, parseDocFrontmatter } from './doc-f
 import { exitCodeForBlocked } from './exit-codes.mjs'
 import { canonicalPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import { sanitizeTaskId } from './ledger.mjs'
+import { resolveAuthoritativeTddPath } from './profile.mjs'
 
 /** 不参与当前规划或阻塞的惰性/终态文档状态。 */
 export const INERT_PLAN_STATUSES = Object.freeze(new Set(['superseded', 'dropped', 'archived']))
@@ -278,9 +279,9 @@ export function indexPlanDocs(rootOrOpts, extraOpts = {}) {
     }
 
     if (includeTdd && r.source === 'main') {
-      const tddRel = 'docs/TDD.md'
-      const tddAbs = join(r.dir, tddRel)
-      if (!byRel.has(tddRel) && existsSync(tddAbs)) {
+      const tddRel = resolveAuthoritativeTddPath(r.dir)
+      const tddAbs = tddRel ? join(r.dir, tddRel) : null
+      if (tddRel && tddAbs && !byRel.has(tddRel) && existsSync(tddAbs)) {
         const text = readTextSafe(tddAbs)
         if (text !== undefined) {
           byRel.set(tddRel, buildIndexedDocEntry({

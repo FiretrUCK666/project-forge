@@ -29,6 +29,7 @@ import {
   filterIntentRouting,
   HANDWRITTEN_MIN_CHARS,
   handWrittenCoverage,
+  hasIntentRoutingEntry,
   headingLines,
   refreshRegions,
   regionBodySha,
@@ -298,6 +299,13 @@ async function main(argv) {
         )
         return 1
       }
+      if (manifest && !manifest.invalid && !hasIntentRoutingEntry(info.text)) {
+        process.stderr.write(
+          `${agentsName} 缺少意图路由入口（已装配 .agents/skills/ 但既无受管「意图路由」区间也无 .agents/skills/ 技能指针）。\n`
+          + '  请运行 `compose-agents.mjs --upgrade` 或补齐紧凑 `.agents/skills/` 意图路由表。\n',
+        )
+        return 1
+      }
       process.stdout.write(`${agentsName} 是手写的（没有受管标记）——不判格式，只核对过它答了`
         + '「这是什么项目 / 怎么构建验证 / 改动的边界」这三件事。\n')
       return 0
@@ -342,6 +350,13 @@ async function main(argv) {
       process.stderr.write(
         `${agentsName} 意图路由引用了磁盘上不存在的技能文件：${missingRoutingSkills.map((x) => x.rel).join('、')}\n`
         + '  请先运行 equip.mjs --restore <skill> 恢复技能目录，或重跑 compose-agents.mjs 同步意图路由。\n',
+      )
+      bad = true
+    }
+    if (manifest && !manifest.invalid && !hasIntentRoutingEntry(existing)) {
+      process.stderr.write(
+        `${agentsName} 缺少意图路由入口（已装配 .agents/skills/ 但既无受管「意图路由」区间也无 .agents/skills/ 技能指针）。\n`
+        + '  请运行 `compose-agents.mjs`（或 `--restore-regions`）补齐意图路由。\n',
       )
       bad = true
     }

@@ -546,9 +546,11 @@ export function registerGateOrchestrationClosureCases(cases) {
       }
       mkdirSync(join(hDir, 'docs'), { recursive: true })
       writeFileSync(join(hDir, 'docs/huge-own.md'), 'x'.repeat(270 * 1024), 'utf8')
-      const scanTruncTxt = await runNode('handoff.mjs', [hDir, '--scan'])
-      if (!/未扫全|truncated/.test(scanTruncTxt.stdout)) {
-        return `clean && truncated 时文本模式吞掉了未扫全警告：${scanTruncTxt.stdout}`
+      const { scan: scanHandoff, toText: handoffToText } = await import('../handoff.mjs')
+      const truncScan = scanHandoff(hDir, { streamScanMaxBytes: 260 * 1024 })
+      const scanTruncTxt = handoffToText(truncScan)
+      if (!/未扫全|truncated/.test(scanTruncTxt) || !scanTruncTxt.includes('docs/huge-own.md')) {
+        return `clean && truncated 时文本模式吞掉了未扫全警告：${scanTruncTxt}`
       }
     } finally {
       rmTree(hDir)

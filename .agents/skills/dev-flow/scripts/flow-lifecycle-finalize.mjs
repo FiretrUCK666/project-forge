@@ -20,9 +20,9 @@ import {
 import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
 import { readDecisions } from '../../lib/profile.mjs'
-import { gitDiffRawEntriesAndText } from '../../lib/static-gates.mjs'
+import { CODE_EXT_RE, gitDiffRawEntriesAndText, isUiVisualFile } from '../../lib/static-gates.mjs'
 import { checkTddSyncParity } from '../../lib/tdd-parity.mjs'
-import { resolveEffectiveBaseSha } from '../../lib/workflow-policy.mjs'
+import { isOneWayBoundaryFile, LOW_RISK_TEXT_EXT_RE, resolveEffectiveBaseSha } from '../../lib/workflow-policy.mjs'
 import {
   collectFinalizeChangedFiles,
   computeFlowCoupledSync,
@@ -36,6 +36,17 @@ import {
 } from './flow-lifecycle-helpers.mjs'
 import { checkLifecyclePreconditions, checkTaskSlotBoundaryOrEmit, runLifecycleGovernHook, runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
 import { guardSandboxPreSubmitOrFinalize } from './flow-sandbox.mjs'
+
+const ARCH_MANIFEST_RE = /(?:^|\/)(?:package\.json|go\.mod|Cargo\.toml|pyproject\.toml|pom\.xml|build\.gradle(?:\.kts)?|tsconfig(?:\.[^/]+)?\.json)$/i
+
+function hasArchitectureImpactFile(changed, repoRoot = null) {
+  return changed.some((f) => {
+    if (!f || f === ARCHITECTURE_MAP_REL) return false
+    if (f === FEATURE_MAP_REL) return true
+    if (/^docs\/(?:prd|specs|todo|archive)\//.test(f) || LOW_RISK_TEXT_EXT_RE.test(f)) return false
+    return CODE_EXT_RE.test(f) || isUiVisualFile(f, { repoRoot }) || isOneWayBoundaryFile(f, { repoRoot }) || ARCH_MANIFEST_RE.test(f)
+  })
+}
 
 /**
  * 同步 SPEC 正文 `## 文档信息与变更概览` 状态表（当前状态 / 更新日期 / 内审状态 / 关联归档路径），
@@ -252,8 +263,7 @@ export async function handleFinalize(opts, roots) {
       const diffEntries = roots.isGit && ledger?.baseSha ? ((await gitDiffRawEntriesAndText(implRoot, ledger.baseSha))?.entries ?? []) : []
       const changed = [...statusEntries, ...diffEntries].map((e) => posixPath(e?.file ?? '')).filter(Boolean)
       const featureMapTouched = changed.includes(FEATURE_MAP_REL)
-      const hasNonArchiveCodeOrCfg = changed.some((f) => f !== ARCHITECTURE_MAP_REL && !/^docs\/(?:prd|specs|todo|archive)\//.test(f))
-      const fmChanged = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasNonArchiveCodeOrCfg)
+      const fmChanged = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasArchitectureImpactFile(changed, implRoot))
       if (fmChanged) {
         const archRes = await renderArchitectureMapAsync(implRoot)
         if (archRes.ok && !archRes.optedOut && !archRes.skipped) pathsToStage.push(ARCHITECTURE_MAP_REL)
@@ -267,8 +277,7 @@ export async function handleFinalize(opts, roots) {
     const diffEntries = roots.isGit && ledger?.baseSha ? ((await gitDiffRawEntriesAndText(implRoot, ledger.baseSha))?.entries ?? []) : []
     const allTouched = [...statusEntries, ...diffEntries].map((e) => posixPath(e?.file ?? '')).filter(Boolean)
     const featureMapTouched = allTouched.includes(FEATURE_MAP_REL)
-    const hasNonArchiveCodeOrCfg = allTouched.some((f) => f !== ARCHITECTURE_MAP_REL && !/^docs\/(?:prd|specs|todo|archive)\//.test(f))
-    const shouldRerenderArch = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasNonArchiveCodeOrCfg)
+    const shouldRerenderArch = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasArchitectureImpactFile(allTouched, implRoot))
     if (shouldRerenderArch) {
       const archRes = await renderArchitectureMapAsync(implRoot)
       if (archRes.ok && !archRes.optedOut && !archRes.skipped && roots.isGit) {

@@ -16,6 +16,7 @@ import {
   extractHeadlessSummary, findFrontmatterEndLine, indexMarkdownSections, scanLines,
 } from './markdown-scan.mjs'
 import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
+import { resolveAuthoritativeTddPath } from './profile.mjs'
 import { stripCodeCommentsLines } from './static-gates-lexer.mjs'
 import { isSymbolRuleSupported, languageOf } from './symbol-index.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
@@ -734,9 +735,10 @@ export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 3
     else if (!entry.hasFrontmatter && !['prd', 'spec', 'todo'].includes(entry.kind)) headlessDocs.push(entry)
   }
 
+  const authTdd = resolveAuthoritativeTddPath(root)
   const docLocateHints = ['node .agents/skills/dev-explore/scripts/doc-locate.mjs --query "<关键词>"']
   if (architecture) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(architecture.file)}`)
-  if (existsSync(join(root, 'docs', 'TDD.md'))) docLocateHints.push('node .agents/skills/dev-explore/scripts/doc-locate.mjs --file "docs/TDD.md" --section "<章节名>"')
+  if (authTdd && existsSync(join(root, authTdd))) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(authTdd)} --section "<章节名>"`)
   if (subAgents.length > 0) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(subAgents[0].file)}`)
   return { architecture, subAgents, headlessDocs: headlessDocs.slice(0, maxHeadless), contextIndex: contextIndex.slice(0, maxContext), docLocateHints }
 }

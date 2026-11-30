@@ -21,12 +21,26 @@ import {
   detectDeclaredRepo, isVerifiedTier, parseFlowInputs, parseIssueNumbers, parsePfStateTags, parsePrNumber,
   parseRemoteUrls, probeForWrite, resolveIdentityLayers,
 } from '../../lib/platform.mjs'
+import { registerImplementer } from '../../lib/sandbox-scope.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { buildTargetRepoContext, syncTaskDocsSafe } from './flow-context.mjs'
 
 export { collectMasterIssueCriteriaState }
 
 const TERMINAL_SLICE_STATUSES = new Set(['implemented', 'done', 'superseded', 'dropped', 'archived'])
+
+function mergeClaimedImplementers(curList, actor, { phase = 'claim', isTakeover = false } = {}) {
+  const base = Array.isArray(curList) ? [...curList] : []
+  if (!isValidActorName(actor) || isNonImplRoleActor(actor)) return base
+  const clean = String(actor).trim()
+  const reg = registerImplementer({ implementers: base }, { actor: clean, writeScope: [], phase })
+  if (reg.ok) return reg.implementers
+  if (isTakeover) {
+    const now = new Date().toISOString()
+    return [{ actor: clean, writeScope: [], phase, registeredAt: now, updatedAt: now }]
+  }
+  return base
+}
 
 /** 解析 Issue 评论流中的最新有效认领状态（claim/takeover 激活，release 释放）。 */
 export function analyzeIssueClaimState(comments = []) {
@@ -449,9 +463,13 @@ export async function handleClaim(opts, roots) {
       process.stderr.write(`${msg}\n`)
       return { exitCode: EXIT.FACT }
     }
-    ledger.status = 'claimed'
+    const nextLocalStatus = ledger.sandboxMode === true ? (ledger.status || 'sandbox-iterating') : 'claimed'
+    const claimPhase = ledger.sandboxMode === true ? 'sandbox' : 'claim'
+    ledger.status = nextLocalStatus
+    ledger.pendingClaim = false
     ledger.claimedAt = new Date().toISOString()
     ledger.claimedBy = localLayers.agent || localLayers.account || String(opts.agent ?? '').trim() || null
+    ledger.implementers = mergeClaimedImplementers(ledger.implementers, ledger.claimedBy, { phase: claimPhase, isTakeover })
     if (isTakeover) {
       ledger.takeoverReason = takeoverReason
       ledger.takenOverAt = ledger.claimedAt
@@ -463,9 +481,11 @@ export async function handleClaim(opts, roots) {
       ...(nextLocalActor ? { previousImplementers: rememberPreviousImplementer(cur, nextLocalActor) } : {}),
       ...(localLayers.account ? { account: localLayers.account, verifiedPlatformLogin: localLayers.verifiedPlatformLogin } : {}),
       ...(localLayers.agent ? { agent: localLayers.agent, implementerId: localLayers.agent } : (!cur.implementerId && localLayers.account ? { implementerId: localLayers.account } : {})),
-      status: 'claimed',
+      status: cur.sandboxMode === true ? (cur.status || 'sandbox-iterating') : 'claimed',
+      pendingClaim: false,
       claimedAt: ledger.claimedAt,
       claimedBy: ledger.claimedBy,
+      implementers: mergeClaimedImplementers(cur.implementers, ledger.claimedBy, { phase: cur.sandboxMode === true ? 'sandbox' : 'claim', isTakeover }),
       ...(isTakeover ? { takeoverReason, takenOverAt: ledger.claimedAt } : {}),
     }), { createIfMissing: true, defaults: ledger })
     const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)
@@ -568,9 +588,13 @@ export async function handleClaim(opts, roots) {
   const claimResults = claimOut.results ?? []
   const prTakeoverResult = claimOut.prResult ?? null
 
-  ledger.status = 'claimed'
+  const nextOnlineStatus = ledger.sandboxMode === true ? (ledger.status || 'sandbox-iterating') : 'claimed'
+  const onlineClaimPhase = ledger.sandboxMode === true ? 'sandbox' : 'claim'
+  ledger.status = nextOnlineStatus
+  ledger.pendingClaim = false
   ledger.claimedAt = new Date().toISOString()
   ledger.claimedBy = onlineLayers.agent || onlineLayers.account || String(opts.agent ?? '').trim() || null
+  ledger.implementers = mergeClaimedImplementers(ledger.implementers, ledger.claimedBy, { phase: onlineClaimPhase, isTakeover })
   if (isTakeover) {
     ledger.takeoverReason = takeoverReason
     ledger.takenOverAt = ledger.claimedAt
@@ -582,9 +606,11 @@ export async function handleClaim(opts, roots) {
     ...(ledger.previousImplementers ? { previousImplementers: [...new Set([...(cur.previousImplementers ?? []), ...ledger.previousImplementers])] } : {}),
     ...(onlineLayers.account ? { account: onlineLayers.account, verifiedPlatformLogin: onlineLayers.verifiedPlatformLogin } : {}),
     ...(onlineLayers.agent ? { agent: onlineLayers.agent, implementerId: onlineLayers.agent } : (!cur.implementerId && onlineLayers.account ? { implementerId: onlineLayers.account } : {})),
-    status: 'claimed',
+    status: cur.sandboxMode === true ? (cur.status || 'sandbox-iterating') : 'claimed',
+    pendingClaim: false,
     claimedAt: ledger.claimedAt,
     claimedBy: ledger.claimedBy,
+    implementers: mergeClaimedImplementers(cur.implementers, ledger.claimedBy, { phase: cur.sandboxMode === true ? 'sandbox' : 'claim', isTakeover }),
     ...(isTakeover ? { takeoverReason, takenOverAt: ledger.claimedAt } : {}),
   }), { createIfMissing: true, defaults: ledger })
   const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)

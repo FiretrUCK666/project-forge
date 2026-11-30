@@ -8,6 +8,7 @@
  * 一处排序、一句措辞都不改变判定，因此它坏掉时最坏结果是「报告难看」，不是「判错」。
  */
 
+import { summarizeCustomSkills } from '../../kit/skills/lib/skill-discovery.mjs'
 import { computeS3NextStep, hasDecision } from './survey-questions.mjs'
 import { computeNavigation } from './navigation.mjs'
 
@@ -127,7 +128,7 @@ export function toMarkdown(facts) {
     const countStr = Object.entries(sevCounts).map(([k, v]) => `${k}=${v}`).join('，')
     lines.push(`- **核心缺口摘要**：共 ${allGaps.length} 项（${countStr}）`)
     for (const g of allGaps.slice(0, 5)) {
-      lines.push(`  - \`${g.id ?? g.code ?? 'gap'}\`：${String(g.title ?? g.detail ?? g.summary ?? '').slice(0, 120)}`)
+      lines.push(`  - \`${g.id ?? g.code ?? 'gap'}\`：${String(g.text ?? g.title ?? g.detail ?? g.summary ?? '').slice(0, 120)}`)
     }
   } else {
     lines.push('- **核心缺口摘要**：0 项')
@@ -248,12 +249,20 @@ export function toMarkdown(facts) {
   if (localSkills.length > 0 || customSkills.length > 0) {
     lines.push('## 仓库自带的 skills（是内容，不是痕迹）')
     lines.push('')
-    for (const s of localSkills) {
-      const desc = s.summary ? `（${s.summary}）` : ''
-      lines.push(`- \`${s.path}\`${desc}${s.valid ? '' : ' —— **入口声明不合法**，宿主会静默丢掉它'}`)
+    if (localSkills.length > 10) {
+      const lsSum = summarizeCustomSkills(localSkills, { threshold: 10, sampleCount: 5 })
+      const invalidCount = localSkills.filter((s) => !s.valid).length
+      const invalidNote = invalidCount > 0 ? `（其中 **${invalidCount}** 个入口声明不合法）` : ''
+      lines.push(`- **本地技能**：${lsSum.text}${invalidNote}`)
+    } else {
+      for (const s of localSkills) {
+        const desc = s.summary ? `（${s.summary}）` : ''
+        lines.push(`- \`${s.path}\`${desc}${s.valid ? '' : ' —— **入口声明不合法**，宿主会静默丢掉它'}`)
+      }
     }
     if (customSkills.length > 0) {
-      lines.push(`- **自有扩展技能（equip 与 handoff 原样保留）**：${customSkills.map((s) => `\`${s.path}\`${s.summary ? `（${s.summary}）` : ''}`).join('、')}`)
+      const csSum = summarizeCustomSkills(customSkills, { threshold: 10, sampleCount: 5 })
+      lines.push(`- **自有扩展技能（equip 与 handoff 原样保留）**：${csSum.text}`)
     }
     lines.push('')
   }

@@ -528,7 +528,7 @@ export async function handleSubmit(opts, roots) {
     highRiskGlobs: profile.highRisk, doNotEditGlobs: profile.doNotEdit,
     gateWeakeningHits: gateFindings, hasRemote: ledger.role !== 'local-only',
     hasCiWorkflow: hasRepoCiWorkflow(implRoot),
-    visualFilesChanged: changedForVisual.filter((f) => isUiVisualFile(f, { repoRoot: implRoot })), profile, hasDevReview, repoRoot: implRoot,
+    visualFilesChanged: changedForVisual.filter((f) => isUiVisualFile(f, { repoRoot: implRoot })), diffText: submitDiffRes?.ok ? (submitDiffRes.diffText ?? null) : null, profile, hasDevReview, repoRoot: implRoot,
   })
   if (ledger.planning === true || ledger.status === 'planning') {
     const unlockCmd = `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${taskId}`
@@ -604,7 +604,7 @@ export async function handleSubmit(opts, roots) {
     ledger.lastSubmittedHead = currentHead
     ledger.status = 'local-ready'
     await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
-      ...cur, visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
+      ...cur, ...(ownRes.ledgerPatch ?? {}), visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
       lastSubmittedHead: currentHead, status: 'local-ready',
     }), { createIfMissing: true, defaults: ledger })
     const submitNext = buildSubmitNextSteps({ taskId, role: ledger.role, policy, nextRound, hasDevReview })
@@ -660,7 +660,7 @@ export async function handleSubmit(opts, roots) {
     ledger.deferredPush = deferredPush
     ledger.deferredPushReason = deferredPushReason
     await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
-      ...cur, visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
+      ...cur, ...(ownRes.ledgerPatch ?? {}), visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
       lastSubmittedHead: currentHead, status: ledger.status, deferredPush, deferredPushReason,
     }), { createIfMissing: true, defaults: ledger })
     const submitNext = buildSubmitNextSteps({ taskId, role: ledger.role, policy, nextRound, hasDevReview })
@@ -773,7 +773,7 @@ export async function handleSubmit(opts, roots) {
   ledger.lastSubmittedHead = currentHead
   ledger.status = ledger.role === 'contributor-fork' ? 'awaiting-upstream-merge' : 'submitted'
   await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
-    ...cur,
+    ...cur, ...(ownRes.ledgerPatch ?? {}),
     visualFilesChanged, empiricalVisualCheckRequired: visualFilesChanged.length > 0,
     ...(ledger.prNumber ? { prNumber: ledger.prNumber } : {}),
     ...(ledger.prUrl !== undefined ? { prUrl: ledger.prUrl } : {}),

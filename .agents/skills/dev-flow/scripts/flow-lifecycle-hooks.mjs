@@ -105,7 +105,23 @@ export function assertSubmitOwnership(ledger, opts = {}, { mainRoot = null, docR
     ledger.agent = rawExplicitAgent
     ledger.implementerId = rawExplicitAgent
     ledger.claimedBy = rawExplicitAgent
-    return { ok: true, takenOverBy: rawExplicitAgent, previousImplementers: superseded }
+    ledger.pendingClaim = false
+    const nowTakeover = new Date().toISOString()
+    const nextImpls = [{ actor: rawExplicitAgent, writeScope: [], phase: 'submit', registeredAt: nowTakeover, updatedAt: nowTakeover }]
+    ledger.implementers = nextImpls
+    return {
+      ok: true,
+      takenOverBy: rawExplicitAgent,
+      previousImplementers: superseded,
+      ledgerPatch: {
+        previousImplementers: superseded,
+        agent: rawExplicitAgent,
+        implementerId: rawExplicitAgent,
+        claimedBy: rawExplicitAgent,
+        pendingClaim: false,
+        implementers: nextImpls,
+      },
+    }
   }
   if (nonImplRole) {
     return {
@@ -142,6 +158,28 @@ export function assertSubmitOwnership(ledger, opts = {}, { mainRoot = null, docR
   }
   const provErr = checkProvenanceForSubmit(rawExplicitAgent)
   if (provErr) return provErr
+  if (ledger.pendingClaim === true && !ledger.implementerId && !ledger.claimedBy) {
+    const nowClaim = new Date().toISOString()
+    const existingImpls = Array.isArray(ledger.implementers) ? [...ledger.implementers] : []
+    const hasSelf = existingImpls.some((e) => String(typeof e === 'string' ? e : e?.actor ?? '').trim().toLowerCase() === lowExplicit)
+    const nextImpls = hasSelf
+      ? existingImpls
+      : [...existingImpls, { actor: rawExplicitAgent, writeScope: [], phase: 'submit', registeredAt: nowClaim, updatedAt: nowClaim }]
+    ledger.agent = rawExplicitAgent
+    ledger.implementerId = rawExplicitAgent
+    ledger.implementers = nextImpls
+    ledger.pendingClaim = false
+    return {
+      ok: true,
+      claimedOnSubmit: rawExplicitAgent,
+      ledgerPatch: {
+        agent: rawExplicitAgent,
+        implementerId: rawExplicitAgent,
+        implementers: nextImpls,
+        pendingClaim: false,
+      },
+    }
+  }
   return { ok: true }
 }
 

@@ -87,6 +87,32 @@ function primaryManifestOf(root, kind, fallback = null) {
   return fallback ?? entry?.manifests?.[0] ?? null
 }
 
+/** 判断 package.json 测试脚本是否属于默认常驻监听的交互式命令（会挂起非交互 CI/实证）。 */
+export function isInteractiveWatchTestScript(scriptBody) {
+  const body = String(scriptBody ?? '').trim()
+  if (!body) return false
+  if (/(?:^|\s)--watch(?:All|-all)?(?=\s|=|$)/i.test(body)) return true
+  if (/\bvitest\b/i.test(body) && !/\bvitest\s+run\b|\b--run\b|\b--ci\b|\bCI=true\b/i.test(body)) return true
+  return false
+}
+
+/** 选出首个非交互的 Node 测试命令：跳过 `--watch`/默认监听脚本，按 test:ci -> test:unit -> test:run -> test:once 回退。 */
+export function resolveNodeTestCommand(scripts, packageManager, runPrefix) {
+  const sc = scripts && typeof scripts === 'object' ? scripts : {}
+  const isUsable = (key) => {
+    const body = String(sc[key] ?? '').trim()
+    if (!body || /no test specified/i.test(body)) return false
+    return !isInteractiveWatchTestScript(body)
+  }
+  if (isUsable('test')) {
+    return packageManager === 'npm' ? 'npm test' : `${packageManager} test`
+  }
+  for (const fallback of ['test:ci', 'test:unit', 'test:run', 'test:once']) {
+    if (isUsable(fallback)) return `${runPrefix} ${fallback}`
+  }
+  return null
+}
+
 const ECOSYSTEM_SPECS = [
   {
     kind: 'node',
@@ -116,9 +142,8 @@ const ECOSYSTEM_SPECS = [
       if (scripts.build) s.commands.build = `${runPrefix} build`
       if (scripts.typecheck) s.commands.typecheck = `${runPrefix} typecheck`
       if (scripts.lint) s.commands.lint = `${runPrefix} lint`
-      if (scripts.test && !/no test specified/.test(String(scripts.test))) {
-        s.commands.test = s.packageManager === 'npm' ? 'npm test' : `${s.packageManager} test`
-      }
+      const resolvedTestCmd = resolveNodeTestCommand(scripts, s.packageManager, runPrefix)
+      if (resolvedTestCmd) s.commands.test = resolvedTestCmd
       if (scripts.check) s.commands.verify = `${runPrefix} check`
       else if (scripts.verify) s.commands.verify = `${runPrefix} verify`
       if (!s.private && typeof pkg.name === 'string' && typeof pkg.version === 'string') s.publishable = true

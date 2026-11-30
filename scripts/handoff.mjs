@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 
 import { flushAndExit, isMainModule, readJsonSafe, readTextSafe, samePath } from './lib/text.mjs'
@@ -47,6 +48,9 @@ const MAX_DEPTH = 14
 const SKILL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MAX_FILES = 20000
 const MAX_BYTES = 256 * 1024
+export const STREAM_SCAN_MAX_BYTES = 16 * 1024 * 1024
+export const STREAM_CHUNK_BYTES = 64 * 1024
+const MAX_UNSCANNED_FILES = 20
 
 const OWN_REF_NAMES = (() => {
   try {
@@ -101,19 +105,84 @@ function isLockfileName(name) {
   return LOCKFILE_NAMES.has(name) || /(?:^|-)lock\.[^/]+$|\.lock$/i.test(name)
 }
 
-function isNonEngineeringLargeAsset(rel) {
-  const norm = String(rel ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
-  if (!norm) return false
-  if (isForgeOwnedPath(norm) || /^AGENTS\.md$/i.test(norm) || /^(?:docs|references|templates|\.github)\//i.test(norm)) {
-    return false
+function recordUnscanned(state, file, reason) {
+  if (!Array.isArray(state.unscannedFiles)) state.unscannedFiles = []
+  if (state.unscannedFiles.length < MAX_UNSCANNED_FILES) {
+    state.unscannedFiles.push({ file, reason })
   }
-  if (/\.(?:svg|map|min\.[^/]+|geojson|topojson|sarif|har|jsonl|ndjson|snap)$/i.test(norm)) return true
-  if (/(?:^|\/)(?:openapi|swagger)[^/]*\.ya?ml$/i.test(norm) || /\.generated\.[^/]+$/i.test(norm)) return true
-  if (/(?:^|\/)(?:assets|static|public|data|locales|i18n|fixtures|testdata|__snapshots__|snapshots|schemas)(?:\/|$)/i.test(norm)
-    && /\.(?:json|txt|ya?ml|csv|xml|html|css|sql)$/i.test(norm)) {
-    return true
+}
+
+function inspectContentLine({
+  rawLine, lineNo, rel, root, syntax, ownSource, markers, placeholders, legacyMarkers, danglingPointers,
+}) {
+  if (syntax !== null && !ownSource) {
+    for (const mark of parseMarkers(rawLine, rel)) {
+      if (mark.kind === 'fill') placeholders.push({ file: rel, line: lineNo, what: mark.what })
+      else markers.push({ file: rel, line: lineNo, kind: mark.kind, id: mark.id })
+    }
   }
-  return /\.json$/i.test(norm) && !/(?:^|\/)\.pf-manifest\.json$/i.test(norm)
+  if (!ownSource) {
+    const stripped = stripInlineCode(rawLine)
+    for (const legacy of LEGACY_MARKERS) {
+      if (legacy.re.test(stripped)) legacyMarkers.push({ file: rel, line: lineNo, what: legacy.what })
+    }
+    for (const m of stripped.matchAll(SKILL_INTERNAL_RE)) {
+      const target = m[0]
+      if (target.includes('/')) {
+        if (existsSync(join(root, target)) || existsSync(join(root, dirname(rel), target))) continue
+        danglingPointers.push({ file: rel, line: lineNo, target })
+      }
+    }
+  }
+}
+
+function scanLargeFileStreaming(ctx) {
+  const { full, rel } = ctx
+  const syntax = markerSyntaxFor(rel)
+  let fd
+  try { fd = openSync(full, 'r') } catch { return { scanned: false, binary: false } }
+  const buf = Buffer.allocUnsafe(STREAM_CHUNK_BYTES)
+  const decoder = new StringDecoder('utf8')
+  let remainder = ''
+  let lineNo = 0
+  let firstChunk = true
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+
+  const inspectLine = (rawLine) => {
+    lineNo += 1
+    const cleanLine = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    const fm = /^(`{3,}|~{3,})(.*)$/.exec(cleanLine.trimStart())
+    if (fm) {
+      const ch = fm[1][0]
+      const len = fm[1].length
+      if (!inFence && (ch !== '`' || !fm[2].includes('`'))) { inFence = true; fenceChar = ch; fenceLen = len; return }
+      if (inFence && ch === fenceChar && len >= fenceLen && fm[2].trim() === '') { inFence = false; fenceChar = ''; fenceLen = 0; return }
+    }
+    if (!inFence) inspectContentLine({ ...ctx, rawLine: cleanLine, lineNo, syntax })
+  }
+
+  try {
+    while (true) {
+      const bytesRead = readSync(fd, buf, 0, STREAM_CHUNK_BYTES, null)
+      if (bytesRead <= 0) break
+      if (firstChunk) {
+        firstChunk = false
+        if (buf.subarray(0, Math.min(bytesRead, 8192)).includes(0)) return { scanned: true, binary: true }
+      }
+      const parts = (remainder + decoder.write(buf.subarray(0, bytesRead))).split('\n')
+      remainder = parts.pop() ?? ''
+      for (const line of parts) inspectLine(line)
+    }
+    const tail = remainder + decoder.end()
+    if (tail.length > 0) for (const line of tail.split('\n')) inspectLine(line)
+    return { scanned: true, binary: false }
+  } catch {
+    return { scanned: false, binary: false }
+  } finally {
+    try { closeSync(fd) } catch { /* ignore */ }
+  }
 }
 
 const FORGE_OWNED_SYMLINK_EXACT = new Set([
@@ -209,19 +278,21 @@ function subtreeHasUnscannedMarkers(dir, root, canonRoot, seenTracked, state, pe
   return false
 }
 
-function walk(root) {
+function walk(root, { streamScanMaxBytes = STREAM_SCAN_MAX_BYTES } = {}) {
   const canonRoot = (() => { try { return realpathSync(root) } catch { return resolve(root) } })()
   const out = []
+  const largeFiles = []
   const state = {
     truncated: false,
     unreadable: 0,
     skippedLarge: 0,
     skippedVendoredLarge: 0,
     skippedLockfiles: 0,
-    skippedLargeAssets: 0,
+    streamScannedLarge: 0,
     skippedSymlinks: 0,
     depthLimited: 0,
     symlinks: 0,
+    unscannedFiles: [],
   }
   const seenTracked = new Set()
   const trackedList = collectGitTrackedFiles(root)
@@ -231,11 +302,11 @@ function walk(root) {
     if (!(SCAN_EXT.test(name) || TEMP_RE.test(name))) return
     if (out.length > effectiveMaxFiles) { state.truncated = true; return }
     let size = 0
-    try { size = statSync(full).size } catch { state.unreadable += 1; state.truncated = true; return }
+    try { size = statSync(full).size } catch { state.unreadable += 1; state.truncated = true; recordUnscanned(state, rel, 'unreadable'); return }
     if (size > MAX_BYTES) {
       if (isVendoredRel(rel)) state.skippedVendoredLarge += 1
-      else if (isNonEngineeringLargeAsset(rel)) state.skippedLargeAssets += 1
-      else { state.skippedLarge += 1; state.truncated = true }
+      else if (size <= streamScanMaxBytes) largeFiles.push({ rel, full, size })
+      else { state.skippedLarge += 1; state.truncated = true; recordUnscanned(state, rel, `exceeds-stream-limit:${size}`) }
       return
     }
     out.push(rel)
@@ -307,7 +378,7 @@ function walk(root) {
       else state.truncated = true
     }
   }
-  return { files: out, scan: state }
+  return { files: out, largeFiles, scan: state }
 }
 
 /**
@@ -317,7 +388,7 @@ function walk(root) {
  * 一个大到扫不完的项目，报出来的是「没找到」，而不是「没有」——把这两句混同，
  * 等于用一句假话给一次不可逆动作背书。
  */
-export function scan(targetDir, { strictClean = false } = {}) {
+export function scan(targetDir, { strictClean = false, streamScanMaxBytes = STREAM_SCAN_MAX_BYTES } = {}) {
   const root = resolve(targetDir)
   if (!existsSync(root)) throw new Error(`目标目录不存在：${root}`)
 
@@ -326,7 +397,7 @@ export function scan(targetDir, { strictClean = false } = {}) {
   const legacyMarkers = []
   const danglingPointers = []
   const staleTemps = []
-  const { files, scan: coverage } = walk(root)
+  const { files, largeFiles, scan: coverage } = walk(root, { streamScanMaxBytes })
   const selfScan = isSelfScan(root)
 
   for (const rel of files) {
@@ -340,7 +411,7 @@ export function scan(targetDir, { strictClean = false } = {}) {
     // 读不出来的文件同样算「没看见」，不算「干净」：内容里可能正藏着一条标记，
     // 而报告说「一处都没有」。这条与上面那几条是同一个道理——不知道，就别替我担保。
     const text = readTextSafe(join(root, rel))
-    if (text === undefined) { coverage.unreadable += 1; coverage.truncated = true; continue }
+    if (text === undefined) { coverage.unreadable += 1; coverage.truncated = true; recordUnscanned(coverage, rel, 'unreadable'); continue }
 
     // 扫的**就是这个 skill 自己的目录**时，`templates/` 与 `references/` 是它的源码，
     // 不是留在别人项目里的痕迹——那里面的标记是语法与讲解，不该被当成待清理的东西。
@@ -357,29 +428,32 @@ export function scan(targetDir, { strictClean = false } = {}) {
       }
     }
     if (ownSource) continue
-    // 悬空指针与旧版标记都只在**围栏之外、且不在行内代码里**才算。
-    //
-    // 这条判据来自一次真实的误报：一份工作记录在正文里写着「目标项目自带
-    // `` `references/arch.md` `` 且里面有标记」，那句话是**举例**，而扫描把它当成了
-    // 一处指向本 skill 内部的悬空指针。交棒时照着处置表去「搬规则、删指针」，
-    // 搬的是一句说明里的示例——而示例删掉之后那句话就读不通了。
+    // 悬空指针与旧版标记只在围栏之外、非双反引号元示例中扫描
     for (const info of scanLines(text)) {
       if (info.inFence) continue
-      const line = stripInlineCode(info.line)
-      for (const legacy of LEGACY_MARKERS) {
-        if (legacy.re.test(line)) {
-          legacyMarkers.push({ file: rel, line: info.index + 1, what: legacy.what })
-        }
-      }
-      // 只关心「项目自己的文件里出现了本 skill 的内部路径」。本 skill 自己的目录里
-      // 出现它们是正常的（那正是它的结构），所以我们跳过它自己的那几处。
-      for (const m of line.matchAll(SKILL_INTERNAL_RE)) {
-        const target = m[0]
-        if (!target.includes('/')) continue
-        // 目标项目里（含当前文档所在目录相对路径）真实存在这个路径 → 不是悬空指针。
-        if (existsSync(join(root, target)) || existsSync(join(root, dirname(rel), target))) continue
-        danglingPointers.push({ file: rel, line: info.index + 1, target })
-      }
+      inspectContentLine({
+        rawLine: info.line, lineNo: info.index + 1, rel, root, syntax: null, ownSource,
+        markers, placeholders, legacyMarkers, danglingPointers,
+      })
+    }
+  }
+
+  for (const item of largeFiles) {
+    const tempPid = TEMP_RE.exec(item.rel)?.[2]
+    if (tempPid !== undefined) {
+      staleTemps.push({ file: item.rel, pid: Number(tempPid), alive: processAlive(Number(tempPid)) })
+      continue
+    }
+    const ownSource = selfScan && isSkillOwnPath(item.rel)
+    const st = scanLargeFileStreaming({
+      full: item.full, rel: item.rel, root, ownSource, markers, placeholders, legacyMarkers, danglingPointers,
+    })
+    if (!st.scanned) {
+      coverage.unreadable += 1
+      coverage.truncated = true
+      recordUnscanned(coverage, item.rel, 'unreadable')
+    } else {
+      coverage.streamScannedLarge += 1
     }
   }
 
@@ -502,13 +576,16 @@ export function toText(result) {
       const cov = result.scanCoverage ?? {}
       lines.push('已扫到的范围里没找到本 skill 痕迹，但**这一趟未扫全（`truncated=true`）**——`--verify` 会因此返回 3，不可视为完全干净。')
       const details = [
-        cov.skippedLarge ? `超大工程文件=${cov.skippedLarge}` : null,
+        cov.skippedLarge ? `超过流式上限文件=${cov.skippedLarge}` : null,
         cov.unreadable ? `不可读=${cov.unreadable}` : null,
         cov.depthLimited ? `超深度目录=${cov.depthLimited}` : null,
-        cov.skippedLargeAssets ? `非工程大资产已跳过=${cov.skippedLargeAssets}` : null,
+        cov.streamScannedLarge ? `大文本已流式扫描=${cov.streamScannedLarge}` : null,
         cov.skippedVendoredLarge ? `第三方大文件已跳过=${cov.skippedVendoredLarge}` : null,
       ].filter(Boolean)
       if (details.length > 0) lines.push(`扫描覆盖明细：${details.join('，')}。`)
+      if (Array.isArray(cov.unscannedFiles) && cov.unscannedFiles.length > 0) {
+        lines.push(`未扫全文件清单：${cov.unscannedFiles.map((u) => `\`${u.file}\`（${u.reason}）`).join('、')}`)
+      }
     } else {
       lines.push('没找到任何本 skill 留下的东西。这个项目是干净的。')
     }
@@ -609,8 +686,12 @@ export function toText(result) {
     lines.push(`- 已跳过 ${result.scanCoverage.skippedVendoredLarge} 个嵌入第三方目录（vendor/third_party/vscode-web/extensions）大文件，不计入截断漏扫。`)
   }
   if (result.truncated) {
-    lines.push('- **这一趟没扫全**：目录太深、文件太多，或有单个文件超过 256 KB 没读。'
+    lines.push('- **这一趟没扫全**：目录太深、文件太多，或有单个文件超过 16 MB 流式扫描上限/不可读。'
       + '上面列的是「扫到的」，不是「全部的」——`--verify` 会因此返回 3，别把它当成干净。')
+    const unscanned = result.scanCoverage?.unscannedFiles ?? []
+    if (unscanned.length > 0) {
+      lines.push(`- 未扫全文件清单：${unscanned.map((u) => `\`${u.file}\`（${u.reason}）`).join('、')}`)
+    }
   }
 
   return lines.join('\n')
@@ -662,8 +743,12 @@ function main(argv) {
         return VERIFY_EXIT.notApplicable
       }
       if (result.truncated) {
-        process.stdout.write(`没扫全：目录太深、文件太多，或有单个文件超过 256 KB 没读。`
+        process.stdout.write(`没扫全：目录太深、文件太多，或有单个文件超过 16 MB 流式扫描上限/不可读。`
           + '这一趟的结论只能当「没查到」，不能当「没有」。\n')
+        const unscanned = result.scanCoverage?.unscannedFiles ?? []
+        if (unscanned.length > 0) {
+          process.stdout.write(`未扫全文件清单：${unscanned.map((u) => `${u.file}（${u.reason}）`).join('、')}\n`)
+        }
         if (result.total > 0) process.stdout.write(`（已经扫到的部分里还有 ${result.total} 处痕迹，跑 --scan 看清单。）\n`)
       } else if (result.clean) {
         process.stdout.write('干净：没找到本 skill 留下的任何东西。\n')

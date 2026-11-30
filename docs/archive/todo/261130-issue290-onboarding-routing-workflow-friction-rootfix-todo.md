@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: 存量仓接入瘦身路由门禁、无死锁流转与单源 TDD 路径收敛
-status: active
+status: done
 created: 2026-11-30
 updated: 2026-11-30
 issue: 290
@@ -10,7 +10,7 @@ branch: feat/onboarding-routing-workflow-friction-rootfix
 owner: plan-slice-e10b
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-11-30
 task_id: onboarding-routing-workflow-friction-rootfix
 planned_at: 762d12ca0dff81546f828dcb68b2dc38a6b8a588
 related_prd: null
@@ -23,13 +23,13 @@ related_spec: ../specs/261130-issue290-onboarding-routing-workflow-friction-root
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-11-30` / `2026-11-30` |
 | 分支 / 基线 | `feat/onboarding-routing-workflow-friction-rootfix` @ `762d12c` |
 | 任务编号 | `onboarding-routing-workflow-friction-rootfix` |
 | 负责人 / 审批 | plan-slice-e10b / `false` |
 | 规划态 | `autonomous`（按仓内既有最佳模式与不变量自主定案；全部待决项已消解） |
-| 关联 Issue / PR / SPEC | #290 / 未关联 / `docs/specs/261130-issue290-onboarding-routing-workflow-friction-rootfix-spec.md` |
+| 关联 Issue / PR / SPEC | #290 / 未关联 / `docs/archive/specs/261130-issue290-onboarding-routing-workflow-friction-rootfix-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`issue` 与对应分支最新提交。
 
@@ -78,7 +78,7 @@ related_spec: ../specs/261130-issue290-onboarding-routing-workflow-friction-root
 
 ## 断点与遗留决策
 
-- **当前状态**：`进行中`（规划初稿完成，待通过 `doc-plan.mjs audit` 与 Living Visual Brief 生成后提交独立 Critique）
+- **当前状态**：`已完成 (done)`（规划初稿完成，待通过 `doc-plan.mjs audit` 与 Living Visual Brief 生成后提交独立 Critique）
 - **待拍板事项**：无
 - **下一步第一件事**：在规划阶段完成 `doc-plan.mjs audit` 0 error / 0 warning 与 Living Visual Brief 投影，随后交独立 Critique 评审。
 

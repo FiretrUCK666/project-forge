@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: 存量仓接入瘦身路由门禁、无死锁流转与单源 TDD 路径收敛
-status: approved
+status: implemented
 tier: L3
 created: 2026-11-30
 updated: 2026-11-30
@@ -11,7 +11,7 @@ branch: feat/onboarding-routing-workflow-friction-rootfix
 owner: plan-slice-e10b
 plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=crit-slice-e10b-r2, round=2, sha=5940f372a8d9, summary=Round 2 独立架构内审通过：已逐项核验 Round 1 全部 4 项修复闭环（F1 determineWorkflowPolicy 无 diffText fail-closed 与 6 处运行时调用方全量透传及下沉 evidence-substance.mjs；F2 flow-merge-claim/flow-lifecycle-hooks/flow-lifecycle/flow-sandbox pendingClaim 与防自审自合闭环；F3 templates/agents-project.md 补齐 fixtures-flow-parallel.mjs:351,439 与 fixtures-skills-hooks.mjs:120 必保锚点；F4 StringDecoder UTF-8 跨块缓冲、facts.git.upstream 真实字段核实与 <=800L 余量），同时确认全量 .mjs <=800L、SCC=0、零 E10A 重叠、doc-plan audit 0 error/0 warning 及 assertWellFormedMarkdownBody 卫生通过。非阻断实施提示：flow-lifecycle.mjs handleSubmit 实际含 3 处 updateTaskLedger 出口（L606 local-only / L662 isGenericGit / L775 远端 API），实施时由 assertSubmitOwnership 返回 ledgerPatch 并在三处同行展开可兼顾全角色持久化与 <=798L。)"
 related_prd: null
 related_todo: ../todo/261130-issue290-onboarding-routing-workflow-friction-rootfix-todo.md
@@ -24,13 +24,13 @@ high_risk_paths: [templates/agents-project.md, AGENTS.md, scripts/lib/, kit/skil
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨模块重构、接口/契约变更或高风险改造；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-11-30` / `2026-11-30` |
 | 分支 / Issue / PR | `feat/onboarding-routing-workflow-friction-rootfix` / #290 / 未关联 |
 | 负责人 / 内审状态 | plan-slice-e10b / `passed` |
 | 规划态 | `autonomous`（按仓内既有最佳模式与不变量自主定案；全部待决项已消解） |
-| 关联 PRD / Todo | 无（单切片独立闭环） / `docs/todo/261130-issue290-onboarding-routing-workflow-friction-rootfix-todo.md` |
+| 关联 PRD / Todo | 无（单切片独立闭环） / `docs/archive/todo/261130-issue290-onboarding-routing-workflow-friction-rootfix-todo.md` |
 
 - **变更一句话**：大幅瘦身 `AGENTS.md` 受管模板体量并补齐路由完整性硬门禁，改写 `handoff` 为大文本分块流式扫描，修复 `survey` 缺口摘要、自有技能折叠与 `--watch` 测试脚本误选，打通纯文档无死锁通路与环境缺失阻断分类，消除多代理沙箱认领断层与存量文档误判，并将 5 处硬编码 `docs/TDD.md` 收敛至单源 `resolveAuthoritativeTddPath`。
 

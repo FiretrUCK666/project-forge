@@ -145,7 +145,7 @@ export function checkOwnInstances({ ROOT, rel, readText, walk, fail, note }) {
   }
 }
 
-/** 校验常青文档不漂移过时：禁止未发布高版本号、M* 阶段代号及 README 徽章版本与 SKILL.md 脱节。 */
+/** 校验常青文档不漂移过时：禁止未发布高版本号、M<n>/A3/A4 内部编号及 README 徽章版本与 SKILL.md 脱节。 */
 export function evergreenFreshnessErrors({ skillVersion, docs = [] }) {
   const errs = []
   const verMatch = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(skillVersion ?? '').trim())
@@ -160,9 +160,9 @@ export function evergreenFreshnessErrors({ skillVersion, docs = [] }) {
       const suf = /\bproject-forge-v[0-9]+\b/.exec(text)
       if (suf) errs.push(`${name} 示例使用了会过时的版本目录后缀「${suf[0]}」，改用「project-forge-main」`)
     }
-    const ms = /\bM[0-9]+\b/.exec(text)
+    const ms = /\b(?:M[0-9]+|A[34])\b/.exec(text)
     if (ms) {
-      errs.push(`${name} 含内部施工阶段代号「${ms[0]}」——常青文档只陈述当前真实结构，阶段记录留在 docs/archive/`)
+      errs.push(`${name} 含内部施工阶段或裁决编号「${ms[0]}」——常青文档与模板只陈述当前真实结构，内部编号留在 docs/archive/`)
     }
     if (skillMajor !== null) {
       for (const m of text.matchAll(/\bv([0-9]+)\.([0-9]+)(?:\.([0-9]+))?\b/g)) {

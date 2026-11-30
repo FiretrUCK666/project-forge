@@ -118,7 +118,44 @@ function extractStaticSubcommandsArray(text) {
   return [...m[1].matchAll(/['"]([a-z0-9-]+)['"]/gi)].map((x) => x[1])
 }
 
-/** 校验 6 套核心 CLI 入口与 `SUBCOMMAND_META` 的分阶段对拍一致性。 */
+/** 校验 SUBCOMMAND_META 全部 6 套工具的子命令必现于对应 kit/skills/dev-<name>/SKILL.md（非连字符词边界）。 */
+export function evaluateSkillSubcommandCoverage(ROOT = DEFAULT_ROOT) {
+  const failures = []
+  let covered = 0
+  let total = 0
+
+  for (const [toolKey, meta] of Object.entries(SUBCOMMAND_META)) {
+    const skillRel = meta.file.replace(/\/scripts\/[^/]+$/, '/SKILL.md')
+    const abs = join(ROOT, skillRel)
+    const expected = subcommandNamesFor(toolKey)
+    total += expected.length
+    if (!existsSync(abs)) {
+      failures.push(`${toolKey}（${skillRel}）：缺少对应 SKILL.md，无法核对子命令覆盖`)
+      continue
+    }
+    const text = readFileSync(abs, 'utf8').replace(/\r\n/g, '\n')
+    const missing = []
+    for (const cmd of expected) {
+      const escaped = cmd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const re = new RegExp(`(?<![a-z0-9-])${escaped}(?![a-z0-9-])`)
+      if (re.test(text)) covered += 1
+      else missing.push(cmd)
+    }
+    if (missing.length > 0) {
+      failures.push(`${toolKey}（${skillRel}）缺少 SUBCOMMAND_META 已注册子命令：missing=[${missing.join(',')}]`)
+    }
+  }
+
+  return {
+    ok: failures.length === 0,
+    failures,
+    covered,
+    total,
+    note: `skill-md(${covered}/${total})`,
+  }
+}
+
+/** 校验 6 套核心 CLI 入口与 `SUBCOMMAND_META` 的分阶段对拍一致性（含 SKILL.md 子命令覆盖）。 */
 export function evaluateSubcommandParity(ROOT = DEFAULT_ROOT) {
   const failures = []
   const notes = []
@@ -187,6 +224,10 @@ export function evaluateSubcommandParity(ROOT = DEFAULT_ROOT) {
       notes.push(`${toolKey}(full:${expected.length})`)
     }
   }
+
+  const skillCov = evaluateSkillSubcommandCoverage(ROOT)
+  failures.push(...skillCov.failures)
+  notes.push(skillCov.note)
 
   return { ok: failures.length === 0, failures, notes }
 }

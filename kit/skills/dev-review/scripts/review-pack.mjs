@@ -77,6 +77,7 @@ function printHelp() {
     '  --phase <fail|restore>        Phase for check-fault (fail = injected red test; restore = clean green check)',
     '  --cmd <command>               Repeatable verification command for check-empirical / check-fault',
     '  --reset-review-slot           Clean dirty Tier 2 review worktree before syncing HEAD (without --include-diff)',
+    '  --escalate                    Explicitly escalate local/exploratory failure into a tracked issue',
     '  --json                        Emit machine-readable JSON',
     '',
     'Record / Override Options:',
@@ -86,7 +87,7 @@ function printHelp() {
     '  [--rebut-accepted <idOrFp>...] [--resolved <idOrFp>...] [--fault-injection <text>] [--summary <text>] [--note <text> | --note-file <path>] [--comment <text>]',
     '  [--enforce-gates] [--no-enforce-gates] [--evidence <text>] [--artifact <path>]... [--e2e-evidence <text>] [--visual-blocked-reason <text>] [--visual-checked] [--visual-evidence <text>] [--no-escalate --reason <text>] [--human-approved] [--reason <text>]',
     '',
-    `Exit Codes: 0=ok, 1=error, 2=usage/self-review, ${EXIT.FACT}=BLOCKED_EMPIRICAL_FIRST/DIRTY_RESIDUE/UNTRUSTED_HAZARD, ${EXIT.HUMAN}=STOP_LOSS_ESCALATE`,
+    `Exit Codes: 0=ok, 1=error, 2=usage, ${EXIT.FACT}=BLOCKED_EMPIRICAL_FIRST/DIRTY_RESIDUE/UNTRUSTED_HAZARD, ${EXIT.HUMAN}=STOP_LOSS_ESCALATE`,
     '',
   ].join('\n'))
 }

@@ -73,7 +73,7 @@ export const DARK_BASELINE = Object.freeze({
     'reconcile', 'rule', 'title',
   ]),
   '审查入口': Object.freeze([
-    'agent', 'criteria-status', 'escalate', 'external-pr', 'issue', 'review-token', 'reviewer-id', 'verdict',
+    'agent', 'criteria-status', 'external-pr', 'issue', 'review-token', 'reviewer-id', 'verdict',
   ]),
   '改码入口': Object.freeze([]),
   '定位入口': Object.freeze([]),

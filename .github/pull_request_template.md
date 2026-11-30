@@ -27,7 +27,7 @@
 
 ## 合并授权
 
-独立审查 `fail` 为空时由**审查者直接合**（`reviewerId ∉ implementers[]`；命中 `high` / `one-way` / `Case >= 4` 须独立上下文加故障注入）；`contributor-fork` 禁止自合，由上游维护者/独立审查合入；若 `AGENTS.md`「## 取舍」设 `merge-authority: human`，仅出具通过结论交人类合入；**弱化门禁必须人点头**；发版、改可见性与改写历史永不自动。
+独立审查 `fail` 为空且 CI 绿灯时由通过审查的独立**审查者直接合**（`flow.mjs merge --agent <reviewerId>`，`reviewerId ∉ implementers[]`，严禁实施者自合，主调度只调度验收、不改源码、不代提不代合；命中 `high` / `one-way` / `Case >= 4` 须独立上下文加故障注入）；`contributor-fork` 禁止自合，由上游维护者/独立审查合入；若 `AGENTS.md`「## 取舍」设 `merge-authority: human`，仅出具通过结论交人类合入；**弱化门禁必须人点头**；发版、改可见性与改写历史永不自动。
 
 ## 独立审查与故障注入
 

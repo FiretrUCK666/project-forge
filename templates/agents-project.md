@@ -177,7 +177,7 @@ do-not-edit: {{PROFILE_DO_NOT_EDIT}}
   还没有远端时按 `local-only` 走本地分支与 `--detach` 试合推进主干；高风险/`one-way` 须独立审查，提案走 `flow.mjs intake`。
 <!-- project-forge: endif -->
 
-- **第二步：分流与三轴正交双环**——主调度不改源码、不代提合入单；`flow.mjs next` / `doc-plan.mjs triage` 路由：
+- **第二步：分流与三轴正交双环**——主调度不改源码、不代提不代合；`flow.mjs next` / `doc-plan.mjs triage` 路由：
 
   | 档位 | 特征 | 文档与动作 |
   | --- | --- | --- |
@@ -193,7 +193,7 @@ do-not-edit: {{PROFILE_DO_NOT_EDIT}}
 
 <!-- project-forge: if has-remote -->
 - **第四步：认领与同步**——谁改谁跑 `claim` -> `finalize` -> `verify`（前置 `edit-gate --final`）-> `submit --agent <id>`（禁协调/审查者代提，外部 PR 先扫高危）。
-- **第五步：审查与合并**——**独立审查通过（`reviewPassedHead === HEAD`）后由审查者直接合**（A3 允许调度者 `flow.mjs merge`，禁实施者自合；高风险须故障注入；**仅弱化门禁须人点头**，退出码 4；保守仓写 `merge-authority: human`；fork 禁自合）。
+- **第五步：审查与合并**——**独立审查通过（`reviewPassedHead === HEAD`）且 CI 绿灯后由审查者直接合**（`flow.mjs merge --agent <id>`，禁自合与调度代合；高风险须故障注入；**仅弱化门禁须人点头**，退出码 4；保守仓写 `merge-authority: human`；fork 禁自合）。
 - **第六步：合并收尾与平台防乱码**——固定 7 步，顺序不能调：
   1. **把要写的东西写完，并纳入这次 PR**：Todo 完成记录与勾选归档进 `docs/archive/todo/`、`docs/specs/` 标 `implemented`、随同分支提交；
   2. 合并 PR（不勾选自动删分支）；
@@ -210,7 +210,7 @@ do-not-edit: {{PROFILE_DO_NOT_EDIT}}
 <!-- project-forge: endif -->
 <!-- project-forge: if no-remote -->
 - **第四步：认领与归档**——谁改谁跑 `claim`/`finalize`/`verify`/`submit`。
-- **第五步：审查与试合**——**独立审查通过后由审查者直接合**（经 `--detach` 试合推进 `{{DEFAULT_BRANCH}}`，A3 允许调度者执行，禁实施者自合；仅弱化门禁或 `merge-authority: human` 须人确认）。
+- **第五步：审查与试合**——**独立审查通过后由审查者直接合**（经 `--detach` 试合推进 `{{DEFAULT_BRANCH}}`，禁实施者自合、主调度不代合；仅弱化门禁或 `merge-authority: human` 须人确认）。
 - **第六步：收尾清理**——`git switch {{DEFAULT_BRANCH}}` 核对干净状态并列清单，**问到人点头才删**（`flow.mjs cleanup --confirm --preview-hash <hash>`）。
 - **日常到此为止**：本地合入 `{{DEFAULT_BRANCH}}` 即终点，发版须人明令。
 - **同步不变量**：本节改动须与协作判据同提交对齐；指路只用标题名。

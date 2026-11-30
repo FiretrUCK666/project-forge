@@ -78,7 +78,7 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 - **沙箱双环、多会话并发雷达与主干隔离**：有提交历史的仓库严守主干干净——可逆迭代先入 `.worktrees/sandbox-*` 高频试错（内环实证标 `inner: true` 由外环硬拒防偷渡），拍板后 `promote` 按真实 `git diff` 确定性晋升；多独立会话通过 Per-Topic 独立原子锁文件（含 `deadEnds[]` 已证伪死路）与只读 `concurrencyRadar` 写域雷达并行防冲突，跨模块/单向门走 `.worktrees/impl-*` 规划评审并按依赖分波并行。
 - **禁止自审与 6 锁防死循环**：方案评审与代码审查均禁止自己审查自己；第 2 轮起全历史换人，最多 3 轮硬停损，并由同 SHA 防空转、回执绑定等 6 把锁收敛。
 - **复发 2 次下沉成规则**：同一类问题出现第 2 次，不再只靠文档提醒，由 `dev-govern` 自动复盘并下沉为结构约束或静态检查。
-- **老仓无损接入、多托管平台与人握不可逆开关**：保留原有 `README.md`、架构文档、CI 与自有技能，支持 GitHub、多类主流及自建/内网 Git 托管平台（内置 5 套原生 API 协议方言与 10 键能力矩阵）、`generic-git` 与纯本地仓库，并带共享依赖池与低占并行调度。日常操作按**能不能撤回**分档：推自己的分支、开 PR/MR 随时可撤；合并默认分支、发版、改历史与**弱化门禁**必须人点头，永不自动强推；独立审查全部通过后由审查者直接合入。
+- **老仓无损接入、多托管平台与人握不可逆开关**：保留原有 `README.md`、架构文档、CI 与自有技能，支持 GitHub、多类主流及自建/内网 Git 托管平台（内置 5 套原生 API 协议方言与 10 键能力矩阵）、`generic-git` 与纯本地仓库，并带共享依赖池与低占并行调度。日常操作按**能不能撤回**分档：推自己的分支、开 PR/MR 随时可撤；独立审查全部通过且 CI 绿灯后由通过审查的独立审查者本人直接合入（严禁实施者自合，主调度不代提不代合）；发版、改历史与**弱化门禁**（或声明 `merge-authority: human` 时）必须人点头，永不自动强推。
 
 ## 流程和日常怎么用
 
@@ -105,7 +105,7 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
   <img src="assets/readme/architecture.svg" alt="主干 main 与隔离工作树拓扑：.worktrees/impl 运行 explore、plan、edit、flow，经 .worktrees/review 由 dev-review 独立审查合入，外环由 dev-verify-tools、dev-iterate 与 dev-govern 支撑" width="100%">
 </p>
 
-平时不需要背命令，直接把需求或 Issue / PR 链接发给 AI，`AGENTS.md` 会自动分档推进：
+平时不需要背命令，直接把需求或 Issue / PR / 里程碑链接发给 AI，`AGENTS.md` 会自动分档推进：
 
 | 日常情景 | 你可以直接这么说 | 实际走哪几步 |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 | **L1 入口契约** | `AGENTS.md` | 每次会话自动读的薄契约：意图路由、命令、协作与联动表（建议 `< 24KB`，上限 `30KB`） |
 | **L2 系统架构** | `docs/TDD.md` | 模块边界、主流程图表与关键不变量，静态检查校对真实路径 |
 | **L3 机读索引与多图 Studio** | `docs/feature-map.json` + `docs/architecture-map.html` | `v1/v2` 分层域拓扑、零 Token 静态证据驱动的 10 类纯矢量 SVG Studio 图谱（两级通用角色微图标与图例筛选、Figma 级跨平台画布手势与 `rAF` 阻尼相机、按需懒渲染、`< 180 KB`、Semantic Passport 与 `.svg`/`2x .png` 导出，`no-architecture-html` 可关闭） |
-| **规划、活简报与归档** | `docs/{prd,specs,todo}/` → `docs/archive/` | 冻结 `C1..Cn` 验收标准，Case 3/4 规划同步在仓外投影模块化 Living Visual Brief（全链路单源刷新与 5 里程碑 `[SHOW USER]` 提醒、双通道正交四态、3-dot PR 差分、`?from=` 父子简报串跳、原型增删与 Critique 自动刷新），提 PR 前 `git mv` 成对归档 |
+| **规划、活简报与归档** | `docs/{prd,specs,todo}/` → `docs/archive/` | 冻结 `C1..Cn` 验收标准，Case 3/4 规划同步在仓外投影模块化 Living Visual Brief（全链路单源刷新与 5 里程碑 `[SHOW USER]` 提醒、双通道正交四态、3-dot PR 差分、`?from=` 父子简报串跳、宿主中立原型增删与 Critique 自动刷新），提 PR 前 `git mv` 成对归档 |
 
 ## 八个本地研发技能
 
@@ -189,7 +189,7 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 | --- | --- |
 | `node scripts/survey.mjs <目录>` | 只读盘点结构、文档、远端拓扑与鉴权状态 |
 | `node scripts/backup.mjs create <目录>` | 在仓外创建增量 `.zip` 快照（支持 `list` / `restore`） |
-| `scripts/zip.mjs` | 纯内置 `node:zlib` zip 读写库 |
+| `scripts/zip.mjs` | 纯内置 `node:zlib` zip 读写库，由 `backup.mjs` 与 `update.mjs` 共用 |
 | `node scripts/equip.mjs <目录>` | 统一装配或无损刷新 `.agents/skills/`（支持 `--check`、`--adopt-custom`、`--restore`、`--bootstrap-empty`） |
 | `node scripts/compose-agents.mjs <目录>` | 生成或无损刷新 `AGENTS.md`（建议 `< 24KB`，上限 `<= 30KB`） |
 | `node scripts/equip-ci.mjs <目录>` | 按勘察事实生成 CI 工作流或配置分支保护 |

@@ -57,12 +57,7 @@
 ## 六、版本节点与发布说明
 
 - **日常合并即终点，不随手发版**；只有人明确说要发版时才按 `RELEASING.md` 执行。
-- **发版策略 5 选 1**：
-  1. **不配置发版流水线**（内部/实验或本地工具）；
-  2. **沿用已有工具**（检测到 `.changeset/`、`release-please-config.json`、`.releaserc*`、`.goreleaser*` 时直接 `preserve`，并在 `AGENTS.md` 对齐该工具实际流转）；
-  3. **纯手动发版**（按需人工运行 `gh release create`）；
-  4. **Tag 触发自动发布页（默认零额外 Secret 路线）**：使用 `templates/ci-release.yml` 监听标签并读取默认分支说明，**默认直接使用内置 `GITHUB_TOKEN` + `permissions: contents: write`，无需额外建个人密钥**；
-  5. **联动下游或推送包仓库（按需增强路线）**：仅当发版后须触发下游工作流、回写受保护分支或发布制品库时，才引导配置最小权限 Fine-grained PAT 写入仓库 Secrets（`RELEASE_TOKEN`）或生态 OIDC 可信发布（免长期静态 Secret）。
+- **发版策略 5 选 1**：详见 `references/publish.md`「一、该不该发」（默认使用内置 `GITHUB_TOKEN` 零额外 Secret 路线；仅联动下游工作流或发布制品库时按需配 `RELEASE_TOKEN` 或 OIDC）。
 - 严格次序：先提交并推送发布说明 `docs/release-notes/<标签>.md`（骨架见 `templates/release-notes.md`）或 `CHANGELOG.md` 对应节至默认分支，再打标签推送。
 
 ## 七、持续集成

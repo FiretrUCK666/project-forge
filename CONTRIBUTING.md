@@ -50,9 +50,7 @@ fork 落后于正本时，在自己 fork 的页面上点 **Sync fork** 更新即
 **维护者也不会随手发版。** 一次改动合进主干就是终点；打标签、建发布页要单独决定。
 所以你的改动合了之后，不必追问「什么时候发版」——它会在某一次真正发版时出现在说明里。
 
-**合并由独立审查收尾，不由你我自己拍。** 审查通过之后，由那个审查者直接合并——它拿到了冻结的
-验收标准、你的 diff、门禁原始输出，并且亲手做过一次故障注入。人的手不参与代码判断：把合并递给人，
-实际发生的是「点一下同意」，只增加等待，不增加判断。
+**合并由独立审查收尾，不由你我自己拍。** 独立审查通过（`reviewPassedHead === HEAD`）且 CI 绿灯后，由通过审查的独立审查者本人直接执行 `flow.mjs merge --agent <reviewerId>` 合并（严禁实施者自合，主调度只调度验收、不改源码、不代提不代合）——它拿到了冻结的验收标准、你的 diff、门禁原始输出，并且亲手做过一次故障注入。人的手不参与代码判断：把合并递给人，实际发生的是「点一下同意」，只增加等待，不增加判断。
 
 **唯一会转给人点头的，是弱化门禁的改动**：删测试、放宽断言、加跳过标记、把检查改成警告、改松 CI。
 别的改动做错了，下一次门禁会红；这一类做错了，以后每一次都不会红，而它看起来只是「构建绿了」。
@@ -96,7 +94,13 @@ node scripts/equip.mjs . --check        # 核对 kit/skills 与本仓 .agents/sk
 
 ## 提交前门禁
 
-改完必须**全绿才算完成**。核心五条与 `AGENTS.md` 的「环境与构建验证」一节一致，再加上缺口覆盖与内置 Skill 同步检查：
+改完必须**全绿才算完成**。合入前首选一键汇聚入口（从 `.github/workflows/check.yml` 单源派生全链路门禁并按 CPU 预算分阶段执行）：
+
+```sh
+node scripts/dev/merge-gate.mjs                             # 一键跑全量门禁（含 preflight、fixtures、bench、e2e 与故障注入）
+```
+
+需要按项单独排查时，可分别运行与 `AGENTS.md`「环境与构建验证」一致的各项检查：
 
 ```sh
 node scripts/dev/preflight.mjs                              # 结构 + 引用 + 模板 + 自举 + 端到端冒烟
@@ -104,7 +108,6 @@ node scripts/dev/gap-coverage.mjs                           # survey 缺口与 r
 node scripts/dev/fixtures.mjs                               # 行为断言：造临时项目实跑，正反双向
 node scripts/dev/bench.mjs                                  # 核心命令与快照性能基准
 node scripts/dev/e2e-zip-harness.mjs                        # 真包解压 E2E 沙盒全链路实证
-node scripts/dev/verify-injections.mjs --jobs 4             # 故障注入门禁防空转复验（并发分片）
 node scripts/compose-agents.mjs . --check                   # 本仓库契约：标记成对、无未填占位、体积 <= 30KB
 node scripts/equip.mjs . --check                            # kit/skills 与本仓 .agents/skills 字节级一致
 node scripts/sync-toc.mjs README.md README.en.md --check     # 双语 README 的目录同步
@@ -121,7 +124,7 @@ git archive --format=tar HEAD | tar -t > package-list.txt && node scripts/dev/pr
 **动了判定逻辑时，还要再跑一次故障注入复验**：
 
 ```sh
-node scripts/dev/verify-injections.mjs   # 逐条拆掉判据，确认对应断言真的变红，再还原确认变绿
+node scripts/dev/verify-injections.mjs --jobs 4             # 逐条拆掉判据，确认对应断言真的变红，再还原确认变绿
 ```
 
 它和前面几条不是一回事。前面几条回答「现在是不是绿的」，这一条回答**「绿是不是真的」**——

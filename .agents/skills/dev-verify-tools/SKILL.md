@@ -58,5 +58,5 @@ node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" run [--changed |
 # 4. 场景 3（体检清理与全景架构图渲染）：检查拓扑/僵尸引用/漂移/盲区，确认后清理，或渲染/核验 docs/architecture-map.html
 node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" audit [--base main] --json
 node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" clean [--confirm] [--prune-zombies] [--prune-scratch] --json
-node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" render [--check] [--out "<relPath>"] --json
+node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" render [--check] [--telemetry-spans "<path>"] [--out "<relPath>"] --json
 ```

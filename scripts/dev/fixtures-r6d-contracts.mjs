@@ -253,9 +253,11 @@ export function registerR6dContractsCases(cases) {
     if (!iterateSkill.includes('--no-escalate') || !iterateSkill.includes('--escalate')) {
       return 'kit/skills/dev-iterate/SKILL.md 未同步 --escalate / --no-escalate 参数'
     }
-    // A3: 独立审查通过后允许独立审查者或调度者 merge
-    if (!/审查者或调度者/.test(collabRef) || !/审查者或调度者/.test(reviewSkill)) {
-      return 'references/collaboration.md 或 dev-review/SKILL.md 未同步 A3（允许独立审查者或调度者 merge）'
+    // 三权分立合入：独立审查通过且 CI 绿灯后由独立审查者直接 merge（严禁残留「审查者或调度者 / 允许调度者」）
+    if (!/独立审查者(?:本人)?(?:直接合|运行 `flow\.mjs merge)/.test(collabRef)
+      || !/独立审查者(?:本人)?\*\*运行 `flow\.mjs merge/.test(reviewSkill)
+      || /审查者或调度者|允许调度者/.test(collabRef + reviewSkill)) {
+      return 'references/collaboration.md 或 dev-review/SKILL.md 未对齐三权分立独立审查者直合口径或仍残留旧口径'
     }
     // 外部调研松绑：不得再有 S1/S2 或 dev-plan 一刀切禁令
     if (/严禁调用网页搜索\/抓取工具/.test(skill + surveyRef) || /严禁未经用户要求擅自调用外部/.test(planSkill)) {

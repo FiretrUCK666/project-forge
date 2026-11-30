@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-11-30T05:03:47.029Z",
+  "installedAt": "2026-11-30T06:15:49.413Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "23a2483d848efd275ce8d8e54c0039cfffd12c9743cf37272e9ebd89e8f7659d"
@@ -10,7 +10,7 @@
       "sha256": "669a186e3411b76897774359f65906c21829a69838a5a10e5a458e7a481c12d3"
     },
     "dev-explore/SKILL.md": {
-      "sha256": "c5e9c7b673fbe5d86d593657ab88774c61e45f51765d0115b2ae9761155aa1e9"
+      "sha256": "eb2ca17ea37ca610fffa879420a08c1a0215eff126b7d9be5e65cff59dfc5960"
     },
     "dev-explore/scripts/doc-locate.mjs": {
       "sha256": "c2894951df52683ecbb5e0381a40f97c4bbe16937457c2636c477a75b8d5ae5c"
@@ -22,7 +22,7 @@
       "sha256": "eb4e9c80b21ee58f2e21954c514666aa2a40e13383fabd6464d4b3fadc8c1f3e"
     },
     "dev-flow/SKILL.md": {
-      "sha256": "589d332666dc4b51775226f513bf9ac76bbc51230213c041b531b824870e3d1d"
+      "sha256": "5f5c9f58f72de385cffd63284d4c40ad6a10bcb39d11f43b195b55a0ed82bd50"
     },
     "dev-flow/scripts/flow-batch.mjs": {
       "sha256": "9814c35163ab69c8d191f437ef88ce9cbecffd5c94420e652a90fd903b2a3ef8"
@@ -94,7 +94,7 @@
       "sha256": "1c0a5cd4d8829f39ce4f97bba100d0fc7636bfaf668ab8a6ce47362472df7904"
     },
     "dev-govern/SKILL.md": {
-      "sha256": "fb2305f4393eb1c1ca7bd2ddca9b112ae3af6eb5713cda8649bd75994172aef7"
+      "sha256": "b4d22816930dd6798e5a5286fbbf7cf823f26e8d4f6f8a37ed1ce98b7900533e"
     },
     "dev-govern/scripts/govern-audit.mjs": {
       "sha256": "f2c3fc53301ef7387d256b1db055205b3ca7a39ef26d175fdf05fbec434c39f4"
@@ -139,7 +139,7 @@
       "sha256": "b2351af5e3d7a60f4fa0cfb23ebe882d15e7e024822c9f739e66cd59d3d3dd56"
     },
     "dev-plan/SKILL.md": {
-      "sha256": "3b1ae7db915d9078806cfc1e3266e2b8cd50569ec6ce7cbbcb2e13b53451715b"
+      "sha256": "9540757094dc33396c98d82865fc2b6218aa5e873fffed53776c1518cb5bf68d"
     },
     "dev-plan/scripts/doc-audit-helpers.mjs": {
       "sha256": "d7ca041764d3a92d04e97d5b0d116cbeacb167f0bd98f140e5de34d5322e05ce"
@@ -163,7 +163,7 @@
       "sha256": "9fd8fc8e50f3bcf790dc76d2874ba490eb81df463fdd5d068a5661072123a88e"
     },
     "dev-review/SKILL.md": {
-      "sha256": "7a1e7b99fc375dd93f255aaab589e18616ef99d141d0e931bfe21ac3b89cb283"
+      "sha256": "a26b55974f638581fe812ece987c9604c8ee03bbcb8c59c73de07c4c7485de28"
     },
     "dev-review/scripts/review-context.mjs": {
       "sha256": "f9bb11b159a6cca104515e345df153b0661df6fbf9fd16c21efd807c22f816da"
@@ -187,7 +187,7 @@
       "sha256": "1815f76b7aae077235273d1d674a1861cd23d0bd0265ca98cbb171a636a26cd5"
     },
     "dev-review/scripts/review-pack.mjs": {
-      "sha256": "6577c83a8fb62ec87af79c8339dfd06f0a8148edd0f3b04e0097cbb1c8d6e7d6"
+      "sha256": "f691eb6dcd23c77a481acf2d8397be90dc15c6984b01191d15f372dbd659794e"
     },
     "dev-review/scripts/review-pr.mjs": {
       "sha256": "1d75a5641514f913923cd41b378c5c785efd1e9da9ef8275f383103a62152e97"
@@ -196,7 +196,7 @@
       "sha256": "7fd518f21ec3ed173e7cf78d93b3f67ace22d79a34615898937c942889d9d3c5"
     },
     "dev-verify-tools/SKILL.md": {
-      "sha256": "174939a73c178bc04396f16026728e1b700ca11833fd468c0f58e00001f53418"
+      "sha256": "740217fcdd3ab96336b09c7284b54f7f8afdb8bc1c7ef86bebade21656f61c43"
     },
     "dev-verify-tools/scripts/verify-tools-audit.mjs": {
       "sha256": "550dcb4ce06ca3ab168aa1261b3a0a83d010647178170149d91f54d32eabe178"
@@ -316,7 +316,7 @@
       "sha256": "e71830d12e709d5fa3a29ab484d7ccb0f2b7d427dbc353b6d7874ad6ad988a48"
     },
     "lib/exit-codes.mjs": {
-      "sha256": "9084497d55078e683c656cbc4765d5dc0a31669fadea4303cc75e11c9211344b"
+      "sha256": "03bad04c94fd343086cf65850bf8635faf6a098214c671756aa6d402c2acd293"
     },
     "lib/feature-map-cluster.mjs": {
       "sha256": "f9bd5e1186e2808fc6e741547c300088232b6dbd45728f406614d26ac989a6f1"
@@ -655,7 +655,7 @@
       "sha256": "578b725cbb0627ac7eb0409f7e6554e01905f0cde1e14043b192452aefedbf57"
     },
     "构建与验证": {
-      "sha256": "3bcf181f8e59847ca0ac4898914ef555b218da1d0ac446fd4592b18d90aa9deb"
+      "sha256": "3aea807060e8b6904c866a9eedcda3c599f0ddef5e6ec0f5ff6fb529b2c0f74d"
     },
     "修改守则": {
       "sha256": "5b65fbef27abf994969b1115fb6551f6a7500491ee47c0973c1f09cf12327265"
@@ -667,7 +667,7 @@
       "sha256": "3bcb983a935561c5fc80da27e2130d43a0ce570831028965ba875d3e9f148eb3"
     },
     "日常协作与风险分流": {
-      "sha256": "b6b4cb90370d0bf627e5309aad2c29a0b87bdcd79cfe09c4bb6d610899652726"
+      "sha256": "25a6fd75d4bae9bece63e1e429fc00c25bedb89c407ea8db9d6174b72ed90355"
     },
     "高风险路径": {
       "sha256": "dbbdcc6e8b3c8c2b87e4695c98c628a57c0e4c8c6f4cfb6297ab1176d2492cc9"

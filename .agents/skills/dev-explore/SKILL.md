@@ -47,8 +47,8 @@ metadata:
 ## 脚本命令（只读）
 
 ```sh
-# 1. 文档与符号零写入按需定位（支持 --list 仅列出可索引文档与路径）
-node ".agents/skills/dev-explore/scripts/doc-locate.mjs" --query "<关键词>" [--scope docs|src|all] [--kind prd|spec|todo|adr|doc|code] [--limit 5] [--budget-lines 220] [--json]
+# 1. 文档与符号零写入按需定位（支持 --list 仅列出可索引文档与路径，--topic 回写仓外简报锚点）
+node ".agents/skills/dev-explore/scripts/doc-locate.mjs" --query "<关键词>" [--scope docs|src|all] [--kind prd|spec|todo|adr|doc|code] [--topic <id>] [--limit 5] [--budget-lines 220] [--json]
 node ".agents/skills/dev-explore/scripts/doc-locate.mjs" --list [--scope docs|src|all] [--kind <kind>] [--json]
 
 # 2. 按文件与 Markdown 标题节精确切片（跳过代码围栏内 # 注释，兼容无头文档）

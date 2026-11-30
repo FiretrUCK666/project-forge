@@ -132,7 +132,7 @@ git archive --format=tar -o "$TMPDIR/pf-pkg.tar" HEAD && tar -tf "$TMPDIR/pf-pkg
 node scripts/dev/verify-injections.mjs --jobs 4
 ```
 
-**形式门禁通过且真实运行/E2E 观察达标（改运行态且 `smoke-verify` 非 `none` 须跑通并附 `--e2e-evidence`；UI 须走通交互核浅深色图；异常自动脱敏建单）才算做完**——无实证不得声称「已验证」。
+**形式门禁通过且真实运行/E2E 达标（`smoke-verify` 非 `none` 须跑通并附 `--e2e-evidence`；UI 核交互与浅深色图）才算完成**——无实证不得声称「已验证」。
 <!-- project-forge: end 构建与验证 -->
 
 <!-- project-forge: begin 修改守则 -->
@@ -174,7 +174,7 @@ node scripts/dev/verify-injections.mjs --jobs 4
 - **第一步：身份与团队协同**——
   先核对远端与源仓库，按写权分 `maintainer`/`contributor-fork`/`clone-readonly`/`generic-git`（禁直推主干）。多协作者团队先 `flow.mjs inspect --probe-auth` 验写权，`flow.mjs claim` 防撞车（接管 `--takeover --reason`），守 `CODEOWNERS`/互审；入站走 `flow.mjs intake`。
 
-- **第二步：分流与三轴正交双环**——主调度不改源码、不代提合入单；`flow.mjs next` / `doc-plan.mjs triage` 路由：
+- **第二步：分流与三轴正交双环**——主调度不改源码、不代提不代合；`flow.mjs next` / `doc-plan.mjs triage` 路由：
 
   | 档位 | 特征 | 文档与动作 |
   | --- | --- | --- |
@@ -189,7 +189,7 @@ node scripts/dev/verify-injections.mjs --jobs 4
 - **第三步：沙箱双环与 Worktree 隔离**——`commits > 0` 的 `Case >= 2` 禁脏主仓开工：可逆探索用 `flow.mjs start --sandbox`（隔离沙箱不污染主仓、内环 `inner: true`），拍板后 `flow.mjs promote` 按真实差分路由；外环经 `flow.mjs start` 隔离 worktree，改后经 `edit-gate` 与 `review-pack`，卸前 `worktree-deps.mjs` 解绑依赖。
 
 - **第四步：认领与同步**——谁改谁跑 `claim` -> `finalize` -> `verify`（前置 `edit-gate --final`）-> `submit --agent <id>`（禁协调/审查者代提，外部 PR 先扫高危）。
-- **第五步：审查与合并**——**独立审查通过（`reviewPassedHead === HEAD`）后由审查者直接合**（A3 允许调度者 `flow.mjs merge`，禁实施者自合；高风险须故障注入；**仅弱化门禁须人点头**，退出码 4；保守仓写 `merge-authority: human`；fork 禁自合）。
+- **第五步：审查与合并**——**独立审查通过（`reviewPassedHead === HEAD`）且 CI 绿灯后由审查者直接合**（`flow.mjs merge --agent <id>`，禁自合与调度代合；高风险须故障注入；**仅弱化门禁须人点头**，退出码 4；保守仓写 `merge-authority: human`；fork 禁自合）。
 - **第六步：合并收尾与平台防乱码**——固定 7 步，顺序不能调：
   1. **把要写的东西写完，并纳入这次 PR**：Todo 完成记录与勾选归档进 `docs/archive/todo/`、`docs/specs/` 标 `implemented`、随同分支提交；
   2. 合并 PR（不勾选自动删分支）；

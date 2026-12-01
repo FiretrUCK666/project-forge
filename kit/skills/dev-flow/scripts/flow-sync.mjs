@@ -17,7 +17,7 @@ import { detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrit
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { checkStackedParentMerged } from '../../lib/task-graph.mjs'
 import { resolveEffectiveBaseSha } from '../../lib/workflow-policy.mjs'
-import { buildTargetRepoContext } from './flow-inspect.mjs'
+import { buildTargetRepoContext } from './flow-context.mjs'
 import { reconcileWorktreeDeps } from '../../lib/worktree-dep-pool.mjs'
 import { mountSharedDeps, unmountSharedDeps } from './worktree-deps.mjs'
 

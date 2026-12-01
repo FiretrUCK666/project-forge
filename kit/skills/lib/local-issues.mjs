@@ -10,7 +10,6 @@ import { EXIT } from './exit-codes.mjs'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { buildClaimComments, formatAttribution } from './doc-comments.mjs'
 import { resolveFlowStateRoot, withFileLock, writeJsonAtomic } from './git.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 import { computeWriteBackFingerprint, parseBodyRelations, parsePfStateTags } from './github-parse.mjs'
@@ -385,6 +384,7 @@ export async function claimLocalIssue({
   const cleanAgent = String(agent ?? actor ?? '').trim()
   const cleanAccount = String(account ?? '').trim()
   const ownerKey = cleanAgent || cleanAccount
+  const { buildClaimComments, formatAttribution } = await import('./doc-comments.mjs')
   return mutateLocalIssue(mainRoot, gitDir, number, (item) => {
     const assignees = Array.isArray(item.assignees) ? item.assignees : []
     const currentOwner = assignees[0] ?? null
@@ -494,6 +494,7 @@ export async function releaseLocalIssue({
   const cleanAgent = String(agent ?? actor ?? '').trim()
   const cleanAccount = String(account ?? '').trim()
   const ownerKey = cleanAgent || cleanAccount
+  const { buildClaimComments, formatAttribution } = await import('./doc-comments.mjs')
   return mutateLocalIssue(mainRoot, gitDir, number, (item) => {
     const prev = Array.isArray(item.assignees) ? item.assignees : []
     item.assignees = ownerKey ? prev.filter((a) => a !== ownerKey) : []

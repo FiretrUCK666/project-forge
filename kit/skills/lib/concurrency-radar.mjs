@@ -253,6 +253,7 @@ export function projectConcurrencyRadar(mainRoot, {
   currentWriteScope = [],
   baseBranch = null,
   baseSha = null,
+  ledgers = null,
 } = {}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
   const curWork = currentWorkRoot ? resolve(String(currentWorkRoot)) : null
@@ -261,7 +262,7 @@ export function projectConcurrencyRadar(mainRoot, {
 
   let allLedgers = []
   try {
-    allLedgers = listTaskLedgers(effMain, { includeTerminal: false }) ?? []
+    allLedgers = Array.isArray(ledgers) ? ledgers : (listTaskLedgers(effMain, { includeTerminal: false }) ?? [])
   } catch {
     allLedgers = []
     gitInfo.degradedReasons.push('ledger-read-error')

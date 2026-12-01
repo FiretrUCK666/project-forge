@@ -34,7 +34,7 @@ import {
   readVerificationEvidence, redactDiagnosticText, resolveEffectiveBaseSha, resolveReadablePrTitleWithSource,
   runLowRiskDocStaticCheck, validateVerificationEvidence, verificationEvidencePath,
 } from '../../lib/workflow-policy.mjs'
-import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
+import { buildTargetRepoContext, getChangedFiles } from './flow-context.mjs'
 import { handleFinalize } from './flow-lifecycle-finalize.mjs'
 import { guardSandboxPreSubmitOrFinalize, resolveSandboxVerifyMode } from './flow-sandbox.mjs'
 import { runVerifyFastPath } from './flow-verify-fastpath.mjs'

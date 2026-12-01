@@ -8,7 +8,7 @@ import { basename, join } from 'node:path'
 
 import { quoteCliArg } from './cli.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
-import { discoverContextDocs, locateTopSlicesForPaths } from './doc-locator.mjs'
+import { locateTopSlicesForPaths } from './doc-locator.mjs'
 import { matchFeatureMapForPaths, readFeatureMapStatus, sliceFeatureMapContext } from './feature-map.mjs'
 import { canonicalPath, readTextSafe } from './git.mjs'
 import { normRel, uniqStrings } from './git-core.mjs'
@@ -108,7 +108,7 @@ function scoreEvergreenPriority(doc, normPaths, kwTokens) {
 export function buildContextBrief(repoRoot, {
   paths = [], keywords = [], excludeFiles = [], limit = 3, budgetLines = 48,
   maxEvergreenDocs = 4, maxHeadings = 10, maxDomains = 6, maxNeighbors = 6,
-  maxFlows = 6, role = 'implementer', profile = null,
+  maxFlows = 6, role = 'implementer', profile = null, knownClean = false,
 } = {}) {
   if (!repoRoot) return emptyBrief()
   let root
@@ -135,6 +135,9 @@ export function buildContextBrief(repoRoot, {
     for (const u of ev?.docGraph?.unaccountedDocs ?? []) addEvergreen(u?.path, 'unaccounted', u.stem ?? '', u.stem ?? '')
     const dg = ev?.docGraph
     if (dg) {
+      for (const ent of dg.accounted?.entry ?? []) {
+        if (/\/agents\.md$/i.test(ent?.path ?? '')) addEvergreen(ent.path, 'sub-agents', 'agents', 'agents')
+      }
       docGraphSummary = {
         entryCount: dg.accounted.entry.length, authorityCount: dg.accounted.registeredAuthority.length,
         unaccountedCount: dg.accounted.unaccounted.length,
@@ -145,9 +148,6 @@ export function buildContextBrief(repoRoot, {
         redirectChainsCount: (dg.redirectChains ?? []).length, orphansCount: (dg.orphans ?? []).length,
       }
     }
-  } catch { /* Fail-Soft */ }
-  try {
-    for (const sub of discoverContextDocs(root)?.subAgents ?? []) addEvergreen(sub?.file, 'sub-agents', 'agents', 'agents')
   } catch { /* Fail-Soft */ }
 
   const sortedEvergreen = [...byPath.values()].sort((a, b) => {
@@ -181,7 +181,7 @@ export function buildContextBrief(repoRoot, {
   try {
     const rawSlices = locateTopSlicesForPaths(root, {
       paths: normPaths, keywords: cleanKeywords, excludeFiles: [...normExcludes],
-      priorityFiles: sortedEvergreen.map((d) => d.path), limit, budgetLines,
+      priorityFiles: sortedEvergreen.map((d) => d.path), limit, budgetLines, knownClean,
     })
     relatedSlices = (rawSlices ?? []).map(({ absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }) => (
       { absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }

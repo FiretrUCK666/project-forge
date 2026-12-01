@@ -43,7 +43,7 @@ import {
 import { parseAgentsProfile } from '../../lib/profile.mjs'
 import { appendGovernSignal } from '../../lib/signals.mjs'
 import { detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile, matchGlob } from '../../lib/static-gates.mjs'
-import { getChangedFiles } from './flow-inspect.mjs'
+import { getChangedFiles } from './flow-context.mjs'
 import { runVerifyPrecheck } from './flow-lifecycle-hooks.mjs'
 import { reconcileWorktreeDeps } from '../../lib/worktree-dep-pool.mjs'
 import { mountSharedDeps, unmountSharedDeps } from './worktree-deps.mjs'

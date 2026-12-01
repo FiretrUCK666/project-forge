@@ -13,12 +13,15 @@ import { buildMultiTaskWavePlan, scanUnstartedReadySlices } from './doc-slice-gr
 import { gitRun, posixPath, readTextSafe, resolveDefaultBranch } from './git.mjs'
 import { resolveRefShaFast } from './git-fast.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
-import { parseBodyRelations } from './platform.mjs'
 import { buildVerificationEvidenceSection, hydratePrTemplateBody, resolveReadablePrTitle, resolveReadablePrTitleWithSource } from './pr-template-hydrate.mjs'
+import { analyzeIssueDependencies, buildInspectNextSteps, formatFlowStartCommand } from './session-orient.mjs'
 import { computeSignalFingerprint, readSignalsJsonl } from './signals.mjs'
 import { AGENTS_MAX_BYTES, measureAgentsManagedBreakdown } from './tool-owned.mjs'
 
-export { buildMultiTaskWavePlan, buildVerificationEvidenceSection, hydratePrTemplateBody, resolveReadablePrTitle, resolveReadablePrTitleWithSource, scanUnstartedReadySlices }
+export {
+  analyzeIssueDependencies, buildInspectNextSteps, buildMultiTaskWavePlan, buildVerificationEvidenceSection,
+  formatFlowStartCommand, hydratePrTemplateBody, resolveReadablePrTitle, resolveReadablePrTitleWithSource, scanUnstartedReadySlices,
+}
 
 const DIAGNOSTIC_SECRET_PATTERNS = [
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b/g,
@@ -220,64 +223,6 @@ export async function resolveEffectiveBaseSha(repoRoot, ledger, { gitCommonDir =
   return bestSha || storedBase
 }
 
-/** 对多个 Issue 依正文提取出的 Depends on / Blocks 关系进行拓扑排序与策略建议。 */
-export function analyzeIssueDependencies(issueItems = []) {
-  const byNum = new Map()
-  for (const it of issueItems) if (Number.isInteger(it?.number)) byNum.set(it.number, it)
-  const nums = [...byNum.keys()]
-  if (nums.length <= 1) {
-    return { hasDependencies: false, orderedIssues: nums, edges: [], hasCycle: false, strategy: nums.length === 1 ? 'single-issue' : 'none' }
-  }
-  const adj = new Map(nums.map((n) => [n, new Set()]))
-  const indeg = new Map(nums.map((n) => [n, 0]))
-  const edges = []
-  const addEdge = (from, to, kind) => {
-    if (!byNum.has(from) || !byNum.has(to) || from === to || adj.get(from).has(to)) return
-    adj.get(from).add(to)
-    indeg.set(to, (indeg.get(to) ?? 0) + 1)
-    edges.push({ from, to, kind })
-  }
-  for (const item of byNum.values()) {
-    const rel = item.relations ?? parseBodyRelations(item.body ?? '')
-    for (const dep of rel.dependsOn ?? []) addEdge(dep, item.number, 'depends-on')
-    for (const blk of rel.blocks ?? []) addEdge(item.number, blk, 'blocks')
-  }
-  const queue = nums.filter((n) => indeg.get(n) === 0).sort((a, b) => a - b)
-  const ordered = []
-  while (queue.length > 0) {
-    const cur = queue.shift()
-    ordered.push(cur)
-    for (const next of adj.get(cur)) {
-      indeg.set(next, indeg.get(next) - 1)
-      if (indeg.get(next) === 0) { queue.push(next); queue.sort((a, b) => a - b) }
-    }
-  }
-  const hasCycle = ordered.length < nums.length
-  if (hasCycle) for (const n of nums.sort((a, b) => a - b)) if (!ordered.includes(n)) ordered.push(n)
-  const parents = new Set()
-  for (const it of byNum.values()) for (const p of it.relations?.partOf ?? []) parents.add(p)
-  return {
-    hasDependencies: edges.length > 0, orderedIssues: ordered, edges, hasCycle,
-    strategy: edges.length > 0 ? 'serial-order' : (parents.size === 1 ? 'same-branch-or-parallel' : 'parallel-or-combine'),
-  }
-}
-
-/** 单源构造 `flow.mjs start` 指引命令，统一附带 `--agent` 避免缺参撞墙。 */
-export function formatFlowStartCommand({
-  taskId = '<id>', caseType = null, slug = null, spec = null, todo = null, prd = null,
-  agent = '<implId>', extraFlags = '',
-} = {}) {
-  const parts = ['node ".agents/skills/dev-flow/scripts/flow.mjs" start', `--task ${taskId || '<id>'}`]
-  if (slug) parts.push(`--slug ${slug}`)
-  if (caseType !== null && caseType !== undefined && caseType !== '') parts.push(`--case ${caseType}`)
-  if (spec) parts.push(`--spec "${spec}"`)
-  if (todo) parts.push(`--todo "${todo}"`)
-  if (prd) parts.push(`--prd "${prd}"`)
-  if (extraFlags && String(extraFlags).trim()) parts.push(String(extraFlags).trim())
-  parts.push(`--agent ${agent || '<implId>'}`)
-  return parts.join(' ')
-}
-
 /** 依 Dev Profile 与任务档位推导首档必需 `verify --mode`。 */
 export function resolveFirstVerifyMode(profile = {}, ledger = {}) {
   const caseNum = Number(ledger?.caseType ?? 3)
@@ -342,36 +287,6 @@ export function buildSubmitNextSteps({ taskId, role, policy, nextRound = 1, hasD
 
   const approveFlag = policy?.humanApprovalRequired ? ' --human-approved --reason "<确认原因>"' : ''
   return [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId}${approveFlag}` }]
-}
-
-/** 构造 `flow.mjs inspect` 结束时的下一步指引（未装配 dev-review 时阻断外部 PR 并提示补齐技能）。 */
-export function buildInspectNextSteps({ role, teamProbeHint, extPrNum, reuseExistingPr, hasDevReview = true } = {}) {
-  if (extPrNum) {
-    if (!hasDevReview) {
-      return ['当前项目未装配 dev-review 技能，外部 PR 不可信扫描与审查需先通过 project-forge 的 equip 补齐完整技能集。']
-    }
-    return [
-      { skill: 'dev-flow', text: `1. 建立只读隔离审查位（不挂载依赖）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${extPrNum}` },
-      { skill: 'dev-review', text: `2. 先跑不可信供应链静态扫描：node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${extPrNum} --untrusted-scan` },
-    ]
-  }
-  if (reuseExistingPr) {
-    const steps = [
-      { skill: 'dev-flow', text: `1. 接手/返工该已有 PR（复用原分支，禁止新开第二个 PR）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --pr ${reuseExistingPr.prNumber}` },
-    ]
-    if (hasDevReview) {
-      steps.push({ skill: 'dev-flow', text: `2. 若仅独立审查该 PR：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${reuseExistingPr.prNumber} 后运行 review-pack.mjs --pr ${reuseExistingPr.prNumber}` })
-    }
-    return steps
-  }
-  if (role === 'clone-readonly') {
-    return [
-      teamProbeHint
-        ? '若是组织/团队协作者，可先运行 flow.mjs inspect --probe-auth 验证写权限；若确认为只读克隆，再带 --clone-choice 运行 start'
-        : '只读克隆仓，请先向用户确认 --clone-choice <fork|standalone|local> 再运行 flow.mjs start',
-    ]
-  }
-  return [{ skill: 'dev-plan', text: '1. 按任务规模运行 doc-plan.mjs triage；2. 执行 flow.mjs start --task <id>' }]
 }
 
 const COEXISTING_AI_CONVENTION_FILES = Object.freeze([

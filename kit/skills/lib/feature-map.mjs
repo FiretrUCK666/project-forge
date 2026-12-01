@@ -36,7 +36,7 @@ import {
 import { posixPath, readJsonSafe, readTextSafe, writeJsonAtomic } from './git.mjs'
 import { splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
 import { extractModuleDocSummary, isMechanicalPlaceholderDescription } from './module-doc-extract.mjs'
-import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
+import { isTestOrFixtureFile } from './ecosystem-registry.mjs'
 import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
 import {
   VALID_RISK_LEVELS,

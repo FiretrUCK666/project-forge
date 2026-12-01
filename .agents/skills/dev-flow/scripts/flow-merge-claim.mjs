@@ -22,6 +22,7 @@ import {
   detectDeclaredRepo, isVerifiedTier, parseFlowInputs, parseIssueNumbers, parsePfStateTags, parsePrNumber,
   parseRemoteUrls, probeForWrite, resolveIdentityLayers,
 } from '../../lib/platform.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { registerImplementer } from '../../lib/sandbox-scope.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { buildTargetRepoContext, syncTaskDocsSafe } from './flow-context.mjs'
@@ -130,12 +131,27 @@ export function evaluateMasterIssueCloseGuard({
   const issNum = Number(issueNumber)
   const closeCheck = evaluateIssueCloseGuard({ ledger, issueNumber: issNum })
   if (!closeCheck.shouldClose) {
+    let matchedMaster = null
+    if (mainRoot && (ledger?.prdFile || ledger?.archivedPrdFile || Number.isInteger(issNum))) {
+      try {
+        const g0 = buildSliceGraph(mainRoot)
+        const ledgerPrd = ledger?.prdFile ? posixPath(ledger.prdFile) : (ledger?.archivedPrdFile ? posixPath(ledger.archivedPrdFile) : null)
+        matchedMaster = [...(g0.masters ?? []), ...(g0.prds ?? [])]
+          .filter((p) => p && p.data?.multi_spec === true)
+          .find((p) => (Number(p.data?.issue) > 0 && Number(p.data?.issue) === issNum)
+            || (ledgerPrd && (posixPath(p.rel) === ledgerPrd || posixPath(p.rel).endsWith(`/${ledgerPrd.split('/').pop()}`))))
+          ?? null
+      } catch { /* ignore */ }
+    }
     return {
       shouldClose: false,
-      isMasterPrd: false,
+      isMasterPrd: Boolean(matchedMaster),
+      ...(matchedMaster ? { masterPrd: matchedMaster.rel } : {}),
       reason: closeCheck.reason,
       remainingSiblings: [],
-      progressNote: `[规划交付保护] 当前任务 deliveryKind=${ledger?.deliveryKind ?? 'plan-only'}，保留 Issue #${issNum} 开启（Part of #${issNum}）。`,
+      progressNote: matchedMaster
+        ? `[规划引导合并保护] 本 PR 为总控 PRD \`${matchedMaster.rel}\` 的规划交付（deliveryKind=${ledger?.deliveryKind ?? 'plan-only'}），保留 Master Issue #${issNum} 开启（Part of #${issNum}）。`
+        : `[规划交付保护] 当前任务 deliveryKind=${ledger?.deliveryKind ?? 'plan-only'}，保留 Issue #${issNum} 开启（Part of #${issNum}）。`,
     }
   }
   if (!mainRoot || !Number.isInteger(issNum) || issNum <= 0) {
@@ -173,17 +189,6 @@ export function evaluateMasterIssueCloseGuard({
   })
   if (!master) {
     return { shouldClose: true, isMasterPrd: false, remainingSiblings: [], progressNote: null }
-  }
-
-  if (ledger?.planBootstrap === true) {
-    return {
-      shouldClose: false,
-      isMasterPrd: true,
-      masterPrd: master.rel,
-      reason: 'plan-bootstrap-master-issue',
-      remainingSiblings: [],
-      progressNote: `[规划引导合并保护] 本 PR 为总控 PRD \`${master.rel}\` 的规划引导拆分（planBootstrap），保留 Master Issue #${issNum} 开启。`,
-    }
   }
 
   const siblings = (graph.slices ?? []).filter((s) => s.kind === 'spec' && s.masterRel === master.rel)
@@ -546,7 +551,8 @@ export async function handleClaim(opts, roots) {
   const targetCtx = buildTargetRepoContext(ledger.role, remoteUrls, declaredRepo, null, { cwd: roots.mainRoot, providerHint: ledger.providerId })
   const { targetRepo } = targetCtx
 
-  const skipApi = Boolean(opts.offline) || ledger.role === 'local-only' || ledger.role === 'local-ledger-only' || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || (ledger.linkedIssues ?? []).length === 0 || !targetRepo
+  const adapterZeroApi = Boolean(resolveRepoAdapter(roots.mainRoot)?.tickets?.zeroApi)
+  const skipApi = Boolean(opts.offline) || adapterZeroApi || ledger.role === 'local-only' || ledger.role === 'local-ledger-only' || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || (ledger.linkedIssues ?? []).length === 0 || !targetRepo
   if (skipApi) {
     const gitNameRes = await gitRun(roots.mainRoot, ['config', 'user.name']).catch(() => ({ ok: false, stdout: '' }))
     const localLayers = resolveIdentityLayers({
@@ -625,9 +631,11 @@ export async function handleClaim(opts, roots) {
     }), { createIfMissing: true, defaults: ledger })
     const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)
     const localClaimNext = buildClaimNextSteps(ledger, taskId)
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, mode: 'local-ledger-only', status: ledger.status, takeover: isTakeover, contextBrief }, localClaimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    const localWarnings = casClaim?.warning ? [casClaim.warning] : []
+    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, mode: 'local-ledger-only', status: ledger.status, takeover: isTakeover, ...(localWarnings.length > 0 ? { warnings: localWarnings } : {}), contextBrief }, localClaimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
       process.stdout.write(`已在本地账本登记认领（role=${ledger.role}，未触碰平台 API）。\n`)
+      for (const w of localWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
       const briefLines = formatContextBriefLines(contextBrief)
       if (briefLines.length > 0) process.stdout.write(`${briefLines.join('\n')}\n`)
       printNextStep(localClaimNext, { repoRoot: roots.mainRoot })
@@ -751,10 +759,12 @@ export async function handleClaim(opts, roots) {
   }), { createIfMissing: true, defaults: ledger })
   const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)
   const claimNext = buildClaimNextSteps(ledger, taskId)
+  const onlineWarnings = casClaim?.warning ? [casClaim.warning] : []
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, targetRepo, takeover: isTakeover, claimResults, ...(prTakeoverResult ? { prTakeoverResult } : {}), contextBrief }, claimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, targetRepo, takeover: isTakeover, claimResults, ...(prTakeoverResult ? { prTakeoverResult } : {}), ...(onlineWarnings.length > 0 ? { warnings: onlineWarnings } : {}), contextBrief }, claimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   } else {
     process.stdout.write(`任务 ${taskId} 已${isTakeover ? '接管' : '认领'}（target=${targetRepo}, issues=${ledger.linkedIssues.join(',')}）。\n`)
+    for (const w of onlineWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
     const briefLines = formatContextBriefLines(contextBrief)
     if (briefLines.length > 0) process.stdout.write(`${briefLines.join('\n')}\n`)
     printNextStep(claimNext, { repoRoot: roots.mainRoot })

@@ -533,6 +533,7 @@ export function validatePlanningReadyForFinalize({ implRoot, ledger, taskId, spe
 export function promotePlanningInLedgerOnFinalize(ledger, opts = {}) {
   if (!ledger || typeof ledger !== 'object') return
   ledger.planning = false
+  ledger.deliveryKind = 'impl'
   const actor = String(opts.agent ?? '').trim()
   if (actor && !/(?:^|[-_.])(?:coordinator|orchestrator|dispatcher|reviewer|critic)(?:$|[-_.])/i.test(actor)) {
     ledger.previousImplementers = rememberPreviousImplementer(ledger, actor)

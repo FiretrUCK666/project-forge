@@ -467,12 +467,13 @@ export function trimHandoffProjectionBlocks({
       for (const r of rList) out.push(r.text)
     }
     if (omitted.length > 0) {
+      const totalOmitted = omitted.length
+      let shownCount = totalOmitted
       let ptrLine = `- omittedItemIds: [${omitted.join(', ')}]`
-      while (Buffer.byteLength(ptrLine, 'utf8') > pointerReserveBytes && omitted.length > 1) {
-        const shown = omitted.slice(0, Math.max(1, omitted.length - 1))
-        ptrLine = `- omittedItemIds: [${shown.join(', ')}, ...+${omitted.length - shown.length}]`
-        if (Buffer.byteLength(ptrLine, 'utf8') <= pointerReserveBytes) break
-        omitted = shown
+      while (Buffer.byteLength(ptrLine, 'utf8') > pointerReserveBytes && shownCount > 1) {
+        shownCount -= 1
+        const shown = omitted.slice(0, shownCount)
+        ptrLine = `- omittedItemIds: [${shown.join(', ')}, ...+${totalOmitted - shownCount}]`
       }
       out.push(ptrLine)
     }

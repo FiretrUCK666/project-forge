@@ -17,7 +17,7 @@
  *   critique-reject   --file <docPath> --reviewer <id> [--round N] [--summary <text>] [--findings <t>...] [--resolved <id>...] [--rebut-accepted <id>...] [--json]
  *   critique-continue --file <docPath> --reason <改进方向> [--by <actor>] [--task <id>] [--json]
  *   critique-override --file <docPath> --human-approved --reason <text> [--by <actor>] [--json]
- *   approve           --file <specPath> [--skip-critique-reason <text>] [--json]
+ *   approve           --file <specPath> [--skip-critique-reason <text>] [--human-approved] [--reason <text>] [--oob-ref <ref>] [--json]
  *   archive        [<slug-or-path>] [--task <id>] [--done-at YYYY-MM-DD] [--include-master-prd] [--drop --reason <原因>] [--json]
  *   supersede      <oldSpec> --by <newSpec> [--json]
  *   list           [--json]
@@ -144,7 +144,7 @@ function printHelp() {
     '  critique-reject    --file <docPath> --reviewer <id> [--round <N>] [--summary <文本>] [--findings <t>...] [--resolved <id>...] [--rebut-accepted <id>...] [--json]',
     '  critique-continue  --file <docPath> --reason <改进方向> [--by <actor>] [--task <id>] [--json]',
     '  critique-override  --file <docPath> --human-approved --reason <原因> [--by <actor>] [--json]',
-    '  approve            --file <specPath> [--skip-critique-reason <文本>] [--host-mode <m>] [--human-approved] [--json]',
+    '  approve            --file <specPath> [--skip-critique-reason <文本>] [--host-mode <m>] [--human-approved] [--reason <原因>] [--oob-ref <凭据>] [--json]',
     '  archive            [<slug-or-path>] [--task <id>] [--done-at <YYYY-MM-DD>] [--include-master-prd] [--drop --reason <原因>] [--json]',
     '  supersede          <oldSpec> --by <newSpec> [--json]',
     '  list               [--json]',
@@ -177,7 +177,7 @@ async function main(argv) {
     cli = parseStandardCli(normalizedArgv, {
       subcommands: SUBCOMMANDS,
       booleanFlags: ['touches-contract', 'conflicts-tdd', 'doc-only', 'bugfix', 'force', 'approve', 'implemented', 'include-master-prd', 'no-prune', 'human-approved', 'worktree', 'in-place', 'multi-spec', 'handoff', 'plan-only', 'run-commands', 'reset', 'allow-open-draft', 'confirm', 'open-browser'],
-      valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
+      valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'oob-ref', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
       multiFlags: ['findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'remove-prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
       aliases: { type: 'kind', owner: 'agent' },
       flagPresets: { 'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true } },
@@ -628,6 +628,7 @@ async function main(argv) {
         repoRoot: appRoot, mainRoot, gitDir: roots.gitDir,
         file: appFile, skipCritiqueReason: opts['skip-critique-reason'], taskId: opts.task ?? null,
         hostMode: resolveHostMode(opts), humanApproved: Boolean(opts['human-approved']),
+        userQuote: opts.reason ?? '', oobRef: opts['oob-ref'] ?? '', issuedBy: opts.by ?? opts.agent ?? 'human',
       })
       const fm = parseDocFrontmatter(readTextSafe(resolve(appRoot, res.file)) ?? '')
       const taskKey = opts.task ?? fm.data?.task_id
@@ -762,6 +763,7 @@ async function main(argv) {
       process.stdout.write(`${JSON.stringify({
         ok: false,
         ...(err?.code ? { code: err.code } : {}),
+        ...(err?.waiting ? { waiting: true } : {}),
         exitCode: code,
         ...(err?.details ?? {}),
         ...(err?.audit ? { audit: err.audit } : {}),

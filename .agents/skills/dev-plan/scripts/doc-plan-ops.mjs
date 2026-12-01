@@ -27,7 +27,7 @@ import { summarizeTargetEntropy } from '../../lib/entropy-signals.mjs'
 import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { canonicalPath, ensureWorktreesIgnored, gitRun, isDefaultBranch, posixPath, readTextSafe, sha256Text, writeAtomic } from '../../lib/git.mjs'
-import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import { readHeadFast, resolveDefaultBranchFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { readTaskLedger, recordPlanningProvenance, sanitizeTaskId, TERMINAL_TASK_STATUSES, updateTaskLedger } from '../../lib/ledger.mjs'
 import { parseIssueNumbers } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
@@ -63,7 +63,7 @@ export async function runWithCliOut(outPath, fn) {
 /** 校验 Critique/Audit/停损条件后批准 SPEC/PRD/Todo 并冻结 C1..Cn 验收指纹。 */
 export function approveSpec({
   repoRoot, mainRoot = repoRoot, gitDir = null, file, skipCritiqueReason, taskId = null,
-  hostMode = 'multi-agent', humanApproved = false,
+  hostMode = 'multi-agent', humanApproved = false, userQuote = '', oobRef = '', issuedBy = 'human',
 }) {
   let abs = resolve(repoRoot, file)
   if (!existsSync(abs)) {
@@ -200,7 +200,7 @@ export function approveSpec({
       }
     }
   }
-  assertHumanApprovalForDoc({ mainRoot, docRel: audit.file, taskId: fm.data?.task_id ?? taskId, fmData: fm.data, docText: text, adapter: approveAdapter, humanApproved })
+  assertHumanApprovalForDoc({ mainRoot, docRel: audit.file, taskId: fm.data?.task_id ?? taskId, fmData: fm.data, docText: text, adapter: approveAdapter, humanApproved, userQuote, oobRef, issuedBy })
 
   const nextStatus = docType === 'todo'
     ? (['draft', 'pending'].includes(curStatus) ? 'active' : curStatus)
@@ -447,7 +447,8 @@ export async function initDoc({
     : (isGit ? await gitRun(writeRoot, ['rev-parse', 'HEAD']) : { ok: false, stdout: '' })
   const headSha = headRes.ok && headRes.stdout ? headRes.stdout.trim() : 'uncommitted'
   const derivedOwnerAccount = isGit ? ((await gitRun(writeRoot, ['config', 'user.email'])).stdout?.trim() || (await gitRun(writeRoot, ['config', 'user.name'])).stdout?.trim() || null) : null
-  const mergeBaseRes = isGit && headSha !== 'uncommitted' ? await gitRun(writeRoot, ['merge-base', 'HEAD', 'main']) : { ok: false, stdout: '' }
+  const defaultBase = existingLedger?.baseBranch || (isGit ? resolveDefaultBranchFast(writeRoot, gitDir, { strict: false }) : null) || 'main'
+  const mergeBaseRes = isGit && headSha !== 'uncommitted' ? await gitRun(writeRoot, ['merge-base', 'HEAD', defaultBase]) : { ok: false, stdout: '' }
   const plannedAtSha = mergeBaseRes.ok && mergeBaseRes.stdout.trim() ? mergeBaseRes.stdout.trim() : headSha
   let headBranch = branch ?? (fastHead?.branch ?? null)
   if (!headBranch && isGit && !fastHead) {

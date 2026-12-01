@@ -7,10 +7,12 @@
  *   3. `.agents/forge-hooks.json` 与 `.githooks/pre-push.local` — 声明式生命周期与本地推送钩子。
  */
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 
-import { gitRun, isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
+import { isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
+import { readGitTreeBlobTextFast, resolveCommonGitDir } from './git-fast.mjs'
 import { normalizeRelPath } from './tool-owned.mjs'
 
 export const FORGE_OVERLAYS_REL = '.agents/forge-overlays'
@@ -299,18 +301,30 @@ function parseOverlayScopePatterns(item) {
   return val.split(/[,，;；]+/).map((s) => s.trim().replace(/^['"`]|['"`]$/g, '')).filter(Boolean)
 }
 
+function readOverlayBlobFromGitRef(repoRoot, commonDir, refOid, rel) {
+  if (commonDir && /^[0-9a-f]{40}$/i.test(String(refOid))) {
+    const fast = readGitTreeBlobTextFast(commonDir, String(refOid), rel)
+    if (fast !== null) return fast.exists ? fast.text : null
+  }
+  const show = spawnSync('git', ['show', `${refOid}:${rel}`], { cwd: repoRoot, encoding: 'utf8', windowsHide: true })
+  if (show.status !== 0 || typeof show.stdout !== 'string') return null
+  return show.stdout.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+}
+
 function loadOverlaysFromGitRef(repoRoot, refOid) {
-  const ls = gitRun(repoRoot, ['ls-tree', '-r', '--name-only', refOid, '--', FORGE_OVERLAYS_REL])
-  if (!ls.ok) return { present: false, overlays: [] }
+  const ls = spawnSync('git', ['ls-tree', '-r', '--name-only', String(refOid), '--', FORGE_OVERLAYS_REL], {
+    cwd: repoRoot, encoding: 'utf8', windowsHide: true,
+  })
+  if (ls.status !== 0 || typeof ls.stdout !== 'string') return { present: false, overlays: [] }
   const rels = ls.stdout.split('\n').map((l) => l.trim()).filter(Boolean).sort()
   if (rels.length === 0) return { present: false, overlays: [] }
+  const commonDir = resolveCommonGitDir(repoRoot)
   const overlays = []
   for (const rel of rels) {
     const ext = posix.extname(rel).toLowerCase()
     if (!['.md', '.json', '.yml', '.yaml', '.txt'].includes(ext)) continue
-    const show = gitRun(repoRoot, ['show', `${refOid}:${rel}`])
-    if (!show.ok) continue
-    const content = show.stdout ?? ''
+    const content = readOverlayBlobFromGitRef(repoRoot, commonDir, refOid, rel)
+    if (content === null) continue
     let parsed = null
     if (ext === '.json') {
       try { parsed = JSON.parse(content) } catch { parsed = null }

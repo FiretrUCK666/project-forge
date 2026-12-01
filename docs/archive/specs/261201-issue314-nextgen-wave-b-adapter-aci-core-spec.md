@@ -6,7 +6,7 @@ tier: L3
 created: 2026-12-01
 updated: 2026-12-02
 issue: 314
-pr: null
+pr: 315
 branch: feat/nextgen-wave-b-adapter-aci-core
 owner: planner-nextgen-e14
 approved: true
@@ -30,7 +30,7 @@ scope_files: [kit/skills/lib/repo-adapter.mjs, kit/skills/lib/cli-envelope.mjs, 
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（企业配置单源、Schema 归一化、单源 `CommandSpec`+`emitBlock()`、Swarm 锚点与三生命周期异步认领核心；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-b-adapter-aci-core` / #314 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-b-adapter-aci-core` / #314 / #315 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R2 -> 修订待 R3 复审)` |
 | 规划态 | `autonomous`（前置依赖 `nextgen-wave-a-stability-fixes`，认领总控 PRD `C2`、`C3`） |
 | 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue314-nextgen-wave-b-adapter-aci-core-todo.md` |

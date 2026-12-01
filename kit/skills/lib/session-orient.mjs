@@ -308,7 +308,7 @@ export function buildTaskOrientation({
     roleBoundary: { label: boundary.label, scope: boundary.scope, mustNot: [...boundary.mustNot], report: boundary.report },
     worktreePath, branch: ledger?.branch ?? null, headSha, baseSha, dirty, riskAxes, conditionalGuidance, staleReceipts, baseDrift,
     overlays: overlaySlice,
-    adapterSummary: adapter ? { source: adapter.source, enforcement: adapter.enforcement, locale: adapter.locale, authority: adapter.authority, tickets: adapter.tickets } : null,
+    adapterSummary: adapter ? { source: adapter.source, governanceTier: adapter.governanceTier, locale: adapter.locale, authority: adapter.authority, tickets: adapter.tickets } : null,
     receipts: { evidenceHead: evidence?.headSha ?? null, evidenceFresh, fastPathKind: evidence?.fastPathKind ?? null, reviewPassedHead: ledger?.reviewPassedHead ?? null, reviewFresh },
     targetDocs, targetPaths, briefSnippet, handoffCard,
     commands: profile ? { quick: profile.quickTest ?? null, smoke: profile.smokeVerify ?? null, full: profile.fullTest ?? null, mergeGate: profile.mergeGate ?? null } : null,

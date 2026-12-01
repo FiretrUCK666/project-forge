@@ -361,8 +361,8 @@ export function verifyPlanningProvenance({
  * 单源 Issue 关单守卫：
  * 第一行短路 `deliveryKind === 'plan-only' || planBootstrap === true` -> 无论单 Issue 还是多切片一律 `Part of #N` 绝不误关单。
  */
-export function evaluateIssueCloseGuard({ ledger = {}, issueNumber = null, masterClosure = null, prdIssueNum = null, forPrTemplate = false } = {}) {
-  if (ledger?.deliveryKind === 'plan-only' || (forPrTemplate && ledger?.planBootstrap === true)) {
+export function evaluateIssueCloseGuard({ ledger = {}, issueNumber = null, masterClosure = null, prdIssueNum = null } = {}) {
+  if (ledger?.deliveryKind === 'plan-only' || ledger?.planBootstrap === true) {
     return { shouldClose: false, keyword: 'Part of', reason: 'plan-only-delivery' }
   }
   if (masterClosure?.applies && masterClosure?.isMasterPrd
@@ -452,22 +452,23 @@ export function verifyAuthGrant(mainRoot, { docRel = null, taskId = null, adapte
     if (requiredMode === 'platform-oob') return g.mode === 'platform-oob' && Boolean(g.oobRef)
     return (g.mode === 'platform-oob' && Boolean(g.oobRef)) || (g.mode === 'agent-attested' && Boolean(g.userQuote))
   })
-  if (matched) return { ok: true, mode: matched.mode, grant: matched }
-  if (humanApproved) {
-    if (requiredMode === 'platform-oob' && String(oobRef ?? '').trim()) {
-      return { ok: true, mode: 'platform-oob', grant: { mode: 'platform-oob', oobRef: String(oobRef).trim() } }
-    }
-    if (requiredMode === 'agent-attested' && String(userQuote ?? '').trim().length >= 4) {
-      return { ok: true, mode: 'agent-attested', grant: { mode: 'agent-attested', userQuote: String(userQuote).trim() } }
-    }
+  if (matched) return { ok: true, mode: matched.mode, grant: matched, fromStore: true }
+  const cleanOob = String(oobRef ?? '').trim()
+  const cleanQuote = String(userQuote ?? '').trim()
+  if (cleanOob) {
+    return { ok: true, mode: 'platform-oob', grant: { mode: 'platform-oob', oobRef: cleanOob }, fromStore: false }
   }
-  return { ok: false, requiredMode, grant: null }
+  if (humanApproved && requiredMode === 'agent-attested' && cleanQuote.length >= 4) {
+    return { ok: true, mode: 'agent-attested', grant: { mode: 'agent-attested', userQuote: cleanQuote }, fromStore: false }
+  }
+  return { ok: false, requiredMode, grant: null, fromStore: false }
 }
 
 /**
  * 规划文档审批前校验人工授权凭证：
- * - 当文档显式要求交互审批（旧 `plan_mode: interactive`、单向门或 `adapter.authority.mode === 'platform-oob'`）且缺少有效 `authGrant` 时，
- *   立即以 `BLOCKED_HUMAN_APPROVAL_REQUIRED`（`EXIT.HUMAN = 4`）阻断且不给出绕过 `Next:` 命令。
+ * - 当文档显式要求交互审批（单向门、`adapter.authority.mode === 'platform-oob'` 或显式 `requireHumanApproval`）且缺少有效 `authGrant` 时，
+ *   立即以 `BLOCKED_HUMAN_APPROVAL_REQUIRED`（`EXIT.HUMAN = 4`）阻断且不给出绕过 `Next:` 命令；
+ * - 传入合法 inline 凭证（`--human-approved --reason` 或 `--oob-ref`）通过校验后自动落盘仓外 state 域 auth-grants.json。
  */
 export function assertHumanApprovalForDoc({
   mainRoot,
@@ -479,6 +480,7 @@ export function assertHumanApprovalForDoc({
   humanApproved = false,
   userQuote = '',
   oobRef = '',
+  issuedBy = 'human',
   requireHumanApproval = false,
 } = {}) {
   const platformOob = adapter?.authority?.mode === 'platform-oob'
@@ -487,7 +489,21 @@ export function assertHumanApprovalForDoc({
     return { required: false, ok: true }
   }
   const verified = verifyAuthGrant(mainRoot, { docRel, taskId, adapter, humanApproved, userQuote, oobRef })
-  if (verified.ok) return { required: true, ok: true, grant: verified.grant }
+  if (verified.ok) {
+    let persisted = verified.grant
+    if (!verified.fromStore && mainRoot) {
+      const rec = recordAuthGrant(mainRoot, {
+        docRel,
+        taskId,
+        mode: verified.mode,
+        userQuote: verified.grant?.userQuote ?? '',
+        oobRef: verified.grant?.oobRef ?? '',
+        issuedBy,
+      })
+      persisted = rec.grant
+    }
+    return { required: true, ok: true, grant: persisted }
+  }
   const modeHint = verified.requiredMode === 'platform-oob'
     ? '当前策略要求 platform-oob 维护者外带审批凭证（oobRef）'
     : '当前文档需人类审批确认（请由人类明确确认后经 agent-attested 记入 userQuote 或 platform-oob 凭证）'

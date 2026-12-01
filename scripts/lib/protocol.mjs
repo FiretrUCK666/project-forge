@@ -223,10 +223,10 @@ export function normalizePfManifest(raw) {
       disabledSkills: Array.isArray(raw.disabledSkills) ? raw.disabledSkills : [],
       removedFiles: Array.isArray(raw.removedFiles)
         ? raw.removedFiles
-        : (raw.removedFiles && typeof raw.removedFiles === 'object' ? raw.removedFiles : []),
+        : (raw.removedFiles && typeof raw.removedFiles === 'object' ? raw.removedFiles : {}),
       customizedFiles: Array.isArray(raw.customizedFiles)
         ? raw.customizedFiles
-        : (raw.customizedFiles && typeof raw.customizedFiles === 'object' ? raw.customizedFiles : []),
+        : (raw.customizedFiles && typeof raw.customizedFiles === 'object' ? raw.customizedFiles : {}),
     },
   }
 }

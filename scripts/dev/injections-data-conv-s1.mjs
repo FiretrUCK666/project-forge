@@ -46,10 +46,11 @@ export const INJECTIONS_CONV_S1 = [
   },
   {
     id: 'I906',
-    what: 'evaluateMasterIssueCloseGuard 放行 planBootstrap 合并自动关闭 Master Issue',
-    file: 'kit/skills/dev-flow/scripts/flow-merge-claim.mjs',
-    from: '  if (ledger?.planBootstrap === true) {',
-    to: '  if (false && ledger?.planBootstrap === true) {',
+    what: 'evaluateIssueCloseGuard 放行 plan-only/planBootstrap 合并自动关闭 Issue',
+    file: 'kit/skills/lib/doc-approval.mjs',
+    alsoDropIn: ['.agents/skills/lib/doc-approval.mjs'],
+    from: "  if (ledger?.deliveryKind === 'plan-only' || ledger?.planBootstrap === true) {",
+    to: "  if (false && (ledger?.deliveryKind === 'plan-only' || ledger?.planBootstrap === true)) {",
     expect: 'Conv-S1 C2b',
   },
   {

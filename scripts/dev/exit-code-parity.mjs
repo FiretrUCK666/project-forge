@@ -43,7 +43,7 @@ const CODE_RE = /\bcode:\s*'([A-Z][A-Z0-9_]{3,})'/g
 const EXIT_RE = /\bexitCode:\s*(EXIT\.[A-Z]+)/g
 const PLAN_ERR_RE = /makePlanError\(\s*'([A-Z][A-Z0-9_]{3,})'\s*,\s*(EXIT\.[A-Z]+)/g
 const EMIT_BLOCK_RE = /\bemitBlock\(\s*'([A-Z][A-Z0-9_]{3,})'/g
-const ANY_BLOCKED_LITERAL_RE = /'(BLOCKED_[A-Z0-9_]{3,})'/g
+const ANY_BLOCKED_LITERAL_RE = /(['"])(BLOCKED_[A-Z0-9_]{3,})\1/g
 
 /** 存量未入册 BLOCKED_* 标签基线（只允许变短，绝不允许新增任何未入册 BLOCKED_*）。 */
 export const LEGACY_UNREGISTERED_BLOCKED_BASELINE = Object.freeze([
@@ -202,7 +202,7 @@ export function evaluateExitCodeParity(sources, lookup) {
       }
     }
     for (const lm of source.matchAll(ANY_BLOCKED_LITERAL_RE)) {
-      const code = lm[1]
+      const code = lm[2]
       if (flaggedCodes.has(code)) continue
       if (lookup(code) === null && !LEGACY_UNREGISTERED_SET.has(code)) {
         flaggedCodes.add(code)

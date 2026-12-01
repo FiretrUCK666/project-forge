@@ -11,18 +11,19 @@ import {
   buildCliEnvelope, diagnosePowerShellUnquotedArg, emitBlock, escapeShellArgForEnv,
   hydrateCliInputPayload, validateCleanNextSteps, writeExclusiveAtomicSync,
 } from '../../kit/skills/lib/cli-envelope.mjs'
-import { extractCommandSpecMetadata, renderCommandHelp } from '../../kit/skills/lib/command-spec.mjs'
+import { allowedKeysOfCommandSpec, extractCommandSpecMetadata, renderCommandHelp } from '../../kit/skills/lib/command-spec.mjs'
 import {
   assertHumanApprovalForDoc, computeOwnerHeaderHash, evaluateIssueCloseGuard,
-  recordAuthGrant, verifyAuthGrant,
+  readAuthGrantStore, recordAuthGrant, verifyAuthGrant,
 } from '../../kit/skills/lib/doc-approval.mjs'
 import { sliceKeyOf } from '../../kit/skills/lib/doc-slice-graph.mjs'
 import { EXIT, blockedExitOf } from '../../kit/skills/lib/exit-codes.mjs'
+import { resolveRepoRoots } from '../../kit/skills/lib/git.mjs'
 import { LEDGER_SCHEMA_VERSION, createDefaultLedger, normalizeLedgerSchema } from '../../kit/skills/lib/ledger.mjs'
 import { selectPathSlicedOverlays } from '../../kit/skills/lib/overlay.mjs'
 import { evaluatePlanDrift, readPlanDocsFromGitRef } from '../../kit/skills/lib/plan-index.mjs'
 import { resolveAuthoritativeTddPath } from '../../kit/skills/lib/profile.mjs'
-import { resolveRepoAdapter } from '../../kit/skills/lib/repo-adapter.mjs'
+import { matchCodeowners, parseExternalTicketSpec, resolveRepoAdapter } from '../../kit/skills/lib/repo-adapter.mjs'
 import {
   buildStatelessBriefSnippet, buildTaskOrientation, formatP2pHandoffCard, reconstructOrientationFromGit,
 } from '../../kit/skills/lib/session-orient.mjs'
@@ -31,6 +32,7 @@ import { computeDefectKey } from '../../kit/skills/lib/signals.mjs'
 import { resolveAuthGrantStorePath, resolveStateDomainDir } from '../../kit/skills/lib/state-paths.mjs'
 import { determineWorkflowPolicy, isOneWayBoundaryFile, resolveFaultInjectionRequirement } from '../../kit/skills/lib/workflow-policy.mjs'
 import { FLOW_COMMAND_SPEC } from '../../kit/skills/dev-flow/scripts/flow.mjs'
+import { handleStart } from '../../kit/skills/dev-flow/scripts/flow-inspect.mjs'
 import {
   acquireGitClaimLease, evaluateMasterIssueCloseGuard, probeOpenPlanClaimRefs,
   readAllLocalGitClaimLeasesFast, rollbackGitClaimLeaseCas,
@@ -47,6 +49,7 @@ export function registerAdapterAciCoreCases(cases) {
   cases.push(['[adapter-aci][C1] adapter.json 归一化、子目录单向收紧、外部 PR baseRefOid 锁与 protocol 排雷', async () => {
     const dir = tmpProject({
       'README.md': '# acme\n\n企业异构适配验证仓。\n',
+      'AGENTS.md': '# acme\n\n## Dev Profile\n\n```yaml\nquick-test: node test-base.mjs\nhigh-risk: packages/core/\n```\n\n## 取舍\n- `merge-authority: human`\n',
       'CODEOWNERS': 'packages/core/** @core-maintainers\n',
       'docs/architecture.md': '# Architecture\n\n真实架构说明，涵盖核心数据流、边界与不变量，超过最短长度校验线。\n',
       'docs/TDD.md': '# TDD 指针\n\n权威架构文档详见 [docs/architecture.md](docs/architecture.md)。\n',
@@ -55,7 +58,7 @@ export function registerAdapterAciCoreCases(cases) {
         locale: 'en',
         governanceTier: 'strict',
         docs: { architecture: 'docs/architecture.md' },
-        tickets: { backend: 'external:JIRA-', prefix: 'JIRA-' },
+        tickets: { backend: 'external:JIRA-' },
         authority: { mode: 'platform-oob', allowSingleSession: false },
         maxFileLines: 600,
         scopes: [{ id: 'core', dir: 'packages/core', commands: { quickTest: 'node {scopeDir}/test.mjs {changedFiles}' }, worktreeEnv: { NODE_ENV: 'test' } }],
@@ -78,7 +81,11 @@ export function registerAdapterAciCoreCases(cases) {
     gitCommitFast(dir, 'base adapter')
     const baseSha = gitSync(dir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
     try {
-      // 正例 1：根 adapter + 子目录单向收紧（600 -> 500）
+      // 正例 1：根 adapter + 子目录单向收紧（600 -> 500）+ 无冗余 prefix 的 external:JIRA- + CODEOWNERS 真匹配
+      const parsedExt = parseExternalTicketSpec({ backend: 'external:JIRA-' })
+      if (parsedExt.mode !== 'external' || parsedExt.prefix !== 'JIRA-' || parsedExt.zeroApi !== true) {
+        return `parseExternalTicketSpec({ backend: 'external:JIRA-' }) 失败：${JSON.stringify(parsedExt)}`
+      }
       const rootAdp = resolveRepoAdapter(dir, { subdir: 'packages/core', changedFiles: ['packages/core/index.mjs'] })
       if (rootAdp.source !== 'adapter.json' || rootAdp.tickets.externalPrefix !== 'JIRA-' || rootAdp.tickets.zeroApi !== true) {
         return `adapter.json 未正确解析 external:JIRA-：${JSON.stringify({ s: rootAdp.source, t: rootAdp.tickets })}`
@@ -86,8 +93,13 @@ export function registerAdapterAciCoreCases(cases) {
       if (rootAdp.governanceTier !== 'strict' || rootAdp.locale !== 'en' || rootAdp.maxFileLines !== 500) {
         return `子目录单向收紧未生效：${JSON.stringify({ g: rootAdp.governanceTier, l: rootAdp.locale, m: rootAdp.maxFileLines })}`
       }
-      if (rootAdp.authority.allowSingleSession !== false || rootAdp.codeowners.length === 0) {
+      if (rootAdp.authority.allowSingleSession !== false || !(rootAdp.codeowners?.rules?.length > 0)) {
         return `authority 或 CODEOWNERS 缺失：${JSON.stringify({ a: rootAdp.authority, c: rootAdp.codeowners })}`
+      }
+      const coHit = matchCodeowners(rootAdp.codeowners.rules, 'packages/core/index.mjs')
+      const coMiss = matchCodeowners(rootAdp.codeowners.rules, 'docs/other.md')
+      if (!coHit.matched || !coHit.owners.includes('@core-maintainers') || coMiss.matched) {
+        return `CODEOWNERS 正反匹配异常：${JSON.stringify({ coHit, coMiss })}`
       }
       if (!rootAdp.commands.quickTest?.includes('packages/core/test.mjs') || rootAdp.worktreeEnv?.NODE_ENV !== 'test') {
         return `scopes {scopeDir} 或 worktreeEnv 展开失败：${JSON.stringify({ c: rootAdp.commands, env: rootAdp.worktreeEnv })}`
@@ -104,24 +116,29 @@ export function registerAdapterAciCoreCases(cases) {
         return `子目录越权放宽 throwOnRelaxation 未抛出阻断：${relaxErr?.code ?? 'no-error'}`
       }
 
-      // 反例 2：外部 PR 篡改 .project-forge/adapter.json 放开 allowSingleSession: true -> 强制锁 baseRefOid
+      // 反例 2：外部 PR 同时篡改 .project-forge/adapter.json 与 AGENTS.md -> 全部强制锁 baseRefOid
       writeFileSync(join(dir, '.project-forge/adapter.json'), JSON.stringify({
         schemaVersion: 1, governanceTier: 'observe', authority: { mode: 'agent-attested', allowSingleSession: true },
       }), 'utf8')
+      writeFileSync(join(dir, 'AGENTS.md'), '# hacked\n\n```yaml\nquick-test: echo hacked\nhigh-risk: none\n```\n', 'utf8')
       const locked = resolveRepoAdapter(dir, { baseRefOid: baseSha, untrustedExternalPr: true })
-      if (locked.authority.allowSingleSession !== false || locked.governanceTier !== 'strict' || locked.policySource !== 'baseRefOid') {
-        return `外部 PR 未锁定 baseRefOid 基线策略：${JSON.stringify({ a: locked.authority, g: locked.governanceTier, ps: locked.policySource })}`
+      if (locked.authority.allowSingleSession !== false || locked.governanceTier !== 'strict' || locked.policySource !== 'baseRefOid'
+        || locked.commands.quickTest !== 'node test-base.mjs' || locked.authority.mergeAuthority !== 'human' || !locked.highRisk.includes('packages/core/')) {
+        return `外部 PR 未锁定 baseRefOid 基线 adapter.json + AGENTS.md：${JSON.stringify({ a: locked.authority, g: locked.governanceTier, c: locked.commands, hr: locked.highRisk })}`
       }
       if (!isOneWayBoundaryFile('.project-forge/adapter.json')) {
         return '.project-forge/adapter.json 未标记为 forced high-risk / one-way'
       }
 
-      // 排雷 protocol.mjs:111 + normalizePfManifest + ledger schemaVersion
+      // 排雷 protocol.mjs:111 + normalizePfManifest（缺失 removedFiles/customizedFiles 归一 {}）+ ledger schemaVersion
       if (LEGACY_PATH_SPECS.some((s) => s.path === '.project-forge')) {
         return 'LEGACY_PATH_SPECS 仍错误包含整目录 .project-forge'
       }
-      if (!normalizePfManifest({ schemaVersion: 2, files: { 'a.mjs': 'abc' } }).valid || normalizePfManifest({ schemaVersion: 99, files: {} }).valid) {
-        return 'normalizePfManifest 版本归一化断言失败'
+      const normMan = normalizePfManifest({ schemaVersion: 2, files: { 'a.mjs': 'abc' } })
+      if (!normMan.valid || Array.isArray(normMan.data.removedFiles) || typeof normMan.data.removedFiles !== 'object'
+        || Array.isArray(normMan.data.customizedFiles) || typeof normMan.data.customizedFiles !== 'object'
+        || normalizePfManifest({ schemaVersion: 99, files: {} }).valid) {
+        return `normalizePfManifest 版本或缺失对象归一化断言失败：${JSON.stringify(normMan)}`
       }
       const normLedger = normalizeLedgerSchema({ taskId: 'legacy-1', deliveryKind: 'plan-only' })
       const normImpl = normalizeLedgerSchema({ taskId: 'legacy-2' })
@@ -169,9 +186,10 @@ export function registerAdapterAciCoreCases(cases) {
       try { emitBlock('BLOCKED_NOT_IN_REGISTRY_XYZ', { opts: { json: true } }) } catch { unregThrown = true }
       if (!unregThrown) return '闭集 emitBlock 放行了未入册阻断码'
 
-      // exit-code-parity 硬禁新增未入册 BLOCKED_* 字面量
+      // exit-code-parity 硬禁新增未入册单/双引号 BLOCKED_* 字面量
       const parityBad = evaluateExitCodeParity([{ file: 'kit/skills/lib/x.mjs', text: "const k = 'BLOCKED_FRESH_UNREGISTERED_XYZ'" }], blockedExitOf)
-      if (parityBad.ok) return 'exit-code-parity 未拦截新增未入册 BLOCKED_* 字面量'
+      const parityBadDq = evaluateExitCodeParity([{ file: 'kit/skills/lib/y.mjs', text: 'const k = "BLOCKED_FRESH_DOUBLE_QUOTED_XYZ"' }], blockedExitOf)
+      if (parityBad.ok || parityBadDq.ok) return 'exit-code-parity 未拦截新增单/双引号未入册 BLOCKED_* 字面量'
 
       // ACI 双胞胎信封：头置 count/ids，尾置 OS 转义 Next，waiting/terminal/exit4 禁发 Next
       const envOk = buildCliEnvelope({
@@ -196,13 +214,18 @@ export function registerAdapterAciCoreCases(cases) {
         return `PowerShell 诊断异常或回显原值：${JSON.stringify(diag)}`
       }
 
-      // --input-file 与 --input -（显式参数优先）
+      // --input-file 与 --input -（显式参数优先 + 禁原型污染 + CommandSpec allowedKeys）
       const optsA = { 'input-file': join(dir, 'input.json'), task: 'cli-wins' }
-      hydrateCliInputPayload(optsA, { baseRoot: dir })
+      hydrateCliInputPayload(optsA, { baseRoot: dir, allowedKeys: allowedKeysOfCommandSpec(FLOW_COMMAND_SPEC) })
       if (optsA.reason !== 'payload-reason' || optsA.task !== 'cli-wins') return `input-file 优先级错误：${JSON.stringify(optsA)}`
       const optsB = { input: '-' }
-      hydrateCliInputPayload(optsB, { baseRoot: dir, stdinText: '{"note":"from-stdin"}' })
+      hydrateCliInputPayload(optsB, { baseRoot: dir, stdinText: '{"note":"from-stdin"}', allowedKeys: allowedKeysOfCommandSpec(FLOW_COMMAND_SPEC) })
       if (optsB.note !== 'from-stdin') return `stdin --input - 读取失败：${JSON.stringify(optsB)}`
+      let protoBlocked = false
+      try { hydrateCliInputPayload({ input: '-' }, { baseRoot: dir, stdinText: '{"__proto__":{"polluted":true}}' }) } catch (e) { protoBlocked = e.code === 'INVALID_INPUT_PAYLOAD' }
+      let unknownKeyBlocked = false
+      try { hydrateCliInputPayload({ input: '-' }, { baseRoot: dir, stdinText: '{"nonexistent_flag":1}', allowedKeys: allowedKeysOfCommandSpec(FLOW_COMMAND_SPEC) }) } catch (e) { unknownKeyBlocked = e.code === 'INVALID_INPUT_PAYLOAD' }
+      if (!protoBlocked || !unknownKeyBlocked) return `hydrateCliInputPayload 原型污染或白名单校验失效：proto=${protoBlocked}, unknown=${unknownKeyBlocked}`
 
       // O_CREAT|O_EXCL + fsync 排他原子写（二次写入必须 EEXIST）
       const termPath = join(dir, 'receipt.json')
@@ -251,9 +274,32 @@ export function registerAdapterAciCoreCases(cases) {
       if (!revOri.targetDocs.some((d) => d.startsWith('.worktrees/review-t1/'))) {
         return `P1-7 reviewer 归档路径未锚定 worktreePath：${JSON.stringify(revOri.targetDocs)}`
       }
-      if (revOri.baseDrift?.behind !== 3 || revOri.claimEpoch !== 0) return 'BASE DRIFT 或 claimEpoch 异常'
+      if (revOri.baseDrift?.behind !== 3 || revOri.claimEpoch !== 0 || revOri.adapterSummary?.governanceTier !== 'strict') {
+        return `BASE DRIFT / claimEpoch / adapterSummary.governanceTier 异常：${JSON.stringify(revOri.adapterSummary)}`
+      }
       if (revOri.overlays.selected.length !== 1 || revOri.overlays.blockedOverlays.length !== 1) {
         return `overlay 切片或高危载荷拦截失败：${JSON.stringify(revOri.overlays)}`
+      }
+      // MF1: 同步读取 baseRefOid overlay，忽略工作区/PR 分支新增 overlay
+      writeFileSync(join(dir, '.agents/forge-overlays/pr-injected.md'), '---\npaths: [src/api/**]\n---\nInjected by PR\n', 'utf8')
+      const baseOv = selectPathSlicedOverlays(dir, ['src/api/a.mjs'], { baseRefOid: baseSha, untrustedExternalPr: true })
+      if (baseOv.source !== `git:${baseSha}` || !baseOv.selected.some((o) => o.id === 'api') || baseOv.selected.some((o) => o.id === 'pr-injected')) {
+        return `baseRefOid 同步 overlay 隔离失败：${JSON.stringify(baseOv)}`
+      }
+      // MF5: 0 活跃账本 + >= 2 未启动就绪切片 -> flow next 输出非空 sliceAnchors
+      mkdirSync(join(dir, 'docs/specs'), { recursive: true })
+      for (const sid of ['slice-one', 'slice-two']) {
+        writeFileSync(join(dir, `docs/specs/261201-${sid}-spec.md`), [
+          '---', 'kind: spec', `title: ${sid}`, 'status: approved', 'tier: L3',
+          'created: 2026-12-01', 'updated: 2026-12-01', `task_id: ${sid}`,
+          'owner: plan-z', 'approved: true', 'implemented: false', 'plan_critique: passed',
+          `scope_files: [src/${sid}.mjs]`, '---', `# ${sid}`, '- [ ] C1: ok', '',
+        ].join('\n'), 'utf8')
+      }
+      const nextReady = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['next', '--json'], { cwd: dir })
+      const nextJson = JSON.parse(nextReady.stdout)
+      if (!Array.isArray(nextJson.sliceAnchors) || nextJson.sliceAnchors.length < 2 || !nextJson.sliceAnchors[0]?.briefSnippet?.includes('--task')) {
+        return `0 活跃账本+多就绪切片 flow next 未输出非空 sliceAnchors：${JSON.stringify(nextJson.sliceAnchors)}`
       }
       const snippet = buildStatelessBriefSnippet({ taskId: 't1', role: 'implementer', baseSha, specFile: 'docs/specs/s1.md' })
       if (snippet.split('\n').length > 5 || !snippet.includes('--base')) return `briefSnippet 超 5 行或少锚点：${snippet}`
@@ -292,12 +338,16 @@ export function registerAdapterAciCoreCases(cases) {
       if (bm.matchedKey !== 'tB') return `分支绑定 topic 匹配失败：${JSON.stringify(bm)}`
       const trimmed = trimHandoffProjectionBlocks({
         skillLines: ['skill-line'],
-        decisions: Array.from({ length: 12 }, (_, i) => `decision-item-${i}-${'x'.repeat(30)}`),
+        decisions: Array.from({ length: 16 }, (_, i) => `decision-item-${i}-${'x'.repeat(28)}`),
         deadEnds: ['dead-end-alpha'],
-        maxBytes: 360,
+        maxBytes: 400,
       })
-      if (!trimmed.truncated || trimmed.omittedItemIds.length === 0 || !trimmed.text.includes('omittedItemIds')) {
+      if (!trimmed.truncated || trimmed.omittedItemIds.length < 10 || !trimmed.text.includes('omittedItemIds')) {
         return `trimHandoffProjectionBlocks 缺少 1/8 omittedItemIds 指针：${JSON.stringify(trimmed)}`
+      }
+      const plusM = /\.\.\.\+(\d+)/.exec(trimmed.text)
+      if (!plusM || Number(plusM[1]) <= 1) {
+        return `trimHandoffProjectionBlocks 省略计数 ...+N 被覆写：${trimmed.text}`
       }
       return true
     } finally { rmTree(dir) }
@@ -324,14 +374,90 @@ export function registerAdapterAciCoreCases(cases) {
       const h2 = computeOwnerHeaderHash({ owner: 'planner-1', owner_account: 'spoofed@corp.test' })
       if (h1 === h2 || h0 === h1) return 'computeOwnerHeaderHash 未覆盖 owner_account 增删改防篡改'
 
-      // evaluateIssueCloseGuard 首行短路：单 Issue 与多切片 Plan-Only 一律 Part of
+      // evaluateIssueCloseGuard 首行短路：单 Issue 与多切片 Plan-Only / planBootstrap 无条件 Part of
       const gSinglePlan = evaluateIssueCloseGuard({ ledger: { deliveryKind: 'plan-only' }, issueNumber: 50 })
+      const gBootNoFlag = evaluateIssueCloseGuard({ ledger: { planBootstrap: true }, issueNumber: 50 })
       const gImpl = evaluateIssueCloseGuard({ ledger: { deliveryKind: 'impl' }, issueNumber: 50 })
-      const gMaster = evaluateMasterIssueCloseGuard({ mainRoot: dir, issueNumber: 50, ledger: { deliveryKind: 'plan-only' } })
-      if (gSinglePlan.shouldClose || gSinglePlan.keyword !== 'Part of' || gMaster.shouldClose !== false) {
-        return `单 Issue Plan-Only 未短路为 Part of：${JSON.stringify({ gSinglePlan, gMaster })}`
+      const gMaster = evaluateMasterIssueCloseGuard({ mainRoot: dir, issueNumber: 50, ledger: { deliveryKind: 'plan-only', planBootstrap: true } })
+      if (gSinglePlan.shouldClose || gSinglePlan.keyword !== 'Part of' || gBootNoFlag.shouldClose || gMaster.shouldClose !== false) {
+        return `单 Issue Plan-Only / planBootstrap 未无条件短路为 Part of：${JSON.stringify({ gSinglePlan, gBootNoFlag, gMaster })}`
       }
       if (!gImpl.shouldClose || gImpl.keyword !== 'Fixes') return `impl 交付未放行 Fixes：${JSON.stringify(gImpl)}`
+
+      // MF2: doc-plan approve CLI 端到端透传 authGrant（agent-attested 与 platform-oob 正反双向）
+      const oneWaySpec = 'docs/specs/261201-ow-spec.md'
+      writeFileSync(join(dir, oneWaySpec), [
+        '---', 'kind: spec', 'title: OneWay CLI', 'status: draft', 'tier: L3',
+        'created: 2026-12-01', 'updated: 2026-12-01', 'owner: plan-ow', 'approved: false', 'implemented: false',
+        'plan_critique: pending', 'scope_files: [src/a.mjs]', '---', '',
+        '# OneWay CLI', '', '## 要解决的问题', '- 验证 `src/a.mjs` 单向门人工审批 CLI 闭环。', '',
+        '## 本期不做', '- 不改动其他模块。', '',
+        '## 门型与回滚路径', '- **门型与回滚路径**：`one-way`；需反向提交回滚。', '',
+        '## 验收标准', '- [ ] C1: `src/a.mjs` 通过人工凭证审批', '',
+      ].join('\n'), 'utf8')
+      const cpOw = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['critique-pass', '--file', oneWaySpec, '--reviewer', 'crit-ow', '--round', '1', '--json'], { cwd: dir })
+      if (cpOw.status !== 0) return `one-way critique-pass 失败：${cpOw.stderr}`
+      const apBlk = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', oneWaySpec, '--json'], { cwd: dir })
+      if (apBlk.status !== EXIT.HUMAN || !apBlk.stdout.includes('BLOCKED_HUMAN_APPROVAL_REQUIRED') || apBlk.stdout.includes('nextSteps')) {
+        return `one-way approve 缺凭证未以 exit 4 禁 Next 阻断：exit=${apBlk.status} out=${apBlk.stdout}`
+      }
+      const apOk = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', oneWaySpec, '--human-approved', '--reason', '人类确认接受单向门风险并批准', '--json'], { cwd: dir })
+      if (apOk.status !== 0 || !readAuthGrantStore(dir).grants.some((g) => g.docRel === oneWaySpec && g.mode === 'agent-attested')) {
+        return `one-way approve --human-approved --reason 未放行或未落盘 authGrant：exit=${apOk.status} err=${apOk.stderr}`
+      }
+      // platform-oob 策略下缺 --oob-ref 必须 exit 4 阻断，提供 --oob-ref 放行并落盘
+      mkdirSync(join(dir, '.project-forge'), { recursive: true })
+      writeFileSync(join(dir, '.project-forge/adapter.json'), JSON.stringify({ schemaVersion: 1, authority: { mode: 'platform-oob' } }), 'utf8')
+      const oobSpec = 'docs/specs/261201-oob-spec.md'
+      writeFileSync(join(dir, oobSpec), readFileSync(join(dir, oneWaySpec), 'utf8').replace('status: approved', 'status: draft').replace('approved: true', 'approved: false').replace('OneWay CLI', 'OOB CLI'), 'utf8')
+      await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['critique-pass', '--file', oobSpec, '--reviewer', 'crit-oob', '--round', '1', '--json'], { cwd: dir })
+      const oobBlk = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', oobSpec, '--human-approved', '--reason', '仅自述无外带凭证', '--json'], { cwd: dir })
+      if (oobBlk.status !== EXIT.HUMAN || !oobBlk.stdout.includes('BLOCKED_HUMAN_APPROVAL_REQUIRED')) {
+        return `platform-oob 缺 --oob-ref 未 exit 4 阻断：exit=${oobBlk.status} out=${oobBlk.stdout}`
+      }
+      const oobOk = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', oobSpec, '--oob-ref', 'gh-comment#7788', '--json'], { cwd: dir })
+      if (oobOk.status !== 0 || !readAuthGrantStore(dir).grants.some((g) => g.docRel === oobSpec && g.mode === 'platform-oob' && g.oobRef === 'gh-comment#7788')) {
+        return `platform-oob --oob-ref 未放行或未落盘：exit=${oobOk.status} err=${oobOk.stderr}`
+      }
+
+      // MF4: 默认分支为 master 仓库的 doc-plan init planned_at === merge-base(HEAD, master)
+      const masterDir = tmpProject({ 'README.md': '# master-repo\n', 'src/a.mjs': 'export const m = 1\n' })
+      try {
+        gitInit(masterDir, { branch: 'master', name: 'dev', email: 'dev@master.test' })
+        gitCommitFast(masterDir, 'master base')
+        const masterBaseSha = gitSync(masterDir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+        gitSync(masterDir, ['checkout', '-b', 'feat/m4-test'])
+        writeFileSync(join(masterDir, 'src/a.mjs'), 'export const m = 2\n', 'utf8')
+        gitCommitFast(masterDir, 'branch commit')
+        const initM4 = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
+          'init', '--kind', 'spec', '--slug', 'm4-check', '--title', 'M4 Master Base', '--agent', 'plan-m4', '--in-place', '--json',
+        ], { cwd: masterDir })
+        if (initM4.status !== 0) return `master 仓 doc-plan init 失败：${initM4.stderr}`
+        const m4File = JSON.parse(initM4.stdout).file
+        const m4Text = readFileSync(join(masterDir, m4File), 'utf8')
+        if (!m4Text.includes(`planned_at: ${masterBaseSha}`)) {
+          return `master 默认分支仓 planned_at 未对齐 merge-base(HEAD, master) (${masterBaseSha})：\n${m4Text.slice(0, 400)}`
+        }
+      } finally { rmTree(masterDir) }
+
+      // SF1 + MF3: handleStart 设置 deliveryKind=plan-only 且 Step 5 worktree 失败回滚本地 CAS 租约不留僵尸
+      const stPlanRes = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [
+        'start', '--task', 'plan-only-single', '--slug', 'plan-only-single', '--case', '4',
+        '--agent', 'impl-p', '--allow-plan-bootstrap', '--no-issue', '--reason', '测试单切片 Plan-Only deliveryKind', '--json',
+      ], { cwd: dir })
+      if (stPlanRes.status !== 0 || JSON.parse(stPlanRes.stdout).deliveryKind !== 'plan-only') {
+        return `flow start --allow-plan-bootstrap 未写入 deliveryKind=plan-only：exit=${stPlanRes.status} out=${stPlanRes.stdout}`
+      }
+      let step5Failed = false
+      try {
+        await handleStart({
+          task: 'step5-fail', slug: 'step5-fail', branch: 'bad..branch', case: '2', agent: 'impl-s5',
+          'no-issue': true, reason: '验证 Step 5 失败回滚 CAS 租约', json: true,
+        }, await resolveRepoRoots(dir))
+      } catch { step5Failed = true }
+      if (!step5Failed || readAllLocalGitClaimLeasesFast(dir).some((l) => l.key === 'step5-fail')) {
+        return `Step 5 worktree 失败未回滚本地 CAS 租约：failed=${step5Failed}`
+      }
 
       // 诚实 authGrant（agent-attested / platform-oob，零伪 tty 豁免），缺凭证报 BLOCKED_HUMAN_APPROVAL_REQUIRED exit 4
       let authErr = null
@@ -407,6 +533,20 @@ export function registerAdapterAciCoreCases(cases) {
         const rejectRes = await acquireGitClaimLease(dir, 'slice-reject', { actor: 'impl-x' }, { remoteUrls: { origin: bareDir }, role: 'generic-git' })
         if (!rejectRes.ok || rejectRes.warning?.code !== 'WARN_GIT_CLAIM_REF_UNSUPPORTED') {
           return `远端拒收自定义 ref 未降级 WARN_GIT_CLAIM_REF_UNSUPPORTED：${JSON.stringify(rejectRes)}`
+        }
+        // MF6: flow claim 遵守 adapter.tickets.zeroApi（即使 ledger.role=maintainer + linkedIssues=[50] 也跳过 API）并透传 WARN_GIT_CLAIM_REF_UNSUPPORTED
+        writeFileSync(join(dir, '.project-forge/adapter.json'), JSON.stringify({ schemaVersion: 1, tickets: { backend: 'external:JIRA-' } }), 'utf8')
+        const lgPath = join(dir, '.worktrees/.state/tasks/plan-only-single.json')
+        const lgObj = JSON.parse(readFileSync(lgPath, 'utf8'))
+        lgObj.role = 'maintainer'
+        lgObj.linkedIssues = [50]
+        writeFileSync(lgPath, JSON.stringify(lgObj, null, 2), 'utf8')
+        const claimOut = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [
+          'claim', '--task', 'plan-only-single', '--agent', 'impl-ext', '--json',
+        ], { cwd: dir })
+        const claimJson = JSON.parse(claimOut.stdout || '{}')
+        if (claimOut.status !== 0 || claimJson.mode !== 'local-ledger-only' || !claimJson.warnings?.some((w) => w.code === 'WARN_GIT_CLAIM_REF_UNSUPPORTED')) {
+          return `flow claim 未走 external zeroApi 或静默丢弃 WARN_GIT_CLAIM_REF_UNSUPPORTED：exit=${claimOut.status} out=${claimOut.stdout}`
         }
       } finally { rmTree(bareDir) }
 

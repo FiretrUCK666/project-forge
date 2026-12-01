@@ -73,6 +73,18 @@ export function renderCommandHelp(spec) {
   return `${lines.join('\n')}\n`
 }
 
+/** 从单源 CommandSpec 派生 `--input-file` / `--input -` 允许注入的参数键白名单。 */
+export function allowedKeysOfCommandSpec(spec) {
+  return uniqStrings([
+    'help', 'json', 'dir', 'repo', 'out',
+    ...(spec?.booleanFlags ?? []),
+    ...(spec?.valueFlags ?? []),
+    ...(spec?.multiFlags ?? []),
+    ...Object.keys(spec?.aliases ?? {}),
+    ...Object.keys(spec?.flagPresets ?? {}),
+  ])
+}
+
 /** 从单源 CommandSpec 抽取注册参数与声明参数元数据，供对拍检查复用。 */
 export function extractCommandSpecMetadata(spec) {
   const registeredFlags = [...new Set([

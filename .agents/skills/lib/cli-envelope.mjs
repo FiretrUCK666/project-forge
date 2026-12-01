@@ -275,6 +275,15 @@ export function hydrateCliInputPayload(opts, { baseRoot = process.cwd(), stdinTe
       exitCode: EXIT.USAGE,
     })
   }
+  const forbiddenProtoKeys = new Set(['__proto__', 'constructor', 'prototype'])
+  for (const ownKey of Object.getOwnPropertyNames(parsed)) {
+    if (forbiddenProtoKeys.has(ownKey)) {
+      throw Object.assign(new Error(`INVALID_INPUT_PAYLOAD: 载荷禁止包含危险原型键「${ownKey}」。`), {
+        code: 'INVALID_INPUT_PAYLOAD',
+        exitCode: EXIT.USAGE,
+      })
+    }
+  }
   const allowedSet = Array.isArray(allowedKeys) ? new Set(allowedKeys) : null
   const applied = []
   for (const [k, v] of Object.entries(parsed)) {

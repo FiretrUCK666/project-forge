@@ -409,7 +409,7 @@ export function hydratePrTemplateBody({
   const resolvedStage = criteriaStage || (ledger?.status === 'merged' ? 'merged' : (ledger?.reviewPassed === true ? 'review_passed' : (latestStatusPhase === 'rework-submit' ? 'reworked' : 'submitted')))
   const rawIssueRefs = formatRichIssueRefList(linkMeta.items, {
     remoteTarget: linkMeta.remoteTarget,
-    keyword: (item) => evaluateIssueCloseGuard({ ledger, issueNumber: item.number, masterClosure, prdIssueNum, forPrTemplate: true }).keyword,
+    keyword: (item) => evaluateIssueCloseGuard({ ledger, issueNumber: item.number, masterClosure, prdIssueNum }).keyword,
     separator: '\n',
     preferExplicitTitle: true,
   })

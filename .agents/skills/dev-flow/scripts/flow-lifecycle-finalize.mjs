@@ -140,9 +140,12 @@ export async function handleFinalize(opts, roots) {
     return emitBlockedOutput({ opts, code: planningCheck.code ?? 'BLOCKED_PLAN_NOT_READY', reason: planningCheck.message, exitCode: planningCheck.exitCode ?? EXIT.FACT, extra: planningCheck })
   }
 
+  const hasBootstrapPrdOrSpec = Boolean(prdRel || specRel || stZ.entries.some((e) => /^docs\/(?:prd|specs)\//.test(posixPath(e.file ?? ''))))
   const isPlanBootstrapDocs = Boolean(
-    ledger.deliveryKind === 'plan-only'
-    || (ledger.planBootstrap === true && (prdRel || specRel || stZ.entries.some((e) => /^docs\/(?:prd|specs)\//.test(posixPath(e.file ?? ''))))),
+    !planningCheck.shouldPromotePlanning && (
+      (ledger.deliveryKind === 'plan-only' && ledger.planBootstrap !== true)
+      || (ledger.planBootstrap === true && hasBootstrapPrdOrSpec)
+    ),
   )
 
   if (!isPlanBootstrapDocs) {
@@ -295,6 +298,11 @@ export async function handleFinalize(opts, roots) {
   }
 
   if (planningCheck.shouldPromotePlanning) promotePlanningInLedgerOnFinalize(ledger, opts)
+  const graduateBootstrapImpl = Boolean(!isPlanBootstrapDocs && ledger.planBootstrap === true)
+  if (graduateBootstrapImpl) {
+    ledger.planBootstrap = false
+    ledger.deliveryKind = 'impl'
+  }
   ledger.finalized = true
   ledger.finalizedHead = currentHead
   ledger.status = 'finalized'
@@ -322,6 +330,7 @@ export async function handleFinalize(opts, roots) {
       } : {}),
       ...(archivedGroup.byKind.todo ? { todoFile: ledger.todoFile, archivedTodoFile: ledger.archivedTodoFile } : {}),
       ...(mergedRenames.length > 0 ? { archivedDocRenames: mergedRenames } : {}),
+      ...(graduateBootstrapImpl ? { planBootstrap: false, deliveryKind: 'impl' } : {}),
       finalized: true,
       finalizedHead: currentHead,
       status: 'finalized',

@@ -5,7 +5,7 @@ status: done
 created: 2026-12-01
 updated: 2026-12-02
 issue: 314
-pr: null
+pr: 315
 branch: feat/nextgen-wave-b-adapter-aci-core
 owner: planner-nextgen-e14
 approved: false

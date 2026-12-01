@@ -14,7 +14,7 @@ import { basename, join, resolve } from 'node:path'
 
 import { emitBlockedOutput, flushAndExit, formatNextStepLines, parseStandardCli, withNextSteps } from '../../lib/cli.mjs'
 import { diagnosePowerShellUnquotedArg, emitBlock, hydrateCliInputPayload } from '../../lib/cli-envelope.mjs'
-import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
+import { allowedKeysOfCommandSpec, defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { blockedExitOf, exitCodeForBlocked } from '../../lib/exit-codes.mjs'
 import { projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
@@ -375,7 +375,7 @@ async function main(argv = process.argv.slice(2)) {
 
   const { sub, opts } = cli
   try {
-    hydrateCliInputPayload(opts, { baseRoot: cli.targetDir })
+    hydrateCliInputPayload(opts, { baseRoot: cli.targetDir, allowedKeys: allowedKeysOfCommandSpec(REVIEW_PACK_COMMAND_SPEC) })
   } catch (err) {
     return emitBlock('INVALID_INPUT_PAYLOAD', { opts, reason: err.message }).exitCode
   }

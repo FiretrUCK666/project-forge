@@ -439,9 +439,9 @@ export function detectEcosystemCommands(repoRoot) {
  *   - 支持单行/多行 YAML 列表、`[a, b]`、`## 高风险路径` 表格与 `## 取舍`；
  *   - 严格将显式 `none` 记入 `explicitNone` 集合，绝不回退覆盖。
  */
-export function parseAgentsProfile(repoRoot) {
+export function parseAgentsProfile(repoRoot, { agentsText } = {}) {
   const agentsPath = join(repoRoot, 'AGENTS.md')
-  const text = readTextSafe(agentsPath)
+  const text = agentsText !== undefined ? (agentsText === null ? undefined : String(agentsText)) : readTextSafe(agentsPath)
   const explicitNone = new Set()
   const declaredKeys = new Set()
   const profile = {

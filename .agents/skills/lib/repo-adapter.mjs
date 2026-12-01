@@ -41,30 +41,32 @@ const EXTERNAL_TICKET_RE = /^external:([A-Za-z][A-Za-z0-9_-]{0,24}-?)$/i
 /** 解析 `tickets` 字段（支持 `external:<PREFIX>` 零 API 工单、`'platform'`、`'local'`、`'none'` 或对象形态）。 */
 export function parseExternalTicketSpec(raw) {
   if (raw === null || raw === undefined) {
-    return { mode: 'platform', isExternal: false, externalPrefix: null, zeroApi: false, raw: null }
+    return { mode: 'platform', isExternal: false, prefix: null, externalPrefix: null, zeroApi: false, raw: null }
   }
   const strVal = typeof raw === 'string'
     ? raw.trim()
-    : (typeof raw?.provider === 'string'
-        ? raw.provider.trim()
-        : (typeof raw?.mode === 'string' && raw.mode.trim().toLowerCase() === 'external' && typeof raw?.prefix === 'string'
-            ? `external:${raw.prefix.trim()}`
-            : ''))
+    : (typeof raw?.backend === 'string'
+        ? raw.backend.trim()
+        : (typeof raw?.provider === 'string'
+            ? raw.provider.trim()
+            : (typeof raw?.mode === 'string' && raw.mode.trim().toLowerCase() === 'external' && typeof raw?.prefix === 'string'
+                ? `external:${raw.prefix.trim()}`
+                : '')))
   if (strVal) {
     const m = EXTERNAL_TICKET_RE.exec(strVal)
     if (m) {
       const prefix = m[1].toUpperCase()
-      return { mode: 'external', isExternal: true, externalPrefix: prefix, zeroApi: true, raw: `external:${prefix}` }
+      return { mode: 'external', isExternal: true, prefix, externalPrefix: prefix, zeroApi: true, raw: `external:${prefix}` }
     }
     const low = strVal.toLowerCase()
     if (low === 'none' || low === 'disabled') {
-      return { mode: 'none', isExternal: false, externalPrefix: null, zeroApi: true, raw: 'none' }
+      return { mode: 'none', isExternal: false, prefix: null, externalPrefix: null, zeroApi: true, raw: 'none' }
     }
     if (low === 'local') {
-      return { mode: 'local', isExternal: false, externalPrefix: null, zeroApi: true, raw: 'local' }
+      return { mode: 'local', isExternal: false, prefix: null, externalPrefix: null, zeroApi: true, raw: 'local' }
     }
     if (low === 'platform') {
-      return { mode: 'platform', isExternal: false, externalPrefix: null, zeroApi: false, raw: 'platform' }
+      return { mode: 'platform', isExternal: false, prefix: null, externalPrefix: null, zeroApi: false, raw: 'platform' }
     }
   }
   if (typeof raw === 'object' && !Array.isArray(raw)) {
@@ -72,13 +74,13 @@ export function parseExternalTicketSpec(raw) {
     const prefixRaw = String(raw.externalPrefix ?? raw.prefix ?? '').trim()
     if ((modeLow === 'external' || prefixRaw) && prefixRaw) {
       const prefix = prefixRaw.toUpperCase()
-      return { mode: 'external', isExternal: true, externalPrefix: prefix, zeroApi: true, raw: `external:${prefix}` }
+      return { mode: 'external', isExternal: true, prefix, externalPrefix: prefix, zeroApi: true, raw: `external:${prefix}` }
     }
     if (modeLow === 'none' || modeLow === 'local') {
-      return { mode: modeLow, isExternal: false, externalPrefix: null, zeroApi: true, raw: modeLow }
+      return { mode: modeLow, isExternal: false, prefix: null, externalPrefix: null, zeroApi: true, raw: modeLow }
     }
   }
-  return { mode: 'platform', isExternal: false, externalPrefix: null, zeroApi: false, raw: strVal || 'platform' }
+  return { mode: 'platform', isExternal: false, prefix: null, externalPrefix: null, zeroApi: false, raw: strVal || 'platform' }
 }
 
 /** 从任意文本提取匹配 `external:<PREFIX>` 的外部工单引用（如 `JIRA-123`），零网络调用。 */
@@ -406,8 +408,13 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
     lockedToBase && JSON.stringify(diskRaw ?? null) !== JSON.stringify(baseRaw ?? null),
   )
 
-  const profile = parseAgentsProfile(root)
-  const agentsText = existsSync(join(root, 'AGENTS.md')) ? (readTextSafe(join(root, 'AGENTS.md')) ?? '') : ''
+  const baseAgentsRaw = lockedToBase ? readTextFromGitRef(root, baseRefOid, 'AGENTS.md') : undefined
+  const profile = lockedToBase
+    ? parseAgentsProfile(root, { agentsText: baseAgentsRaw ?? null })
+    : parseAgentsProfile(root)
+  const agentsText = lockedToBase
+    ? (baseAgentsRaw ?? '')
+    : (existsSync(join(root, 'AGENTS.md')) ? (readTextSafe(join(root, 'AGENTS.md')) ?? '') : '')
   const decisionsMap = readDecisionMap(agentsText)
   const legacyMergeAuth = hasHumanMergeAuthority(agentsText) ? 'human' : 'reviewer'
 

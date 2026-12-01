@@ -497,14 +497,24 @@ export async function handleNext(opts, roots) {
     targetPaths: taskRuntime?.changedFiles ?? [],
     targetDocs: [selectedTask?.specFile, selectedTask?.todoFile, selectedTask?.prdFile].filter(Boolean),
   })
-  const multiSliceAnchors = (!selectedTask && (activeTasks.length >= 2 || (out.waves?.[0]?.tasks?.length ?? 0) >= 2))
-    ? activeTasks.map((t) => ({
-        taskId: t.taskId,
-        branch: t.branch ?? null,
-        baseSha: t.baseSha ?? null,
-        specFile: t.specFile ?? null,
-        briefSnippet: buildStatelessBriefSnippet({ taskId: t.taskId, role: 'implementer', baseSha: t.baseSha ?? null, specFile: t.specFile ?? null, branch: t.branch ?? null }),
-      }))
+  const readyList = Array.isArray(out.readySlices) ? out.readySlices : []
+  const anchorSource = activeTasks.length >= 2
+    ? activeTasks
+    : (activeTasks.length === 0 && readyList.length >= 2
+        ? readyList
+        : (activeTasks.length + readyList.length >= 2 ? [...activeTasks, ...readyList] : []))
+  const multiSliceAnchors = (!selectedTask && anchorSource.length >= 2)
+    ? anchorSource.map((t) => {
+        const tid = t.taskId ?? t.slug ?? null
+        const spec = t.specFile ?? t.file ?? null
+        return {
+          taskId: tid,
+          branch: t.branch ?? null,
+          baseSha: t.baseSha ?? null,
+          specFile: spec,
+          briefSnippet: buildStatelessBriefSnippet({ taskId: tid, role: 'implementer', baseSha: t.baseSha ?? null, specFile: spec, branch: t.branch ?? null }),
+        }
+      })
     : null
   const singleBriefSnippet = selectedTask
     ? buildStatelessBriefSnippet({

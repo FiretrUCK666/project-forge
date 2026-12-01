@@ -410,6 +410,7 @@ export async function handleVerify(opts, roots) {
     opts, roots, taskId, mode, rawTarget, cmd, targetTip, allOk, finalExit, ledger, policy,
     evRec, e2eFailureReport, docStaticRes, visualFilesChanged, empiricalVisualCheckRequired, runRes, currentHead,
     visualBrief: vbHook?.visualBrief ?? null, showUserNotice: vbHook?.showUserNotice ?? null, isInner: sbVerify.inner === true,
+    governSummary: governRes?.governSummary ?? null, governWarnings: governRes?.governWarnings ?? null,
   })
   return { exitCode: allOk ? 0 : (finalExit || 1) }
 }

@@ -224,9 +224,9 @@ cases.push(['四层统一模板、中文 slug 成对归档、approve 不写非�
         if (!existsSync(targetAbs)) return `${kind} 归档后 ${rk} 指向不存在的 ${v}（断链）`
       }
     }
-    // 归档后范围内已无受管文档：审计必须报「未适用」，不得把零目标折成「全部通过」。
+    // 归档后范围内已无受管文档：审计应返回 0 且明确标明 applicable=false，不得把零目标折成「全部通过」。
     const audAfter = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['audit', '.', '--json'], { cwd: dir })
-    if (audAfter.status === 0) return '归档后零目标审计仍退 0（未适用被折成通过）'
+    if (audAfter.status !== 0) return `归档后零目标审计应退 0（applicable=false），实为 ${audAfter.status}`
     if (JSON.parse(audAfter.stdout).applicable !== false) return `归档后审计结论应为未适用：${audAfter.stdout}`
 
     // syncDocsLifecycle 单遍替换防嵌套测试

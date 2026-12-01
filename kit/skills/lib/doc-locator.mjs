@@ -17,6 +17,7 @@ import {
   extractHeadlessSummary, findFrontmatterEndLine, indexMarkdownSections, scanLines,
 } from './markdown-scan.mjs'
 import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
+import { isSensitiveCredentialPath } from './path-intent.mjs'
 import { resolveAuthoritativeTddPath } from './profile.mjs'
 import { stripCodeCommentsLines } from './static-gates-lexer.mjs'
 import { isSymbolRuleSupported, languageOf } from './symbol-index.mjs'
@@ -166,10 +167,10 @@ function mergeUntrackedBounded(absRoot, trackedSet, { maxEntries = 6000, docsAnd
 }
 
 function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFiles = 60000 } = {}) {
-  const active = []
-  const archived = []
+  const active = []; const archived = []; let skippedSensitiveCount = 0
   const pushRel = (rel) => {
     if (!rel || isMacOsJunkPath(rel) || isToolOwnedPath(rel)) return
+    if (isSensitiveCredentialPath(rel)) { skippedSensitiveCount += 1; return }
     const segs = rel.split('/')
     if (segs.slice(0, -1).some((s) => COMMON_SKIP_DIRS.has(s))) return
     if (scope === 'docs' && segs.slice(0, -1).some((s) => s === 'fixtures' || s === '__mocks__')) return
@@ -191,7 +192,7 @@ function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFile
       })
     }
     for (const rel of [...allPaths].sort()) pushRel(rel)
-    return { active, archived, totalRepoFiles: allPaths.size, indexTruncated: false }
+    return { active, archived, totalRepoFiles: allPaths.size, indexTruncated: false, skippedSensitiveCount }
   }
 
   const queue = [absRoot]
@@ -220,7 +221,7 @@ function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFile
     }
     if (indexTruncated) break
   }
-  return { active, archived, totalRepoFiles, indexTruncated }
+  return { active, archived, totalRepoFiles, indexTruncated, skippedSensitiveCount }
 }
 
 function maskStrings(line) {
@@ -556,21 +557,22 @@ export function locateDocuments(repoRoot = process.cwd(), options = {}) {
   const secTerms = parseQueryTerms(section)
 
   let targetFiles = []; let archivedFiles = []; let fileRel = null
-  let totalRepoFiles = 0; let indexTruncated = false; let contentTruncated = false
+  let totalRepoFiles = 0; let indexTruncated = false; let contentTruncated = false; let skippedSensitiveCount = 0
   if (options.file) {
     const rawFile = String(options.file).trim()
     const absTarget = canonicalPath(isAbsolute(rawFile) ? rawFile : resolve(root, rawFile))
     if (!existsSync(absTarget) || !statSync(absTarget).isFile()) throw new Error(`指定文件不存在：${rawFile}`)
     fileRel = posixPath(relative(root, absTarget))
     const detectedKind = classifyFileKind(fileRel)
-    targetFiles = [{ rel: fileRel, abs: absTarget, kind: detectedKind === 'other' ? 'doc' : detectedKind, isArchive: /^docs\/archive\//i.test(fileRel) }]
+    if (isSensitiveCredentialPath(fileRel)) { skippedSensitiveCount = 1; fileRel = null }
+    else targetFiles = [{ rel: fileRel, abs: absTarget, kind: detectedKind === 'other' ? 'doc' : detectedKind, isArchive: /^docs\/archive\//i.test(fileRel) }]
     totalRepoFiles = 1
   } else {
     const walked = walkRepoFiles(root, { scope: effectiveScope, includeArchive: true })
     targetFiles = walked.active
     archivedFiles = walked.archived
     totalRepoFiles = walked.totalRepoFiles
-    indexTruncated = walked.indexTruncated
+    indexTruncated = walked.indexTruncated; skippedSensitiveCount = walked.skippedSensitiveCount
   }
 
   const candidates = []
@@ -631,7 +633,7 @@ export function locateDocuments(repoRoot = process.cwd(), options = {}) {
   const { slices, usedBudgetLines, totalMatches } = applyBudgetToCandidates(candidates, { limit, budgetLines, query })
   return {
     root, scope: effectiveScope, kind, query, section, symbol, file: fileRel,
-    limit, budgetLines, usedBudgetLines, scannedFiles, totalRepoFiles,
+    limit, budgetLines, usedBudgetLines, scannedFiles, totalRepoFiles, skippedSensitiveCount,
     truncated: Boolean(indexTruncated || contentTruncated),
     durationMs: Math.round((performance.now() - t0) * 10) / 10, totalMatches, slices,
   }
@@ -694,7 +696,7 @@ export function listIndexableDocs(repoRoot, { scope = 'docs', kind = null, inclu
     .filter((item) => !kind || item.kind === kind)
     .slice(0, Math.max(1, limit))
     .map((item) => ({ file: item.rel, kind: item.kind, locateCommand: buildLocateCommand(item.rel) }))
-  return { ok: true, mode: 'list', repoRoot: root, scope, kind: kind ?? null, count: items.length, files: items }
+  return { ok: true, mode: 'list', repoRoot: root, scope, kind: kind ?? null, count: items.length, skippedSensitiveCount: walked.skippedSensitiveCount, files: items }
 }
 
 export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 30 } = {}) {

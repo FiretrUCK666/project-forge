@@ -7,7 +7,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
 
-import { isTestCommandIntent } from './command-lex.mjs'
+import { isTestCommandIntent, splitCommandSegments } from './command-lex.mjs'
 import { SCRIPT_EXT_RE } from './ecosystem-registry.mjs'
 import { FEATURE_MAP_REL, readFeatureMapSafe, updateFeatureMapTestRefs } from './feature-map.mjs'
 import { posixPath, readJsonSafe, readTextSafe } from './git.mjs'
@@ -185,14 +185,17 @@ export function collectConfiguredTestEntries(repoRoot, files, expandedCommands) 
 
   for (const rawCmd of expandedCommands ?? []) {
     const cmd = String(rawCmd ?? '').trim()
-    if (!cmd || /no test specified/i.test(cmd) || !isTestCommandIntent(cmd)) continue
-    if (runnerRe.test(cmd)) hasExecutableRunner = true
-    for (const tok of cmd.split(/[\s"'`;|&()]+/)) {
-      const clean = posixPath(tok).replace(/^\.\//, '')
-      if (!clean || clean.startsWith('-') || !CODE_EXT_RE.test(clean)) continue
-      if (codeRelSet.has(clean) || existsSync(join(repoRoot, clean))) {
-        entries.add(clean)
-        hasExecutableRunner = true
+    if (!cmd || /no test specified/i.test(cmd)) continue
+    for (const seg of splitCommandSegments(cmd)) {
+      if (!isTestCommandIntent(seg)) continue
+      if (runnerRe.test(seg)) hasExecutableRunner = true
+      for (const tok of seg.split(/[\s"'`;|&()]+/)) {
+        const clean = posixPath(tok).replace(/^\.\//, '')
+        if (!clean || clean.startsWith('-') || !CODE_EXT_RE.test(clean)) continue
+        if (codeRelSet.has(clean) || existsSync(join(repoRoot, clean))) {
+          entries.add(clean)
+          hasExecutableRunner = true
+        }
       }
     }
   }

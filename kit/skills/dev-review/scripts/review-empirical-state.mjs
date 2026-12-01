@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { formatNextStepLines, resolveAvailableSkills } from '../../lib/cli.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
 import {
-  buildSafeReviewExecEnv, classifyEmpiricalEnvFailure, evaluateReleaseReason, hasMissingNodeModulesForCmd,
+  buildSafeReviewExecEnv, classifyEmpiricalEnvFailure, evaluateReleaseReason, hasMissingNodeModulesForCmd, packageRequiresNodeModules,
 } from '../../lib/evidence-substance.mjs'
 import { artifactPathsOf, evaluateObservationSubstance, validateArtifactsAndVisual } from '../../lib/empirical-artifacts.mjs'
 import { shouldAutoEscalateFailure } from '../../lib/gate-receipt.mjs'
@@ -659,7 +659,7 @@ export async function runCommandList(commands, { cwd, env, stopOnFail = true }) 
   const results = []
   const safeEnv = buildSafeReviewExecEnv(env)
   for (const cmd of commands) {
-    if (hasMissingNodeModulesForCmd(cmd, cwd)) {
+    if (hasMissingNodeModulesForCmd(cmd, cwd) && packageRequiresNodeModules(cwd)) {
       const envFailure = {
         kind: 'env-missing-deps',
         code: 'BLOCKED_ENV_UNAVAILABLE',

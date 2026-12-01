@@ -57,7 +57,7 @@ export function computeExplorationStrategy(facts) {
   const kindCount = facts?.ecosystem?.kinds?.length ?? 0
   const reentry = facts?.reentry ?? {}
   const otherConventionsCount = facts?.docs?.otherAiConventions?.length ?? 0
-  const moduleCount = (reentry.unregisteredTopDirs ?? []).length
+  const moduleCount = (facts?.workspace?.packages ?? []).length
     || (facts?.ecosystem?.subdirs ?? []).length
     || Math.min(codeFiles, 1)
 
@@ -86,7 +86,7 @@ export function computeExplorationStrategy(facts) {
   const kitDrift = Boolean(facts?.kit?.drifted || facts?.kit?.versionMismatch)
   const isReentryComplex = Boolean(
     reentry.isReentry
-    && (tddDrift || kitDrift || otherConventionsCount > 0 || (reentry.unregisteredTopDirs?.length ?? 0) > 0),
+    && (tddDrift || kitDrift || otherConventionsCount > 0),
   )
 
   if (oversize.length === 0 && !isPolyglotOrMonorepo && !isReentryComplex) {

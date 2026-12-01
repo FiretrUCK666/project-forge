@@ -14,7 +14,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 /** 无信息的水话：整段等于它们（或去掉标点后等于）就不是实证。 */
@@ -244,6 +244,55 @@ export function buildSafeReviewExecEnv(baseEnv = process.env) {
   }
 }
 
+const NODE_DEP_FIELDS = Object.freeze(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'])
+
+/**
+ * 判断距离 `pkgDir` 最近的 `package.json` 是否需要 `node_modules`。
+ * 仅当 `package.json` 合法可读、四类依赖均为空或未声明且无非空 `workspaces` 时返回 `false`；
+ * 缺失、损坏或声明任意依赖时一律 Fail-Closed 返回 `true`。
+ */
+export function packageRequiresNodeModules(pkgDir) {
+  if (!pkgDir) return true
+  let dir = resolve(String(pkgDir))
+  let pkgPath = null
+  while (true) {
+    const cand = join(dir, 'package.json')
+    if (existsSync(cand)) { pkgPath = cand; break }
+    if (existsSync(join(dir, '.git'))) break
+    const parent = dirname(dir)
+    if (!parent || parent === dir) break
+    dir = parent
+  }
+  if (!pkgPath) return true
+  let pkg
+  try {
+    pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  } catch {
+    return true
+  }
+  if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) return true
+  for (const field of NODE_DEP_FIELDS) {
+    const val = pkg[field]
+    if (val === undefined || val === null) continue
+    if (typeof val !== 'object' || Array.isArray(val)) return true
+    if (Object.keys(val).length > 0) return true
+  }
+  if (pkg.workspaces !== undefined && pkg.workspaces !== null) {
+    if (Array.isArray(pkg.workspaces)) {
+      if (pkg.workspaces.length > 0) return true
+    } else if (typeof pkg.workspaces === 'object') {
+      if (Array.isArray(pkg.workspaces.packages)) {
+        if (pkg.workspaces.packages.length > 0) return true
+      } else if (Object.keys(pkg.workspaces).length > 0) {
+        return true
+      }
+    } else {
+      return true
+    }
+  }
+  return false
+}
+
 /** 检测包管理器驱动命令是否在当前目录至 `.git` 边界/盘根之间缺失 `node_modules`。 */
 export function hasMissingNodeModulesForCmd(cmd, cwd) {
   const m = NODE_PM_CMD_RE.exec(String(cmd ?? '').trim())
@@ -259,7 +308,7 @@ export function hasMissingNodeModulesForCmd(cmd, cwd) {
     if (!parent || parent === dir) break
     dir = parent
   }
-  return true
+  return packageRequiresNodeModules(cwd)
 }
 
 /** 确定性识别实证命令因缺失二进制或依赖导致的环境不可用；真实断言失败返回 null。 */

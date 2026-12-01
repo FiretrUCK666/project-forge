@@ -32,6 +32,7 @@ import {
   readGitIndexPathsFast,
   resolveCommonGitDir,
   resolveGitDirFast,
+  resolveScopedTempDir,
 } from './git-index-fast.mjs'
 
 export {
@@ -53,6 +54,7 @@ export {
   readReflogFast,
   resolveCommonGitDir,
   resolveGitDirFast,
+  resolveScopedTempDir,
 }
 
 /** 从 `for-each-ref` 输出推算默认分支（strict=true 时无可用分支返回 null）。 */

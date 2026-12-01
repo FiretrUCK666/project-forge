@@ -4,7 +4,8 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 git-fast.mjs 重导出以保持向后兼容。
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { posixPath, readTextSafe } from './git-core.mjs'
@@ -61,6 +62,18 @@ export function resolveCommonGitDir(repoRootOrGitDir, { treatAsGitDir = false } 
     }
   }
   return gitDir
+}
+
+/** 优先在 `<gitCommonDir>/<namespace>/tmp` 创建仓外临时目录，非 Git 仓才回退 `os.tmpdir()`。 */
+export function resolveScopedTempDir({ cwd = null, gitDir = null, namespace = 'project-forge-flow' } = {}) {
+  const common = gitDir
+    ? (resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir)
+    : (cwd ? resolveCommonGitDir(cwd) : null)
+  if (common) {
+    const dir = join(common, namespace, 'tmp')
+    try { mkdirSync(dir, { recursive: true }); return dir } catch { /* fall back to tmpdir */ }
+  }
+  return tmpdir()
 }
 
 function parseDircIndexBuffer(buf, { checkUnmergedOnly = false, includeBlobShas = false } = {}) {

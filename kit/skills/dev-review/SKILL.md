@@ -47,7 +47,7 @@ node .agents/skills/dev-review/scripts/review-pack.mjs (--task <id> | --pr <M> |
 `review-context.mjs` 按变更文件反查 `docs/feature-map.json` 与逆邻域，注入 `businessFlows`、`concurrencyRadar` 与跨 `>= 2` PR `verify.scratch-used` 提示；**严禁跳过业务流实证直看 `--include-diff`**：
 1. **已登记健康工具优先**：优先跑 `verify-tools.mjs run`；高风险过期（`BLOCKED_STALE_HIGH_RISK_TOOL`）硬阻断；
 2. **复用可用运行能力**：无工具或中风险过期时复用本机运行时、无头浏览器或模拟器真测；
-3. **仓外 `scratch/{taskId}/` 现写探针**：缺入口时在 `{gitCommonDir}/project-forge-verify/scratch/{taskId}/` 写一次性探针（随 `cleanup`/`abort` 销毁）；
+3. **仓外 `scratch/{taskId}/` 现写探针**：缺入口时在 `{gitCommonDir}/project-forge-verify/scratch/{taskId}/` 写一次性探针（随 `cleanup`/`abort` 销毁），绝不向 `os.tmpdir()` 暴露跨仓中间文件，严禁读取或回显 `.env`/`.env.*`（除 `.env.example`/`.env.sample`/`.env.template`）、`*.pem`、`*.key` 等凭据正文；
 4. **缺环境如实阻断**：缺外部服务/硬件/凭据时如实阻断，绝不假绿。
 
 ## 不可信外部 PR 供应链门禁

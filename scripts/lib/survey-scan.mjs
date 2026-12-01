@@ -166,7 +166,7 @@ export function detectReentry(root, {
   const staleTddPaths = detectTddStalePaths(root, docs?.tdd, tddText, relSet)
 
   let unregisteredTopDirs = []
-  if (docs?.agents && (docs.agentsMarkers?.fills?.length ?? 0) === 0 && (ws?.codeFiles ?? 0) > 0) {
+  if (docs?.agents && (ws?.codeFiles ?? 0) > 0) {
     const combinedDocText = `${agentsText}\n${tddText}`
     for (const candidate of collectTopModuleDirs(root, workspace, relFiles)) {
       const leaf = candidate.includes('/') ? candidate.split('/').pop() : candidate

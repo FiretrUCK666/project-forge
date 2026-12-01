@@ -5,6 +5,7 @@
  */
 
 import { EXIT } from '../../lib/exit-codes.mjs'
+import { summarizeGovernHookOutput } from '../../lib/cli.mjs'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
@@ -655,10 +656,10 @@ export async function runLifecycleGovernHook({ stage, mainRoot, implRoot, taskId
       message: `BLOCKED_GOVERN_HOOK_FAILED (${stage}): ${(res.stderr || res.stdout || '').trim().slice(0, 300)}`,
     }
   }
-  if (ledger) {
-    ledger.hooks = { ...(ledger.hooks ?? {}), [`govern_${stage}_at`]: now, [`govern_${stage}_ok`]: res.ok }
-  }
-  return { ok: true, executed: true, stage, hookOk: res.ok, scriptPath, ...(customResults.length ? { customResults } : {}) }
+  const gov = summarizeGovernHookOutput(res, { stage, isRetro: isRetroStage })
+  if (gov.warningLines.length > 0 && !opts.json) process.stderr.write(`${gov.warningLines.join('\n')}\n`)
+  if (ledger) ledger.hooks = { ...(ledger.hooks ?? {}), [`govern_${stage}_at`]: now, [`govern_${stage}_ok`]: res.ok, [`govern_${stage}_summary`]: gov.summary }
+  return { ok: true, executed: true, stage, hookOk: res.ok, scriptPath, governSummary: gov.summary, ...(gov.warningLines.length ? { governWarnings: gov.warningLines } : {}), ...(customResults.length ? { customResults } : {}) }
 }
 
 /**

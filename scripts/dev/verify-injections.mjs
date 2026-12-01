@@ -21,7 +21,9 @@ import { isMainModule } from '../lib/text.mjs'
 import { resolveOnlyCandidateFiles } from './fixtures.mjs'
 import { createSharedFixtureSeeds } from './fixtures-helpers.mjs'
 import { parseWorkerBudget } from './fixtures-runtime-budget.mjs'
-import { INJECTIONS } from './injections-data.mjs'
+import { INJECTIONS, VERBATIM_INJECTION_RATCHET_MAX, evaluateVerbatimInjectionRatchet } from './injections-data.mjs'
+
+export { VERBATIM_INJECTION_RATCHET_MAX, evaluateVerbatimInjectionRatchet }
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..', '..')
@@ -365,6 +367,12 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   for (let i = 0; i < INJECTIONS.length; i += 1) if (!(i in INJECTIONS)) holes.push(i)
   if (holes.length > 0) {
     process.stderr.write(`注入表有 ${holes.length} 处空洞（位置 ${holes.join(', ')}）——多半是某处多了一个逗号。\n`)
+    await flushAndExit(1)
+  }
+
+  const ratchet = evaluateVerbatimInjectionRatchet(INJECTIONS)
+  if (!ratchet.ok) {
+    process.stderr.write(`FAIL  ${ratchet.reason}\n`)
     await flushAndExit(1)
   }
 

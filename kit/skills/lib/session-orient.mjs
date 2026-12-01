@@ -44,7 +44,7 @@ export function resolveRequiredSkills({ role = 'implementer', needsVerifyTools =
 }
 
 /** 统一确定性跑偏回弹构造器：1 行根因 + 1 行恢复命令 + 纯逻辑名 requiredSkill（严禁路径）。 */
-export function formatDriftRecoveryError({ code = 'BLOCKED_DRIFT', rootCause = '', recoveryCmd = '', requiredSkill = 'dev-flow', exitCode = EXIT.PRECONDITION, extra = null } = {}) {
+export function formatDriftRecoveryError({ code = 'BLOCKED_DRIFT', rootCause = '', recoveryCmd = '', requiredSkill = 'dev-flow', exitCode = EXIT.FACT, extra = null } = {}) {
   const skill = stripSkillToLogicalName(requiredSkill)
   const cause = String(rootCause || code).replace(/\s+/g, ' ').trim()
   const cmd = String(recoveryCmd || 'node ".agents/skills/dev-flow/scripts/flow.mjs" next').replace(/\s+/g, ' ').trim()

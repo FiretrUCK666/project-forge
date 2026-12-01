@@ -26,7 +26,7 @@ const PRIORITY_DOMAINS = [
   'brownfield-coexistence', 'review-govern', 'review-empirical', 'govern', 'claims', 'flow-docs',
   'doc-rules', 'doc-shapes', 'doc-depth', 'doc-triage', 'handoff-review',
   'equip', 'onboarding', 'docs', 'platform', 'explore', 'contracts',
-  'core', 'review', 'review-contracts', 'survey',
+  'core', 'review', 'review-contracts', 'survey', 'wave-a-stability',
 ]
 const PRIORITY_INDEX = new Map(PRIORITY_DOMAINS.map((name, i) => [name, i]))
 

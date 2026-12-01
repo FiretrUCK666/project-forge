@@ -736,3 +736,49 @@ export function emitOut(opts, payload, lines) {
   if (opts?.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
   else process.stdout.write(`${(Array.isArray(lines) ? lines : [lines]).join('\n')}\n`)
 }
+
+/** 解析非严格态 `dev-govern` 钩子输出并生成 1-2 行紧凑告警，避免静默吞错。 */
+export function summarizeGovernHookOutput(res, { stage = '', isRetro = false } = {}) {
+  const stdout = String(res?.stdout ?? '').trim()
+  const stderr = String(res?.stderr ?? '').trim()
+  let parsed = null
+  if (stdout) {
+    try { parsed = JSON.parse(stdout) } catch {
+      const idx = stdout.indexOf('{')
+      if (idx >= 0) { try { parsed = JSON.parse(stdout.slice(idx)) } catch { /* ignore */ } }
+    }
+  }
+  const findings = Array.isArray(parsed?.findings) ? parsed.findings : []
+  const bySev = { high: 0, medium: 0, low: 0 }
+  for (const f of findings) {
+    const s = String(f?.severity ?? '').toLowerCase()
+    if (s === 'high' || s === 'critical') bySev.high += 1
+    else if (s === 'medium') bySev.medium += 1
+    else bySev.low += 1
+  }
+  const findingsCount = findings.length || Number(parsed?.summary?.total ?? parsed?.findingsCount ?? 0) || 0
+  const topItems = findings.slice(0, 2).map((f) => String(f?.title || f?.id || '').trim()).filter(Boolean)
+  const summary = isRetro
+    ? {
+        ok: Boolean(res?.ok),
+        signalCount: Number(parsed?.signalCount ?? parsed?.totalSignals ?? 0) || 0,
+        suggestionCount: Array.isArray(parsed?.suggestions) ? parsed.suggestions.length : (Number(parsed?.suggestionCount ?? 0) || 0),
+        ...(stderr && !res?.ok ? { error: stderr.slice(0, 180) } : {}),
+      }
+    : {
+        ok: Boolean(res?.ok),
+        findingsCount,
+        bySeverity: bySev,
+        ...(topItems.length > 0 ? { topItems } : {}),
+        ...(stderr && !res?.ok ? { error: stderr.slice(0, 180) } : {}),
+      }
+  const warningLines = []
+  if (!isRetro && (findingsCount > 0 || !res?.ok)) {
+    const detail = topItems.length > 0 ? `；首项：${topItems[0].slice(0, 120)}` : (stderr ? `；${stderr.slice(0, 140)}` : '')
+    warningLines.push(`[govern/${stage || 'hook'}] 巡检告警：${findingsCount} 项（high=${bySev.high}, medium=${bySev.medium}, low=${bySev.low}）${detail}`)
+    if (topItems.length > 1) warningLines.push(`[govern/${stage || 'hook'}] 另含：${topItems[1].slice(0, 140)}`)
+  } else if (isRetro && !res?.ok) {
+    warningLines.push(`[govern/${stage || 'hook'}] 复盘摘要异常（exit=${res?.code ?? 1}）：${(stderr || stdout || 'unknown').slice(0, 140)}`)
+  }
+  return { summary, warningLines }
+}

@@ -220,6 +220,7 @@
         "kit/skills/lib/profile-sniffer-packages.mjs",
         "kit/skills/lib/profile-sniffer-ci.mjs",
         "kit/skills/lib/ecosystem-registry.mjs",
+        "kit/skills/lib/toml-lite.mjs",
         "scripts/lib/survey-workspace-secrets.mjs",
         "scripts/lib/agents-defaults.mjs",
         "scripts/lib/agents-sections.mjs",
@@ -272,7 +273,8 @@
         "scripts/dev/fixtures-onboarding-routing-rootfix.mjs",
         "scripts/dev/fixtures-r5-onboarding.mjs",
         "scripts/dev/fixtures-w6a-survey-handoff.mjs",
-        "scripts/dev/fixtures-core-primitives.mjs"
+        "scripts/dev/fixtures-core-primitives.mjs",
+        "scripts/dev/fixtures-wave-a-stability.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#3-外部项目治理与跨代升级s1-s4",

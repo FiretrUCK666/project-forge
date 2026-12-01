@@ -288,15 +288,14 @@ export async function generateInitialBootstrappedAgents(root, { stack = 'univers
   return { created: true, bytes: Buffer.byteLength(finalAgents, 'utf8') }
 }
 
-let emptyBootstrapTplDir
-function getEmptyBootstrapTplDir() {
-  if (!emptyBootstrapTplDir) {
-    emptyBootstrapTplDir = mkdtempSync(join(tmpdir(), 'pf-boot-gtpl-'))
-    process.on('exit', () => {
-      try { rmSync(emptyBootstrapTplDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch { /* ignore */ }
-    })
+function withEmptyGitTemplateDir(fn) {
+  const tplDir = mkdtempSync(join(tmpdir(), 'pf-boot-gtpl-'))
+  try {
+    try { chmodSync(tplDir, 0o700) } catch { /* ignore on platforms without POSIX chmod */ }
+    return fn(tplDir)
+  } finally {
+    try { rmSync(tplDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch { /* ignore */ }
   }
-  return emptyBootstrapTplDir
 }
 
 /** 初始化空目录（或仅含 README/LICENSE/.github/.agents 等起步文件）的通用治理基线。 */
@@ -345,9 +344,12 @@ export function bootstrapEmpty(targetDir, {
   let gitInitialized = false
   let firstCommit = null
   if (!dryRun && !existsSync(join(root, '.git'))) {
-    const tplArg = `--template=${getEmptyBootstrapTplDir()}`
-    let initRes = spawnSync('git', ['init', '-q', tplArg, '-b', 'main'], { cwd: root, windowsHide: true })
-    if (initRes.status !== 0) initRes = spawnSync('git', ['init', '-q', tplArg], { cwd: root, windowsHide: true })
+    const initRes = withEmptyGitTemplateDir((tplDir) => {
+      const tplArg = `--template=${tplDir}`
+      let r = spawnSync('git', ['init', '-q', tplArg, '-b', 'main'], { cwd: root, windowsHide: true })
+      if (r.status !== 0) r = spawnSync('git', ['init', '-q', tplArg], { cwd: root, windowsHide: true })
+      return r
+    })
     gitInitialized = initRes.status === 0
     // 只 init 不提交，交出去的就是一份没有历史的目录：文件全在 `??` 里，
     // `git log` 报错，而报告那边只看「.git 在不在」就写「已就绪」。

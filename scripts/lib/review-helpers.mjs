@@ -412,12 +412,16 @@ export function collectReleaseTagIssues(facts) {
   const version = facts.ecosystem?.declaredVersion
   const tags = facts.git?.tags ?? []
   const kinds = facts.ecosystem?.kinds ?? []
+  const isVirtualOrPrivate = Boolean(
+    facts.ecosystem?.virtualWorkspace === true
+    || (facts.ecosystem?.private === true && facts.ecosystem?.publishable !== true),
+  )
   const needsBareTag = kinds.some((k) => k === 'obsidian-plugin')
   const bareVTags = needsBareTag ? tags.filter((t) => /^v\d/.test(t)) : []
   const numeric = tags.map((t) => t.replace(/^v/, ''))
-  const tagMismatch = Boolean(version && tags.length > 0 && !numeric.includes(version))
+  const tagMismatch = Boolean(!isVirtualOrPrivate && version && tags.length > 0 && !numeric.includes(version))
   const withV = tags.filter((t) => /^v/.test(t)).length
-  const mixedTagShapes = Boolean(version && tags.length > 0 && withV > 0 && withV < tags.length)
+  const mixedTagShapes = Boolean(!isVirtualOrPrivate && version && tags.length > 0 && withV > 0 && withV < tags.length)
   return { version, tags, bareVTags, tagMismatch, withV, mixedTagShapes }
 }
 

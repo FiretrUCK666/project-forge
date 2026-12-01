@@ -312,12 +312,17 @@ cases.push(['handoff 不动手：--scan 前后项目字节完全一致', async (
   } finally { rmTree(dir) }
 }])
 
-cases.push(['handoff 认得出旧版留下的账本目录', async () => {
-  const dir = tmpProject({ 'README.md': '# a\n', '.project-forge/ledger.json': '{"version":1}\n' })
+cases.push(['handoff 认得出旧版留下的账本文件且不误杀 adapter.json', async () => {
+  const dir = tmpProject({
+    'README.md': '# a\n',
+    '.project-forge/ledger.json': '{"version":1}\n',
+    '.project-forge/adapter.json': '{"schemaVersion":1}\n',
+  })
   try {
     const r = await runNode('handoff.mjs', [dir, '--json'])
     const data = JSON.parse(r.stdout)
-    if (!data.legacyPaths.some((p) => p.path === '.project-forge')) return '没报出旧版账本目录'
+    if (!data.legacyPaths.some((p) => p.path === '.project-forge/ledger.json')) return '没报出旧版账本文件'
+    if (data.legacyPaths.some((p) => p.path === '.project-forge' || p.path === '.project-forge/adapter.json')) return '误杀 .project-forge/adapter.json'
     if (data.clean === true) return '有旧版残留却判成干净'
     return true
   } finally { rmTree(dir) }

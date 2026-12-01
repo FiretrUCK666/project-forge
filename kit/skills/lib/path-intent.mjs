@@ -16,8 +16,8 @@ import { CODE_EXT_RE, CONFIG_DATA_EXT_RE, PURE_DOC_EXT_RE, UI_FILE_EXT_RE } from
 import { isInsideDir, posixPath } from './git-core.mjs'
 
 const CLAUSE_SPLIT_RE = /([,，;；.。!！?？\n]|但(?:是)?|不过|然而|而是|却|\b(?:but|however|yet|although|though|instead|except)\b)/i
-const ZH_NEGATION_RE = /(?:不(?:再)?(?:改|修改|变动|动|涉及|影响|破坏|改变|新增|添加|增加|需要|含|包含|碰|冲突|打破|推翻|违背)|无(?:需|须|外部|契约|接口|架构|破坏)|非(?:破坏|契约|跨模块)|未(?:改|修改|涉及|触及|改变)|免(?:改|动))/
-const EN_NEGATION_RE = /\b(?:without\s+(?:changing|modifying|touching|breaking|altering|updating|affecting|adding)|no\s+(?:external\s+|api\s+|schema\s+|breaking\s+|contract\s+|code\s+|tdd\s+)*(?:change|changes|modification|modifications|conflict|conflicts|impact|breaking)|not\s+(?:changing|modifying|touching|breaking|affecting|conflicting)|(?:do|does|did|will|should)\s+not\s+(?:change|modify|touch|break|affect|conflict|alter)|(?:don't|doesn't|didn't|won't)\s+(?:change|modify|touch|break|affect|conflict|alter)|never\s+(?:change|modify|touch|break))\b/i
+const ZH_NEGATION_RE = /(?:不(?:再)?(?:改|修改|变动|动|涉及|影响|破坏|改变|新增|添加|增加|需要|含|包含|碰|冲突|打破|推翻|违背|弱化|跳过|放宽|绕过|削弱|迁移)|无(?:需|须|外部|契约|接口|架构|破坏)|非(?:破坏|契约|跨模块)|未(?:改|修改|涉及|触及|改变|弱化|跳过)|免(?:改|动))/
+const EN_NEGATION_RE = /\b(?:without\s+(?:changing|modifying|touching|breaking|altering|updating|affecting|adding|weakening|skipping|bypassing|relaxing)|no\s+(?:external\s+|api\s+|schema\s+|breaking\s+|contract\s+|code\s+|tdd\s+)*(?:change|changes|modification|modifications|conflict|conflicts|impact|breaking)|not\s+(?:changing|modifying|touching|breaking|affecting|conflicting|weakening|skipping|bypassing)|(?:do|does|did|will|should)\s+not\s+(?:change|modify|touch|break|affect|conflict|alter|weaken|skip|bypass|relax)|(?:don't|doesn't|didn't|won't)\s+(?:change|modify|touch|break|affect|conflict|alter|weaken|skip|bypass|relax)|never\s+(?:change|modify|touch|break|weaken|skip|bypass))\b/i
 
 /**
  * 预处理中英文否定语境：将否定触发词之后直至标点或转折词（但/然而/however/but 等）的子句剥离，

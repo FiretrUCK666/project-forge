@@ -7,7 +7,7 @@ updated: {{TODAY}}
 issue: {{ISSUE}}
 pr: null
 owner: "{{OWNER}}"
-plan_mode: interactive
+owner_account: null
 multi_spec: false
 plan_critique: pending
 related_spec: null

@@ -8,7 +8,7 @@ issue: {{ISSUE}}
 pr: null
 branch: {{BRANCH}}
 owner: "{{OWNER}}"
-plan_mode: autonomous
+owner_account: null
 approved: false
 done_at: null
 task_id: "{{TASK_ID}}"

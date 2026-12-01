@@ -54,6 +54,7 @@ export function hasRealTestCommandsInProfile(profile = {}, autoCommands = []) {
 export function resolveFaultExemptReason({
   isEmptyDiff = false,
   isLowRiskPureDoc = false,
+  riskTier = null,
   policyFaultRequired = false,
   smokeExplicitNone = false,
   hasTestableRuntimeChecks = false,
@@ -62,6 +63,7 @@ export function resolveFaultExemptReason({
 } = {}) {
   if (isEmptyDiff) return 'empty-diff'
   if (isLowRiskPureDoc) return 'low-risk-pure-doc'
+  if (riskTier === 'high' && smokeExplicitNone && !hasTestableRuntimeChecks) return 'smoke-explicit-none-no-test-commands'
   if (!policyFaultRequired) return 'policy-fault-not-required'
   if (!(runtimeTouched || smokeRequired)) return 'no-runtime-files-touched'
   if (smokeExplicitNone && !hasTestableRuntimeChecks) return 'smoke-explicit-none-no-test-commands'

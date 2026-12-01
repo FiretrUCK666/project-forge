@@ -80,8 +80,8 @@ flowchart LR
 
 共享底层原语统一收敛在 `kit/skills/lib/` 作为唯一真源，`scripts/lib/` 仅在安装期复用或做薄适配，严禁反向被 `kit/` 导入（全仓 `SCC = 0`）：
 
-1. **L1 基础原语层**：生态注册表 `kit/skills/lib/ecosystem-registry.mjs`（全仓唯一生态清单、扩展名正则与测试文件判定）、路径意图内核 `kit/skills/lib/path-intent.mjs`、Git/并发/工作树原语（`git-core.mjs`、`git-fast.mjs`、`git-status-fast.mjs`、`exec.mjs`、`proc-budget.mjs`、`worktree-dep-pool.mjs`）、词法与 CLI 原语（`markdown-scan.mjs`、`command-lex.mjs`、`kit/skills/lib/toml-lite.mjs`、`cli.mjs`、`subcommand-meta.mjs`、`credential-scan.mjs`）及仓外归档引擎（`scripts/zip.mjs`、`scripts/backup.mjs`）。
-2. **L2 环境、文档与拓扑抽象层**：平台注册表与多方言客户端（`platform-registry.mjs`、`platform-providers.mjs`、`platform-http.mjs`、`github-client.mjs`、`task-backend.mjs`、`task-backend-local.mjs`）、配置嗅探与契约预算（`profile.mjs`、`profile-sniffer.mjs`、`tool-owned.mjs` 含 `AGENTS_MANAGED_WARN_BYTES` / `KIT_SKILL_WARN_BYTES` 与单调 `assessAgentsBudget`、`suite-inventory.mjs`、`suite-runner.mjs`）、文档与模板水合（`doc-frontmatter.mjs`、`doc-facts.mjs`、`collab-render.mjs`、`pr-selfcheck.mjs`、`pr-template-hydrate.mjs`、`issue-template-hydrate.mjs`、`tdd-facts.mjs`）。
+1. **L1 基础原语层**：生态注册表 `kit/skills/lib/ecosystem-registry.mjs`（全仓唯一生态清单、扩展名正则与测试文件判定）、路径意图内核 `kit/skills/lib/path-intent.mjs`、2 域仓外状态路径 `kit/skills/lib/state-paths.mjs`（`<gitCommonDir>/project-forge/{state,telemetry}/`）、Git/并发/工作树原语（`git-core.mjs`、`git-fast.mjs`、`git-status-fast.mjs`、`exec.mjs`、`proc-budget.mjs`、`worktree-dep-pool.mjs`）、词法与 CLI 原语（`markdown-scan.mjs`、`command-lex.mjs`、`kit/skills/lib/toml-lite.mjs`、`cli.mjs`、`kit/skills/lib/command-spec.mjs`、`kit/skills/lib/cli-envelope.mjs`、`subcommand-meta.mjs`、`credential-scan.mjs`）及仓外归档引擎（`scripts/zip.mjs`、`scripts/backup.mjs`）。
+2. **L2 环境、文档与拓扑抽象层**：平台注册表与多方言客户端（`platform-registry.mjs`、`platform-providers.mjs`、`platform-http.mjs`、`github-client.mjs`、`task-backend.mjs`、`task-backend-local.mjs`）、企业适配与 CI 嗅探（`kit/skills/lib/repo-adapter.mjs` 统一归一化目标仓可选企业适配清单 `adapter.json` 与 `profile.mjs`、`kit/skills/lib/ci-manifest-parser.mjs` 单源解析 GitHub reusable workflow 与 GitLab `include`/`extends`、`profile-sniffer.mjs`、`tool-owned.mjs` 含 `AGENTS_MANAGED_WARN_BYTES` / `KIT_SKILL_WARN_BYTES` 与单调 `assessAgentsBudget`、`suite-inventory.mjs`、`suite-runner.mjs`）、文档与模板水合（`doc-frontmatter.mjs`、`doc-facts.mjs`、`collab-render.mjs`、`pr-selfcheck.mjs`、`pr-template-hydrate.mjs`、`issue-template-hydrate.mjs`、`tdd-facts.mjs`）。
 3. **L3 策略、状态机、可视化与门禁层**：规划与审批流（`plan-index.mjs`、`plan-next.mjs`、`plan-exit-gate.mjs`、`doc-slice-graph.mjs`、`critique-rounds.mjs`、`collab-sync.mjs`）、研发流转与实证（`workflow-policy.mjs`、`ledger.mjs`、`gate-receipt.mjs`、`gate-truth.mjs`、`evidence-substance.mjs`、`empirical-artifacts.mjs`、`exit-codes.mjs`、`escalation.mjs`）、静态分析与离线可视化 Studio（`feature-map.mjs`、`import-graph.mjs`、`static-analyzer.mjs`、`entropy-signals.mjs`、`architecture-map.mjs` 及 12 个整合后的 `visual-*.mjs`）、词法静态门禁与会话护栏（`static-gates.mjs`、`static-gates-lexer.mjs`、`static-gates-comment-hygiene.mjs`、`session-state.mjs`、`concurrency-radar.mjs`、`gate-enforcement.mjs`）。
 4. **L4 CLI 入口与安装器层**：顶层 `scripts/*.mjs`（配合 `scripts/lib/` 安装期库）与 8 套内置技能 `kit/skills/dev-*/scripts/*.mjs`；`.agents/skills/` 经 `equip.mjs` 复制后保持 100% 自包含可运行。
 
@@ -90,12 +90,12 @@ flowchart LR
 | 模块或目录 | 所属平面 | 核心职责与主要入口 |
 | --- | --- | --- |
 | `SKILL.md`、`references/`、`templates/` | 产品层 | 调度与红线入口、分域权威判据、渲染母版与 `templates/githooks-pre-push.sh` |
-| `scripts/` 与 `scripts/lib/` | 产品层 | `survey`、`equip`、`equip-ci`、`backup`、`compose-agents`、`review`、`handoff`、`update`、`sync-toc` 及安装期共享库（`protocol.mjs`、`template.mjs`、`render.mjs`、`claims.mjs`、`merge3.mjs`、`scripts/lib/survey-workspace-git.mjs`、`scripts/lib/platform/index.mjs`） |
+| `scripts/` 与 `scripts/lib/` | 产品层 | `survey`、`equip`、`scripts/equip-ci.mjs`、`backup`、`compose-agents`、`review`、`handoff`、`update`、`sync-toc` 及安装期共享库（`protocol.mjs` 单口 `normalizePfManifest`、`template.mjs`、`render.mjs`、`claims.mjs`、`merge3.mjs`、`scripts/lib/survey-workspace-git.mjs`、`scripts/lib/platform/index.mjs`） |
 | `kit/skills/lib/` 与 `kit/skills/templates/` | 产品层 | 八套技能共享的零依赖运行内核与四层规划文档模板单源 |
 | `kit/skills/dev-*/` | 产品层 | 八个内置研发技能（`dev-explore`、`dev-plan`、`dev-edit`、`dev-flow`、`dev-verify-tools`、`dev-review`、`dev-govern`、`dev-iterate`） |
 | `assets/readme/` | 产品层 | 双语 README 浅深色自适应 SVG 图解 |
-| `scripts/dev/` | 自用层 | 全仓结构门禁、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs`、`scripts/dev/fixtures-visual-brief-truth.mjs`、`scripts/dev/fixtures-wave-a-stability.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
-| `.worktrees/.state/` 与 `<gitCommonDir>/project-forge-{flow,govern,verify,iterate}/`、`<gitCommonDir>/project-forge-{cache,conflicts,backups}/` | 仓外运行时 | 任务账本、治理基线、会话状态、视觉简报、分析缓存、三方合并基线与冲突暂存、写前快照，严禁污染 Git 工作区 |
+| `scripts/dev/` | 自用层 | 全仓结构门禁、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs`、`scripts/dev/fixtures-visual-brief-truth.mjs`、`scripts/dev/fixtures-wave-a-stability.mjs`、`scripts/dev/fixtures-adapter-aci-core.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
+| `.worktrees/.state/` 与 `<gitCommonDir>/project-forge/{state,telemetry}/`、`<gitCommonDir>/project-forge-{cache,conflicts,backups}/` | 仓外运行时 | 任务账本、人工授权凭证 `authGrant`、治理基线、会话状态、遥测信号、视觉简报、分析缓存、三方合并基线与写前快照（兼容读取旧四域目录），严禁污染 Git 工作区 |
 
 ### 模块分层与禁引规则
 
@@ -277,9 +277,9 @@ flowchart TB
 
 ## 6. 四大工程支柱与调度机制
 
-### 支柱一：宿主无关双态规划门禁与波次并行调度
+### 支柱一：三生命周期分离、单源适配与波次并行调度
 
-系统通过 `plan_mode: interactive | autonomous`、`pendingDecisions` 与 `hostMode: multi-agent | single-session` 控制节奏：`interactive` 逐题澄清归零（用于单向门、Case 4 与总控 PRD），`autonomous` 按既有模式自治拍板；`single-session` 须人类显式确认方可走单人降级。
+系统将文档客观成熟态（Git Frontmatter 仅存 `planned_at`、`owner`、`owner_account` 与审批状态，不写执行授权或 `plan-only`）、单次 PR 交付意图（任务账本 `deliveryKind: impl | plan-only` 与 `evaluateIssueCloseGuard`）以及人类执行授权（仓外 `state/` `authGrant` 与企业适配清单 `authority` 策略）严格解耦；`hostMode: single-session` 须经显式人类确认且受企业适配层约束。
 
 ```mermaid
 flowchart LR

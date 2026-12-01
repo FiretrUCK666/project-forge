@@ -17,6 +17,7 @@ import { withFileLockSync } from './exec.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, writeJsonAtomic } from './git-core.mjs'
 import { readGitTreeBlobTextFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
+import { resolveAuthGrantStorePath, resolveStateLocksDir } from './state-paths.mjs'
 
 /** 历史负责人集合的字段名。自审判定按「历史 ∪ 当前」比对，不只看当前字段。 */
 export const PREVIOUS_OWNERS_KEY = 'previous_owners'
@@ -83,16 +84,20 @@ export function collectOwnerHistory(fmData) {
   return out
 }
 
-/** 计算仅覆盖负责人与变更留痕字段的规范化 SHA256 哈希，用于仓外防绕过校验。 */
+/** 计算仅覆盖负责人、账号与变更留痕字段的规范化 SHA256 哈希，用于仓外防篡改校验（含 `owner_account`）。 */
 export function computeOwnerHeaderHash(fmData = {}) {
   const owner = normOwnerId(fmData?.owner)
+  const ownerAccount = normOwnerId(fmData?.owner_account)
   const rawPrev = fmData?.[PREVIOUS_OWNERS_KEY]
   const prevList = Array.isArray(rawPrev)
     ? rawPrev
     : (typeof rawPrev === 'string' ? rawPrev.split(',') : [])
   const previousOwners = [...new Set(prevList.map(normOwnerId).filter(Boolean))].sort()
   const ownerChangedReason = String(fmData?.owner_changed_reason ?? '').trim()
-  return sha256Text(JSON.stringify({ owner, previousOwners, ownerChangedReason }))
+  const payload = ownerAccount
+    ? { owner, ownerAccount, previousOwners, ownerChangedReason }
+    : { owner, previousOwners, ownerChangedReason }
+  return sha256Text(JSON.stringify(payload))
 }
 
 /** 构造一条仓外 `planningProvenance` 溯源基线记录。 */
@@ -350,4 +355,144 @@ export function verifyPlanningProvenance({
   }
 
   return { ok: true, blocked: false, exitCode: EXIT.OK, authors: allAuthors }
+}
+
+/**
+ * 单源 Issue 关单守卫：
+ * 第一行短路 `deliveryKind === 'plan-only' || planBootstrap === true` -> 无论单 Issue 还是多切片一律 `Part of #N` 绝不误关单。
+ */
+export function evaluateIssueCloseGuard({ ledger = {}, issueNumber = null, masterClosure = null, prdIssueNum = null, forPrTemplate = false } = {}) {
+  if (ledger?.deliveryKind === 'plan-only' || (forPrTemplate && ledger?.planBootstrap === true)) {
+    return { shouldClose: false, keyword: 'Part of', reason: 'plan-only-delivery' }
+  }
+  if (masterClosure?.applies && masterClosure?.isMasterPrd
+    && masterClosure.state !== 'ready-auto-close' && masterClosure.state !== 'already-archived'
+    && Number(issueNumber) === Number(prdIssueNum)) {
+    return { shouldClose: false, keyword: 'Part of', reason: 'master-prd-open-slices' }
+  }
+  return { shouldClose: true, keyword: 'Fixes', reason: 'impl-delivery' }
+}
+
+/** 从仓外 state 域 auth-grants.json 读取全部人工执行授权凭证（永不写入 Git Frontmatter）。 */
+export function readAuthGrantStore(mainRoot) {
+  const storePath = resolveAuthGrantStorePath(mainRoot)
+  const raw = readJsonSafe(storePath)
+  return {
+    storePath,
+    schemaVersion: 1,
+    grants: Array.isArray(raw?.grants) ? raw.grants : [],
+  }
+}
+
+/**
+ * 在仓外 `state/` 原子落盘一条诚实的人工授权凭证（`agent-attested` 强记 `userQuote`，`platform-oob` 强记 `oobRef`）。
+ * 严禁引入伪安全终端检测豁免。
+ */
+export function recordAuthGrant(mainRoot, {
+  docRel = null,
+  taskId = null,
+  mode = 'agent-attested',
+  userQuote = '',
+  oobRef = '',
+  issuedBy = '',
+  baseRefOid = null,
+} = {}) {
+  const normMode = String(mode ?? 'agent-attested').trim().toLowerCase()
+  if (normMode !== 'agent-attested' && normMode !== 'platform-oob') {
+    throw Object.assign(new Error(`INVALID_INPUT_PAYLOAD: 不支持的 authGrant 模式「${mode}」（仅允许 agent-attested | platform-oob）`), {
+      code: 'INVALID_INPUT_PAYLOAD',
+      exitCode: EXIT.USAGE,
+    })
+  }
+  const cleanQuote = String(userQuote ?? '').trim()
+  const cleanOob = String(oobRef ?? '').trim()
+  if (normMode === 'agent-attested' && cleanQuote.length < 4) {
+    throw Object.assign(new Error('BLOCKED_HUMAN_APPROVAL_REQUIRED: agent-attested 授权必须附带用户原话摘录（userQuote >= 4 字符）。'), {
+      code: 'BLOCKED_HUMAN_APPROVAL_REQUIRED',
+      exitCode: EXIT.HUMAN,
+    })
+  }
+  if (normMode === 'platform-oob' && !cleanOob) {
+    throw Object.assign(new Error('BLOCKED_HUMAN_APPROVAL_REQUIRED: platform-oob 授权必须附带平台外带凭据引用（oobRef，如评论/审核链接或审批 ID）。'), {
+      code: 'BLOCKED_HUMAN_APPROVAL_REQUIRED',
+      exitCode: EXIT.HUMAN,
+    })
+  }
+  const lockPath = join(resolveStateLocksDir(mainRoot), 'auth-grants.lock')
+  return withFileLockSync(lockPath, () => {
+    const store = readAuthGrantStore(mainRoot)
+    const entry = {
+      id: `ag-${sha256Text(`${docRel ?? ''}|${taskId ?? ''}|${normMode}|${cleanQuote}|${cleanOob}|${Date.now()}`).slice(0, 12)}`,
+      docRel: docRel ? posixPath(String(docRel)).replace(/^\.\//, '') : null,
+      taskId: taskId ? String(taskId).trim() : null,
+      mode: normMode,
+      ...(cleanQuote ? { userQuote: cleanQuote } : {}),
+      ...(cleanOob ? { oobRef: cleanOob } : {}),
+      issuedBy: String(issuedBy ?? '').trim() || 'human',
+      baseRefOid: baseRefOid ? String(baseRefOid).trim() : null,
+      recordedAt: new Date().toISOString(),
+    }
+    const nextGrants = [...store.grants.filter((g) => !(g.docRel === entry.docRel && g.taskId === entry.taskId && g.mode === entry.mode)), entry]
+    writeJsonAtomic(store.storePath, { schemaVersion: 1, updatedAt: entry.recordedAt, grants: nextGrants })
+    return { ok: true, grant: entry, storePath: store.storePath }
+  })
+}
+
+/** 核验仓外 state 域 auth-grants.json 是否存在满足当前 `adapter.authority` 策略的有效授权。 */
+export function verifyAuthGrant(mainRoot, { docRel = null, taskId = null, adapter = null, humanApproved = false, userQuote = '', oobRef = '' } = {}) {
+  const requiredMode = adapter?.authority?.mode === 'platform-oob' ? 'platform-oob' : 'agent-attested'
+  const normDoc = docRel ? posixPath(String(docRel)).replace(/^\.\//, '') : null
+  const cleanTask = taskId ? String(taskId).trim() : null
+  const store = mainRoot ? readAuthGrantStore(mainRoot) : { grants: [] }
+  const matched = store.grants.find((g) => {
+    if (!g) return false
+    const docHit = normDoc && g.docRel && posixPath(g.docRel) === normDoc
+    const taskHit = cleanTask && g.taskId && g.taskId === cleanTask
+    if (!docHit && !taskHit) return false
+    if (requiredMode === 'platform-oob') return g.mode === 'platform-oob' && Boolean(g.oobRef)
+    return (g.mode === 'platform-oob' && Boolean(g.oobRef)) || (g.mode === 'agent-attested' && Boolean(g.userQuote))
+  })
+  if (matched) return { ok: true, mode: matched.mode, grant: matched }
+  if (humanApproved) {
+    if (requiredMode === 'platform-oob' && String(oobRef ?? '').trim()) {
+      return { ok: true, mode: 'platform-oob', grant: { mode: 'platform-oob', oobRef: String(oobRef).trim() } }
+    }
+    if (requiredMode === 'agent-attested' && String(userQuote ?? '').trim().length >= 4) {
+      return { ok: true, mode: 'agent-attested', grant: { mode: 'agent-attested', userQuote: String(userQuote).trim() } }
+    }
+  }
+  return { ok: false, requiredMode, grant: null }
+}
+
+/**
+ * 规划文档审批前校验人工授权凭证：
+ * - 当文档显式要求交互审批（旧 `plan_mode: interactive`、单向门或 `adapter.authority.mode === 'platform-oob'`）且缺少有效 `authGrant` 时，
+ *   立即以 `BLOCKED_HUMAN_APPROVAL_REQUIRED`（`EXIT.HUMAN = 4`）阻断且不给出绕过 `Next:` 命令。
+ */
+export function assertHumanApprovalForDoc({
+  mainRoot,
+  docRel,
+  taskId = null,
+  fmData = {},
+  docText = '',
+  adapter = null,
+  humanApproved = false,
+  userQuote = '',
+  oobRef = '',
+  requireHumanApproval = false,
+} = {}) {
+  const platformOob = adapter?.authority?.mode === 'platform-oob'
+  const explicitOneWay = /(?:^|\n)[^\n]*门型[^\n]*[:：]\s*`?one-way`?(?=\s|$|[；;，,。])/i.test(String(docText ?? '')) && !/two-way\s*\|\s*one-way/i.test(String(docText ?? '')) && String(fmData?.plan_mode ?? '').trim().toLowerCase() !== 'autonomous'
+  if (!platformOob && !explicitOneWay && requireHumanApproval !== true) {
+    return { required: false, ok: true }
+  }
+  const verified = verifyAuthGrant(mainRoot, { docRel, taskId, adapter, humanApproved, userQuote, oobRef })
+  if (verified.ok) return { required: true, ok: true, grant: verified.grant }
+  const modeHint = verified.requiredMode === 'platform-oob'
+    ? '当前策略要求 platform-oob 维护者外带审批凭证（oobRef）'
+    : '当前文档需人类审批确认（请由人类明确确认后经 agent-attested 记入 userQuote 或 platform-oob 凭证）'
+  throw Object.assign(
+    new Error(`BLOCKED_HUMAN_APPROVAL_REQUIRED: ${docRel} 缺少有效人类执行授权凭证——${modeHint}。等待人类拍板，不自动继续。`),
+    { code: 'BLOCKED_HUMAN_APPROVAL_REQUIRED', exitCode: EXIT.HUMAN, waiting: true },
+  )
 }

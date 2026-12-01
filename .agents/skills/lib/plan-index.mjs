@@ -11,8 +11,9 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { isManagedPlanDoc, parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
+import { checkNameExists } from './doc-verify.mjs'
 import { exitCodeForBlocked } from './exit-codes.mjs'
-import { canonicalPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
+import { canonicalPath, gitRun, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import { TERMINAL_DOC_STATUSES, sanitizeTaskId } from './ledger.mjs'
 import { resolveAuthoritativeTddPath } from './profile.mjs'
 
@@ -614,4 +615,124 @@ export function syncPlanDocBodyMeta(rawText, fmData = {}, extra = {}) {
   }
   const joined = out.join(eol)
   return raw.endsWith('\n') && !joined.endsWith('\n') ? `${joined}${eol}` : joined
+}
+
+/**
+ * 直接从指定 Git ref / commit tree 读取 docs/{prd,specs,todo} 下的 Markdown 规划文档（零检出、支持跨时区多人异步认领直读远端基线）。
+ */
+export async function readPlanDocsFromGitRef(repoRoot, refOid, { includeArchive = false } = {}) {
+  const ref = String(refOid ?? '').trim()
+  if (!repoRoot || !ref) return { ok: false, ref: ref || null, docs: [] }
+  const ls = await gitRun(repoRoot, ['ls-tree', '-r', '--name-only', ref, '--', 'docs/'])
+  if (!ls.ok) return { ok: false, ref, docs: [] }
+  const docs = []
+  for (const rawRel of ls.stdout.split('\n').map((l) => posixPath(l.trim())).filter(Boolean).sort()) {
+    if (!rawRel.endsWith('.md')) continue
+    const m = /^docs\/(archive\/)?(prd|specs|todo)\//.exec(rawRel)
+    if (!m) continue
+    const archived = Boolean(m[1])
+    if (archived && !includeArchive) continue
+    const kind = m[2] === 'specs' ? 'spec' : m[2]
+    const show = await gitRun(repoRoot, ['show', `${ref}:${rawRel}`])
+    if (!show.ok) continue
+    const text = show.stdout ?? ''
+    const fm = parseDocFrontmatter(text)
+    docs.push({
+      kind,
+      rel: rawRel,
+      archived,
+      root: repoRoot,
+      ref,
+      data: fm.data ?? {},
+      hasFrontmatter: fm.hasFrontmatter,
+      text,
+    })
+  }
+  return { ok: true, ref, docs }
+}
+
+/**
+ * 基于 `planned_at = merge-base` 的三档规划漂移评估：
+ * - 浅克隆或提交不可达时优雅降级 `WARN_PLAN_DRIFT_UNREACHABLE`（永不假阻断）；
+ * - Tier 0（clean）：零基线推进；
+ * - Tier 1（low）：基线有推进，但与 `scopeFiles` 零交集且文档引用符号全部仍存在于源码；
+ * - Tier 2（high）：基线推进触及 `scopeFiles` 或文档引用的符号已消失（复用 `doc-verify.mjs:checkNameExists`）。
+ */
+export async function evaluatePlanDrift(repoRoot, { plannedAt = null, scopeFiles = [], docText = '', baseRef = 'HEAD' } = {}) {
+  const sha = String(plannedAt ?? '').trim()
+  if (!repoRoot || !sha || sha === 'uncommitted' || sha === 'null') {
+    return { tier: 0, status: 'untracked', warning: null, overlappingFiles: [], missingSymbols: [], changedSincePlan: [] }
+  }
+  const verify = await gitRun(repoRoot, ['cat-file', '-e', `${sha}^{commit}`])
+  if (!verify.ok) {
+    return {
+      tier: 0,
+      status: 'unreachable',
+      code: 'WARN_PLAN_DRIFT_UNREACHABLE',
+      warning: `WARN_PLAN_DRIFT_UNREACHABLE: planned_at (${sha.slice(0, 8)}) 在当前仓库/浅克隆中不可达，降级跳过漂移阻断。`,
+      overlappingFiles: [],
+      missingSymbols: [],
+      changedSincePlan: [],
+    }
+  }
+  const diffRes = await gitRun(repoRoot, ['diff', '--name-only', `${sha}..${baseRef}`])
+  if (!diffRes.ok) {
+    return {
+      tier: 0,
+      status: 'unreachable',
+      code: 'WARN_PLAN_DRIFT_UNREACHABLE',
+      warning: `WARN_PLAN_DRIFT_UNREACHABLE: 无法计算 ${sha.slice(0, 8)}..${baseRef} 差异，降级跳过漂移阻断。`,
+      overlappingFiles: [],
+      missingSymbols: [],
+      changedSincePlan: [],
+    }
+  }
+  const changedSincePlan = diffRes.stdout.split('\n').map((l) => posixPath(l.trim())).filter(Boolean).sort()
+  if (changedSincePlan.length === 0) {
+    return { tier: 0, status: 'clean', warning: null, overlappingFiles: [], missingSymbols: [], changedSincePlan }
+  }
+  const normScope = (Array.isArray(scopeFiles) ? scopeFiles : []).map((p) => posixPath(String(p ?? '').trim()).replace(/^\.\//, '')).filter(Boolean)
+  const scopeSet = new Set(normScope)
+  const overlappingFiles = changedSincePlan.filter((f) => scopeSet.has(f) || normScope.some((s) => s.endsWith('/') && f.startsWith(s)))
+
+  const missingSymbols = []
+  if (docText && normScope.length > 0) {
+    const codeChunks = []
+    for (const rel of normScope) {
+      const abs = join(repoRoot, rel)
+      if (existsSync(abs)) {
+        const txt = readTextSafe(abs)
+        if (txt) codeChunks.push(txt)
+      }
+    }
+    if (codeChunks.length > 0) {
+      const combined = codeChunks.join('\n')
+      const seenSym = new Set()
+      for (const m of String(docText).matchAll(/`([A-Za-z_][A-Za-z0-9_]{3,})\(\)`/g)) {
+        const sym = m[1]
+        if (seenSym.has(sym)) continue
+        seenSym.add(sym)
+        if (!checkNameExists(combined, sym).ok) missingSymbols.push(sym)
+      }
+    }
+  }
+
+  if (overlappingFiles.length > 0 || missingSymbols.length > 0) {
+    return {
+      tier: 2,
+      status: 'high-drift',
+      warning: `PLAN DRIFT (Tier 2): 基线自 planned_at (${sha.slice(0, 8)}) 以来修改了 ${overlappingFiles.length} 个 scope 文件并缺失 ${missingSymbols.length} 个引用符号。`,
+      overlappingFiles,
+      missingSymbols,
+      changedSincePlan,
+    }
+  }
+  return {
+    tier: 1,
+    status: 'low-drift',
+    warning: null,
+    overlappingFiles: [],
+    missingSymbols: [],
+    changedSincePlan,
+  }
 }

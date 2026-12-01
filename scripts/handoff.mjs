@@ -14,7 +14,7 @@ import { STALE_TEMP_RE, processAlive } from './lib/fs-atomic.mjs'
 import { VERIFY_EXIT } from '../kit/skills/lib/exit-codes.mjs'
 import {
   COMMON_SKIP_DIRS, LEGACY_MARKERS, LEGACY_PATH_SPECS, PF_MANIFEST_REL,
-  getKitSkills, isMacOsMetadata, isToolOwnedPath, markerSyntaxFor, parseMarkers,
+  getKitSkills, isMacOsMetadata, isToolOwnedPath, markerSyntaxFor, normalizePfManifest, parseMarkers,
 } from './lib/protocol.mjs'
 
 export { VERIFY_EXIT }
@@ -456,6 +456,8 @@ export function scan(targetDir, { strictClean = false, streamScanMaxBytes = STRE
       const full = join(root, spec.path)
       if (!existsSync(full)) return undefined
       const isDir = statSync(full).isDirectory()
+      if (spec.kind === 'file' && isDir) return undefined
+      if (spec.kind === 'dir' && !isDir) return undefined
       return { path: spec.path, kind: isDir ? 'dir' : 'file', what: spec.what }
     })
     .filter(Boolean)
@@ -469,10 +471,10 @@ export function scan(targetDir, { strictClean = false, streamScanMaxBytes = STRE
   let kitManifest
   const kitManifestFull = join(root, PF_MANIFEST_REL)
   if (!selfScan && existsSync(kitManifestFull)) {
-    const manifest = readJsonSafe(kitManifestFull)
-    const managedFiles = manifest?.files && typeof manifest.files === 'object' && !Array.isArray(manifest.files)
-      ? Object.keys(manifest.files).sort()
-      : []
+    const rawManifest = readJsonSafe(kitManifestFull)
+    const normManifest = normalizePfManifest(rawManifest)
+    const manifest = normManifest.valid ? normManifest.data : rawManifest
+    const managedFiles = normManifest.valid ? Object.keys(manifest.files).sort() : []
     const managedTopDirs = new Set(managedFiles.map((f) => f.split('/')[0]).filter(Boolean))
     const kitSkillSet = new Set(getKitSkills())
     const customSkills = []
@@ -491,21 +493,13 @@ export function scan(targetDir, { strictClean = false, streamScanMaxBytes = STRE
     }
     kitManifest = {
       path: PF_MANIFEST_REL,
-      valid: Boolean(
-        manifest
-        && (manifest.schemaVersion === 1 || manifest.schemaVersion === 2 || manifest.schemaVersion === 3)
-        && manifest.files
-        && typeof manifest.files === 'object'
-        && !Array.isArray(manifest.files),
-      ),
+      valid: normManifest.valid,
       schemaVersion: manifest?.schemaVersion,
       tier: manifest?.tier,
       forgeVersion: manifest?.forgeVersion,
       managedFiles,
-      disabledSkills: Array.isArray(manifest?.disabledSkills) ? manifest.disabledSkills : [],
-      customizedFiles: manifest?.customizedFiles && typeof manifest.customizedFiles === 'object'
-        ? Object.keys(manifest.customizedFiles).sort()
-        : [],
+      disabledSkills: normManifest.valid ? manifest.disabledSkills : [],
+      customizedFiles: normManifest.valid ? Object.keys(manifest.customizedFiles).sort() : [],
       customSkills: customSkills.sort(),
     }
   }

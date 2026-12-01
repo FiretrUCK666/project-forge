@@ -17,6 +17,7 @@ import { scanLines } from './markdown-scan.mjs'
 import { evaluateMutability } from './mutability.mjs'
 import { DECIDED_RE, RISK_NON_DECISION_HEADING_RE } from './pending-decisions.mjs'
 import { resolveExplicitDoc } from './plan-index.mjs'
+import { resolveRepoAdapter } from './repo-adapter.mjs'
 import { refreshVisualBriefForDoc } from './visual-brief.mjs'
 
 const CLARIFY_PENDING_HEADING_RE = /^#{2,4}\s*(?:[一二三四五六七八九十百]+[、.]\s*)?([^\n]*)$/
@@ -343,11 +344,16 @@ export function clarifyDoc({
       { code: 'BLOCKED_DOC_FROZEN', exitCode: EXIT.FACT, details: { mutability: mut.mutability, safeExits: mut.safeExits } },
     )
   }
-  if (String(fmCheck.data?.plan_mode ?? '').trim().toLowerCase() === 'interactive') {
+  const adapter = mainRoot ? resolveRepoAdapter(mainRoot) : null
+  const legacyMode = String(fmCheck.data?.plan_mode ?? '').trim().toLowerCase()
+  const isOneWayDoc = /(?:^|\n)[^\n]*门型[^\n]*[:：]\s*`?one-way`?(?=\s|$|[；;，,。])/i.test(norm) && !/two-way\s*\|\s*one-way/i.test(norm)
+  const requiresUserClarify = legacyMode === 'interactive'
+    || (!legacyMode && (adapter?.authority?.mode === 'platform-oob' || isOneWayDoc))
+  if (requiresUserClarify) {
     const actor = String(explicitBy ?? '').trim().toLowerCase()
     if (actor !== 'user') {
       throw Object.assign(
-        new Error('BLOCKED_INTERACTIVE_CLARIFY_USER_REQUIRED: plan_mode=interactive 的澄清确认必须显式传入 --by user，禁止代理自答。'),
+        new Error('BLOCKED_INTERACTIVE_CLARIFY_USER_REQUIRED: 交互态/单向门或 platform-oob 策略下的澄清确认必须显式传入 --by user，禁止代理自答。'),
         { code: 'BLOCKED_INTERACTIVE_CLARIFY_USER_REQUIRED', exitCode: EXIT.USAGE },
       )
     }

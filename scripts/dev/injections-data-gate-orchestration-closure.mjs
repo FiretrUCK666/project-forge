@@ -5,11 +5,11 @@
 export const INJECTIONS_GATE_ORCHESTRATION_CLOSURE = [
   {
     id: 'I991',
-    what: 'C1 review-empirical: 恢复 && !policy.smokeExplicitNone 导致高风险 + smoke-verify: none + 有测试命令时静默豁免故障注入',
-    file: 'kit/skills/dev-review/scripts/review-empirical.mjs',
-    alsoDropIn: ['.agents/skills/dev-review/scripts/review-empirical.mjs'],
-    from: '  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && (!policy.smokeExplicitNone || hasTestableRuntimeChecks)',
-    to: '  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && !policy.smokeExplicitNone',
+    what: 'C1 workflow-policy: resolveFaultInjectionRequirement 恢复 && !smokeExplicitNone 导致高风险 + smoke-verify: none + 有测试命令时静默豁免故障注入',
+    file: 'kit/skills/lib/workflow-policy.mjs',
+    alsoDropIn: ['.agents/skills/lib/workflow-policy.mjs'],
+    from: '  return !smokeExplicitNone || Boolean(hasTestableRuntimeChecks)',
+    to: '  return !smokeExplicitNone',
     expect: '[GOC-C1]',
   },
   {

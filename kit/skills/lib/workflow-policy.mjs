@@ -8,6 +8,7 @@ import { EXIT } from './exit-codes.mjs'
 import { existsSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
+import { hasRepoCiWorkflow } from './ci-manifest-parser.mjs'
 import { matchSecretContentLine } from './credential-scan.mjs'
 import { decodeUriSafe, detectVitePressRoots, markdownTargetExists } from './doc-graph.mjs'
 import { checkMermaidLabelWidth } from './docs.mjs'
@@ -34,7 +35,7 @@ export {
   resolveEffectiveBaseSha, resolveReadablePrTitle, resolveReadablePrTitleWithSource,
   scanUnstartedReadySlices, scoreExecutionResult, validatePreMergeShaAndWorktree,
 } from './workflow-helpers.mjs'
-export { validateE2eEvidenceText }
+export { hasRepoCiWorkflow, validateE2eEvidenceText }
 
 export const LOW_RISK_TEXT_EXT_RE = /\.(?:md|mdx|txt|rst)$/i
 export const GATE_TIER_RANK = Object.freeze({ quick: 1, smoke: 2, full: 3, gate: 4 })
@@ -50,20 +51,26 @@ const LOW_RISK_EXCLUDED_EXACT = new Set([
 ])
 const STRUCTURAL_DOC_EXACT = new Set(['docs/tdd.md', 'architecture.md'])
 
-/** 探测仓库是否配置了会在提案或推默认分支时自动触发的检查工作流（读触发键，不认文件名）。 */
-export function hasRepoCiWorkflow(repoRoot) {
-  const wfDir = join(repoRoot, '.github', 'workflows')
-  if (!existsSync(wfDir)) return false
-  try {
-    for (const name of readdirSync(wfDir)) {
-      if (!/\.(?:yml|yaml)$/i.test(name)) continue
-      const txt = (readTextSafe(join(wfDir, name)) ?? '').replace(/#[^\n]*/g, '').slice(0, 2000)
-      if (!/\bon\s*:/i.test(txt)) continue
-      if (/\bpull_request\b/i.test(txt)) return true
-      if (/\bpush\b/i.test(txt) && !(/\btags\s*:/i.test(txt) && !/\bbranches\s*:/i.test(txt))) return true
-    }
-  } catch { /* 读不到就当没有 */ }
-  return false
+/**
+ * 单源故障注入必要性判定（供 `determineWorkflowPolicy`、`session-orient.mjs` 与 `review-empirical.mjs` 共用，根治 P1-6）。
+ * 消除「高风险纯文档/无运行时或 `smoke-verify: none` 且无实测命令时 orient 与 review-pack 判据打架」。
+ */
+export function resolveFaultInjectionRequirement({
+  riskTier = 'medium',
+  policyFaultRequired = null,
+  isEmptyDiff = false,
+  isLowRiskPureDoc = false,
+  runtimeTouched = false,
+  smokeRequired = false,
+  oneWayBoundaryHits = [],
+  smokeExplicitNone = false,
+  hasTestableRuntimeChecks = true,
+} = {}) {
+  const isHighRisk = policyFaultRequired !== null ? Boolean(policyFaultRequired) : (riskTier === 'high')
+  if (isEmptyDiff || isLowRiskPureDoc || !isHighRisk) return false
+  const hasRuntimeOrBoundary = Boolean(runtimeTouched || smokeRequired || (Array.isArray(oneWayBoundaryHits) && oneWayBoundaryHits.length > 0))
+  if (!hasRuntimeOrBoundary) return false
+  return !smokeExplicitNone || Boolean(hasTestableRuntimeChecks)
 }
 
 /** 根据风险档位与 Dev Profile 解析最高优先级非 `none` 验证层级。 */
@@ -105,6 +112,7 @@ function isManagedSkillsMirrorFile(rel, repoRoot) {
 export function isOneWayBoundaryFile(rel, { repoRoot = null } = {}) {
   const base = (rel.split('/').pop() ?? '').toLowerCase()
   if (GATE_WORKFLOW_FILE_RE.test(rel) || EXTRA_CI_FILE_RE.test(rel)) return true
+  if (rel.startsWith('.project-forge/') || rel === '.project-forge') return true
   if (rel.startsWith('.husky/') || rel.startsWith('.githooks/')) return true
   if (rel.startsWith('.agents/skills/') && !isManagedSkillsMirrorFile(rel, repoRoot)) return true
   if (LOCKFILE_NAMES.has(base) || MANIFEST_HIGH_BASENAMES.has(base)) return true
@@ -181,6 +189,21 @@ export function determineWorkflowPolicy({
   const smokeExplicitNone = isProfileExplicitNone(profile, 'smoke-verify')
   const smokeConfigured = Boolean(profile?.smokeVerify) && !smokeExplicitNone
   const smokeRequired = runtimeFilesTouched.length > 0 && riskTier !== 'low' && !smokeExplicitNone
+  const hasProfileChecks = Boolean(
+    profile?.quickTest || profile?.fullTest || profile?.mergeGate || profile?.smokeVerify
+    || profile?.['quick-test']?.[0] || profile?.['full-test']?.[0] || profile?.['merge-gate']?.[0] || profile?.['smoke-verify']?.[0],
+  )
+  const hasTestableRuntimeChecks = profile ? hasProfileChecks : true
+  const faultInjectionRequired = resolveFaultInjectionRequirement({
+    riskTier,
+    isEmptyDiff: false,
+    isLowRiskPureDoc: riskTier === 'low',
+    runtimeTouched: files.length === 0 ? true : runtimeFilesTouched.length > 0,
+    smokeRequired,
+    oneWayBoundaryHits,
+    smokeExplicitNone,
+    hasTestableRuntimeChecks,
+  })
   const outerLowRiskDocEligible = riskTier === 'low' && files.length > 0 && files.every((f) => isPureDocPath(f))
 
   return {
@@ -188,7 +211,7 @@ export function determineWorkflowPolicy({
     issueRequired: riskTier === 'low' ? false : Boolean(hasRemote),
     independentReviewRequired,
     humanApprovalRequired,
-    faultInjectionRequired: riskTier === 'high',
+    faultInjectionRequired,
     visualCheckRequired: effectiveVisual.length > 0,
     requiredGates: resolveRequiredGates(riskTier, profile),
     staticDocCheckRequired: riskTier === 'low' && !hasCiWorkflow,

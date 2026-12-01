@@ -8,8 +8,8 @@ export const INJECTIONS_TRIAGE_PARITY = [
     what: 'C9 doc-audit: 恢复 fileCount >= 6 钝化悬崖导致 7 文件可逆 UI 改动被误抬升 Case 4',
     file: 'kit/skills/dev-plan/scripts/doc-audit.mjs',
     alsoDropIn: ['.agents/skills/dev-plan/scripts/doc-audit.mjs'],
-    from: '  const isContract = touchesContract\n    || contractRe.test(effectiveText)',
-    to: '  const isContract = touchesContract\n    || (!docOnly && fileCount !== undefined && fileCount >= 6)\n    || contractRe.test(effectiveText)',
+    from: '  const isContract = touchesContract\n    || (!hasExplicitDocOnlyPaths && (contractRe.test(effectiveText) || isCrossCutting || isGovernance || prdNeed.required))',
+    to: '  const isContract = touchesContract\n    || (!docOnly && fileCount !== undefined && fileCount >= 6)\n    || (!hasExplicitDocOnlyPaths && (contractRe.test(effectiveText) || isCrossCutting || isGovernance || prdNeed.required))',
     expect: '[Heterogeneous-C9]',
   },
   {

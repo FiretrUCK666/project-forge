@@ -21,27 +21,32 @@ import { applyIssuesToBackend, buildIssues } from '../../lib/escalation.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { formatDeEntropyPoolLines } from '../../lib/entropy-signals.mjs'
 import { formatCoordinatorRehydrationBlock } from '../../lib/session-orient.mjs'
-import { appendGovernSignal, inferSignalModule, readSignalsJsonl, resolveGovernStateDir } from '../../lib/signals.mjs'
+import { appendGovernSignal, computeDefectKey, inferSignalModule, readSignalsJsonl, resolveGovernStateDir } from '../../lib/signals.mjs'
+import { resolveGovernArtifactPath } from '../../lib/state-paths.mjs'
 import { formatFlowStartCommand } from '../../lib/workflow-helpers.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, readTextStrictInfo } from './govern-checks.mjs'
 
-export { applyIssuesToBackend, buildIssues, readSignalsJsonl, resolveGovernStateDir }
+export { applyIssuesToBackend, buildIssues, computeDefectKey, readSignalsJsonl, resolveGovernStateDir }
 export const applyGitHubIssues = applyIssuesToBackend
 
 const SEVERITY_RANK = Object.freeze({ info: 0, low: 1, medium: 2, high: 3, critical: 4 })
 
 export function baselinePath(mainRoot) {
-  return join(mainRoot, '.worktrees', '.state', 'govern-baseline.json')
+  return resolveGovernArtifactPath(mainRoot, 'govern-baseline.json')
 }
 
 export function loopStatePath(mainRoot) {
-  return join(mainRoot, '.worktrees', '.state', 'govern-loop.json')
+  return resolveGovernArtifactPath(mainRoot, 'govern-loop.json')
 }
 
 export function findingFingerprint(f) {
   const idBase = String(f.id ?? '').replace(/:\d+(?=(?:\.|$))/g, '')
   const normTitle = String(f.title ?? '').replace(/:\d+\b/g, '').trim()
   return `${f.category ?? ''}|${idBase}|${posixPath(f.file ?? '')}|${normTitle}`
+}
+
+export function findingDefectKey(f) {
+  return computeDefectKey({ ruleId: f?.id, category: f?.category, file: f?.file })
 }
 
 export function loadBaseline(mainRoot) {

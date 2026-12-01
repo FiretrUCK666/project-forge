@@ -141,8 +141,8 @@ export async function handleFinalize(opts, roots) {
   }
 
   const isPlanBootstrapDocs = Boolean(
-    ledger.planBootstrap === true
-    && (prdRel || specRel || stZ.entries.some((e) => /^docs\/(?:prd|specs)\//.test(posixPath(e.file ?? '')))),
+    ledger.deliveryKind === 'plan-only'
+    || (ledger.planBootstrap === true && (prdRel || specRel || stZ.entries.some((e) => /^docs\/(?:prd|specs)\//.test(posixPath(e.file ?? ''))))),
   )
 
   if (!isPlanBootstrapDocs) {

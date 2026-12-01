@@ -12,7 +12,8 @@ import { updateTaskLedger } from '../../lib/ledger.mjs'
 import { CODE_EXT_RE } from '../../lib/static-gates.mjs'
 import {
   determineWorkflowPolicy, buildE2eObservation, hasRepoCiWorkflow, hasValidE2eObservationOnHead,
-  readVerificationEvidence, resolveScopedVerificationGate, runLowRiskDocStaticCheck, validateE2eEvidenceText,
+  readVerificationEvidence, resolveFaultInjectionRequirement, resolveScopedVerificationGate,
+  runLowRiskDocStaticCheck, validateE2eEvidenceText,
 } from '../../lib/workflow-policy.mjs'
 import {
   evaluateStoredVisualEvidence, isHostArtifactSmokeVerified, mergeArtifactRecords, stageAndSyncTaskArtifacts,
@@ -112,7 +113,10 @@ export function computeEmpiricalRequirements({
     repoRoot,
     hasCiWorkflow: repoRoot ? hasRepoCiWorkflow(repoRoot) : false,
     profile: {
+      quickTest: effectiveProfile?.['quick-test']?.[0],
+      fullTest: effectiveProfile?.['full-test']?.[0],
       smokeVerify: effectiveProfile?.['smoke-verify']?.[0],
+      mergeGate: effectiveProfile?.['merge-gate']?.[0],
       explicitNone: effectiveProfile?.explicitNone,
     },
   })
@@ -140,8 +144,8 @@ export function computeEmpiricalRequirements({
   const hasTestableRuntimeChecks = Boolean(hasDevProfileTestCmds || hasRealTestCommandsInProfile(effectiveProfile, autoCommands))
 
   const empiricalRequired = !isEmptyDiff && !isLowRiskPureDoc
-  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && (!policy.smokeExplicitNone || hasTestableRuntimeChecks)
-  const faultExemptReason = faultRequired ? null : resolveFaultExemptReason({ isEmptyDiff, isLowRiskPureDoc, policyFaultRequired: Boolean(policy.faultInjectionRequired), smokeExplicitNone: Boolean(policy.smokeExplicitNone), hasTestableRuntimeChecks, runtimeTouched, smokeRequired })
+  const faultRequired = resolveFaultInjectionRequirement({ riskTier: policy.riskTier, policyFaultRequired: Boolean(policy.faultInjectionRequired), isEmptyDiff, isLowRiskPureDoc, runtimeTouched, smokeRequired, oneWayBoundaryHits: [], smokeExplicitNone: Boolean(policy.smokeExplicitNone), hasTestableRuntimeChecks })
+  const faultExemptReason = faultRequired ? null : resolveFaultExemptReason({ isEmptyDiff, isLowRiskPureDoc, riskTier: policy.riskTier, policyFaultRequired: Boolean(policy.faultInjectionRequired), smokeExplicitNone: Boolean(policy.smokeExplicitNone), hasTestableRuntimeChecks, runtimeTouched, smokeRequired })
   const visualCheckRequired = !isEmptyDiff && Boolean(policy.visualCheckRequired || behavioralGate?.empiricalVisualCheckRequired)
   const businessFlowEmpiricalRequired = !isEmptyDiff && !isLowRiskPureDoc && runtimeTouched && !policy.smokeExplicitNone
   const e2eObservationRequired = !isEmptyDiff && !isLowRiskPureDoc && (smokeRequired || visualCheckRequired || businessFlowEmpiricalRequired)

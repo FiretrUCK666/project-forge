@@ -661,6 +661,13 @@ export async function handleStart(opts, roots) {
     process.stderr.write(`${msg}\n`)
     return { exitCode: EXIT.FACT }
   }
+  if (!isPlanning && !isBootstrap) {
+    const { probeOpenPlanClaimRefs } = await import('./flow-merge-claim.mjs')
+    const planLock = probeOpenPlanClaimRefs(roots.mainRoot, { sliceKey: taskId, issueNumber: linkedIssues[0] ?? null, gitDir: roots.gitDir })
+    if (planLock.blocked) {
+      return emitBlockedOutput({ opts, code: 'BLOCKED_OPEN_PLAN_PR', reason: planLock.reason, exitCode: EXIT.FACT, extra: { lease: planLock.lease } })
+    }
+  }
   let depMount = { mode: 'deferred-planning', mounted: [], mountedPaths: [] }
   try {
     if (!existsSync(implAbs)) {
@@ -671,6 +678,10 @@ export async function handleStart(opts, roots) {
     depMount = isPlanning ? depMount : mountSharedDeps(roots.mainRoot, implAbs)
   } catch (err) {
     if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+    if (opts._claimLeaseRollback) {
+      const { rollbackGitClaimLeaseCas } = await import('./flow-merge-claim.mjs')
+      await rollbackGitClaimLeaseCas(roots.mainRoot, taskId, opts._claimLeaseRollback).catch(() => null)
+    }
     throw err
   }
   Object.assign(ledger, { depsMode: depMount.mode, status: finalStatus })

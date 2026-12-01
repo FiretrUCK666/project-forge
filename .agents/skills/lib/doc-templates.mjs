@@ -294,6 +294,8 @@ export function buildStandardDocContent({
   taskId,
   issueNum = null,
   owner = null,
+  ownerAccount = null,
+  plannedAt = null,
   quickCmd = '<填写项目快测命令>',
   relatedPrdRel = null,
   relatedSpecRel = null,
@@ -341,7 +343,8 @@ export function buildStandardDocContent({
   if (kind === 'prd') {
     const fm = serializeFm({
       kind: 'prd', title, status: 'draft', created: today, updated: today,
-      issue: issueNum, pr: null, owner: owner ?? null, plan_mode: resolveDocPlanMode({ kind: 'prd', explicit: planMode }),
+      issue: issueNum, pr: null, owner: owner ?? null,
+      ...(ownerAccount ? { owner_account: ownerAccount } : {}),
       ...(multiSpec ? { multi_spec: true } : {}),
       ...(Number.isInteger(caseType) ? { case_type: caseType } : {}),
       plan_critique: 'pending',
@@ -379,7 +382,8 @@ export function buildStandardDocContent({
     const fm = serializeFm({
       kind: 'spec', title, status: 'draft', tier: 'L3', created: today, updated: today,
       issue: issueNum, pr: null, branch: headBranch, owner: owner ?? null,
-      plan_mode: resolveDocPlanMode({ kind: 'spec', tier: 'L3', explicit: planMode }),
+      ...(ownerAccount ? { owner_account: ownerAccount } : {}),
+      ...(plannedAt ?? headSha ? { planned_at: plannedAt ?? headSha } : {}),
       approved: false, implemented: false, plan_critique: 'pending',
       related_prd: relatedPrdRel ?? null, related_todo: relatedTodoRel ?? null,
       ...(cleanScope.length > 0 ? { scope_files: cleanScope } : {}),
@@ -430,9 +434,9 @@ export function buildStandardDocContent({
   const fm = serializeFm({
     kind: 'todo', title, status: todoStatus, created: today, updated: today,
     issue: issueNum, pr: null, branch: headBranch, owner: owner ?? null,
-    plan_mode: resolveDocPlanMode({ kind: 'todo', explicit: planMode }),
+    ...(ownerAccount ? { owner_account: ownerAccount } : {}),
     approved: false, done_at: null, task_id: taskId ?? safeSlug ?? 'task',
-    planned_at: headSha, related_prd: relatedPrdRel ?? null, related_spec: relatedSpecRel ?? null,
+    planned_at: plannedAt ?? headSha, related_prd: relatedPrdRel ?? null, related_spec: relatedSpecRel ?? null,
   }, keyOrders.todo)
   const scopeText = Array.isArray(scopePaths) && scopePaths.length > 0
     ? scopePaths.map((p2) => `\`${p2}\``).join('、')

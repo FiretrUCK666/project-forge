@@ -40,7 +40,7 @@ import { scanLines } from './markdown-scan.mjs'
 
 export const PLAN_MODES = Object.freeze(['interactive', 'autonomous'])
 
-/** Frontmatter 字段名。取值与 `--plan-mode` 共用同一份枚举。 */
+/** Frontmatter 历史兼容字段名（新文档不再写入，仅用于旧文档兼容读与非法枚举拦截）。 */
 export const PLAN_MODE_FIELD = 'plan_mode'
 
 /** 是否合法枚举（大小写与首尾空白不敏感，回写时统一小写）。 */

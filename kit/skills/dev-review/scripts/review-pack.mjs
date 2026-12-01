@@ -13,7 +13,9 @@ import { existsSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 import { emitBlockedOutput, flushAndExit, formatNextStepLines, parseStandardCli, withNextSteps } from '../../lib/cli.mjs'
-import { exitCodeForBlocked } from '../../lib/exit-codes.mjs'
+import { diagnosePowerShellUnquotedArg, emitBlock, hydrateCliInputPayload } from '../../lib/cli-envelope.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
+import { blockedExitOf, exitCodeForBlocked } from '../../lib/exit-codes.mjs'
 import { projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { evaluateCoupledSync, parseCoupledSyncRules } from '../../lib/docs.mjs'
@@ -51,8 +53,27 @@ import {
 
 const SUBCOMMANDS = subcommandNamesFor('review-pack')
 
-function printHelp() {
-  process.stdout.write([
+export const REVIEW_PACK_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'review-pack',
+  scriptRel: 'kit/skills/dev-review/scripts/review-pack.mjs',
+  subcommands: SUBCOMMANDS,
+  allowPositionalWithoutSubcommand: true,
+  positionalDir: 'auto',
+  booleanFlags: [
+    'local', 'staged', 'untrusted-scan', 'human-approved-exec', 'override-intake',
+    'human-approved', 'include-diff', 'visual-checked',
+    'reset-review-slot', 'enforce-gates', 'no-enforce-gates', 'escalate', 'no-escalate',
+  ],
+  valueFlags: [
+    'worktree', 'base', 'head', 'task', 'pr', 'external-pr', 'issue', 'round',
+    'review-token', 'phase',
+    'verdict', 'reviewer-id', 'implementer-id', 'fault-injection', 'criteria-status',
+    'summary', 'note', 'note-file', 'comment', 'reason', 'e2e-evidence', 'visual-evidence', 'visual-blocked-reason', 'agent', 'evidence',
+    'input-file', 'input',
+  ],
+  multiFlags: ['cmd', 'artifact', 'must-fix', 'should-fix', 'pre-existing', 'disposition', 'rebut-accepted', 'resolved'],
+  usageHint: `review-pack.mjs [${SUBCOMMANDS.join('|')}] [dir] [options]`,
+  helpLines: [
     '用法：node review-pack.mjs [pack|record|override|check-empirical|check-fault] [dir] [options]',
     '',
     'Modes:',
@@ -79,6 +100,8 @@ function printHelp() {
     '  --cmd <command>               Repeatable verification command for check-empirical / check-fault',
     '  --reset-review-slot           Clean dirty Tier 2 review worktree before syncing HEAD (without --include-diff)',
     '  --escalate                    Explicitly escalate local/exploratory failure into a tracked issue',
+    '  --input-file <utf8-json-path> Read CLI options from a UTF-8 JSON file (CLI flags win)',
+    '  --input -                     Read CLI options from stdin UTF-8 JSON',
     '  --json                        Emit machine-readable JSON',
     '',
     'Record / Override Options:',
@@ -89,8 +112,11 @@ function printHelp() {
     '  [--enforce-gates] [--no-enforce-gates] [--evidence <text>] [--artifact <path>]... [--e2e-evidence <text>] [--visual-blocked-reason <text>] [--visual-checked] [--visual-evidence <text>] [--no-escalate --reason <text>] [--human-approved] [--reason <text>]',
     '',
     `Exit Codes: 0=ok, 1=error, 2=usage, ${EXIT.FACT}=BLOCKED_EMPIRICAL_FIRST/DIRTY_RESIDUE/UNTRUSTED_HAZARD, ${EXIT.HUMAN}=STOP_LOSS_ESCALATE`,
-    '',
-  ].join('\n'))
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(REVIEW_PACK_COMMAND_SPEC))
 }
 
 async function resolveTaskForPack(roots, opts) {
@@ -336,31 +362,23 @@ async function main(argv = process.argv.slice(2)) {
 
   let cli
   try {
-    cli = parseStandardCli(argv, {
-      subcommands: SUBCOMMANDS,
-      allowPositionalWithoutSubcommand: true,
-      positionalDir: 'auto',
-      booleanFlags: [
-        'local', 'staged', 'untrusted-scan', 'human-approved-exec', 'override-intake',
-        'human-approved', 'include-diff', 'visual-checked',
-        'reset-review-slot', 'enforce-gates', 'no-enforce-gates', 'escalate', 'no-escalate',
-      ],
-      valueFlags: [
-        'worktree', 'base', 'head', 'task', 'pr', 'external-pr', 'issue', 'round',
-        'review-token', 'phase',
-        'verdict', 'reviewer-id', 'implementer-id', 'fault-injection', 'criteria-status',
-        'summary', 'note', 'note-file', 'comment', 'reason', 'e2e-evidence', 'visual-evidence', 'visual-blocked-reason', 'agent', 'evidence',
-      ],
-      multiFlags: ['cmd', 'artifact', 'must-fix', 'should-fix', 'pre-existing', 'disposition', 'rebut-accepted', 'resolved'],
-      usageHint: `review-pack.mjs [${SUBCOMMANDS.join('|')}] [dir] [options]`,
-    })
+    cli = parseStandardCli(argv, toParseStandardCliSchema(REVIEW_PACK_COMMAND_SPEC))
     validatePackCliArgs(cli, SUBCOMMANDS)
   } catch (err) {
+    const diag = diagnosePowerShellUnquotedArg(argv, err)
+    if (diag.detected) {
+      return emitBlock('BLOCKED_POWERSHELL_UNQUOTED_ARG', { opts: { json: argv.includes('--json') }, reason: diag.reason }).exitCode
+    }
     process.stderr.write(`Error: ${err.message}\n`)
     return EXIT.USAGE
   }
 
   const { sub, opts } = cli
+  try {
+    hydrateCliInputPayload(opts, { baseRoot: cli.targetDir })
+  } catch (err) {
+    return emitBlock('INVALID_INPUT_PAYLOAD', { opts, reason: err.message }).exitCode
+  }
   opts.humanApprovedExec = Boolean(opts['human-approved-exec'])
   const startDir = opts.worktree ? resolve(String(opts.worktree)) : cli.targetDir
   const roots = await resolveRepoRoots(startDir)
@@ -711,6 +729,7 @@ async function main(argv = process.argv.slice(2)) {
   } catch (err) {
     if (err?.code) {
       const code = String(err.code)
+      if (blockedExitOf(code) !== null) return emitBlock(code, { opts, reason: err.message }).exitCode
       const exitCode = Number.isInteger(err.exitCode) ? err.exitCode : exitCodeForBlocked(code)
       return emitBlockedOutput({ opts, code, reason: err.message, exitCode }).exitCode
     }

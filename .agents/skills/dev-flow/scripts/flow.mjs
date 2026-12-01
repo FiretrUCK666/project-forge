@@ -10,7 +10,9 @@ import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { emitBlockedOutput, flushAndExit, hasSkillSupport, parseStandardCli, printNextStep, validateCrossRepoTarget, withNextSteps } from '../../lib/cli.mjs'
-import { EXIT, exitCodeForBlocked } from '../../lib/exit-codes.mjs'
+import { diagnosePowerShellUnquotedArg, emitBlock, hydrateCliInputPayload } from '../../lib/cli-envelope.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
+import { EXIT, blockedExitOf, exitCodeForBlocked } from '../../lib/exit-codes.mjs'
 import { isMainModule, resolveRepoRoots } from '../../lib/git.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
 import { buildInspectNextSteps } from '../../lib/session-orient.mjs'
@@ -21,25 +23,47 @@ export { main as runCli, analyzeIssueDependencies, inspectWorkspace }
 
 const SUBCOMMANDS = subcommandNamesFor('flow')
 
-/**
- * 由脚本确定性生成、不接受调用方整段替换的参数归属。
- *
- * 病根不在「传了个参数」，而在**同一个字段有两个生产者**：脚本按账本与模板生成一份，
- * 调用方又能塞一份进来，于是最终写进平台的到底是哪一份说不清——它显示的是「他说的」，
- * 不是「记录里的」。所以这里按子命令收窄注册，传了就按用法错误拒绝。
- */
-const GENERATED_BODY_SUBCOMMANDS = new Set(['submit', 'rework'])
-/** 只允许建单、开工绑定与评论写正文的子命令（那里的正文是内容本身）。 */
-const CONTENT_BODY_SUBCOMMANDS = new Set(['start', 'promote', 'issue', 'milestone', 'intake', 'next', 'claim', 'release'])
-
-function printHelp() {
-  process.stdout.write([
+export const FLOW_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'flow',
+  scriptRel: 'kit/skills/dev-flow/scripts/flow.mjs',
+  subcommands: SUBCOMMANDS,
+  booleanFlags: [
+    'probe-auth', 'parallel', 'draft', 'confirm', 'force',
+    'keep-branch', 'keep-worktree', 'only-review-worktree', 'keep-local-branch', 'keep-remote-branch',
+    'human-approved', 'human-approved-exec', 'visual-checked', 'strict-sync', 'include-master-prd',
+    'create-issue', 'no-issue', 'takeover', 'reset-review-slot',
+    'strict-deps', 'enqueue-only', 'new-pr', 'trial-local', 'handoff', 'no-tdd', 'offline',
+    'ack-no-issue-context', 'apply', 'dry-run', 'skip-edit-gate', 'skip-govern', 'strict-lifecycle', 'run-govern-hook',
+    'allow-plan-bootstrap', 'planning', 'all', 'reopen', 'sandbox', 'inner', 'conflicts-tdd', 'worktree',
+  ],
+  valueFlags: [
+    'task', 'slug', 'case', 'files', 'external-pr', 'pr', 'issue', 'issues', 'base',
+    'branch', 'clone-choice', 'fork-url', 'pr-ref', 'todo', 'spec', 'prd',
+    'agent', 'note', 'note-file', 'mode', 'timeout', 'target', 'cmd', 'e2e-evidence', 'visual-evidence', 'title', 'body', 'body-file', 'comment', 'state',
+    'labels', 'method', 'reason', 'into', 'after', 'onto', 'tasks', 'enqueue', 'action', 'focus',
+    'milestone', 'due', 'due-on', 'description',
+    'feature-ref', 'decision', 'rationale', 'rationale-file', 'duplicate-of', 'context-basis',
+    'visual-blocked-reason', 'host-mode', 'reviewer-id', 'preview-hash', 'write-scope', 'role',
+    'input-file', 'input',
+  ],
+  aliases: {
+    tier: 'mode',
+    by: 'agent',
+    actor: 'agent',
+    implementer: 'agent',
+  },
+  flagPresets: {
+    'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true },
+  },
+  multiFlags: ['rebut', 'allow-outbound', 'artifact'],
+  usageHint: `flow.mjs <${SUBCOMMANDS.join('|')}>`,
+  helpLines: [
     '用法：node .agents/skills/dev-flow/scripts/flow.mjs <子命令> [选项]',
     '',
     '子命令（next/orient/explore/promote/claim/release/finalize/verify/submit/rework/sync/merge/cleanup/status/abort 支持自动推断 --task）：',
     '  inspect   [inputs...] [--probe-auth] [--external-pr <M>] [--json]',
     '  next      [--task <id>] [--ack-no-issue-context --reason "<原因>"] [--probe-auth] [--handoff] [--json]',
-    '  orient    [--task <id>] [--role <implementer|reviewer|critique|plan|explore>] [--json]',
+    '  orient    [--task <id>] [--role <implementer|reviewer|critique|plan|explore>] [--base <sha>] [--spec <path>] [--json]',
     '  explore   [--task <id>] [--focus <subdir>] [--mode <mode>] [--agent <id>] [--json]',
     '  intake    [--pr <M> | --issue <N>] [--decision <accept|reject|merge-duplicate|needs-info|defer>] [--rationale "<说明>" | --rationale-file <路径>] [--duplicate-of <N>] [--feature-ref <path>] [--context-basis <sha256>] [--apply | --dry-run] [--json]',
     '  start     [--task <id>] [--base <branch>] [--slug <slug>] [--case <1..5>] [--worktree] [--sandbox] [--write-scope <glob,...>] [--issue <N>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--body "<内容>" | --body-file <路径>] [--spec <path>] [--todo <path>] [--prd <path>] [--pr <M|URL>] [--milestone <N|标题|URL>] [--after <parent>] [--files <a,b>] [--parallel] [--planning] [--external-pr <M>] [--clone-choice <c>] [--strict-deps] [--allow-plan-bootstrap] [--force] [--json]',
@@ -59,7 +83,18 @@ function printHelp() {
     '  status    [--task <id>] [--all] [--json]',
     '  abort     [--task <id>] [--confirm] [--keep-branch] [--force] [--allow-outbound <路径>] [--json]',
     '  batch     <plan|check-disjoint|merge-queue|resume-session> [--tasks <a,b>] [--enqueue <id>] [--enqueue-only] [--trial-local] [--handoff] [--task <id>] [--json]',
-  ].join('\n') + '\n')
+    '',
+    '全局载荷参数：',
+    '  --input-file <utf8-json-path>  从 UTF-8 JSON 文件读取命令参数（显式命令行参数优先）',
+    '  --input -                      从 stdin 读取 UTF-8 JSON 命令参数',
+  ],
+})
+
+const GENERATED_BODY_SUBCOMMANDS = new Set(['submit', 'rework'])
+const CONTENT_BODY_SUBCOMMANDS = new Set(['start', 'promote', 'issue', 'milestone', 'intake', 'next', 'claim', 'release'])
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(FLOW_COMMAND_SPEC))
 }
 
 async function main(argv) {
@@ -67,44 +102,22 @@ async function main(argv) {
 
   let cli
   try {
-    cli = parseStandardCli(argv, {
-      subcommands: SUBCOMMANDS,
-      booleanFlags: [
-        'probe-auth', 'parallel', 'draft', 'confirm', 'force',
-        'keep-branch', 'keep-worktree', 'only-review-worktree', 'keep-local-branch', 'keep-remote-branch',
-        'human-approved', 'human-approved-exec', 'visual-checked', 'strict-sync', 'include-master-prd',
-        'create-issue', 'no-issue', 'takeover', 'reset-review-slot',
-        'strict-deps', 'enqueue-only', 'new-pr', 'trial-local', 'handoff', 'no-tdd', 'offline',
-        'ack-no-issue-context', 'apply', 'dry-run', 'skip-edit-gate', 'skip-govern', 'strict-lifecycle', 'run-govern-hook',
-        'allow-plan-bootstrap', 'planning', 'all', 'reopen', 'sandbox', 'inner', 'conflicts-tdd', 'worktree',
-      ],
-      valueFlags: [
-        'task', 'slug', 'case', 'files', 'external-pr', 'pr', 'issue', 'issues', 'base',
-        'branch', 'clone-choice', 'fork-url', 'pr-ref', 'todo', 'spec', 'prd',
-        'agent', 'note', 'note-file', 'mode', 'timeout', 'target', 'cmd', 'e2e-evidence', 'visual-evidence', 'title', 'body', 'body-file', 'comment', 'state',
-        'labels', 'method', 'reason', 'into', 'after', 'onto', 'tasks', 'enqueue', 'action', 'focus',
-        'milestone', 'due', 'due-on', 'description',
-        'feature-ref', 'decision', 'rationale', 'rationale-file', 'duplicate-of', 'context-basis',
-        'visual-blocked-reason', 'host-mode', 'reviewer-id', 'preview-hash', 'write-scope', 'role',
-      ],
-      aliases: {
-        tier: 'mode',
-        by: 'agent',
-        actor: 'agent',
-        implementer: 'agent',
-      },
-      flagPresets: {
-        'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true },
-      },
-      multiFlags: ['rebut', 'allow-outbound', 'artifact'],
-      usageHint: `flow.mjs <${SUBCOMMANDS.join('|')}>`,
-    })
+    cli = parseStandardCli(argv, toParseStandardCliSchema(FLOW_COMMAND_SPEC))
   } catch (err) {
+    const diag = diagnosePowerShellUnquotedArg(argv, err)
+    if (diag.detected) {
+      return emitBlock('BLOCKED_POWERSHELL_UNQUOTED_ARG', { opts: { json: argv.includes('--json') }, reason: diag.reason }).exitCode
+    }
     process.stderr.write(`flow 错误：${err.message}\n`)
-    return 2
+    return EXIT.USAGE
   }
   const { sub, opts } = cli
   if (cli.help) { printHelp(); return 0 }
+  try {
+    hydrateCliInputPayload(opts, { baseRoot: cli.targetDir })
+  } catch (err) {
+    return emitBlock('INVALID_INPUT_PAYLOAD', { opts, reason: err.message }).exitCode
+  }
   const crossRepoCheck = await validateCrossRepoTarget({
     cwd: process.cwd(),
     targetDir: cli.targetDir,
@@ -126,11 +139,9 @@ async function main(argv) {
 
   // 按子命令收窄：提审与返工分支的正文由脚本生成，不接受调用方传入 --body/--body-file/--comment（submit 放行 --note/--note-file 作为工程说明）。
   if (GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined || opts.comment !== undefined || (sub !== 'submit' && (opts.note !== undefined || opts['note-file'] !== undefined)))) {
-    return emitBlockedOutput({
+    return emitBlock('BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER', {
       opts,
-      code: 'BLOCKED_GENERATED_BODY_HAS_SINGLE_PRODUCER',
       reason: 'submit/rework 的提案正文由账本、模板与实证记录确定性生成，不接受 --body / --comment（rework 亦不接受 --note / --note-file）。想改正文里的事实，就去改账本与实证记录本身；想改标题，用 --title。',
-      exitCode: EXIT.USAGE,
     }).exitCode
   }
   if (!CONTENT_BODY_SUBCOMMANDS.has(sub) && !GENERATED_BODY_SUBCOMMANDS.has(sub) && (opts.body !== undefined || opts['body-file'] !== undefined)) {
@@ -264,6 +275,7 @@ async function main(argv) {
   } catch (err) {
     if (err?.code) {
       const code = String(err.code)
+      if (blockedExitOf(code) !== null) return emitBlock(code, { opts, reason: err.message }).exitCode
       const exitCode = Number.isInteger(err.exitCode) ? err.exitCode : exitCodeForBlocked(code)
       return emitBlockedOutput({ opts, code, reason: err.message, exitCode }).exitCode
     }

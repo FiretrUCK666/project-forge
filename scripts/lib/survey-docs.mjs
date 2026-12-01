@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import * as protocol from './protocol.mjs'
 import { isMacMetadataName, readJsonSafe, readTextSafe } from './text.mjs'
 import { scanNeutralCiSteps } from '../../kit/skills/lib/profile-sniffer.mjs'
+import { splitWorkflowJobs } from '../../kit/skills/lib/ci-manifest-parser.mjs'
 import { isManagedPlanDoc } from '../../kit/skills/lib/doc-frontmatter.mjs'
 import { PURE_DOC_EXT_RE as DOC_EXT_RE, PURE_DOC_EXT_SRC, README_DOC_EXT_SRC } from '../../kit/skills/lib/ecosystem-registry.mjs'
 import {
@@ -48,33 +49,6 @@ const UNSAFE_PR_CLI_RE = /\b(?:git\s+(?:checkout|fetch)\b[^\n]*(?:github\.event\
 
 function stripYamlComment(line) {
   return String(line ?? '').replace(/(?:^|\s)#.*$/, '')
-}
-
-function splitWorkflowJobs(lines) {
-  const jobsIdx = lines.findIndex((l) => /^jobs\s*:\s*(?:#.*)?$/.test(l))
-  if (jobsIdx < 0) return []
-  const jobs = []
-  let jobIndent = -1
-  let current = null
-  for (let i = jobsIdx + 1; i < lines.length; i += 1) {
-    const raw = lines[i]
-    if (!raw.trim() || /^\s*#/.test(raw)) {
-      if (current) current.lines.push(raw)
-      continue
-    }
-    const indent = /^(\s*)/.exec(raw)[1].length
-    if (indent === 0) break
-    if (jobIndent < 0) jobIndent = indent
-    const keyM = new RegExp(`^\\s{${jobIndent}}([A-Za-z0-9_-]+)\\s*:(?:\\s*(?:#.*)?$)`).exec(raw)
-    if (keyM && indent === jobIndent) {
-      if (current) jobs.push(current)
-      current = { id: keyM[1], headerLine: raw, prevLine: lines[i - 1] ?? '', lines: [raw] }
-    } else if (current) {
-      current.lines.push(raw)
-    }
-  }
-  if (current) jobs.push(current)
-  return jobs
 }
 
 function jobHasUnsafePrCheckout(jobLines, prevLine = '') {

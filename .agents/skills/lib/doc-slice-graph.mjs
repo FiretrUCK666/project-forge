@@ -103,14 +103,15 @@ export function collectPlanDocs(repoRoot, { includeWorktrees = true } = {}) {
   })
 }
 
-/** 切片的唯一标识：优先 Frontmatter `task_id`，否则 Issue 号，最后退文件名 slug。 */
+/** 切片的唯一标识：优先 Frontmatter `task_id`，其次文件名 `slug`，最后兜底 `issue-<N>`（多切片同 Issue 零碰撞）。 */
 export function sliceKeyOf(doc) {
   const raw = doc?.data?.task_id
   if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  const fn = parseDocFilename(doc?.rel ?? '')
+  if (fn?.slug) return fn.slug
   const iss = Number(doc?.data?.issue)
   if (Number.isInteger(iss) && iss > 0) return `issue-${iss}`
-  const fn = parseDocFilename(doc?.rel ?? '')
-  return fn?.slug ?? (basename(String(doc?.rel ?? ''), '.md') || null)
+  return basename(String(doc?.rel ?? ''), '.md') || null
 }
 
 /** 一组 scope 条目里，是否真正声明了东西。 */

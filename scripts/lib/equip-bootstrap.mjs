@@ -16,7 +16,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { writeAtomic } from './fs-atomic.mjs'
-import { PF_MANIFEST_REL, isMacOsMetadata } from './protocol.mjs'
+import { PF_MANIFEST_REL, isMacOsMetadata, normalizePfManifest } from './protocol.mjs'
 import { detectGitHooksState } from './survey-docs.mjs'
 import { posixPath, readTextSafe } from './text.mjs'
 
@@ -533,13 +533,8 @@ export function readExistingManifest(manifestPath) {
   const text = readTextSafe(manifestPath)
   if (!text) return { exists: true, valid: false, data: undefined }
   try {
-    const parsed = JSON.parse(text)
-    const valid = Boolean(
-      parsed && typeof parsed === 'object'
-      && (parsed.schemaVersion === 1 || parsed.schemaVersion === 2 || parsed.schemaVersion === 3)
-      && parsed.files && typeof parsed.files === 'object' && !Array.isArray(parsed.files),
-    )
-    return { exists: true, valid, data: valid ? parsed : undefined }
+    const norm = normalizePfManifest(JSON.parse(text))
+    return { exists: true, valid: norm.valid, data: norm.valid ? norm.data : undefined }
   } catch {
     return { exists: true, valid: false, data: undefined }
   }

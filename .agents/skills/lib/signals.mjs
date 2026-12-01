@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { CODE_EXT_RE } from './git-core.mjs'
 import { canonicalPath, posixPath, readTextSafe, sha256Text, withFileLock } from './git.mjs'
 import { readHeadFast, resolveGitDirFast } from './git-fast.mjs'
+import { resolveTelemetrySignalsPaths } from './state-paths.mjs'
 import { isTestOrFixtureFile } from './static-gates.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
 
@@ -94,12 +95,21 @@ export function inferPyramidTier(defectClass, { crossModule = false, stopLoss = 
   return 'tier2-deterministic-gate'
 }
 
-/** 计算稳定 12 位故障指纹：`sha256(ruleId + defectClass + moduleRoot)` 前 12 位。 */
-export function computeSignalFingerprint({ ruleId = '', pattern = '', defectClass = 'general', moduleRoot = '', module = '' } = {}) {
-  const normRule = String(ruleId || pattern || 'signal').trim().toLowerCase()
-  const normClass = String(defectClass || 'general').trim().toLowerCase()
-  const normMod = posixPath(String(moduleRoot || module || 'repo').trim()).replace(/^\.\//, '').toLowerCase() || 'repo'
+/**
+ * 全仓唯一规范化缺陷指纹 `defectKey`（12 位 hex）：
+ * 统一 `signals.mjs`、`escalation.mjs`、`entropy-signals.mjs` 与 `govern-state.mjs` 的缺陷去重键。
+ */
+export function computeDefectKey({ ruleId = '', pattern = '', code = '', category = '', defectClass = '', moduleRoot = '', module = '', file = '' } = {}) {
+  const normRule = String(ruleId || code || pattern || category || 'signal').trim().toLowerCase()
+  const normClass = String(defectClass || inferDefectClass({ ruleId, pattern, category })).trim().toLowerCase() || 'general'
+  const rawMod = moduleRoot || module || (file ? inferSignalModule(file) : 'repo')
+  const normMod = posixPath(String(rawMod).trim()).replace(/^\.\//, '').toLowerCase() || 'repo'
   return sha256Text(`${normRule}|${normClass}|${normMod}`).slice(0, 12)
+}
+
+/** 计算稳定 12 位故障指纹（单源委派 `computeDefectKey`）。 */
+export function computeSignalFingerprint({ ruleId = '', pattern = '', defectClass = 'general', moduleRoot = '', module = '', file = '' } = {}) {
+  return computeDefectKey({ ruleId, pattern, defectClass, moduleRoot, module, file })
 }
 
 /** 读取旧/新信号事件时补全结构化倒金字塔字段（兼容无指纹历史日志）。 */
@@ -176,35 +186,49 @@ export function filterActionableCodeSignals(events = [], repoRoot = null) {
   return (events ?? []).filter((ev) => isActionableSignalCodeTarget(ev?.targetArtifact || ev?.file, repoRoot))
 }
 
-/** 读取并解析 `signals.jsonl`（支持按 `{ taskId, branch, worktree, codeOnly, repoRoot }` 隔离过滤）。 */
+/** 读取并解析 `signals.jsonl`（合并 2 域 `telemetry/signals.jsonl` 与旧 `project-forge-govern/signals.jsonl`，支持隔离过滤）。 */
 export function readSignalsJsonl(stateDirOrRoots, filter = {}) {
-  const stateDir = typeof stateDirOrRoots === 'string'
+  const isStr = typeof stateDirOrRoots === 'string'
+  const stateDir = isStr
     ? stateDirOrRoots
     : resolveGovernStateDir(stateDirOrRoots?.mainRoot, stateDirOrRoots?.gitDir, stateDirOrRoots?.isGit ?? Boolean(stateDirOrRoots?.gitDir))
   const signalsPath = join(stateDir, 'signals.jsonl')
-  if (!existsSync(signalsPath)) return { signalsPath, events: [] }
-  const text = readTextSafe(signalsPath, 8 * 1024 * 1024) ?? ''
+  const tel = isStr
+    ? null
+    : resolveTelemetrySignalsPaths(stateDirOrRoots?.mainRoot, {
+        gitDir: stateDirOrRoots?.gitDir ?? null,
+        isGit: stateDirOrRoots?.isGit ?? Boolean(stateDirOrRoots?.gitDir),
+      })
+  const candidatePaths = isStr
+    ? [signalsPath]
+    : [...new Set([signalsPath, tel.primary, ...(tel.legacy ?? [])])]
+  const existingPaths = candidatePaths.filter((p) => existsSync(p))
+  if (existingPaths.length === 0) return { signalsPath, events: [] }
   const events = []
   const wantTask = filter?.taskId ? String(filter.taskId).trim() : null
   const wantBranch = filter?.branch ? String(filter.branch).trim() : null
   const wantWorktree = filter?.worktree ? String(filter.worktree).trim() : null
   const codeOnly = Boolean(filter?.codeOnly)
   const repoRoot = filter?.repoRoot ?? (typeof stateDirOrRoots === 'object' ? stateDirOrRoots?.mainRoot ?? null : null)
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    try {
-      const obj = JSON.parse(trimmed)
-      if (!obj || typeof obj !== 'object') continue
-      const ev = enrichSignalEvent(obj)
-      if (wantTask && ev.taskId !== wantTask) continue
-      if (wantBranch && ev.branch !== wantBranch) continue
-      if (wantWorktree && !worktreeMatches(ev.worktree, wantWorktree)) continue
-      if (codeOnly && !isActionableSignalCodeTarget(ev.targetArtifact || ev.file, repoRoot)) continue
-      events.push(ev)
-    } catch { /* ignore corrupt partial line */ }
+  for (const sp of existingPaths) {
+    const text = readTextSafe(sp, 8 * 1024 * 1024) ?? ''
+    for (const line of text.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      try {
+        const obj = JSON.parse(trimmed)
+        if (!obj || typeof obj !== 'object') continue
+        const ev = enrichSignalEvent(obj)
+        ev.defectKey = ev.defectKey || ev.fingerprint
+        if (wantTask && ev.taskId !== wantTask) continue
+        if (wantBranch && ev.branch !== wantBranch) continue
+        if (wantWorktree && !worktreeMatches(ev.worktree, wantWorktree)) continue
+        if (codeOnly && !isActionableSignalCodeTarget(ev.targetArtifact || ev.file, repoRoot)) continue
+        events.push(ev)
+      } catch { /* ignore corrupt partial line */ }
+    }
   }
-  return { signalsPath, events }
+  return { signalsPath: existingPaths[0], events }
 }
 
 /**

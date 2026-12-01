@@ -412,7 +412,7 @@ async function checkPlatformSemanticParity({ ROOT, readText, fail, note }) {
   note('平台语义对齐：scripts/lib/platform/ 与 kit/skills/lib/platform.mjs 无交互变量、StrictHostKeyChecking=yes、SSH 别名、generic-git 与身份分类全对齐')
 }
 
-const MULTI_FORGE_CORE_RE = /^(?:kit\/skills\/lib\/(?:platform(?:-[a-z-]+)?|task-backend)\.mjs|scripts\/lib\/platform\/[^/]+\.mjs)$/
+const MULTI_FORGE_CORE_RE = /^(?:kit\/skills\/lib\/(?:platform(?:-[a-z-]+)?|task-backend|ci-manifest-parser)\.mjs|scripts\/lib\/platform\/[^/]+\.mjs)$/
 
 function checkPlatformLock({ ROOT, rel, readText, walk, fail, note }) {
   const targets = [

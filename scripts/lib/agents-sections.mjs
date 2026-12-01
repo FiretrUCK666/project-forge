@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { scanLines } from '../../kit/skills/lib/markdown-scan.mjs'
 import { validateExecutableCommandShape } from '../../kit/skills/lib/command-lex.mjs'
-import { PF_MANIFEST_REL, REGION_MIGRATIONS, markerRegions, parseMarkers } from './protocol.mjs'
+import { PF_MANIFEST_REL, REGION_MIGRATIONS, markerRegions, normalizePfManifest, parseMarkers } from './protocol.mjs'
 import { readJsonSafe } from './text.mjs'
 import { DEV_PROFILE_KEYS, isAnglePlaceholder } from '../../kit/skills/lib/profile.mjs'
 
@@ -506,13 +506,12 @@ function normalizedFileSha(filePath) {
 /** 兼容 v1/v2/v3 manifest 检查 `.agents/skills/` 状态，豁免墓碑与已登记定制文件。 */
 export function inspectKitManifestForReview(root, kit) {
   if (!kit?.manifestExists) return { state: 'absent' }
-  const rawManifest = readJsonSafe(join(root, PF_MANIFEST_REL))
-  const v2Valid = Boolean(rawManifest && typeof rawManifest === 'object'
-    && (rawManifest.schemaVersion === 1 || rawManifest.schemaVersion === 2 || rawManifest.schemaVersion === 3)
-    && rawManifest.files && typeof rawManifest.files === 'object' && !Array.isArray(rawManifest.files))
+  const norm = normalizePfManifest(readJsonSafe(join(root, PF_MANIFEST_REL)))
+  const rawManifest = norm.valid ? norm.data : null
+  const v2Valid = norm.valid
   if (kit.corrupted && !v2Valid) return { state: 'corrupted' }
 
-  const disabledSet = new Set(Array.isArray(rawManifest?.disabledSkills) ? rawManifest.disabledSkills : (kit.disabledSkills ?? []))
+  const disabledSet = new Set(rawManifest ? rawManifest.disabledSkills : (kit.disabledSkills ?? []))
   const removedSet = new Set(Object.keys(rawManifest?.removedFiles ?? kit.removedFiles ?? {}))
   const customMap = rawManifest?.customizedFiles ?? kit.customizedFiles ?? {}
 

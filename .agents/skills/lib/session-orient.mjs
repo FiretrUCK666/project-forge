@@ -17,7 +17,9 @@ import { listTaskLedgers } from './ledger.mjs'
 import { listLocalIssues } from './local-issues.mjs'
 import { detectGitModeMarkers, parseBodyRelations } from './platform.mjs'
 import { APPROVED_STATUS_BY_KIND, listPlanDocsSummary } from './plan-index.mjs'
+import { selectPathSlicedOverlays } from './overlay.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
+import { resolveRepoAdapter } from './repo-adapter.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 
 export { runBypassAudit }
@@ -176,7 +178,27 @@ export function buildMainAgentReanchor({ phase = 'idle', ownerRole = 'coordinato
   }
 }
 
-/** 拉取式 `flow orient` 纯函数投影：实时从 Git + 账本 + receipts + 风险轴计算最小必需定向载荷。 */
+/** 构造 <=5 行无状态 Git 锚点（供 Swarm/原生多代理派发，不灌源码正文）。 */
+export function buildStatelessBriefSnippet({ taskId = '<id>', role = 'implementer', baseSha = null, specFile = null, branch = null } = {}) {
+  const r = normalizeOrientRole(role) ?? 'implementer'
+  const cmd = `node ".agents/skills/dev-flow/scripts/flow.mjs" orient --task ${taskId || '<id>'} --role ${r}${baseSha ? ` --base ${String(baseSha).slice(0, 12)}` : ''}${specFile ? ` --spec "${specFile}"` : ''} --json`
+  return [`Task: ${taskId || '<id>'} | Role: ${r}${branch ? ` | Branch: ${branch}` : ''}`, ...(specFile ? [`Spec: ${specFile}`] : []), `Orient: ${cmd}`].join('\n')
+}
+
+/** 构造固定 3 行 P2P 交接卡（Handoff Card）。 */
+export function formatP2pHandoffCard({ taskId = '<id>', role = 'reviewer', branch = '-', headSha = '-', worktreePath = '-', nextCommand = '' } = {}) {
+  const shortHead = headSha && headSha !== '-' ? String(headSha).slice(0, 8) : '-'
+  const next = String(nextCommand || `node ".agents/skills/dev-flow/scripts/flow.mjs" orient --task ${taskId} --role ${role} --json`).trim()
+  return [`[Handoff Card] task=${taskId} role=${role} branch=${branch} head=${shortHead}`, `Worktree: ${worktreePath || '-'}`, `Next: ${next}`].join('\n')
+}
+
+/** 独立 clone 零本地账本水合（`git-reconstructed`）：直接基于 Git 分支/HEAD/基线与 SPEC 构造定向。 */
+export function reconstructOrientationFromGit({ mainRoot, taskId = null, role = 'implementer', baseSha = null, specFile = null, branch = null, headSha = null, changedFiles = [], dirty = 0, profile = null, commitsBehindBase = 0 } = {}) {
+  const syntheticLedger = { taskId: taskId || (branch ? branch.replace(/^[^/]+\//, '') : 'reconstructed'), branch, baseSha, specFile, worktreePath: null, claimEpoch: 0 }
+  return buildTaskOrientation({ mainRoot, taskId: syntheticLedger.taskId, ledger: syntheticLedger, role, profile, changedFiles, headSha, baseSha, dirty, commitsBehindBase, source: 'git-reconstructed' })
+}
+
+/** 拉取式 `flow orient` 纯函数投影：实时从 Git + 账本 + receipts + 风险轴计算最小必需定向载荷（旧 claimEpoch 永不阻断）。 */
 export function buildTaskOrientation({
   mainRoot,
   taskId = null,
@@ -191,11 +213,14 @@ export function buildTaskOrientation({
   baseSha = null,
   dirty = 0,
   contextBrief = null,
+  commitsBehindBase = 0,
+  source = 'ledger',
 } = {}) {
   const canon = normalizeOrientRole(role)
   if (!canon) return null
   const boundary = ROLE_BOUNDARY[canon] ?? ROLE_BOUNDARY.default
   const effTask = taskId ?? ledger?.taskId ?? null
+  const worktreePath = canon === 'reviewer' ? (ledger?.reviewWorktreePath ?? (effTask ? `.worktrees/review-${effTask}` : null)) : (ledger?.worktreePath ?? null)
   const riskAxes = {
     riskTier: policy?.riskTier ?? 'medium',
     faultInjectionRequired: Boolean(policy?.faultInjectionRequired),
@@ -219,8 +244,18 @@ export function buildTaskOrientation({
       ? `命中前端/UI 路径：须执行真实渲染与浅深色截图核验（verify --visual-evidence "<摘要>" --visual-checked）。`
       : null,
   }
-  const targetDocs = [ledger?.specFile, ledger?.todoFile, ledger?.prdFile, existsSync(join(mainRoot, 'docs/TDD.md')) ? 'docs/TDD.md' : null].filter(Boolean)
+  const anchorDoc = (rel) => {
+    if (!rel) return null
+    if (canon !== 'reviewer' || !worktreePath || rel.startsWith(`${worktreePath}/`) || rel.startsWith('.worktrees/')) return rel
+    return `${worktreePath.replace(/\/+$/, '')}/${rel.replace(/^\.\//, '')}`
+  }
+  const rawDocs = [ledger?.specFile, ledger?.archivedSpecFile, ledger?.todoFile, ledger?.archivedTodoFile, ledger?.prdFile, mainRoot && existsSync(join(mainRoot, 'docs/TDD.md')) ? 'docs/TDD.md' : null].filter(Boolean)
+  const targetDocs = [...new Set(rawDocs.map(anchorDoc).filter(Boolean))]
   const targetPaths = [...new Set([...(Array.isArray(ledger?.files) ? ledger.files : []), ...changedFiles])].slice(0, 20)
+  const isUntrustedPr = ledger?.role === 'inbound-external-pr'
+  const overlaySlice = mainRoot ? selectPathSlicedOverlays(mainRoot, targetPaths, { baseRefOid: baseSha ?? ledger?.baseSha ?? null, untrustedExternalPr: isUntrustedPr }) : { source: 'none', selected: [], omittedIds: [], blockedOverlays: [] }
+  const adapter = mainRoot ? resolveRepoAdapter(mainRoot, { baseRefOid: baseSha ?? ledger?.baseSha ?? null, untrustedExternalPr: isUntrustedPr }) : null
+  const baseDrift = Number(commitsBehindBase) > 0 ? { behind: Number(commitsBehindBase), baseRef: ledger?.baseBranch ?? baseSha ?? 'main', code: 'BASE_DRIFT', warning: `BASE DRIFT: 当前分支落后基线 ${commitsBehindBase} 个提交，建议先同步基线再提交或审查。` } : null
   const legalNextActions = []
 
   if (canon === 'explore') {
@@ -235,11 +270,12 @@ export function buildTaskOrientation({
       legalNextActions.push({ action: '当前 HEAD 已提审，等待独立审查结果或按 flow status 跟进', command: `node ".agents/skills/dev-flow/scripts/flow.mjs" status --task ${effTask ?? '<id>'} --json` })
     }
   } else if (canon === 'reviewer') {
-    legalNextActions.push({ action: '先运行实证核验（严禁未核先看 diff）', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-empirical --task ${effTask ?? '<id>'} --json` })
+    legalNextActions.push({ action: '先生成上下文隔离审查包（不含 diff，同步只读 review 工作树）', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" pack --task ${effTask ?? '<id>'} --json` })
+    legalNextActions.push({ action: '再运行实证核验（严禁未核先看 diff）', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-empirical --task ${effTask ?? '<id>'} --json` })
     if (riskAxes.faultInjectionRequired) {
       legalNextActions.push({ action: '高风险路径须完成故障注入检查', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-fault --phase fail --task ${effTask ?? '<id>'} --cmd "<验证命令>" --json` })
     }
-    legalNextActions.push({ action: '拉取审查数据包并记录结论', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" --task ${effTask ?? '<id>'} --include-diff --json` })
+    legalNextActions.push({ action: '实证闭环后拉取 diff 并记录结论', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" --task ${effTask ?? '<id>'} --include-diff --json` })
     if (reviewFresh) {
       legalNextActions.push({ action: '当前 HEAD 审查已通过，可执行合并', command: `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${effTask ?? '<id>'} --reviewer-id <revId> --json` })
     }
@@ -251,11 +287,14 @@ export function buildTaskOrientation({
     legalNextActions.push({ action: '核查规划文档自检与下一步状态', command: doc ? `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${doc}" --json` : 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" next --json' })
   }
 
+  const briefSnippet = buildStatelessBriefSnippet({ taskId: effTask, role: canon, baseSha: baseSha ?? ledger?.baseSha ?? null, specFile: ledger?.specFile ?? null, branch: ledger?.branch ?? null })
+  const handoffCard = formatP2pHandoffCard({ taskId: effTask, role: canon, branch: ledger?.branch ?? '-', headSha, worktreePath, nextCommand: legalNextActions[0]?.command ?? '' })
   const lines = [
-    `# flow orient (${canon}${effTask ? ` | task=${effTask}` : ''})`,
+    `# flow orient (${canon}${effTask ? ` | task=${effTask}` : ''}${source !== 'ledger' ? ` | source=${source}` : ''})`,
     `- 必读 Skill（逻辑名）: ${requiredSkills.join(', ')}`,
     `- 角色边界: ${boundary.label} — ${boundary.scope}`,
     `- 实时状态: head=${headSha ? headSha.slice(0, 7) : '-'} | dirty=${dirty} | risk=${riskAxes.riskTier} | stale=[${staleReceipts.join(', ') || 'none'}]`,
+    ...(baseDrift ? [`- ${baseDrift.warning}`] : []),
     ...(conditionalGuidance.faultInjection ? [`- 故障注入指引: ${conditionalGuidance.faultInjection}`] : []),
     ...(conditionalGuidance.visualCheck ? [`- 视觉核验指引: ${conditionalGuidance.visualCheck}`] : []),
     '- 合法下一步:',
@@ -263,29 +302,15 @@ export function buildTaskOrientation({
   ]
 
   return {
-    ok: true,
-    taskId: effTask,
-    role: canon,
+    ok: true, source, taskId: effTask, role: canon, claimEpoch: Number(ledger?.claimEpoch ?? 0),
     shellMode: canon === 'explore' ? 'optional-readonly' : 'shell-enabled',
     requiredSkills,
     roleBoundary: { label: boundary.label, scope: boundary.scope, mustNot: [...boundary.mustNot], report: boundary.report },
-    worktreePath: canon === 'reviewer' ? (ledger?.reviewWorktreePath ?? (effTask ? `.worktrees/review-${effTask}` : null)) : (ledger?.worktreePath ?? null),
-    branch: ledger?.branch ?? null,
-    headSha,
-    baseSha,
-    dirty,
-    riskAxes,
-    conditionalGuidance,
-    staleReceipts,
-    receipts: {
-      evidenceHead: evidence?.headSha ?? null,
-      evidenceFresh,
-      fastPathKind: evidence?.fastPathKind ?? null,
-      reviewPassedHead: ledger?.reviewPassedHead ?? null,
-      reviewFresh,
-    },
-    targetDocs,
-    targetPaths,
+    worktreePath, branch: ledger?.branch ?? null, headSha, baseSha, dirty, riskAxes, conditionalGuidance, staleReceipts, baseDrift,
+    overlays: overlaySlice,
+    adapterSummary: adapter ? { source: adapter.source, enforcement: adapter.enforcement, locale: adapter.locale, authority: adapter.authority, tickets: adapter.tickets } : null,
+    receipts: { evidenceHead: evidence?.headSha ?? null, evidenceFresh, fastPathKind: evidence?.fastPathKind ?? null, reviewPassedHead: ledger?.reviewPassedHead ?? null, reviewFresh },
+    targetDocs, targetPaths, briefSnippet, handoffCard,
     commands: profile ? { quick: profile.quickTest ?? null, smoke: profile.smokeVerify ?? null, full: profile.fullTest ?? null, mergeGate: profile.mergeGate ?? null } : null,
     legalNextActions,
     text: `${lines.join('\n')}\n`,

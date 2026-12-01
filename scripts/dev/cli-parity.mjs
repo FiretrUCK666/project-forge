@@ -154,9 +154,9 @@ function arrayField(schemaText, key) {
   return stringItemsOfArray(schemaText.slice(open, close + 1))
 }
 
-/** 解析 `parseStandardCli(argv, {...})` 的 schema：注册了哪些参数、别名指向哪。 */
+/** 解析 `parseStandardCli(argv, {...})` 或单源 `defineCommandSpec({...})` 的 schema：注册了哪些参数、别名指向哪。 */
 export function extractRegistered(text) {
-  const m = /\bparseStandardCli\(\s*\w+\s*,\s*\{/.exec(text)
+  const m = /\bparseStandardCli\(\s*\w+\s*,\s*\{/.exec(text) ?? /\bdefineCommandSpec\(\s*\{/.exec(text)
   if (!m) return { found: false, flags: [], aliases: {} }
   const open = m.index + m[0].length - 1
   const close = matchBracket(text, open)
@@ -191,7 +191,7 @@ export function extractRegistered(text) {
 }
 
 /**
- * 解析帮助函数体里的**声明位置**。
+ * 解析帮助函数体或单源 `CommandSpec.helpLines` 里的**声明位置**。
  *
  * 判据是「这一处是在给用户列举可用参数」，不是「这一处提到了 --xxx」。只有两种形态算：
  * 1. 行首缩进后紧接着 `--xxx`——选项清单的标准写法；
@@ -201,12 +201,29 @@ export function extractRegistered(text) {
  * `(use --ignore-scripts)` 是括注。把它们当声明，「帮助里有、代码里没有」这个方向全是假红灯。
  */
 export function extractDeclared(text) {
+  let body = null
   const m = /\bfunction\s+printHelp\(\s*\)\s*\{/.exec(text)
-  if (!m) return { found: false, flags: [] }
-  const open = m.index + m[0].length - 1
-  const close = matchBracket(text, open)
-  if (close < 0) return { found: false, flags: [] }
-  const body = text.slice(open + 1, close)
+  if (m) {
+    const open = m.index + m[0].length - 1
+    const close = matchBracket(text, open)
+    if (close >= 0) body = text.slice(open + 1, close)
+  }
+  if (body && /\brenderCommandHelp\s*\(/.test(body)) {
+    const hm = /\bhelpLines\s*:\s*\[/.exec(text)
+    if (hm) {
+      const hOpen = hm.index + hm[0].length - 1
+      const hClose = matchBracket(text, hOpen)
+      if (hClose >= 0) body = text.slice(hOpen + 1, hClose)
+    }
+  } else if (body === null) {
+    const hm = /\bhelpLines\s*:\s*\[/.exec(text)
+    if (hm) {
+      const hOpen = hm.index + hm[0].length - 1
+      const hClose = matchBracket(text, hOpen)
+      if (hClose >= 0) body = text.slice(hOpen + 1, hClose)
+    }
+  }
+  if (body === null) return { found: false, flags: [] }
   const flags = new Set()
   for (const rawLine of body.split('\n')) {
     const line = rawLine.trim()

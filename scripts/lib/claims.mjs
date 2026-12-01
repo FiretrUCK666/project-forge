@@ -40,7 +40,7 @@ import { markerRegions } from './protocol.mjs'
  * @returns {{ paths: string[], optionalPaths: string[], dirs: string[], branches: string[], scripts: string[], scriptRefs: Array<{ cwd: string, script: string }> }}
  */
 export function claimsOf(text) {
-  return extractContractClaims(text)
+  return extractContractClaims(text, { ignoreAfterDecisionsHeading: true })
 }
 
 function resolveMissingScriptRefs(scriptRefs, rootScripts, byDir, readJson) {

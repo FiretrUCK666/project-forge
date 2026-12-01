@@ -1,21 +1,21 @@
 ---
 kind: spec
 title: Wave B 单源企业适配层、ACI/CommandSpec 底座与三生命周期异步认领
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
-issue: null
+issue: 314
 pr: null
 branch: feat/nextgen-wave-b-adapter-aci-core
 owner: planner-nextgen-e14
-plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-nextgen-e14-r3, round=3, sha=810c7e042414, summary=R3 复核通过：F5（preflight-suite.mjs 入 scope_files 且 795L 单行扩展第 415 行 MULTI_FORGE_CORE_RE 精准放行 ci-manifest-parser.mjs 过 checkPlatformLock）与 F6（handoff-package/plan-next/context-brief 保留生产入口薄转发保 inDegree >= 1 且 DAG 无环过 scanDeadProdLibModules）均已在源码实盘层面彻底闭合，doc-plan audit 与文件名门禁全绿。)"
-related_prd: ../prd/261201-nextgen-control-plane-prd.md
-related_todo: ../todo/261201-nextgen-wave-b-adapter-aci-core-todo.md
+related_prd: ../../prd/261201-nextgen-control-plane-prd.md
+related_todo: ../todo/261201-issue314-nextgen-wave-b-adapter-aci-core-todo.md
 high_risk_paths: [kit/, scripts/lib/, templates/, AGENTS.md, scripts/dev/preflight.mjs]
+plan_mode: autonomous
 task_id: nextgen-wave-b-adapter-aci-core
 depends_on: [nextgen-wave-a-stability-fixes]
 scope_files: [kit/skills/lib/repo-adapter.mjs, kit/skills/lib/cli-envelope.mjs, kit/skills/lib/command-spec.mjs, kit/skills/lib/ci-manifest-parser.mjs, kit/skills/lib/state-paths.mjs, kit/skills/lib/profile.mjs, kit/skills/lib/overlay.mjs, kit/skills/lib/session-orient.mjs, kit/skills/lib/handoff-package.mjs, kit/skills/lib/plan-next.mjs, kit/skills/lib/context-brief.mjs, kit/skills/lib/workflow-policy.mjs, kit/skills/lib/exit-codes.mjs, kit/skills/lib/cli.mjs, kit/skills/lib/doc-facts.mjs, kit/skills/lib/doc-approval.mjs, kit/skills/lib/doc-slice-graph.mjs, kit/skills/lib/doc-verify.mjs, kit/skills/lib/doc-frontmatter.mjs, kit/skills/lib/doc-templates.mjs, kit/skills/lib/docs.mjs, kit/skills/lib/doc-plan-clarify.mjs, kit/skills/lib/pending-decisions.mjs, kit/skills/lib/plan-index.mjs, kit/skills/lib/pr-template-hydrate.mjs, kit/skills/lib/ledger.mjs, kit/skills/lib/session-topics.mjs, kit/skills/lib/signals.mjs, kit/skills/lib/entropy-signals.mjs, kit/skills/lib/escalation.mjs, kit/skills/lib/platform.mjs, kit/skills/lib/task-backend.mjs, kit/skills/lib/task-backend-local.mjs, kit/skills/lib/critique-rounds.mjs, kit/skills/lib/critique-store.mjs, kit/skills/lib/plan-sync.mjs, kit/skills/lib/gate-truth.mjs, kit/skills/lib/profile-sniffer-ci.mjs, kit/skills/lib/static-gates.mjs, kit/skills/dev-plan/scripts/triage-rules.mjs, kit/skills/dev-plan/scripts/doc-audit.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-plan/scripts/doc-plan-ops.mjs, kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/flow-next.mjs, kit/skills/dev-flow/scripts/flow-inspect.mjs, kit/skills/dev-flow/scripts/flow-batch.mjs, kit/skills/dev-flow/scripts/flow-start-helpers.mjs, kit/skills/dev-flow/scripts/flow-lifecycle.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-helpers.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-finalize.mjs, kit/skills/dev-flow/scripts/flow-merge.mjs, kit/skills/dev-flow/scripts/flow-merge-claim.mjs, kit/skills/dev-flow/scripts/flow-issues.mjs, kit/skills/dev-review/scripts/review-pack.mjs, kit/skills/dev-review/scripts/review-empirical.mjs, kit/skills/dev-review/scripts/review-locks.mjs, kit/skills/dev-govern/scripts/govern-docs.mjs, kit/skills/dev-govern/scripts/govern-state.mjs, kit/skills/dev-govern/scripts/govern-tests.mjs, kit/skills/templates/docs-prd.md, kit/skills/templates/docs-spec.md, kit/skills/templates/docs-todo.md, scripts/lib/protocol.mjs, scripts/lib/agents-sections.mjs, scripts/lib/equip-bootstrap.mjs, scripts/lib/survey-reentry.mjs, scripts/lib/claims.mjs, scripts/lib/survey-docs.mjs, scripts/lib/review-helpers.mjs, scripts/review.mjs, scripts/survey.mjs, scripts/compose-agents.mjs, scripts/handoff.mjs, scripts/dev/preflight.mjs, scripts/dev/preflight-suite.mjs, scripts/dev/cli-parity.mjs, scripts/dev/subcommand-parity.mjs, scripts/dev/exit-code-parity.mjs, scripts/dev/fixtures-plan-wave.mjs, scripts/dev/fixtures-repo-alignment.mjs, scripts/dev/injections-data-plan-wave.mjs, scripts/dev/fixtures-wave-b-adapter-aci.mjs, scripts/dev/fixtures.mjs]
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/repo-adapter.mjs, kit/skills/lib/cli-envelope.mjs, 
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（企业配置单源、Schema 归一化、单源 `CommandSpec`+`emitBlock()`、Swarm 锚点与三生命周期异步认领核心；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-b-adapter-aci-core` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-b-adapter-aci-core` / #314 / 未关联 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R2 -> 修订待 R3 复审)` |
 | 规划态 | `autonomous`（前置依赖 `nextgen-wave-a-stability-fixes`，认领总控 PRD `C2`、`C3`） |
-| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-b-adapter-aci-core-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue314-nextgen-wave-b-adapter-aci-core-todo.md` |
 
 - **变更一句话**：收窄 `scripts/lib/protocol.mjs:111` 排雷 `.project-forge`、落地复用 `profile.mjs` 的单源 `resolveRepoAdapter()`（绝不强压 `AGENTS.md`）与 `protocol.mjs` 单口 manifest 归一化、建成 `cli-envelope.mjs (new)` + `command-spec.mjs (new)` + 闭集 `emitBlock()` 底座（先迁 `flow.mjs` + `review-pack.mjs` 并同步适配 `cli-parity.mjs`/`subcommand-parity.mjs`）、收口交接器/YAML/状态域/指纹并新增 Swarm 锚点与独立 clone 水合，同时彻底落地三生命周期分离（同步全部 4 生产文件与 3 夹具/注入文件）与多人跨时区异步认领闭环（根治 R4 `P1-2`/`P1-6`/`P1-7`/`P1-8`/`P1-11`）。
 
@@ -167,11 +167,11 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: 排雷 `protocol.mjs:111`、单源企业适配层与 Schema 归一化达标（对应总控 PRD `C2`）：`scripts/lib/protocol.mjs:111` 仅匹配旧版清单文件绝不误杀 `.project-forge/adapter.json (new)`；`repo-adapter.mjs (new)` 导入复用 `profile.mjs`（通过 `checkDevProfileParity`）支持全量字段（含 `authority.allowSingleSession: false` 锁 `baseRefOid`、`external:<PREFIX>` 零 API、`CODEOWNERS`、`scopes[]`、`observe|ratchet|strict`、`locale`）、入口双读旧 `AGENTS.md`（下游零 `if (legacy)` 且不压缩正文）、子目录单向收紧（`BLOCKED_ADAPTER_PRIVILEGE_RELAXATION`）、`overlay.mjs` 接入 `session-orient.mjs`、根治 `P1-2`/`P1-11`；`ledger.mjs` 补 `schemaVersion: 1` 且 4 处 `manifest.schemaVersion` 在 `scripts/lib/protocol.mjs` 单口归一化（`SCC = 0`）。
-- [ ] C2: ACI 表面与 `CommandSpec` + 闭集 `emitBlock()` 底座落地（对应总控 PRD `C3`）：`cli-envelope.mjs (new)` 统一双胞胎输出、头置计数/ID、尾置 OS 转义唯一 `Next:`（等待/终态/`unverifiable` 禁发）、PowerShell 脱引号零回显诊断、`--input-file`/`--input -`、拒收无 5 示例名与排他原子写；`command-spec.mjs (new)` + `emitBlock()` 完成 `flow.mjs` 与 `review-pack.mjs` 迁移并同步适配 `cli-parity.mjs`/`subcommand-parity.mjs` 保持 `preflight-suite.mjs:777-778` 绿灯，全仓硬禁新增未入册 `BLOCKED_*` 与新暗参数。
-- [ ] C3: 交接器归一、Swarm 锚点、路径分流与 YAML/状态/围栏归一化落地（对应总控 PRD `C3`）：3->1 `session-orient.mjs` 收口核心投影且明确保留生产入口经 `handoff-package`/`plan-next`/`context-brief` 薄转发（确保三者生产 `inDegree >= 1`，通过 `preflight-kernel-parity.mjs:110-133,338-341` `scanDeadProdLibModules`），输出 `<=5L` 无状态 `briefSnippet`、3 行 P2P `Handoff Card`、多切片 `flow next` 只吐锚点不灌源码、独立 clone 支持 `git-reconstructed` 水合，根治 `P1-6`/`P1-7`；路径驱动 `triage` 根治 `P1-8`；单源 `ci-manifest-parser.mjs (new)` 支持 reusable workflow 与 GitLab `include`/`extends` 并在 `scripts/dev/preflight-suite.mjs:415-433` 精准加入 `MULTI_FORGE_CORE_RE` 通过 `checkPlatformLock`；`state-paths.mjs (new)` 2 域状态、单一 `defectKey`、零摩擦 `claimEpoch`（`orient` 永不拦旧 epoch）、`behind > 0` `BASE DRIFT` 与分支绑定 `session-topics.mjs` 1/8 `omittedItemIds`。
-- [ ] C4: 三生命周期分离与多人跨时区异步认领闭环落地（对应总控 PRD `C3`）：Frontmatter 永不写 `plan-only` 或授权、`owner_account` 禁 CLI 传入并入 `doc-approval.mjs:87` `computeOwnerHeaderHash`、停写 `plan_mode:` 全链路同步（`docs-{prd,spec,todo}.md`、`doc-templates.mjs:344,382,433`、`docs.mjs:29-31`、`doc-plan-clarify.mjs:346`、`pending-decisions.mjs:44,91`、`fixtures-plan-wave.mjs:30,46,127-144,290-297`、`fixtures-repo-alignment.mjs:99-100`、`injections-data-plan-wave.mjs:16-25`）；账本 `deliveryKind` 与 `evaluateIssueCloseGuard` 首行短路确保单/多切片 Plan-Only 一律 `Part of #N`；严禁引入伪 `tty`，诚实 `agent-attested`/`platform-oob` 且 `doc-plan approve` 缺凭证报 `BLOCKED_HUMAN_APPROVAL_REQUIRED`（exit 4 且禁发绕过 `Next:`）；`doc-slice-graph.mjs:107-114` `sliceKeyOf` 修正为 `task_id -> slug -> issue-N`、`readPlanDocsFromGitRef` 直读远端树、`refs/pf/claims/plan-*` 报 `BLOCKED_OPEN_PLAN_PR`、`afterOid` 精准分流竞态与 `WARN_GIT_CLAIM_REF_UNSUPPORTED`、Step 5 失败 CAS 精准回滚、`readAllLocalGitClaimLeasesFast` 保持 `flow next <= 300ms`、`planned_at = merge-base` 三档漂移（浅克隆降级 `WARN_PLAN_DRIFT_UNREACHABLE` 并复用 `doc-verify.mjs:89-93`）、修 `flow-merge-claim.mjs:468` 支持 `generic-git`/`contributor-fork`/`external:<PREFIX>`。
-- [ ] C5: 全部触达生产文件严格 `<= 800` 行且 `SCC = 0`，运行 `node scripts/equip.mjs .` 后，`preflight.mjs`、`gap-coverage.mjs`、`fixtures.mjs`、`cli-parity.mjs`、`subcommand-parity.mjs`、`exit-code-parity.mjs`、`bench.mjs`、`equip.mjs . --check`、`compose-agents.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .` 与 `verify-injections.mjs --jobs 4` 全绿。
+- [x] C1: 排雷 `protocol.mjs:111`、单源企业适配层与 Schema 归一化达标（对应总控 PRD `C2`）：`scripts/lib/protocol.mjs:111` 仅匹配旧版清单文件绝不误杀 `.project-forge/adapter.json (new)`；`repo-adapter.mjs (new)` 导入复用 `profile.mjs`（通过 `checkDevProfileParity`）支持全量字段（含 `authority.allowSingleSession: false` 锁 `baseRefOid`、`external:<PREFIX>` 零 API、`CODEOWNERS`、`scopes[]`、`observe|ratchet|strict`、`locale`）、入口双读旧 `AGENTS.md`（下游零 `if (legacy)` 且不压缩正文）、子目录单向收紧（`BLOCKED_ADAPTER_PRIVILEGE_RELAXATION`）、`overlay.mjs` 接入 `session-orient.mjs`、根治 `P1-2`/`P1-11`；`ledger.mjs` 补 `schemaVersion: 1` 且 4 处 `manifest.schemaVersion` 在 `scripts/lib/protocol.mjs` 单口归一化（`SCC = 0`）。
+- [x] C2: ACI 表面与 `CommandSpec` + 闭集 `emitBlock()` 底座落地（对应总控 PRD `C3`）：`cli-envelope.mjs (new)` 统一双胞胎输出、头置计数/ID、尾置 OS 转义唯一 `Next:`（等待/终态/`unverifiable` 禁发）、PowerShell 脱引号零回显诊断、`--input-file`/`--input -`、拒收无 5 示例名与排他原子写；`command-spec.mjs (new)` + `emitBlock()` 完成 `flow.mjs` 与 `review-pack.mjs` 迁移并同步适配 `cli-parity.mjs`/`subcommand-parity.mjs` 保持 `preflight-suite.mjs:777-778` 绿灯，全仓硬禁新增未入册 `BLOCKED_*` 与新暗参数。
+- [x] C3: 交接器归一、Swarm 锚点、路径分流与 YAML/状态/围栏归一化落地（对应总控 PRD `C3`）：3->1 `session-orient.mjs` 收口核心投影且明确保留生产入口经 `handoff-package`/`plan-next`/`context-brief` 薄转发（确保三者生产 `inDegree >= 1`，通过 `preflight-kernel-parity.mjs:110-133,338-341` `scanDeadProdLibModules`），输出 `<=5L` 无状态 `briefSnippet`、3 行 P2P `Handoff Card`、多切片 `flow next` 只吐锚点不灌源码、独立 clone 支持 `git-reconstructed` 水合，根治 `P1-6`/`P1-7`；路径驱动 `triage` 根治 `P1-8`；单源 `ci-manifest-parser.mjs (new)` 支持 reusable workflow 与 GitLab `include`/`extends` 并在 `scripts/dev/preflight-suite.mjs:415-433` 精准加入 `MULTI_FORGE_CORE_RE` 通过 `checkPlatformLock`；`state-paths.mjs (new)` 2 域状态、单一 `defectKey`、零摩擦 `claimEpoch`（`orient` 永不拦旧 epoch）、`behind > 0` `BASE DRIFT` 与分支绑定 `session-topics.mjs` 1/8 `omittedItemIds`。
+- [x] C4: 三生命周期分离与多人跨时区异步认领闭环落地（对应总控 PRD `C3`）：Frontmatter 永不写 `plan-only` 或授权、`owner_account` 禁 CLI 传入并入 `doc-approval.mjs:87` `computeOwnerHeaderHash`、停写 `plan_mode:` 全链路同步（`docs-{prd,spec,todo}.md`、`doc-templates.mjs:344,382,433`、`docs.mjs:29-31`、`doc-plan-clarify.mjs:346`、`pending-decisions.mjs:44,91`、`fixtures-plan-wave.mjs:30,46,127-144,290-297`、`fixtures-repo-alignment.mjs:99-100`、`injections-data-plan-wave.mjs:16-25`）；账本 `deliveryKind` 与 `evaluateIssueCloseGuard` 首行短路确保单/多切片 Plan-Only 一律 `Part of #N`；严禁引入伪 `tty`，诚实 `agent-attested`/`platform-oob` 且 `doc-plan approve` 缺凭证报 `BLOCKED_HUMAN_APPROVAL_REQUIRED`（exit 4 且禁发绕过 `Next:`）；`doc-slice-graph.mjs:107-114` `sliceKeyOf` 修正为 `task_id -> slug -> issue-N`、`readPlanDocsFromGitRef` 直读远端树、`refs/pf/claims/plan-*` 报 `BLOCKED_OPEN_PLAN_PR`、`afterOid` 精准分流竞态与 `WARN_GIT_CLAIM_REF_UNSUPPORTED`、Step 5 失败 CAS 精准回滚、`readAllLocalGitClaimLeasesFast` 保持 `flow next <= 300ms`、`planned_at = merge-base` 三档漂移（浅克隆降级 `WARN_PLAN_DRIFT_UNREACHABLE` 并复用 `doc-verify.mjs:89-93`）、修 `flow-merge-claim.mjs:468` 支持 `generic-git`/`contributor-fork`/`external:<PREFIX>`。
+- [x] C5: 全部触达生产文件严格 `<= 800` 行且 `SCC = 0`，运行 `node scripts/equip.mjs .` 后，`preflight.mjs`、`gap-coverage.mjs`、`fixtures.mjs`、`cli-parity.mjs`、`subcommand-parity.mjs`、`exit-code-parity.mjs`、`bench.mjs`、`equip.mjs . --check`、`compose-agents.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .` 与 `verify-injections.mjs --jobs 4` 全绿。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -188,6 +188,6 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
 
-- **实际落地摘要**：待实现阶段补齐
-- **与草案的差异**：待实现阶段补齐
-- **关联同步文件**：待实现阶段补齐
+- **实际落地摘要**：完成 C1–C5 全量交付：落盘 `kit/skills/lib/repo-adapter.mjs`（复用 `profile.mjs`）、`state-paths.mjs`、`command-spec.mjs`、`cli-envelope.mjs`、`ci-manifest-parser.mjs` 5 个零依赖核心原语；收窄 `scripts/lib/protocol.mjs` `LEGACY_PATH_SPECS` 并以单源 `normalizePfManifest` 收口 4 处 manifest 版本判断；迁移 `flow.mjs` 与 `review-pack.mjs` 至 `CommandSpec` + 闭集 `emitBlock()` 并同步适配 `cli-parity.mjs`/`subcommand-parity.mjs`/`exit-code-parity.mjs`；统一 `session-orient.mjs` 投影（保留三薄转发过 `scanDeadProdLibModules`）与路径驱动 `triage`；落地三生命周期分离（停写 `plan_mode:`、`owner_account` 哈希、仓外诚实 `authGrant`、`evaluateIssueCloseGuard` 首行短路）与跨时区异步认领闭环（`sliceKeyOf`、`readPlanDocsFromGitRef`、`refs/pf/claims/plan-*`、`afterOid`、Step 5 CAS 回滚、`readAllLocalGitClaimLeasesFast <= 300ms`、`planned_at` 三档漂移），根治 P1-2/P1-6/P1-7/P1-8/P1-11。
+- **与草案的差异**：新建双向正反夹具按全仓功能域命名规范命名为 `scripts/dev/fixtures-adapter-aci-core.mjs`（避开过程编号文件名拦截），其余模块路径、数据结构与阻断码与草案一致；`AGENTS.md` 保持原篇幅不压缩。
+- **关联同步文件**：已运行 `node scripts/equip.mjs .` 同步 `.agents/skills/`（201 个脚本字节级一致），同步更新 `docs/feature-map.json`、`docs/TDD.md`、`docs/architecture-map.html` 以及 6 条受重构影响的故障注入定位（`671/671` 逐字注入棘轮零新增）。

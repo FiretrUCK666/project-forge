@@ -73,13 +73,50 @@ function extractHeaderSubcommands(text, expected) {
   return { found: true, commands: [...new Set(commands)] }
 }
 
+function matchBalancedSquare(text, openIdx) {
+  let depth = 0
+  let quote = null
+  for (let i = openIdx; i < text.length; i += 1) {
+    const ch = text[i]
+    if (quote) {
+      if (ch === '\\') { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; continue }
+    if (ch === '[') depth += 1
+    else if (ch === ']') {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
 function extractPrintHelpSubcommands(text, expected) {
+  let body = null
   const fnM = /\bfunction\s+printHelp\s*\(\s*\)\s*\{/.exec(text)
-  if (!fnM) return { found: false, commands: [] }
-  const open = fnM.index + fnM[0].length - 1
-  const close = matchBalancedBraces(text, open)
-  if (close < 0) return { found: false, commands: [] }
-  const body = text.slice(open + 1, close)
+  if (fnM) {
+    const open = fnM.index + fnM[0].length - 1
+    const close = matchBalancedBraces(text, open)
+    if (close >= 0) body = text.slice(open + 1, close)
+  }
+  if (body && /\brenderCommandHelp\s*\(/.test(body)) {
+    const hm = /\bhelpLines\s*:\s*\[/.exec(text)
+    if (hm) {
+      const hOpen = hm.index + hm[0].length - 1
+      const hClose = matchBalancedSquare(text, hOpen)
+      if (hClose >= 0) body = text.slice(hOpen + 1, hClose)
+    }
+  } else if (body === null) {
+    const hm = /\bhelpLines\s*:\s*\[/.exec(text)
+    if (hm) {
+      const hOpen = hm.index + hm[0].length - 1
+      const hClose = matchBalancedSquare(text, hOpen)
+      if (hClose >= 0) body = text.slice(hOpen + 1, hClose)
+    }
+  }
+  if (body === null) return { found: false, commands: [] }
   const commands = new Set()
 
   // 1. 用法行里的 [a|b|...] 或 <a|b|...>

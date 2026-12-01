@@ -10,7 +10,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 
-import { isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
+import { gitRun, isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import { normalizeRelPath } from './tool-owned.mjs'
 
 export const FORGE_OVERLAYS_REL = '.agents/forge-overlays'
@@ -271,5 +271,108 @@ export function inspectLocalPrePushHook(repoRoot) {
     present: true,
     path: LOCAL_PRE_PUSH_REL,
     hazards: scanExtensionSlotHazards(LOCAL_PRE_PUSH_REL, content),
+  }
+}
+
+function matchOverlayPattern(relPath, pattern) {
+  const p = normalizeRelPath(relPath)
+  const pat = normalizeRelPath(pattern)
+  if (!p || !pat) return false
+  if (pat === '*' || pat === '**' || pat === '**/*') return true
+  if (pat.endsWith('/')) return p.startsWith(pat)
+  if (!/[*?]/.test(pat)) return p === pat || p.startsWith(`${pat}/`)
+  const esc = pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '::DS::').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/::DS::/g, '.*')
+  return new RegExp(`^${esc}$`).test(p)
+}
+
+function parseOverlayScopePatterns(item) {
+  if (item?.data && typeof item.data === 'object') {
+    const raw = item.data.paths ?? item.data.scopes ?? item.data.globs
+    if (Array.isArray(raw)) return raw.map((x) => String(x ?? '').trim()).filter(Boolean)
+  }
+  const text = String(item?.content ?? '').replace(/\r\n/g, '\n')
+  const fm = /^---\n([\s\S]*?)\n---/.exec(text)
+  const header = fm ? fm[1] : text.split('\n').slice(0, 12).join('\n')
+  const m = /^(?:paths|scopes|globs)\s*:\s*(.+)$/im.exec(header)
+  if (!m) return []
+  const val = m[1].trim().replace(/^\[|\]$/g, '')
+  return val.split(/[,，;；]+/).map((s) => s.trim().replace(/^['"`]|['"`]$/g, '')).filter(Boolean)
+}
+
+function loadOverlaysFromGitRef(repoRoot, refOid) {
+  const ls = gitRun(repoRoot, ['ls-tree', '-r', '--name-only', refOid, '--', FORGE_OVERLAYS_REL])
+  if (!ls.ok) return { present: false, overlays: [] }
+  const rels = ls.stdout.split('\n').map((l) => l.trim()).filter(Boolean).sort()
+  if (rels.length === 0) return { present: false, overlays: [] }
+  const overlays = []
+  for (const rel of rels) {
+    const ext = posix.extname(rel).toLowerCase()
+    if (!['.md', '.json', '.yml', '.yaml', '.txt'].includes(ext)) continue
+    const show = gitRun(repoRoot, ['show', `${refOid}:${rel}`])
+    if (!show.ok) continue
+    const content = show.stdout ?? ''
+    let parsed = null
+    if (ext === '.json') {
+      try { parsed = JSON.parse(content) } catch { parsed = null }
+    }
+    const sub = rel.startsWith(`${FORGE_OVERLAYS_REL}/`) ? rel.slice(FORGE_OVERLAYS_REL.length + 1) : rel
+    overlays.push({
+      id: sub.replace(/\.[^.]+$/, ''),
+      path: posixPath(rel),
+      ext,
+      bytes: Buffer.byteLength(content, 'utf8'),
+      content,
+      ...(parsed ? { data: parsed } : {}),
+    })
+  }
+  return { present: true, overlays }
+}
+
+/**
+ * 路径切片读取 `.agents/forge-overlays/` 供 `session-orient.mjs` 按需注入。
+ * 外部不可信 PR 强制从 `baseRefOid` 树读取，禁止采信 PR 分支新引入或改写的 overlay；
+ * 含高危载荷的 overlay 自动拦截并归入 `blockedOverlays`。
+ */
+export function selectPathSlicedOverlays(repoRoot, targetPaths = [], {
+  baseRefOid = null,
+  untrustedExternalPr = false,
+  maxOverlays = 4,
+  maxBytes = 2048,
+} = {}) {
+  const useGitRef = Boolean(untrustedExternalPr && baseRefOid)
+  const loaded = useGitRef ? loadOverlaysFromGitRef(repoRoot, baseRefOid) : loadForgeOverlays(repoRoot)
+  if (!loaded.present || loaded.overlays.length === 0) {
+    return { source: useGitRef ? `git:${baseRefOid}` : 'worktree', selected: [], omittedIds: [], blockedOverlays: [] }
+  }
+  const normTargets = (Array.isArray(targetPaths) ? targetPaths : []).map((p) => normalizeRelPath(p)).filter(Boolean)
+  const selected = []
+  const omittedIds = []
+  const blockedOverlays = []
+  let usedBytes = 0
+  for (const ov of loaded.overlays) {
+    const hazards = scanExtensionSlotHazards(ov.path, ov.content)
+    if (hazards.length > 0) {
+      blockedOverlays.push({ id: ov.id, path: ov.path, hazards })
+      continue
+    }
+    const patterns = parseOverlayScopePatterns(ov)
+    const matched = patterns.length === 0
+      || normTargets.length === 0
+      || normTargets.some((t) => patterns.some((pat) => matchOverlayPattern(t, pat)))
+    if (!matched) continue
+    const snippet = ov.content.trim().slice(0, Math.max(128, Math.min(maxBytes, 1024)))
+    const b = Buffer.byteLength(snippet, 'utf8')
+    if (selected.length >= maxOverlays || (usedBytes + b > maxBytes && selected.length > 0)) {
+      omittedIds.push(ov.id)
+      continue
+    }
+    usedBytes += b
+    selected.push({ id: ov.id, path: ov.path, patterns, snippet, bytes: b })
+  }
+  return {
+    source: useGitRef ? `git:${baseRefOid}` : 'worktree',
+    selected,
+    omittedIds,
+    blockedOverlays,
   }
 }

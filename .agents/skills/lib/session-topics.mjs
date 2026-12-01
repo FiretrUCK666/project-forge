@@ -59,6 +59,7 @@ export function emptyTopicState(topicId = 'default', topicLabel = null) {
   return {
     topicId: normalizeTopicId(topicId),
     topic: topicLabel ? String(topicLabel).trim().slice(0, 240) : normalizeTopicId(topicId),
+    branch: null,
     facts: {},
     open: [],
     nonGoals: [],
@@ -146,6 +147,7 @@ export function normalizeTopicEntry(topicId, raw = {}) {
     ...base,
     topicId: normalizeTopicId(raw.topicId || topicId),
     topic: raw.topic ? String(raw.topic).trim().slice(0, 240) : normalizeTopicId(topicId),
+    branch: raw.branch ? String(raw.branch).trim().slice(0, 120) : null,
     facts,
     open,
     nonGoals: normalizeList(raw.nonGoals ?? raw.exclusions ?? []),
@@ -184,6 +186,7 @@ export function formatTopicAsPreInit(t) {
   return {
     topicId: t.topicId,
     topic: t.topic ?? t.topicId,
+    branch: t.branch ?? null,
     facts: { ...(t.facts ?? {}) },
     open: (t.open ?? []).map((o) => ({ ...o })),
     unresolvedOpen: (t.open ?? []).filter((o) => o && o.status !== 'resolved').map((o) => ({ ...o })),
@@ -387,11 +390,24 @@ export function matchTopicForContext(topics = {}, {
   if (activeEntries.length === 0) {
     return { matched: null, matchedKey: null, ambiguous: false, availableTopics: [] }
   }
+  if (branch) {
+    const cleanBranch = String(branch).trim().toLowerCase()
+    const branchExact = activeEntries.find(([, t]) => String(t.branch ?? '').trim().toLowerCase() === cleanBranch)
+    if (branchExact) {
+      return {
+        matched: branchExact[1],
+        matchedKey: branchExact[0],
+        ambiguous: false,
+        availableTopics: activeEntries.map(([k]) => k),
+      }
+    }
+  }
   const hints = extractContextTopicHints({ taskId, slug, branch, worktreePath })
   for (const h of hints) {
     const exact = activeEntries.find(([k, t]) =>
       k.toLowerCase() === h
       || String(t.topic ?? '').trim().toLowerCase() === h
+      || String(t.branch ?? '').trim().toLowerCase() === h
       || String(t.triage?.taskId ?? '').trim().toLowerCase() === h
       || String(t.triage?.slug ?? '').trim().toLowerCase() === h,
     )
@@ -422,7 +438,7 @@ export function matchTopicForContext(topics = {}, {
 
 /**
  * 对交接包附着的 `skillLine` + `decisions[]`/`deadEnds[]` + `concurrencyRadar` 执行 `<= maxBytes`（默认 `3072 B`）
- * 字节预算动态裁剪：严格按「角色 skillPath + Day-1 指令 > decisions/deadEnds > concurrencyRadar」优先级收缩。
+ * 字节预算动态裁剪，并在预算中预留 1/8 空间写入 `omittedItemIds` 无损指针清单（绝不静默丢弃决策或死路）。
  */
 export function trimHandoffProjectionBlocks({
   skillLines = [],
@@ -432,20 +448,33 @@ export function trimHandoffProjectionBlocks({
   maxBytes = HANDOFF_PROJECTION_MAX_BYTES,
 } = {}) {
   const cleanSkill = (Array.isArray(skillLines) ? skillLines : []).map((s) => String(s ?? '')).filter(Boolean)
-  const decs = (Array.isArray(decisions) ? decisions : []).map((s) => String(s ?? '').trim()).filter(Boolean)
-  const ends = (Array.isArray(deadEnds) ? deadEnds : []).map((s) => String(s ?? '').trim()).filter(Boolean)
-  const rads = (Array.isArray(radarLines) ? radarLines : []).map((s) => String(s ?? '')).filter(Boolean)
+  const decs = (Array.isArray(decisions) ? decisions : []).map((s, idx) => ({ id: `D${idx + 1}`, text: String(s ?? '').trim() })).filter((x) => x.text)
+  const ends = (Array.isArray(deadEnds) ? deadEnds : []).map((s, idx) => ({ id: `E${idx + 1}`, text: String(s ?? '').trim() })).filter((x) => x.text)
+  const rads = (Array.isArray(radarLines) ? radarLines : []).map((s, idx) => ({ id: `R${idx + 1}`, text: String(s ?? '') })).filter((x) => x.text)
 
-  const assemble = (dList, eList, rList) => {
+  const pointerReserveBytes = Math.max(48, Math.floor(maxBytes / 8))
+  const omittedItemIds = []
+
+  const assemble = (dList, eList, rList, omitted) => {
     const out = [...cleanSkill]
     if (dList.length > 0 || eList.length > 0) {
       out.push('### 活跃主题决策与已证伪死路')
-      for (const d of dList) out.push(`- 决策：${d}`)
-      for (const e of eList) out.push(`- 死路（勿重踩）：${e}`)
+      for (const d of dList) out.push(`- 决策：${d.text}`)
+      for (const e of eList) out.push(`- 死路（勿重踩）：${e.text}`)
     }
     if (rList.length > 0) {
       out.push('### 兄弟会话并发雷达')
-      for (const r of rList) out.push(r)
+      for (const r of rList) out.push(r.text)
+    }
+    if (omitted.length > 0) {
+      let ptrLine = `- omittedItemIds: [${omitted.join(', ')}]`
+      while (Buffer.byteLength(ptrLine, 'utf8') > pointerReserveBytes && omitted.length > 1) {
+        const shown = omitted.slice(0, Math.max(1, omitted.length - 1))
+        ptrLine = `- omittedItemIds: [${shown.join(', ')}, ...+${omitted.length - shown.length}]`
+        if (Buffer.byteLength(ptrLine, 'utf8') <= pointerReserveBytes) break
+        omitted = shown
+      }
+      out.push(ptrLine)
     }
     return out
   }
@@ -454,23 +483,23 @@ export function trimHandoffProjectionBlocks({
   let eCur = [...ends]
   let rCur = [...rads]
   let truncated = false
-  let lines = assemble(dCur, eCur, rCur)
+  let lines = assemble(dCur, eCur, rCur, omittedItemIds)
   const byteLen = (arr) => Buffer.byteLength(arr.join('\n'), 'utf8')
 
   while (byteLen(lines) > maxBytes) {
     truncated = true
     if (rCur.length > 0) {
-      rCur.pop()
+      omittedItemIds.push(rCur.pop().id)
     } else if (dCur.length > 0 && dCur.length >= eCur.length) {
-      dCur.pop()
+      omittedItemIds.push(dCur.pop().id)
     } else if (eCur.length > 0) {
-      eCur.pop()
+      omittedItemIds.push(eCur.pop().id)
     } else if (cleanSkill.length > 1) {
       cleanSkill.pop()
     } else {
       break
     }
-    lines = assemble(dCur, eCur, rCur)
+    lines = assemble(dCur, eCur, rCur, omittedItemIds)
   }
 
   let text = lines.join('\n')
@@ -486,5 +515,7 @@ export function trimHandoffProjectionBlocks({
     text,
     bytes: Buffer.byteLength(lines.join('\n'), 'utf8'),
     truncated,
+    omittedItemIds: [...new Set(omittedItemIds)],
+    pointerReserveBytes,
   }
 }

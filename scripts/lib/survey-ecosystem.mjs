@@ -25,6 +25,7 @@ export { isInteractiveWatchTestScript, resolveNodeTestCommand }
 import { BROAD_CODE_EXT_RE, SCRIPT_EXT_SRC, TEXT_EXT_RE } from '../../kit/skills/lib/ecosystem-registry.mjs'
 import { COMMON_OUTPUT_DIRS, matchGlobList } from '../../kit/skills/lib/git-core.mjs'
 import { summarizeSkillDescription } from '../../kit/skills/lib/skill-discovery.mjs'
+import { parseCargoTomlMeta, parseRustToolchainChannel } from '../../kit/skills/lib/toml-lite.mjs'
 import { COMMON_SKIP_DIRS } from './protocol.mjs'
 import { isMacMetadataName, isMacMetadataPath, readJsonSafe, readTextSafe } from './text.mjs'
 import { normalizeDeclaredRepo } from '../../kit/skills/lib/platform.mjs'
@@ -163,15 +164,24 @@ const ECOSYSTEM_SPECS = [
     kind: 'rust',
     read: (root, s) => {
       const text = readTextSafe(join(root, 'Cargo.toml')) ?? ''
-      const name = tomlString(text, 'name')
-      const version = tomlString(text, 'version')
-      if (name) s.projectName = name
-      if (version && !s.declaredVersion) s.declaredVersion = version
-      if (/publish\s*=\s*false/.test(text)) s.private = true
-      else if (name && version) s.publishable = true
-      const rustVersion = tomlString(text, 'rust-version')
-      if (rustVersion) s.runtimeRequirements.push(`Rust ${rustVersion}`)
-      if (!s.declaredRepo) s.declaredRepo = normalizeDeclaredRepo(tomlString(text, 'repository'))
+      const cargo = parseCargoTomlMeta(text)
+      if (cargo.name) s.projectName = cargo.name
+      if (cargo.version && !s.declaredVersion) s.declaredVersion = cargo.version
+      if (cargo.isVirtualWorkspace) {
+        s.virtualWorkspace = true
+      } else if (cargo.publish === false) {
+        s.private = true
+      } else if (cargo.name && cargo.version) {
+        s.publishable = true
+      }
+      if (cargo.rustVersion) s.runtimeRequirements.push(`Rust ${cargo.rustVersion}`)
+      const tcToml = readTextSafe(join(root, 'rust-toolchain.toml'))
+      const tcPlain = tcToml === undefined ? readTextSafe(join(root, 'rust-toolchain')) : undefined
+      const tcChannel = parseRustToolchainChannel(tcToml ?? tcPlain)
+      if (tcChannel && !s.runtimeRequirements.some((r) => r.includes(tcChannel))) {
+        s.runtimeRequirements.push(`Rust toolchain ${tcChannel}`)
+      }
+      if (!s.declaredRepo && cargo.repository) s.declaredRepo = normalizeDeclaredRepo(cargo.repository)
       s.commands.build ??= 'cargo build'
       s.commands.test ??= 'cargo test'
       s.commands.lint ??= 'cargo clippy -- -D warnings'
@@ -568,9 +578,7 @@ function collectWorkspaceDeclaredGlobs(root) {
   const pushClean = (out, v, skipDot = false) => { const c = normGlob(v); if (c && (!skipDot || c !== '.')) out.push(c) }
   const globs = [...parseYamlWorkspaceGlobs(root)]
   for (const p of (readJsonSafe(join(root, 'lerna.json'))?.packages ?? [])) pushClean(globs, p)
-  const cargoWs = /\[workspace\]([\s\S]*?)(?:\n\[|$)/.exec(readTextSafe(join(root, 'Cargo.toml')) ?? '')?.[1] ?? ''
-  const memMatch = /\bmembers\s*=\s*\[([\s\S]*?)\]/.exec(cargoWs)
-  if (memMatch) for (const m of memMatch[1].matchAll(/["']([^"']+)["']/g)) pushClean(globs, m[1])
+  for (const m of parseCargoTomlMeta(readTextSafe(join(root, 'Cargo.toml')) ?? '').workspaceMembers) pushClean(globs, m)
   const goWork = readTextSafe(join(root, 'go.work')) ?? ''
   for (const m of goWork.matchAll(/^\s*use\s+([^\s()]+)\s*$/gm)) pushClean(globs, m[1], true)
   for (const rawLine of (/\buse\s*\(([\s\S]*?)\)/.exec(goWork)?.[1] ?? '').split('\n')) pushClean(globs, rawLine.replace(/\/\/.*$/, ''), true)

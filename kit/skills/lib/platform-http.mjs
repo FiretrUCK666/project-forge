@@ -11,10 +11,11 @@
 import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import { unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import https from 'node:https'
 import { isIP } from 'node:net'
+
+import { resolveScopedTempDir } from './git-index-fast.mjs'
 
 import {
   MAX_RETRY_DELAY_MS,
@@ -447,7 +448,7 @@ export async function requestWithRetry(fn, {
 
 /** 统一 GitHub REST 双通道执行器（gh-cli 临时 UTF-8 文件 / HTTPS 手动重定向 + 指数退避重试）。 */
 export async function executeGitHubRestWithRetry({
-  channel, method, path, query, body, headers = {}, token, cwd = process.cwd(),
+  channel, method, path, query, body, headers = {}, token, cwd = process.cwd(), gitDir = null,
   safeEnv = process.env, timeoutMs = 10000, maxRetries = 2, retryBaseDelayMs = 80,
   sleep = defaultSleep, runner, httpRequest,
 }) {
@@ -464,7 +465,7 @@ export async function executeGitHubRestWithRetry({
     if (channel === 'gh-cli') {
       const apiPath = `${urlObj.pathname}${urlObj.search}`
       const tmp = body !== undefined && body !== null
-        ? join(tmpdir(), `pf-gh-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+        ? join(resolveScopedTempDir({ cwd, gitDir }), `pf-gh-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
         : null
       try {
         if (tmp) writeFileSync(tmp, JSON.stringify(body), 'utf8')

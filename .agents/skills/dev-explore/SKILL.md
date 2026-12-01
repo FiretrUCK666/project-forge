@@ -23,6 +23,7 @@ metadata:
 3. **全深度无盲区枚举**：Git 仓库默认使用 `git ls-files -z` + 4KB NUL 探测（无深度限制，自动忽略 macOS 元数据），通过包清单与带 `working-directory` 的 CI 步骤识别前后端分离、CLI 与多生态入口；同步识别 `ARCHITECTURE.md`、子目录 `*/AGENTS.md` 与无头/非 Frontmatter 文档（首段非空摘要）。
 4. **先查复用再造轮子**：结尾必须输出**可复用现成模块清单**（`reusableModules`、既有脚本、校验器与公共工具），供 `dev-plan` 方案选型与实施复用。
 5. **不越权、不当人肉代理**：结合 `Feature Map`、`businessFlows` 与 `smoke-verify` 锁定真实本地运行入口，动手后由程序跑实证；尊重 `Dev Profile` 显式配置（含 `none`）。
+6. **敏感凭据与临时路径红线**：探索索引与按需定位默认跳过 `.env`、`.env.*`（仅放行 `.env.example`/`.env.sample`/`.env.template`）、`*.pem`、`*.key` 等凭据文件并报告 `skippedSensitiveCount`，严禁读取或回显凭据正文，也严禁向下游暴露 `os.tmpdir()` 跨仓临时路径。
 
 ## 弹性探索策略（按上下文污染与不确定性选档，不写死文件数或行数阈值）
 

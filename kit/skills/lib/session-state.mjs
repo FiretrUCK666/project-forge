@@ -82,6 +82,23 @@ function extractLegacyEmbeddedTopics(raw) {
   return topics
 }
 
+function normalizeExploreShards(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { expected: [], completed: {} }
+  const expected = [...new Set((Array.isArray(raw.expected) ? raw.expected : []).map((s) => String(s ?? '').trim()).filter(Boolean))]
+  const completed = {}
+  if (raw.completed && typeof raw.completed === 'object' && !Array.isArray(raw.completed)) {
+    for (const [k, v] of Object.entries(raw.completed)) {
+      const id = String(k ?? '').trim()
+      if (!id || !v || typeof v !== 'object') continue
+      completed[id] = {
+        at: typeof v.at === 'string' && v.at.trim() ? v.at.trim() : null,
+        summary: String(v.summary ?? '').trim().slice(0, 500),
+      }
+    }
+  }
+  return { expected, completed }
+}
+
 /** 将 v1 或 v2 原始对象无损归一化为 schemaVersion: 2 结构（向后兼容读 v1/旧单文件）。 */
 export function normalizeSessionState(raw, perTopicMap = null) {
   const hasRaw = Boolean(raw && typeof raw === 'object')
@@ -101,6 +118,7 @@ export function normalizeSessionState(raw, perTopicMap = null) {
     schemaVersion: SESSION_SCHEMA_VERSION,
     steps: hasRaw && raw.steps && typeof raw.steps === 'object' ? { ...raw.steps } : {},
     triageByTask: hasRaw && raw.triageByTask && typeof raw.triageByTask === 'object' ? { ...raw.triageByTask } : {},
+    exploreShards: normalizeExploreShards(hasRaw ? raw.exploreShards : null),
     topics,
     ...(hasRaw && raw.triage ? { _legacyTriage: raw.triage } : {}),
     ...(hasRaw && raw.explored ? { explored: raw.explored } : {}),
@@ -128,6 +146,7 @@ function writeLockedSessionCore(mainRoot, mutator) {
       schemaVersion: SESSION_SCHEMA_VERSION,
       steps: raw?.steps && typeof raw.steps === 'object' ? { ...raw.steps } : {},
       triageByTask: raw?.triageByTask && typeof raw.triageByTask === 'object' ? { ...raw.triageByTask } : {},
+      ...(raw?.exploreShards ? { exploreShards: normalizeExploreShards(raw.exploreShards) } : {}),
       ...(raw?.explored ? { explored: raw.explored } : {}),
       updatedAt: raw?.updatedAt ?? null,
     }
@@ -524,4 +543,57 @@ export function resolveInheritedTriagePlanMode(mainRoot, { taskId = null, slug =
   if (cleanTopic) return null
   const unconsumed = pool.filter((r) => !r.consumedByTaskId && !r.topic && !r.taskId && !r.slug).at(-1)
   return unconsumed?.planMode ?? (legacyTri && !legacyTri.consumedByTaskId && !legacyTri.topic ? legacyTri.planMode : null) ?? null
+}
+
+function summarizeExploreShardProgress(shards) {
+  const norm = normalizeExploreShards(shards)
+  const completedIds = Object.keys(norm.completed).sort()
+  const pending = norm.expected.filter((id) => !Object.prototype.hasOwnProperty.call(norm.completed, id))
+  const completedCount = norm.expected.length > 0
+    ? norm.expected.filter((id) => Object.prototype.hasOwnProperty.call(norm.completed, id)).length
+    : completedIds.length
+  const allCompleted = norm.expected.length > 0 ? pending.length === 0 : completedIds.length > 0
+  return {
+    expected: norm.expected,
+    completed: norm.completed,
+    completedIds,
+    pending,
+    totalExpected: norm.expected.length,
+    completedCount,
+    allCompleted,
+    hasTrackedShards: norm.expected.length > 0 || completedIds.length > 0,
+  }
+}
+
+/** 持久化记录 S1–S2 探索分片期望集合与完成状态（供 S3 装配前核验）。 */
+export function recordExploreShardStatus(mainRoot, { expected = null, shardId = null, summary = '', reset = false } = {}) {
+  let savedShards = { expected: [], completed: {} }
+  writeLockedSessionCore(mainRoot, (prev) => {
+    const now = new Date().toISOString()
+    const cur = reset ? { expected: [], completed: {} } : normalizeExploreShards(prev.exploreShards)
+    if (Array.isArray(expected)) {
+      const nextExp = [...new Set(expected.map((s) => String(s ?? '').trim()).filter(Boolean))]
+      cur.expected = reset || cur.expected.length === 0
+        ? nextExp
+        : [...new Set([...cur.expected, ...nextExp])]
+    }
+    const cleanId = String(shardId ?? '').trim()
+    if (cleanId) {
+      cur.completed[cleanId] = { at: now, summary: String(summary ?? '').trim().slice(0, 500) }
+    }
+    savedShards = cur
+    return {
+      ...prev,
+      schemaVersion: SESSION_SCHEMA_VERSION,
+      exploreShards: cur,
+      updatedAt: now,
+    }
+  })
+  return summarizeExploreShardProgress(savedShards)
+}
+
+/** 查询 S1–S2 探索分片完成度（旧 session-state.json 缺省自动归一化为空）。 */
+export function getExploreShardProgress(mainRoot) {
+  const sess = readSessionState(mainRoot)
+  return summarizeExploreShardProgress(sess?.exploreShards ?? null)
 }

@@ -26,7 +26,7 @@ import {
   countCommitsAheadDagFast, getCachedNameStatus, hasUnmergedIndexFast,
   isAncestorLinearFast, readFirstParentsFast, readGitIndexPathsFast, readHeadFast,
   readLooseCommitLogFast, readReflogFast, resolveDefaultBranchFast, resolveGitDirFast,
-  resolveRefShaFast, setCachedNameStatus,
+  resolveRefShaFast, resolveScopedTempDir, setCachedNameStatus,
 } from './git-fast.mjs'
 import { isCleanWorktreeFast } from './git-status-fast.mjs'
 import {
@@ -70,6 +70,7 @@ export {
   resolveExecutable,
   resolveFlowStateRoot,
   resolveRepoRoots,
+  resolveScopedTempDir,
   samePath,
   sha256File,
   sha256Text,

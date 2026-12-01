@@ -13,6 +13,7 @@ import {
   VALID_LOCATE_KINDS, VALID_LOCATE_SCOPES, formatLocateText, listIndexableDocs, locateDocuments,
 } from '../../lib/doc-locator.mjs'
 import { isMainModule, posixPath, resolveRepoRoots } from '../../lib/git.mjs'
+import { isSensitiveCredentialPath } from '../../lib/path-intent.mjs'
 import { recordTopicAnchors } from '../../lib/session-state.mjs'
 import { refreshVisualBriefForTopic } from '../../lib/visual-brief.mjs'
 
@@ -76,7 +77,7 @@ export async function runCli(argv = []) {
       if (cli.opts.topic) {
         try {
           const roots = await resolveRepoRoots(repoRoot)
-          const anchors = (listRes.files ?? []).slice(0, 12).map((f) => posixPath(f.file)).filter(Boolean)
+          const anchors = (listRes.files ?? []).slice(0, 12).map((f) => posixPath(f.file)).filter((p) => p && !isSensitiveCredentialPath(p))
           if (anchors.length > 0) {
             recordTopicAnchors(roots.mainRoot, { topic: cli.opts.topic, anchors })
             refreshVisualBriefForTopic({ mainRoot: roots.mainRoot, workRoot: roots.workTreeRoot ?? repoRoot, topicId: cli.opts.topic, anchors })

@@ -5,10 +5,9 @@
  */
 
 import { unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { execSafe } from './git.mjs'
+import { execSafe, resolveScopedTempDir } from './git.mjs'
 import { defaultSleep, platformHttpRequest } from './platform-http.mjs'
 import { assertWellFormedMarkdownBody, normalizeEscapedNewlinesSafe } from './markdown-scan.mjs'
 import {
@@ -52,9 +51,9 @@ export function githubHttpsRequest(method, apiPath, token, bodyObj, { timeoutMs 
   })
 }
 
-async function withUtf8TempFile(prefix, content, fn) {
+async function writeTempUtf8File(prefix, content, fn, tmpOpts) {
   ghTmpCounter += 1
-  const tmpFile = join(tmpdir(), `${prefix}-${process.pid}-${Date.now()}-${ghTmpCounter}.md`)
+  const tmpFile = join(resolveScopedTempDir(tmpOpts), `${prefix}-${process.pid}-${Date.now()}-${ghTmpCounter}.md`)
   writeFileSync(tmpFile, String(content ?? ''), 'utf8')
   try {
     return await fn(tmpFile)
@@ -87,6 +86,7 @@ function parseClosePrArgs(arg1, arg2, arg3, defaultRepo) {
 export function createGitHubClient({
   tier = 'mcp-delegate',
   cwd = process.cwd(),
+  gitDir = null,
   repo: defaultRepo = null,
   token = null,
   login = null,
@@ -98,6 +98,7 @@ export function createGitHubClient({
   concurrency = DEFAULT_GITHUB_CONCURRENCY,
   sleep = defaultSleep,
 } = {}) {
+  const withUtf8TempFile = (prefix, content, fn) => writeTempUtf8File(prefix, content, fn, { cwd, gitDir })
   let cachedLogin = login || null
   const seenFingerprints = new Set()
 

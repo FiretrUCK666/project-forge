@@ -43,7 +43,7 @@ import {
 import { parseAgentsProfile } from '../../lib/profile.mjs'
 import { appendGovernSignal } from '../../lib/signals.mjs'
 import { detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile, matchGlob } from '../../lib/static-gates.mjs'
-import { getChangedFiles } from './flow-inspect.mjs'
+import { getChangedFiles } from './flow-context.mjs'
 import { runVerifyPrecheck } from './flow-lifecycle-hooks.mjs'
 import { reconcileWorktreeDeps } from '../../lib/worktree-dep-pool.mjs'
 import { mountSharedDeps, unmountSharedDeps } from './worktree-deps.mjs'
@@ -585,7 +585,7 @@ export async function syncReviewSlotForSubmit(roots, ledger, taskId, currentHead
 export function emitVerifyOutcomeOutput({
   opts, roots, taskId, mode, rawTarget, cmd, targetTip, allOk, finalExit, ledger, policy,
   evRec, e2eFailureReport, docStaticRes, visualFilesChanged, empiricalVisualCheckRequired, runRes, currentHead,
-  visualBrief = null, showUserNotice = null, isInner = false,
+  visualBrief = null, showUserNotice = null, isInner = false, governSummary = null, governWarnings = null,
 }) {
   if (docStaticRes && !docStaticRes.ok) {
     process.stderr.write(`BLOCKED_STATIC_DOC_CHECK_FAILED: 无 CI 低风险静态必检未通过：${docStaticRes.errors.map((e) => e.message).slice(0, 3).join('；')}\n`)
@@ -610,6 +610,7 @@ export function emitVerifyOutcomeOutput({
       docStatic: docStaticRes, visualFilesChanged, empiricalVisualCheckRequired,
       ...(visualBrief ? { visualBrief } : {}),
       ...(showUserNotice ? { showUserNotice } : {}),
+      ...(governSummary ? { governSummary } : {}), ...(governWarnings?.length ? { governWarnings } : {}),
       visualVerifiedHead: ledger.visualVerifiedHead, visualCheckEvidence: ledger.visualCheckEvidence,
       stdout: runRes.stdout, stderr: runRes.stderr,
     }, verifyNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)

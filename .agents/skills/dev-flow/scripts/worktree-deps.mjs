@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, symlink
 import { basename, dirname, join, relative } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
+import { packageRequiresNodeModules } from '../../lib/evidence-substance.mjs'
 import { canonicalPath, isInsideDir, isMainModule, posixPath, readJsonSafe, samePath, sha256Text } from '../../lib/git.mjs'
 import { isPathInGitIndexFast } from '../../lib/git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, recordMountedDepsInLedger, sanitizeTaskId, updateTaskLedgerSync } from '../../lib/ledger.mjs'
@@ -46,6 +47,14 @@ import {
 
 export { buildWorktreeMountHints, detachWorktreeUnit, gcUnusedDepPools, reconcileWorktreeDeps }
 
+function hasNonEmptyNodeModules(dirPath) {
+  try {
+    return statSafe(dirPath)?.isDirectory() === true && readdirSync(dirPath).some((name) => name !== '.package-lock.json')
+  } catch {
+    return false
+  }
+}
+
 /** 按子包与生态独立比对主仓与 worktree 锁文件。 */
 export function compareLockfiles(mainRoot, wtRoot) {
   const mainAbs = canonicalPath(mainRoot)
@@ -58,7 +67,10 @@ export function compareLockfiles(mainRoot, wtRoot) {
 
   for (const dirRel of [...dirs].sort()) {
     const nodeCmp = compareUnitLocks(mainAbs, wtAbs, dirRel, NODE_LOCKFILES)
-    if (nodeCmp.lockfiles.length > 0 || existsSync(join(mainAbs, dirRel, 'node_modules'))) {
+    const hasMainNm = hasNonEmptyNodeModules(join(mainAbs, dirRel, 'node_modules'))
+    const needsNodeDeps = packageRequiresNodeModules(join(mainAbs, dirRel))
+      || (existsSync(join(wtAbs, dirRel, 'package.json')) && packageRequiresNodeModules(join(wtAbs, dirRel)))
+    if (hasMainNm || (nodeCmp.lockfiles.length > 0 && needsNodeDeps)) {
       units.push({ dirRel, ecosystem: 'node', depDirs: ['node_modules'], lockNames: NODE_LOCKFILES, ...nodeCmp })
       lockfiles.push(...nodeCmp.lockfiles)
       mismatches.push(...nodeCmp.mismatches)

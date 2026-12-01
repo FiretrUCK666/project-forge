@@ -11,7 +11,6 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
@@ -23,7 +22,7 @@ import { shouldAutoEscalateFailure } from '../../lib/gate-receipt.mjs'
 import {
   execSafe, isMacOsJunkPath, isMainModule, posixPath, resolveDefaultBranch, resolveRepoRoots, writeAtomic,
 } from '../../lib/git.mjs'
-import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
+import { readHeadFast, resolveGitDirFast, resolveScopedTempDir } from '../../lib/git-fast.mjs'
 import { parseDevProfile } from '../../lib/profile.mjs'
 import { applyLowPriority, resolveWorkerConcurrency } from '../../lib/proc-budget.mjs'
 import { scanNeutralCiSteps } from '../../lib/profile-sniffer.mjs'
@@ -269,7 +268,8 @@ export async function runIterationSuites(repoRoot, {
     }
     nativeTargets = [...new Set(nativeTargets)].filter((rel) => existsSync(join(repoRoot, rel))).sort()
     if (nativeTargets.length === 0) {
-      runTempDir = mkdtempSync(join(tmpdir(), 'pf-iter-run-'))
+      const tmpBase = resolveScopedTempDir({ cwd: isGit ? repoRoot : null, gitDir: isGit ? gitDir : null, namespace: 'project-forge-iterate' })
+      runTempDir = mkdtempSync(join(tmpBase, 'pf-iter-run-'))
       const { steps: ciSteps } = scanNeutralCiSteps(repoRoot)
       configuredCommands = collectConfiguredVerificationCommands(repoRoot, {
         ciSteps, devProfile, files: allCode, tempDir: runTempDir,

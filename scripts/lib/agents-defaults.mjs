@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { hasDotGitInAncestors } from '../../kit/skills/lib/git-fast.mjs'
+import { hasDotGitInAncestors, readGitIndexPathsFast } from '../../kit/skills/lib/git-fast.mjs'
 import { DEFAULT_HIGH_RISK_PATHS, defaultHighRiskPaths } from '../../kit/skills/lib/profile.mjs'
 import { summarizeCustomSkills, summarizeSkillDescription } from '../../kit/skills/lib/skill-discovery.mjs'
 import * as protocol from './protocol.mjs'
@@ -343,13 +343,21 @@ export function detectTrackedBuildArtifacts(facts, targetRoot) {
       if (p.startsWith('dist/') || p.startsWith('build/')) trackedFiles.push(p)
     }
   } else if (targetRoot && (existsSync(join(targetRoot, '.git')) || hasDotGitInAncestors(targetRoot))) {
-    const res = spawnSync('git', ['-c', 'core.quotepath=false', '--no-optional-locks', 'ls-files', '-z', '--', 'dist', 'build'], {
-      cwd: targetRoot, encoding: 'utf8', timeout: 3000, windowsHide: true,
-    })
-    if (res.status === 0 && res.stdout) {
-      for (const raw of res.stdout.split('\0')) {
+    const fastPaths = readGitIndexPathsFast(targetRoot)
+    if (fastPaths) {
+      for (const raw of fastPaths) {
         const p = String(raw ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
         if (p.startsWith('dist/') || p.startsWith('build/')) trackedFiles.push(p)
+      }
+    } else {
+      const res = spawnSync('git', ['-c', 'core.quotepath=false', '--no-optional-locks', 'ls-files', '-z', '--', 'dist', 'build'], {
+        cwd: targetRoot, encoding: 'utf8', timeout: 3000, windowsHide: true,
+      })
+      if (res.status === 0 && res.stdout) {
+        for (const raw of res.stdout.split('\0')) {
+          const p = String(raw ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
+          if (p.startsWith('dist/') || p.startsWith('build/')) trackedFiles.push(p)
+        }
       }
     }
   }

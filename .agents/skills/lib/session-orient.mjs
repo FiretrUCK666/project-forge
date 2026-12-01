@@ -13,16 +13,104 @@ import { discoverContextDocs } from './doc-locator.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { readTextSafe } from './git.mjs'
 import { readGitConfigFast, resolveGitDirFast } from './git-fast.mjs'
-import { normalizeOrientRole, ROLE_BOUNDARY } from './handoff-package.mjs'
 import { listTaskLedgers } from './ledger.mjs'
 import { listLocalIssues } from './local-issues.mjs'
-import { detectGitModeMarkers } from './platform.mjs'
+import { detectGitModeMarkers, parseBodyRelations } from './platform.mjs'
 import { APPROVED_STATUS_BY_KIND, listPlanDocsSummary } from './plan-index.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
-import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
 export { runBypassAudit }
+
+const ROLE_ALIASES = Object.freeze({ impl: 'implementer', review: 'reviewer', planner: 'plan', critic: 'critique' })
+export const ORIENT_CANONICAL_ROLES = Object.freeze(['implementer', 'reviewer', 'critique', 'plan', 'explore'])
+
+/** 将 `--role` 规范化为权威角色名（兼容 `impl`/`review`/`planner`/`critic` 别名），非法值返回 null。 */
+export function normalizeOrientRole(rawRole) {
+  const clean = String(rawRole ?? '').trim().toLowerCase()
+  if (!clean) return null
+  const mapped = ROLE_ALIASES[clean] ?? clean
+  return ORIENT_CANONICAL_ROLES.includes(mapped) ? mapped : null
+}
+
+/** 各角色的权威边界定义（供 `flow orient` 与 `--handoff` 共享单一真源）。 */
+export const ROLE_BOUNDARY = Object.freeze(Object.fromEntries([
+  ['explore', '只读探索者', 'dev-explore', ['dev-explore'], '只负责按需测绘仓库架构、模块边界与文档切片。', ['在探索阶段修改源码、配置或规划文档', '用主观猜想替代实际定位结果'], '**交回来要说清**：核心入口与可复用模块、依赖边界与影响面。'],
+  ['plan', '规划设计者', 'dev-plan', ['dev-plan'], '只负责收敛需求、冻结 C1..Cn 验收标准与编写 PRD/SPEC/Todo，不参与实现。', ['多代理模式下兼任同一任务实施者', '保留未清空待拍板或 `<待填>` 强行过审'], '**交回来要说清**：文档路径、冻结 `C1..Cn`、门型与待 Critique 清单。'],
+  ['critique', '规划内审者', 'dev-plan', ['dev-plan'], '只负责独立只读挑规划缺陷（`critique-scope` + 事实核对），不替规划者改文档。', ['与规划作者同一主体或 Round 2+ 复用上下文', '直接修改待审 SPEC/PRD/Todo 正文'], '**交回来要说清**：逐条结论（`pass`/`reject`）、隐患与停损状态。'],
+  ['implementer', '实现者', 'dev-edit', ['dev-edit', 'dev-flow'], '只负责把认领的验收标准落进代码，并在隔离实施位跑绿门禁。', ['自己合并或替自己做独立审查', '在主工作区直接改源码', '为了门禁变绿弱化判据'], '**交回来要说清**：验收标准落实情况、实测输出与提交 SHA。'],
+  ['reviewer', '审查者', 'dev-review', ['dev-review', 'dev-flow'], '只负责对着冻结验收标准独立判断，不替实现者修代码。', ['复用上一轮上下文（Round 2+ 必换新子代理）', '在实现位里改文件', '拿不到实证就默认通过'], '**交回来要说清**：逐条判据结论、实跑验证输出与 Must/Should Fix 分列。'],
+  ['coordinator', '协调者', 'dev-flow', ['dev-flow'], '只负责调度与验收，不代实现者提交、不代审查者下结论。', ['自己改业务代码', '替子代理补跑漏掉的流程', '把多个任务混进同一实施位'], '**汇报要说清**：任务阶段、卡点与下一步派发对象。'],
+  ['human', '需要人拍板', 'dev-flow', ['dev-flow'], '涉及门禁弱化、停损解锁或外部凭据，须由人类裁决。', ['替人做决定', '绕过这一步继续往下走'], '**交回来要说清**：卡点选项、各自代价与推荐方案。'],
+  ['default', '执行者', 'dev-flow', ['dev-flow'], '只做这一轮被交代的那一段，其余交给状态机驱动。', ['越过当前阶段做后面步骤', '未拿到实证就声称做完'], '**交回来要说清**：做了什么、实测输出、还剩什么。'],
+].map(([k, label, sk, requiredSkills, scope, mustNot, report]) => [k, Object.freeze({
+  label, skillPath: `.agents/skills/${sk}/SKILL.md`, requiredSkills: Object.freeze(requiredSkills),
+  scope, mustNot: Object.freeze(mustNot), report,
+})])))
+
+/** 对多个 Issue 依正文提取出的 Depends on / Blocks 关系进行拓扑排序与策略建议。 */
+export function analyzeIssueDependencies(issueItems = []) {
+  const byNum = new Map()
+  for (const it of issueItems) if (Number.isInteger(it?.number)) byNum.set(it.number, it)
+  const nums = [...byNum.keys()]
+  if (nums.length <= 1) return { hasDependencies: false, orderedIssues: nums, edges: [], hasCycle: false, strategy: nums.length === 1 ? 'single-issue' : 'none' }
+  const adj = new Map(nums.map((n) => [n, new Set()]))
+  const indeg = new Map(nums.map((n) => [n, 0]))
+  const edges = []
+  const addEdge = (from, to, kind) => {
+    if (!byNum.has(from) || !byNum.has(to) || from === to || adj.get(from).has(to)) return
+    adj.get(from).add(to); indeg.set(to, (indeg.get(to) ?? 0) + 1); edges.push({ from, to, kind })
+  }
+  for (const item of byNum.values()) {
+    const rel = item.relations ?? parseBodyRelations(item.body ?? '')
+    for (const dep of rel.dependsOn ?? []) addEdge(dep, item.number, 'depends-on')
+    for (const blk of rel.blocks ?? []) addEdge(item.number, blk, 'blocks')
+  }
+  const queue = nums.filter((n) => indeg.get(n) === 0).sort((a, b) => a - b)
+  const ordered = []
+  while (queue.length > 0) {
+    const cur = queue.shift(); ordered.push(cur)
+    for (const next of adj.get(cur)) { indeg.set(next, indeg.get(next) - 1); if (indeg.get(next) === 0) { queue.push(next); queue.sort((a, b) => a - b) } }
+  }
+  const hasCycle = ordered.length < nums.length
+  if (hasCycle) for (const n of nums.sort((a, b) => a - b)) if (!ordered.includes(n)) ordered.push(n)
+  const parents = new Set()
+  for (const it of byNum.values()) for (const p of it.relations?.partOf ?? []) parents.add(p)
+  return { hasDependencies: edges.length > 0, orderedIssues: ordered, edges, hasCycle, strategy: edges.length > 0 ? 'serial-order' : (parents.size === 1 ? 'same-branch-or-parallel' : 'parallel-or-combine') }
+}
+
+/** 单源构造 `flow.mjs start` 指引命令，统一附带 `--agent` 避免缺参撞墙。 */
+export function formatFlowStartCommand({ taskId = '<id>', caseType = null, slug = null, spec = null, todo = null, prd = null, agent = '<implId>', extraFlags = '' } = {}) {
+  const parts = ['node ".agents/skills/dev-flow/scripts/flow.mjs" start', `--task ${taskId || '<id>'}`]
+  if (slug) parts.push(`--slug ${slug}`)
+  if (caseType !== null && caseType !== undefined && caseType !== '') parts.push(`--case ${caseType}`)
+  if (spec) parts.push(`--spec "${spec}"`)
+  if (todo) parts.push(`--todo "${todo}"`)
+  if (prd) parts.push(`--prd "${prd}"`)
+  if (extraFlags && String(extraFlags).trim()) parts.push(String(extraFlags).trim())
+  parts.push(`--agent ${agent || '<implId>'}`)
+  return parts.join(' ')
+}
+
+/** 构造 `flow.mjs inspect` 结束时的下一步指引（未装配 dev-review 时阻断外部 PR 并提示补齐技能）。 */
+export function buildInspectNextSteps({ role, teamProbeHint, extPrNum, reuseExistingPr, hasDevReview = true } = {}) {
+  if (extPrNum) {
+    if (!hasDevReview) return ['当前项目未装配 dev-review 技能，外部 PR 不可信扫描与审查需先通过 project-forge 的 equip 补齐完整技能集。']
+    return [
+      { skill: 'dev-flow', text: `1. 建立只读隔离审查位（不挂载依赖）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${extPrNum}` },
+      { skill: 'dev-review', text: `2. 先跑不可信供应链静态扫描：node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${extPrNum} --untrusted-scan` },
+    ]
+  }
+  if (reuseExistingPr) {
+    const steps = [{ skill: 'dev-flow', text: `1. 接手/返工该已有 PR（复用原分支，禁止新开第二个 PR）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --pr ${reuseExistingPr.prNumber}` }]
+    if (hasDevReview) steps.push({ skill: 'dev-flow', text: `2. 若仅独立审查该 PR：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${reuseExistingPr.prNumber} 后运行 review-pack.mjs --pr ${reuseExistingPr.prNumber}` })
+    return steps
+  }
+  if (role === 'clone-readonly') {
+    return [teamProbeHint ? '若是组织/团队协作者，可先运行 flow.mjs inspect --probe-auth 验证写权限；若确认为只读克隆，再带 --clone-choice 运行 start' : '只读克隆仓，请先向用户确认 --clone-choice <fork|standalone|local> 再运行 flow.mjs start']
+  }
+  return [{ skill: 'dev-plan', text: '1. 按任务规模运行 doc-plan.mjs triage；2. 执行 flow.mjs start --task <id>' }]
+}
 
 function stripSkillToLogicalName(raw) {
   const s = String(raw ?? '').trim()
@@ -44,7 +132,7 @@ export function resolveRequiredSkills({ role = 'implementer', needsVerifyTools =
 }
 
 /** 统一确定性跑偏回弹构造器：1 行根因 + 1 行恢复命令 + 纯逻辑名 requiredSkill（严禁路径）。 */
-export function formatDriftRecoveryError({ code = 'BLOCKED_DRIFT', rootCause = '', recoveryCmd = '', requiredSkill = 'dev-flow', exitCode = EXIT.PRECONDITION, extra = null } = {}) {
+export function formatDriftRecoveryError({ code = 'BLOCKED_DRIFT', rootCause = '', recoveryCmd = '', requiredSkill = 'dev-flow', exitCode = EXIT.FACT, extra = null } = {}) {
   const skill = stripSkillToLogicalName(requiredSkill)
   const cause = String(rootCause || code).replace(/\s+/g, ' ').trim()
   const cmd = String(recoveryCmd || 'node ".agents/skills/dev-flow/scripts/flow.mjs" next').replace(/\s+/g, ' ').trim()

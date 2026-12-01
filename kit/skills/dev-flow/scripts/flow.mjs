@@ -10,16 +10,14 @@ import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { emitBlockedOutput, flushAndExit, hasSkillSupport, parseStandardCli, printNextStep, validateCrossRepoTarget, withNextSteps } from '../../lib/cli.mjs'
-import { formatConcurrencyRadarLines } from '../../lib/concurrency-radar.mjs'
 import { EXIT, exitCodeForBlocked } from '../../lib/exit-codes.mjs'
 import { isMainModule, resolveRepoRoots } from '../../lib/git.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
-import { detectGateWeakening } from '../../lib/static-gates.mjs'
+import { buildInspectNextSteps } from '../../lib/session-orient.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
-import { buildInspectNextSteps } from '../../lib/workflow-helpers.mjs'
 import { analyzeIssueDependencies, inspectWorkspace } from './flow-inspect.mjs'
 
-export { main as runCli, analyzeIssueDependencies, detectGateWeakening, inspectWorkspace }
+export { main as runCli, analyzeIssueDependencies, inspectWorkspace }
 
 const SUBCOMMANDS = subcommandNamesFor('flow')
 
@@ -182,6 +180,7 @@ async function main(argv) {
         if (data.inputs.issues.length > 1) process.stdout.write(`- 多 Issue 拓扑排序: ${data.inputs.issueGraph.orderedIssues.map((n) => `#${n}`).join(' -> ')}\n`)
         if ((data.inputs.milestones?.length ?? 0) > 0) process.stdout.write(`- 识别里程碑: ${data.inputs.milestones.map((m) => `#${m.number}`).join(', ')}\n`)
         for (const dw of data.driftWarnings ?? []) process.stdout.write(`- [提醒] ${dw.message}\n`)
+        const { formatConcurrencyRadarLines } = await import('../../lib/concurrency-radar.mjs')
         for (const rl of formatConcurrencyRadarLines(data.concurrencyRadar)) process.stdout.write(`${rl}\n`)
         if (data.rehydration) {
           const { formatCoordinatorRehydrationBlock } = await import('../../lib/session-orient.mjs')

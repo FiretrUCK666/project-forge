@@ -14,8 +14,11 @@ import { nextReviewRound } from './ledger.mjs'
 import { scanLines } from './markdown-scan.mjs'
 import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from './master-criteria-sync.mjs'
 import { parseAgentsProfile, readAgentsPrincipleLines } from './profile.mjs'
+import { ORIENT_CANONICAL_ROLES, ROLE_BOUNDARY, normalizeOrientRole } from './session-orient.mjs'
 import { readPreInitState, trimHandoffProjectionBlocks } from './session-state.mjs'
 import { getVisualBriefSummary } from './visual-brief.mjs'
+
+export { ORIENT_CANONICAL_ROLES, ROLE_BOUNDARY, normalizeOrientRole }
 
 const RECEIPT_LINES = Object.freeze([
   'conclusion: <pass | fail | blocked>',
@@ -24,36 +27,6 @@ const RECEIPT_LINES = Object.freeze([
   'remaining_risks: <无 | 遗留风险与影响范围>',
   'next_action: <建议下一步动作>',
 ])
-
-const ROLE_ALIASES = Object.freeze({ impl: 'implementer', review: 'reviewer', planner: 'plan', critic: 'critique' })
-export const ORIENT_CANONICAL_ROLES = Object.freeze(['implementer', 'reviewer', 'critique', 'plan', 'explore'])
-
-/** 将 `--role` 规范化为权威角色名（兼容 `impl`/`review`/`planner`/`critic` 别名），非法值返回 null。 */
-export function normalizeOrientRole(rawRole) {
-  const clean = String(rawRole ?? '').trim().toLowerCase()
-  if (!clean) return null
-  const mapped = ROLE_ALIASES[clean] ?? clean
-  return ORIENT_CANONICAL_ROLES.includes(mapped) ? mapped : null
-}
-
-/** 各角色的权威边界定义（供 `flow orient` 与 `--handoff` 共享单一真源）。 */
-export const ROLE_BOUNDARY = Object.freeze(Object.fromEntries([
-  ['explore', '只读探索者', 'dev-explore', ['dev-explore'], '只负责按需测绘仓库架构、模块边界与文档切片。', ['在探索阶段修改源码、配置或规划文档', '用主观猜想替代实际定位结果'], '**交回来要说清**：核心入口与可复用模块、依赖边界与影响面。'],
-  ['plan', '规划设计者', 'dev-plan', ['dev-plan'], '只负责收敛需求、冻结 C1..Cn 验收标准与编写 PRD/SPEC/Todo，不参与实现。', ['多代理模式下兼任同一任务实施者', '保留未清空待拍板或 `<待填>` 强行过审'], '**交回来要说清**：文档路径、冻结 `C1..Cn`、门型与待 Critique 清单。'],
-  ['critique', '规划内审者', 'dev-plan', ['dev-plan'], '只负责独立只读挑规划缺陷（`critique-scope` + 事实核对），不替规划者改文档。', ['与规划作者同一主体或 Round 2+ 复用上下文', '直接修改待审 SPEC/PRD/Todo 正文'], '**交回来要说清**：逐条结论（`pass`/`reject`）、隐患与停损状态。'],
-  ['implementer', '实现者', 'dev-edit', ['dev-edit', 'dev-flow'], '只负责把认领的验收标准落进代码，并在隔离实施位跑绿门禁。', ['自己合并或替自己做独立审查', '在主工作区直接改源码', '为了门禁变绿弱化判据'], '**交回来要说清**：验收标准落实情况、实测输出与提交 SHA。'],
-  ['reviewer', '审查者', 'dev-review', ['dev-review', 'dev-flow'], '只负责对着冻结验收标准独立判断，不替实现者修代码。', ['复用上一轮上下文（Round 2+ 必换新子代理）', '在实现位里改文件', '拿不到实证就默认通过'], '**交回来要说清**：逐条判据结论、实跑验证输出与 Must/Should Fix 分列。'],
-  ['coordinator', '协调者', 'dev-flow', ['dev-flow'], '只负责调度与验收，不代实现者提交、不代审查者下结论。', ['自己改业务代码', '替子代理补跑漏掉的流程', '把多个任务混进同一实施位'], '**汇报要说清**：任务阶段、卡点与下一步派发对象。'],
-  ['human', '需要人拍板', 'dev-flow', ['dev-flow'], '涉及门禁弱化、停损解锁或外部凭据，须由人类裁决。', ['替人做决定', '绕过这一步继续往下走'], '**交回来要说清**：卡点选项、各自代价与推荐方案。'],
-  ['default', '执行者', 'dev-flow', ['dev-flow'], '只做这一轮被交代的那一段，其余交给状态机驱动。', ['越过当前阶段做后面步骤', '未拿到实证就声称做完'], '**交回来要说清**：做了什么、实测输出、还剩什么。'],
-].map(([k, label, sk, requiredSkills, scope, mustNot, report]) => [k, Object.freeze({
-  label,
-  skillPath: `.agents/skills/${sk}/SKILL.md`,
-  requiredSkills: Object.freeze(requiredSkills),
-  scope,
-  mustNot: Object.freeze(mustNot),
-  report,
-})])))
 
 function extractDesignSectionWithHeading(text) {
   const body = String(text ?? '').replace(/\r\n/g, '\n')

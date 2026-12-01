@@ -37,7 +37,7 @@ import { collectMergedArchivedRenames, syncCollaborationSurfaces } from '../../l
 import { syncIssueSummaryBody } from '../../lib/plan-sync.mjs'
 import { syncVerifyCacheOnMerge } from '../../lib/verify-state.mjs'
 import { buildCleanupChecklist, handleAbort, handleCleanup, handleStatus, printCleanupChecklistText } from './flow-cleanup.mjs'
-import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
+import { buildTargetRepoContext, getChangedFiles } from './flow-context.mjs'
 import { collectTaskRuntimeSnapshot } from './flow-lifecycle-helpers.mjs'
 import { runLifecycleGovernHook, runLifecycleVisualBriefHook } from './flow-lifecycle-hooks.mjs'
 import {

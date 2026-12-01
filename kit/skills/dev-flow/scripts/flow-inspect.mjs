@@ -10,41 +10,40 @@ import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { applyRadarCurrentOverlap, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
-import { parseDocFilename, slugify } from '../../lib/docs.mjs'
 import {
   canonicalPath, detectCommitStyle, detectInProgressGitOp, ensureWorktreesIgnored,
   gitRun, gitRunBuffer, gitStatusPorcelainZ, parseWorktreeListPorcelain, posixPath,
-  resolveRepoRoots, writeAtomic,
+  readTextSafe, resolveFlowStateRoot, resolveRepoRoots, writeAtomic,
 } from '../../lib/git.mjs'
 import {
   hasUnmergedIndexFast, parsePorcelainV2BranchZ, readGitConfigFast, readHeadFast,
   readLooseCommitLogFast, readRefsFast, readSystemGitConfigMapAsync,
-  resolveDefaultBranchFromRefs, resolveGitDirFast,
+  resolveCommonGitDir, resolveDefaultBranchFromRefs, resolveGitDirFast,
 } from '../../lib/git-fast.mjs'
 import { readWorktreeListFast } from '../../lib/git-status-fast.mjs'
 import {
   createDefaultLedger, listTaskLedgers, readTaskLedger,
   recordMountedDepsInLedger, sanitizeTaskId, updateTaskLedger,
 } from '../../lib/ledger.mjs'
-import { getLocalIssue } from '../../lib/local-issues.mjs'
 import {
   cleanStaleLocalModeMarker, detectDeclaredRepo, detectGitModeMarkers, isVerifiedTier, parseFlowInputs,
   parseIssueNumbers, parseMilestoneNumber, parsePrNumber, parseRemotesTopology,
   parseRemoteUrls, probePlatformEnv, resolveRemoteTarget, resolveWorkspaceIdentity,
 } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
-import { buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
-import {
-  assertNoDuplicatePrForTask, checkUnresolvedDependencies, resolveExternalCollaborationGraph,
-} from '../../lib/task-graph.mjs'
-import { analyzeIssueDependencies } from '../../lib/workflow-helpers.mjs'
-import {
-  buildTargetRepoContext, detectRemoteDriftWarnings, findMatchingDocStrict,
-  getChangedFiles, migrateUncommittedPlanDocs, resolveAndHydrateTaskContexts,
-  resolvePreferredRemoteName, resolveStartBaseAndStack, syncTaskDocsSafe,
-} from './flow-context.mjs'
+import { analyzeIssueDependencies, buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
 
-export { analyzeIssueDependencies, buildTargetRepoContext, getChangedFiles, syncTaskDocsSafe }
+export { analyzeIssueDependencies }
+
+function mayHaveRemoteDrift(mainRoot, gitDir, role, providerId) {
+  if (!mainRoot || role === 'local-only') return false
+  if (providerId === 'github' && !existsSync(join(mainRoot, '.github'))) return true
+  const agentsText = readTextSafe(join(mainRoot, 'AGENTS.md')) ?? ''
+  if (agentsText && /这个项目还没有远端|任务留痕与合并前文档同步|提交至本地分支|提交至本地特性分支/.test(agentsText)) return true
+  const commonDir = gitDir ? (resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir) : resolveCommonGitDir(mainRoot)
+  const issuesDir = commonDir ? join(resolveFlowStateRoot(commonDir, mainRoot), 'issues') : join(mainRoot, '.worktrees', '.state', 'issues')
+  return existsSync(join(issuesDir, 'index.json')) || existsSync(join(issuesDir, 'items'))
+}
 
 export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
   const roots = opts.roots ?? await resolveRepoRoots(targetDir)
@@ -88,7 +87,8 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
       ])
     : Promise.resolve([{ ok: false, stdout: '' }, { ok: false, stdout: '' }, null, null, { ok: false, stdout: '' }, null, null, null])
   const profile = parseAgentsProfile(mainRoot)
-  const radarPre = projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: [] })
+  const activeLedgers = listTaskLedgers(mainRoot, { includeTerminal: false })
+  const radarPre = projectConcurrencyRadar(mainRoot, { currentWorkRoot: workRoot, currentFiles: [], ledgers: activeLedgers })
   const rehydrationPre = opts.lightStart ? null : buildCoordinatorRehydration(mainRoot, { concurrencyRadar: radarPre, profile })
   const [statusRes, remoteRes, configRes, sysCfgMap, logRes, refsRes, wtRes, revResBatch] = await gitBatchPromise
 
@@ -164,78 +164,41 @@ export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {
   const canQueryApi = Boolean(opts._ghClient || isVerifiedTier(ghProbe.env?.trackB?.tier))
   const shouldFetchRepoMeta = Boolean(opts.probeAuth) && originFull && canQueryApi && remoteTarget.capabilities?.api === true
   const apiClient = opts._ghClient ?? (canQueryApi ? ghProbe.client : null)
-  const localIssueClient = apiClient ?? {
-    getIssue: async (_repo, num) => getLocalIssue({ mainRoot, gitDir: roots.gitDir, number: num }),
-  }
-
+  const hasCollabInputs = Boolean((opts.inputs?.length > 0) || [opts.issue, opts.pr, opts.externalPr].some((v) => v != null && String(v).trim() !== '') || opts.knownIssueStates || opts.knownPrs)
+  const localIssueClient = apiClient ?? { getIssue: async (_repo, num) => (await import('../../lib/local-issues.mjs')).getLocalIssue({ mainRoot, gitDir: roots.gitDir, number: num }) }
+  const emptyGraph = { kind: 'local', issues: [], prs: [], milestones: [], unknown: [], linkedIssues: [], externalPr: null, reviewWorktreePath: null, untrustedScanRequired: false, untrustedScanPassed: false, untrustedApproved: false, reuseExistingPr: null, duplicatePrBlocked: false, externalDependencies: [], unresolvedBlockers: [], unverifiedDependencies: [] }
   const [repoMetaRes, graph] = await Promise.all([
     shouldFetchRepoMeta && typeof apiClient?.getRepoMeta === 'function' ? apiClient.getRepoMeta(originFull) : Promise.resolve(null),
-    resolveExternalCollaborationGraph({
-      inputs: opts.inputs ?? [],
-      issueInput: opts.issue ?? null,
-      prInput: opts.pr ?? null,
-      externalPrInput: opts.externalPr ?? null,
-      defaultRepo: originFull ?? 'local',
-      originRepo: originFull,
-      client: localIssueClient,
-      knownIssueStates: opts.knownIssueStates ?? null,
-      knownPrs: opts.knownPrs ?? null,
-    }),
+    hasCollabInputs
+      ? import('../../lib/task-graph.mjs').then(({ resolveExternalCollaborationGraph }) => resolveExternalCollaborationGraph({
+          inputs: opts.inputs ?? [], issueInput: opts.issue ?? null, prInput: opts.pr ?? null, externalPrInput: opts.externalPr ?? null,
+          defaultRepo: originFull ?? 'local', originRepo: originFull, client: localIssueClient, knownIssueStates: opts.knownIssueStates ?? null, knownPrs: opts.knownPrs ?? null,
+        }))
+      : Promise.resolve(emptyGraph),
   ])
-
-  const fetchedIssues = graph.issues
-  const fetchedPrs = graph.prs
-  const externalPr = graph.externalPr
-  const reuseExistingPr = graph.reuseExistingPr
+  const { issues: fetchedIssues, prs: fetchedPrs, externalPr, reuseExistingPr } = graph
 
   const identity = resolveWorkspaceIdentity({
     gitDir: roots.gitDir, cwd: mainRoot, remoteUrls, declaredRepo, gitIdentity, historyAuthors, commits, externalPr,
     apiProbe: repoMetaRes?.ok ? repoMetaRes : undefined,
   })
-  const driftWarnings = detectRemoteDriftWarnings({
-    mainRoot,
-    gitDir: roots.gitDir,
-    role: identity.role,
-    providerId: identity.providerId ?? 'none',
-  })
+  const driftWarnings = mayHaveRemoteDrift(mainRoot, roots.gitDir, identity.role, identity.providerId ?? 'none')
+    ? (await import('./flow-context.mjs')).detectRemoteDriftWarnings({ mainRoot, gitDir: roots.gitDir, role: identity.role, providerId: identity.providerId ?? 'none' })
+    : []
 
   const rehydration = rehydrationPre
   return {
-    isGit: roots.isGit,
-    mainRoot,
-    workTreeRoot: workRoot,
-    isWorktree: roots.isWorktree,
-    branch,
-    head,
-    commits,
-    dirty: stParsed.dirty,
-    defaultBranch,
-    commitStyle,
-    conflicts: stParsed.conflicts ?? [],
-    hasDocsSystem,
-    declaredRepo: declaredRepo ?? null,
-    remoteUrls,
-    remotesTopology: topology.remotes,
-    gitIdentity,
-    identity,
-    github: ghProbe.env,
-    driftWarnings,
+    isGit: roots.isGit, mainRoot, workTreeRoot: workRoot, isWorktree: roots.isWorktree,
+    branch, head, commits, dirty: stParsed.dirty, defaultBranch, commitStyle,
+    conflicts: stParsed.conflicts ?? [], hasDocsSystem, declaredRepo: declaredRepo ?? null,
+    remoteUrls, remotesTopology: topology.remotes, gitIdentity, identity, github: ghProbe.env, driftWarnings,
     devProfile: {
-      hasAgents: profile.hasAgents,
-      quickTest: profile.quickTest ?? null,
-      fullTest: profile.fullTest ?? null,
-      smokeVerify: profile.smokeVerify ?? null,
-      mergeGate: profile.mergeGate ?? null,
-      explicitNone: [...(profile.explicitNone ?? [])],
-      archRules: profile.archRules,
-      highRisk: profile.highRisk,
-      doNotEdit: profile.doNotEdit,
-      mergeAuthority: profile.mergeAuthority,
+      hasAgents: profile.hasAgents, quickTest: profile.quickTest ?? null, fullTest: profile.fullTest ?? null,
+      smokeVerify: profile.smokeVerify ?? null, mergeGate: profile.mergeGate ?? null, explicitNone: [...(profile.explicitNone ?? [])],
+      archRules: profile.archRules, highRisk: profile.highRisk, doNotEdit: profile.doNotEdit, mergeAuthority: profile.mergeAuthority,
     },
     worktrees,
-    activeTasks: listTaskLedgers(mainRoot, { includeTerminal: false }).map((t) => ({
-      taskId: t.taskId, slug: t.slug, status: t.status, branch: t.branch, worktreePath: t.worktreePath, prNumber: t.prNumber,
-    })),
+    activeTasks: activeLedgers.map((t) => ({ taskId: t.taskId, slug: t.slug, status: t.status, branch: t.branch, worktreePath: t.worktreePath, prNumber: t.prNumber })),
     concurrencyRadar,
     ...(rehydration ? { rehydration } : {}),
     inputs: { issues: fetchedIssues, prs: fetchedPrs, milestones: graph.milestones ?? [], unknown: graph.unknown, reuseExistingPr, issueGraph: analyzeIssueDependencies(fetchedIssues), graph },
@@ -251,18 +214,14 @@ export async function handleStart(opts, roots) {
       emitTier1StartOutput, emitTier2StartOutput, inheritExploredCredentials, markStartTriageConsumed, promotePlanningToStarted,
       resolveLocalBranchRef, resolveOrBindStartIssue, resolveStartIdentity, rollbackStartingLedger, runStartPlanGate, validateStartIssueFlags,
     },
-    { fetchGitClaimRefs },
-    { runLifecycleVisualBriefHook },
-    { workTypePrefix },
-    { filterBootstrapAutoAttachDocs, resolveBootstrapStartDocs },
-    { mountSharedDeps },
+    { fetchGitClaimRefs }, { runLifecycleVisualBriefHook }, { workTypePrefix },
+    { filterBootstrapAutoAttachDocs, resolveBootstrapStartDocs }, { mountSharedDeps },
+    { parseDocFilename, slugify }, { assertNoDuplicatePrForTask, checkUnresolvedDependencies },
+    { buildTargetRepoContext, findMatchingDocStrict, migrateUncommittedPlanDocs, resolveAndHydrateTaskContexts, resolvePreferredRemoteName, resolveStartBaseAndStack, syncTaskDocsSafe },
   ] = await Promise.all([
-    import('./flow-start-helpers.mjs'),
-    import('./flow-merge-claim.mjs'),
-    import('./flow-lifecycle-hooks.mjs'),
-    import('../../lib/escalation.mjs'),
-    import('../../lib/master-criteria-sync.mjs'),
-    import('./worktree-deps.mjs'),
+    import('./flow-start-helpers.mjs'), import('./flow-merge-claim.mjs'), import('./flow-lifecycle-hooks.mjs'),
+    import('../../lib/escalation.mjs'), import('../../lib/master-criteria-sync.mjs'), import('./worktree-deps.mjs'),
+    import('../../lib/docs.mjs'), import('../../lib/task-graph.mjs'), import('./flow-context.mjs'),
   ])
   const op = await detectInProgressGitOp(roots.mainRoot, { wtGitDir: resolveGitDirFast(roots.mainRoot), statusEntries: [] })
   if (op.inProgress) throw new Error(`BLOCKED_GIT_CONFLICT_IN_PROGRESS: 仓库正处于 ${op.op} 状态，请先解决冲突再执行 start`)

@@ -12,25 +12,25 @@ import { dirname, join, resolve } from 'node:path'
 import { detectVitePressRoots, markdownTargetExists } from '../../lib/doc-graph.mjs'
 import { DEFAULT_WALK_SKIP_DIRS, isInsideDir, isMacOsJunkPath } from '../../lib/git.mjs'
 import { findChangelogVoice } from '../../lib/no-changelog-voice.mjs'
-import { discoverEvergreenDocs, readDecisions } from '../../lib/profile.mjs'
+import { isUriWithScheme, resolveRepoPathWithMonorepoFallback } from '../../lib/path-intent.mjs'
+import { discoverEvergreenDocs, discoverWorkspacePackages, readDecisions } from '../../lib/profile.mjs'
 import { CODE_EXT_RE } from '../../lib/static-gates.mjs'
 import { addFinding, readTextStrictInfo } from './govern-checks.mjs'
 
 export { markdownTargetExists }
 
 const CONTAINER_ABS_PATH_RE = /^\/(?:app|etc|var|usr|opt|tmp|proc)(?:\/|$)/i
-const CLASSPATH_URI_RE = /^classpath\*?:/i
 
 function extractDocBacktickPaths(rawTok) {
   const tok = String(rawTok ?? '').trim()
-  if (!tok || /^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(tok) || CLASSPATH_URI_RE.test(tok)) return []
+  if (!tok || /^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(tok) || isUriWithScheme(tok)) return []
   const words = /[\s;|&]/.test(tok) ? tok.split(/[\s,;()'"`]+/) : [tok]
   const out = []
   for (const word of words) {
     const clean = word.trim().replace(/^\.\//, '')
     if (!clean || !clean.includes('/') || clean.endsWith('/')) continue
     if (clean.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(clean)) continue
-    if (/^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(clean) || CLASSPATH_URI_RE.test(clean)) continue
+    if (/^(?:https?:|mailto:|git@|ssh:|[A-Za-z]:|<)/.test(clean) || isUriWithScheme(clean)) continue
     if (clean.startsWith('/')) {
       if (CONTAINER_ABS_PATH_RE.test(clean)) continue
       // 仅对带扩展名的根路径/路由进一步在仓库或 VitePress srcDir 下校验；无扩展名的站内路由/URL路径跳过。
@@ -43,7 +43,7 @@ function extractDocBacktickPaths(rawTok) {
   return out
 }
 
-function evergreenCandidateExists(repoRoot, docRel, cand, vitePressRoots) {
+function evergreenCandidateExists(repoRoot, docRel, cand, vitePressRoots, packageRoots = []) {
   if (cand.startsWith('/')) {
     const route = cand.replace(/^\/+/, '')
     const alts = [route]
@@ -56,7 +56,7 @@ function evergreenCandidateExists(repoRoot, docRel, cand, vitePressRoots) {
     }
     return false
   }
-  if (existsSync(join(repoRoot, cand))) return true
+  if (resolveRepoPathWithMonorepoFallback(repoRoot, cand, { packageRoots }).exists) return true
   const docAbs = join(repoRoot, docRel)
   let curDir = dirname(docAbs)
   while (isInsideDir(curDir, repoRoot)) {
@@ -81,6 +81,8 @@ export function discoverEvergreenAuthorityDocs(repoRoot, files = [], agentsText 
 export function checkEvergreenAuthorityDocs(repoRoot, files, agentsText, authoritativeTddPath, findings) {
   const discovered = discoverEvergreenDocs(repoRoot, { files, agentsText, authoritativeTddPath })
   const vitePressRoots = detectVitePressRoots(repoRoot)
+  const fileRels = (files ?? []).map((f) => (typeof f === 'string' ? f : f?.rel)).filter(Boolean)
+  const packageRoots = discoverWorkspacePackages(repoRoot, fileRels).packages.map((p) => p.dirRel).filter(Boolean)
   const graph = discovered.docGraph
   const decisions = readDecisions(agentsText)
   const mdToScan = new Map()
@@ -98,7 +100,7 @@ export function checkEvergreenAuthorityDocs(repoRoot, files, agentsText, authori
         for (const cand of extractDocBacktickPaths(m[1])) {
           if (checked.has(cand)) continue
           checked.add(cand)
-          if (!evergreenCandidateExists(repoRoot, doc.path, cand, vitePressRoots)) {
+          if (!evergreenCandidateExists(repoRoot, doc.path, cand, vitePressRoots, packageRoots)) {
             addFinding(findings, {
               id: `docs.authority-stale-path.${doc.path}.${cand}`,
               category: 'docs',

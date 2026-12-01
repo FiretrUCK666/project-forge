@@ -8,7 +8,11 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { classifyCommandText, commandHeadOf, splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
+import {
+  classifyCommandText, commandHeadOf, isTestCommandIntent, splitCommandSegments,
+  stripQuotedAndComment, validateExecutableCommandShape,
+} from './command-lex.mjs'
+import { SCRIPT_EXT_SRC } from './ecosystem-registry.mjs'
 import { isMacOsJunkPath, readTextSafe } from './git.mjs'
 import { stripWrapQuotes } from './profile-sniffer-packages.mjs'
 
@@ -287,31 +291,48 @@ function normalizeCmdKey(cmd) {
   return String(cmd ?? '').trim().replace(/\s+/g, ' ')
 }
 
-/** 推断单条 CI 命令所属生态（通用 task runner 如 `make`/`just`/`task` 返回 `null` 表示通用兼容）。 */
+const CI_SIDE_EFFECT_FLAG_RE = /(?:^|\s)--(?:publish|fix|allow-dirty)\b/i
+const CI_FILE_REDIRECT_RE = /(?:^|\s)\d*>>?\s*(?!\/dev\/null\b|&[12]\b)[^\s&|;]+/
+const CI_OPS_SCRIPT_RE = new RegExp(
+  `(?:^|[\\s/"'=])(?:clear-target-dir(?:\\.[a-z0-9]+)?|github-[a-z0-9_-]+\\.[a-z0-9]+|(?:scripts|ci|hack|tools)\\/[^/\\s]*(?:clear|clean|prune|purge|release|publish|deploy|upload|notify|comment|label|tag|bump|sync|github-)[^/\\s]*\\.(?:${SCRIPT_EXT_SRC}))\\b`,
+  'i',
+)
+
+function isCiSideEffectOrOpsCommand(cmd) {
+  if (CI_SIDE_EFFECT_FLAG_RE.test(cmd)) return true
+  const unquoted = stripQuotedAndComment(cmd)
+  if (CI_FILE_REDIRECT_RE.test(unquoted)) return true
+  if (CI_OPS_SCRIPT_RE.test(cmd)) return true
+  return false
+}
+
+/** 推断单条 CI 命令所属生态（通用 task runner 如 `make`/`just`/`task` 返回 `null`；未知脚本返回 `'unknown'`）。 */
 export function inferCiCommandEcosystem(cmd) {
+  let sawExecutable = false
   for (const seg of splitCommandSegments(cmd)) {
     const headRaw = commandHeadOf(seg)
     if (!headRaw) continue
     const base = headRaw.split(/[/\\]/).pop().toLowerCase().replace(/\.exe$/, '')
     if (POSIX_BUILTIN_HEADS.has(base)) continue
+    sawExecutable = true
     if (base === 'make' || base === 'just' || base === 'task') return null
     if (CMD_HEAD_TO_ECOSYSTEM[base]) return CMD_HEAD_TO_ECOSYSTEM[base]
   }
-  return null
+  return sawExecutable ? 'unknown' : null
 }
 
-/** 结合根包清单生态优先选出匹配真生态的 CI 命令，避免异生态字母序首个 workflow 抢占根默认命令。 */
+/** 结合根包清单生态优先选出匹配真生态的 CI 命令，未知生态脚本不得覆盖已探测主生态的验证命令。 */
 export function pickRootMatchedCiCommand(ciList, rootEcos, rootManifestCmd, allManifestCmd) {
   const list = Array.isArray(ciList) ? ciList : []
   if (rootEcos && rootEcos.size > 0) {
-    const matched = list.find((c) => {
-      const eco = inferCiCommandEcosystem(c)
-      return eco === null || rootEcos.has(eco)
-    })
-    if (matched) return matched
+    const exact = list.find((c) => rootEcos.has(inferCiCommandEcosystem(c)))
+    if (exact) return exact
+    const generic = list.find((c) => inferCiCommandEcosystem(c) === null)
+    if (generic) return generic
     if (rootManifestCmd) return rootManifestCmd
+    if (allManifestCmd) return allManifestCmd
     if (list.length > 0) return list[0]
-    return allManifestCmd
+    return undefined
   }
   if (list.length > 0) return list[0]
   return rootManifestCmd ?? allManifestCmd
@@ -348,12 +369,14 @@ export function extractStructuredCiSteps(repoRoot, { neutralCi = null, maxCmdByt
       continue
     }
     if (!validateExecutableCommandShape(normCmd, { allowNone: false }).ok) continue
+    if (isCiSideEffectOrOpsCommand(normCmd)) continue
     if (HEAVY_E2E_CMD_RE.test(normCmd)) {
       if (!e2eCommands.includes(normCmd)) e2eCommands.push(normCmd)
       continue
     }
     const kind = classifyCiCommand(normCmd)
     if (!kind) continue
+    if (kind === 'test' && !isTestCommandIntent(normCmd)) continue
     const hasWd = Boolean(step.workingDirectory && String(step.workingDirectory).trim() && String(step.workingDirectory).trim() !== '.')
     steps.push({ file: step.file, line: step.line, cmd: normCmd, kind, ...(hasWd ? { workingDirectory: step.workingDirectory } : {}) })
     if (hasWd) continue

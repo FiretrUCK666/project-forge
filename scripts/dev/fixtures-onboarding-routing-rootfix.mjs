@@ -436,7 +436,7 @@ export function registerOnboardingRoutingRootfixCases(cases) {
     if (realFail !== null) return `真实断言失败不应误归类为环境缺失：${JSON.stringify(realFail)}`
 
     const dir = tmpProject({
-      'package.json': JSON.stringify({ name: 'c8-no-nm', scripts: { test: 'vitest run' } }),
+      'package.json': JSON.stringify({ name: 'c8-no-nm', scripts: { test: 'vitest run' }, devDependencies: { vitest: '^1.0.0' } }),
       'README.md': '# c8-no-nm\n\n缺 node_modules 零污染测试。\n',
     })
     try {

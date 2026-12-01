@@ -153,3 +153,15 @@ export function newPathParentAvailable(repoRoot, targetRel, declaredNewDirs, imp
   const parentAbs = resolve(repoRoot, parentRel)
   return isInsideDir(parentAbs, repoRoot) && existsSync(parentAbs)
 }
+
+const SAFE_ENV_TEMPLATE_RE = /^\.env\.(?:example|sample|template)$/i
+const SENSITIVE_CREDENTIAL_BASE_RE = /^(?:\.env(?:\..+)?|\.pypirc|\.netrc|id_(?:rsa|ed25519|ecdsa))$|\.(?:pem|key|p12|pfx|keystore)$/i
+
+/** 判定相对路径是否指向敏感凭据或环境变量文件（仅放行 `.env.example`/`.env.sample`/`.env.template`）。 */
+export function isSensitiveCredentialPath(relPath) {
+  const norm = posixPath(String(relPath ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
+  if (!norm) return false
+  const base = norm.slice(norm.lastIndexOf('/') + 1)
+  if (!base || SAFE_ENV_TEMPLATE_RE.test(base)) return false
+  return SENSITIVE_CREDENTIAL_BASE_RE.test(base)
+}

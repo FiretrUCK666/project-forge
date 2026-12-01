@@ -24,7 +24,7 @@ import { parseAgentsProfile } from '../../lib/profile.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { evaluateRemoteChecks } from '../../lib/gate-truth.mjs'
 import { buildMultiTaskWavePlan, evaluateNextState, hasRepoCiWorkflow, scanUnstartedReadySlices } from '../../lib/workflow-policy.mjs'
-import { buildTargetRepoContext, getChangedFiles } from './flow-inspect.mjs'
+import { buildTargetRepoContext, getChangedFiles } from './flow-context.mjs'
 import { assertPreMergeGates, syncPostMergeTargets } from './flow-merge.mjs'
 import { runTrialMerge } from './flow-trial-merge.mjs'
 

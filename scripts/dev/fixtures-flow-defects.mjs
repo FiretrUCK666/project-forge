@@ -729,12 +729,12 @@ export function registerFlowDefectsCases(cases) {
     } finally { rmTree(dir); rmTree(v1Kit); rmTree(v2Kit) }
   }, 20000])
 
-  cases.push(['C11 审计零目标输出未适用且退出码非零，有受管文档全通过时仍退零', async () => {
+  cases.push(['C11 审计零目标输出未适用且退零，有受管文档全通过时仍退零', async () => {
     const empty = makeDir()
     try {
       const res = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['audit', empty])
       const out = `${res.stdout}${res.stderr}`
-      if (res.status === 0) return `空目录审计退 0，照旧把「一份都没查」当成通过：${out.trim()}`
+      if (res.status !== 0) return `空目录审计应退 0 并标明未适用，实为 ${res.status}：${out.trim()}`
       if (!/未适用/.test(out)) return `空目录审计没说不适用：${out.trim()}`
       if (/全部通过/.test(out)) return `空目录审计仍说全部通过：${out.trim()}`
     } finally { rmTree(empty) }

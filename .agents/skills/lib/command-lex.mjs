@@ -189,7 +189,7 @@ const UNFILLED_CMD_RE = /^(?:<[^>\n]+>|待填|待补充|未配置|tbd|fixme|todo
 const NATURAL_LANG_CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
 const VALID_CMD_HEAD_RE = /^(?:[A-Za-z]:[\\/]|[./\\~])?[A-Za-z0-9_@.+:/\\-]+$/
 
-function stripQuotedAndComment(text) {
+export function stripQuotedAndComment(text) {
   let out = ''
   let quote = ''
   for (let i = 0; i < text.length; i += 1) {
@@ -252,18 +252,21 @@ const TEST_RUNNER_INTENT_RE = /\b(?:node\s+--test|vitest|jest|mocha|ava|tap|bun\
 const NON_TEST_TOOL_HEADS = new Set([
   'git', 'gh', 'curl', 'wget', 'tar', 'zip', 'unzip', 'mkdir', 'cp', 'mv', 'rm', 'echo', 'printf',
   'docker', 'kubectl', 'helm', 'cmake', 'twine', 'vsce', 'chmod', 'chown', 'ln', 'touch', 'cat',
+  'pip', 'pip3', 'pipx', 'brew', 'apt', 'apt-get', 'yum', 'dnf', 'apk', 'rustup', 'corepack',
 ])
-const NON_TEST_VERB_RE = /^(?:install|ci|build|compile|pack|package|bundle|publish|release|deploy|format|fmt|clean|setup|bootstrap|init|login|logout|push|pull|fetch|clone|archive|tag|upload|download)$/i
-const NON_TEST_SCRIPT_SEG_RE = /(?:^|[/_.-])(?:bundle|pack|package|install|uninstall|setup|bootstrap|welcome|onboard|release|publish|deploy|dist|build|compile|format|fmt|clean|migrate|seed|start|dev|serve|watch|postinstall|preinstall|prepare|upload|download|sign|notarize|archive)(?:[/_.-]|$)/i
+const NON_TEST_FLAG_RE = /(?:^|\s)--(?:publish|fix|allow-dirty|deploy|release|push|upload)\b/i
+const NON_TEST_VERB_RE = /^(?:install|ci|build|compile|pack|package|bundle|publish|release|deploy|format|fmt|clean|clear|prune|purge|setup|bootstrap|init|login|logout|push|pull|fetch|clone|archive|tag|upload|download)$/i
+const NON_TEST_SCRIPT_SEG_RE = /(?:^|[/_.-])(?:bundle|pack|package|install|uninstall|setup|bootstrap|welcome|onboard|release|publish|deploy|dist|build|compile|format|fmt|clean|clear|prune|purge|migrate|seed|start|dev|serve|watch|postinstall|preinstall|prepare|upload|download|sign|notarize|archive|github|sync|comment|label|notify|bump|tag)(?:[/_.-]|$)/i
 const TEST_SCRIPT_HINT_RE = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?)\/|(?:^|[/_.-])(?:test|tests|spec|specs|fixture|fixtures|verify|check|preflight|audit|gate|e2e|smoke|assert|lint|injection|parity|coverage|harness|bench)(?:[/_.-]|$)/i
 
 /**
- * 判定一条命令是否表达真实测试/校验意图（供 `suite-inventory.mjs` 排除打包、安装、欢迎引导与发布脚本）。
+ * 判定一条命令是否表达真实测试/校验意图（显式测试白名单，排除运维、清理、安装与副作用脚本）。
  */
 export function isTestCommandIntent(rawCmd) {
   const cmd = String(rawCmd ?? '').trim()
   if (!cmd || /no test specified/i.test(cmd)) return false
   for (const seg of splitCommandSegments(cmd)) {
+    if (NON_TEST_FLAG_RE.test(seg)) continue
     if (TEST_RUNNER_INTENT_RE.test(seg)) return true
     const headRaw = commandHeadOf(seg)
     if (!headRaw) continue
@@ -277,11 +280,10 @@ export function isTestCommandIntent(rawCmd) {
     const tokens = seg.split(/[\s"'`;|&()]+/).map((t) => t.replace(/^\.\//, '')).filter(Boolean)
     const scriptTokens = tokens.filter((t) => !t.startsWith('-') && SCRIPT_TOKEN_RE.test(t))
     if (scriptTokens.length > 0) {
+      if (scriptTokens.some((t) => NON_TEST_SCRIPT_SEG_RE.test(t.split('/').pop() ?? t))) continue
       const anyTestScript = scriptTokens.some((t) => TEST_SCRIPT_HINT_RE.test(t))
       if (anyTestScript || hasVerifyFlag) return true
-      const allNonTestScripts = scriptTokens.every((t) => NON_TEST_SCRIPT_SEG_RE.test(t))
-      if (allNonTestScripts) continue
-      return true
+      continue
     }
     if (TEST_SCRIPT_HINT_RE.test(head) || TEST_SCRIPT_HINT_RE.test(verb) || hasVerifyFlag) return true
   }

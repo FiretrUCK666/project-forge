@@ -124,6 +124,18 @@ export function checkKitTrailingBlankLines({
   if (badCount === 0) noteFn(`kit/ EOF 尾空行门禁：${checkedText} 个文本文件均无多余尾空行（兼容 LF/CRLF）`)
 }
 
+/** 门禁：校验逐字 `from -> to` 注入条目数不超过只降不增棘轮上限（671），防脆性替换表膨胀。 */
+export async function checkVerbatimInjectionRatchet({ fail: failFn = fail, note: noteFn = note } = {}) {
+  const { evaluateVerbatimInjectionRatchet, INJECTIONS } = await import('./injections-data.mjs')
+  const res = evaluateVerbatimInjectionRatchet(INJECTIONS)
+  if (!res.ok) {
+    failFn(res.reason)
+    return res
+  }
+  noteFn(`逐字注入棘轮：${res.verbatimCount}/${res.maxAllowed} 条（只降不增，重构换轨须同 PR 注销旧条目并下调上限）`)
+  return res
+}
+
 /**
  * 这个相对路径是不是「产品层」——拿到包的人真正需要的那几处。
  */
@@ -261,7 +273,7 @@ async function main() {
 
   await Promise.all([
     runContracts ? runContractChecks(ctx) : Promise.resolve(),
-    runSuite ? (checkKitTrailingBlankLines(ctx), runSuiteChecks(ctx)) : Promise.resolve(),
+    runSuite ? (checkKitTrailingBlankLines(ctx), checkVerbatimInjectionRatchet(ctx).then(() => runSuiteChecks(ctx))) : Promise.resolve(),
     needsE2e
       ? runE2eChecks(ctx)
       : Promise.resolve(selectedPhases ? undefined : note('增量模式（--changed）：未触及产品引擎与模板，跳过全量 E2E 冒烟')),

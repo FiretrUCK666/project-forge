@@ -1,20 +1,20 @@
 ---
 kind: todo
 title: Wave A 零返工独立止血、TOML 单源与长时挂起物理防线
-status: active
+status: done
 created: 2026-12-01
 updated: 2026-12-02
-issue: null
-pr: null
+issue: 311
+pr: 312
 branch: feat/nextgen-wave-a-stability-fixes
 owner: planner-nextgen-e14
 plan_mode: autonomous
 approved: false
-done_at: null
+done_at: 2026-12-02
 task_id: nextgen-wave-a-stability-fixes
 planned_at: 040e4f8c0d34f6402e67ac709def42c773de1d91
-related_prd: ../prd/261201-nextgen-control-plane-prd.md
-related_spec: ../specs/261201-nextgen-wave-a-stability-fixes-spec.md
+related_prd: ../../prd/261201-nextgen-control-plane-prd.md
+related_spec: ../specs/261201-issue311-nextgen-wave-a-stability-fixes-spec.md
 ---
 
 # Wave A 零返工独立止血、TOML 单源与长时挂起物理防线
@@ -23,13 +23,13 @@ related_spec: ../specs/261201-nextgen-wave-a-stability-fixes-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / 基线 | `feat/nextgen-wave-a-stability-fixes` @ `040e4f8` |
 | 任务编号 | `nextgen-wave-a-stability-fixes` |
 | 负责人 / 审批 | planner-nextgen-e14 / `false` |
 | 规划态 | `autonomous`（前置依赖为空，首批启动） |
-| 关联 PRD / SPEC | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/specs/261201-nextgen-wave-a-stability-fixes-spec.md` |
+| 关联 PRD / SPEC | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/specs/261201-issue311-nextgen-wave-a-stability-fixes-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`planned_at` 与对应分支最新提交。
 
@@ -46,11 +46,11 @@ related_spec: ../specs/261201-nextgen-wave-a-stability-fixes-spec.md
 > 每条 `C*` 与关联 SPEC 严格对齐；完成并自测通过后勾选 `[x]`。
 
 <!-- criteria:start -->
-- [ ] C1: 零依赖 Node 项目与测试夹具误杀根治（对应总控 PRD `C1`）：无依赖 `package.json`（含 `node:test`）不触发 `BLOCKED_ENV_UNAVAILABLE` 且 `worktree-deps` 不创建空依赖挂载，声明任意依赖或损坏 `package.json` 时仍拦截；`static-gates.mjs:detectGateWeakening` 接入 `isExecutableTestSourcePath` 并经 `review-locks.mjs:649-656` 联动校验，删除纯数据夹具（如示例路径 `test/fixtures/bom.json`）不触发 `deleted-test-file` 门禁弱化，删除真实可执行测试源码（如示例路径 `test/foo.test.mjs`）仍硬阻断。
-- [ ] C2: 勘察、TOML 单源、审计与策略幂等根治（对应总控 PRD `C1`）：`govern-evergreen.mjs` 对 `jar:`/`classpath:` URI 零 stale 误报；`kit/skills/lib/toml-lite.mjs (new)` 成为 `[section]` 感知 TOML 单源，Rust 虚拟 workspace `Cargo.toml` 不再穿透至 `[workspace.dependencies.*]` 误取依赖版本并正确解析 `rust-toolchain.toml`；`isTestCommandIntent` 与 `profile-sniffer-ci.mjs` 拦截 `--publish`/`--fix`/`--allow-dirty`/`clear-target-dir`/`pip install` 且不以未知脚本覆盖主生态测试命令；`doc-plan.mjs audit` 在 `ok: true && !applicable` 时返回退出码 `0`；`explorationStrategy` 在 `fills=0` 与 `fills=7` 下输出完全一致。
-- [ ] C3: 4 处实证真 Bug 全部闭合（对应总控 PRD `C1`）：`session-orient.mjs:47` 默认 `exitCode === EXIT.FACT`（`3`，非 `undefined`）；`review-pack.mjs:510` 传入 `task`/`headSha`/`baseSha` 后干净收据 `reusedGateReceipt === true` 生效；`profile.mjs:666` 从现行 `AGENTS.md` `行事总纲` 真实提取原则行而非总是落回默认常量；`flow-lifecycle-hooks.mjs:643-661` 非严格态暴露 `govern` 摘要计数与告警而非静默吞错。
-- [ ] C4: Tier 1 防 60 分钟挂起物理防线与 671 逐字注入棘轮落地（对应总控 PRD `C1`）：探索索引与定位器经 `path-intent.mjs:isSensitiveCredentialPath` 默认过滤 `.env`/`.env.toml`/`.env.local` 等凭据文件（保留 `.env.example`）；实盘 4 处无条件 `os.tmpdir()`（`iterate.mjs:272`、`github-client.mjs:57`、`platform-http.mjs:467`、`equip-bootstrap.mjs:294`）完成仓外迁治与 `finally` 清理，Git 仓库运行期不再向下游暴露 `os.tmpdir()` 中间文件；`session-state.mjs` 持久化记录并查询 S1–S2 探索分片完成度；`kit/skills/dev-explore/SKILL.md` 与 `kit/skills/dev-review/SKILL.md` 写入对应红线且满足 `KIT_SKILL_WARN_BYTES` 预算；`scripts/dev/verify-injections.mjs` 与 `scripts/dev/preflight.mjs` 落地实盘 `671` 条（`INJECTIONS.length === 671`）`from -> to` 逐字替换注入数量只降不增棘轮并确立同 PR 换轨注销规则。
-- [ ] C5: 全部触达生产文件严格 `<= 800` 行，运行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/gap-coverage.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/exit-code-parity.mjs`、`node scripts/dev/bench.mjs`、`node scripts/equip.mjs . --check`、`node scripts/compose-agents.mjs . --check`、`node scripts/review.mjs .`、`node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 与 `node scripts/dev/verify-injections.mjs --jobs 4` 全绿。
+- [x] C1: 零依赖 Node 项目与测试夹具误杀根治（对应总控 PRD `C1`）：无依赖 `package.json`（含 `node:test`）不触发 `BLOCKED_ENV_UNAVAILABLE` 且 `worktree-deps` 不创建空依赖挂载，声明任意依赖或损坏 `package.json` 时仍拦截；`static-gates.mjs:detectGateWeakening` 接入 `isExecutableTestSourcePath` 并经 `review-locks.mjs:649-656` 联动校验，删除纯数据夹具（如示例路径 `test/fixtures/bom.json`）不触发 `deleted-test-file` 门禁弱化，删除真实可执行测试源码（如示例路径 `test/foo.test.mjs`）仍硬阻断。
+- [x] C2: 勘察、TOML 单源、审计与策略幂等根治（对应总控 PRD `C1`）：`govern-evergreen.mjs` 对 `jar:`/`classpath:` URI 零 stale 误报；`kit/skills/lib/toml-lite.mjs (new)` 成为 `[section]` 感知 TOML 单源，Rust 虚拟 workspace `Cargo.toml` 不再穿透至 `[workspace.dependencies.*]` 误取依赖版本并正确解析 `rust-toolchain.toml`；`isTestCommandIntent` 与 `profile-sniffer-ci.mjs` 拦截 `--publish`/`--fix`/`--allow-dirty`/`clear-target-dir`/`pip install` 且不以未知脚本覆盖主生态测试命令；`doc-plan.mjs audit` 在 `ok: true && !applicable` 时返回退出码 `0`；`explorationStrategy` 在 `fills=0` 与 `fills=7` 下输出完全一致。
+- [x] C3: 4 处实证真 Bug 全部闭合（对应总控 PRD `C1`）：`session-orient.mjs:47` 默认 `exitCode === EXIT.FACT`（`3`，非 `undefined`）；`review-pack.mjs:510` 传入 `task`/`headSha`/`baseSha` 后干净收据 `reusedGateReceipt === true` 生效；`profile.mjs:666` 从现行 `AGENTS.md` `行事总纲` 真实提取原则行而非总是落回默认常量；`flow-lifecycle-hooks.mjs:643-661` 非严格态暴露 `govern` 摘要计数与告警而非静默吞错。
+- [x] C4: Tier 1 防 60 分钟挂起物理防线与 671 逐字注入棘轮落地（对应总控 PRD `C1`）：探索索引与定位器经 `path-intent.mjs:isSensitiveCredentialPath` 默认过滤 `.env`/`.env.toml`/`.env.local` 等凭据文件（保留 `.env.example`）；实盘 4 处无条件 `os.tmpdir()`（`iterate.mjs:272`、`github-client.mjs:57`、`platform-http.mjs:467`、`equip-bootstrap.mjs:294`）完成仓外迁治与 `finally` 清理，Git 仓库运行期不再向下游暴露 `os.tmpdir()` 中间文件；`session-state.mjs` 持久化记录并查询 S1–S2 探索分片完成度；`kit/skills/dev-explore/SKILL.md` 与 `kit/skills/dev-review/SKILL.md` 写入对应红线且满足 `KIT_SKILL_WARN_BYTES` 预算；`scripts/dev/verify-injections.mjs` 与 `scripts/dev/preflight.mjs` 落地实盘 `671` 条（`INJECTIONS.length === 671`）`from -> to` 逐字替换注入数量只降不增棘轮并确立同 PR 换轨注销规则。
+- [x] C5: 全部触达生产文件严格 `<= 800` 行，运行 `node scripts/equip.mjs .` 后，`node scripts/dev/preflight.mjs`、`node scripts/dev/gap-coverage.mjs`、`node scripts/dev/fixtures.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/exit-code-parity.mjs`、`node scripts/dev/bench.mjs`、`node scripts/equip.mjs . --check`、`node scripts/compose-agents.mjs . --check`、`node scripts/review.mjs .`、`node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .` 与 `node scripts/dev/verify-injections.mjs --jobs 4` 全绿。
 <!-- criteria:end -->
 
 ## 执行步骤
@@ -73,9 +73,9 @@ related_spec: ../specs/261201-nextgen-wave-a-stability-fixes-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`进行中`（已按 Critic R1 完成修订，待 R2 复审与 `approve`）
+- **当前状态**：`已完成 (done)`
 - **待拍板事项**：无
-- **下一步第一件事**：完成规划 PR R2 复审与批准后，通过 `flow.mjs start` 隔离进入 Wave A Red-Green 实现
+- **下一步第一件事**：在隔离工作树执行 `flow.mjs finalize`、提交成对归档文档与代码，并在最终干净 `HEAD` 上执行 `flow.mjs verify --mode gate` 与 `flow.mjs submit`
 
 ## 澄清与补充记录
 
@@ -85,6 +85,17 @@ related_spec: ../specs/261201-nextgen-wave-a-stability-fixes-spec.md
 
 **在合并之前写完，随这次改动一起提交。**
 
-- **实际验证命令与结果**：待实现与验证阶段补齐
-- **文档同步检查**：待归档前核对 `node scripts/equip.mjs . --check` 与 `docs/TDD.md`
+- **实际验证命令与结果**：
+  - `node .agents/skills/dev-edit/scripts/edit-gate.mjs --changed --json`：退出码 0（`blockers: 0`, `SCC = 0`）
+  - `node scripts/dev/preflight.mjs`：退出码 0（0 项失败，46 项读数，逐字注入棘轮 `671/671`、全仓 `<= 800` 行、`SCC = 0`）
+  - `node scripts/dev/gap-coverage.mjs`、`node scripts/dev/cli-parity.mjs`、`node scripts/dev/subcommand-parity.mjs`、`node scripts/dev/exit-code-parity.mjs`：全部退出码 0
+  - `node scripts/dev/fixtures.mjs`：退出码 0（869 项通过 / 0 失败，含 `fixtures-wave-a-stability.mjs` 11/11 正反双向用例）
+  - `node scripts/dev/bench.mjs`：退出码 0（6/6 项在预算内）
+  - `node scripts/dev/e2e-zip-harness.mjs`：退出码 0（Scenarios A–L 全通，包条目 288）
+  - `node scripts/equip.mjs . --check`、`node scripts/compose-agents.mjs . --check`、`node scripts/sync-toc.mjs README.md README.en.md --check`、`node scripts/review.mjs .`、`node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .`：全部退出码 0
+  - `node scripts/dev/verify-injections.mjs --jobs 4`：退出码 0（671/671 条判据全部被抓到）
+- **文档同步检查**：
+  - `node scripts/equip.mjs .` 已同步 `.agents/skills/` 与 `.pf-manifest.json`（含 `toml-lite.mjs`）且 `--check` 通过；
+  - `docs/feature-map.json` 已登记新增模块与夹具，并经 `verify-tools.mjs render` 同步 `docs/architecture-map.html`；
+  - `docs/TDD.md` 已同步登记 `kit/skills/lib/toml-lite.mjs` 与 `scripts/dev/fixtures-wave-a-stability.mjs` 并更新最近更新日期；`AGENTS.md`/`README.md`/`README.en.md` 经 `compose-agents --check`、`preflight`、`sync-toc --check` 与 `govern-audit` 校验一致。
 - **遗留问题**：无

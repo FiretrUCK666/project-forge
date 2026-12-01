@@ -20,6 +20,7 @@ import {
 import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { createExploredEvidence, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
 import { discoverWorkspacePackages, parseAgentsProfile } from '../../lib/profile.mjs'
+import { isSensitiveCredentialPath } from '../../lib/path-intent.mjs'
 import { recordTopicAnchors } from '../../lib/session-state.mjs'
 import { refreshVisualBriefForTopic } from '../../lib/visual-brief.mjs'
 import { TEST_FILE_RE, isTestOrFixtureFile } from '../../lib/static-gates.mjs'
@@ -333,15 +334,18 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
 
   const profile = parseAgentsProfile(root)
   const visibleFiles = scan.files.filter((f) => !isHiddenAgentOrArtifactFile(f.rel))
-  const discovery = discoverWorkspacePackages(root, visibleFiles.map((f) => f.rel))
-  const projectCodeFiles = visibleFiles.filter(isSourceCodeFile)
-  const testFiles = visibleFiles.filter((f) => f.isText && !DOC_OR_DATA_EXT_RE.test(f.name) && TEST_FILE_RE.test(f.rel)).map((f) => f.rel)
-  const { entrypoints, cliEntrypoints } = detectEntrypoints(root, visibleFiles, discovery.packages)
+  const skippedSensitiveCount = scan.files.filter((f) => isSensitiveCredentialPath(f.rel)).length
+  const safeFiles = visibleFiles.filter((f) => !isSensitiveCredentialPath(f.rel))
+  const safeHotspots = hotspots.filter((h) => !isSensitiveCredentialPath(h.file))
+  const discovery = discoverWorkspacePackages(root, safeFiles.map((f) => f.rel))
+  const projectCodeFiles = safeFiles.filter(isSourceCodeFile)
+  const testFiles = safeFiles.filter((f) => f.isText && !DOC_OR_DATA_EXT_RE.test(f.name) && TEST_FILE_RE.test(f.rel)).map((f) => f.rel)
+  const { entrypoints, cliEntrypoints } = detectEntrypoints(root, safeFiles, discovery.packages)
   const contextDocs = discoverContextDocs(root)
   const docs = detectDocsPresence(root, contextDocs)
   const ciRunSteps = extractCiRunSteps(root, readdirSync)
   const taskRunners = extractTaskRunners(root, discovery.packages)
-  const reusableModules = extractReusableModules(visibleFiles)
+  const reusableModules = extractReusableModules(safeFiles)
   const symbolCoverage = summarizeSymbolCoverage(projectCodeFiles.map((f) => f.name))
   let symbolCount = 0
   for (const item of projectCodeFiles.slice(0, 200)) {
@@ -351,11 +355,11 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
     symbolCount += extractSymbols(text, ext).symbols.length
   }
   const featureMap = buildFeatureMap(root, entrypoints, testFiles, profile, taskRunners, discovery.packages, projectCodeFiles)
-  const businessFlows = buildBusinessFlows(root, visibleFiles, entrypoints, cliEntrypoints)
+  const businessFlows = buildBusinessFlows(root, safeFiles, entrypoints, cliEntrypoints)
   const preferredVerifyCommands = buildPreferredVerifyCommands(profile, ciRunSteps, taskRunners, discovery.packages)
   const focusAgents = focusRel && existsSync(join(root, focusRel, 'AGENTS.md')) ? `${focusRel}/AGENTS.md` : null
   const focusFiles = focusRel
-    ? visibleFiles.filter((f) => f.rel === focusRel || f.rel.startsWith(`${focusRel}/`)).map((f) => f.rel).slice(0, 80)
+    ? safeFiles.filter((f) => f.rel === focusRel || f.rel.startsWith(`${focusRel}/`)).map((f) => f.rel).slice(0, 80)
     : []
 
   const map = {
@@ -369,6 +373,7 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
     focusFiles,
     truncated: scan.truncated,
     totalFiles: scan.files.length,
+    skippedSensitiveCount,
     textFileCount: scan.files.filter((f) => f.isText).length,
     codeFileCount: projectCodeFiles.length,
     testFileCount: testFiles.length,
@@ -401,9 +406,9 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
     docIndex: contextDocs.contextIndex,
     docLocateHint: contextDocs.docLocateHints[0] ?? 'node .agents/skills/dev-explore/scripts/doc-locate.mjs --query "<关键词>"',
     docLocateHints: contextDocs.docLocateHints,
-    hotspots,
+    hotspots: safeHotspots,
   }
-  const featureTopology = inferLayer1Topology(root, visibleFiles, featureMap, businessFlows.flows, discovery.packages)
+  const featureTopology = inferLayer1Topology(root, safeFiles, featureMap, businessFlows.flows, discovery.packages)
   const allCodeFiles = projectCodeFiles.map((f) => f.rel)
   const featureClusterQuota = featureMap.clusterQuota ?? null
   Object.defineProperties(map, {
@@ -512,7 +517,7 @@ async function main(argv) {
         ...(map.cliEntrypoints ?? []).map((e) => (typeof e === 'string' ? e : e?.file ?? e?.path)).filter(Boolean),
         ...(map.hotspots ?? []).map((h) => (typeof h === 'string' ? h : h?.file ?? h?.path)).filter(Boolean),
       ].map((p) => posixPath(String(p)))
-      const verifiedAnchors = [...new Set(candidates)].filter((p) => existsSync(join(map.root, p))).slice(0, 12)
+      const verifiedAnchors = [...new Set(candidates)].filter((p) => !isSensitiveCredentialPath(p) && existsSync(join(map.root, p))).slice(0, 12)
       if (verifiedAnchors.length > 0) {
         recordTopicAnchors(roots.mainRoot, { topic: cli.opts.topic, anchors: verifiedAnchors })
         try { refreshVisualBriefForTopic({ mainRoot: roots.mainRoot, workRoot: map.root, topicId: cli.opts.topic, anchors: verifiedAnchors }) } catch { /* non-fatal */ }

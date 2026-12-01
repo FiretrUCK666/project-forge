@@ -378,7 +378,9 @@ async function main(argv = process.argv.slice(2)) {
       const ctx = await prepareReviewTargetContext(roots, opts, { syncSlot: false })
       if (ctx.earlyExitCode !== undefined) return ctx.earlyExitCode
       const parity = checkDocCodeParity(ctx.reviewRoot, mainRoot, ctx.diff, ctx.effectiveProfile, ctx.task)
-      const gateWeakenedHits = collectGateWeakeningHits(ctx.reviewRoot, ctx.diff)
+      const gateWeakenedHits = collectGateWeakeningHits(ctx.reviewRoot, ctx.diff, {
+        task: ctx.task, headSha: ctx.headSha, baseSha: ctx.task?.baseSha ?? ctx.baseRef ?? null, devProfile: ctx.effectiveProfile,
+      })
       const evidence = ctx.task?.taskId ? readVerificationEvidence(roots.gitDir, ctx.task.taskId) : null
       const receipt = readReceipt(resolveEmpiricalReceiptPath({ gitDir: roots.gitDir, mode: ctx.mode, task: ctx.task, prNo: ctx.prNo, reviewRoot: ctx.reviewRoot, baseRef: ctx.baseRef }))
       const behavioralGate = assessBehavioralGate({
@@ -500,14 +502,18 @@ async function main(argv = process.argv.slice(2)) {
       : []
     const criteria = parseAcceptanceCriteria(reviewRoot, mainRoot, task)
     const hrHits = collectHighRiskHits(diff, effectiveProfile)
-    const gateWeakenedHits = collectGateWeakeningHits(reviewRoot, diff)
+    const gateWeakenedHits = collectGateWeakeningHits(reviewRoot, diff, {
+      task, headSha, baseSha: task?.baseSha ?? baseRef ?? null, devProfile: effectiveProfile,
+    })
 
     const evidence = task?.taskId ? readVerificationEvidence(roots.gitDir, task.taskId) : null
     const receipt = readReceipt(resolveEmpiricalReceiptPath({ gitDir: roots.gitDir, mode, task, prNo, reviewRoot, baseRef }))
     const behavioralGate = assessBehavioralGate({
       diff, devProfile: effectiveProfile, task, headSha, gateWeakenedHits, parity, untrustedAdvisories, evidence, receipt, reviewRoot,
     })
-    const structuralGate = assessStructuralGate({ reviewRoot, mainRoot, diff, devProfile: effectiveProfile, parity })
+    const structuralGate = assessStructuralGate({
+      reviewRoot, mainRoot, diff, devProfile: effectiveProfile, parity, task, headSha, baseSha: task?.baseSha ?? baseRef ?? null,
+    })
     const doorAssessment = assessDoor({
       reviewRoot, mainRoot, diff, devProfile: effectiveProfile, hrHits, parity, task, gateWeakenedHits,
     })

@@ -663,7 +663,7 @@ export function readAgentsPrincipleLines(mainRoot) {
   const { regions, lines } = scanManagedMarkers(raw)
   const reg = regions.find((r) => r.id === '行事总纲')
   if (!reg) return [`- ${DAY1_PREMISE_INSTRUCTION}`]
-  const picked = lines.slice(reg.start + 1, reg.end).map((l) => l.trim()).filter((l) => /^-\s*\*\*(?:四条准则与高维认知|先例与反证研究)\*\*/.test(l))
+  const picked = lines.slice(reg.start + 1, reg.end).map((l) => l.trim()).filter((l) => /^-\s*\*\*(?:准则|信任倒金字塔|改前改后|四条准则与高维认知|先例与反证研究)\*\*/.test(l))
   return picked.length > 0 ? picked : [`- ${DAY1_PREMISE_INSTRUCTION}`]
 }
 

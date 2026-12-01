@@ -8,7 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { getLangProfile } from './ecosystem-registry.mjs'
+import { getLangProfile, isExecutableTestSourcePath } from './ecosystem-registry.mjs'
 import { verifyArchitectureMapHeader } from './feature-map-graph.mjs'
 import { CODE_EXT_RE, matchGlob } from './git-core.mjs'
 import { gitRun, gitRunBuffer, posixPath, readTextSafe, unescapeGitPath } from './git.mjs'
@@ -22,7 +22,7 @@ import {
 export {
   CODE_EXT_RE, EXCUSE_COMMENT_RE, EXCUSE_HACK_RE, EXCUSE_TEMP_RE, FIXTURE_FILE_RE, ISSUE_REF_RE,
   JUSTIFICATION_ANCHOR_RE, NEAR_LIMIT_LINES, RUST_ALLOW_RE, TEST_FILE_RE, TEST_PATH_CORE_SOURCE,
-  TOMBSTONE_COMMENT_RE, TOMBSTONE_DATE_RE, evaluateFileHygiene, isTestOrFixtureFile, matchGlob, scanStructuralHygiene,
+  TOMBSTONE_COMMENT_RE, TOMBSTONE_DATE_RE, evaluateFileHygiene, isExecutableTestSourcePath, isTestOrFixtureFile, matchGlob, scanStructuralHygiene,
 }
 import {
   computePatchRawDigest, getCachedCommitDiff, getCachedEntriesDiffText, parseRawAndUnifiedDiff,
@@ -528,7 +528,7 @@ export function detectGateWeakeningInEntry({ file, status, added = [], removed =
   const rel = posixPath(file)
   if (!rel || /\.mdx?$|\.txt$/i.test(rel)) return hits
   const ext = rel.split('.').pop()?.toLowerCase() ?? ''
-  const isTest = TEST_FILE_RE.test(rel)
+  const isTest = isExecutableTestSourcePath(rel)
   const isWorkflow = GATE_WORKFLOW_FILE_RE.test(rel)
   const isScriptOrCi = GATE_SHELL_OR_SCRIPT_RE.test(rel)
   const isRegexLine = (l) => /^\s*(?:(?:export\s+)?(?:const|let|var)|if|else\s+if|return|\|\||&&|\?|:)\b.*\/[^/]+\//.test(l)

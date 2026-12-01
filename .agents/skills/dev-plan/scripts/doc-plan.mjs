@@ -399,7 +399,7 @@ async function main(argv) {
           // 零目标不折成通过：一份都没查却报「全部通过」，读的人会以为审过了。
           const headline = batch.applicable
             ? `${batch.ok ? '全部通过' : `${batch.failedCount} 份失败`}`
-            : describeAuditNotApplicable(batch.auditOutcome, { scope: batch.scope, preservedCount: batch.preservedCount })
+            : `${describeAuditNotApplicable(batch.auditOutcome, { scope: batch.scope, preservedCount: batch.preservedCount })} (applicable: false)`
           process.stdout.write(`仓库工程文档审计（${batch.scope}，共 ${batch.auditedCount} 份）：${headline}\n`)
           for (const r of batch.results) {
             process.stdout.write(`- ${r.file} (${r.docType}): ${r.ok ? '通过' : `失败 (${r.errors.length})`}\n`)
@@ -409,7 +409,7 @@ async function main(argv) {
             process.stdout.write(`- ${e.file}：${e.message}\n`)
           }
         }
-        return batch.ok && batch.applicable ? 0 : 1
+        return batch.ok ? EXIT.OK : EXIT.ACTION
       }
       const { root: auditRoot, file: auditTarget } = resolveDocWorkRoot(repoRoot, mainRoot, target)
       const res = auditDoc({ repoRoot: auditRoot, file: auditTarget })

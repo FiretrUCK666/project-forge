@@ -335,7 +335,7 @@ export async function handleFinalize(opts, roots) {
     taskId, finalized: true, finalizedHead: currentHead,
     prdFile: ledger.prdFile, archivedPrdFile: ledger.archivedPrdFile, archivedMasterPrd: archivedGroup.archivedMasterPrd ?? null,
     specFile: ledger.specFile, todoFile: ledger.todoFile,
-    archivedDocs: archivedGroup.moved, coupledSyncWarnings, ...(preCheck.warnings.length ? { lifecycleWarnings: preCheck.warnings } : {}), ...(briefHook.visualBrief ? { visualBrief: briefHook.visualBrief } : {}), ...(briefHook.showUserNotice ? { showUserNotice: briefHook.showUserNotice } : {}), ...parity,
+    archivedDocs: archivedGroup.moved, coupledSyncWarnings, ...(governHook.governSummary ? { governSummary: governHook.governSummary } : {}), ...(governHook.governWarnings?.length ? { governWarnings: governHook.governWarnings } : {}), ...(preCheck.warnings.length ? { lifecycleWarnings: preCheck.warnings } : {}), ...(briefHook.visualBrief ? { visualBrief: briefHook.visualBrief } : {}), ...(briefHook.showUserNotice ? { showUserNotice: briefHook.showUserNotice } : {}), ...parity,
   }
   const wtFlag = ledger.worktreePath ? ` -C "${ledger.worktreePath}"` : ''
   const firstVerifyMode = resolveFirstVerifyMode(parseAgentsProfile(implRoot), ledger)

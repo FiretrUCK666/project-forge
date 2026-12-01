@@ -387,6 +387,13 @@ export function isTestOrFixtureFile(relPath) {
   return isTestFilePath(relPath, { includeFixtures: true })
 }
 
+/** 单源判定路径是否为可执行测试源码（排除数据夹具目录与 JSON/YAML/TOML/CSV/SQL/XML/SNAP 等非可执行数据文件）。 */
+export function isExecutableTestSourcePath(relPath) {
+  const p = normPosix(relPath)
+  if (!p) return false
+  return isTestFilePath(p) && CODE_EXT_RE.test(p) && !FIXTURE_FILE_RE.test(p)
+}
+
 /** 按扩展名、生态 ID 或语言族查询能力档案（未知语言返回 `null`）。 */
 export function getLangProfile(extOrLang) {
   const key = String(extOrLang ?? '').trim().toLowerCase().replace(/^\./, '')

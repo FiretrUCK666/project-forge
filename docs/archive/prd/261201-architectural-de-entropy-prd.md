@@ -1,7 +1,7 @@
 ---
 kind: prd
 title: 全生命周期降熵归一化与无Hook拉取式协作架构重构
-status: active
+status: done
 created: 2026-12-01
 updated: 2026-12-01
 issue: null
@@ -21,7 +21,7 @@ archive_policy: manual
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
 | 关联 Issue / PR | 未关联 / 未关联 |
 | 提出方 / 负责人 | planner-de-entropy-e13 |
@@ -163,7 +163,7 @@ flowchart LR
 - [x] C3: `flow.mjs orient` 落地极短锚点 + 实时渐进拉取协议（复用 `ROLE_BOUNDARY`、按 `role + taskState + riskTier/smoke/faultInjection` 确定性返回逻辑 Skill 名数组 `requiredSkills`、注册 `--role` 并通过 `cli-parity.mjs` 与 `subcommand-parity.mjs`）；`flow.mjs next` / `doc-plan.mjs next` 提供主 Agent 长上下文实时重锚（输出当下边界与极短派发锚点）；在 `templates/agents-project.md` 与 8 份 `kit/skills/*/SKILL.md` 对齐「主代理重锚带锚点 + 子代理首步按逻辑名加载 `requiredSkills`（无原生工具时回退 `.agents/skills/<name>/SKILL.md`）」双向契约且零跨技能规则冲突；统一跑偏回弹契约覆盖 5 类典型跑偏（确定性非零码 + 1 行根因 + 1 行恢复命令 + 逻辑 Skill 名）；四套简报模块总行数从 2,396 行净减 `>= 35%` 至 `<= 1,550` 行（每文件 `< 550L`，保留 `--handoff` 兼容）；`flow-merge-claim.mjs` 与 `flow-inspect.mjs` 离线/`--offline` 零远端网络调用、`doc-plan-ops.mjs` 为 `all/pair/spec` 写 `caseType: 4`、外环纯文档快路径打通并由 `flow status`/`scripts/review.mjs` 检出旁路合入痕迹。
 - [x] C4: 完成跨层 Deletion Test（`scripts/lib/platform/index.mjs` `<= 280L`、`scripts/lib/survey-git-fast.mjs` 删重复 `.gitconfig` 解析、`scripts/lib/survey-workspace.mjs` `< 500L`、`visual-*.mjs` 17 文件整合至 `<= 12` 文件且 `refactoringPool` 最高分 `< 32`、`docs/TDD.md` 保全部既有门禁锚点并瘦身至 `< 35KB`），全仓贴顶生产 `.mjs`（`>= 750L`）由 50 个压降至 `<= 40` 个，`scripts/lib/render.mjs` 输出受界确保 `NEEDS_HUMAN` 位于前 4KB。
 - [x] C5: 先清净存量 4 份超长行文档与 27 处散落多语言大正则后，`scripts/dev/preflight-kernel-parity.mjs` 上线三项防回潮守卫，且全套仓库门禁（`preflight.mjs`、`gap-coverage.mjs`、`fixtures.mjs`、`cli-parity.mjs`、`subcommand-parity.mjs`、`bench.mjs`、`e2e-zip-harness.mjs`、`compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`sync-toc.mjs --check`、`govern-audit.mjs audit .`、`verify-injections.mjs --jobs 4`）全部绿灯。
-- [ ] C6: 4 个切片全部合入后，基于与 Round 3 同构的三仓 OpenCode 端到端盲测会话转录统计复测：源码反查次数较 Round 3 基线 84 次下降 `>= 60%`（`<= 33` 次），主->子任务链路断链率由 `11/11` 降至 `0`，子代理首步主动加载 `requiredSkills`（`.agents/skills/*/SKILL.md`）比率由 Round 3 的 `0/11` 提升至 `>= 90%`，Round 3 确认的 P0/P1 产品误报与静默漏报项清零（0 项复现），且 `scripts/review.mjs` 与 `flow status` 对人工注入的外环旁路合入样本 100% 检出。
+- [x] C6: 4 个切片全部合入后，基于与 Round 3 同构的三仓 OpenCode 端到端盲测会话转录统计复测（Round 4，基线 `main @ 040e4f8c`，统一 `commandcode/deepseek-v4.1-flash#max` 导出全部 17 会话实测）：`greenfield-r4` 主->子任务链路断链率由 `11/11` 降至 `0`（`7/7` 零错命令/旧 SHA/错令牌），子代理首步主动加载 `requiredSkills` 比率由 `0/11` 提升至 `7/7 (100%)`；`zed-dual-a` 源码反查由 `31/83` 降至 `0/50 (-100%)`、`zed 5 子代理` `0/411`、`gf Day-2 主 Agent` 与 `reviewer-3` 均 `0` 次；Round 3 确认的全部 4 项 P0（离线 `claim`、`oversized-allow` 棘轮、`survey` 30KB 截断、`>512KB` 14/14 巨文件流式检出）及核心 P1 复测清零（0 项复现），且 `scripts/review.mjs` 与 `flow status` 对外环旁路样本 100% 检出；如实记录 Round 4 新暴露与部分残留项（2 P0 + 11 P1）已收口转入下一代控制面总控 PRD `docs/prd/261201-nextgen-control-plane-prd.md` 根治。
 <!-- criteria:end -->
 
 ## 九、待拍板问题

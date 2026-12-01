@@ -1,9 +1,9 @@
 ---
 kind: todo
 title: Wave B 单源企业适配层、ACI/CommandSpec 底座与三生命周期异步认领
-status: draft
+status: active
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 issue: null
 pr: null
 branch: feat/nextgen-wave-b-adapter-aci-core
@@ -23,8 +23,8 @@ related_spec: ../specs/261201-nextgen-wave-b-adapter-aci-core-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
-| 建单 / 更新 | `2026-12-01` / `2026-12-01` |
+| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 建单 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / 基线 | `feat/nextgen-wave-b-adapter-aci-core` @ `040e4f8` |
 | 任务编号 | `nextgen-wave-b-adapter-aci-core` |
 | 负责人 / 审批 | planner-nextgen-e14 / `false` |
@@ -73,7 +73,7 @@ related_spec: ../specs/261201-nextgen-wave-b-adapter-aci-core-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`草稿 (draft)`（已按 Critic R1 完成修订，待 R2 复审与 `approve`）
+- **当前状态**：`进行中`（已按 Critic R1 完成修订，待 R2 复审与 `approve`）
 - **待拍板事项**：无
 - **下一步第一件事**：Wave A 合入主干后基于最新 `main` 启动 Wave B 实施工作树
 

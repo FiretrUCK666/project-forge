@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: Wave C2 薄路由 Guard、自包含快照、强模型直通与 Plan-Only 统一前门
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
@@ -10,9 +10,9 @@ pr: null
 branch: feat/nextgen-wave-c2-ergonomics-guard-handoff
 owner: planner-nextgen-e14
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: "rejected (reviewer=critic-nextgen-e14-r2, round=1, sha=95285486c55f, summary=R1 退回（3 blocker + 1 major）：fixtures-wave-c2-ergonomics.mjs 命中过程名门禁 token c2；guard-check.mjs 与两份新模板撞毁 scanDeadProdLibModules/checkOrphanScripts/checkLinks/checkEquip；新增 flow ship 与改模板漏列 subcommand-meta.mjs、dev-flow/SKILL.md、AGENTS.md、profile.mjs、collab-render.mjs；scripts/zip.mjs 需明示薄重导出保 release.yml:206 兼容。)"
+plan_critique: "passed (reviewer=critic-nextgen-e14-r3, round=2, sha=d47444c85fc9, summary=R2 复核通过：F1（fixtures-guard-ergonomics-handoff.mjs 0 命中 PROCESS_ARTIFACT_FILENAME_RE）、F2（pf-run.mjs 迁入 kit/skills/pf-run.mjs 并核验 equip.mjs:243 与 collectManagedDirExtras 兼容，与 flow guard 共消费 guard-check.mjs 保 inDegree >= 2，templates/githooks-pre-commit.sh 于两篇参考文档字面引用过 checkLinks）、F3（subcommand-meta/dev-flow SKILL/AGENTS/profile/collab-render 5 个硬联动文件齐全）与 F4（scripts/zip.mjs 保留薄重导出保 release.yml:206 等调用方零破坏）均已实盘闭合。)"
 related_prd: ../prd/261201-nextgen-control-plane-prd.md
 related_todo: ../todo/261201-nextgen-wave-c2-ergonomics-guard-handoff-todo.md
 high_risk_paths: [kit/, scripts/lib/, templates/, SKILL.md, AGENTS.md]
@@ -27,13 +27,13 @@ scope_files: [kit/skills/pf-run.mjs, templates/githooks-pre-commit.sh, kit/skill
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（薄路由 `pf-run.mjs`+零宿主 `guard`、`.githooks/pre-commit`、自包含快照、`flow ship`/双态领养/Plan-Only 统一前门与自适应门禁；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / Issue / PR | `feat/nextgen-wave-c2-ergonomics-guard-handoff` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R1 -> 修订待 R2 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B、Wave C1，认领总控 PRD `C5`） |
-| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/todo/261201-nextgen-wave-c2-ergonomics-guard-handoff-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-c2-ergonomics-guard-handoff-todo.md` |
 
 - **变更一句话**：在套件内前移落盘薄路由 `kit/skills/pf-run.mjs (new)`（经标准 `kit/skills/**` 清单同步为 `.agents/skills/pf-run.mjs (new)`，含零宿主 `guard` 与 vendored 转发）+ 精确 `.githooks/pre-commit`（经真实安装器 `scripts/lib/equip-bootstrap.mjs:578` `installGitHooks` 装配并在 `references/version-control.md`/`references/collaboration.md` 字面引用过 `checkLinks`），下沉自包含 `kit/skills/lib/snapshot-zip.mjs (new)` 并保留 `scripts/zip.mjs` 为薄重导出代理保 `release.yml:206` 兼容，上线幂等 `flow ship`、`flow guard`（同步 `subcommand-meta.mjs`/`kit/skills/dev-flow/SKILL.md`）、双态 `--use-current-workspace`、低风险分支直通、原生委托与统一 `profile.mjs` `max-file-lines`、条件双镜头、精细停滞熔断、PR 授权审计块（`collab-render.mjs`）、`flow start --delivery plan-only` 与 `flow start --issue N --with-orient` 统一前门。
 

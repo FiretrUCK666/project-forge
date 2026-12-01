@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: Wave D 外部运行时解耦、遥测提案、删警察与语义故障矩阵收口
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
@@ -10,9 +10,9 @@ pr: null
 branch: feat/nextgen-wave-d-thin-runtime-telemetry-ci
 owner: planner-nextgen-e14
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: "rejected (reviewer=critic-nextgen-e14-r2, round=2, sha=9eb8e138bddc, summary=R2 退回（R1 F1-F4 已全部闭合，但复核修订面发现 2 blocker + 1 major）：templates/ci-gitlab.yml 与 equip-ci.mjs 必撞毁 checkPlatformLock 与 checkLinks；user-preferences.mjs 无生产调用方必撞毁 scanDeadProdLibModules 与 checkOrphanScripts；verify-injections.mjs 退场未对齐 fixtures-gate-runtime/fixtures-perf-budget/RELEASING.md。)"
+plan_critique: "passed (reviewer=critic-nextgen-e14-r3, round=3, sha=c5314248cf3d, summary=R3 复核通过：F5（pf-run.mjs 统一为 kit/skills/pf-run.mjs，preflight-suite.mjs:415-433 精准扩展 MULTI_FORGE_CORE_RE 放行多平台 CI 模板/脚本/参考文档并在 references/publish.md 与 remote-github.md 字面引用两模板过 checkLinks）、F6（user-preferences.mjs 接入 cli-envelope.mjs 与 flow-batch.mjs 保 inDegree >= 2 过 scanDeadProdLibModules 与 checkOrphanScripts）与 F7（保留 verify-injections.mjs 语义故障矩阵入口并同步 fixtures-gate-runtime/fixtures-perf-budget/RELEASING.md，无多余 .gitattributes 条目）均已实盘闭合。)"
 related_prd: ../prd/261201-nextgen-control-plane-prd.md
 related_todo: ../todo/261201-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md
 high_risk_paths: [kit/, scripts/lib/, templates/, SKILL.md, AGENTS.md, .gitattributes, .github/workflows/, scripts/dev/preflight.mjs]
@@ -27,13 +27,13 @@ scope_files: [scripts/lib/equip-runtime.mjs, kit/skills/pf-run.mjs, templates/ci
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（升级外部锁版本运行时与自举分轨、多语 `SCC=0`、遥测提案、迁自检后删除警察与 671 条逐字注入收敛、零宿主名文档配方与全仓文档对齐；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / Issue / PR | `feat/nextgen-wave-d-thin-runtime-telemetry-ci` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R2 -> 修订待 R3 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B、Wave C1、Wave C2 全部合入，认领总控 PRD `C6`、`C7` 并为合入后 `C8` 做好分支真包验真） |
-| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/todo/261201-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md` |
 
 - **变更一句话**：升级 Wave C2 落盘的 `kit/skills/pf-run.mjs (new)` 叠加 3 级外部锁版本运行时定位（外部目标仓默认 `thin-runtime` ~150–300L 侵入、本仓自举锁定 `vendored` 镜像保 `equip.mjs . --check` 全绿、保留 `--vendor` 兜底）；反哺多语 `import-graph` `SCC=0` 守卫；落地 `govern-retro` 手术级 `adapter.json` Diff 提案与 `rejected-findings.json`、多平台 CI（在 `preflight-suite.mjs:415-433` 精准扩展 `MULTI_FORGE_CORE_RE` 并在 `references/publish.md`/`references/remote-github.md` 字面引用过 `checkLinks`）、白名单 `preferences.md`（真实接入 `cli-envelope.mjs` 与 `flow-batch.mjs` 保 `inDegree >= 2`）、`release-prep` 适配、入可达链的维护者离线 Eval；先迁 `auditSkillDocsAndNextSteps` 入 `preflight-command-spec.mjs (new)` 再整删 `cli-parity.mjs`/`subcommand-parity.mjs`（同步 `preflight-suite.mjs` 与全部 9 份导入夹具）；保留 `scripts/dev/verify-injections.mjs` 为语义级故障矩阵入口（对齐 `fixtures-gate-runtime.mjs:28`/`fixtures-perf-budget.mjs:70`/`RELEASING.md:84`）并将实盘 **671** 条逐字注入收敛为三大契约/语义矩阵（同步 `check.yml:125-175`/`preflight-suite.mjs:301-303`/`AGENTS.md`/`CONTRIBUTING.md:127`）；并在面向人协作文档零厂商宿主名补充原生多代理与个人 `pf-run.mjs guard` 协同配方。
 

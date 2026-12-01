@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: Wave C1 Visual 翻转、官僚正则清退、结构防腐与全仓 CLI 收口
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
@@ -10,9 +10,9 @@ pr: null
 branch: feat/nextgen-wave-c1-visual-debloat-contracts
 owner: planner-nextgen-e14
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: "rejected (reviewer=critic-nextgen-e14-r2, round=1, sha=3afc61c26f7a, summary=R1 退回（3 blocker + 1 major）：fixtures-wave-c1-debloat.mjs 命中过程名门禁 token c1；取消 architecture-map.html 漏改母版 templates/agents-project.md、docs/feature-map.json、references/survey.md 及强断言夹具；裁撤/迁移漏列 ~25+ 份静态导入既有夹具与 test-shared/fixtures-helpers；800L 纯数据表豁免漏改 preflight-suite.mjs:570。)"
+plan_critique: "passed (reviewer=critic-nextgen-e14-r3, round=2, sha=b3f187fbdd2a, summary=R2 复核通过：F1（fixtures-visual-debloat-contracts.mjs 0 命中 PROCESS_ARTIFACT_FILENAME_RE）、F2（取消入库 docs/architecture-map.html 全仓 41/41 含 5 处关键真源齐全）、F3（74 份 scripts/dev 夹具/注入全量覆盖，迁保非正则导出入 doc-snapshot.mjs 后整删 doc-substantive 与 issue-quality 防 0 入度僵尸）与 F4（preflight-suite.mjs:570 与 preflight-kernel-parity.mjs:307 双处同步 800L 豁免）均已实盘闭合。)"
 related_prd: ../prd/261201-nextgen-control-plane-prd.md
 related_todo: ../todo/261201-nextgen-wave-c1-visual-debloat-contracts-todo.md
 high_risk_paths: [kit/, scripts/lib/, AGENTS.md, .gitattributes, scripts/dev/preflight.mjs]
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/visual-viewmodel.mjs, kit/skills/lib/visual-html.mj
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（Visual 架构翻转、取消入库 HTML、官僚正则清退、`worktree-deps` 迁移、结构防腐与全仓 12+1 CLI 迁移；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / Issue / PR | `feat/nextgen-wave-c1-visual-debloat-contracts` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R1 -> 修订待 R2 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B，认领总控 PRD `C4`） |
-| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/todo/261201-nextgen-wave-c1-visual-debloat-contracts-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-c1-visual-debloat-contracts-todo.md` |
 
 - **变更一句话**：将 17 文件 / 8,601L Visual 层翻转为 `<= 5` 文件 / `<= 1,800L` 单向只读 `VisualViewModel v1` 并彻底清净全仓对入库 `docs/architecture-map.html` 的耦合；清退 5 类官僚正则与空壳测试生成（妥善迁移 `PLACEHOLDER_TEXT_RE` 等非正则导出）；将 `worktree-deps.mjs` 迁入 `kit/skills/lib/` 并对齐全部调用方；开闸 `Plumbing -> Porcelain = 0` 等结构防腐门禁并完成剩余全部 10 `ENTRY_SPECS` + `scripts/handoff.mjs` 向 `CommandSpec` 迁移及 75 存量码收口。
 

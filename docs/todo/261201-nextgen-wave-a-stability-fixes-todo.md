@@ -1,9 +1,9 @@
 ---
 kind: todo
 title: Wave A 零返工独立止血、TOML 单源与长时挂起物理防线
-status: draft
+status: active
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 issue: null
 pr: null
 branch: feat/nextgen-wave-a-stability-fixes
@@ -23,8 +23,8 @@ related_spec: ../specs/261201-nextgen-wave-a-stability-fixes-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
-| 建单 / 更新 | `2026-12-01` / `2026-12-01` |
+| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 建单 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / 基线 | `feat/nextgen-wave-a-stability-fixes` @ `040e4f8` |
 | 任务编号 | `nextgen-wave-a-stability-fixes` |
 | 负责人 / 审批 | planner-nextgen-e14 / `false` |
@@ -73,7 +73,7 @@ related_spec: ../specs/261201-nextgen-wave-a-stability-fixes-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`草稿 (draft)`（已按 Critic R1 完成修订，待 R2 复审与 `approve`）
+- **当前状态**：`进行中`（已按 Critic R1 完成修订，待 R2 复审与 `approve`）
 - **待拍板事项**：无
 - **下一步第一件事**：完成规划 PR R2 复审与批准后，通过 `flow.mjs start` 隔离进入 Wave A Red-Green 实现
 

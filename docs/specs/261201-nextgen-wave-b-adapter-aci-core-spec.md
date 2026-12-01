@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: Wave B 单源企业适配层、ACI/CommandSpec 底座与三生命周期异步认领
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
@@ -10,9 +10,9 @@ pr: null
 branch: feat/nextgen-wave-b-adapter-aci-core
 owner: planner-nextgen-e14
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
-plan_critique: "rejected (reviewer=critic-nextgen-e14-r2, round=2, sha=37a07ff750b7, summary=R2 退回（R1 F1-F4 已全部闭合，但复核修订面发现 1 blocker + 1 major）：ci-manifest-parser.mjs 支持 GitLab 解析必撞毁 preflight-suite.mjs:415 checkPlatformLock（未列 preflight-suite.mjs 入 scope_files）；3->1 薄转发交接器未声明保活生产入度以防撞毁 scanDeadProdLibModules。)"
+plan_critique: "passed (reviewer=critic-nextgen-e14-r3, round=3, sha=810c7e042414, summary=R3 复核通过：F5（preflight-suite.mjs 入 scope_files 且 795L 单行扩展第 415 行 MULTI_FORGE_CORE_RE 精准放行 ci-manifest-parser.mjs 过 checkPlatformLock）与 F6（handoff-package/plan-next/context-brief 保留生产入口薄转发保 inDegree >= 1 且 DAG 无环过 scanDeadProdLibModules）均已在源码实盘层面彻底闭合，doc-plan audit 与文件名门禁全绿。)"
 related_prd: ../prd/261201-nextgen-control-plane-prd.md
 related_todo: ../todo/261201-nextgen-wave-b-adapter-aci-core-todo.md
 high_risk_paths: [kit/, scripts/lib/, templates/, AGENTS.md, scripts/dev/preflight.mjs]
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/repo-adapter.mjs, kit/skills/lib/cli-envelope.mjs, 
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（企业配置单源、Schema 归一化、单源 `CommandSpec`+`emitBlock()`、Swarm 锚点与三生命周期异步认领核心；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / Issue / PR | `feat/nextgen-wave-b-adapter-aci-core` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R2 -> 修订待 R3 复审)` |
 | 规划态 | `autonomous`（前置依赖 `nextgen-wave-a-stability-fixes`，认领总控 PRD `C2`、`C3`） |
-| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/todo/261201-nextgen-wave-b-adapter-aci-core-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-b-adapter-aci-core-todo.md` |
 
 - **变更一句话**：收窄 `scripts/lib/protocol.mjs:111` 排雷 `.project-forge`、落地复用 `profile.mjs` 的单源 `resolveRepoAdapter()`（绝不强压 `AGENTS.md`）与 `protocol.mjs` 单口 manifest 归一化、建成 `cli-envelope.mjs (new)` + `command-spec.mjs (new)` + 闭集 `emitBlock()` 底座（先迁 `flow.mjs` + `review-pack.mjs` 并同步适配 `cli-parity.mjs`/`subcommand-parity.mjs`）、收口交接器/YAML/状态域/指纹并新增 Swarm 锚点与独立 clone 水合，同时彻底落地三生命周期分离（同步全部 4 生产文件与 3 夹具/注入文件）与多人跨时区异步认领闭环（根治 R4 `P1-2`/`P1-6`/`P1-7`/`P1-8`/`P1-11`）。
 

@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: Wave A 零返工独立止血、TOML 单源与长时挂起物理防线
-status: draft
+status: approved
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
@@ -10,7 +10,7 @@ pr: null
 branch: feat/nextgen-wave-a-stability-fixes
 owner: planner-nextgen-e14
 plan_mode: autonomous
-approved: false
+approved: true
 implemented: false
 plan_critique: "passed (reviewer=critic-nextgen-e14-r2, round=2, sha=7bccf6755797, summary=R2 通过：R1 全部 1 blocker + 2 major（F1-F3）实证闭合——逐字注入棘轮校准为实盘 671、实盘 4 处无条件 os.tmpdir() 路径精确无遗漏、直抽 toml-lite.mjs 零返工、scope_files 与 P0-2 经 static-gates 联动机理准确且全部行号与 >=740L 预算核验通过。)"
 related_prd: ../prd/261201-nextgen-control-plane-prd.md
@@ -27,13 +27,13 @@ scope_files: [kit/skills/lib/toml-lite.mjs, kit/skills/lib/evidence-substance.mj
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（涉及 `kit/`、`scripts/lib/` 与 `scripts/dev/preflight.mjs` 高风险路径、门禁边界与零返工止血；未 `approved` 前不编码） |
-| 创建 / 更新 | `2026-12-01` / `2026-12-01` |
+| 创建 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / Issue / PR | `feat/nextgen-wave-a-stability-fixes` / 未关联 / 未关联 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R1 -> 修订待 R2 复审)` |
 | 规划态 | `autonomous`（前置依赖为空，认领总控 PRD `C1`） |
-| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/todo/261201-nextgen-wave-a-stability-fixes-todo.md` |
+| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-a-stability-fixes-todo.md` |
 
 - **变更一句话**：在零返工前提下一次性根治 Round 4 遗留的 7 项独立硬缺陷（`P0-1`、`P0-2`、`P1-1`、`P1-3` 直抽 `kit/skills/lib/toml-lite.mjs (new)`、`P1-4`、`P1-9`、`P1-10`）、4 处源码实证真 Bug、后台 60 分钟挂起物理隐患（含 4 处实盘无条件 `os.tmpdir()` 治理），并施加实盘 **671** 条逐字替换注入数量棘轮与同 PR 注销规则。
 

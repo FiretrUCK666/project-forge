@@ -1,7 +1,7 @@
 ---
 kind: prd
 title: 下一代确定性工程控制面与企业零迁移架构演进
-status: draft
+status: active
 created: 2026-12-01
 updated: 2026-12-02
 issue: null
@@ -21,8 +21,8 @@ archive_policy: manual
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
-| 创建 / 更新 | `2026-12-01` / `2026-12-01` |
+| 当前状态 | `active`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
+| 创建 / 更新 | `2026-12-01` / `2026-12-02` |
 | 关联 Issue / PR | 未关联 / 未关联 |
 | 提出方 / 负责人 | planner-nextgen-e14 |
 | 规划态 | `autonomous`（用户已全量批准 v2 蓝图 5 项取舍 `1A`–`5A`、长期零漂移范式与异步交接红队定稿，以及本次 Wave A–D 走前置授权 `autonomous` 通道，无待决歧义） |

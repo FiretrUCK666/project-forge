@@ -6,7 +6,7 @@ tier: L3
 created: 2026-12-01
 updated: 2026-12-02
 issue: 311
-pr: null
+pr: 312
 branch: feat/nextgen-wave-a-stability-fixes
 owner: planner-nextgen-e14
 plan_mode: autonomous
@@ -30,7 +30,7 @@ scope_files: [kit/skills/lib/toml-lite.mjs, kit/skills/lib/evidence-substance.mj
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（涉及 `kit/`、`scripts/lib/` 与 `scripts/dev/preflight.mjs` 高风险路径、门禁边界与零返工止血；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-a-stability-fixes` / #311 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-a-stability-fixes` / #311 / #312 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R1 -> 修订待 R2 复审)` |
 | 规划态 | `autonomous`（前置依赖为空，认领总控 PRD `C1`） |
 | 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue311-nextgen-wave-a-stability-fixes-todo.md` |

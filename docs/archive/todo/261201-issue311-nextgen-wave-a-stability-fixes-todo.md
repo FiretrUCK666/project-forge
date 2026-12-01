@@ -5,7 +5,7 @@ status: done
 created: 2026-12-01
 updated: 2026-12-02
 issue: 311
-pr: null
+pr: 312
 branch: feat/nextgen-wave-a-stability-fixes
 owner: planner-nextgen-e14
 plan_mode: autonomous

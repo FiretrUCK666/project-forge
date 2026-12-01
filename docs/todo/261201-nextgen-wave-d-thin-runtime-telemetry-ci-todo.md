@@ -1,6 +1,6 @@
 ---
 kind: todo
-title: Wave D 薄发现桩运行时解耦、遥测提案、删警察与语义故障矩阵收口
+title: Wave D 外部运行时解耦、遥测提案、删警察与语义故障矩阵收口
 status: draft
 created: 2026-12-01
 updated: 2026-12-01
@@ -17,7 +17,7 @@ related_prd: ../prd/261201-nextgen-control-plane-prd.md
 related_spec: ../specs/261201-nextgen-wave-d-thin-runtime-telemetry-ci-spec.md
 ---
 
-# Wave D 薄发现桩运行时解耦、遥测提案、删警察与语义故障矩阵收口
+# Wave D 外部运行时解耦、遥测提案、删警察与语义故障矩阵收口
 
 ## 文档信息与范围概览
 
@@ -28,17 +28,17 @@ related_spec: ../specs/261201-nextgen-wave-d-thin-runtime-telemetry-ci-spec.md
 | 分支 / 基线 | `feat/nextgen-wave-d-thin-runtime-telemetry-ci` @ `040e4f8` |
 | 任务编号 | `nextgen-wave-d-thin-runtime-telemetry-ci` |
 | 负责人 / 审批 | planner-nextgen-e14 / `false` |
-| 规划态 | `autonomous`（前置依赖：Wave A、Wave B、Wave C 全部合入后启动） |
+| 规划态 | `autonomous`（前置依赖：Wave A、Wave B、Wave C1、Wave C2 全部合入后启动） |
 | 关联 PRD / SPEC | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/specs/261201-nextgen-wave-d-thin-runtime-telemetry-ci-spec.md` |
 
-- **断点恢复**：接手人先确认 Wave A–C 均已合入主干，再核对 Frontmatter `status`/`branch`/`planned_at`。
+- **断点恢复**：接手人先确认 Wave A、Wave B、Wave C1、Wave C2 均已合入主干，再核对 Frontmatter `status`/`branch`/`planned_at`。
 
 ## 任务范围与验证基准
 
-- **影响路径**：`scripts/lib/equip-runtime.mjs (new)`、`templates/pf-run.mjs (new)`、`templates/ci-gitlab.yml (new)`、`templates/ci-generic.sh (new)`、`kit/skills/lib/import-graph-scc.mjs (new)`、`kit/skills/lib/user-preferences.mjs (new)`、`scripts/dev/eval-routing-refusal.mjs (new)`、`scripts/dev/fixtures-schema-compat.mjs (new)`、`scripts/dev/fixtures-cross-layer-contract.mjs (new)`、`scripts/dev/fixtures-semantic-faults.mjs (new)`、`scripts/dev/fixtures-wave-d-runtime-telemetry.mjs (new)`、`scripts/dev/cli-parity.mjs`、`scripts/dev/subcommand-parity.mjs`、`scripts/dev/verify-injections.mjs`、`scripts/dev/merge-gate.mjs`、`scripts/equip.mjs`、`scripts/equip-ci.mjs`、`scripts/lib/equip-bootstrap.mjs`、`scripts/lib/equip-upgrade.mjs`、`scripts/lib/equip-integrity.mjs`、`scripts/lib/protocol.mjs`、`scripts/review.mjs`、`scripts/lib/review-helpers.mjs`、`scripts/handoff.mjs`、`scripts/update.mjs`、`templates/githooks-pre-push.sh`、`.gitattributes`、`.github/workflows/check.yml`、`kit/skills/lib/import-graph.mjs`、`kit/skills/dev-edit/scripts/edit-gate.mjs`、`kit/skills/dev-govern/scripts/govern-checks.mjs`、`kit/skills/dev-govern/scripts/govern-retro.mjs`、`kit/skills/dev-govern/scripts/govern-state.mjs`、`kit/skills/dev-govern/scripts/release-prep-collect.mjs`、`kit/skills/dev-govern/scripts/release-prep-lib.mjs`、`scripts/dev/preflight.mjs`、`scripts/dev/preflight-kernel-parity.mjs`、`scripts/dev/e2e-zip-harness.mjs`、`scripts/dev/fixtures.mjs`、`references/collaboration.md`、`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`、`docs/feature-map.json`、`SKILL.md`
-- **复用既有模块**：`kit/skills/lib/repo-adapter.mjs (new)`（Wave B 新增）、`kit/skills/lib/cli-envelope.mjs (new)`（Wave B 新增）、`kit/skills/lib/command-spec.mjs (new)`（Wave B 新增）、`kit/skills/lib/state-paths.mjs (new)`（Wave B 新增）、`kit/skills/lib/guard-check.mjs (new)`（Wave C 新增）、`kit/skills/lib/signals.mjs`、`kit/skills/lib/import-graph.mjs`
-- **本期不做**：不引入外部 npm 依赖、常驻 Daemon/SQLite、多宿主 Hook 方言表或硬编码模型名册；不强行压缩 `AGENTS.md` 正文（`5A`）
-- **门型与回滚路径**：`two-way`；出问题时 `git revert` 并重跑 `node scripts/equip.mjs . --vendor` 与 `node scripts/compose-agents.mjs .`
+- **影响路径**：`scripts/lib/equip-runtime.mjs (new)`、`templates/pf-run.mjs (new)`（Wave C2 新增，本波次升级）、`templates/ci-gitlab.yml (new)`、`templates/ci-generic.sh (new)`、`kit/skills/lib/import-graph-scc.mjs (new)`、`kit/skills/lib/user-preferences.mjs (new)`、`scripts/dev/preflight-command-spec.mjs (new)`、`scripts/dev/eval-routing-refusal.mjs (new)`、`scripts/dev/fixtures-schema-compat.mjs (new)`、`scripts/dev/fixtures-cross-layer-contract.mjs (new)`、`scripts/dev/fixtures-semantic-faults.mjs (new)`、`scripts/dev/fixtures-wave-d-runtime-telemetry.mjs (new)`、`scripts/dev/cli-parity.mjs`、`scripts/dev/subcommand-parity.mjs`、`scripts/dev/verify-injections.mjs`、`scripts/dev/injections-data.mjs`、`scripts/dev/preflight-suite.mjs`、`scripts/dev/preflight.mjs`、`scripts/dev/preflight-kernel-parity.mjs`、`scripts/dev/merge-gate.mjs`、`scripts/dev/e2e-zip-harness.mjs`、`scripts/dev/fixtures.mjs`、`scripts/dev/fixtures-conv-s3.mjs`、`fixtures-doc-contract-parity.mjs`、`fixtures-flow-truth.mjs`、`fixtures-r6d-contracts.mjs`、`fixtures-repo-alignment.mjs`、`fixtures-sandbox-dual-loop.mjs`、`fixtures-w6b-kit-hygiene.mjs`、`fixtures-w6c-harness-gates.mjs`、`fixtures-worktree-policy-v2.mjs`、`scripts/equip.mjs`、`scripts/equip-ci.mjs`、`scripts/lib/equip-bootstrap.mjs`、`scripts/lib/equip-upgrade.mjs`、`scripts/lib/equip-integrity.mjs`、`scripts/lib/protocol.mjs`、`scripts/review.mjs`、`scripts/lib/review-helpers.mjs`、`scripts/handoff.mjs`、`scripts/update.mjs`、`templates/githooks-pre-push.sh`、`.gitattributes`、`.github/workflows/check.yml`、`kit/skills/lib/import-graph.mjs`、`kit/skills/dev-edit/scripts/edit-gate.mjs`、`kit/skills/dev-govern/scripts/govern-checks.mjs`、`kit/skills/dev-govern/scripts/govern-retro.mjs`、`kit/skills/dev-govern/scripts/govern-state.mjs`、`kit/skills/dev-govern/scripts/release-prep-collect.mjs`、`kit/skills/dev-govern/scripts/release-prep-lib.mjs`、`references/collaboration.md`、`CONTRIBUTING.md`、`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`、`docs/feature-map.json`、`SKILL.md`
+- **复用既有模块**：`kit/skills/lib/repo-adapter.mjs (new)`（Wave B 新增）、`kit/skills/lib/cli-envelope.mjs (new)`（Wave B 新增）、`kit/skills/lib/command-spec.mjs (new)`（Wave B 新增）、`kit/skills/lib/state-paths.mjs (new)`（Wave B 新增）、`kit/skills/lib/guard-check.mjs (new)`（Wave C2 新增）、`kit/skills/lib/signals.mjs`、`kit/skills/lib/import-graph.mjs`
+- **本期不做**：不引入外部 npm 依赖、常驻 Daemon/SQLite、多宿主 Hook 方言表或硬编码模型名册；不强行压缩 `AGENTS.md` 正文（`5A`）；文档严禁写入特定厂商 AI 宿主名称；合入后 Round 5 三仓盲测归口总控 PRD `C8` 收口
+- **门型与回滚路径**：`two-way`；出问题时 `git revert` 并重跑 `node scripts/equip.mjs .` 与 `node scripts/compose-agents.mjs .`
 - **快测命令**：`node scripts/dev/preflight.mjs`
 
 ## 验收标准与执行清单
@@ -46,45 +46,45 @@ related_spec: ../specs/261201-nextgen-wave-d-thin-runtime-telemetry-ci-spec.md
 > 每条 `C*` 与关联 SPEC 严格对齐；完成并自测通过后勾选 `[x]`。
 
 <!-- criteria:start -->
-- [ ] C1: 薄发现桩与外部锁版本运行时分发解耦落地（对应总控 PRD `C6`）：默认 `equip.mjs` 仅写入薄 `SKILL.md` 桩 + ~30L `pf-run.mjs` + 初始配置（目标仓侵入 `~150–300L`），按 `vendored -> PF_RUNTIME_DIR -> 全局锁版本缓存` + SHA-256 校验解析运行时，缺省或校验失败绝不联网且返回 `EXIT.FACT (3)`；`--vendor` 兜底全量可用且 `kit/skills/` 内核从 96,515L 净减至 `~87K–88K` 行；`equip-ci`、`.githooks/pre-commit`、`.githooks/pre-push`、`.gitattributes` 对齐并通过 `e2e-zip-harness.mjs` 真包双模式验真。
+- [ ] C1: 外部运行时解耦与自举分轨落地（对应总控 PRD `C6`）：升级 Wave C2 `templates/pf-run.mjs (new)` 支持 `vendored -> PF_RUNTIME_DIR -> 全局锁版本缓存` + SHA-256（缺省或校验失败绝不联网且返回 `EXIT.FACT (3)`）；外部目标仓默认 `thin-runtime`（目标仓侵入 `~150–300L`，保留 `--vendor` 兜底且 `kit/skills/` 内核净减至 `~87K–88K` 行）；本仓自举（含 `kit/skills/`）锁定 `vendored` 镜像，保 `node scripts/equip.mjs . --check` 与 `preflight-suite.mjs:582` 100% 绿灯；`equip-ci`、`.githooks/pre-commit`、`.githooks/pre-push`、`.gitattributes` 全对齐。
 - [ ] C2: 多语 `SCC=0` 守卫、确定性遥测提案、多 CI、白名单个人偏好与 `release-prep` 落地（对应总控 PRD `C7`）：`import-graph-scc.mjs (new)` 检出多语言循环导入且 `import-graph.mjs <= 795L`；`govern-retro.mjs` 确定性压缩 `Churn`/`PingPong`/`ToolRepeats` 仅产出建议入库的 `adapter.json`/测试 Diff 提案与 `rejected-findings.json`；`equip-ci.mjs` 生成 GitLab/通用 CI 同源模板；`user-preferences.mjs (new)` 白名单隔离硬拒策略覆写字段；`release-prep` 适配 `docs.releaseNotes`（含 `CHANGELOG.md`）。
-- [ ] C3: 删事后警察、三大契约/语义故障矩阵与离线 Eval 落地（对应总控 PRD `C7`）：整文件删除 `scripts/dev/cli-parity.mjs`（661L）与 `scripts/dev/subcommand-parity.mjs`（244L）；`fixtures-schema-compat.mjs (new)`（v0/v1/v2 金丝雀）、`fixtures-cross-layer-contract.mjs (new)`（`orient === reviewPack`、`survey === review === govern`）、`fixtures-semantic-faults.mjs (new)`（~25–40 条核心安全红线语义级故障测试）与 `eval-routing-refusal.mjs (new)`（`bad/guard/control` 离线 Eval）全部通过，残余 `injections-data-*.mjs` 归档淘汰且 `scripts/dev/` 维护税降 `>= 60%`，`preflight.mjs --package` 确认无自用脚本泄入用户包。
-- [ ] C4: 面向人协同配方与全仓常青文档/门禁对齐（对应总控 PRD `C7`）：`references/collaboration.md`、`README.md`、`README.en.md` 补充「原生 Swarm / Agent Teams 与个人 `pf-run.mjs guard` 协同配方」且内核代码零宿主硬绑定；`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`（`sync-toc.mjs --check` 绿）、`docs/feature-map.json`、`SKILL.md` 全对齐；全套仓库门禁（`preflight.mjs`、`preflight.mjs --package`、`gap-coverage.mjs`、`fixtures.mjs`、`exit-code-parity.mjs`、`bench.mjs`、`e2e-zip-harness.mjs`、`compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .`、`merge-gate.mjs`）全绿。
-- [ ] C5: Round 5 三仓 OpenCode 端到端盲测收口通过（对应总控 PRD `C8`）：Wave A–D 全合入后基于清洁导出包复测三类目标仓，Round 4 2 P0 + 11 P1 与 4 处源码 Bug 0 项复现，0 次因 `.env*`/`os.tmpdir()` 挂起，默认接入侵入 `~150–300L`，低风险 Case 1–2 往返 `<= 3` 步，`flow next <= 300ms`，Visual 零状态失真与零 HTML 漂移阻断，外部 PR 篡改 `.project-forge/adapter.json (new)` 100% 由 `baseRefOid` 锁拦截，单/多切片 Plan-Only PR 零误关单。
+- [ ] C3: 先迁自检后删事后警察、671 逐字注入收敛与 Eval 入可达链落地（对应总控 PRD `C7`）：`preflight-command-spec.mjs (new)` 完整承接基于 `CommandSpec` 的 12+1 入口与 `auditSkillDocsAndNextSteps`（`SKILL.md`/`printNextStep` 零幽灵参数），同步 `preflight-suite.mjs`（`<= 792L`）与全部 9 份导入夹具后整文件删除 `scripts/dev/cli-parity.mjs`（661L）与 `scripts/dev/subcommand-parity.mjs`（244L）；`fixtures-schema-compat.mjs (new)`、`fixtures-cross-layer-contract.mjs (new)`、`fixtures-semantic-faults.mjs (new)`（~25–40 条核心语义级故障测试）全通过并归档淘汰 671 条逐字 `injections-data-*.mjs`（同步 `.github/workflows/check.yml:125-175`、`preflight-suite.mjs:301-303`、`merge-gate.mjs`、`AGENTS.md`、`CONTRIBUTING.md:127`，`scripts/dev/` 维护税降 `>= 60%`）；`scripts/dev/eval-routing-refusal.mjs (new)` 通过 `bad/guard/control` 回归、被 `git archive` 排除且通过 `preflight-suite.mjs:270-320` 零孤儿脚本校验。
+- [ ] C4: 零厂商宿主名面向人协同配方与全仓文档/门禁对齐（对应总控 PRD `C7`）：`references/collaboration.md`、`README.md`、`README.en.md` 补充「原生多代理编排（Swarm / Agent Teams）与个人 `pf-run.mjs guard` 协同配方」且全仓文档与内核零特定厂商 AI 宿主名称硬绑定；`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`（`sync-toc.mjs --check` 绿）、`docs/feature-map.json`、`SKILL.md` 全对齐；全套仓库门禁（`preflight.mjs`、`preflight.mjs --package`、`gap-coverage.mjs`、`fixtures.mjs`、`exit-code-parity.mjs`、`bench.mjs`、`e2e-zip-harness.mjs`、`compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .`、`merge-gate.mjs`）全绿。
+- [ ] C5: 分支真包 E2E 实证通过并为总控 PRD `C8` 合入后收口就绪：基于 Wave D 分支清洁 `git archive` 真包在隔离沙盒实测通过 `thin-runtime`（侵入 `~150–300L`）与 `--vendor` 双模式接入、低风险 Case 1–2 往返 `<= 3` 步、`flow next <= 300ms`、外部 PR 篡改 `.project-forge/adapter.json (new)` 100% 由 `baseRefOid` 锁拦截、单/多切片 Plan-Only PR 零误关单；总控 PRD `C8`（全切片合入后的 Round 5 三仓端到端盲测）留归全切片合入主干后在总控收口阶段执行验证。
 <!-- criteria:end -->
 
 ## 执行步骤
 
 | 步骤 | 做什么 | 怎么验 | 前置依赖 |
 | --- | --- | --- | --- |
-| 1 | 新增 `scripts/dev/fixtures-wave-d-runtime-telemetry.mjs (new)`、`fixtures-schema-compat.mjs (new)`、`fixtures-cross-layer-contract.mjs (new)` 与 `fixtures-semantic-faults.mjs (new)` 覆盖 Wave D 全量 Red 用例 | `node scripts/dev/fixtures.mjs --fixture-files fixtures-wave-d-runtime-telemetry.mjs` 先红 | Wave A, B, C 已合入 |
-| 2 | 实现 `scripts/lib/equip-runtime.mjs (new)` 与 `templates/pf-run.mjs (new)`，改造 `equip.mjs`/`equip-ci.mjs`/`templates/githooks-pre-push.sh`/`review.mjs`/`handoff.mjs`/`update.mjs`/`.gitattributes`/`protocol.mjs` 与 `e2e-zip-harness.mjs` 双模式验真 | 薄桩与 `--vendor` 双模式 E2E 转绿 | 步骤 1 |
-| 3 | 实现 `kit/skills/lib/import-graph-scc.mjs (new)` 重导出至 `import-graph.mjs`（`<= 795L`），接入 `edit-gate.mjs` 与 `govern-checks.mjs` | 多语 `SCC=0` 正反用例转绿 | 步骤 1 |
-| 4 | 升级 `govern-retro.mjs`/`govern-state.mjs`（手术级 `adapter.json` Diff 提案 + `rejected-findings.json`）、新增 `templates/ci-gitlab.yml (new)`、`templates/ci-generic.sh (new)`、`user-preferences.mjs (new)`、`release-prep` 适配与 `scripts/dev/eval-routing-refusal.mjs (new)` | 遥测提案、白名单偏好、多 CI 与离线 Eval 转绿 | 步骤 2, 3 |
-| 5 | 整文件删除 `scripts/dev/cli-parity.mjs`（661L）与 `scripts/dev/subcommand-parity.mjs`（244L），在 3 套契约/语义故障矩阵全绿后淘汰残余 `injections-data-*.mjs`，同步更新 `preflight.mjs`/`merge-gate.mjs`/`.github/workflows/check.yml` | 3 套矩阵、`preflight.mjs --package` 与 `merge-gate.mjs` 全绿 | 步骤 4 |
-| 6 | 在 `references/collaboration.md`/`README.md`/`README.en.md` 补充面向人原生 Swarm 与个人 `pf-run.mjs guard` 协同配方，全对齐 `docs/TDD.md`/`AGENTS.md`/`docs/feature-map.json`/`SKILL.md` 并执行 `node scripts/equip.mjs .` 与 `compose-agents.mjs .`；全套门禁通过合入后开展 Round 5 三仓 OpenCode 盲测验收 `C5`（总控 `C8`） | 全套门禁退出码 `0` + Round 5 盲测指标全达标 | 步骤 5 |
+| 1 | 新增 `scripts/dev/fixtures-wave-d-runtime-telemetry.mjs (new)`、`fixtures-schema-compat.mjs (new)`、`fixtures-cross-layer-contract.mjs (new)` 与 `fixtures-semantic-faults.mjs (new)` 覆盖 Wave D 全量 Red 用例 | `node scripts/dev/fixtures.mjs --fixture-files fixtures-wave-d-runtime-telemetry.mjs` 先红 | Wave A, B, C1, C2 已合入 |
+| 2 | 落盘 `scripts/lib/equip-runtime.mjs (new)` 并升级 Wave C2 的 `templates/pf-run.mjs (new)` 实现 3 级外部运行时定位与自举 `vendored`/外部仓默认 `thin-runtime` 分轨，更新 `equip.mjs`/`equip-ci.mjs`/`templates/githooks-pre-push.sh`/`review.mjs`/`handoff.mjs`/`update.mjs`/`.gitattributes`/`protocol.mjs` 与 `e2e-zip-harness.mjs` 双模式验真 | 本仓 `equip.mjs . --check` 绿且外部仓薄桩/`--vendor` 双模式 E2E 转绿 | 步骤 1 |
+| 3 | 实现 `kit/skills/lib/import-graph-scc.mjs (new)`（重导出至 `import-graph.mjs <= 795L`）、`user-preferences.mjs (new)`、`templates/ci-gitlab.yml (new)`、`templates/ci-generic.sh (new)`，升级 `govern-retro.mjs`/`govern-state.mjs`/`release-prep-*.mjs` | 多语 `SCC=0`、遥测提案、白名单偏好与多 CI 用例转绿 | 步骤 1 |
+| 4 | 落盘 `scripts/dev/preflight-command-spec.mjs (new)`（迁 `auditSkillDocsAndNextSteps`）与登记入可达链的 `scripts/dev/eval-routing-refusal.mjs (new)`，同步 `preflight-suite.mjs`（`<= 792L`）与全部 9 份导入夹具后整文件删 `cli-parity.mjs` 与 `subcommand-parity.mjs`；在三大矩阵全绿后淘汰 671 条逐字 `injections-data-*.mjs` 并同步 `.github/workflows/check.yml:125-175`/`preflight-suite.mjs:301-303`/`merge-gate.mjs`/`AGENTS.md`/`CONTRIBUTING.md:127` | 零孤儿脚本、`preflight.mjs --package`、三大矩阵与 `merge-gate.mjs` 全绿 | 步骤 2, 3 |
+| 5 | 在 `references/collaboration.md`/`README.md`/`README.en.md` 零厂商宿主名补充面向人协同配方，全对齐 `docs/TDD.md`/`AGENTS.md`/`docs/feature-map.json`/`SKILL.md` 并执行 `node scripts/equip.mjs .`（本仓自举 `vendored`）与 `compose-agents.mjs .` | `sync-toc.mjs --check` 与零厂商宿主名扫描全绿 | 步骤 4 |
+| 6 | 跑通分支清洁 `git archive` 真包 E2E 与全套仓库门禁（含 `merge-gate.mjs`），合入后触发总控 PRD `C8` Round 5 三仓端到端盲测收口 | 全套门禁与分支真包 E2E 退出码均为 `0` | 步骤 5 |
 
 ## 风险与应对
 
 | 风险 | 触发条件 | 应对方式 |
 | --- | --- | --- |
-| 删 `cli-parity.mjs`/`subcommand-parity.mjs` 或淘汰残余 `injections-data-*` 导致安全回归盲区 | 语义故障矩阵漏覆盖某条核心安全红线 | 删除前先核对 ~25–40 条语义级故障测试 100% 覆盖外环旁路、`baseRefOid` 锁、门禁弱化、CAS 竞态、SHA-256 与授权红线 |
-| 面向人协同配方不慎引入内核代码宿主耦合 | 脚本层误读宿主专有路径或环境变量 | `preflight.mjs` 扫描产品层零宿主名红线，协同配方仅写入 `references/collaboration.md` 与 `README*.md` |
+| 删 `cli-parity.mjs`/`subcommand-parity.mjs` 遗漏 9 份夹具或 `auditSkillDocsAndNextSteps` 幽灵参数守卫 | 未先迁至 `preflight-command-spec.mjs (new)` 或漏改夹具 | 先迁再删并全跑 `fixtures.mjs` 与 `preflight.mjs` |
+| `eval-routing-refusal.mjs (new)` 触发 `preflight-suite.mjs:270-320` 孤儿脚本阻断或泄入用户包 | 未登记入口可达链或漏配 `.gitattributes`/`REPO_ONLY_*` | 同提交接入 `AGENTS.md` + `merge-gate.mjs` 并跑 `preflight.mjs --package` |
 
 ## 断点与遗留决策
 
-- **当前状态**：`草稿 (draft)`（等待独立 Critic 评审与 `approve`，并等待 Wave A–C 合入后开工）
+- **当前状态**：`草稿 (draft)`（已按 Critic R1 完成修订，待 R2 复审与 `approve`）
 - **待拍板事项**：无
-- **下一步第一件事**：Wave C 合入主干后基于最新 `main` 启动 Wave D 实施工作树
+- **下一步第一件事**：Wave C2 合入主干后基于最新 `main` 启动 Wave D 实施工作树
 
 ## 澄清与补充记录
 
-- （已整合红队定稿增补 ⑪–⑫：删事后警察、落三大兼容/契约/语义故障矩阵并淘汰残余 `injections-data-*`，面向人文档补充原生 Swarm 与个人 `pf-run.mjs guard` 协同配方。）
+- （已按 Critic R1 退回全量闭环：升级 Wave C2 `pf-run.mjs`、明确自举/外部仓分轨、先迁 `auditSkillDocsAndNextSteps` 并同步 9 份夹具再删警察、671 基线同步 `check.yml`/`preflight-suite`/`AGENTS.md`/`CONTRIBUTING.md`、Eval 入可达链、`C8` 归口总控合入后并严守零厂商宿主名红线。）
 
 ## 完成后的记录
 
 **在合并之前写完，随这次改动一起提交。**
 
 - **实际验证命令与结果**：待实现与验证阶段补齐
-- **文档同步检查**：待归档前核对 `references/collaboration.md`、`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`、`docs/feature-map.json` 与 `node scripts/equip.mjs . --check`
+- **文档同步检查**：待归档前核对 `references/collaboration.md`、`CONTRIBUTING.md`、`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`、`docs/feature-map.json` 与 `node scripts/equip.mjs . --check`
 - **遗留问题**：无

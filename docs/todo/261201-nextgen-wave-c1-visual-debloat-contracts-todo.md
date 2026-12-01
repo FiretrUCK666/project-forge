@@ -3,7 +3,7 @@ kind: todo
 title: Wave C1 Visual 翻转、官僚正则清退、结构防腐与全仓 CLI 收口
 status: draft
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 issue: null
 pr: null
 branch: feat/nextgen-wave-c1-visual-debloat-contracts
@@ -24,7 +24,7 @@ related_spec: ../specs/261201-nextgen-wave-c1-visual-debloat-contracts-spec.md
 | 项目 | 内容 |
 | --- | --- |
 | 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
-| 建单 / 更新 | `2026-12-01` / `2026-12-01` |
+| 建单 / 更新 | `2026-12-01` / `2026-12-02` |
 | 分支 / 基线 | `feat/nextgen-wave-c1-visual-debloat-contracts` @ `040e4f8` |
 | 任务编号 | `nextgen-wave-c1-visual-debloat-contracts` |
 | 负责人 / 审批 | planner-nextgen-e14 / `false` |
@@ -35,7 +35,7 @@ related_spec: ../specs/261201-nextgen-wave-c1-visual-debloat-contracts-spec.md
 
 ## 任务范围与验证基准
 
-- **影响路径**：`kit/skills/lib/visual-viewmodel.mjs (new)`、`kit/skills/lib/visual-html.mjs (new)`、`kit/skills/lib/doc-snapshot.mjs (new)`、`kit/skills/lib/worktree-deps.mjs (new)`、17 份既有 Visual/静态副图/入库 HTML 文件、`kit/skills/lib/handoff-package.mjs`、`kit/skills/lib/plan-next.mjs`、`kit/skills/lib/doc-plan-clarify.mjs`、`kit/skills/lib/gate-receipt.mjs`、`kit/skills/lib/workflow-helpers.mjs`、`kit/skills/lib/static-analyzer.mjs`、`kit/skills/lib/static-gates.mjs`、`kit/skills/lib/static-gates-lexer.mjs`、`kit/skills/lib/feature-map.mjs`、`kit/skills/lib/feature-map-graph.mjs`、`kit/skills/lib/git-fast.mjs`、`kit/skills/lib/exit-codes.mjs`、`kit/skills/lib/issue-quality.mjs`、`kit/skills/lib/doc-substantive.mjs`、`kit/skills/lib/intake-triage.mjs`、`kit/skills/lib/pending-decisions.mjs`、`kit/skills/lib/doc-shape.mjs`、`kit/skills/lib/doc-graph.mjs`、`kit/skills/lib/docs.mjs`、`kit/skills/lib/doc-requirements.mjs`、`kit/skills/lib/critique-rounds.mjs`、`kit/skills/lib/escalation.mjs`、`kit/skills/lib/issue-template-hydrate.mjs`、`kit/skills/lib/pr-template-hydrate.mjs`、`kit/skills/lib/plan-index.mjs`、`kit/skills/dev-flow/scripts/worktree-deps.mjs`、`flow-cleanup.mjs`、`flow-inspect.mjs`、`flow-lifecycle-finalize.mjs`、`flow-lifecycle-helpers.mjs`、`flow-lifecycle-hooks.mjs`、`flow-next.mjs`、`flow-sandbox.mjs`、`flow-start-helpers.mjs`、`flow-sync.mjs`、`flow-trial-merge.mjs`、`flow-intake.mjs`、`flow-issue-core.mjs`、`kit/skills/dev-explore/scripts/doc-locate.mjs`、`repo-map.mjs`、`kit/skills/dev-explore/SKILL.md`、`kit/skills/dev-plan/scripts/doc-plan*.mjs`、`doc-audit*.mjs`、`kit/skills/dev-edit/scripts/edit-gate.mjs`、`kit/skills/dev-govern/scripts/govern-audit.mjs`、`govern-retro.mjs`、`govern-checks-hygiene.mjs`、`kit/skills/dev-govern/SKILL.md`、`kit/skills/dev-verify-tools/scripts/verify-tools*.mjs`、`kit/skills/dev-verify-tools/SKILL.md`、`kit/skills/dev-review/scripts/review-diff.mjs`、`review-empirical-state.mjs`、`review-pr.mjs`、`kit/skills/dev-iterate/scripts/iterate*.mjs`、`scripts/review.mjs`、`scripts/survey.mjs`、`scripts/handoff.mjs`、`scripts/lib/survey-docs.mjs`、`survey-gap-rules.mjs`、`review-helpers.mjs`、`artifact-executors.mjs`、`equip-bootstrap.mjs`、`.gitattributes`、`AGENTS.md`、`scripts/dev/preflight-kernel-parity.mjs`、`scripts/dev/cli-parity.mjs`、`scripts/dev/subcommand-parity.mjs`、`scripts/dev/fixtures-wave-c1-debloat.mjs (new)`、`scripts/dev/fixtures.mjs`
+- **影响路径**：`kit/skills/lib/visual-viewmodel.mjs (new)`、`kit/skills/lib/visual-html.mjs (new)`、`kit/skills/lib/doc-snapshot.mjs (new)`、`kit/skills/lib/worktree-deps.mjs (new)`、17 份既有 Visual/静态副图/入库 HTML 文件、`kit/skills/lib/handoff-package.mjs`、`kit/skills/lib/plan-next.mjs`、`kit/skills/lib/doc-plan-clarify.mjs`、`kit/skills/lib/gate-receipt.mjs`、`kit/skills/lib/workflow-helpers.mjs`、`kit/skills/lib/static-analyzer.mjs`、`kit/skills/lib/static-gates.mjs`、`kit/skills/lib/static-gates-lexer.mjs`、`kit/skills/lib/feature-map.mjs`、`kit/skills/lib/feature-map-graph.mjs`、`kit/skills/lib/git-fast.mjs`、`kit/skills/lib/exit-codes.mjs`、`kit/skills/lib/issue-quality.mjs`（整删）、`kit/skills/lib/doc-substantive.mjs`（整删）、`kit/skills/lib/intake-triage.mjs`、`kit/skills/lib/pending-decisions.mjs`、`kit/skills/lib/doc-shape.mjs`、`kit/skills/lib/doc-graph.mjs`、`kit/skills/lib/docs.mjs`、`kit/skills/lib/doc-requirements.mjs`、`kit/skills/lib/critique-rounds.mjs`、`kit/skills/lib/escalation.mjs`、`kit/skills/lib/issue-template-hydrate.mjs`、`kit/skills/lib/pr-template-hydrate.mjs`、`kit/skills/lib/plan-index.mjs`、`kit/skills/dev-flow/scripts/worktree-deps.mjs`、`flow-cleanup.mjs`、`flow-inspect.mjs`、`flow-lifecycle-finalize.mjs`、`flow-lifecycle-helpers.mjs`、`flow-lifecycle-hooks.mjs`、`flow-next.mjs`、`flow-sandbox.mjs`、`flow-start-helpers.mjs`、`flow-sync.mjs`、`flow-trial-merge.mjs`、`flow-intake.mjs`、`flow-issue-core.mjs`、`kit/skills/dev-explore/scripts/doc-locate.mjs`、`repo-map.mjs`、`kit/skills/dev-explore/SKILL.md`、`kit/skills/dev-plan/scripts/doc-plan*.mjs`、`doc-audit*.mjs`、`kit/skills/dev-edit/scripts/edit-gate.mjs`、`kit/skills/dev-govern/scripts/govern-audit.mjs`、`govern-retro.mjs`、`govern-checks-hygiene.mjs`、`kit/skills/dev-govern/SKILL.md`、`kit/skills/dev-verify-tools/scripts/verify-tools*.mjs`、`kit/skills/dev-verify-tools/SKILL.md`、`kit/skills/dev-review/scripts/review-diff.mjs`、`review-empirical-state.mjs`、`review-pr.mjs`、`kit/skills/dev-iterate/scripts/iterate*.mjs`、`scripts/review.mjs`、`scripts/survey.mjs`、`scripts/handoff.mjs`、`scripts/lib/survey-docs.mjs`、`survey-gap-rules.mjs`、`review-helpers.mjs`、`artifact-executors.mjs`、`equip-bootstrap.mjs`、`templates/agents-project.md`、`docs/architecture-map.html`（`git rm`）、`docs/feature-map.json`、`docs/TDD.md`、`references/survey.md`、`references/collaboration.md`、`README.md`、`README.en.md`、`.gitattributes`、`AGENTS.md`、`scripts/dev/preflight-suite.mjs`、`scripts/dev/preflight-kernel-parity.mjs`、`scripts/dev/cli-parity.mjs`、`scripts/dev/subcommand-parity.mjs`、`scripts/dev/test-shared.mjs`、`scripts/dev/fixtures-helpers.mjs`、`scripts/dev/fixtures-doc-contract-parity.mjs`、`scripts/dev/fixtures-equip.mjs` 及全部 50 份静态/字符串引用 `fixtures-*.mjs` 与 22 份 `injections-data-*.mjs`（精确清单见 SPEC `scope_files`）、`scripts/dev/fixtures-visual-debloat-contracts.mjs (new)`、`scripts/dev/fixtures.mjs`
 - **复用既有模块**：`kit/skills/lib/toml-lite.mjs (new)`（Wave A 新增）、`kit/skills/lib/repo-adapter.mjs (new)`（Wave B 新增）、`kit/skills/lib/cli-envelope.mjs (new)`（Wave B 新增）、`kit/skills/lib/command-spec.mjs (new)`（Wave B 新增）、`kit/skills/lib/signals.mjs`
 - **本期不做**：不新增 `pf-run.mjs`/`guard`/`flow ship`/`--adopt-dirty`/`--use-current-workspace`/`flow start --delivery plan-only`（Wave C2）；不删 `cli-parity.mjs`/`subcommand-parity.mjs`（Wave D）
 - **门型与回滚路径**：`two-way`；出问题时 `git revert` 并重跑 `node scripts/equip.mjs .` 与 `node scripts/compose-agents.mjs .`
@@ -46,40 +46,40 @@ related_spec: ../specs/261201-nextgen-wave-c1-visual-debloat-contracts-spec.md
 > 每条 `C*` 与关联 SPEC 严格对齐；完成并自测通过后勾选 `[x]`。
 
 <!-- criteria:start -->
-- [ ] C1: Visual 层翻转单向只读 `VisualViewModel v1` 达标（对应总控 PRD `C4`）：Visual 相关生产代码压降至 `<= 5` 文件 / `<= 1,800` 行，离线 `file://` 可读并保留 2+1 真实数据视图；严格单调状态优先级根治 `P1-5`；彻底移除 `docs/architecture-map.html` 入库写盘与 `BLOCKED_ARCHITECTURE_MAP_DRIFT`，全部核心流转文件（含 `handoff-package.mjs`）及 `.gitattributes`/`AGENTS.md`/`scripts/review.mjs`/`survey.mjs`/`survey-gap-rules.mjs`/`review-helpers.mjs`/`artifact-executors.mjs`/`equip-bootstrap.mjs`/3 份 `SKILL.md` 清零旧耦合。
-- [ ] C2: 5 类官僚正则与空壳测试生成彻底清退且非正则导出无损迁移（对应总控 PRD `C4`）：删除 `issue-quality.mjs` 5 段正则与 `flow-sandbox.mjs:376-420` 工单合成器；删除 `doc-substantive.mjs` 反引号/驼峰计数并将 `PLACEHOLDER_TEXT_RE` 等结构工具无损迁至 `doc-snapshot.mjs (new)`（同步 `preflight-kernel-parity.mjs:58` 及全部 8 处导入方）；删除 `flow-sandbox.mjs:748-755` Case 3 事后补 Todo；`intake-triage.mjs` 相似度降级为提示；`dev-iterate` 删除空壳存在性测试生成并打通 `run -> cycle` 自动触发与 `defectKey` 去重。
-- [ ] C3: `worktree-deps.mjs` 迁移与结构防腐门禁落地（对应总控 PRD `C4`）：`kit/skills/lib/worktree-deps.mjs (new)` 完成迁移且全部 9 处生产调用方（含 `flow-inspect`/`flow-sync`/`flow-trial-merge`/`review-diff`）与 `cli-parity.mjs:47` 同步更新；`preflight-kernel-parity.mjs` 开闸 `Plumbing -> Porcelain = 0`、扇出上限与反 `-helpers/-ops/-state` 伪拆分棘轮（纯数据声明表豁免 800L 切分）；`git-fast === git-cli` 等价契约通过；复用 Wave A `kit/skills/lib/toml-lite.mjs (new)`；`static-gates-lexer.mjs` 收口为行级 AI 越权薄兜底。
+- [ ] C1: Visual 层翻转单向只读 `VisualViewModel v1` 并彻底清净入库 HTML 真源（对应总控 PRD `C4`）：Visual 相关生产代码压降至 `<= 5` 文件 / `<= 1,800` 行，离线 `file://` 可读并保留 2+1 真实数据视图；严格单调状态优先级根治 `P1-5`；`git rm docs/architecture-map.html` 并彻底移除 `BLOCKED_ARCHITECTURE_MAP_DRIFT`，全部核心流转文件（含 `handoff-package.mjs`）及 `templates/agents-project.md`（L59）、`docs/feature-map.json`、`docs/TDD.md`、`references/survey.md`（L39,77）、`references/collaboration.md`、`README*.md`、`.gitattributes`、`AGENTS.md`、`scripts/review.mjs`/`survey.mjs`/`survey-gap-rules.mjs`/`review-helpers.mjs`/`artifact-executors.mjs`/`equip-bootstrap.mjs`/3 份 `SKILL.md` 及强断言夹具（`fixtures-doc-contract-parity.mjs:76-79,176-180`、`fixtures-equip.mjs:238,272` 与全部 52 份 `fixtures-*.mjs` + `test-shared.mjs`）清零旧耦合。
+- [ ] C2: 5 类官僚正则与空壳测试生成彻底清退且整删僵尸文件（对应总控 PRD `C4`）：删除 `issue-quality.mjs` 5 段正则与 `flow-sandbox.mjs:376-420` 工单合成器；删除 `doc-substantive.mjs` 反引号/驼峰计数并将 `PLACEHOLDER_TEXT_RE`、`extractPlanDocRefsFromText` 等非正则结构工具无损迁至 `doc-snapshot.mjs (new)`（同步 `preflight-kernel-parity.mjs:58`、`docs/feature-map.json` 及全部生产/测试导入方）后整文件删除 `doc-substantive.mjs` 与 `issue-quality.mjs`（确保 0 个 0 入度库文件触发 `scanDeadProdLibModules`）；删除 `flow-sandbox.mjs:748-755` Case 3 事后补 Todo；`intake-triage.mjs` 相似度降级为提示；`dev-iterate` 删除空壳存在性测试生成并打通 `run -> cycle` 自动触发与 `defectKey` 去重。
+- [ ] C3: `worktree-deps.mjs` 迁移与结构防腐门禁落地（对应总控 PRD `C4`）：`kit/skills/lib/worktree-deps.mjs (new)` 完成迁移且全部 9 处生产调用方（含 `flow-inspect`/`flow-sync`/`flow-trial-merge`/`review-diff`）、`docs/feature-map.json`、`cli-parity.mjs:47` 及受影响夹具同步更新；`preflight-kernel-parity.mjs` 开闸 `Plumbing -> Porcelain = 0`、扇出上限与反 `-helpers/-ops/-state` 伪拆分棘轮，且在 `preflight-suite.mjs:570` 与 `preflight-kernel-parity.mjs` 双处同步纯声明数据表（`CommandSpec` / `ERROR_CATALOG`）800L 豁免；`git-fast === git-cli` 等价契约通过；复用 Wave A `kit/skills/lib/toml-lite.mjs (new)`；`static-gates-lexer.mjs` 收口为行级 AI 越权薄兜底。
 - [ ] C4: 全仓剩余全部 CLI 完成 `CommandSpec` 迁移与 75 存量码收口（对应总控 PRD `C4`）：剩余 10 套 `ENTRY_SPECS`（含 `iterate.mjs`、`doc-plan.mjs`、`govern-audit.mjs`、`edit-gate.mjs`、`doc-locate.mjs`、`repo-map.mjs`、`flow-intake.mjs`、`worktree-deps.mjs`、`govern-retro.mjs`、`verify-tools.mjs`）+ `HAND_ROLLED_SPECS`（`scripts/handoff.mjs`）全部迁入 `CommandSpec`（与 Wave B 合计达成 12+1 套与 6 套 `SUBCOMMAND_META` 100% 覆盖），全仓 75 个存量未入册 `BLOCKED_*` 100% 登记入 `exit-codes.mjs` 与闭集 `emitBlock()`，且 `cli-parity.mjs`/`subcommand-parity.mjs` 适配器全绿。
-- [ ] C5: 全部触达生产文件严格 `<= 800` 行（豁免纯数据声明表除外）且 `SCC = 0`，运行 `node scripts/equip.mjs .` 与 `node scripts/compose-agents.mjs .` 后，全套仓库门禁（`preflight`/`gap-coverage`/`fixtures`/`cli-parity`/`subcommand-parity`/`exit-code-parity`/`bench`/`equip --check`/`compose-agents --check`/`review`/`govern-audit`/`verify-injections --jobs 4`）全绿。
+- [ ] C5: 新夹具以功能域命名 `scripts/dev/fixtures-visual-debloat-contracts.mjs (new)` 零触发 `PROCESS_ARTIFACT_FILENAME_RE`，全部触达生产文件严格 `<= 800` 行（双处同步豁免的纯数据声明表除外）且 `SCC = 0`，运行 `node scripts/equip.mjs .`、`node scripts/compose-agents.mjs .` 与 `node scripts/sync-toc.mjs README.md README.en.md --check` 后，全套仓库门禁（`preflight`/`gap-coverage`/`fixtures`/`cli-parity`/`subcommand-parity`/`exit-code-parity`/`bench`/`equip --check`/`compose-agents --check`/`review`/`govern-audit`/`verify-injections --jobs 4`）全绿。
 <!-- criteria:end -->
 
 ## 执行步骤
 
 | 步骤 | 做什么 | 怎么验 | 前置依赖 |
 | --- | --- | --- | --- |
-| 1 | 新增 `scripts/dev/fixtures-wave-c1-debloat.mjs (new)` 覆盖 Visual 翻转（`P1-5`）、零入库 HTML、官僚正则清退、`PLACEHOLDER_TEXT_RE` 迁移、`worktree-deps` 迁移、`Plumbing -> Porcelain = 0`、`git-fast === git-cli` 与全仓 12+1 CLI `CommandSpec` + 75 存量码 Red 用例 | `node scripts/dev/fixtures.mjs --fixture-files fixtures-wave-c1-debloat.mjs` 先红 | Wave A, Wave B 已合入 |
-| 2 | 落盘 `visual-viewmodel.mjs (new)` 与 `visual-html.mjs (new)`，裁撤 17 份旧 Visual/入库 HTML 模块并清理全部生产/模板/技能/`.gitattributes`/`AGENTS.md` 引用 | `P1-5` 与零 import 守卫转绿 | 步骤 1 |
-| 3 | 落盘 `doc-snapshot.mjs (new)`（同步 `preflight-kernel-parity.mjs:58` 及全部 8 处导入方），清退 5 类官僚正则与 `dev-iterate` 空壳测试生成、打通 `run -> cycle` | 去正则与 `dev-iterate` 用例转绿 | 步骤 1 |
-| 4 | 迁移 `worktree-deps.mjs` 至 `kit/skills/lib/worktree-deps.mjs (new)` 并同步 9 处生产调用方、`cli-parity.mjs:47` 及受影响测试夹具 | `worktree-deps` 迁移与跨技能零反向导入通过 | 步骤 2 |
-| 5 | 完成剩余 10 套 `ENTRY_SPECS`（含 `iterate.mjs`）+ `scripts/handoff.mjs` 迁 `CommandSpec` 与 75 存量码收口，在 `preflight-kernel-parity.mjs` 开闸结构防腐门禁并补 `git-fast === git-cli` 与薄兜底 `static-gates-lexer.mjs`，按 Wave A 规则同 PR 注销被删实现对应的旧逐字注入条目 | 结构防腐、`cli-parity`/`subcommand-parity`/`exit-code-parity` 全绿 | 步骤 3, 4 |
-| 6 | 执行 `node scripts/equip.mjs .` 与 `node scripts/compose-agents.mjs .`，跑通全套仓库门禁（`preflight`/`gap-coverage`/`fixtures`/`cli-parity`/`subcommand-parity`/`exit-code-parity`/`bench`/`equip --check`/`compose-agents --check`/`review`/`govern-audit`/`verify-injections --jobs 4`） | 全套门禁退出码均为 `0` | 步骤 5 |
+| 1 | 新增 `scripts/dev/fixtures-visual-debloat-contracts.mjs (new)` 覆盖 Visual 翻转（`P1-5`）、零入库 HTML、官僚正则清退与零僵尸文件、`PLACEHOLDER_TEXT_RE` 迁移、`worktree-deps` 迁移、`Plumbing -> Porcelain = 0`、双处纯数据表 800L 豁免、`git-fast === git-cli` 与全仓 12+1 CLI `CommandSpec` + 75 存量码 Red 用例 | `node scripts/dev/fixtures.mjs --fixture-files fixtures-visual-debloat-contracts.mjs` 先红 | Wave A, Wave B 已合入 |
+| 2 | 落盘 `visual-viewmodel.mjs (new)` 与 `visual-html.mjs (new)`，裁撤 17 份旧 Visual/入库 HTML 模块，`git rm docs/architecture-map.html` 并清理全部生产/模板/技能/参考/双语文档（含 `templates/agents-project.md`、`docs/feature-map.json`、`references/survey.md`、`references/collaboration.md`、`docs/TDD.md`、`README*.md`、`.gitattributes`、`AGENTS.md`）与受影响夹具（含 `fixtures-doc-contract-parity.mjs`、`fixtures-equip.mjs`、`test-shared.mjs`、`fixtures-helpers.mjs`） | `P1-5` 与零 import 守卫转绿 | 步骤 1 |
+| 3 | 落盘 `doc-snapshot.mjs (new)`（同步 `preflight-kernel-parity.mjs:58`、`docs/feature-map.json` 及全部生产/测试导入方）后整文件删除 `doc-substantive.mjs` 与 `issue-quality.mjs`，清退其余官僚正则与 `dev-iterate` 空壳测试生成、打通 `run -> cycle` | 去正则、`scanDeadProdLibModules` 与 `dev-iterate` 用例转绿 | 步骤 1 |
+| 4 | 迁移 `worktree-deps.mjs` 至 `kit/skills/lib/worktree-deps.mjs (new)` 并同步 9 处生产调用方、`docs/feature-map.json`、`cli-parity.mjs:47` 及全部静态导入夹具 | `worktree-deps` 迁移与跨技能零反向导入通过 | 步骤 2 |
+| 5 | 完成剩余 10 套 `ENTRY_SPECS`（含 `iterate.mjs`）+ `scripts/handoff.mjs` 迁 `CommandSpec` 与 75 存量码收口，在 `preflight-kernel-parity.mjs` 与 `preflight-suite.mjs:570` 双处同步纯声明数据表 800L 豁免并开闸结构防腐门禁，补 `git-fast === git-cli` 与薄兜底 `static-gates-lexer.mjs`，同 PR 注销 22 份 `injections-data-*.mjs` 被删实现对应旧条目 | 结构防腐、`cli-parity`/`subcommand-parity`/`exit-code-parity` 全绿 | 步骤 3, 4 |
+| 6 | 执行 `node scripts/equip.mjs .`、`node scripts/compose-agents.mjs .` 与 `node scripts/sync-toc.mjs README.md README.en.md --check`，跑通全套仓库门禁（`preflight`/`gap-coverage`/`fixtures`/`cli-parity`/`subcommand-parity`/`exit-code-parity`/`bench`/`equip --check`/`compose-agents --check`/`review`/`govern-audit`/`verify-injections --jobs 4`） | 全套门禁退出码均为 `0` | 步骤 5 |
 
 ## 风险与应对
 
 | 风险 | 触发条件 | 应对方式 |
 | --- | --- | --- |
-| 清理 `architecture-map.html` 或 `doc-substantive.mjs` 漏掉间接引用方或硬编码测试锚点 | 未同步 `survey-gap-rules`/`artifact-executors`/`preflight-kernel-parity.mjs:58` | 严格按 SPEC 全量调用清单逐文件核验并全跑 `fixtures.mjs` 与 `preflight.mjs` |
-| 75 存量码收口与 10+1 CLI 迁 `CommandSpec` 触发旧逐字注入失效 | 旧 `injections-data-*` 依赖被删旧实现文本 | 同 PR 按换轨规则注销并替换为等价契约测试 |
+| 清理 `architecture-map.html` 或整删 `doc-substantive.mjs`/`issue-quality.mjs` 漏掉模板、功能地图或静态导入夹具 | 未同步 `templates/agents-project.md`/`docs/feature-map.json`/`references/survey.md` 或 74 份 `scripts/dev/` 文件 | 严格按 SPEC 全量 `scope_files` 清单逐文件核验并全跑 `fixtures.mjs`、`govern-audit.mjs` 与 `preflight.mjs` |
+| 75 存量码收口与 10+1 CLI 迁 `CommandSpec` 触发旧逐字注入失效或两处 800L 门禁打架 | 旧 `injections-data-*` 依赖被删旧实现文本，或漏改 `preflight-suite.mjs:570` | 同 PR 按换轨规则注销旧注入并在 `preflight-suite.mjs:570` 与 `preflight-kernel-parity.mjs` 双处同步纯数据表豁免 |
 
 ## 断点与遗留决策
 
-- **当前状态**：`草稿 (draft)`（由原 Wave C 拆分独立，待 Critic R2 评审与 `approve`）
+- **当前状态**：`草稿 (draft)`（已按 Critic R2 退回完成闭环修订，待 R2 复审与 `approve`）
 - **待拍板事项**：无
 - **下一步第一件事**：Wave B 合入主干后基于最新 `main` 启动 Wave C1 实施工作树
 
 ## 澄清与补充记录
 
-- （按 Critic R1 拆分自原合并版 Wave C，全量补齐调用方与 12+1 CLI 迁移范围。）
+- （按 Critic R1 拆分自原合并版 Wave C；按 Critic R2 退回更名夹具为 `fixtures-visual-debloat-contracts.mjs (new)`、补齐全部 5 处漏列入库 HTML 真源及 74 份 `scripts/dev/` 夹具/注入清单、明示整文件删除 `doc-substantive.mjs`/`issue-quality.mjs` 防 `scanDeadProdLibModules`、双处同步 `preflight-suite.mjs:570` 与 `preflight-kernel-parity.mjs` 纯数据表 800L 豁免。）
 
 ## 完成后的记录
 

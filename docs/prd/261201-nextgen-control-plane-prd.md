@@ -3,12 +3,12 @@ kind: prd
 title: 下一代确定性工程控制面与企业零迁移架构演进
 status: draft
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 issue: null
 pr: null
 owner: planner-nextgen-e14
 plan_mode: autonomous
-plan_critique: "rejected (reviewer=critic-nextgen-e14-r1, round=1, sha=82934748232b, summary=R1 退回（2 blocker + 2 major）：存在 Wave C/D 关于 pf-run.mjs 的跨波次前置倒置、6 套 CommandSpec 迁移不足以安全删除覆盖 12 入口+SKILL.md 的 cli-parity/subcommand-parity、逐字注入基线错写为 602（实盘 671），以及 plan_mode 退场漏声明 doc-templates.mjs 与 fixtures-repo-alignment.mjs:99。)"
+plan_critique: "passed (reviewer=critic-nextgen-e14-r2, round=2, sha=7dbf2f94b24c, summary=R2 通过：R1 全部 2 blocker + 2 major（F1-F4）均已从根闭合——pf-run.mjs 薄路由前移 Wave C2、12+1 CLI 与 auditSkillDocsAndNextSteps 全量覆盖、逐字注入基线统一为实盘 671、plan_mode 停写全链路对齐，且 C8 盲测归口合入后无勾选死锁。)"
 related_spec: null
 related_todo: null
 multi_spec: true

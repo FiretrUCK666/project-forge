@@ -4,7 +4,7 @@ title: Wave A 零返工独立止血、TOML 单源与长时挂起物理防线
 status: draft
 tier: L3
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 issue: null
 pr: null
 branch: feat/nextgen-wave-a-stability-fixes
@@ -12,12 +12,12 @@ owner: planner-nextgen-e14
 plan_mode: autonomous
 approved: false
 implemented: false
-plan_critique: "rejected (reviewer=critic-nextgen-e14-r1, round=1, sha=f93d8e8fe55c, summary=R1 退回（1 blocker + 2 major）：verify-injections 逐字注入棘轮基线错写为 602（实盘 671，按文实现必爆红）；Tier 1 tmpdir 清单 4/5 已走 gitCommonDir 且漏真正无条件写 tmpdir 的 github-client/platform-http；scope_files 漏列明确修改的 path-intent.mjs 且 P0-2 误标 review-locks 机理。)"
+plan_critique: "passed (reviewer=critic-nextgen-e14-r2, round=2, sha=7bccf6755797, summary=R2 通过：R1 全部 1 blocker + 2 major（F1-F3）实证闭合——逐字注入棘轮校准为实盘 671、实盘 4 处无条件 os.tmpdir() 路径精确无遗漏、直抽 toml-lite.mjs 零返工、scope_files 与 P0-2 经 static-gates 联动机理准确且全部行号与 >=740L 预算核验通过。)"
 related_prd: ../prd/261201-nextgen-control-plane-prd.md
 related_todo: ../todo/261201-nextgen-wave-a-stability-fixes-todo.md
+high_risk_paths: [kit/, scripts/lib/, scripts/dev/preflight.mjs]
 task_id: nextgen-wave-a-stability-fixes
 depends_on: []
-high_risk_paths: [kit/, scripts/lib/, scripts/dev/preflight.mjs]
 scope_files: [kit/skills/lib/toml-lite.mjs, kit/skills/lib/evidence-substance.mjs, kit/skills/dev-review/scripts/review-empirical-state.mjs, kit/skills/dev-flow/scripts/worktree-deps.mjs, kit/skills/lib/ecosystem-registry.mjs, kit/skills/lib/static-gates.mjs, kit/skills/dev-review/scripts/review-locks.mjs, kit/skills/dev-govern/scripts/govern-evergreen.mjs, scripts/lib/survey-ecosystem.mjs, scripts/lib/review-helpers.mjs, kit/skills/lib/command-lex.mjs, kit/skills/lib/suite-inventory.mjs, kit/skills/lib/profile-sniffer-ci.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, scripts/lib/survey-scan.mjs, scripts/lib/survey-plan.mjs, kit/skills/lib/session-orient.mjs, kit/skills/dev-review/scripts/review-pack.mjs, kit/skills/lib/profile.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-helpers.mjs, kit/skills/lib/cli.mjs, kit/skills/lib/path-intent.mjs, kit/skills/lib/session-state.mjs, kit/skills/dev-explore/scripts/repo-map.mjs, kit/skills/dev-explore/scripts/doc-locate.mjs, kit/skills/lib/doc-locator.mjs, kit/skills/dev-iterate/scripts/iterate.mjs, kit/skills/lib/github-client.mjs, kit/skills/lib/platform-http.mjs, scripts/lib/equip-bootstrap.mjs, kit/skills/dev-explore/SKILL.md, kit/skills/dev-review/SKILL.md, scripts/dev/verify-injections.mjs, scripts/dev/preflight.mjs, scripts/dev/fixtures-wave-a-stability.mjs, scripts/dev/fixtures.mjs]
 ---
 

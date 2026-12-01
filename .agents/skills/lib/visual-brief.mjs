@@ -43,11 +43,32 @@ export {
   sanitizeBriefKey, stagePrototypeAttachment,
 }
 
-/** 融合主文档生命周期（spec > prd > todo）、账本状态与人类 confirmedState，消除已批准/实施中 SPEC 错标草稿。 */
-export function resolveBriefVerdictMeta({ relevantDocs = [], ledger = null, confirmedState = 'draft' } = {}) {
+/** 融合主文档生命周期（spec > prd > todo）、多切片总控进度、账本状态与人类 confirmedState，消除误标草稿或提前标已完成。 */
+export function resolveBriefVerdictMeta({ relevantDocs = [], ledger = null, confirmedState = 'draft', briefKind = '', childSlices = [] } = {}) {
   if (confirmedState === 'stale') return { status: '待重审', tone: 'warn' }
   const docs = Array.isArray(relevantDocs) ? relevantDocs : []
-  const primary = docs.find((d) => d?.kind === 'spec') || docs.find((d) => d?.kind === 'prd') || docs.find((d) => d?.kind === 'todo') || docs[0] || null
+  const prdDoc = docs.find((d) => d?.kind === 'prd') || null
+  const slices = Array.isArray(childSlices) ? childSlices : []
+  const isMultiSpecPrd = Boolean(prdDoc && (prdDoc.data?.multi_spec === true || String(prdDoc.data?.multi_spec).toLowerCase() === 'true'))
+  if (briefKind === 'master-prd' || isMultiSpecPrd) {
+    const prdSt = String(prdDoc?.status ?? prdDoc?.data?.status ?? '').trim().toLowerCase()
+    const prdTerminal = Boolean(prdDoc && (prdDoc.archived || ['implemented', 'done', 'merged'].includes(prdSt)))
+    if (slices.length > 0) {
+      const stOf = (s) => String(s?.status ?? '').trim().toLowerCase()
+      const isDone = (s) => Boolean(s?.done) || ['implemented', 'done', 'merged', 'cleaned'].includes(stOf(s))
+      const isRunning = (s) => !isDone(s) && ['implementing', 'started', 'verified', 'finalized', 'in_review', 'submitted', 'local-ready', 'awaiting-upstream-merge', 'active'].includes(stOf(s))
+      const doneCnt = slices.filter(isDone).length
+      if (doneCnt === slices.length) return prdTerminal ? { status: '已完成', tone: 'pass' } : { status: '实施中', tone: 'pass' }
+      if (doneCnt > 0 || slices.some(isRunning)) return { status: '实施中', tone: 'pass' }
+      if (slices.every((s) => stOf(s) === 'approved') || prdSt === 'approved' || (prdDoc && isPlanDocApproved(prdDoc))) return { status: '已批准', tone: 'pass' }
+      return confirmedState === 'confirmed' ? { status: '已确认', tone: 'pass' } : { status: '草稿', tone: 'warn' }
+    }
+    if (prdTerminal) return { status: '已完成', tone: 'pass' }
+    if (prdSt === 'approved' || (prdDoc && isPlanDocApproved(prdDoc))) return { status: '已批准', tone: 'pass' }
+    if (prdSt === 'active') return { status: '实施中', tone: 'pass' }
+    return confirmedState === 'confirmed' ? { status: '已确认', tone: 'pass' } : { status: '草稿', tone: 'warn' }
+  }
+  const primary = docs.find((d) => d?.kind === 'spec') || prdDoc || docs.find((d) => d?.kind === 'todo') || docs[0] || null
   const docSt = String(primary?.status ?? primary?.data?.status ?? '').trim().toLowerCase()
   const ledSt = String(ledger?.status ?? '').trim().toLowerCase()
   if (['implemented', 'done', 'merged'].includes(docSt) || ['merged', 'cleaned'].includes(ledSt)) {
@@ -178,21 +199,35 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   ])
   const topicAnchors = uniqClean([...(liveTopic?.anchors ?? []), ...(prDiff?.materialFiles ?? [])])
 
+  const matchedLedger = ledgers.find((l) => l && (
+    (norm.taskId && sanitizeBriefKey(l.taskId) === sanitizeBriefKey(norm.taskId))
+    || (l.briefKey && sanitizeBriefKey(l.briefKey) === norm.briefKey)
+    || sanitizeBriefKey(l.taskId) === norm.briefKey
+  )) ?? null
+  const ledgerPrdRel = matchedLedger?.prdFile ? posixPath(matchedLedger.prdFile) : null
   const matchingMasterPrd = allDocs.find((d) =>
     d.kind === 'prd' && (
       (norm.masterPrdRel && posixPath(d.rel) === posixPath(norm.masterPrdRel))
+      || (ledgerPrdRel && posixPath(d.rel) === ledgerPrdRel)
       || (norm.kind === 'master-prd' && deriveMasterPrdBriefKey(d.rel) === norm.briefKey)
+      || (!norm.parentBriefKey && d.data?.multi_spec === true && deriveMasterPrdBriefKey(d.rel) === norm.briefKey)
       || (norm.parentBriefKey && deriveMasterPrdBriefKey(d.rel) === norm.parentBriefKey)
     )) ?? null
 
-  const masterRel = matchingMasterPrd?.rel ?? norm.masterPrdRel ?? null
+  const masterRel = matchingMasterPrd?.rel ?? norm.masterPrdRel ?? ledgerPrdRel ?? null
   const allSidecars = listBriefSidecars(effMain)
   const childSlices = computeChildSlicesWithWaves({
     sliceGraph, masterRel, masterPrdText: matchingMasterPrd?.text || '',
     resolveBriefKey: (s) => resolveSliceBriefKey(effMain, s, allSidecars),
   })
 
-  const relevantDocs = selectRelevantPlanDocs({ allDocs, norm, masterRel, effWork })
+  const ownDocs = selectRelevantPlanDocs({ allDocs, norm, masterRel, effWork })
+  const effectiveIsMasterPrd = norm.kind === 'master-prd'
+    || (!norm.parentBriefKey && Boolean(matchingMasterPrd && (matchingMasterPrd.data?.multi_spec === true || matchedLedger?.planBootstrap)) && !ownDocs.some((d) => d.kind === 'spec'))
+  const effectiveKind = effectiveIsMasterPrd ? 'master-prd' : norm.kind
+  const relevantDocs = effectiveIsMasterPrd && norm.kind !== 'master-prd'
+    ? selectRelevantPlanDocs({ allDocs, norm: { ...norm, kind: 'master-prd' }, masterRel, effWork })
+    : ownDocs
   const docProj = extractPlanDocProjection({
     relevantDocs,
     featureMap,
@@ -237,12 +272,13 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   const featureList = Array.isArray(featureMap?.features) ? featureMap.features : []
   const domainAffected = norm.affectedDomains.length > 0 ? featureList.filter((f) => norm.affectedDomains.includes(f?.domain)).map((f) => f.id) : []
   const modifiedFeatureIds = uniqClean([...norm.affectedFeatures, ...domainAffected, ...docProj.autoModifiedFeatureIds])
-  const matchedLedger = ledgers.find((l) => l && (
-    (norm.taskId && sanitizeBriefKey(l.taskId) === sanitizeBriefKey(norm.taskId))
-    || (l.briefKey && sanitizeBriefKey(l.briefKey) === norm.briefKey)
-    || sanitizeBriefKey(l.taskId) === norm.briefKey
-  )) ?? null
-  const verdictMeta = resolveBriefVerdictMeta({ relevantDocs, ledger: matchedLedger, confirmedState })
+  const verdictMeta = resolveBriefVerdictMeta({
+    relevantDocs,
+    ledger: matchedLedger,
+    confirmedState,
+    briefKind: effectiveKind,
+    childSlices: effectiveIsMasterPrd ? childSlices : [],
+  })
   const verdictStatus = verdictMeta.status
   const verdictTone = verdictMeta.tone
 

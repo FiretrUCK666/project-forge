@@ -163,7 +163,7 @@ function resolveDomains(featureMap, features) {
 
   const active = Array.from(domainMap.values())
     .map((d) => ({ ...d, featureIds: d.featureIds.filter((fid) => assigned.has(fid)) }))
-    .filter((d) => d.featureIds.length > 0 || explicitDomains.some((ed) => ed?.id === d.id))
+    .filter((d) => d.featureIds.length > 0)
   const featById = new Map(features.map((f) => [f.id, f])), domEdges = [], crossDeg = new Map(active.map((d) => [d.id, 0])), seenDomEdges = new Set()
   for (const f of features) {
     for (const depId of f.dependsOn) {
@@ -496,8 +496,27 @@ export function layoutFlowDag(featureMap, overlay, { analysis = null } = {}) {
     }
   }
   for (const f of features) for (const dep of f.dependsOn) if (featureIds.has(dep) && dep !== f.id) depEdgePairs.push([dep, f.id])
-  const edgePairs = mergeAcyclicEdgePairs(flowEdgePairs, depEdgePairs)
-  const { rank: ranks } = kahnTopoSort(features.map((f) => f.id), edgePairs, (a, b) => a.localeCompare(b))
+  let edgePairs
+  if (rawFlows.length > 0 && flowEdgePairs.length > 0) {
+    const flowNodes = new Set()
+    for (const [u, v] of flowEdgePairs) { flowNodes.add(u); flowNodes.add(v) }
+    const downstreamOfFlow = new Set(flowNodes)
+    let grown = true
+    while (grown) {
+      grown = false
+      for (const [u, v] of depEdgePairs) {
+        if (!flowNodes.has(v) && downstreamOfFlow.has(u) && !downstreamOfFlow.has(v)) {
+          downstreamOfFlow.add(v); grown = true
+        }
+      }
+    }
+    const supplementalDeps = depEdgePairs.filter(([u, v]) => !flowNodes.has(v) && downstreamOfFlow.has(u))
+    edgePairs = mergeAcyclicEdgePairs(flowEdgePairs, supplementalDeps)
+  } else {
+    edgePairs = mergeAcyclicEdgePairs(flowEdgePairs, depEdgePairs)
+  }
+  const rankEdges = mergeAcyclicEdgePairs([], edgePairs)
+  const { rank: ranks } = kahnTopoSort(features.map((f) => f.id), rankEdges, (a, b) => a.localeCompare(b))
   const maxRank = Math.max(0, ...Array.from(ranks.values()))
 
   const flowDensity = edgePairs.length / Math.max(1, features.length)

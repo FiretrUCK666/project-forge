@@ -9,9 +9,12 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { findSccs } from '../../kit/skills/lib/doc-graph.mjs'
+import { ECOSYSTEM_DEFS } from '../../kit/skills/lib/ecosystem-registry.mjs'
 import { isInsideDir, isMainModule } from '../../kit/skills/lib/git-core.mjs'
+import { scanLines } from '../../kit/skills/lib/markdown-scan.mjs'
 import { countTextLines } from '../../kit/skills/lib/static-gates.mjs'
 import { stripCodeCommentsLines } from '../../kit/skills/lib/static-gates-lexer.mjs'
+import { DOC_MAX_LINE_CHARS, REF_MAX_BYTES, REFS_TOTAL_MAX_BYTES } from '../lib/protocol.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = resolve(HERE, '..', '..')
@@ -66,6 +69,22 @@ const SINGLE_SOURCE_DEFS = Object.freeze([
   { name: 'resolveFlowStateRoot', re: /\bfunction\s+resolveFlowStateRoot\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'applyTargetPlaceholder', re: /\bfunction\s+applyTargetPlaceholder\s*\(/, canonical: 'kit/skills/lib/profile.mjs' },
   { name: 'readAgentsPrincipleLines', re: /\bfunction\s+readAgentsPrincipleLines\s*\(/, canonical: 'kit/skills/lib/profile.mjs' },
+  // Slice 1 收口的 15 组具名非导出核心原语（含 writeAtomic 已登记于上方，统一防静默私拷贝回潮）
+  { name: 'normRel', re: /\bfunction\s+normRel\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
+  { name: 'normRelPath', re: /\bfunction\s+normRelPath\s*\(/, canonical: 'kit/skills/lib/feature-map-graph.mjs' },
+  { name: 'uniqStrings', re: /\bfunction\s+uniqStrings\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
+  { name: 'quoteCliArg', re: /\bfunction\s+quoteCliArg\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
+  { name: 'parsePositiveInt', re: /\bfunction\s+parsePositiveInt\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
+  { name: 'splitCsv', re: /\bfunction\s+splitCsv\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
+  { name: 'emitOut', re: /\bfunction\s+emitOut\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
+  { name: 'readUtf8FileSafe', re: /\bfunction\s+readUtf8FileSafe\s*\(/, canonical: null },
+  { name: 'countLinesFast', re: /\bfunction\s+countLinesFast\s*\(/, canonical: 'kit/skills/lib/static-gates.mjs' },
+  { name: 'balanceInlineBackticks', re: /\bfunction\s+balanceInlineBackticks\s*\(/, canonical: 'kit/skills/lib/markdown-scan.mjs' },
+  { name: 'blockOf', re: /\bfunction\s+blockOf\s*\(/, canonical: 'kit/skills/lib/markdown-scan.mjs' },
+  { name: 'normalizeStatus', re: /\bfunction\s+normalizeStatus\s*\(/, canonical: 'kit/skills/lib/doc-frontmatter.mjs' },
+  { name: 'collectFlowFeatureIds', re: /\bfunction\s+collectFlowFeatureIds\s*\(/, canonical: 'kit/skills/lib/feature-map-graph.mjs' },
+  { name: 'defaultSleep', re: /\bfunction\s+defaultSleep\s*\(/, canonical: 'kit/skills/lib/platform-http.mjs' },
+  { name: 'isTextBuffer', re: /\bfunction\s+isTextBuffer\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
 ])
 
 const RETIRED_DEAD_EXPORTS = Object.freeze([
@@ -159,6 +178,112 @@ export function scanDuplicateExportDefs(entries, allowlist = DUPLICATE_EXPORT_AL
   return violations
 }
 
+const ECO_REGEX_SOURCE_CANONICAL = 'kit/skills/lib/ecosystem-registry.mjs'
+const PURE_URL_LINE_RE = /^\s*(?:[-*]\s+)?(?:<)?https?:\/\/\S+(?:>)?\s*$/
+const MD_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?\s*\|?)?\s*$/
+
+const EXT_TO_ECO = new Map()
+for (const def of ECOSYSTEM_DEFS) {
+  for (const ext of def.exts ?? []) {
+    const low = String(ext || '').toLowerCase().replace(/^\./, '')
+    if (low && !EXT_TO_ECO.has(low)) EXT_TO_ECO.set(low, def.kind)
+  }
+}
+
+/** 扫描 `scripts/` 与 `kit/skills/` 中散落的跨 `>= 3` 生态且含 `>= 6` 源码扩展名的硬编码多语言大正则。 */
+export function scanMultiEcoRegexViolations(entries) {
+  const violations = []
+  const regexLitRe = /(?:^|[=(:,[!&|?;\s])\/((?:\\\/|\[(?:\\\]|[^\]])*\]|[^/\r\n])+)\/[gimsuyd]*/g
+  for (const { rel, codeText } of entries) {
+    if (rel === ECO_REGEX_SOURCE_CANONICAL || rel.startsWith('scripts/dev/')) continue
+    const lines = String(codeText ?? '').split('\n')
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx]
+      regexLitRe.lastIndex = 0
+      let m
+      while ((m = regexLitRe.exec(line)) !== null) {
+        const body = m[1]
+        if (!body || body.length < 16 || !body.includes('|')) continue
+        const tokens = body.match(/[a-z0-9]{1,6}/gi) ?? []
+        const exts = new Set()
+        const ecos = new Set()
+        for (const t of tokens) {
+          const low = t.toLowerCase()
+          const eco = EXT_TO_ECO.get(low)
+          if (eco) {
+            exts.add(low)
+            ecos.add(eco)
+          }
+        }
+        if (exts.size >= 6 && ecos.size >= 3) {
+          violations.push({
+            rel,
+            line: idx + 1,
+            extCount: exts.size,
+            ecoCount: ecos.size,
+            ecos: [...ecos].sort(),
+            sample: `/${body.slice(0, 72)}${body.length > 72 ? '...' : ''}/`,
+          })
+          break
+        }
+      }
+    }
+  }
+  return violations
+}
+
+// 校验 references/*.md 单文件/总量字节预算，及 references/*.md 与 kit/skills/<name>/SKILL.md 单行长度上限（600 字符）。
+export function scanDocBudgetViolations(root = DEFAULT_ROOT, {
+  refMaxBytes = REF_MAX_BYTES,
+  refsTotalMaxBytes = REFS_TOTAL_MAX_BYTES,
+  maxLineChars = DOC_MAX_LINE_CHARS,
+  readText = (p) => readFileSync(p, 'utf8').replace(/^\uFEFF/, ''),
+} = {}) {
+  const violations = []
+  const refsDir = join(root, 'references')
+  const docFiles = []
+  let refsTotalBytes = 0
+
+  if (existsSync(refsDir)) {
+    for (const ent of readdirSync(refsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!ent.isFile() || !ent.name.endsWith('.md')) continue
+      const abs = join(refsDir, ent.name)
+      const relPath = `references/${ent.name}`
+      const text = readText(abs)
+      const bytes = Buffer.byteLength(text, 'utf8')
+      refsTotalBytes += bytes
+      if (bytes > refMaxBytes) {
+        violations.push({ kind: 'ref-max-bytes', rel: relPath, bytes, limit: refMaxBytes })
+      }
+      docFiles.push({ rel: relPath, text })
+    }
+    if (refsTotalBytes > refsTotalMaxBytes) {
+      violations.push({ kind: 'refs-total-bytes', rel: 'references/', bytes: refsTotalBytes, limit: refsTotalMaxBytes })
+    }
+  }
+
+  const kitSkillsDir = join(root, 'kit', 'skills')
+  if (existsSync(kitSkillsDir)) {
+    for (const ent of readdirSync(kitSkillsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!ent.isDirectory()) continue
+      const abs = join(kitSkillsDir, ent.name, 'SKILL.md')
+      if (!existsSync(abs)) continue
+      docFiles.push({ rel: `kit/skills/${ent.name}/SKILL.md`, text: readText(abs) })
+    }
+  }
+
+  for (const { rel: relPath, text } of docFiles) {
+    for (const info of scanLines(String(text ?? '').replace(/\r\n/g, '\n'))) {
+      if (info.inFence) continue
+      const line = info.raw
+      if (line.length <= maxLineChars) continue
+      if (PURE_URL_LINE_RE.test(line) || MD_TABLE_SEP_RE.test(line)) continue
+      violations.push({ kind: 'doc-line-too-long', rel: relPath, line: info.index + 1, length: line.length, limit: maxLineChars })
+    }
+  }
+  return { violations, refsTotalBytes, checkedDocs: docFiles.length }
+}
+
 export function runKernelParityChecks({ ROOT = DEFAULT_ROOT, rel, readText, fail, note } = {}) {
   const relFn = rel ?? ((p) => p.slice(ROOT.length + 1).replace(/\\/g, '/'))
   const readFn = readText ?? ((p) => readFileSync(p, 'utf8').replace(/^\uFEFF/, ''))
@@ -213,6 +338,22 @@ export function runKernelParityChecks({ ROOT = DEFAULT_ROOT, rel, readText, fail
   const deadLibs = scanDeadProdLibModules(parsedEntries)
   for (const deadLib of deadLibs) {
     failFn(`内核对等：检测到零生产调用方库模块 ${deadLib}（仅限测试用的聚合出口须迁入 scripts/dev/，禁止随包分发）`)
+  }
+
+  const multiEcoRegexes = scanMultiEcoRegexViolations(parsedEntries)
+  for (const v of multiEcoRegexes) {
+    failFn(`内核对等：${v.rel}:${v.line} 存在硬编码跨生态多语言大正则（${v.ecoCount} 生态 / ${v.extCount} 扩展名：${v.sample}），请统一消费 ${ECO_REGEX_SOURCE_CANONICAL}`)
+  }
+
+  const docBudget = scanDocBudgetViolations(ROOT, { readText: readFn })
+  for (const v of docBudget.violations) {
+    if (v.kind === 'ref-max-bytes') {
+      failFn(`内核对等：${v.rel} 体积 ${v.bytes}B 超过单份参考文档上限 ${v.limit}B`)
+    } else if (v.kind === 'refs-total-bytes') {
+      failFn(`内核对等：references/*.md 总体积 ${v.bytes}B 超过总上限 ${v.limit}B`)
+    } else if (v.kind === 'doc-line-too-long') {
+      failFn(`内核对等：${v.rel}:${v.line} 单行 ${v.length} 字符超过上限 ${v.limit} 字符，请拆行精简`)
+    }
   }
 
   const sample800 = `${Array.from({ length: 800 }, (_, i) => `const l${i} = ${i}`).join('\n')}\n`

@@ -95,6 +95,20 @@ function parseSysConfigLines(out) {
   return map
 }
 
+function parseGitConfigIniText(text, onEntry) {
+  let curSec = ''
+  let curSub = ''
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/(?:^|\s)[;#].*$/, '').trim()
+    if (!line) continue
+    const sec = /^\[([a-z0-9-]+)(?:\s+"(.*)")?\]$/i.exec(line)
+    if (sec) { curSec = sec[1].toLowerCase(); curSub = sec[2] ?? ''; continue }
+    const eq = line.indexOf('=')
+    if (eq <= 0 || !curSec) continue
+    onEntry(curSec, curSub, line.slice(0, eq).trim().toLowerCase(), line.slice(eq + 1).trim())
+  }
+}
+
 function parseSystemGitConfigIniFast() {
   if (process.env.GIT_CONFIG_SYSTEM || process.env.GIT_CONFIG_NOSYSTEM || process.env.GIT_CONFIG_COUNT) return null
   const candidates = []
@@ -117,20 +131,9 @@ function parseSystemGitConfigIniFast() {
     const txt = readTextSafe(cfgPath)
     if (txt === undefined || /^\s*\[(?:include|includeif)\b/im.test(txt)) return null
     const map = new Map()
-    let curSec = ''
-    let curSub = ''
-    for (const raw of txt.split(/\r?\n/)) {
-      const line = raw.replace(/(?:^|\s)[;#].*$/, '').trim()
-      if (!line) continue
-      const sec = /^\[([a-z0-9-]+)(?:\s+"(.*)")?\]$/i.exec(line)
-      if (sec) { curSec = sec[1].toLowerCase(); curSub = sec[2] ?? ''; continue }
-      const eq = line.indexOf('=')
-      if (eq <= 0 || !curSec) continue
-      const k = line.slice(0, eq).trim().toLowerCase()
-      const v = line.slice(eq + 1).trim()
-      const fullKey = curSub ? `${curSec}.${curSub.toLowerCase()}.${k}` : `${curSec}.${k}`
-      map.set(fullKey, v)
-    }
+    parseGitConfigIniText(txt, (curSec, curSub, k, v) => {
+      map.set(curSub ? `${curSec}.${curSub.toLowerCase()}.${k}` : `${curSec}.${k}`, v)
+    })
     return map
   }
   return null
@@ -190,14 +193,14 @@ export function readSystemGitConfigMapAsync() {
   return pendingSysConfigPromise
 }
 
-/** 零子进程解析全局与本地 `.git/config`（遇 include 时返回 null 回退 git CLI）。 */
+/** 零子进程解析全局与本地 `.git/config`（遇 include 时返回 null 回退 git CLI，同时输出 scopedMap）。 */
 export function readGitConfigFast(gitCommonDir, opts = {}) {
-  if (!gitCommonDir) return null
+  if (!gitCommonDir && !opts.allowMissingLocal) return null
   if (process.env.GIT_CONFIG_GLOBAL || process.env.GIT_CONFIG_SYSTEM || process.env.GIT_CONFIG_COUNT) return null
-  const commonRel = readTextSafe(join(gitCommonDir, 'commondir'))
-  const effectiveCommonDir = commonRel ? resolve(gitCommonDir, commonRel.trim()) : gitCommonDir
-  const localCfg = readTextSafe(join(effectiveCommonDir, 'config'))
-  if (localCfg === undefined) return null
+  const commonRel = gitCommonDir ? readTextSafe(join(gitCommonDir, 'commondir')) : undefined
+  const effectiveCommonDir = gitCommonDir ? (commonRel ? resolve(gitCommonDir, commonRel.trim()) : gitCommonDir) : null
+  const localCfg = effectiveCommonDir ? readTextSafe(join(effectiveCommonDir, 'config')) : undefined
+  if (localCfg === undefined && !opts.allowMissingLocal) return null
   const xdgHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
   const globalPaths = [join(homedir(), '.gitconfig'), join(xdgHome, 'git', 'config')]
   let globalCfg = ''
@@ -205,60 +208,47 @@ export function readGitConfigFast(gitCommonDir, opts = {}) {
     const txt = readTextSafe(gp)
     if (txt) { globalCfg = txt; break }
   }
-  const combined = `${globalCfg}\n${localCfg}`
+  const combined = `${globalCfg}\n${localCfg ?? ''}`
   if (/^\s*\[(?:include\b|includeif\b)/im.test(combined)) return null
 
   const skipSys = opts.systemMap === false
   const sysMap = skipSys ? new Map() : (opts.systemMap ?? readSystemGitConfigMapFast())
+  const scopedMap = new Map()
+  for (const [key, value] of sysMap.entries()) {
+    if (/^(?:user|credential|init)\./.test(key) || key === 'core.excludesfile' || key === 'core.hookspath') {
+      scopedMap.set(key, { scope: 'system', value })
+    }
+  }
   const remoteLines = []
-  let curSection = ''
-  let curRemote = null
-  let curUrlBase = null
   const remotes = new Map()
   const urlRulesMap = new Map()
   let userName = sysMap.get('user.name')
   let userEmail = sysMap.get('user.email')
   let initDefaultBranch = sysMap.get('init.defaultbranch')
 
-  for (const rawCfg of [globalCfg, localCfg]) {
-    curSection = ''
-    curRemote = null
-    curUrlBase = null
-    for (const rawLine of rawCfg.split('\n')) {
-      const line = rawLine.replace(/(?:^|\s)[;#].*$/, '').trim()
-      if (!line) continue
-      const sec = /^\[([a-z0-9-]+)(?:\s+"(.*)")?\]$/i.exec(line)
-      if (sec) {
-        curSection = sec[1].toLowerCase()
-        curRemote = curSection === 'remote' ? (sec[2] ?? '') : null
-        curUrlBase = curSection === 'url' ? (sec[2] ?? '') : null
-        if (curSection === 'remote' && curRemote && !remotes.has(curRemote)) {
-          remotes.set(curRemote, { urls: [], pushUrls: [] })
-        }
-        if (curSection === 'url' && curUrlBase && !urlRulesMap.has(curUrlBase)) {
-          urlRulesMap.set(curUrlBase, { base: curUrlBase, insteadOf: [], pushInsteadOf: [] })
-        }
-        continue
+  for (const { scope, text } of [{ scope: 'global', text: globalCfg }, { scope: 'local', text: localCfg ?? '' }]) {
+    if (!text) continue
+    parseGitConfigIniText(text, (curSection, curSub, k, v) => {
+      if (curSection === 'user' || curSection === 'credential' || curSection === 'init' || (curSection === 'core' && (k === 'excludesfile' || k === 'hookspath'))) {
+        scopedMap.set(`${curSection}.${k}`, { scope, value: v })
       }
-      const eq = line.indexOf('=')
-      if (eq <= 0) continue
-      const k = line.slice(0, eq).trim().toLowerCase()
-      const v = line.slice(eq + 1).trim()
       if (curSection === 'user') {
         if (k === 'name') userName = v
         else if (k === 'email') userEmail = v
       } else if (curSection === 'init' && k === 'defaultbranch') {
         initDefaultBranch = v
-      } else if (curSection === 'remote' && curRemote) {
-        const entry = remotes.get(curRemote)
+      } else if (curSection === 'remote' && curSub) {
+        if (!remotes.has(curSub)) remotes.set(curSub, { urls: [], pushUrls: [] })
+        const entry = remotes.get(curSub)
         if (k === 'url' && v) entry.urls.push(v)
         else if (k === 'pushurl' && v) entry.pushUrls.push(v)
-      } else if (curSection === 'url' && curUrlBase) {
-        const rule = urlRulesMap.get(curUrlBase)
+      } else if (curSection === 'url' && curSub) {
+        if (!urlRulesMap.has(curSub)) urlRulesMap.set(curSub, { base: curSub, insteadOf: [], pushInsteadOf: [] })
+        const rule = urlRulesMap.get(curSub)
         if (k === 'insteadof' && v) rule.insteadOf.push(v)
         else if (k === 'pushinsteadof' && v) rule.pushInsteadOf.push(v)
       }
-    }
+    })
   }
 
   const urlRules = [...urlRulesMap.values()]
@@ -301,9 +291,16 @@ export function readGitConfigFast(gitCommonDir, opts = {}) {
     userEmail,
     initDefaultBranch,
     remoteText: remoteLines.join('\n'),
+    scopedMap,
     hasIdentity: Boolean(userName && userEmail),
     checkedAllScopes: !skipSys,
   }
+}
+
+/** 零子进程读取带作用域标注（system/global/local）的 Git 配置映射（单源供引擎与套件共用）。 */
+export function readGitConfigScopedMap(gitCommonDir, opts = {}) {
+  const res = readGitConfigFast(gitCommonDir, { allowMissingLocal: true, ...opts })
+  return res ? res.scopedMap : null
 }
 
 /** 解析 loose/packed ref 的 commit SHA（reftable 或不存在返回 null）。 */

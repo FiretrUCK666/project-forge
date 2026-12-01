@@ -19,7 +19,7 @@ import { extractErdEvidence } from '../../kit/skills/lib/static-evidence-erd.mjs
 import * as staticGates from '../../kit/skills/lib/static-gates.mjs'
 import * as staticGatesLexer from '../../kit/skills/lib/static-gates-lexer.mjs'
 import { layoutTimelineDiagram, selectTimelineWindow } from '../../kit/skills/lib/visual-layout-charts.mjs'
-import { buildClientDiagramsScript } from '../../kit/skills/lib/visual-render-client-diagrams.mjs'
+import { buildClientDiagramsScript } from '../../kit/skills/lib/visual-render-client.mjs'
 import { auditFilesStreaming, auditHygiene, walkFiles } from '../../kit/skills/dev-govern/scripts/govern-checks.mjs'
 import { runReconcileVerifyToolsAudit } from '../../kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs'
 import { auditDocs } from '../../kit/skills/dev-govern/scripts/govern-docs.mjs'

@@ -5,7 +5,7 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块与 kit/skills/lib/）。
  */
 
-import { REPO_PATH_EXT_RE } from '../../lib/ecosystem-registry.mjs'
+import { REPO_PATH_EXT_RE, classifyEcosystemByManifest } from '../../lib/ecosystem-registry.mjs'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
@@ -215,7 +215,9 @@ export function checkEvergreenAuthorityDocs(repoRoot, files, agentsText, authori
   return discovered
 }
 
-const MODULE_MANIFEST_RE = /^(?:package\.json|pyproject\.toml|setup\.py|setup\.cfg|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(?:\.kts)?|Gemfile|composer\.json|pubspec\.yaml|Package\.swift|mix\.exs|CMakeLists\.txt|.*\.(?:csproj|fsproj)|SKILL\.md)$/i
+function isModuleManifestName(name) {
+  return classifyEcosystemByManifest(name) !== null || /^(?:setup\.cfg|SKILL\.md)$/i.test(String(name ?? ''))
+}
 
 function dirHasCodeOrManifest(dirAbs, depth = 0) {
   if (depth > 8) return false
@@ -225,7 +227,7 @@ function dirHasCodeOrManifest(dirAbs, depth = 0) {
   for (const entry of entries) {
     if (entry.name.startsWith('.') || isMacOsJunkPath(entry.name)) continue
     if (entry.isFile()) {
-      if (CODE_EXT_RE.test(entry.name) || MODULE_MANIFEST_RE.test(entry.name)) return true
+      if (CODE_EXT_RE.test(entry.name) || isModuleManifestName(entry.name)) return true
     } else if (entry.isDirectory() && !DEFAULT_WALK_SKIP_DIRS.has(entry.name)) {
       subDirs.push(join(dirAbs, entry.name))
     }

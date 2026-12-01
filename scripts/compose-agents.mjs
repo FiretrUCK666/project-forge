@@ -47,7 +47,7 @@ import {
   writeManifestRegions,
 } from './lib/compose-agents-helpers.mjs'
 
-const { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, PF_MANIFEST_REL, measureAgentsBytes, parseMarkers, stripMarkers } = protocol
+const { AGENTS_MANAGED_MAX_BYTES, AGENTS_MANAGED_WARN_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, PF_MANIFEST_REL, measureAgentsBytes, parseMarkers, stripMarkers } = protocol
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SKILL_ROOT = resolve(HERE, '..')
@@ -268,7 +268,7 @@ async function main(argv) {
     }
     const sizeInfo = measureAgentsBytes(info.text, agentsName)
     if (sizeInfo.warn) {
-      process.stderr.write(`[警告] ${agentsName} 受管区体积 ${sizeInfo.managedBytes} 字节（total=${sizeInfo.bytes}B, custom=${sizeInfo.customBytes}B），逼近受管上限 ${AGENTS_MANAGED_MAX_BYTES} 字节（预警线 22528 字节）。\n`)
+      process.stderr.write(`[警告] ${agentsName} 受管区体积 ${sizeInfo.managedBytes} 字节（total=${sizeInfo.bytes}B, custom=${sizeInfo.customBytes}B），逼近受管上限 ${AGENTS_MANAGED_MAX_BYTES} 字节（预警线 ${AGENTS_MANAGED_WARN_BYTES} 字节）。\n`)
     }
     if (info.broken && info.broken.length > 0) {
       process.stderr.write(`${agentsName} 的标记没成对：${info.broken.join('、')}\n`)
@@ -427,7 +427,7 @@ async function main(argv) {
     if (sizeInfo.customOversize) {
       process.stderr.write(`[提示${allowCustomOversize ? '/已显式放行' : ''}] ${agentsName} 自定义正文超参考线（不阻断）：${formatOversizeBreakdown(sizeInfo)}。\n`)
     } else if (sizeInfo.warn) {
-      process.stderr.write(`[警告] ${agentsName} 受管区体积 ${sizeInfo.managedBytes} 字节（total=${sizeInfo.bytes}B, custom=${sizeInfo.customBytes}B）逼近受管上限 ${AGENTS_MANAGED_MAX_BYTES} 字节（预警线 22528 字节）。\n`)
+      process.stderr.write(`[警告] ${agentsName} 受管区体积 ${sizeInfo.managedBytes} 字节（total=${sizeInfo.bytes}B, custom=${sizeInfo.customBytes}B）逼近受管上限 ${AGENTS_MANAGED_MAX_BYTES} 字节（预警线 ${AGENTS_MANAGED_WARN_BYTES} 字节）。\n`)
     }
     if (refreshed.changed) {
       await maybePreWriteBackup(root, existing, noBackup)

@@ -27,6 +27,7 @@ import {
   normalizeStringArray,
   pruneEmptyParents,
   readExistingManifest,
+  selectDocsGitkeepPaths,
   sortObjectKeys,
   walkKitFiles,
 } from './lib/equip-bootstrap.mjs'
@@ -461,7 +462,7 @@ export function equip(targetDir, {
     }
   }
 
-  for (const relKeep of DOCS_GITKEEP_PATHS) {
+  for (const relKeep of selectDocsGitkeepPaths(root, DOCS_GITKEEP_PATHS)) {
     const keepDest = join(root, relKeep)
     if (!existsSync(keepDest)) {
       pendingWrites.push({ dest: keepDest, buf: Buffer.alloc(0) })

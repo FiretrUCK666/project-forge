@@ -2,7 +2,7 @@
 import { buildFallbackDomains } from './feature-map-graph.mjs'
 import { verifyMultiDiagramGeometry } from './visual-geometry-check.mjs'
 import { layoutDataflowDiagram, layoutLifecycleDiagram, layoutTimelineDiagram, layoutWaterfallDiagram } from './visual-layout-charts.mjs'
-import { layoutClassDiagram, layoutErdDiagram, layoutSequenceDiagram, layoutTreeDiagram } from './visual-layout-diagrams.mjs'
+import { layoutClassDiagram, layoutErdDiagram, layoutSequenceDiagram, layoutTreeDiagram, prepareTreeEvidence, synthesizeFeatureMapFromEvidence } from './visual-layout-diagrams.mjs'
 import { fitTextToBoxWidth, kahnTopoSort, measureTextPx, mergeAcyclicEdgePairs, roundCoord, routeEdgesOrthogonal, roundedOrthogonalPath, truncateLabel, wrapTextToLines } from './visual-router.mjs'
 import { buildFeatureDependencyEdges, buildRoleLegend, classifyFeatureRole, extractEdgeSemantics, placeEdgeLabels } from './visual-semantics.mjs'
 
@@ -592,126 +592,6 @@ const DIAGRAM_LAYOUTERS = Object.freeze({
   tree: layoutTreeDiagram, erd: layoutErdDiagram, class: layoutClassDiagram, sequence: layoutSequenceDiagram,
   lifecycle: layoutLifecycleDiagram, dataflow: layoutDataflowDiagram, timeline: layoutTimelineDiagram, waterfall: layoutWaterfallDiagram,
 })
-
-function domainGroupOfNodeId(id) {
-  const segs = String(id || '').split('/').filter(Boolean)
-  return segs.length > 1 ? segs.slice(0, Math.min(2, segs.length - 1)).join('/') : '.'
-}
-
-function synthesizeFeatureMapFromEvidence(featureMap, evidence) {
-  const base = featureMap && typeof featureMap === 'object' ? featureMap : {}
-  const evArch = evidence?.diagrams?.architecture
-  const evWf = evidence?.diagrams?.workflow
-  const hasFeatures = Array.isArray(base.features) && base.features.length > 0
-  const hasFlows = Array.isArray(base.flows) && base.flows.length > 0
-
-  let domains = Array.isArray(base.domains) ? base.domains : []
-  let features = hasFeatures ? base.features : []
-  let flows = hasFlows ? base.flows : []
-
-  if (!hasFeatures && evArch && !evArch.empty && Array.isArray(evArch.nodes) && evArch.nodes.length > 0) {
-    const picked = [...evArch.nodes]
-      .sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')))
-      .slice(0, 60)
-    const pickedIds = new Set(picked.map((n) => n.id))
-    const depsByNode = new Map(picked.map((n) => [n.id, []]))
-    for (const e of Array.isArray(evArch.edges) ? evArch.edges : []) {
-      if (pickedIds.has(e.from) && pickedIds.has(e.to) && e.from !== e.to) {
-        const list = depsByNode.get(e.from)
-        if (!list.includes(e.to)) list.push(e.to)
-      }
-    }
-    const usedDomains = new Set()
-    features = picked.map((n) => {
-      const dom = n.domain || domainGroupOfNodeId(n.id)
-      usedDomains.add(dom)
-      return {
-        id: n.id,
-        title: n.label || n.id,
-        domain: dom,
-        entrypoints: Number(n.fanIn) === 0 ? [n.id] : [],
-        modules: [n.id],
-        tests: [],
-        dependsOn: depsByNode.get(n.id) || [],
-        description: `${n.lang ? `[${n.lang}] ` : ''}入 ${Number(n.fanIn) || 0} / 出 ${Number(n.fanOut) || 0}`,
-      }
-    })
-    if (domains.length === 0) {
-      const evDoms = Array.isArray(evArch.domains) ? evArch.domains : []
-      const mapped = evDoms
-        .filter((d) => d && usedDomains.has(d.id))
-        .map((d) => ({ id: d.id, title: d.name || d.title || d.id }))
-      domains = mapped.length > 0
-        ? mapped
-        : [...usedDomains].sort().map((id) => ({ id, title: id }))
-    }
-  }
-
-  if (!hasFlows && evWf && !evWf.empty && Array.isArray(evWf.steps) && evWf.steps.length > 0 && (!hasFeatures || evWf.source === 'feature-map')) {
-    const steps = evWf.steps
-      .map((s) => ({
-        feature: String(s.feature || s.id || '').trim(),
-        actor: String(s.actor || String(s.id || '').split('/')[0] || 'root').trim(),
-        action: String(s.action || s.label || s.id || '').trim(),
-      }))
-      .filter((s) => s.feature)
-    if (steps.length > 0) {
-      if (features.length === 0) {
-        const seen = new Set()
-        features = []
-        for (const s of steps) {
-          if (seen.has(s.feature)) continue
-          seen.add(s.feature)
-          features.push({
-            id: s.feature,
-            title: s.action || s.feature,
-            domain: domainGroupOfNodeId(s.feature),
-            entrypoints: [s.feature],
-            modules: [s.feature],
-            tests: [],
-            dependsOn: [],
-          })
-        }
-      }
-      flows = [{
-        id: 'static-entry-chains',
-        title: '入口调用流',
-        actors: Array.isArray(evWf.lanes) && evWf.lanes.length > 0 ? evWf.lanes : [...new Set(steps.map((s) => s.actor))],
-        features: steps.map((s) => s.feature),
-        steps,
-      }]
-    }
-  }
-
-  return { ...base, domains, features, flows }
-}
-
-function prepareTreeEvidence(rawEv, treeRepoName = '') {
-  const rootRaw = rawEv?.root
-  if (!rootRaw || typeof rootRaw !== 'object') return rawEv
-  const flat = []
-  const walk = (raw, depth, parentId) => {
-    const id = String(raw.path || raw.name || `n-${flat.length + 1}`).trim() || `n-${flat.length + 1}`
-    const name = (depth === 0 && treeRepoName) ? treeRepoName : String(raw.name || raw.path || id).trim()
-    const kids = Array.isArray(raw.children) ? raw.children : []
-    flat.push({ id, parentId, name, path: String(raw.path ?? ''), isFile: Boolean(raw.isFile), fileCount: Number(raw.fileCount) || (kids.length === 0 ? 1 : 0), depth })
-    for (const c of kids) walk(c, depth + 1, id)
-  }
-  walk(rootRaw, 0, null)
-  if (flat.length <= 48) {
-    return { ...rawEv, root: { ...rootRaw, name: (treeRepoName || rootRaw.name) } }
-  }
-  const dirsOnly = flat.filter((n) => n.depth <= 2 && !n.isFile).slice(0, 48)
-  const kept = dirsOnly.length >= 2 ? dirsOnly : flat.slice(0, 48)
-  const byId = new Map(kept.map((n) => [n.id, { name: n.name, path: n.path, isFile: n.isFile, fileCount: n.fileCount, children: [] }]))
-  let root = null
-  for (const n of kept) {
-    const cur = byId.get(n.id)
-    if (!n.parentId || !byId.has(n.parentId)) { if (!root) root = cur }
-    else byId.get(n.parentId).children.push(cur)
-  }
-  return { ...rawEv, root: root || byId.values().next().value || rootRaw }
-}
 
 function buildMultiDiagrams(tree, flow, evidence, { treeRepoName = '', hasDiff = false } = {}) {
   const diagrams = {

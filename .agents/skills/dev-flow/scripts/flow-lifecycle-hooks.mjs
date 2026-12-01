@@ -29,7 +29,7 @@ import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.m
 import { evaluateToolStaleness } from '../../lib/verify-state.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
 import { refreshPrSurface } from '../../lib/collab-sync.mjs'
-import { emitShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
+import { emitShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
 import * as workflowPolicy from '../../lib/workflow-policy.mjs'
 
 const NON_IMPL_ROLE_RE = /(?:^|[-_.])(?:coordinator|orchestrator|dispatcher|reviewer|critic)(?:$|[-_.])/i

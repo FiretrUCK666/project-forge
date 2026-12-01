@@ -12,13 +12,13 @@ import { buildDocGraph } from './doc-graph.mjs'
 import { PURE_DOC_EXT_RE } from './ecosystem-registry.mjs'
 import { isMacOsJunkPath, posixPath, readTextSafe } from './git.mjs'
 import { scanLines } from './markdown-scan.mjs'
-import { scanManagedMarkers } from './tool-owned.mjs'
+import { parseAgentsDocLists, readDecisionMap, scanManagedMarkers } from './tool-owned.mjs'
 import {
   discoverWorkspacePackages,
   parseYamlWorkspaceGlobs,
   sniffLayeredCommands,
 } from './profile-sniffer.mjs'
-import { parseAgentsDocLists, readDecisionMap, stripInlineYamlComment, stripWrapQuotes } from './profile-sniffer-packages.mjs'
+import { stripInlineYamlComment, stripWrapQuotes } from './profile-sniffer-packages.mjs'
 
 export { discoverWorkspacePackages, parseYamlWorkspaceGlobs, readDecisionMap, sniffLayeredCommands }
 

@@ -70,8 +70,8 @@ export const INJECTIONS_KERNEL_DEDUP = [
     what: 'git-fast.mjs: readGitConfigFast 漏解析 linked worktree commondir/config',
     file: 'kit/skills/lib/git-fast.mjs',
     alsoDropIn: ['.agents/skills/lib/git-fast.mjs'],
-    from: "  const commonRel = readTextSafe(join(gitCommonDir, 'commondir'))\n  const effectiveCommonDir = commonRel ? resolve(gitCommonDir, commonRel.trim()) : gitCommonDir",
-    to: '  const effectiveCommonDir = gitCommonDir',
+    from: "  const commonRel = gitCommonDir ? readTextSafe(join(gitCommonDir, 'commondir')) : undefined\n  const effectiveCommonDir = gitCommonDir ? (commonRel ? resolve(gitCommonDir, commonRel.trim()) : gitCommonDir) : null",
+    to: '  const effectiveCommonDir = gitCommonDir || null',
     expect: 'C2/C6：readGitConfigFast 在 linked worktree 正确解析 commondir',
   },
   {

@@ -34,7 +34,7 @@ import { buildDuplicatePlanDocError, findDuplicatePlanDocs, indexPlanDocs, resol
 import { deriveEffectivePlanRemoteRole } from '../../lib/plan-sync.mjs'
 import { consumePreInitNotes, readPreInitState, resolveInheritedTriagePlanMode } from '../../lib/session-state.mjs'
 import { migrateVisualBriefOnInit, refreshVisualBriefForDoc, sanitizeBriefKey, upsertVisualBrief } from '../../lib/visual-brief.mjs'
-import { formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
+import { formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
 import { probeWorkspaceDocShape } from '../../lib/doc-shape.mjs'
 import { collectTddFacts } from '../../lib/tdd-facts.mjs'
 import { buildPreFilledTdd } from '../../lib/tdd-scaffold.mjs'

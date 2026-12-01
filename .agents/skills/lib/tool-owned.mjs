@@ -359,3 +359,91 @@ export function isNonRuntimeArtifactPath(rel, { preserveUserExtensions = false, 
   if (ignoreDocsAndFixtures && NON_RUNTIME_SEGMENT_NAMES.has(last)) return true
   return false
 }
+
+function stripWrapQuotesLocal(val) {
+  const s = String(val ?? '').trim()
+  if ((s.startsWith('`') && s.endsWith('`')) || (s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim()
+  }
+  return s
+}
+
+const DECISION_DISABLE_VAL_RE = /^(?:none|skip|off|false|不启用|不使用|不配置|暂不|不适用|跳过)(?=$|[\s，,。；;：:（(])/i
+
+/** 从 AGENTS.md 的「## 取舍」节读出已表态键值映射，返回 `Map<id, value>`（兼容 `- git-hooks: no-git-hooks` 与 `- ci: none` 归一化）。 */
+export function readDecisionMap(agentsText) {
+  const map = new Map()
+  if (typeof agentsText !== 'string') return map
+  const lines = agentsText.replace(/\r\n/g, '\n').split('\n')
+  let inSection = false
+  for (const line of lines) {
+    if (/^##\s+取舍(?:\s|$|[（(:：])/.test(line.trim())) { inSection = true; continue }
+    if (inSection && /^#{1,2}\s+/.test(line)) break
+    if (!inSection) continue
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('<!--') || trimmed.startsWith('>') || trimmed.startsWith('```')) continue
+    const m = /^\s*(?:[-*]\s*)?`?([a-z][a-z0-9._-]*)`?\s*[:：]\s*(.*)$/.exec(line)
+    if (m) {
+      const key = m[1]
+      const val = m[2].trim()
+      map.set(key, val)
+      const cleanVal = stripWrapQuotesLocal(val)
+      if (key === 'git-hooks' && (/^no-git-hooks\b/i.test(cleanVal) || DECISION_DISABLE_VAL_RE.test(cleanVal))) {
+        if (!map.has('no-git-hooks')) map.set('no-git-hooks', val)
+      }
+      if (key === 'ci' && (/^no-ci\b/i.test(cleanVal) || DECISION_DISABLE_VAL_RE.test(cleanVal))) {
+        if (!map.has('no-ci')) map.set('no-ci', val)
+      }
+      continue
+    }
+    const bare = /^\s*(?:[-*]\s*)?`?([a-z][a-z0-9._-]*)`?\s*(?:<!--[\s\S]*?-->)?\s*$/.exec(line)
+    if (bare) map.set(bare[1], 'true')
+  }
+  return map
+}
+
+/** 单源提取 AGENTS.md 中的 `evergreen-docs`、`non-governed-docs` 与「## 改哪看哪」耦合路径（零循环依赖）。 */
+export function parseAgentsDocLists(agentsText) {
+  const evergreenDocs = []
+  const nonGovernedDocs = []
+  const coupledPaths = []
+  const lines = String(agentsText ?? '').replace(/\r\n/g, '\n').split('\n')
+  let activeKey = null
+  let inCoupled = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^##\s+改哪看哪(?:\s|$|[（(:：])/.test(trimmed)) { inCoupled = true; continue }
+    if (inCoupled && /^##\s+/.test(trimmed)) inCoupled = false
+    if (inCoupled && trimmed.startsWith('|')) {
+      for (const m of trimmed.matchAll(/`([^`\n]+\.[a-z0-9_-]+)`/gi)) {
+        const p = normalizeRelPath(m[1].trim())
+        if (p && !p.includes('*') && !p.includes('<') && !/\s/.test(p)) coupledPaths.push(p)
+      }
+    }
+    if (/^(?:```|~~~)/.test(trimmed)) { activeKey = null; continue }
+    if (activeKey) {
+      if (/^[-*]\s+/.test(trimmed) && /^\s+[-*]/.test(line)) {
+        const item = stripWrapQuotesLocal(trimmed.replace(/^[-*]\s+/, '').replace(/\s+#.*$/, ''))
+        if (item && !/^(?:none|\(none\)|null|n\/a|无|\(无\)|暂无|-|<[^>\n]+>)$/i.test(item)) {
+          (activeKey === 'evergreen' ? evergreenDocs : nonGovernedDocs).push(item)
+        }
+        continue
+      }
+      if (trimmed !== '' && !trimmed.startsWith('#')) activeKey = null
+      else continue
+    }
+    const kv = /^(?:[-*]\s+)?`?(evergreen-docs|non-governed-docs)`?\s*:\s*(.*)$/i.exec(trimmed)
+    if (!kv) continue
+    const key = kv[1].toLowerCase() === 'evergreen-docs' ? 'evergreen' : 'nonGoverned'
+    const rawVal = kv[2].replace(/(?:^|\s)#.*$/, '').trim()
+    if (!rawVal) activeKey = key
+    else if (!/^(?:none|\(none\)|null|n\/a|无|\(无\)|暂无|-)$/i.test(stripWrapQuotesLocal(rawVal))) {
+      const inner = rawVal.startsWith('[') && rawVal.endsWith(']') ? rawVal.slice(1, -1) : rawVal
+      for (const part of inner.split(/[,，]/)) {
+        const item = stripWrapQuotesLocal(part)
+        if (item && !/^(?:none|null|<[^>\n]+>)$/i.test(item)) (key === 'evergreen' ? evergreenDocs : nonGovernedDocs).push(item)
+      }
+    }
+  }
+  return { evergreenDocs, nonGovernedDocs, coupledPaths }
+}

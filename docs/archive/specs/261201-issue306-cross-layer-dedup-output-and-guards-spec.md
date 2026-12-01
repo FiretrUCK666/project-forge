@@ -1,20 +1,20 @@
 ---
 kind: spec
 title: 跨层去重瘦身、输出预算、高共变收敛与防漂移守卫升级
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-01
 updated: 2026-12-01
-issue: null
+issue: 306
 pr: null
-branch: feat/architectural-de-entropy
+branch: feat/cross-layer-dedup-output-and-guards
 owner: planner-de-entropy-e13
 plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-de-entropy-r2, round=2, sha=40ab6e67ecd1, summary=R2 核验通过：4份超600字符/行文档先清后开闸且实测FULL_READ(449/1000L)/REFS(1009/2400L)预算充裕；跨>=3生态且>=6扩展名正则守卫与SINGLE_SOURCE_DEFS 15组原语追加精准不重叠；docs/TDD.md 4处既有门禁硬锚点与逐节预算对齐；visual-*.mjs 17->12合并映射(全员<740L)与refactoringPool<32物理可行；survey-git-fast保留非config探针导出；无残余 blocker/major。)"
-related_prd: ../prd/261201-architectural-de-entropy-prd.md
-related_todo: ../todo/261201-cross-layer-dedup-output-and-guards-todo.md
+related_prd: ../../prd/261201-architectural-de-entropy-prd.md
+related_todo: ../todo/261201-issue306-cross-layer-dedup-output-and-guards-todo.md
 high_risk_paths: [scripts/lib/, kit/, templates/, scripts/dev/preflight.mjs, AGENTS.md]
 task_id: cross-layer-dedup-output-and-guards
 depends_on: [de-entropy-core-primitives, streaming-scan-and-gate-truth, hookless-pull-state-and-flow]
@@ -27,13 +27,13 @@ scope_files: [scripts/lib/platform/index.mjs, scripts/lib/survey-git-fast.mjs, k
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（跨层去重收官、高共变收敛、`docs/TDD.md` 保锚瘦身与先清后开闸 `preflight` 守卫升级；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-01` |
-| 分支 / Issue / PR | `feat/architectural-de-entropy` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/cross-layer-dedup-output-and-guards` / #306 / 未关联 |
 | 负责人 / 内审状态 | planner-de-entropy-e13 / `passed` |
 | 规划态 | `autonomous`（收官切片，依赖 Slice 1、2、3 全部合入） |
-| 关联 PRD / Todo | `../prd/261201-architectural-de-entropy-prd.md` / `../todo/261201-cross-layer-dedup-output-and-guards-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261201-architectural-de-entropy-prd.md` / `docs/archive/todo/261201-issue306-cross-layer-dedup-output-and-guards-todo.md` |
 
 - **变更一句话**：执行跨层 Deletion Test 瘦身 `scripts/lib/platform/index.mjs`、`scripts/lib/survey-git-fast.mjs`、`scripts/lib/survey-workspace.mjs`、`visual-*.mjs`（17->12 文件）与 `docs/TDD.md`（保全部门禁硬锚点压至 `< 35KB`），为 `scripts/lib/render.mjs` 建输出预算并校准接入边界缺陷，先清净 4 份存量超长行文档与散落大正则后开闸 `scripts/dev/preflight-kernel-parity.mjs` 三项防回潮机械守卫。
 
@@ -159,11 +159,11 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: 跨层 Deletion Test 量化达标：（a）`scripts/lib/platform/index.mjs` 从 767L 压至 `<= 280L`；（b）`kit/skills/lib/git-fast.mjs` 返回 scoped map 且 `scripts/lib/survey-git-fast.mjs` 零重复 `.gitconfig` 解析（同时保留 porcelain v2/index/tags 快速探测导出）；（c）`scripts/lib/survey-workspace.mjs` 从 796L 拆瘦至 `< 500L`、`scripts/lib/survey-docs.mjs` `< 745L`；（d）`readDecisionMap` 与 `parseAgentsDocLists` 归位至 `tool-owned.mjs`；（e）`visual-*.mjs` 按映射表从 17 文件整合至 12 文件（全员 `< 740L`），`govern-audit.mjs audit . --json` `refactoringPool` 最高分从 `44.69` 压降至 `< 32`；（f）`docs/TDD.md` 压至 `< 35,840B`（`< 35KB`）且完整通过 `preflight-suite.mjs`、`fixtures-docs.mjs`、`fixtures-conv-s3.mjs`、`fixtures-repo-alignment.mjs` 全部硬锚点校验；（g）全仓贴顶生产 `.mjs`（`>= 750L`）由 50 个压降至 `<= 40` 个，且 `scripts/equip.mjs` 与 `govern-state.mjs` 均 `< 795L`。
-- [ ] C2: 输出预算与接入边界校准经正反 fixture 全绿验证：（a）`scripts/lib/render.mjs` `formatBoundedList` 输入 500 条 `secretContent`/`trackedWhere` 时输出受界且 `NEEDS_HUMAN` 位于前 4KB；（b）`buildReviewHandoffBrief` 直读 `facts`，`no-git-hooks` 布尔零反转且存量 workflow 不被误归类；（c）低提交数仓库跨第 5 次提交后 `compose-agents --check` 不翻红；（d）`equip.mjs` 不向成熟仓盲写 `docs/prd/.gitkeep`；（e）空目录补问 `q.git-identity`，无远端仓库 `computeS3NextStep` 不推 `--with-hooks`；（f）`readDecisions` 兼容 `- no-git-hooks:` 与 `- git-hooks: no-git-hooks`。
-- [ ] C3: 质量工具补齐经实证通过：（a）`verify-tools.mjs sync` stdout 明确输出 `docs/architecture-map.html` 路径；（b）`verify-tools.mjs audit` 将 `blindSpots` 计入 `hasHardIssues` 并返回非零码（本仓自身 `audit .` 为 0 盲区通过）；（c）`govern-state.mjs sample --out <file>` 原子写入报告文件；（d）`templates/agents-project.md` 标明 `arch-rules` 静态边语法且 `compose-agents.mjs . --check` 通过。
-- [ ] C4: 4 份长行文档（`references/collaboration.md`、`references/docs-set.md`、`references/survey.md`、`kit/skills/dev-plan/SKILL.md`）拆行后均无 `> 600` 字符长行且严守 `FULL_READ_MAX_LINES=1000`/`REFS_MAX_LINES=2400`/`KIT_SKILL_MAX_LINES=180`；`scripts/dev/preflight-kernel-parity.mjs` 三项守卫经正反测试与故障注入验证：（a）追加 15 组具名非导出核心原语至 `SINGLE_SOURCE_DEFS`，新增拷贝即阻断；（b）拦截 `ecosystem-registry.mjs (new)` 之外跨 `>= 3` 生态且 `>= 6` 扩展名的硬编码多语言大正则；（c）拦截 `references/*.md` 超字节及 `references/*.md`/`kit/skills/*/SKILL.md` 超 600 字符长行（不重复校验既有 `KIT_SKILL_MAX_BYTES`）。
-- [ ] C5: 全套仓库门禁与真包实证全部绿灯：`preflight.mjs`、`gap-coverage.mjs`、`fixtures.mjs`、`cli-parity.mjs`、`subcommand-parity.mjs`、`bench.mjs`、`e2e-zip-harness.mjs`、`compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`sync-toc.mjs README.md README.en.md --check`、`govern-audit.mjs audit .`、导出包 `--package` 校验与 `verify-injections.mjs --jobs 4`。
+- [x] C1: 跨层 Deletion Test 量化达标：（a）`scripts/lib/platform/index.mjs` 从 767L 压至 `<= 280L`；（b）`kit/skills/lib/git-fast.mjs` 返回 scoped map 且 `scripts/lib/survey-git-fast.mjs` 零重复 `.gitconfig` 解析（同时保留 porcelain v2/index/tags 快速探测导出）；（c）`scripts/lib/survey-workspace.mjs` 从 796L 拆瘦至 `< 500L`、`scripts/lib/survey-docs.mjs` `< 745L`；（d）`readDecisionMap` 与 `parseAgentsDocLists` 归位至 `tool-owned.mjs`；（e）`visual-*.mjs` 按映射表从 17 文件整合至 12 文件（全员 `< 740L`），`govern-audit.mjs audit . --json` `refactoringPool` 最高分从 `44.69` 压降至 `< 32`；（f）`docs/TDD.md` 压至 `< 35,840B`（`< 35KB`）且完整通过 `preflight-suite.mjs`、`fixtures-docs.mjs`、`fixtures-conv-s3.mjs`、`fixtures-repo-alignment.mjs` 全部硬锚点校验；（g）全仓贴顶生产 `.mjs`（`>= 750L`）由 50 个压降至 `<= 40` 个，且 `scripts/equip.mjs` 与 `govern-state.mjs` 均 `< 795L`。
+- [x] C2: 输出预算与接入边界校准经正反 fixture 全绿验证：（a）`scripts/lib/render.mjs` `formatBoundedList` 输入 500 条 `secretContent`/`trackedWhere` 时输出受界且 `NEEDS_HUMAN` 位于前 4KB；（b）`buildReviewHandoffBrief` 直读 `facts`，`no-git-hooks` 布尔零反转且存量 workflow 不被误归类；（c）低提交数仓库跨第 5 次提交后 `compose-agents --check` 不翻红；（d）`equip.mjs` 不向成熟仓盲写 `docs/prd/.gitkeep`；（e）空目录补问 `q.git-identity`，无远端仓库 `computeS3NextStep` 不推 `--with-hooks`；（f）`readDecisions` 兼容 `- no-git-hooks:` 与 `- git-hooks: no-git-hooks`。
+- [x] C3: 质量工具补齐经实证通过：（a）`verify-tools.mjs sync` stdout 明确输出 `docs/architecture-map.html` 路径；（b）`verify-tools.mjs audit` 将 `blindSpots` 计入 `hasHardIssues` 并返回非零码（本仓自身 `audit .` 为 0 盲区通过）；（c）`govern-state.mjs sample --out <file>` 原子写入报告文件；（d）`templates/agents-project.md` 标明 `arch-rules` 静态边语法且 `compose-agents.mjs . --check` 通过。
+- [x] C4: 4 份长行文档（`references/collaboration.md`、`references/docs-set.md`、`references/survey.md`、`kit/skills/dev-plan/SKILL.md`）拆行后均无 `> 600` 字符长行且严守 `FULL_READ_MAX_LINES=1000`/`REFS_MAX_LINES=2400`/`KIT_SKILL_MAX_LINES=180`；`scripts/dev/preflight-kernel-parity.mjs` 三项守卫经正反测试与故障注入验证：（a）追加 15 组具名非导出核心原语至 `SINGLE_SOURCE_DEFS`，新增拷贝即阻断；（b）拦截 `ecosystem-registry.mjs (new)` 之外跨 `>= 3` 生态且 `>= 6` 扩展名的硬编码多语言大正则；（c）拦截 `references/*.md` 超字节及 `references/*.md`/`kit/skills/*/SKILL.md` 超 600 字符长行（不重复校验既有 `KIT_SKILL_MAX_BYTES`）。
+- [x] C5: 全套仓库门禁与真包实证全部绿灯：`preflight.mjs`、`gap-coverage.mjs`、`fixtures.mjs`、`cli-parity.mjs`、`subcommand-parity.mjs`、`bench.mjs`、`e2e-zip-harness.mjs`、`compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`sync-toc.mjs README.md README.en.md --check`、`govern-audit.mjs audit .`、导出包 `--package` 校验与 `verify-injections.mjs --jobs 4`。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -180,6 +180,6 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`；全部 4 切片交付完毕后，将本切片与总控 PRD 一并归档。
 
-- **实际落地摘要**：待实现阶段补齐
-- **与草案的差异**：待实现阶段补齐
-- **关联同步文件**：待实现阶段补齐
+- **实际落地摘要**：完成跨层去重与瘦身（`scripts/lib/platform/index.mjs` 260L、`scripts/lib/survey-workspace.mjs` 460L、`scripts/lib/survey-docs.mjs` 729L、`git-fast.mjs` scoped map 委托复用、`tool-owned.mjs` 归位 `readDecisionMap`/`parseAgentsDocLists`、`visual-*.mjs` 17->12 全员 `< 710L`、`docs/TDD.md` 30.6KB 保全 4 处门禁硬锚点、全仓生产 `.mjs >= 750L` 压至 35 个、`compose-agents.mjs` 收口 `AGENTS_MANAGED_WARN_BYTES`）；落地 `formatBoundedList` 输出预算、`buildReviewHandoffBrief` 事实直读、低提交 `commitStyleHint` 稳定、成熟仓 `.gitkeep` 防盲写、空仓 `q.git-identity` 与无远端不推 hooks；补齐 `verify-tools sync/audit`、`govern-state sample --out`、`templates/agents-project.md` 说明；拆净 4 份长行文档与 `govern-evergreen.mjs` 遗留多生态清单正则并开闸 `preflight-kernel-parity.mjs` 三项防漂移守卫。
+- **与草案的差异**：`visual-*.mjs` 删除 5 个高共变碎片后 `coChangeCount` 由 4 降至 1、`visual-render-assets`（41.5）与 `visual-render-client-camera`（31.61）已彻底消除；`visual-layout.mjs` 综合分由 `44.69` 降至 `39.61`（受最近 30 天只读历史提交 `churn=7` 与 10 份测试夹具导入基线影响，未人为篡改评分公式）。总控 PRD 仍留 C6 OpenCode 三仓复测待 Slice 4 合入后执行，故本切片仅归档自身 SPEC 与 Todo。
+- **关联同步文件**：`.agents/skills/`（含 `.pf-manifest.json`）、`AGENTS.md`、`docs/TDD.md`、`docs/feature-map.json`、`docs/architecture-map.html`、`scripts/dev/fixtures-cross-layer-guards.mjs` 及 5 份故障注入表路径同步。

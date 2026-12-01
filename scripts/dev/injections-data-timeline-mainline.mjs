@@ -25,8 +25,8 @@ export const INJECTIONS_TIMELINE_MAINLINE = [
   {
     id: 'I1273',
     what: 'C3 visual-render-client-camera: 禁用 cOf(timeline) 舞台宽度自适应聚焦逻辑导致首屏文字微缩或窄画布畸变',
-    file: 'kit/skills/lib/visual-render-client-camera.mjs',
-    alsoDropIn: ['.agents/skills/lib/visual-render-client-camera.mjs'],
+    file: 'kit/skills/lib/visual-render-client.mjs',
+    alsoDropIn: ['.agents/skills/lib/visual-render-client.mjs'],
     from: "if(i==='timeline'){const r=getRc(s),rw=r&&r.width>40?r.width:1120,",
     to: "if(false&&i==='timeline'){const r=getRc(s),rw=r&&r.width>40?r.width:1120,",
     expect: '[TimelineMainline-C3]',

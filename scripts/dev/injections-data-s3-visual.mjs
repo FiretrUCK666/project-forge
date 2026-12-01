@@ -43,8 +43,8 @@ export const INJECTIONS_S3_VISUAL = [
   {
     id: 'I1135',
     what: 'C4 visual-brief-sync: 关闭 archMap [SHOW USER] 里程碑输出标记',
-    file: 'kit/skills/lib/visual-brief-sync.mjs',
-    alsoDropIn: ['.agents/skills/lib/visual-brief-sync.mjs'],
+    file: 'kit/skills/lib/visual-brief-store.mjs',
+    alsoDropIn: ['.agents/skills/lib/visual-brief-store.mjs'],
     from: "    const text = `[SHOW USER] ${label} · ${title || '架构全景图'}（${status} | ${summary}）\\n  -> ${uri}`",
     to: "    const text = `${label} · ${title || '架构全景图'}（${status} | ${summary}）\\n  -> ${uri}`",
     expect: '[S3Visual-C4]',
@@ -88,8 +88,8 @@ export const INJECTIONS_S3_VISUAL = [
   {
     id: 'I1140',
     what: 'C9 visual-render-client-camera: 退化滚轮连续指数缩放回退离散步长 0.88/1.14',
-    file: 'kit/skills/lib/visual-render-client-camera.mjs',
-    alsoDropIn: ['.agents/skills/lib/visual-render-client-camera.mjs'],
+    file: 'kit/skills/lib/visual-render-client.mjs',
+    alsoDropIn: ['.agents/skills/lib/visual-render-client.mjs'],
     from: 'if(e.ctrlKey||e.metaKey)return zoomBy(Math.exp(clp(dy,-120,120)*0.0028),e.clientX,e.clientY,0);',
     to: 'if(e.ctrlKey||e.metaKey)return zoomBy(dy<0?0.88:1.14,e.clientX,e.clientY,0);',
     expect: '[S3Visual-C9]',

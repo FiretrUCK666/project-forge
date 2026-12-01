@@ -114,8 +114,13 @@ export async function handleAudit(opts, roots) {
 
   const repoMap = await generateRepoMap(workRoot)
   const packages = Array.isArray(repoMap.packages) ? repoMap.packages : []
-  const coveredPrefixes = [...new Set(map.features.flatMap((f) => [...f.entrypoints, ...f.modules])
-    .map((p) => posixPath(p).replace(/^\.\//, '').replace(/\/+$/, ''))
+  const coveredPrefixes = [...new Set(map.features.flatMap((f) => [
+    ...f.entrypoints,
+    ...f.modules,
+    ...(f.testRefs ?? []),
+    ...(f.verificationTools ?? []).flatMap((t) => [t?.script, t?.scriptPath, ...(t?.targets ?? [])]),
+  ])
+    .map((p) => posixPath(String(p ?? '')).replace(/^\.\//, '').replace(/\/+$/, ''))
     .filter(Boolean))]
   const coveredClusters = new Set()
   for (const cp of coveredPrefixes) {
@@ -176,7 +181,7 @@ export async function handleAudit(opts, roots) {
   const scratchDirs = listTaskScratchDirs(roots.gitDir, roots.mainRoot)
   const orphanScratchDirs = scratchDirs.filter((d) => !activeTaskIds.has(d.taskId))
 
-  const hasHardIssues = !schema.ok || !topology.ok || zombies.length > 0 || staleTools.some((s) => s.riskLevel === 'high')
+  const hasHardIssues = !schema.ok || !topology.ok || zombies.length > 0 || blindSpots.length > 0 || staleTools.some((s) => s.riskLevel === 'high')
   const toolCount = map.features.reduce((acc, f) => acc + (f.verificationTools?.length ?? 0), 0)
   const isEmptyFeatureMap = exists && !st.corrupt && schema.ok && topology.ok && map.features.length === 0 && toolCount === 0
   const status = isEmptyFeatureMap ? 'NOT_APPLICABLE' : (hasHardIssues ? 'FAILED' : 'OK')

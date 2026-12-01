@@ -603,3 +603,52 @@ export function extractPlanDocProjection({ relevantDocs = [], featureMap = {}, m
     specSummaryLine,
   }
 }
+
+function parseExplicitSliceWave(slice, masterPrdText = '') {
+  const fmWave = Number(slice?.data?.wave)
+  if (Number.isInteger(fmWave) && fmWave >= 1) return fmWave
+  const titleText = `${slice?.title || ''} ${slice?.rel || ''}`
+  const tm = /(?:wave\s*|第\s*|W)(\d+)/i.exec(titleText)
+  if (tm && Number(tm[1]) >= 1) return Number(tm[1])
+  if (masterPrdText && slice?.key) {
+    const keyRe = new RegExp(`(?:Wave\\s*|W|第\\s*)(\\d+)[^\\n]*${String(slice.key).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}`, 'i')
+    const pm = keyRe.exec(masterPrdText)
+    if (pm && Number(pm[1]) >= 1) return Number(pm[1])
+  }
+  return 1
+}
+
+export function computeChildSlicesWithWaves({ sliceGraph, masterRel, masterPrdText = '', resolveBriefKey }) {
+  if (!masterRel) return []
+  const normMaster = String(masterRel).replace(/\\/g, '/')
+  const masterBase = normMaster.split('/').pop()
+  const raw = sliceGraph.slices
+    .filter((s) => s.kind === 'spec' && s.masterRel && (
+      String(s.masterRel).replace(/\\/g, '/') === normMaster
+      || (masterBase && String(s.masterRel).replace(/\\/g, '/').split('/').pop() === masterBase)
+    ))
+    .map((s) => ({
+      key: s.key, title: String(s.data?.title || s.key).trim(), rel: s.rel, data: s.data || {},
+      status: s.status, done: s.done, dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
+      scopeCount: s.scopeFiles.length,
+    }))
+  const sliceByKey = new Map(raw.map((s) => [s.key, s]))
+  const waveMemo = new Map()
+  const computeWave = (key, visiting = new Set()) => {
+    if (waveMemo.has(key)) return waveMemo.get(key)
+    if (visiting.has(key)) return 1
+    visiting.add(key)
+    const sl = sliceByKey.get(key)
+    let depth = 1, hasDep = false
+    for (const dep of sl?.dependsOn || []) {
+      if (sliceByKey.has(dep)) { hasDep = true; depth = Math.max(depth, computeWave(dep, visiting) + 1) }
+    }
+    if (!hasDep && sl) depth = Math.max(depth, parseExplicitSliceWave(sl, masterPrdText))
+    visiting.delete(key)
+    waveMemo.set(key, depth)
+    return depth
+  }
+  return raw
+    .map((s) => ({ ...s, briefKey: resolveBriefKey(s), wave: computeWave(s.key) }))
+    .sort((a, b) => (a.wave - b.wave) || a.key.localeCompare(b.key))
+}

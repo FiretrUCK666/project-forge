@@ -22,7 +22,7 @@ import { verifyDiagramGeometry } from '../../kit/skills/lib/visual-geometry-chec
 import { buildVisualModel } from '../../kit/skills/lib/visual-layout.mjs'
 import { QUIET_GAP_RATIO, layoutTimelineDiagram } from '../../kit/skills/lib/visual-layout-charts.mjs'
 import { renderVisualHtml } from '../../kit/skills/lib/visual-render.mjs'
-import { buildClientCameraScript } from '../../kit/skills/lib/visual-render-client-camera.mjs'
+import { buildClientCameraScript } from '../../kit/skills/lib/visual-render-client.mjs'
 import { withHeadlessChromeCdp } from './cdp-helper.mjs'
 import { SKILL_ROOT, gitCommitFast, gitInit, gitSync, rmTree, tmpProject } from './fixtures-helpers.mjs'
 

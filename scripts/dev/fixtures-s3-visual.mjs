@@ -30,7 +30,7 @@ import {
   resolveSliceBriefKey,
   stagePrototypeAttachment,
 } from '../../kit/skills/lib/visual-brief-store.mjs'
-import { formatShowUserNotice, syncVisualBrief } from '../../kit/skills/lib/visual-brief-sync.mjs'
+import { formatShowUserNotice, syncVisualBrief } from '../../kit/skills/lib/visual-brief.mjs'
 import {
   projectVisualBriefViewModel,
   resolveBriefVerdictMeta,
@@ -39,7 +39,7 @@ import {
 import { GEOMETRY_VIOLATION_CODES, verifyDiagramGeometry } from '../../kit/skills/lib/visual-geometry-check.mjs'
 import { buildVisualModel, computeDiffOverlay } from '../../kit/skills/lib/visual-layout.mjs'
 import { renderVisualHtml } from '../../kit/skills/lib/visual-render.mjs'
-import { buildClientDiagramsScript } from '../../kit/skills/lib/visual-render-client-diagrams.mjs'
+import { buildClientDiagramsScript } from '../../kit/skills/lib/visual-render-client.mjs'
 import { displayWidth, fitTextToBoxWidth } from '../../kit/skills/lib/visual-router.mjs'
 import {
   buildFeatureDependencyEdges,

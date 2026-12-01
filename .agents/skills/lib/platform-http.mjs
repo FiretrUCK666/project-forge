@@ -10,11 +10,17 @@
 
 import { randomBytes } from 'node:crypto'
 import http from 'node:http'
+import { unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import https from 'node:https'
 import { isIP } from 'node:net'
 
 import {
   MAX_RETRY_DELAY_MS,
+  NON_RETRYABLE_STATUSES,
+  RETRYABLE_NET_CODES,
+  extractCliHttpStatus,
   isRetryableHttpOutcome,
   parseRetryAfterMs,
   redactPlatformTokens,
@@ -437,4 +443,106 @@ export async function requestWithRetry(fn, {
     if (waitMs > 0) await sleep(waitMs)
   }
   return lastOutcome
+}
+
+/** 统一 GitHub REST 双通道执行器（gh-cli 临时 UTF-8 文件 / HTTPS 手动重定向 + 指数退避重试）。 */
+export async function executeGitHubRestWithRetry({
+  channel, method, path, query, body, headers = {}, token, cwd = process.cwd(),
+  safeEnv = process.env, timeoutMs = 10000, maxRetries = 2, retryBaseDelayMs = 80,
+  sleep = defaultSleep, runner, httpRequest,
+}) {
+  const mkErr = (status, message, data) => Object.assign(
+    new Error(message || `GitHub API 错误（HTTP ${status}）`),
+    { status, ...(data !== undefined ? { data } : {}) },
+  )
+  const urlObj = new URL(`https://api.github.com${path.startsWith('/') ? path : `/${path}`}`)
+  if (query && typeof query === 'object') {
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) urlObj.searchParams.set(k, String(v))
+  }
+  const once = async () => {
+    if (channel === 'none') throw mkErr(0, '当前无本地 GitHub API 通道（请使用宿主 MCP 代理或配置凭据）')
+    if (channel === 'gh-cli') {
+      const apiPath = `${urlObj.pathname}${urlObj.search}`
+      const tmp = body !== undefined && body !== null
+        ? join(tmpdir(), `pf-gh-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+        : null
+      try {
+        if (tmp) writeFileSync(tmp, JSON.stringify(body), 'utf8')
+        const args = [
+          'api', apiPath, '--method', method.toUpperCase(),
+          ...Object.entries(headers).flatMap(([k, v]) => ['-H', `${k}: ${v}`]),
+          ...(tmp ? ['--input', tmp] : []),
+        ]
+        const res = await runner('gh', args, { cwd, env: safeEnv, timeoutMs: Math.max(timeoutMs, 10000) })
+        if (res.code !== 0) {
+          let parsed
+          try { parsed = res.stdout ? JSON.parse(res.stdout) : undefined } catch {}
+          const rawSt = Number(parsed?.status)
+          const st = Number.isFinite(rawSt) && rawSt >= 100 && rawSt <= 599 ? rawSt : extractCliHttpStatus(res.stderr)
+          throw mkErr(st, res.stderr.trim() || parsed?.message || 'gh api 调用失败', parsed)
+        }
+        if (!res.stdout.trim()) return undefined
+        try { return JSON.parse(res.stdout) } catch { return res.stdout }
+      } finally {
+        if (tmp) try { unlinkSync(tmp) } catch {}
+      }
+    }
+    if (!token) throw mkErr(401, '未找到有效的 GitHub API 令牌')
+    const resp = await httpRequest({
+      method: method.toUpperCase(), url: urlObj.toString(),
+      headers: { Authorization: `Bearer ${token}`, ...headers },
+      body, timeoutMs: Math.max(timeoutMs, 10000), redirect: 'manual',
+    })
+    if (resp.status >= 300 && resp.status < 400) {
+      throw mkErr(resp.status, `GitHub API 返回重定向 HTTP ${resp.status}（禁止自动跟随携带凭据）`, resp.data)
+    }
+    if (resp.status >= 400) throw mkErr(resp.status, resp.data?.message || `GitHub API 返回 HTTP ${resp.status}`, resp.data)
+    return resp.data !== undefined ? resp.data : resp.text
+  }
+
+  const retries = Math.max(0, Number(maxRetries ?? 2))
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await once()
+    } catch (err) {
+      const retryable = !NON_RETRYABLE_STATUSES.has(Number(err?.status ?? 0))
+        && (RETRYABLE_NET_CODES.has(String(err?.code ?? '')) || isRetryableHttpOutcome(err))
+      if (attempt >= retries || !retryable) throw err
+      const delayMs = Math.max(0, Number(retryBaseDelayMs ?? 80)) * (2 ** attempt)
+      if (delayMs > 0) await sleep(delayMs)
+    }
+  }
+}
+
+/** 归一化 `git remote -v` 文本、`{ name: url }` 对象或数组为统一远端条目列表。 */
+export function parseRawRemotesInput(input, pushUrls = {}) {
+  if (!input) return []
+  if (typeof input === 'string') {
+    const byName = new Map()
+    for (const raw of input.split(/\r?\n/)) {
+      const m = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/.exec(raw.trim())
+      if (!m) continue
+      const cur = byName.get(m[1]) ?? { name: m[1], fetchUrl: '', pushUrl: '' }
+      if (m[3] === 'fetch' && !cur.fetchUrl) cur.fetchUrl = m[2]
+      if (m[3] === 'push' && !cur.pushUrl) cur.pushUrl = m[2]
+      byName.set(m[1], cur)
+    }
+    return [...byName.values()].map((i) => ({ name: i.name, fetchUrl: i.fetchUrl || i.pushUrl, pushUrl: i.pushUrl || i.fetchUrl }))
+  }
+  if (Array.isArray(input)) {
+    return input.map((e, idx) => {
+      const def = idx === 0 ? 'origin' : `remote-${idx + 1}`
+      if (typeof e === 'string') return e.trim() ? { name: def, fetchUrl: e.trim(), pushUrl: e.trim() } : null
+      if (!e || typeof e !== 'object') return null
+      const f = String(e.fetchUrl ?? e.url ?? e.pushUrl ?? '').trim(), p = String(e.pushUrl ?? e.fetchUrl ?? e.url ?? '').trim()
+      return (f || p) ? { name: String(e.name ?? def), fetchUrl: f || p, pushUrl: p || f } : null
+    }).filter(Boolean)
+  }
+  if (typeof input === 'object') {
+    return Object.entries(input).filter(([, u]) => typeof u === 'string' && u.trim()).map(([name, u]) => {
+      const fetchUrl = u.trim(), p = pushUrls?.[name]
+      return { name, fetchUrl, pushUrl: typeof p === 'string' && p.trim() ? p.trim() : fetchUrl }
+    })
+  }
+  return []
 }

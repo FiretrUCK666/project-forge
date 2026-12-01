@@ -199,3 +199,68 @@ export function formatEngineCommand(fileName, args = []) {
   }
   return parts.join(' ')
 }
+
+/**
+ * 列表有界渲染器：按文件/目录分组截断并附精确汇总计数，杜绝百千条发现撑爆 stdout。
+ * 单条超限时仍保留首项摘要，确保总长度受 `maxChars` 软上限与 `maxItems` 硬上限约束。
+ */
+export function formatBoundedList(items, {
+  maxItems = 12,
+  maxChars = 1200,
+  sep = '、',
+  groupBy = null,
+  formatItem = (x) => String(x ?? ''),
+  formatGroupSample = null,
+} = {}) {
+  const list = Array.isArray(items) ? items : []
+  if (list.length === 0) return ''
+  const itemLimit = Math.max(1, Number(maxItems) || 12)
+  const charLimit = Math.max(80, Number(maxChars) || 1200)
+
+  if (typeof groupBy === 'function') {
+    const groups = new Map()
+    for (const item of list) {
+      const key = String(groupBy(item) ?? '(other)')
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(item)
+    }
+    const entries = [...groups.entries()]
+    const needCollapse = list.length > itemLimit || entries.length > itemLimit
+    if (needCollapse) {
+      entries.sort((a, b) => (b[1].length - a[1].length) || a[0].localeCompare(b[0]))
+      const shown = []
+      let acc = 0
+      for (const [key, grp] of entries) {
+        if (shown.length >= itemLimit) break
+        const token = grp.length === 1
+          ? formatItem(grp[0])
+          : (() => {
+              const sampleFn = typeof formatGroupSample === 'function' ? formatGroupSample : formatItem
+              const samples = grp.slice(0, 2).map(sampleFn).filter(Boolean).join('/')
+              return samples ? `${key}（${grp.length} 处，如 ${samples}）` : `${key}（${grp.length} 处）`
+            })()
+        const nextLen = acc + (shown.length > 0 ? sep.length : 0) + token.length
+        if (shown.length > 0 && nextLen > charLimit) break
+        shown.push(token)
+        acc = nextLen
+      }
+      const suffix = entries.length > shown.length || list.length > shown.length
+        ? ` 等共 ${list.length} 项（涉及 ${entries.length} 处）`
+        : ''
+      return `${shown.join(sep)}${suffix}`
+    }
+  }
+
+  const shown = []
+  let acc = 0
+  for (const item of list) {
+    if (shown.length >= itemLimit) break
+    let token = String(formatItem(item) ?? '')
+    if (shown.length === 0 && token.length > charLimit) token = `${token.slice(0, Math.max(16, charLimit - 1))}…`
+    const nextLen = acc + (shown.length > 0 ? sep.length : 0) + token.length
+    if (shown.length > 0 && nextLen > charLimit) break
+    shown.push(token)
+    acc = nextLen
+  }
+  return shown.length < list.length ? `${shown.join(sep)} 等共 ${list.length} 项` : shown.join(sep)
+}

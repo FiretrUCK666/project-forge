@@ -7,7 +7,8 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
-import { readTextSafe } from './text.mjs'
+import { formatBoundedList, readTextSafe } from './text.mjs'
+import { hasDecision } from './survey-questions.mjs'
 import { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, measureAgentsBytes, parseMarkers } from './protocol.mjs'
 import { detectTrackedBuildArtifacts } from './agents-defaults.mjs'
 import { COMMAND_DISPLAY_MAX_BYTES, splitCommandSegments, truncateCommandForDisplay } from '../../kit/skills/lib/command-lex.mjs'
@@ -93,28 +94,54 @@ export function buildReviewHandoffBrief(facts, results = [], { agentsSizeInfo = 
   if (agentsInfo?.file && (regionCount > 0 || okIds.has('agents.ready'))) {
     addedOrManaged.push(regionCount > 0 ? `${agentsInfo.file} 受管区间（${regionCount} 节）` : `${agentsInfo.file} 工程契约`)
   }
-  if (facts?.docs?.tdd) addedOrManaged.push(`${facts.docs.tdd} 常青技术设计文档`)
-  if ((facts?.docs?.workflows?.length ?? 0) > 0) {
-    addedOrManaged.push(`CI 工作流（${facts.docs.workflows.map((w) => `.github/workflows/${w}`).join('、')}）`)
-  }
-  if (okIds.has('git.hooks')) addedOrManaged.push('.githooks/pre-push 本地推送门禁')
-  if (okIds.has('git.attributes')) addedOrManaged.push('.gitattributes 与 Git 基线配置')
-
   const preservedOrDeferred = []
+  if (facts?.docs?.tdd) addedOrManaged.push(`${facts.docs.tdd} 常青技术设计文档`)
+  const workflows = facts?.docs?.workflows ?? []
+  if (workflows.length > 0) {
+    const rootDir = facts?.target?.root || facts?.target?.path || null
+    const managedWf = []
+    const existingWf = []
+    for (const w of workflows) {
+      const rawWf = rootDir ? readTextSafe(join(rootDir, '.github', 'workflows', w)) : undefined
+      if (rawWf !== undefined && /project-forge:\s*(?:generated|begin)\b/.test(rawWf)) {
+        managedWf.push(`.github/workflows/${w}`)
+      } else {
+        existingWf.push(`.github/workflows/${w}`)
+      }
+    }
+    if (managedWf.length > 0) {
+      addedOrManaged.push(`CI 工作流（${formatBoundedList(managedWf, { maxItems: 6, maxChars: 360 })}）`)
+    }
+    if (existingWf.length > 0) {
+      preservedOrDeferred.push(`存量 CI 工作流（${formatBoundedList(existingWf, { maxItems: 6, maxChars: 360 })}）`)
+    }
+  }
+  const hooksInstalled = Boolean(facts?.git?.hooks?.installed)
+  const hooksConflict = Boolean(
+    facts?.git?.hooks?.hasConflict
+    || results.some((r) => r.id === 'git.hooks-conflict' || r.id === 'git.hooks.conflict-preserved'),
+  )
+  const hooksOptedOut = hasDecision(facts, 'no-git-hooks')
+  if (hooksInstalled) {
+    addedOrManaged.push('.githooks/pre-push 本地推送门禁')
+  } else if (hooksOptedOut) {
+    preservedOrDeferred.push('本地 Git Hook（已在「取舍」豁免 no-git-hooks，未安装 .githooks/pre-push）')
+  } else if (hooksConflict) {
+    preservedOrDeferred.push('既有本地 Git Hook（冲突保留，未覆盖）')
+  }
+  if (okIds.has('git.attributes') || facts?.ignores?.hasGitattributes) addedOrManaged.push('.gitattributes 与 Git 基线配置')
+
   if (agentsInfo?.file && bytes > AGENTS_MAX_BYTES && !managedOversize) {
     preservedOrDeferred.push(`既有超长 ${agentsInfo.file}（${bytes}B，原手写正文 ${unmanagedBytes}B，完整无损保留未裁切）`)
   }
   if (facts?.docs?.readme) preservedOrDeferred.push(`存量文档 ${facts.docs.readme}`)
   if (facts?.docs?.license) preservedOrDeferred.push(`存量许可证 ${facts.docs.license}`)
   if ((facts?.docs?.existingDesignDocs?.length ?? 0) > 0) {
-    preservedOrDeferred.push(`存量架构/设计文档（${facts.docs.existingDesignDocs.join('、')}）`)
+    preservedOrDeferred.push(`存量架构/设计文档（${formatBoundedList(facts.docs.existingDesignDocs, { maxItems: 8, maxChars: 360 })}）`)
   }
   if ((facts?.kit?.customSkills?.length ?? 0) > 0) {
     const names = facts.kit.customSkills.map((s) => s?.dirName ?? s?.name ?? String(s)).filter(Boolean)
-    if (names.length > 0) preservedOrDeferred.push(`项目自有技能（${names.join('、')}）`)
-  }
-  if (results.some((r) => r.id === 'git.hooks-conflict')) {
-    preservedOrDeferred.push('既有本地 Git Hook（冲突保留，未覆盖）')
+    if (names.length > 0) preservedOrDeferred.push(`项目自有技能（${formatBoundedList(names, { maxItems: 8, maxChars: 360 })}）`)
   }
 
   const existingConflicts = []
@@ -315,9 +342,26 @@ export function collectSecretsSummary(facts) {
   const exposedContent = secretContent.filter((c) => c.status === 'exposed')
   const homePathLeaks = facts.risks?.homePathLeaks ?? []
   const leaks = homePathLeaks.filter((f) => f.category === 'leak' || f.category === undefined)
+  const boundWhere = (filesList, contentList) => {
+    const rawEntries = [
+      ...filesList.map((f) => ({ file: f.file, text: f.file })),
+      ...contentList.map((c) => ({ file: c.file, text: `${c.file}:${c.line}（${c.kind}）`, line: c.line, kind: c.kind })),
+    ]
+    if (rawEntries.length <= 12 && rawEntries.reduce((s, e) => s + e.text.length, 0) <= 900) {
+      return rawEntries.map((e) => e.text)
+    }
+    const summary = formatBoundedList(rawEntries, {
+      maxItems: 8,
+      maxChars: 800,
+      groupBy: (e) => e.file,
+      formatItem: (e) => e.text,
+      formatGroupSample: (e) => (e.line ? `L${e.line} ${e.kind}` : e.file),
+    })
+    return summary ? [summary] : []
+  }
   return {
-    trackedWhere: [...trackedFiles.map((f) => f.file), ...trackedContent.map((c) => `${c.file}:${c.line}（${c.kind}）`)],
-    exposedWhere: [...exposedFiles.map((f) => f.file), ...exposedContent.map((c) => `${c.file}:${c.line}（${c.kind}）`)],
+    trackedWhere: boundWhere(trackedFiles, trackedContent),
+    exposedWhere: boundWhere(exposedFiles, exposedContent),
     leaks,
     benignCount: homePathLeaks.length - leaks.length,
     unverified: secretFiles.filter((f) => f.status === 'unverified-large'),

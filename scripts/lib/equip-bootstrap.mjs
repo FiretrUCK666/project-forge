@@ -660,3 +660,21 @@ export function installGitHooks(targetDir, { dryRun = false } = {}) {
   }
 }
 
+/** 仅在空仓起步或无存量工程文档体系时补建 `.gitkeep`；成熟仓不盲写不存在的 `docs/prd/.gitkeep`。 */
+export function selectDocsGitkeepPaths(root, allPaths, { isBootstrapEmpty = false } = {}) {
+  const list = Array.isArray(allPaths) ? allPaths : []
+  if (isBootstrapEmpty) return list
+  const docsDir = join(root, 'docs')
+  const hasDocsEntries = existsSync(docsDir)
+    && readdirSync(docsDir).some((n) => !n.startsWith('.'))
+  const hasExistingConventions = hasDocsEntries
+    || existsSync(join(root, 'AGENTS.md'))
+    || existsSync(join(root, 'CLAUDE.md'))
+    || existsSync(join(root, 'CONTRIBUTING.md'))
+    || existsSync(join(root, 'ARCHITECTURE.md'))
+    || existsSync(join(root, 'DESIGN.md'))
+    || existsSync(join(root, '.github', 'workflows'))
+  if (!hasExistingConventions) return list
+  return list.filter((relKeep) => existsSync(dirname(join(root, relKeep))))
+}
+

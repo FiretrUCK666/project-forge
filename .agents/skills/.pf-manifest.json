@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-01T00:13:14.228Z",
+  "installedAt": "2026-12-01T04:04:26.258Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "8ac2949ca847ad5b61092e214a4a308285c93aaec38c8e2a154847dfb62acc01"
@@ -565,13 +565,13 @@
       "sha256": "da7e000fee7f14c0e2a0ba164d65dd39ac7b8ef3fddb7070069ddf8283591569"
     },
     "lib/visual-brief-doc-extract.mjs": {
-      "sha256": "5c04670295045254dfd7b67f4ede0f56d7699ff35ff6602b536da37e55e7db93"
+      "sha256": "b445e54437d97d30e94abee5c839d7b78bd1a9f3f035b33268adbe5c45fcd738"
     },
     "lib/visual-brief-store.mjs": {
-      "sha256": "cbe8efbdb9ae0ec50b191459542b7e9c3144e84a0218d106fc3c6e27d35a782f"
+      "sha256": "603eb01ec11b044532fdcadb5d7d7afc16d9a61eed8b56aca340a462b72918ef"
     },
     "lib/visual-brief.mjs": {
-      "sha256": "9c00c5961b8b693665a764843244f6493921226806c93e807d0860dfe44d6984"
+      "sha256": "5dcae5bbd76a4325c1c1d0e3768ffff44358814faa1f168e7780623b24dc5a79"
     },
     "lib/visual-geometry-check.mjs": {
       "sha256": "7c4bb8fcb2f2d39f96bbc66bf39242accb8aff34a7438fdf3edcf6bf4612e30a"
@@ -583,10 +583,10 @@
       "sha256": "2e9a346d65e20ab561ed895fc2df0bec77ede5c1e9a788969b79132267014c81"
     },
     "lib/visual-layout.mjs": {
-      "sha256": "9267d2a272d02075b6631c36cb41dc260f2ba883238afd3f55b68ee2a408a998"
+      "sha256": "fa6642baec4041436f33efce8b7e0ae76580b34d2fb0177ce2bf3d70f384b1cf"
     },
     "lib/visual-render-client.mjs": {
-      "sha256": "b8dc86fd043b71ce5cde01efda0f17e2ed62eae2ae0657bc0b82c8ac8e79435b"
+      "sha256": "a610c4b599114e9aacb1e9e440a12c6eec529b6dd9208bb2c5b57de91fb3334a"
     },
     "lib/visual-render-svg.mjs": {
       "sha256": "24bb5c1fb19ac8209b316663eed056e1a4cb708e8e941ed0f2d6b1c76292bdd7"

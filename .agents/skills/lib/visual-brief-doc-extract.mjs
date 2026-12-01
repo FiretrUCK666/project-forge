@@ -10,7 +10,7 @@ import { extractCriteria } from './criteria-lock.mjs'
 import { parseDocFilename } from './doc-frontmatter.mjs'
 import { posixPath } from './git.mjs'
 import { scanLines } from './markdown-scan.mjs'
-import { deriveMasterPrdBriefKey, sanitizeBriefKey, uniqClean } from './visual-brief-store.mjs'
+import { deriveMasterPrdBriefKey, isTemplatePlaceholderText, sanitizeBriefKey, uniqClean } from './visual-brief-store.mjs'
 import { clipAtSemanticBoundary } from './visual-layout.mjs'
 
 const NEW_MARKER_RE = /\s*(?:\(new\)|（新增）)\s*$/i
@@ -152,7 +152,7 @@ function extractBulletsFromLines(lines, limit = 6) {
     const m = /^\s*(?:[-*]|\d+\.)\s+(.+)$/.exec(rawLine)
     if (!m) continue
     const txt = cleanMdInline(m[1], 0)
-    if (!txt || /^\[[ xX]\]\s*C\d+/i.test(txt) || /^(?:无|待确认[:：]?\s*无)$/i.test(txt)) continue
+    if (!txt || /^\[[ xX]\]\s*C\d+/i.test(txt) || /^(?:无|待确认[:：]?\s*无)$/i.test(txt) || isTemplatePlaceholderText(txt)) continue
     out.push(txt)
     if (out.length >= limit) break
   }
@@ -168,7 +168,10 @@ function extractStructuredFieldsFromDoc(docText) {
 
   for (const rawLine of String(docText ?? '').split(/\r?\n/)) {
     const oneLiner = /^\s*-\s*\*\*变更一句话\*\*\s*[:：]\s*(.+)$/.exec(rawLine)
-    if (oneLiner && !specSummaryLine) specSummaryLine = cleanMdInline(oneLiner[1], 0)
+    if (oneLiner && !specSummaryLine) {
+      const val = cleanMdInline(oneLiner[1], 0)
+      if (!isTemplatePlaceholderText(val)) specSummaryLine = val
+    }
     const whatToChange = /^\s*-\s*\*\*要改什么\*\*\s*[:：]\s*(.+)$/.exec(rawLine)
     if (whatToChange) goals.push(cleanMdInline(whatToChange[1], 0))
     const notChange = /^\s*-\s*\*\*(?:不改什么|本期不做)\*\*\s*[:：]\s*(.+)$/.exec(rawLine)
@@ -199,11 +202,13 @@ function extractStructuredFieldsFromDoc(docText) {
     }
   }
 
-  if (goals.length === 0 && specSummaryLine) goals.push(specSummaryLine)
+  const keepReal = (arr) => uniqClean(arr).filter((x) => !isTemplatePlaceholderText(x))
+  const cleanGoals = keepReal(goals)
+  if (cleanGoals.length === 0 && specSummaryLine) cleanGoals.push(specSummaryLine)
   return {
-    goals: uniqClean(goals).slice(0, 6),
-    nonGoals: uniqClean(nonGoals).slice(0, 6),
-    decisions: uniqClean(decisions).slice(0, 8),
+    goals: cleanGoals.slice(0, 6),
+    nonGoals: keepReal(nonGoals).slice(0, 6),
+    decisions: keepReal(decisions).slice(0, 8),
     specSummaryLine,
   }
 }

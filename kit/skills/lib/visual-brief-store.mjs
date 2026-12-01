@@ -232,6 +232,36 @@ export function uniqClean(arr, existing = [], maxLen = 1200) {
   return out
 }
 
+const TEMPLATE_ANGLE_SPAN_RE = /<([^<>\n]{2,160})>/g
+const KNOWN_STUB_ANGLE_RE = /^(?:tbd|todo|placeholder|fill|none|待补齐|待补充|待填写)$/i
+const LOWER_TAG_WORD_RE = /^[a-z][a-z0-9-]{0,19}$/
+
+function stripTemplateAnglePlaceholders(text) {
+  let matched = false
+  const cleaned = String(text ?? '').replace(TEMPLATE_ANGLE_SPAN_RE, (full, inner, offset, str) => {
+    const prev = offset > 0 ? str[offset - 1] : ''
+    const next = str[offset + full.length] || ''
+    if (/[A-Za-z0-9_$]/.test(prev) || prev === '/' || next === '/' || /^\s/.test(inner)) return full
+    if (LOWER_TAG_WORD_RE.test(inner) && !KNOWN_STUB_ANGLE_RE.test(inner)) return full
+    if (/[\u4e00-\u9fff]/.test(inner) || inner.includes('|') || /\s\/\s/.test(inner) || KNOWN_STUB_ANGLE_RE.test(inner.trim())) {
+      matched = true
+      return ''
+    }
+    return full
+  })
+  return { matched, cleaned }
+}
+
+/** 识别初始模板尖括号占位行（如 `<这件事做成之后…>`、`门型：<two-way | one-way>`），不误杀泛型、标签、数值比较与路径模式。 */
+export function isTemplatePlaceholderText(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s || !s.includes('<') || !s.includes('>')) return false
+  const { matched, cleaned } = stripTemplateAnglePlaceholders(s)
+  if (!matched) return false
+  const clauses = cleaned.split(/[；;]+/).map((c) => c.trim()).filter(Boolean)
+  return clauses.every((cl) => cl.replace(/^[^<>]{1,24}[:：]\s*/, '').replace(/[\s，,。:：()（）\-—_]+/g, '').length === 0)
+}
+
 export function normalizePrototypeEntry(p, idx = 0) {
   if (!p || typeof p !== 'object') return null
   const id = sanitizeBriefKey(p.id || `proto-${idx + 1}`)
@@ -297,6 +327,8 @@ export function normalizeSidecar(raw = {}, fallbackKey = 'default') {
   const kindRaw = String(raw.kind ?? 'topic').trim().toLowerCase()
   const kind = ['topic', 'task', 'master-prd'].includes(kindRaw) ? kindRaw : 'topic'
   const prototypes = (Array.isArray(raw.prototypes) ? raw.prototypes : []).map((p, i) => normalizePrototypeEntry(p, i)).filter(Boolean)
+  const cleanProse = (arr) => uniqClean(arr).filter((x) => !isTemplatePlaceholderText(x))
+  const rawVerdict = String(raw.verdict ?? '').trim().slice(0, 500)
   return {
     schemaVersion: BRIEF_SCHEMA_VERSION,
     briefKey,
@@ -307,18 +339,18 @@ export function normalizeSidecar(raw = {}, fallbackKey = 'default') {
     ...(raw.taskId ? { taskId: String(raw.taskId).trim().slice(0, 120) } : {}),
     ...(raw.masterPrdRel ? { masterPrdRel: posixPath(String(raw.masterPrdRel).trim()) } : {}),
     ...(raw.prDiffBase ? { prDiffBase: String(raw.prDiffBase).trim().slice(0, 120) } : {}),
-    verdict: String(raw.verdict ?? '').trim().slice(0, 500),
-    goals: uniqClean(raw.goals ?? []),
-    nonGoals: uniqClean(raw.nonGoals ?? []),
+    verdict: isTemplatePlaceholderText(rawVerdict) ? '' : rawVerdict,
+    goals: cleanProse(raw.goals ?? []),
+    nonGoals: cleanProse(raw.nonGoals ?? []),
     affectedDomains: uniqClean(raw.affectedDomains ?? []),
     affectedFeatures: uniqClean(raw.affectedFeatures ?? []),
     featureChanges: normFeatureChangesMap(raw.featureChanges),
     addedFeatures: normAddedFeaturesList(raw.addedFeatures),
     removedFeatures: normRemovedFeaturesList(raw.removedFeatures),
     affectedFlows: uniqClean(raw.affectedFlows ?? []),
-    flowDeltas: uniqClean(raw.flowDeltas ?? []),
-    decisions: uniqClean(raw.decisions ?? []),
-    openQuestions: uniqClean(raw.openQuestions ?? []),
+    flowDeltas: cleanProse(raw.flowDeltas ?? []),
+    decisions: cleanProse(raw.decisions ?? []),
+    openQuestions: cleanProse(raw.openQuestions ?? []),
     prototypes,
     confirmedAt: raw.confirmedAt ? String(raw.confirmedAt) : null,
     confirmedFingerprint: raw.confirmedFingerprint ? String(raw.confirmedFingerprint) : null,

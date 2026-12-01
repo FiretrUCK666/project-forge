@@ -94,7 +94,7 @@ flowchart LR
 | `kit/skills/lib/` 与 `kit/skills/templates/` | 产品层 | 八套技能共享的零依赖运行内核与四层规划文档模板单源 |
 | `kit/skills/dev-*/` | 产品层 | 八个内置研发技能（`dev-explore`、`dev-plan`、`dev-edit`、`dev-flow`、`dev-verify-tools`、`dev-review`、`dev-govern`、`dev-iterate`） |
 | `assets/readme/` | 产品层 | 双语 README 浅深色自适应 SVG 图解 |
-| `scripts/dev/` | 自用层 | 全仓结构门禁、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
+| `scripts/dev/` | 自用层 | 全仓结构门禁、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs`、`scripts/dev/fixtures-visual-brief-truth.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
 | `.worktrees/.state/` 与 `<gitCommonDir>/project-forge-{flow,govern,verify,iterate}/`、`<gitCommonDir>/project-forge-{cache,conflicts,backups}/` | 仓外运行时 | 任务账本、治理基线、会话状态、视觉简报、分析缓存、三方合并基线与冲突暂存、写前快照，严禁污染 Git 工作区 |
 
 ### 模块分层与禁引规则
@@ -305,7 +305,7 @@ flowchart LR
 ### 支柱二：工具无关结构化实证与界面防敷衍
 
 - **通用附件与宿主实证桥接**：`empirical-artifacts.mjs` 校验 `--artifact`（真实常规非空文件 `<= 50 MB`）并暂存至仓外 `artifacts/<taskId>/`；支持 `PF_ARTIFACT=` 输出协议、无 shell `smoke-verify` 时的 `host-artifact-verified` 闭环及平台原生上传或 5 列实证表。UI 变更经 `isUiVisualFile` 精确豁免非 UI SVG 与架构图后，禁止裸 `--visual-checked` 自证。
-- **零 Token 视觉 Studio 与活需求简报**：`static-analyzer.mjs`（`schemaVersion = 4` 增量缓存）与 12 个 `visual-*.mjs` 生成 `< 180 KB` 离线单文件 HTML（10 类图表按需激活、非首屏懒渲染、避障正交路由与几何自检、浅/深色主题与零 `homedir()` 泄露）。常青 `docs/architecture-map.html` 由 `verify-tools.mjs` 维护；仓外 Living Visual Brief 由 `visual-brief.mjs` + `visual-brief-store.mjs` 实时投影并支持 1:N 父子/兄弟简报互链与原型暂存。
+- **零 Token 视觉 Studio 与活需求简报**：`static-analyzer.mjs`（`schemaVersion = 4` 增量缓存）与 12 个 `visual-*.mjs` 生成 `< 180 KB` 离线单文件 HTML（仅渲染非空模块域、首屏适配为左上角 HUD 预留安全上内边距、主流程以真实业务流优先排布并收敛跨泳道静态库连线、10 类图表按需激活、非首屏懒渲染、避障正交路由与几何自检、浅/深色主题与零 `homedir()` 泄露）。常青 `docs/architecture-map.html` 由 `verify-tools.mjs` 维护；仓外 Living Visual Brief 由 `visual-brief.mjs` + `visual-brief-store.mjs`（含 `isTemplatePlaceholderText` 清洗模板尖括号占位与多切片总控 PRD 进度聚合真值）实时投影并支持 1:N 父子/兄弟简报互链与原型暂存。
 
 ### 支柱三：先最小运行复现（`PoC-first`）与整类根治（Tier 1 / Tier 2）
 

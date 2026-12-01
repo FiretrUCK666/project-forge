@@ -42,7 +42,7 @@ function mayHaveRemoteDrift(mainRoot, gitDir, role, providerId) {
   if (agentsText && /这个项目还没有远端|任务留痕与合并前文档同步|提交至本地分支|提交至本地特性分支/.test(agentsText)) return true
   const commonDir = gitDir ? (resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir) : resolveCommonGitDir(mainRoot)
   const issuesDir = commonDir ? join(resolveFlowStateRoot(commonDir, mainRoot), 'issues') : join(mainRoot, '.worktrees', '.state', 'issues')
-  return existsSync(join(issuesDir, 'index.json'))
+  return existsSync(join(issuesDir, 'index.json')) || existsSync(join(issuesDir, 'items'))
 }
 
 export async function inspectWorkspace(targetDir = process.cwd(), opts = {}) {

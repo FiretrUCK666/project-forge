@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-01T19:54:15.765Z",
+  "installedAt": "2026-12-01T20:23:26.323Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "8ac2949ca847ad5b61092e214a4a308285c93aaec38c8e2a154847dfb62acc01"
@@ -40,7 +40,7 @@
       "sha256": "3e39303db8f09af674a22b42251d817a0b8348c18a2371b27bdd9f783aefab50"
     },
     "dev-flow/scripts/flow-inspect.mjs": {
-      "sha256": "538531a343fabee323035ac6065dab74e36536c2dab7e48308b13923bbe38741"
+      "sha256": "8404f7745a54661f0ca3cebfb8cb74a4b20ad3dcf583668b887130f12ec13f12"
     },
     "dev-flow/scripts/flow-intake.mjs": {
       "sha256": "661033732f10a739cfab90adf3e803b4d08fa890eb49a7ce57f0a47648a18065"
@@ -274,7 +274,7 @@
       "sha256": "61d8356e22a6eec32bf4cdda6de5f17520fecb0027fb9be6996f64e3de5720e6"
     },
     "lib/doc-locator.mjs": {
-      "sha256": "5708a948c7bd9499b6bce1cf7ba78d1e58b3e985d1f825dfe5579c3ba98bbe73"
+      "sha256": "6f922e3fbe3a90d38903c47aab2fa797d03499fdd9dcc743e2598c463c6d0cb0"
     },
     "lib/doc-plan-clarify.mjs": {
       "sha256": "ab264b4b4a764ba6f11d835e894cb230446fd93e5f2975450d93afefbcb2f5d1"

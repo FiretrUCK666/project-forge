@@ -656,15 +656,13 @@ export function locateTopSlicesForPaths(repoRoot, { paths = [], keywords = [], e
   const queryTerms = parseQueryTerms(rawSeeds.slice(0, 12).join(' '))
   const walked = walkRepoFiles(root, { scope: 'docs', includeArchive: false, knownClean })
   const isPrio = (rel) => normPriority.has(rel) || /^(?:docs\/TDD\.md|ARCHITECTURE\.md|docs\/ARCHITECTURE\.md|AGENTS\.md)$/i.test(rel)
+  const upperOf = (it) => (it.kind === 'doc' ? Math.max(84, rankDefaultDocPriority(it.rel, it.kind)) : rankDefaultDocPriority(it.rel, it.kind)) + (isPrio(it.rel) ? 14 : 0)
   const emptySeeds = queryTerms.all.length === 0 && normPaths.length === 0
-  const items = emptySeeds ? [...walked.active].sort((a, b) => ((rankDefaultDocPriority(b.rel, b.kind) + (isPrio(b.rel) ? 14 : 0)) - (rankDefaultDocPriority(a.rel, a.kind) + (isPrio(a.rel) ? 14 : 0))) || a.rel.localeCompare(b.rel)) : walked.active
+  const items = emptySeeds ? [...walked.active].sort((a, b) => (upperOf(b) - upperOf(a)) || ((rankDefaultDocPriority(b.rel, b.kind) + (isPrio(b.rel) ? 14 : 0)) - (rankDefaultDocPriority(a.rel, a.kind) + (isPrio(a.rel) ? 14 : 0))) || a.rel.localeCompare(b.rel)) : walked.active
   const candidates = []
   for (const item of items) {
     if (normExcludes.has(item.rel)) continue
-    if (emptySeeds && candidates.length >= limit) {
-      const upper = Math.max(84, rankDefaultDocPriority(item.rel, item.kind)) + (isPrio(item.rel) ? 14 : 0)
-      if (([...candidates].sort((a, b) => b.score - a.score)[limit - 1]?.score ?? 0) > upper) break
-    }
+    if (emptySeeds && candidates.length >= limit && ([...candidates].sort((a, b) => b.score - a.score)[limit - 1]?.score ?? 0) > upperOf(item)) break
     const text = readTextFast(item.abs)
     if (!text) continue
     const refinedKind = item.kind === 'doc' ? classifyFileKind(item.rel, text) : item.kind

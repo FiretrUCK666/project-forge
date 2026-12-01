@@ -756,4 +756,36 @@ export function registerWaveAStabilityCases(cases) {
     }
     return true
   }])
+
+  // ── R2 回归：doc-locator 空种子剪枝单调上界与 local-issues items/ 漂移探测 ─
+  cases.push(['[WaveA-R2] doc-locator 空种子单调上界剪枝保序（含 frontmatter kind:spec 常青文档）与 items/ 漂移探测等价', async () => {
+    const { buildContextBrief } = await import('../../kit/skills/lib/context-brief.mjs')
+    const { inspectWorkspace } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
+    const { gitRun } = await import('../../kit/skills/lib/git.mjs')
+    const dir = tmpProject({
+      'AGENTS.md': '# r2-demo\n\n- 权威设计：[evergreen](docs/evergreen-design.md)\n',
+      'docs/evergreen-design.md': '---\nkind: spec\nevergreen: true\n---\n# Evergreen Design\n\n## 核心架构\n常青架构设计。\n',
+      'docs/TDD.md': '# TDD\n\n## 系统架构\n基础架构说明。\n',
+      'docs/specs/a-spec.md': '# Spec A\n\n## 接口设计\n规格内容。\n',
+      'docs/adr/001.md': '# ADR 001\n\n## 决策\n决策一。\n',
+      'docs/adr/002.md': '# ADR 002\n\n## 决策\n决策二。\n',
+      '.github/CODEOWNERS': '* @acme\n',
+    })
+    try {
+      gitInit(dir, { branch: 'main' })
+      const b3 = buildContextBrief(dir, { limit: 3 }); const b10 = buildContextBrief(dir, { limit: 10 })
+      const top3 = (b3.relatedSlices ?? []).map((s) => s.relPath); const fullTop3 = (b10.relatedSlices ?? []).slice(0, 3).map((s) => s.relPath)
+      if (!top3.includes('docs/evergreen-design.md')) return `空种子剪枝漏掉 frontmatter kind:spec 常青文档：top3=${JSON.stringify(top3)} fullTop3=${JSON.stringify(fullTop3)}`
+      if (JSON.stringify(top3) !== JSON.stringify(fullTop3)) return `limit=3 与 limit=10 前 3 不一致：top3=${JSON.stringify(top3)} fullTop3=${JSON.stringify(fullTop3)}`
+      await gitRun(dir, ['remote', 'add', 'origin', 'https://github.com/acme/r2-demo.git'])
+      const cleanInsp = await inspectWorkspace(dir, { probeAuth: false })
+      if ((cleanInsp.driftWarnings ?? []).some((w) => w.code === 'WARN_UNMIGRATED_LOCAL_ISSUES')) return `无本地工单误报：${JSON.stringify(cleanInsp.driftWarnings)}`
+      const itemsDir = join(dir, '.git', 'project-forge-flow', 'issues', 'items')
+      mkdirSync(itemsDir, { recursive: true })
+      writeFileSync(join(itemsDir, '1.json'), JSON.stringify({ number: 1, title: 'local bug', state: 'OPEN' }), 'utf8')
+      const driftInsp = await inspectWorkspace(dir, { probeAuth: false })
+      if (!(driftInsp.driftWarnings ?? []).some((w) => w.code === 'WARN_UNMIGRATED_LOCAL_ISSUES')) return `仅 items/ 无 index.json 未检出漂移：${JSON.stringify(driftInsp.driftWarnings)}`
+      return true
+    } finally { rmTree(dir) }
+  }])
 }

@@ -241,21 +241,11 @@ function detectNonStandardArtifacts(root, readmes, files = null) {
   }
   const nonMdReadmes = readmes.filter((r) => !/\.md$/i.test(r))
   const nonStandardDocs = [...new Set([
-    ...nonStandardDirs.map((d) => `${d}/`),
-    ...nonStandardDesign,
-    ...runbooks,
-    ...securityDocs,
-    ...apiContracts,
-    ...nonMdReadmes,
+    ...nonStandardDirs.map((d) => `${d}/`), ...nonStandardDesign, ...runbooks, ...securityDocs, ...apiContracts, ...nonMdReadmes,
   ])].sort()
-
   return {
-    nonStandardDirs,
-    runbooks: [...runbooks].sort(),
-    securityDocs: [...securityDocs].sort(),
-    apiContracts: [...apiContracts].sort(),
-    nonMdReadmes,
-    nonStandardDocs,
+    nonStandardDirs, runbooks: [...runbooks].sort(), securityDocs: [...securityDocs].sort(),
+    apiContracts: [...apiContracts].sort(), nonMdReadmes, nonStandardDocs,
   }
 }
 
@@ -524,48 +514,17 @@ function partitionPlanDir(root, dirRel) {
   const architectureMapSync = featureMap ? verifyArchitectureMapSync(root) : { ok: true, skipped: true, reason: 'feature-map-absent', relPath: ARCHITECTURE_MAP_REL }
 
   return {
-    readmes,
-    readme: readmes[0],
-    readmePair: readmes.length > 1,
-    nonMdReadmes: nonStandard.nonMdReadmes,
-    agents: agents ? { file: agents } : undefined,
-    agentsBytes,
-    agentsManagedBytes,
-    agentsCustomBytes,
-    agentsMarkers: parseAgentMarkers(root, agents, textByRel),
-    contributing,
-    contributingFiles,
-    localizedDocs,
-    securityDocs: nonStandard.securityDocs,
-    runbooks: nonStandard.runbooks,
-    apiContracts: nonStandard.apiContracts,
-    nonStandardDirs: nonStandard.nonStandardDirs,
-    nonStandardDocs: nonStandard.nonStandardDocs,
-    releasing,
-    changelog,
-    license,
-    tdd,
-    featureMap,
-    architectureMap,
-    architectureMapSync,
-    existingDesignDocs,
-    specsDir,
-    todoDir,
-    prdDir,
-    specsDirContent,
-    todoDirContent,
-    prdDirContent,
-    preservedForeignPlanDocs,
-    otherAiConventions,
-    subdirAgentsFiles: aiConv.subdirAgentsFiles,
-    aiSubdirConventions: aiConv.aiSubdirConventions,
-    workflows,
-    neutralCiConfigs,
-    workflowFacts,
-    prTemplate: prTemplateFiles.length > 0,
-    prTemplateFile: prTemplateFiles[0],
-    issueTemplates: issueTemplateFiles.length > 0,
-    issueTemplateFiles,
+    readmes, readme: readmes[0], readmePair: readmes.length > 1, nonMdReadmes: nonStandard.nonMdReadmes,
+    agents: agents ? { file: agents } : undefined, agentsBytes, agentsManagedBytes, agentsCustomBytes,
+    agentsMarkers: parseAgentMarkers(root, agents, textByRel), contributing, contributingFiles, localizedDocs,
+    securityDocs: nonStandard.securityDocs, runbooks: nonStandard.runbooks, apiContracts: nonStandard.apiContracts,
+    nonStandardDirs: nonStandard.nonStandardDirs, nonStandardDocs: nonStandard.nonStandardDocs,
+    releasing, changelog, license, tdd, featureMap, architectureMap, architectureMapSync, existingDesignDocs,
+    specsDir, todoDir, prdDir, specsDirContent, todoDirContent, prdDirContent, preservedForeignPlanDocs,
+    otherAiConventions, subdirAgentsFiles: aiConv.subdirAgentsFiles, aiSubdirConventions: aiConv.aiSubdirConventions,
+    workflows, neutralCiConfigs, workflowFacts,
+    prTemplate: prTemplateFiles.length > 0, prTemplateFile: prTemplateFiles[0],
+    issueTemplates: issueTemplateFiles.length > 0, issueTemplateFiles,
   }
 }
 

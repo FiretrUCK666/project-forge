@@ -59,7 +59,7 @@ import { approveSpec, clarifyDoc, initDoc, runCritiqueScopeSubcommand, runWithCl
 import {
   isValidPlanMode, normalizePlanMode, PLAN_MODES,
 } from '../../lib/pending-decisions.mjs'
-import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
+import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
 
 export { auditDoc, auditRepoDocs, listDocs, stripCritiqueMeta, triageTask }
 

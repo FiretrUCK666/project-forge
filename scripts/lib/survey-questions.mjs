@@ -61,8 +61,9 @@ export const QUESTION_RULES = [
   },
   {
     id: 'q.git-identity',
-    when: (f) => f.git.present === true
+    when: (f) => f.git.available !== false
       && f.git.isBare !== true
+      && (f.git.present === true || f.git.present === false)
       && (!f.git.identity?.name || !f.git.identity?.email)
       && !hasDecision(f, 'git-identity'),
     text: (f) => {
@@ -221,10 +222,12 @@ export function computeS3NextStep(facts) {
   const hooksConflict = Boolean(hooks.hasConflict || (hooks.conflicts?.length ?? 0) > 0)
   const hooksInstalled = Boolean(hooks.installed)
   const gitUsable = git.available !== false && git.isBare !== true && git.isRepoRoot !== false
-  const withHooks = Boolean(gitUsable && !hooksDisabled && !hooksConflict && !hooksInstalled)
+  const hasRemote = (git.remotes ?? []).length > 0 && !git.localMode
+  const withHooks = Boolean(gitUsable && hasRemote && !hooksDisabled && !hooksConflict && !hooksInstalled)
 
   let hookReason = '无本地 Hook 冲突且未配置 `no-git-hooks`，已自动附带 `--with-hooks`'
   if (!gitUsable) hookReason = '当前目录非可用普通仓库根目录，跳过 `--with-hooks`'
+  else if (!hasRemote) hookReason = '当前仓库未配置远端（纯本地模式），无需安装远程推送钩子，跳过 `--with-hooks`'
   else if (hooksDisabled) hookReason = 'AGENTS.md「## 取舍」已写 `no-git-hooks`，已跳过 `--with-hooks`'
   else if (hooksConflict) {
     const paths = (hooks.conflicts ?? []).map((c) => c.path).filter(Boolean).join('、')

@@ -229,13 +229,23 @@ export function explorationStrategyBlock(facts) {
   return lines.join('\n')
 }
 
+export const NEUTRAL_COMMIT_STYLE_HINT = '提交风格：沿用项目既有历史的写法，不混用多套格式，不用内部编号充当说明'
+const LOW_COMMIT_STYLE_STABLE_WINDOW = 15
+
 export function commitStyleHint(facts) {
-  const style = facts.conventions?.commitStyle
+  const commits = facts?.git?.commits
+  const agentsText = typeof facts?.docs?.agentsText === 'string' ? facts.docs.agentsText : ''
+  if (Number.isFinite(commits) && commits < LOW_COMMIT_STYLE_STABLE_WINDOW) {
+    if (agentsText.includes(NEUTRAL_COMMIT_STYLE_HINT) || commits < 10) {
+      return NEUTRAL_COMMIT_STYLE_HINT
+    }
+  }
+  const style = facts?.conventions?.commitStyle
   const observed = {
     conventional: '本项目历史提交用的是「类型: 说明」的约定式格式',
     gitmoji: '本项目历史提交以 emoji 标记开头',
   }[style]
-  if (!observed) return '提交风格：沿用项目既有历史的写法，不混用多套格式，不用内部编号充当说明'
+  if (!observed) return NEUTRAL_COMMIT_STYLE_HINT
   return `${observed}——沿用它，不要混用第二套格式，不用内部编号充当说明`
 }
 

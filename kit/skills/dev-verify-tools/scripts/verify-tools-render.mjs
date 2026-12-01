@@ -18,7 +18,7 @@ import {
   FEATURE_MAP_REL, prefillFeatureMapFromRepoMap, pruneDanglingFeatureDependsOn, writeFeatureMap,
 } from '../../lib/feature-map.mjs'
 import { gitRun, posixPath, readJsonSafe } from '../../lib/git.mjs'
-import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief-sync.mjs'
+import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief-store.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
 import { guardExistingFeatureMapForWrite } from './verify-tools-audit.mjs'
 
@@ -67,9 +67,15 @@ export async function handleSync(opts, roots) {
     featureMap: res.featureMap,
     ...(archRes ? { architectureMap: { relPath: archRes.relPath, written: archRes.written, optedOut: Boolean(archRes.optedOut), bytes: archRes.bytes ?? 0 } } : {}),
   }
-  emitRenderOut(opts, payload, [
+  const outLines = [
     `[verify-tools sync] ${FEATURE_MAP_REL}: features=${payload.featureCount} (added=${res.addedFeatures}, updated=${res.updatedFeatures}, written=${res.written})`,
-  ])
+  ]
+  if (archRes) {
+    outLines.push(archRes.optedOut
+      ? `[verify-tools sync] ${archRes.relPath || ARCHITECTURE_MAP_REL}: opted-out (no-architecture-html)`
+      : `[verify-tools sync] ${archRes.relPath || ARCHITECTURE_MAP_REL}: written=${Boolean(archRes.written)} (${archRes.bytes ?? 0} bytes)`)
+  }
+  emitRenderOut(opts, payload, outLines)
   return { exitCode: EXIT.OK, ...payload }
 }
 

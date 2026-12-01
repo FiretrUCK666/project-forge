@@ -17,7 +17,7 @@ import { MAX_PROTOTYPE_SRCDOC_BYTES, buildGeneratedHeaderLine, renderVisualHtml 
 import {
   renderBlueprintLandingHtml, renderCommandPaletteHtml, renderDialogsHtml,
   renderInspectorShellHtml, renderPrototypeSlot, renderPrototypeSwitcher,
-} from '../../kit/skills/lib/visual-render-panels.mjs'
+} from '../../kit/skills/lib/visual-render.mjs'
 import {
   classifyHeavyDir, computeUnitDepFingerprint, detachWorktreeUnit, detectGlobalStoreClassRUnits,
   detectUnitDepClass, ensureDepPoolEntry, gcUnusedDepPools, isClassIPath,

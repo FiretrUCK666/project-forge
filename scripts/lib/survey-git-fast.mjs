@@ -10,6 +10,7 @@ import { detectCommitStyle } from '../../kit/skills/lib/git-core.mjs'
 import {
   listRefsFast,
   readGitConfigFast,
+  readGitConfigScopedMap,
   readGitIndexPathsFast,
   readSystemGitConfigMapAsync,
   resolveCommonGitDir,
@@ -173,36 +174,7 @@ export async function getSystemGitConfigEntriesAsync() {
 }
 
 export function readUserScopeConfigFast(commonDir) {
-  if (process.env.GIT_CONFIG_GLOBAL || process.env.GIT_CONFIG_SYSTEM || process.env.GIT_CONFIG_COUNT) return null
-  const xdg = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
-  const globalPath = existsSync(join(homedir(), '.gitconfig'))
-    ? join(homedir(), '.gitconfig')
-    : (existsSync(join(xdg, 'git', 'config')) ? join(xdg, 'git', 'config') : null)
-  const localPath = join(commonDir, 'config')
-  const sources = []
-  if (globalPath) sources.push({ scope: 'global', text: readTextSafe(globalPath) ?? '' })
-  if (existsSync(localPath)) sources.push({ scope: 'local', text: readTextSafe(localPath) ?? '' })
-  for (const s of sources) {
-    if (/^\s*\[include(?:if)?\b/im.test(s.text)) return null
-  }
-  const map = new Map()
-  for (const { scope, text } of sources) {
-    let curSection = ''
-    for (const rawLine of text.split('\n')) {
-      const line = rawLine.replace(/(?:^|\s)[;#].*$/, '').trim()
-      if (!line) continue
-      const sec = /^\[([a-z0-9-]+)(?:\s+"([^"]*)")?\]$/i.exec(line)
-      if (sec) { curSection = sec[1].toLowerCase(); continue }
-      const eq = line.indexOf('=')
-      if (eq <= 0) continue
-      const k = line.slice(0, eq).trim().toLowerCase()
-      const v = line.slice(eq + 1).trim()
-      if (curSection === 'user' || curSection === 'credential' || curSection === 'init' || (curSection === 'core' && (k === 'excludesfile' || k === 'hookspath'))) {
-        map.set(`${curSection}.${k}`, { scope, value: v })
-      }
-    }
-  }
-  return map
+  return readGitConfigScopedMap(commonDir, { systemMap: false, allowMissingLocal: true })
 }
 
 export function mergeScopeConfigFast(sysEntries, userMap) {

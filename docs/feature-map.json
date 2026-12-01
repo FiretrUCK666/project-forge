@@ -67,23 +67,121 @@
       "docAnchors": [
         "docs/TDD.md#8-核心不变量安全红线与门禁体系"
       ]
+    },
+    {
+      "id": "core",
+      "name": "core",
+      "entrypoints": [
+        "SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-edit",
+      "name": "dev-edit",
+      "entrypoints": [
+        "kit/skills/dev-edit/scripts/edit-gate.mjs",
+        "kit/skills/dev-edit/SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-explore",
+      "name": "dev-explore",
+      "entrypoints": [
+        "kit/skills/dev-explore/scripts/repo-map.mjs",
+        "kit/skills/dev-explore/SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-flow",
+      "name": "dev-flow",
+      "entrypoints": [
+        "kit/skills/dev-flow/scripts/flow.mjs",
+        "kit/skills/dev-flow/SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-govern",
+      "name": "dev-govern",
+      "entrypoints": [
+        "kit/skills/dev-govern/scripts/govern-audit.mjs",
+        "kit/skills/dev-govern/SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-iterate",
+      "name": "dev-iterate",
+      "entrypoints": [
+        "kit/skills/dev-iterate/scripts/iterate.mjs",
+        "kit/skills/dev-iterate/SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-plan",
+      "name": "dev-plan",
+      "entrypoints": [
+        "kit/skills/dev-plan/scripts/doc-plan.mjs",
+        "kit/skills/dev-plan/SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-review",
+      "name": "dev-review",
+      "entrypoints": [
+        "kit/skills/dev-review/scripts/review-pack.mjs",
+        "kit/skills/dev-review/SKILL.md"
+      ]
+    },
+    {
+      "id": "dev-verify-tools",
+      "name": "dev-verify-tools",
+      "entrypoints": [
+        "kit/skills/dev-verify-tools/scripts/verify-tools.mjs",
+        "kit/skills/dev-verify-tools/SKILL.md"
+      ]
+    },
+    {
+      "id": "kit-lib",
+      "name": "kit-lib",
+      "entrypoints": [
+        "kit/skills/lib/cli.mjs"
+      ]
+    },
+    {
+      "id": "scripts",
+      "name": "scripts",
+      "entrypoints": [
+        "scripts/survey.mjs",
+        "scripts/equip.mjs",
+        "scripts/backup.mjs",
+        "scripts/compose-agents.mjs",
+        "scripts/review.mjs",
+        "scripts/handoff.mjs",
+        "scripts/update.mjs",
+        "scripts/dev/preflight.mjs",
+        "scripts/lib/platform/index.mjs",
+        "scripts/dev/mock-remote-server.mjs"
+      ]
+    },
+    {
+      "id": "templates",
+      "name": "templates",
+      "entrypoints": [
+        "templates/githooks-pre-push.sh"
+      ]
     }
   ],
   "features": [
     {
       "id": "survey",
       "name": "只读勘察与双轴身份缺口判定",
-      "domain": "onboarding-engine",
-      "dependsOn": [
-        "cli"
-      ],
-      "actors": [
-        "maintainer",
-        "explore"
-      ],
       "entrypoints": [
         "scripts/survey.mjs",
-        "scripts/lib/platform/index.mjs"
+        "scripts/lib/platform/index.mjs",
+        "scripts/lib/agents-defaults.mjs",
+        "scripts/lib/agents-sections.mjs",
+        "scripts/lib/artifact-executors.mjs",
+        "scripts/lib/claims.mjs",
+        "scripts/lib/compose-agents-helpers.mjs"
       ],
       "modules": [
         "scripts/survey.mjs",
@@ -122,7 +220,19 @@
         "kit/skills/lib/profile-sniffer-packages.mjs",
         "kit/skills/lib/profile-sniffer-ci.mjs",
         "kit/skills/lib/ecosystem-registry.mjs",
-        "scripts/lib/survey-workspace-secrets.mjs"
+        "scripts/lib/survey-workspace-secrets.mjs",
+        "scripts/lib/agents-defaults.mjs",
+        "scripts/lib/agents-sections.mjs",
+        "scripts/lib/artifact-executors.mjs",
+        "scripts/lib/claims.mjs",
+        "scripts/lib/compose-agents-helpers.mjs",
+        "scripts/lib/equip-bootstrap.mjs",
+        "scripts/lib/equip-integrity.mjs",
+        "scripts/lib/equip-upgrade.mjs",
+        "scripts/lib/fs-atomic.mjs",
+        "scripts/lib/merge3.mjs",
+        "scripts/lib/protocol.mjs",
+        "scripts/lib/review-helpers.mjs"
       ],
       "businessFlows": [
         "只读扫描目标仓生态、Git 拓扑与文档现状并输出 JSON/Markdown",
@@ -168,24 +278,27 @@
         "docs/TDD.md#3-外部项目治理与跨代升级s1-s4",
         "docs/TDD.md#4-身份判定平台注册表与传输通道"
       ],
+      "domain": "onboarding-engine",
+      "dependsOn": [
+        "cli"
+      ],
+      "actors": [
+        "maintainer",
+        "explore"
+      ],
       "description": "只读扫描目标仓生态、Git 拓扑与双轴五态身份，输出结构化缺口与 15 项行动方案。"
     },
     {
       "id": "equip",
       "name": "统一技能集装配、v3 账本三方融合与 ABI 回滚校验",
-      "domain": "onboarding-engine",
-      "dependsOn": [
-        "survey",
-        "backup",
-        "cli"
-      ],
-      "actors": [
-        "maintainer"
-      ],
       "entrypoints": [
         "scripts/equip.mjs",
         "scripts/equip-ci.mjs",
-        "scripts/zip.mjs"
+        "scripts/zip.mjs",
+        "scripts/backup.mjs",
+        "scripts/compose-agents.mjs",
+        "scripts/handoff.mjs",
+        "scripts/review.mjs"
       ],
       "modules": [
         "scripts/equip.mjs",
@@ -203,7 +316,13 @@
         "kit/skills/lib/tool-owned.mjs",
         "kit/skills/lib/overlay.mjs",
         "scripts/backup.mjs",
-        "kit/skills/lib/session-state.mjs"
+        "kit/skills/lib/session-state.mjs",
+        "scripts/compose-agents.mjs",
+        "scripts/handoff.mjs",
+        "scripts/review.mjs",
+        "scripts/survey.mjs",
+        "scripts/sync-toc.mjs",
+        "scripts/update.mjs"
       ],
       "businessFlows": [
         "将 8 套 kit/skills 幂等装配到 .agents/skills 并校验字节一致与扩展槽豁免",
@@ -239,19 +358,20 @@
       "docAnchors": [
         "docs/TDD.md#v3-账本三方融合abi-回滚与跨代自更新"
       ],
+      "domain": "onboarding-engine",
+      "dependsOn": [
+        "survey",
+        "backup",
+        "cli"
+      ],
+      "actors": [
+        "maintainer"
+      ],
       "description": "将 8 套内置技能幂等装配到 .agents/skills/，执行 v3 三方融合与语法/ABI 异常回滚。"
     },
     {
       "id": "compose-agents",
       "name": "受管工程契约渲染与预算门禁",
-      "domain": "entry-governance",
-      "dependsOn": [
-        "cli"
-      ],
-      "actors": [
-        "maintainer",
-        "coordinator"
-      ],
       "entrypoints": [
         "scripts/compose-agents.mjs"
       ],
@@ -292,20 +412,19 @@
       "docAnchors": [
         "docs/TDD.md#7-三层常青文档与工作区安全"
       ],
+      "domain": "entry-governance",
+      "dependsOn": [
+        "cli"
+      ],
+      "actors": [
+        "maintainer",
+        "coordinator"
+      ],
       "description": "从模板渲染 AGENTS.md 受管工程契约并保留手写段落，严守 30 KB 预算与零残留。"
     },
     {
       "id": "delivery-review-handoff",
       "name": "交付体检、文档同步、更新与交棒净度扫描",
-      "domain": "entry-governance",
-      "dependsOn": [
-        "survey",
-        "compose-agents"
-      ],
-      "actors": [
-        "maintainer",
-        "reviewer"
-      ],
       "entrypoints": [
         "scripts/review.mjs",
         "scripts/handoff.mjs",
@@ -373,22 +492,25 @@
         "docs/TDD.md#模块与目录职责",
         "docs/TDD.md#7-三层常青文档与工作区安全"
       ],
+      "domain": "entry-governance",
+      "dependsOn": [
+        "survey",
+        "compose-agents"
+      ],
+      "actors": [
+        "maintainer",
+        "reviewer"
+      ],
       "description": "执行交付完整性体检、文档声明回查、双语目录同步与交棒净度扫描。"
     },
     {
       "id": "dev-explore",
       "name": "只读资产探索与零写入按需定位",
-      "domain": "kit-skills-core",
-      "dependsOn": [
-        "cli"
-      ],
-      "actors": [
-        "explore",
-        "planner"
-      ],
       "entrypoints": [
         "kit/skills/dev-explore/scripts/repo-map.mjs",
-        "kit/skills/dev-explore/scripts/doc-locate.mjs"
+        "kit/skills/dev-explore/scripts/doc-locate.mjs",
+        "kit/skills/dev-explore/SKILL.md",
+        "kit/skills/dev-explore/scripts/repo-map-helpers.mjs"
       ],
       "modules": [
         "kit/skills/dev-explore/scripts/repo-map.mjs",
@@ -440,25 +562,27 @@
         "docs/TDD.md#5-八个内置技能与日常研发流转",
         "docs/TDD.md#八个技能分工与确定性阻断点"
       ],
+      "domain": "kit-skills-core",
+      "dependsOn": [
+        "cli"
+      ],
+      "actors": [
+        "explore",
+        "planner"
+      ],
       "description": "只读探测多生态包清单与 CI 步骤，按需按节区与符号行号切片定位源码与文档。"
     },
     {
       "id": "dev-plan",
       "name": "五档需求分流与四层文档内审",
-      "domain": "kit-skills-core",
-      "dependsOn": [
-        "cli",
-        "dev-explore",
-        "flow-truth-exit",
-        "flow-truth-evidence"
-      ],
-      "actors": [
-        "planner",
-        "critic",
-        "human"
-      ],
       "entrypoints": [
-        "kit/skills/dev-plan/scripts/doc-plan.mjs"
+        "kit/skills/dev-plan/scripts/doc-plan.mjs",
+        "kit/skills/dev-plan/SKILL.md",
+        "kit/skills/dev-plan/scripts/doc-audit-helpers.mjs",
+        "kit/skills/dev-plan/scripts/doc-audit-repo.mjs",
+        "kit/skills/dev-plan/scripts/doc-audit.mjs",
+        "kit/skills/dev-plan/scripts/doc-plan-brief.mjs",
+        "kit/skills/dev-plan/scripts/doc-plan-ops.mjs"
       ],
       "modules": [
         "kit/skills/dev-plan/scripts/doc-plan.mjs",
@@ -509,7 +633,6 @@
         "kit/skills/lib/visual-brief-store.mjs",
         "kit/skills/lib/visual-brief-doc-extract.mjs",
         "kit/skills/dev-plan/scripts/doc-plan-brief.mjs",
-        "kit/skills/lib/visual-brief-sync.mjs",
         "kit/skills/lib/path-intent.mjs"
       ],
       "businessFlows": [
@@ -578,21 +701,27 @@
         "docs/TDD.md#支柱一宿主无关双态规划门禁与波次并行调度",
         "docs/TDD.md#7-三层常青文档与工作区安全"
       ],
+      "domain": "kit-skills-core",
+      "dependsOn": [
+        "cli",
+        "dev-explore",
+        "flow-truth-exit",
+        "flow-truth-evidence"
+      ],
+      "actors": [
+        "planner",
+        "critic",
+        "human"
+      ],
       "description": "按 Case 1-5 分流生成 PRD/SPEC/Todo 与冻结 C1..Cn，并投射仓外实时规划简报。"
     },
     {
       "id": "dev-edit",
       "name": "改码边界核对与词法静态门禁",
-      "domain": "kit-skills-core",
-      "dependsOn": [
-        "cli",
-        "flow-truth-exit"
-      ],
-      "actors": [
-        "implementer"
-      ],
       "entrypoints": [
-        "kit/skills/dev-edit/scripts/edit-gate.mjs"
+        "kit/skills/dev-edit/scripts/edit-gate.mjs",
+        "kit/skills/dev-edit/SKILL.md",
+        "kit/skills/dev-edit/scripts/edit-gate-scope.mjs"
       ],
       "modules": [
         "kit/skills/dev-edit/scripts/edit-gate.mjs",
@@ -641,27 +770,27 @@
       "docAnchors": [
         "docs/TDD.md#八个技能分工与确定性阻断点"
       ],
+      "domain": "kit-skills-core",
+      "dependsOn": [
+        "cli",
+        "flow-truth-exit"
+      ],
+      "actors": [
+        "implementer"
+      ],
       "description": "改前核对禁改区与复用模块，改后剥离注释/字面量拦截压制注释、死代码与反作弊。"
     },
     {
       "id": "dev-flow",
       "name": "隔离工作树流转、分诊、实证与清理",
-      "domain": "kit-skills-core",
-      "dependsOn": [
-        "cli",
-        "dev-plan",
-        "dev-edit",
-        "dev-verify-tools",
-        "flow-truth-exit",
-        "flow-truth-evidence"
-      ],
-      "actors": [
-        "coordinator",
-        "implementer",
-        "reviewer"
-      ],
       "entrypoints": [
-        "kit/skills/dev-flow/scripts/flow.mjs"
+        "kit/skills/dev-flow/scripts/flow.mjs",
+        "kit/skills/dev-flow/SKILL.md",
+        "kit/skills/dev-flow/scripts/flow-batch.mjs",
+        "kit/skills/dev-flow/scripts/flow-cleanup.mjs",
+        "kit/skills/dev-flow/scripts/flow-context.mjs",
+        "kit/skills/dev-flow/scripts/flow-explore.mjs",
+        "kit/skills/dev-flow/scripts/flow-inspect.mjs"
       ],
       "modules": [
         "kit/skills/dev-flow/scripts/flow.mjs",
@@ -813,24 +942,30 @@
         "docs/TDD.md#5-八个内置技能与日常研发流转",
         "docs/TDD.md#worktree-隔离per-slot-状态隔离与七步收尾"
       ],
+      "domain": "kit-skills-core",
+      "dependsOn": [
+        "cli",
+        "dev-plan",
+        "dev-edit",
+        "dev-verify-tools",
+        "flow-truth-exit",
+        "flow-truth-evidence"
+      ],
+      "actors": [
+        "coordinator",
+        "implementer",
+        "reviewer"
+      ],
       "description": "驱动隔离工作树启动、Issue 绑定认领、finalize 归档、verify 实证、提审与七步清理。"
     },
     {
       "id": "dev-verify-tools",
       "name": "验证工具生命周期与免日期过时校验",
-      "domain": "kit-skills-quality",
-      "dependsOn": [
-        "cli",
-        "dev-explore",
-        "flow-truth-exit"
-      ],
-      "actors": [
-        "implementer",
-        "reviewer",
-        "maintainer"
-      ],
       "entrypoints": [
-        "kit/skills/dev-verify-tools/scripts/verify-tools.mjs"
+        "kit/skills/dev-verify-tools/scripts/verify-tools.mjs",
+        "kit/skills/dev-verify-tools/SKILL.md",
+        "kit/skills/dev-verify-tools/scripts/verify-tools-audit.mjs",
+        "kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs"
       ],
       "modules": [
         "kit/skills/dev-verify-tools/scripts/verify-tools.mjs",
@@ -855,15 +990,11 @@
         "kit/skills/lib/visual-geometry-check.mjs",
         "kit/skills/lib/visual-render-svg.mjs",
         "kit/skills/lib/visual-render-client.mjs",
-        "kit/skills/lib/visual-render-client-diagrams.mjs",
-        "kit/skills/lib/visual-render-panels.mjs",
         "kit/skills/lib/visual-render.mjs",
-        "kit/skills/lib/visual-render-assets.mjs",
         "kit/skills/lib/architecture-map.mjs",
         "kit/skills/lib/verify-state.mjs",
         "kit/skills/dev-verify-tools/SKILL.md",
         "kit/skills/lib/visual-semantics.mjs",
-        "kit/skills/lib/visual-render-client-camera.mjs",
         "kit/skills/lib/architecture-map-verify.mjs",
         "kit/skills/lib/static-analyzer-git.mjs"
       ],
@@ -921,26 +1052,30 @@
         "docs/TDD.md#7-三层常青文档与工作区安全",
         "docs/TDD.md#worktree-隔离per-slot-状态隔离与七步收尾"
       ],
+      "domain": "kit-skills-quality",
+      "dependsOn": [
+        "cli",
+        "dev-explore",
+        "flow-truth-exit"
+      ],
+      "actors": [
+        "implementer",
+        "reviewer",
+        "maintainer"
+      ],
       "description": "管理验证探针试制沉淀、免手工日期过时校验与架构全景图离线确定性渲染。"
     },
     {
       "id": "dev-review",
       "name": "先实证后 Diff 独立双门审查与六锁",
-      "domain": "kit-skills-quality",
-      "dependsOn": [
-        "cli",
-        "dev-edit",
-        "dev-flow",
-        "dev-verify-tools",
-        "flow-truth-exit",
-        "flow-truth-evidence"
-      ],
-      "actors": [
-        "reviewer",
-        "human"
-      ],
       "entrypoints": [
-        "kit/skills/dev-review/scripts/review-pack.mjs"
+        "kit/skills/dev-review/scripts/review-pack.mjs",
+        "kit/skills/dev-review/SKILL.md",
+        "kit/skills/dev-review/scripts/review-context.mjs",
+        "kit/skills/dev-review/scripts/review-diff.mjs",
+        "kit/skills/dev-review/scripts/review-empirical-state.mjs",
+        "kit/skills/dev-review/scripts/review-empirical.mjs",
+        "kit/skills/dev-review/scripts/review-gates.mjs"
       ],
       "modules": [
         "kit/skills/dev-review/scripts/review-pack.mjs",
@@ -1018,25 +1153,32 @@
         "docs/TDD.md#5-八个内置技能与日常研发流转",
         "docs/TDD.md#支柱二工具无关结构化实证与界面防敷衍"
       ],
+      "domain": "kit-skills-quality",
+      "dependsOn": [
+        "cli",
+        "dev-edit",
+        "dev-flow",
+        "dev-verify-tools",
+        "flow-truth-exit",
+        "flow-truth-evidence"
+      ],
+      "actors": [
+        "reviewer",
+        "human"
+      ],
       "description": "先业务流实证与故障注入再审 Diff，执行不可自审、全历史换人与三轮停损六锁门禁。"
     },
     {
       "id": "dev-govern",
       "name": "基线增量审计与倒金字塔复盘治理",
-      "domain": "kit-skills-quality",
-      "dependsOn": [
-        "cli",
-        "dev-explore",
-        "dev-edit",
-        "dev-verify-tools"
-      ],
-      "actors": [
-        "maintainer",
-        "coordinator"
-      ],
       "entrypoints": [
         "kit/skills/dev-govern/scripts/govern-audit.mjs",
-        "kit/skills/dev-govern/scripts/govern-retro.mjs"
+        "kit/skills/dev-govern/scripts/govern-retro.mjs",
+        "kit/skills/dev-govern/SKILL.md",
+        "kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs",
+        "kit/skills/dev-govern/scripts/govern-checks.mjs",
+        "kit/skills/dev-govern/scripts/govern-docs.mjs",
+        "kit/skills/dev-govern/scripts/govern-evergreen.mjs"
       ],
       "modules": [
         "kit/skills/dev-govern/scripts/govern-audit.mjs",
@@ -1099,24 +1241,27 @@
         "docs/TDD.md#支柱三先最小运行复现poc-first与整类根治tier-1--tier-2",
         "docs/TDD.md#7-三层常青文档与工作区安全"
       ],
+      "domain": "kit-skills-quality",
+      "dependsOn": [
+        "cli",
+        "dev-explore",
+        "dev-edit",
+        "dev-verify-tools"
+      ],
+      "actors": [
+        "maintainer",
+        "coordinator"
+      ],
       "description": "执行代码卫生增量审计、常青文档与功能地图校准，以及基于信号复发的倒金字塔复盘。"
     },
     {
       "id": "dev-iterate",
       "name": "正向测试扩展、盲区定向补测与并发压测迭代",
-      "domain": "kit-skills-quality",
-      "dependsOn": [
-        "cli",
-        "dev-edit",
-        "dev-verify-tools",
-        "dev-govern"
-      ],
-      "actors": [
-        "implementer",
-        "maintainer"
-      ],
       "entrypoints": [
-        "kit/skills/dev-iterate/scripts/iterate.mjs"
+        "kit/skills/dev-iterate/scripts/iterate.mjs",
+        "kit/skills/dev-iterate/SKILL.md",
+        "kit/skills/dev-iterate/scripts/iterate-cycle.mjs",
+        "kit/skills/dev-iterate/scripts/iterate-plan.mjs"
       ],
       "modules": [
         "kit/skills/dev-iterate/scripts/iterate.mjs",
@@ -1172,24 +1317,22 @@
       "docAnchors": [
         "docs/TDD.md#支柱四有界优化循环与只锁客观输出边界"
       ],
+      "domain": "kit-skills-quality",
+      "dependsOn": [
+        "cli",
+        "dev-edit",
+        "dev-verify-tools",
+        "dev-govern"
+      ],
+      "actors": [
+        "implementer",
+        "maintainer"
+      ],
       "description": "识别功能与流转盲区、定向生成原生测试并并发分片实跑，异常自动建单转入修复流。"
     },
     {
       "id": "preflight-gate",
       "name": "全仓结构自检、边界校验与端到端冒烟",
-      "domain": "dev-verification",
-      "dependsOn": [
-        "equip",
-        "compose-agents",
-        "delivery-review-handoff",
-        "flow-truth-cli-parity",
-        "flow-truth-exit"
-      ],
-      "actors": [
-        "maintainer",
-        "implementer",
-        "reviewer"
-      ],
       "entrypoints": [
         "scripts/dev/preflight.mjs"
       ],
@@ -1266,19 +1409,24 @@
       "docAnchors": [
         "docs/TDD.md#全链路自证与门禁矩阵"
       ],
+      "domain": "dev-verification",
+      "dependsOn": [
+        "equip",
+        "compose-agents",
+        "delivery-review-handoff",
+        "flow-truth-cli-parity",
+        "flow-truth-exit"
+      ],
+      "actors": [
+        "maintainer",
+        "implementer",
+        "reviewer"
+      ],
       "description": "校验全仓零第三方依赖、单向架构边界、孤儿脚本、契约对拍与端到端冒烟。"
     },
     {
       "id": "flow-truth-gate",
       "name": "合入门禁单源派生与四档互斥结论",
-      "domain": "dev-verification",
-      "dependsOn": [
-        "flow-truth-exit"
-      ],
-      "actors": [
-        "maintainer",
-        "reviewer"
-      ],
       "entrypoints": [
         "scripts/dev/merge-gate.mjs",
         "kit/skills/lib/gate-truth.mjs"
@@ -1311,18 +1459,19 @@
       "docAnchors": [
         "docs/TDD.md#关键不变量"
       ],
+      "domain": "dev-verification",
+      "dependsOn": [
+        "flow-truth-exit"
+      ],
+      "actors": [
+        "maintainer",
+        "reviewer"
+      ],
       "description": "直接从 CI 流水线结构派生合入门禁清单并逐块实跑，输出四档互斥结论。"
     },
     {
       "id": "flow-truth-exit",
       "name": "退出码四档单点分层与阻断码登记",
-      "domain": "dev-verification",
-      "dependsOn": [],
-      "actors": [
-        "coordinator",
-        "implementer",
-        "reviewer"
-      ],
       "entrypoints": [
         "kit/skills/lib/exit-codes.mjs"
       ],
@@ -1355,20 +1504,18 @@
       "docAnchors": [
         "docs/TDD.md#关键不变量"
       ],
+      "domain": "dev-verification",
+      "dependsOn": [],
+      "actors": [
+        "coordinator",
+        "implementer",
+        "reviewer"
+      ],
       "description": "单源统一 0/1/2/3/4 四档退出码语义及全量阻断码映射，禁止脚本硬编码。"
     },
     {
       "id": "flow-truth-evidence",
       "name": "实证文本实质判据与放行理由契约",
-      "domain": "dev-verification",
-      "dependsOn": [
-        "flow-truth-exit"
-      ],
-      "actors": [
-        "implementer",
-        "reviewer",
-        "human"
-      ],
       "entrypoints": [
         "kit/skills/lib/evidence-substance.mjs"
       ],
@@ -1402,24 +1549,50 @@
         "docs/TDD.md#关键不变量",
         "docs/TDD.md#支柱二工具无关结构化实证与界面防敷衍"
       ],
+      "domain": "dev-verification",
+      "dependsOn": [
+        "flow-truth-exit"
+      ],
+      "actors": [
+        "implementer",
+        "reviewer",
+        "human"
+      ],
       "description": "校验实证观察文本实质性及门禁绕过放行理由，拦截空洞占位词与敷衍勾选。"
     },
     {
       "id": "flow-truth-cli-parity",
       "name": "参数注册表、帮助声明与读取点三重对拍",
-      "domain": "dev-verification",
-      "dependsOn": [
-        "cli"
-      ],
-      "actors": [
-        "maintainer"
-      ],
       "entrypoints": [
-        "scripts/dev/cli-parity.mjs"
+        "scripts/dev/cli-parity.mjs",
+        "scripts/dev/mock-remote-server.mjs",
+        "scripts/dev/bench.mjs",
+        "scripts/dev/blind-run-harness.mjs",
+        "scripts/dev/blind-run-matrix.mjs",
+        "scripts/dev/cdp-helper.mjs"
       ],
       "modules": [
         "scripts/dev/cli-parity.mjs",
-        "kit/skills/lib/subcommand-meta.mjs"
+        "kit/skills/lib/subcommand-meta.mjs",
+        "scripts/dev/mock-remote-server.mjs",
+        "scripts/dev/bench.mjs",
+        "scripts/dev/blind-run-harness.mjs",
+        "scripts/dev/blind-run-matrix.mjs",
+        "scripts/dev/cdp-helper.mjs",
+        "scripts/dev/e2e-scenarios-evolution.mjs",
+        "scripts/dev/e2e-scenarios-lifecycle.mjs",
+        "scripts/dev/e2e-zip-harness.mjs",
+        "scripts/dev/evidence.mjs",
+        "scripts/dev/exit-code-parity.mjs",
+        "scripts/dev/gap-coverage.mjs",
+        "scripts/dev/live-forge-e2e.mjs",
+        "scripts/dev/merge-gate.mjs",
+        "scripts/dev/preflight-contract-rules.mjs",
+        "scripts/dev/preflight-contracts.mjs",
+        "scripts/dev/preflight-e2e.mjs",
+        "scripts/dev/preflight-kernel-parity.mjs",
+        "scripts/dev/preflight-suite-checks.mjs",
+        "scripts/dev/preflight-suite.mjs"
       ],
       "businessFlows": [
         "帮助里声明的必须注册得上、注册了的必须有人读",
@@ -1468,16 +1641,18 @@
       "docAnchors": [
         "docs/TDD.md#全链路自证与门禁矩阵"
       ],
+      "domain": "dev-verification",
+      "dependsOn": [
+        "cli"
+      ],
+      "actors": [
+        "maintainer"
+      ],
       "description": "三重对拍 CLI 参数注册表、帮助声明与脚本读取点，消除漂移与隐式参数。"
     },
     {
       "id": "backup",
       "name": "写前增量快照与回滚",
-      "domain": "onboarding-engine",
-      "dependsOn": [],
-      "actors": [
-        "maintainer"
-      ],
       "entrypoints": [
         "scripts/backup.mjs"
       ],
@@ -1507,17 +1682,16 @@
       "docAnchors": [
         "docs/TDD.md#3-外部项目治理与跨代升级s1-s4"
       ],
+      "domain": "onboarding-engine",
+      "dependsOn": [],
+      "actors": [
+        "maintainer"
+      ],
       "description": "写操作前生成仓外 .zip 增量快照并支持按 treeSha256 校验恢复或回滚。"
     },
     {
       "id": "skill",
       "name": "SKILL 总入口与调度契约",
-      "domain": "entry-governance",
-      "dependsOn": [],
-      "actors": [
-        "maintainer",
-        "coordinator"
-      ],
       "entrypoints": [
         "SKILL.md"
       ],
@@ -1548,25 +1722,46 @@
       "docAnchors": [
         "docs/TDD.md#2-系统架构全景与模块边界"
       ],
+      "domain": "entry-governance",
+      "dependsOn": [],
+      "actors": [
+        "maintainer",
+        "coordinator"
+      ],
       "description": "提供顶层路由入口、四步调度流程、核心脚本清单与全局红线门控表。"
     },
     {
       "id": "cli",
       "name": "CLI 标准参数解析与下一跳",
-      "domain": "kit-skills-core",
-      "dependsOn": [
-        "flow-truth-exit"
-      ],
-      "actors": [
-        "coordinator",
-        "implementer",
-        "planner"
-      ],
       "entrypoints": [
-        "kit/skills/lib/cli.mjs"
+        "kit/skills/lib/cli.mjs",
+        "kit/skills/lib/architecture-map-verify.mjs",
+        "kit/skills/lib/architecture-map.mjs",
+        "kit/skills/lib/bypass-audit.mjs",
+        "kit/skills/lib/collab-render.mjs",
+        "kit/skills/lib/collab-sync.mjs"
       ],
       "modules": [
-        "kit/skills/lib/cli.mjs"
+        "kit/skills/lib/cli.mjs",
+        "kit/skills/lib/architecture-map-verify.mjs",
+        "kit/skills/lib/architecture-map.mjs",
+        "kit/skills/lib/bypass-audit.mjs",
+        "kit/skills/lib/collab-render.mjs",
+        "kit/skills/lib/collab-sync.mjs",
+        "kit/skills/lib/command-lex.mjs",
+        "kit/skills/lib/concurrency-radar.mjs",
+        "kit/skills/lib/context-brief.mjs",
+        "kit/skills/lib/credential-scan.mjs",
+        "kit/skills/lib/criteria-lock.mjs",
+        "kit/skills/lib/critique-diff.mjs",
+        "kit/skills/lib/critique-rounds.mjs",
+        "kit/skills/lib/critique-store.mjs",
+        "kit/skills/lib/diff-materiality.mjs",
+        "kit/skills/lib/doc-approval.mjs",
+        "kit/skills/lib/doc-comments.mjs",
+        "kit/skills/lib/doc-facts-commands.mjs",
+        "kit/skills/lib/doc-facts.mjs",
+        "kit/skills/lib/doc-frontmatter.mjs"
       ],
       "businessFlows": [
         "提供零依赖标准 CLI 参数解析、--agent/--mode 规范化与统一 nextSteps 格式化"
@@ -1591,19 +1786,20 @@
       "docAnchors": [
         "docs/TDD.md#2-系统架构全景与模块边界"
       ],
+      "domain": "kit-skills-core",
+      "dependsOn": [
+        "flow-truth-exit"
+      ],
+      "actors": [
+        "coordinator",
+        "implementer",
+        "planner"
+      ],
       "description": "提供零依赖标准参数解析、--agent/--mode 规范化与单源 nextSteps 输出格式。"
     },
     {
       "id": "check",
       "name": "CI 持续验证流水线 (check.yml)",
-      "domain": "dev-verification",
-      "dependsOn": [
-        "preflight-gate",
-        "flow-truth-gate"
-      ],
-      "actors": [
-        "maintainer"
-      ],
       "entrypoints": [
         ".github/workflows/check.yml"
       ],
@@ -1636,20 +1832,19 @@
       "docAnchors": [
         "docs/TDD.md#全链路自证与门禁矩阵"
       ],
+      "domain": "dev-verification",
+      "dependsOn": [
+        "preflight-gate",
+        "flow-truth-gate"
+      ],
+      "actors": [
+        "maintainer"
+      ],
       "description": "在 GitHub Actions 跑通预检、缺口覆盖、全量夹具、真包 E2E、注入与包清单校验。"
     },
     {
       "id": "release",
       "name": "标签发版流水线 (release.yml)",
-      "domain": "dev-verification",
-      "dependsOn": [
-        "check",
-        "skill"
-      ],
-      "actors": [
-        "maintainer",
-        "human"
-      ],
       "entrypoints": [
         ".github/workflows/release.yml"
       ],
@@ -1681,7 +1876,43 @@
       "docAnchors": [
         "docs/TDD.md#8-核心不变量安全红线与门禁体系"
       ],
+      "domain": "dev-verification",
+      "dependsOn": [
+        "check",
+        "skill"
+      ],
+      "actors": [
+        "maintainer",
+        "human"
+      ],
       "description": "校验版本发布说明与打包产物边界，执行人工明令后的标签发版流水线。"
+    },
+    {
+      "id": "githooks-pre-push",
+      "name": "templates",
+      "entrypoints": [
+        "templates/githooks-pre-push.sh"
+      ],
+      "modules": [
+        "templates/githooks-pre-push.sh"
+      ],
+      "businessFlows": [
+        "通用 README 模块化骨架（填完并裁剪后请删除这些注释块） (templates/githooks-pre-push.sh)"
+      ],
+      "verificationTools": [
+        {
+          "id": "verify-githooks-pre-push",
+          "kind": "smoke",
+          "command": "node scripts/dev/preflight.mjs",
+          "scriptPath": null,
+          "riskLevel": "high",
+          "triggerHints": [
+            "githooks-pre-push",
+            "templates"
+          ]
+        }
+      ],
+      "testRefs": []
     }
   ],
   "flows": [
@@ -1705,38 +1936,38 @@
       "steps": [
         {
           "feature": "skill",
-          "actor": "maintainer",
-          "action": "加载根入口路由与全局门控契约"
+          "action": "加载根入口路由与全局门控契约",
+          "actor": "maintainer"
         },
         {
           "feature": "survey",
-          "actor": "explore",
-          "action": "执行只读勘察并生成 15 项行动计划"
+          "action": "执行只读勘察并生成 15 项行动计划",
+          "actor": "explore"
         },
         {
           "feature": "backup",
-          "actor": "maintainer",
-          "action": "创建仓外写前 .zip 增量快照备份"
+          "action": "创建仓外写前 .zip 增量快照备份",
+          "actor": "maintainer"
         },
         {
           "feature": "equip",
-          "actor": "maintainer",
-          "action": "按 v3 账本装配或升级内置研发技能集"
+          "action": "按 v3 账本装配或升级内置研发技能集",
+          "actor": "maintainer"
         },
         {
           "feature": "compose-agents",
-          "actor": "maintainer",
-          "action": "在预算内渲染 AGENTS.md 受管契约区"
+          "action": "在预算内渲染 AGENTS.md 受管契约区",
+          "actor": "maintainer"
         },
         {
           "feature": "dev-verify-tools",
-          "actor": "maintainer",
-          "action": "同步 feature-map v2 并渲染离线架构图"
+          "action": "同步 feature-map v2 并渲染离线架构图",
+          "actor": "maintainer"
         },
         {
           "feature": "delivery-review-handoff",
-          "actor": "maintainer",
-          "action": "核对交付体检对齐度并执行交棒净度扫描"
+          "action": "核对交付体检对齐度并执行交棒净度扫描",
+          "actor": "maintainer"
         }
       ],
       "docAnchors": [
@@ -1761,23 +1992,23 @@
       "steps": [
         {
           "feature": "dev-explore",
-          "actor": "explore",
-          "action": "只读定位已核实路径与可复用模块"
+          "action": "只读定位已核实路径与可复用模块",
+          "actor": "explore"
         },
         {
           "feature": "dev-plan",
-          "actor": "planner",
-          "action": "分流 Case 3/4、投影实时规划简报并挂载原型"
+          "action": "分流 Case 3/4、投影实时规划简报并挂载原型",
+          "actor": "planner"
         },
         {
           "feature": "dev-plan",
-          "actor": "critic",
-          "action": "执行文档内审与独立 Critique 并批准冻结 C1..Cn"
+          "action": "执行文档内审与独立 Critique 并批准冻结 C1..Cn",
+          "actor": "critic"
         },
         {
           "feature": "dev-flow",
-          "actor": "coordinator",
-          "action": "按切片依赖波次派发隔离工作树实施任务"
+          "action": "按切片依赖波次派发隔离工作树实施任务",
+          "actor": "coordinator"
         }
       ],
       "docAnchors": [
@@ -1802,33 +2033,33 @@
       "steps": [
         {
           "feature": "dev-flow",
-          "actor": "implementer",
-          "action": "启动隔离 impl 工作树并认领绑定 Issue"
+          "action": "启动隔离 impl 工作树并认领绑定 Issue",
+          "actor": "implementer"
         },
         {
           "feature": "dev-edit",
-          "actor": "implementer",
-          "action": "通过改前边界核对与词法静态 edit-gate 检查"
+          "action": "通过改前边界核对与词法静态 edit-gate 检查",
+          "actor": "implementer"
         },
         {
           "feature": "dev-verify-tools",
-          "actor": "implementer",
-          "action": "运行受波及验证探针并保持架构图实时同步"
+          "action": "运行受波及验证探针并保持架构图实时同步",
+          "actor": "implementer"
         },
         {
           "feature": "flow-truth-gate",
-          "actor": "implementer",
-          "action": "执行合入门禁真源检查锁定 verifiedHead"
+          "action": "执行合入门禁真源检查锁定 verifiedHead",
+          "actor": "implementer"
         },
         {
           "feature": "dev-review",
-          "actor": "reviewer",
-          "action": "执行独立实证复核、故障注入与双门审查"
+          "action": "执行独立实证复核、故障注入与双门审查",
+          "actor": "reviewer"
         },
         {
           "feature": "dev-flow",
-          "actor": "reviewer",
-          "action": "合并已验证 PR 并执行人工确认七步收尾清理"
+          "action": "合并已验证 PR 并执行人工确认七步收尾清理",
+          "actor": "reviewer"
         }
       ],
       "docAnchors": [
@@ -1853,28 +2084,28 @@
       "steps": [
         {
           "feature": "dev-govern",
-          "actor": "maintainer",
-          "action": "运行只读体检审计、长青校准与信号复盘"
+          "action": "运行只读体检审计、长青校准与信号复盘",
+          "actor": "maintainer"
         },
         {
           "feature": "dev-verify-tools",
-          "actor": "maintainer",
-          "action": "审计功能地图拓扑完整性与架构图同步状态"
+          "action": "审计功能地图拓扑完整性与架构图同步状态",
+          "actor": "maintainer"
         },
         {
           "feature": "dev-iterate",
-          "actor": "implementer",
-          "action": "识别业务流盲区、补全原生测试并分片实跑"
+          "action": "识别业务流盲区、补全原生测试并分片实跑",
+          "actor": "implementer"
         },
         {
           "feature": "dev-plan",
-          "actor": "planner",
-          "action": "将稳定复现的缺口建单升格为正式规划切片"
+          "action": "将稳定复现的缺口建单升格为正式规划切片",
+          "actor": "planner"
         },
         {
           "feature": "preflight-gate",
-          "actor": "maintainer",
-          "action": "执行全仓结构预检、参数对拍与端到端冒烟"
+          "action": "执行全仓结构预检、参数对拍与端到端冒烟",
+          "actor": "maintainer"
         }
       ],
       "docAnchors": [

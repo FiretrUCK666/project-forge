@@ -181,6 +181,9 @@ export const SKILL_MAX_LINES = 200
 export const SKILL_MAX_BYTES = 16 * 1024
 export const REFS_MAX_LINES = 2400
 export const FULL_READ_MAX_LINES = 1000
+export const REF_MAX_BYTES = 32 * 1024
+export const REFS_TOTAL_MAX_BYTES = 144 * 1024
+export const DOC_MAX_LINE_CHARS = 600
 
 /** 一次全量任务必读的那几篇（相对 skill 根）。preflight 用它算预算。 */
 export const FULL_READ_REFS = Object.freeze([

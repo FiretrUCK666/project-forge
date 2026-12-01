@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { formatNextStepLines, printNextStep, resolveAvailableSkills } from '../../lib/cli.mjs'
+import { formatNextStepLines, printNextStep, resolveAvailableSkills, writeCliOutput } from '../../lib/cli.mjs'
 import {
   LIKELY_DEFAULT_BRANCHES, ensureWorktreesIgnored, gitDiffNameStatusZ,
   gitRun, gitStatusPorcelainZ, isMacOsJunkPath, posixPath, readJsonSafe,
@@ -476,7 +476,7 @@ export async function handleSampleCommits(workRoot, mainRoot, gitDir, isGit, opt
   }
 
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    writeCliOutput(`${JSON.stringify(payload, null, 2)}\n`, opts.out)
   } else {
     const lines = [
       '=== DEV-GOVERN (SAMPLE) ===',
@@ -492,8 +492,12 @@ export async function handleSampleCommits(workRoot, mainRoot, gitDir, isGit, opt
       lines.push('', '--- Rule-Sinking Recommendations ---')
       for (const rec of recommendations) lines.push(`  - [${rec.priority.toUpperCase()}] ${rec.reason}`, `      Action: ${rec.action}`)
     }
-    process.stdout.write(`${lines.join('\n')}\n`)
-    printNextStep(nextSteps, { repoRoot: mainRoot })
+    if (opts.out) {
+      writeCliOutput(`${[...lines, ...formatNextStepLines(nextSteps, { repoRoot: mainRoot })].join('\n')}\n`, opts.out)
+    } else {
+      process.stdout.write(`${lines.join('\n')}\n`)
+      printNextStep(nextSteps, { repoRoot: mainRoot })
+    }
   }
   return 0
 }

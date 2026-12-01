@@ -11,9 +11,9 @@
 import { summarizeCustomSkills } from '../../kit/skills/lib/skill-discovery.mjs'
 import { computeS3NextStep, hasDecision } from './survey-questions.mjs'
 import { computeNavigation } from './navigation.mjs'
-import { formatEngineCommand, quoteCliArg } from './text.mjs'
+import { formatBoundedList, formatEngineCommand, quoteCliArg } from './text.mjs'
 
-export { computeNavigation }
+export { computeNavigation, formatBoundedList }
 
 /**
  * 每个生态最多展开几条命令。
@@ -88,13 +88,13 @@ function docsLine(docs) {
     `AGENTS.md ${mark(Boolean(docs.agents))}`,
     `CONTRIBUTING ${mark(Boolean(docs.contributing))}`,
     `LICENSE ${mark(Boolean(docs.license))}`,
-    `CI 检查 ${mark(docs.workflowFacts.hasCheck)}${checkNames.length ? `（${checkNames.join('、')}）` : ''}`,
-    `发布自动化 ${mark(docs.workflowFacts.hasRelease)}${releaseNames.length ? `（${releaseNames.join('、')}）` : ''}`,
+    `CI 检查 ${mark(docs.workflowFacts.hasCheck)}${checkNames.length ? `（${formatBoundedList(checkNames, { maxItems: 8, maxChars: 360 })}）` : ''}`,
+    `发布自动化 ${mark(docs.workflowFacts.hasRelease)}${releaseNames.length ? `（${formatBoundedList(releaseNames, { maxItems: 6, maxChars: 240 })}）` : ''}`,
     `PR 模板 ${mark(docs.prTemplate)}`,
     `Issue 模板 ${mark(docs.issueTemplates)}`,
   ]
   if ((docs.existingDesignDocs ?? []).length > 0) {
-    items.push(`存量设计文档（${docs.existingDesignDocs.join('、')}）`)
+    items.push(`存量设计文档（${formatBoundedList(docs.existingDesignDocs, { maxItems: 8, maxChars: 360 })}）`)
   }
   if ((docs.otherAiConventions ?? []).length > 0) {
     items.push(`既有 AI 规则文件 **${docs.otherAiConventions.join('、')}**——先读一遍，把其中仍然成立的规则合进 \`AGENTS.md\`，别让两份各说各的`)
@@ -369,17 +369,27 @@ export function toMarkdown(facts) {
   const tracked = facts.risks.secretFiles.filter((f) => f.status === 'tracked')
   const exposed = facts.risks.secretFiles.filter((f) => f.status === 'exposed')
   const unverified = facts.risks.secretFiles.filter((f) => f.status === 'unverified-large')
-  if (tracked.length > 0) risky.push(`已在版本库里的敏感文件：${tracked.map((f) => f.file).join('、')}`)
-  if (exposed.length > 0) risky.push(`未忽略的敏感文件：${exposed.map((f) => f.file).join('、')}`)
+  if (tracked.length > 0) risky.push(`已在版本库里的敏感文件：${formatBoundedList(tracked, { maxItems: 10, maxChars: 600, formatItem: (f) => f.file })}`)
+  if (exposed.length > 0) risky.push(`未忽略的敏感文件：${formatBoundedList(exposed, { maxItems: 10, maxChars: 600, formatItem: (f) => f.file })}`)
   if (unverified.length > 0) {
-    risky.push(`**没有核对过的**敏感文件（超过 256 KB，内容没扫）：${unverified.map((f) => f.file).join('、')}——`
+    risky.push(`**没有核对过的**敏感文件（超过 256 KB，内容没扫）：${formatBoundedList(unverified, { maxItems: 10, maxChars: 600, formatItem: (f) => f.file })}——`
       + '它的状态是未知，不是「干净」')
   }
   if (facts.risks.secretContent.length > 0) {
-    risky.push(`凭据形状的文本：${facts.risks.secretContent.map((c) => `${c.file}:${c.line}（${c.kind}）`).join('、')}`)
+    risky.push(`凭据形状的文本：${formatBoundedList(facts.risks.secretContent, {
+      maxItems: 8,
+      maxChars: 800,
+      groupBy: (c) => c.file,
+      formatItem: (c) => `${c.file}:${c.line}（${c.kind}）`,
+      formatGroupSample: (c) => `L${c.line} ${c.kind}`,
+    })}`)
   }
   if (facts.risks.largeFiles.length > 0) {
-    risky.push(`大文件：${facts.risks.largeFiles.map((f) => `${f.file}（${humanBytes(f.sizeMB * 1024 * 1024)}）`).join('、')}`)
+    risky.push(`大文件：${formatBoundedList(facts.risks.largeFiles, {
+      maxItems: 8,
+      maxChars: 600,
+      formatItem: (f) => `${f.file}（${humanBytes(f.sizeMB * 1024 * 1024)}）`,
+    })}`)
   }
 
   // 本机路径按它在哪分类，**只有 `leak` 才值得动手**。

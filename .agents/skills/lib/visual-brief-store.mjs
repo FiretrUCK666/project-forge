@@ -17,7 +17,7 @@ import { TERMINAL_DOC_STATUSES, TERMINAL_TASK_STATUSES, listTaskLedgers } from '
 import { indexPlanDocs } from './plan-index.mjs'
 import { readSessionState } from './session-state.mjs'
 import { toRelPath } from './visual-layout.mjs'
-import { MAX_PROTOTYPE_SRCDOC_BYTES } from './visual-render-panels.mjs'
+import { MAX_PROTOTYPE_SRCDOC_BYTES } from './visual-render.mjs'
 
 export const BRIEF_SCHEMA_VERSION = 1
 export const MAX_PROTOTYPE_FILE_BYTES = MAX_PROTOTYPE_SRCDOC_BYTES
@@ -546,4 +546,119 @@ export function pruneStaleBriefs(mainRoot, { maxAgeDays = 30, taskId = null } = 
     }
     return { pruned, kept }
   })
+}
+
+export const SHOW_USER_MILESTONES = Object.freeze([
+  'triage', 'init', 'slice', 'clarify',
+  'critique-pass', 'critique-reject', 'critique-continue', 'critique-override',
+  'approve', 'verify', 'submit', 'render',
+])
+
+const MILESTONE_LABELS = Object.freeze({
+  triage: '需求分流', init: '规划初始化', slice: '切片拆解', clarify: '澄清确认',
+  'critique-pass': '规划内审通过', 'critique-reject': '规划内审退回',
+  'critique-continue': '停损继续规划', 'critique-override': '人类裁决解锁',
+  approve: '规划批准', verify: '实证验证', submit: '提审就绪', render: '常青架构图刷新',
+  start: '开工就绪', finalize: '文档归档同步', merge: '合入收尾',
+})
+
+/** 生成统一的 `[SHOW USER]` 提醒块（含可点击 file:// URI、生命周期状态与摘要计数）。 */
+export function formatShowUserNotice({ stage = 'sync', brief = null, archMap = null, title = '' } = {}) {
+  const label = MILESTONE_LABELS[stage] || stage
+  if (archMap) {
+    const uri = archMap.htmlUri || (archMap.absPath ? formatClickableFileUri(archMap.absPath) : '')
+    const tabs = Array.isArray(archMap.activeTabs) ? archMap.activeTabs.length : 0
+    const status = archMap.optedOut ? '已豁免' : '已同步'
+    const summary = `${archMap.relPath || 'docs/architecture-map.html'} · ${tabs || 1} 类图表${archMap.bytes ? ` · ${archMap.bytes} B` : ''}`
+    const text = `[SHOW USER] ${label} · ${title || '架构全景图'}（${status} | ${summary}）\n  -> ${uri}`
+    return { stage, kind: 'architecture-map', uri, status, summary, text }
+  }
+  if (!brief || !brief.htmlUri) return null
+  const status = brief.verdictStatus || (brief.confirmedState === 'confirmed' ? '已确认' : (brief.confirmedState === 'stale' ? '待重审' : '草稿'))
+  const parts = []
+  if (brief.briefKey) parts.push(`简报:${brief.briefKey}`)
+  if (Number(brief.changedCount) > 0) parts.push(`变更:${brief.changedCount}`)
+  if (Number(brief.impactedCount) > 0) parts.push(`波及:${brief.impactedCount}`)
+  if (Number(brief.activeTabCount) > 0) parts.push(`图表:${brief.activeTabCount}`)
+  if (Number(brief.prototypeCount) > 0) parts.push(`原型:${brief.prototypeCount}`)
+  const summary = parts.join(' · ') || status
+  const text = `[SHOW USER] Living Visual Brief（${label}）· ${brief.title || title || brief.briefKey}（${status} | ${summary}）\n  -> ${brief.htmlUri}`
+  return { stage, kind: 'visual-brief', uri: brief.htmlUri, status, summary, text }
+}
+
+/** 非 JSON 模式下直接输出 `[SHOW USER]` 块；JSON 模式返回结构供负载展开。 */
+export function emitShowUserNotice(notice, { json = false, stream = process.stdout } = {}) {
+  if (!notice?.text) return null
+  if (!json && stream && typeof stream.write === 'function') stream.write(`${notice.text}\n`)
+  return notice
+}
+
+export function buildBriefSummaryObject(mainRoot, sidecar, extra = {}) {
+  if (!sidecar) return null
+  const paths = resolveBriefPaths(mainRoot, sidecar.briefKey)
+  const fp = extra.briefFingerprint || computeBriefFingerprint(sidecar)
+  const confirmedState = extra.confirmedState || resolveConfirmedState(sidecar, fp)
+  const selected = (sidecar.prototypes ?? []).find((p) => p.selected) ?? null
+  const oc = extra.visualModel?.overlayCounts || null
+  const verdictStatus = extra.visualModel?.verdict?.status || null
+  return {
+    briefKey: sidecar.briefKey, kind: sidecar.kind,
+    ...(sidecar.parentBriefKey ? { parentBriefKey: sidecar.parentBriefKey } : {}),
+    title: sidecar.title, confirmedState, ...(verdictStatus ? { verdictStatus } : {}), confirmedAt: sidecar.confirmedAt ?? null, briefFingerprint: fp,
+    htmlPath: paths.htmlPath, htmlUri: formatClickableFileUri(paths.htmlPath), jsonPath: paths.jsonPath,
+    prototypeCount: (sidecar.prototypes ?? []).length, selectedPrototypeId: selected?.id ?? null,
+    ...(oc ? { changedCount: (oc.added || 0) + (oc.modified || 0) + (oc.removed || 0), impactedCount: oc.impacted || 0 } : {}),
+    ...(Array.isArray(extra.visualModel?.activeTabs) ? { activeTabCount: extra.visualModel.activeTabs.length } : {}),
+    updatedAt: sidecar.updatedAt ?? null,
+    ...(extra.featureMapSource ? { featureMapSource: extra.featureMapSource } : {}),
+  }
+}
+
+export function getVisualBriefSummary(mainRoot, { briefKey = null, taskId = null, topicId = null, masterPrdRel = null } = {}) {
+  if (!mainRoot) return null
+  const effMain = resolve(String(mainRoot))
+  const candidates = [briefKey, taskId, topicId, masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null]
+    .filter(Boolean).map((k) => sanitizeBriefKey(k))
+  for (const cand of [...new Set(candidates)]) {
+    const sidecar = readBriefSidecar(effMain, cand)
+    if (sidecar) return buildBriefSummaryObject(effMain, sidecar)
+  }
+  if (!briefKey && !taskId && !topicId && !masterPrdRel) {
+    const all = listBriefSidecars(effMain)
+    if (all.length > 0) return buildBriefSummaryObject(effMain, all[0])
+  }
+  return null
+}
+
+/** 构造纯相对父/子/兄弟简报链接（零绝对路径与宿主目录泄漏）。 */
+export function buildBriefNavLinks({ norm, childSlices, masterRel }) {
+  const resolvedParentKey = norm.parentBriefKey && isValidBriefKey(norm.parentBriefKey)
+    ? norm.parentBriefKey
+    : (norm.kind !== 'master-prd' && masterRel ? deriveMasterPrdBriefKey(masterRel) : null)
+  const parentBriefHref = resolvedParentKey && isValidBriefKey(resolvedParentKey) ? `./${resolvedParentKey}.html` : null
+  const childBriefLinks = norm.kind === 'master-prd'
+    ? childSlices.map((sl) => {
+        const cKey = sanitizeBriefKey(sl.briefKey || sl.key)
+        return {
+          key: cKey, title: sl.title || sl.key, status: sl.status, done: Boolean(sl.done),
+          wave: sl.wave || 1, scopeCount: Number(sl.scopeCount) || 0,
+          dependsOn: Array.isArray(sl.dependsOn) ? sl.dependsOn : [],
+          href: `./${cKey}.html?from=${encodeURIComponent(norm.briefKey)}`,
+        }
+      })
+    : []
+  const siblingBriefLinks = norm.kind !== 'master-prd' && childSlices.length > 0
+    ? childSlices.map((sl) => {
+        const cKey = sanitizeBriefKey(sl.briefKey || sl.key)
+        const isCurrent = cKey === norm.briefKey || (norm.taskId && sanitizeBriefKey(norm.taskId) === cKey)
+        return {
+          key: cKey, title: sl.title || sl.key, status: sl.status, done: Boolean(sl.done),
+          wave: sl.wave || 1, current: Boolean(isCurrent),
+          href: resolvedParentKey && isValidBriefKey(resolvedParentKey)
+            ? `./${cKey}.html?from=${encodeURIComponent(resolvedParentKey)}`
+            : `./${cKey}.html`,
+        }
+      })
+    : []
+  return { parentBriefHref, childBriefLinks, siblingBriefLinks }
 }

@@ -49,7 +49,7 @@ arch-rules: {{PROFILE_ARCH_RULES}}
 high-risk: {{PROFILE_HIGH_RISK}}
 do-not-edit: {{PROFILE_DO_NOT_EDIT}}
 ```
-{{PROFILE_FILL_HINT}}
+（`arch-rules` 仅填静态 `from -> to` 禁引边或 `none`，外部架构校验命令请放入 `merge-gate`）{{PROFILE_FILL_HINT}}
 <!-- project-forge: end Dev Profile -->
 
 <!-- project-forge: begin 上下文阅读护栏 -->

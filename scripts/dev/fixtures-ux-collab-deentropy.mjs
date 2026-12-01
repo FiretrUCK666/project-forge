@@ -355,6 +355,7 @@ export function registerUxCollabDeentropyCases(cases) {
 
       // C3.8: verify-tools run 文本模式渲染 unblockHints（先采基线再删改导出符号触发高风险过时阻断）
       mkdirSync(join(dir, 'scripts'), { recursive: true })
+      mkdirSync(join(dir, 'docs'), { recursive: true })
       writeFileSync(join(dir, 'scripts/vt-ok.mjs'), 'console.log("vt-ok")\n', 'utf8')
       writeFileSync(join(dir, 'docs/feature-map.json'), JSON.stringify({
         version: 1,

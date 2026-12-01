@@ -11,6 +11,8 @@
 
 import { AGENTS_MANAGED_MAX_BYTES } from './protocol.mjs'
 
+import { formatBoundedList } from './text.mjs'
+
 export const GAP_RULES = [
   {
     id: 'git.unavailable',
@@ -99,10 +101,17 @@ export const GAP_RULES = [
         || f.risks.secretContent.some((c) => c.status === 'tracked')),
     text: (f) => {
       const where = [
-        ...f.risks.secretFiles.filter((x) => x.status === 'tracked').map((x) => x.file),
-        ...f.risks.secretContent.filter((c) => c.status === 'tracked').map((c) => `${c.file}:${c.line}`),
+        ...f.risks.secretFiles.filter((x) => x.status === 'tracked').map((x) => ({ file: x.file, label: x.file })),
+        ...f.risks.secretContent.filter((c) => c.status === 'tracked').map((c) => ({ file: c.file, label: `${c.file}:${c.line}`, line: c.line })),
       ]
-      return `凭据形状的东西已经在版本库里了（${where.join('、')}）—— 改文件不够，要轮换并把历史处理掉`
+      const bounded = formatBoundedList(where, {
+        maxItems: 8,
+        maxChars: 800,
+        groupBy: (x) => x.file,
+        formatItem: (x) => x.label,
+        formatGroupSample: (x) => (x.line ? `L${x.line}` : x.file),
+      })
+      return `凭据形状的东西已经在版本库里了（${bounded}）—— 改文件不够，要轮换并把历史处理掉`
     },
     review: 'secrets.tracked',
   },
@@ -110,7 +119,7 @@ export const GAP_RULES = [
     id: 'secrets.exposed',
     when: (f) => !(f.decisions && 'secrets-are-placeholders' in f.decisions)
       && f.risks.secretFiles.some((x) => x.status === 'exposed'),
-    text: (f) => `有未忽略的敏感文件：${f.risks.secretFiles.filter((x) => x.status === 'exposed').map((x) => x.file).join('、')}`,
+    text: (f) => `有未忽略的敏感文件：${formatBoundedList(f.risks.secretFiles.filter((x) => x.status === 'exposed'), { maxItems: 10, maxChars: 600, formatItem: (x) => x.file })}`,
     review: 'secrets.exposed',
   },
   {

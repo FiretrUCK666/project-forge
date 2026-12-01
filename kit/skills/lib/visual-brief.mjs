@@ -8,76 +8,39 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
+import { collectRepoVisualEvidenceSync } from './architecture-map.mjs'
 import { parseCritiqueRounds, readPlanCritiqueEntrySync } from './critique-rounds.mjs'
-import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
+import { computePrDiffContext } from './diff-materiality.mjs'
+import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { buildSliceGraph, evaluateSliceGraph } from './doc-slice-graph.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { FEATURE_MAP_REL, readFeatureMapStatus } from './feature-map.mjs'
 import { computeFeatureMapFingerprint } from './feature-map-graph.mjs'
-import { posixPath, readTextSafe, writeAtomic } from './git.mjs'
+import { gitRun, posixPath, readTextSafe, writeAtomic } from './git.mjs'
 import { TERMINAL_TASK_STATUSES, listTaskLedgers } from './ledger.mjs'
 import { analyzePendingDecisions } from './pending-decisions.mjs'
 import { indexPlanDocs, isPlanDocApproved } from './plan-index.mjs'
 import { readSessionState, setTopicBriefKey } from './session-state.mjs'
-import { collectRepoVisualEvidenceSync } from './architecture-map.mjs'
-import { extractPlanDocProjection, selectRelevantPlanDocs } from './visual-brief-doc-extract.mjs'
+import { computeChildSlicesWithWaves, extractPlanDocProjection, selectRelevantPlanDocs } from './visual-brief-doc-extract.mjs'
 import {
-  ALLOWED_PROTOTYPE_SCHEMES,
-  BRIEF_SCHEMA_VERSION,
-  buildRenderablePrototypes,
-  computeBriefFingerprint,
-  deriveMasterPrdBriefKey,
-  formatClickableFileUri,
-  isValidBriefKey,
-  listBriefSidecars,
-  MAX_PROTOTYPE_FILE_BYTES,
-  moveBriefFiles,
-  normAddedFeaturesList,
-  normalizeSidecar,
-  normFeatureChangesMap,
-  normRemovedFeaturesList,
-  pruneStaleBriefs,
-  readBriefSidecar,
-  removePrototypeAttachment,
-  resolveBriefPaths,
-  resolveBriefsDir,
-  resolveBriefTargetKey,
-  resolveConfirmedState,
-  resolveEffectiveWorkRoot,
-  resolveSliceBriefKey,
-  SAFE_BRIEF_KEY_RE,
-  sanitizeBriefKey,
-  stagePrototypeAttachment,
-  stripHomedirLeaks,
-  uniqClean,
-  withBriefLockSync,
-  writeBriefSidecar,
+  ALLOWED_PROTOTYPE_SCHEMES, BRIEF_SCHEMA_VERSION, MAX_PROTOTYPE_FILE_BYTES, SAFE_BRIEF_KEY_RE, SHOW_USER_MILESTONES,
+  buildBriefNavLinks, buildBriefSummaryObject, buildRenderablePrototypes, computeBriefFingerprint, deriveMasterPrdBriefKey,
+  emitShowUserNotice, formatClickableFileUri, formatShowUserNotice, getVisualBriefSummary, hasSubstantiveBriefContent,
+  isValidBriefKey, listBriefSidecars, moveBriefFiles, normAddedFeaturesList, normalizeSidecar, normFeatureChangesMap,
+  normRemovedFeaturesList, pruneStaleBriefs, readBriefSidecar, removePrototypeAttachment, resolveBriefPaths,
+  resolveBriefsDir, resolveBriefTargetKey, resolveConfirmedState, resolveEffectiveWorkRoot, resolveSliceBriefKey,
+  sanitizeBriefKey, stagePrototypeAttachment, stripHomedirLeaks, uniqClean, withBriefLockSync, writeBriefSidecar,
 } from './visual-brief-store.mjs'
 import { buildVisualModel } from './visual-layout.mjs'
 import { renderVisualHtml } from './visual-render.mjs'
 
 export {
-  ALLOWED_PROTOTYPE_SCHEMES,
-  BRIEF_SCHEMA_VERSION,
-  computeBriefFingerprint,
-  deriveMasterPrdBriefKey,
-  formatClickableFileUri,
-  isValidBriefKey,
-  listBriefSidecars,
-  MAX_PROTOTYPE_FILE_BYTES,
-  normalizeSidecar,
-  pruneStaleBriefs,
-  readBriefSidecar,
-  removePrototypeAttachment,
-  resolveBriefPaths,
-  resolveBriefsDir,
-  resolveBriefTargetKey,
-  resolveConfirmedState,
-  resolveEffectiveWorkRoot,
-  resolveSliceBriefKey,
-  SAFE_BRIEF_KEY_RE,
-  sanitizeBriefKey,
-  stagePrototypeAttachment,
+  ALLOWED_PROTOTYPE_SCHEMES, BRIEF_SCHEMA_VERSION, MAX_PROTOTYPE_FILE_BYTES, SAFE_BRIEF_KEY_RE, SHOW_USER_MILESTONES,
+  buildBriefSummaryObject, computeBriefFingerprint, deriveMasterPrdBriefKey, emitShowUserNotice,
+  formatClickableFileUri, formatShowUserNotice, getVisualBriefSummary, isValidBriefKey, listBriefSidecars,
+  normalizeSidecar, pruneStaleBriefs, readBriefSidecar, removePrototypeAttachment, resolveBriefPaths,
+  resolveBriefsDir, resolveBriefTargetKey, resolveConfirmedState, resolveEffectiveWorkRoot, resolveSliceBriefKey,
+  sanitizeBriefKey, stagePrototypeAttachment,
 }
 
 /** 融合主文档生命周期（spec > prd > todo）、账本状态与人类 confirmedState，消除已批准/实施中 SPEC 错标草稿。 */
@@ -101,20 +64,6 @@ export function resolveBriefVerdictMeta({ relevantDocs = [], ledger = null, conf
   }
   if (confirmedState === 'confirmed') return { status: '已确认', tone: 'pass' }
   return { status: '草稿', tone: 'warn' }
-}
-
-function parseExplicitSliceWave(slice, masterPrdText = '') {
-  const fmWave = Number(slice?.data?.wave)
-  if (Number.isInteger(fmWave) && fmWave >= 1) return fmWave
-  const titleText = `${slice?.title || ''} ${slice?.rel || ''}`
-  const tm = /(?:wave\s*|第\s*|W)(\d+)/i.exec(titleText)
-  if (tm && Number(tm[1]) >= 1) return Number(tm[1])
-  if (masterPrdText && slice?.key) {
-    const keyRe = new RegExp(`(?:Wave\\s*|W|第\\s*)(\\d+)[^\\n]*${String(slice.key).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}`, 'i')
-    const pm = keyRe.exec(masterPrdText)
-    if (pm && Number(pm[1]) >= 1) return Number(pm[1])
-  }
-  return 1
 }
 
 function loadFeatureMapWithPrecedence(mainRoot, workRoot) {
@@ -237,46 +186,11 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     )) ?? null
 
   const masterRel = matchingMasterPrd?.rel ?? norm.masterPrdRel ?? null
-  const masterBase = masterRel ? basename(posixPath(masterRel)) : null
-  const masterPrdText = matchingMasterPrd?.text || ''
-  const rawChildSlices = masterRel
-    ? sliceGraph.slices
-        .filter((s) => s.kind === 'spec' && s.masterRel && (
-          posixPath(s.masterRel) === posixPath(masterRel)
-          || (masterBase && basename(posixPath(s.masterRel)) === masterBase)
-        ))
-        .map((s) => ({
-          key: s.key,
-          title: String(s.data?.title || s.key).trim(),
-          rel: s.rel,
-          data: s.data || {},
-          status: s.status,
-          done: s.done,
-          dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
-          scopeCount: s.scopeFiles.length,
-        }))
-    : []
-  const sliceByKey = new Map(rawChildSlices.map((s) => [s.key, s]))
-  const waveMemo = new Map()
-  const computeWave = (key, visiting = new Set()) => {
-    if (waveMemo.has(key)) return waveMemo.get(key)
-    if (visiting.has(key)) return 1
-    visiting.add(key)
-    const sl = sliceByKey.get(key)
-    let depth = 1
-    let hasDep = false
-    for (const dep of sl?.dependsOn || []) {
-      if (sliceByKey.has(dep)) { hasDep = true; depth = Math.max(depth, computeWave(dep, visiting) + 1) }
-    }
-    if (!hasDep && sl) depth = Math.max(depth, parseExplicitSliceWave(sl, masterPrdText))
-    visiting.delete(key)
-    waveMemo.set(key, depth)
-    return depth
-  }
   const allSidecars = listBriefSidecars(effMain)
-  const childSlices = rawChildSlices
-    .map((s) => ({ ...s, briefKey: resolveSliceBriefKey(effMain, s, allSidecars), wave: computeWave(s.key) }))
-    .sort((a, b) => (a.wave - b.wave) || a.key.localeCompare(b.key))
+  const childSlices = computeChildSlicesWithWaves({
+    sliceGraph, masterRel, masterPrdText: matchingMasterPrd?.text || '',
+    resolveBriefKey: (s) => resolveSliceBriefKey(effMain, s, allSidecars),
+  })
 
   const relevantDocs = selectRelevantPlanDocs({ allDocs, norm, masterRel, effWork })
   const docProj = extractPlanDocProjection({
@@ -358,45 +272,7 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     featureChanges: docProj.mergedFeatureChanges,
   })
 
-  // Pure relative parent/child/sibling brief links (zero absolute paths or homedir leaks)
-  const resolvedParentKey = norm.parentBriefKey && isValidBriefKey(norm.parentBriefKey)
-    ? norm.parentBriefKey
-    : (norm.kind !== 'master-prd' && masterRel ? deriveMasterPrdBriefKey(masterRel) : null)
-  const parentBriefHref = resolvedParentKey && isValidBriefKey(resolvedParentKey)
-    ? `./${resolvedParentKey}.html`
-    : null
-  const childBriefLinks = norm.kind === 'master-prd'
-    ? childSlices.map((sl) => {
-        const cKey = sanitizeBriefKey(sl.briefKey || sl.key)
-        return {
-          key: cKey,
-          title: sl.title || sl.key,
-          status: sl.status,
-          done: Boolean(sl.done),
-          wave: sl.wave || 1,
-          scopeCount: Number(sl.scopeCount) || 0,
-          dependsOn: Array.isArray(sl.dependsOn) ? sl.dependsOn : [],
-          href: `./${cKey}.html?from=${encodeURIComponent(norm.briefKey)}`,
-        }
-      })
-    : []
-  const siblingBriefLinks = norm.kind !== 'master-prd' && childSlices.length > 0
-    ? childSlices.map((sl) => {
-        const cKey = sanitizeBriefKey(sl.briefKey || sl.key)
-        const isCurrent = cKey === norm.briefKey || (norm.taskId && sanitizeBriefKey(norm.taskId) === cKey)
-        return {
-          key: cKey,
-          title: sl.title || sl.key,
-          status: sl.status,
-          done: Boolean(sl.done),
-          wave: sl.wave || 1,
-          current: Boolean(isCurrent),
-          href: resolvedParentKey && isValidBriefKey(resolvedParentKey)
-            ? `./${cKey}.html?from=${encodeURIComponent(resolvedParentKey)}`
-            : `./${cKey}.html`,
-        }
-      })
-    : []
+  const { parentBriefHref, childBriefLinks, siblingBriefLinks } = buildBriefNavLinks({ norm, childSlices, masterRel })
 
   const masterPrdInfo = matchingMasterPrd ? { rel: matchingMasterPrd.rel, status: matchingMasterPrd.status, approved: isPlanDocApproved(matchingMasterPrd) } : null
   const evBundle = collectRepoVisualEvidenceSync({
@@ -511,27 +387,6 @@ export function renderVisualBrief({ mainRoot, workRoot = mainRoot, sidecar, prDi
     writeAtomic(paths.htmlPath, cleanHtml)
   }, { alreadyHeld: lockHeld })
   return { ...projected, htmlPath: paths.htmlPath, htmlUri: formatClickableFileUri(paths.htmlPath), jsonPath: paths.jsonPath, bytes: Buffer.byteLength(cleanHtml, 'utf8') }
-}
-
-export function buildBriefSummaryObject(mainRoot, sidecar, extra = {}) {
-  if (!sidecar) return null
-  const paths = resolveBriefPaths(mainRoot, sidecar.briefKey)
-  const fp = extra.briefFingerprint || computeBriefFingerprint(sidecar)
-  const confirmedState = extra.confirmedState || resolveConfirmedState(sidecar, fp)
-  const selected = (sidecar.prototypes ?? []).find((p) => p.selected) ?? null
-  const oc = extra.visualModel?.overlayCounts || null
-  const verdictStatus = extra.visualModel?.verdict?.status || null
-  return {
-    briefKey: sidecar.briefKey, kind: sidecar.kind,
-    ...(sidecar.parentBriefKey ? { parentBriefKey: sidecar.parentBriefKey } : {}),
-    title: sidecar.title, confirmedState, ...(verdictStatus ? { verdictStatus } : {}), confirmedAt: sidecar.confirmedAt ?? null, briefFingerprint: fp,
-    htmlPath: paths.htmlPath, htmlUri: formatClickableFileUri(paths.htmlPath), jsonPath: paths.jsonPath,
-    prototypeCount: (sidecar.prototypes ?? []).length, selectedPrototypeId: selected?.id ?? null,
-    ...(oc ? { changedCount: (oc.added || 0) + (oc.modified || 0) + (oc.removed || 0), impactedCount: oc.impacted || 0 } : {}),
-    ...(Array.isArray(extra.visualModel?.activeTabs) ? { activeTabCount: extra.visualModel.activeTabs.length } : {}),
-    updatedAt: sidecar.updatedAt ?? null,
-    ...(extra.featureMapSource ? { featureMapSource: extra.featureMapSource } : {}),
-  }
 }
 
 export function upsertVisualBrief(mainRoot, {
@@ -695,6 +550,17 @@ export function migrateVisualBriefOnInit({
   return persistAndMoveBrief({ mainRoot: effMain, workRoot, fromKey: sourceKey, targetKey, sidecar: merged, moveFromSource: true })
 }
 
+function refreshParentMasterPrdBrief(effMain, effWork, sidecar) {
+  const parentKey = sidecar?.parentBriefKey || (sidecar?.masterPrdRel ? deriveMasterPrdBriefKey(sidecar.masterPrdRel) : null)
+  if (!parentKey || parentKey === sidecar?.briefKey) return null
+  const parentSc = readBriefSidecar(effMain, parentKey)
+  if (!parentSc) return null
+  try {
+    const rendered = renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar: parentSc })
+    return buildBriefSummaryObject(effMain, parentSc, rendered)
+  } catch { return null }
+}
+
 /** 根据文档变更（clarify / critique-pass / critique-reject / approve）刷新关联 Brief；复用 5 级 key 解析与 workRoot 穿透。 */
 export function refreshVisualBriefForDoc({ mainRoot, workRoot = mainRoot, file = null, taskId = null, ledger = null, prDiff = null, addedDecision = '' } = {}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
@@ -710,12 +576,7 @@ export function refreshVisualBriefForDoc({ mainRoot, workRoot = mainRoot, file =
     const rendered = renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar, prDiff })
     res = { ok: true, briefKey: targetKey, sidecar, summary: buildBriefSummaryObject(effMain, sidecar, rendered) }
   }
-  const sc = res.sidecar || readBriefSidecar(effMain, targetKey)
-  const parentKey = sc?.parentBriefKey || (sc?.masterPrdRel ? deriveMasterPrdBriefKey(sc.masterPrdRel) : null)
-  if (parentKey && parentKey !== targetKey) {
-    const parentSc = readBriefSidecar(effMain, parentKey)
-    if (parentSc) { try { renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar: parentSc }) } catch { /* non-fatal */ } }
-  }
+  refreshParentMasterPrdBrief(effMain, effWork, res.sidecar || readBriefSidecar(effMain, targetKey))
   return res
 }
 
@@ -738,18 +599,99 @@ export function refreshVisualBriefForTopic({ mainRoot, workRoot = mainRoot, topi
   })
 }
 
-export function getVisualBriefSummary(mainRoot, { briefKey = null, taskId = null, topicId = null, masterPrdRel = null } = {}) {
-  if (!mainRoot) return null
-  const effMain = resolve(String(mainRoot))
-  const candidates = [briefKey, taskId, topicId, masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null]
-    .filter(Boolean).map((k) => sanitizeBriefKey(k))
-  for (const cand of [...new Set(candidates)]) {
-    const sidecar = readBriefSidecar(effMain, cand)
-    if (sidecar) return buildBriefSummaryObject(effMain, sidecar)
+/** 单源 Living Visual Brief 同步内核：自动穿透 workRoot、计算 3-dot prDiff、联动父 PRD Brief 并生成 `[SHOW USER]` 提醒。 */
+export async function syncVisualBrief({
+  mainRoot, workRoot = mainRoot, stage = 'sync', file = null, taskId = null, briefKey = null, ledger = null,
+  caseType = null, addedDecision = '', createIfMissing = false, includePrDiff = null, prDiffBase = null,
+  showUser = null, title = '', kind = null, topicId = null, masterPrdRel = null,
+  verdict = undefined, goals = undefined, affectedFeatures = undefined, nonGoals = undefined,
+  decisions = undefined, openQuestions = undefined,
+} = {}) {
+  try {
+    const effMain = resolve(String(mainRoot || process.cwd()))
+    const effWork = resolveEffectiveWorkRoot({ mainRoot: effMain, workRoot, ledger })
+    let targetKey = resolveBriefTargetKey({ mainRoot: effMain, workRoot: effWork, briefKey, taskId, file, ledger, masterPrdRel })
+    if (!targetKey && !createIfMissing) {
+      return { ok: true, skipped: true, reason: 'brief-not-found', briefKey: null, summary: null, showUserNotice: null }
+    }
+    if (!targetKey) {
+      const fileSlug = file
+        ? basename(posixPath(String(file)), '.md').replace(/^\d{6,8}-/, '').replace(/^issue\d+-/i, '').replace(/-(?:prd|spec|todo)$/i, '')
+        : null
+      targetKey = sanitizeBriefKey(briefKey || taskId || topicId || fileSlug || (masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null) || basename(effWork))
+    }
+
+    const existing = readBriefSidecar(effMain, targetKey)
+    const shouldDiff = includePrDiff === true || (includePrDiff !== false && (stage === 'verify' || stage === 'submit'))
+    let prDiff = null
+    if (shouldDiff) {
+      const baseRef = prDiffBase || existing?.prDiffBase || ledger?.baseBranch || 'main'
+      try {
+        prDiff = await computePrDiffContext(effWork, { baseRef })
+        if (prDiff && !prDiff.degraded) {
+          const lg = await gitRun(effWork, ['log', '--format=%s', '-n', '5', `${baseRef}..HEAD`])
+          if (lg.ok && lg.stdout.trim()) prDiff.commitSubjects = lg.stdout.trim().split(/\r?\n/).filter(Boolean)
+        }
+      } catch { prDiff = null }
+    }
+
+    let docExtracted = null, docTitle = ''
+    if (file && (!existing || createIfMissing)) {
+      const rawDoc = readTextSafe(resolve(effWork, file)) ?? readTextSafe(resolve(effMain, file)) ?? ''
+      if (rawDoc) {
+        const fm = parseDocFrontmatter(rawDoc)
+        docTitle = typeof fm?.data?.title === 'string' ? fm.data.title.trim() : ''
+        const docKind = String(fm?.data?.kind ?? '').trim().toLowerCase()
+          || (posixPath(file).includes('/prd/') ? 'prd' : (posixPath(file).includes('/specs/') ? 'spec' : 'todo'))
+        const fmSt = readFeatureMapStatus(effWork)
+        const fmData = fmSt.exists && !fmSt.corrupt && fmSt.raw ? fmSt.raw : (readFeatureMapStatus(effMain).raw ?? { features: [] })
+        docExtracted = extractPlanDocProjection({ relevantDocs: [{ rel: posixPath(file), kind: docKind, text: rawDoc, data: fm?.data ?? {} }], featureMap: fmData, prDiff })
+      }
+    }
+
+    const effTitle = title || existing?.title || docTitle || targetKey
+    const effGoals = [...(Array.isArray(goals) ? goals : (goals ? [goals] : [])), ...(docExtracted?.goals ?? []), ...(docExtracted?.specSummaryLine ? [docExtracted.specSummaryLine] : [])].map((x) => String(x ?? '').trim()).filter(Boolean)
+    const effAffectedFeatures = [...(Array.isArray(affectedFeatures) ? affectedFeatures : []), ...(docExtracted?.autoModifiedFeatureIds ?? [])].filter(Boolean)
+    const effNonGoals = [...(Array.isArray(nonGoals) ? nonGoals : []), ...(docExtracted?.nonGoals ?? [])].filter(Boolean)
+    const mergedDecisions = [...(Array.isArray(decisions) ? decisions : []), ...(addedDecision ? [addedDecision] : []), ...(docExtracted?.decisions ?? [])].filter(Boolean)
+    const effOpenQuestions = Array.isArray(openQuestions) ? openQuestions.filter(Boolean) : []
+    const effFeatureChanges = docExtracted?.mergedFeatureChanges && Object.keys(docExtracted.mergedFeatureChanges).length > 0 ? docExtracted.mergedFeatureChanges : undefined
+
+    if (!existing) {
+      const candidateSidecar = normalizeSidecar({
+        briefKey: targetKey, kind: kind || (taskId ? 'task' : (topicId ? 'topic' : 'task')), title: effTitle,
+        goals: effGoals, affectedFeatures: effAffectedFeatures, nonGoals: effNonGoals, decisions: mergedDecisions, openQuestions: effOpenQuestions,
+      }, targetKey)
+      if (!hasSubstantiveBriefContent(candidateSidecar)) {
+        return { ok: true, skipped: true, reason: 'empty-brief-shell', briefKey: targetKey, summary: null, showUserNotice: null }
+      }
+    }
+
+    let rendered, sidecar
+    if (!existing || mergedDecisions.length > 0 || createIfMissing || verdict !== undefined || effGoals.length > 0 || effAffectedFeatures.length > 0 || effNonGoals.length > 0 || effOpenQuestions.length > 0) {
+      const up = upsertVisualBrief(effMain, {
+        workRoot: effWork, briefKey: targetKey, kind: kind || existing?.kind || (taskId ? 'task' : (topicId ? 'topic' : 'task')),
+        taskId: taskId || existing?.taskId || ledger?.taskId || undefined, topicId: topicId || existing?.topicId || undefined,
+        masterPrdRel: masterPrdRel || existing?.masterPrdRel || ledger?.prdFile || undefined, title: effTitle, verdict,
+        goals: effGoals.length > 0 ? effGoals : undefined, affectedFeatures: effAffectedFeatures.length > 0 ? effAffectedFeatures : undefined,
+        featureChanges: effFeatureChanges, nonGoals: effNonGoals.length > 0 ? effNonGoals : undefined,
+        decisions: mergedDecisions, openQuestions: effOpenQuestions.length > 0 ? effOpenQuestions : undefined, prDiff,
+      })
+      sidecar = up.sidecar; rendered = up
+    } else {
+      sidecar = existing
+      rendered = renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar, prDiff })
+    }
+
+    const summary = rendered.summary || buildBriefSummaryObject(effMain, sidecar, rendered)
+    const parentBrief = refreshParentMasterPrdBrief(effMain, effWork, sidecar)
+    const isStartMilestone = stage === 'start' && Number(caseType ?? ledger?.caseType ?? 0) >= 3
+    const hasSubstantiveDiff = Boolean(prDiff && !prDiff.degraded && Array.isArray(prDiff.materialFiles) && prDiff.materialFiles.length > 0)
+    const shouldNotice = (hasSubstantiveBriefContent(sidecar) || hasSubstantiveDiff)
+      && (showUser === true || (showUser !== false && (SHOW_USER_MILESTONES.includes(stage) || isStartMilestone)))
+    const showUserNotice = shouldNotice ? formatShowUserNotice({ stage, brief: summary, title: sidecar?.title }) : null
+    return { ok: true, stage, briefKey: targetKey, workRoot: effWork, summary, prDiff, parentBrief, showUserNotice }
+  } catch (err) {
+    return { ok: false, degraded: true, stage, error: err instanceof Error ? err.message : String(err), summary: null, showUserNotice: null }
   }
-  if (!briefKey && !taskId && !topicId && !masterPrdRel) {
-    const all = listBriefSidecars(effMain)
-    if (all.length > 0) return buildBriefSummaryObject(effMain, all[0])
-  }
-  return null
 }

@@ -7,8 +7,8 @@ export const INJECTIONS_STUDIO_UX = [
   {
     id: 'I1021',
     what: 'C9 visual-render-assets: 回流 will-change:transform 到缩放画布容器导致拖拽文字模糊',
-    file: 'kit/skills/lib/visual-render-assets.mjs',
-    alsoDropIn: ['.agents/skills/lib/visual-render-assets.mjs'],
+    file: 'kit/skills/lib/visual-render-client.mjs',
+    alsoDropIn: ['.agents/skills/lib/visual-render-client.mjs'],
     from: "'.pf-canvas-stage{flex:1;min-height:0;position:relative;overflow:hidden;cursor:grab;user-select:none;touch-action:none}.pf-canvas-stage.is-grabbing{cursor:grabbing}",
     to: "'.pf-canvas-stage{flex:1;min-height:0;position:relative;overflow:hidden;cursor:grab;user-select:none;touch-action:none}.pf-canvas-stage.is-grabbing{cursor:grabbing;will-change:transform}",
     expect: '[StudioUX-C9]',

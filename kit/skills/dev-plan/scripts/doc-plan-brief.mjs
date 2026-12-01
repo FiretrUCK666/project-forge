@@ -23,7 +23,7 @@ import {
   upsertVisualBrief,
 } from '../../lib/visual-brief.mjs'
 import { hasSubstantiveBriefContent } from '../../lib/visual-brief-store.mjs'
-import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief-sync.mjs'
+import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
 import { triageTask } from './doc-audit.mjs'
 import { shouldAutoTriggerBrief } from './triage-rules.mjs'
 

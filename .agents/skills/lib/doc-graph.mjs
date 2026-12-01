@@ -14,8 +14,7 @@ import { COMMON_OUTPUT_DIRS, COMMON_SKIP_DIRS, isInsideDir, isMacOsJunkPath, nor
 import { extractHeadingSlugs, findFrontmatterEndLine, scanLines, slugifyHeading } from './markdown-scan.mjs'
 import { isUriWithScheme } from './path-intent.mjs'
 import { PLATFORM_TEMPLATE_DOC_RE } from './platform-registry.mjs'
-import { parseAgentsDocLists, readDecisionMap } from './profile-sniffer-packages.mjs'
-import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
+import { isNonRuntimeArtifactPath, parseAgentsDocLists, readDecisionMap } from './tool-owned.mjs'
 
 export const TRANSIENT_OR_EXCLUDED_DOC_RE = /^(?:docs\/(?:prd|specs|todo|archive|release-notes|bugs|test-cases)\/|templates\/|\.worktrees\/|\.agents\/|\.git\/|node_modules\/)/i
 const ENTRY_DOC_RE = /^(?:(?:.+\/)?AGENTS\.md|README(?:\.[a-z0-9_-]+)?\.mdx?)$/i

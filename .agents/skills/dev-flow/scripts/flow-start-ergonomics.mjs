@@ -317,6 +317,7 @@ export async function evaluatePlanOnlyDeliveryDiff({
   }
   for (const e of stRes?.entries ?? []) {
     if (e?.file) allFiles.add(normRel(e.file))
+    if (e?.oldFile) allFiles.add(normRel(e.oldFile))
   }
   const changedFiles = [...allFiles].filter(Boolean).sort()
   if (changedFiles.length === 0) {

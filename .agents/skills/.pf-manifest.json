@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-02T07:13:16.669Z",
+  "installedAt": "2026-12-02T07:58:11.243Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "aff64f39bcbbbbcb3097bd9eb0edc60af20d05a9f5028f77682feaca83cfc088"
@@ -10,7 +10,7 @@
       "sha256": "45d6a9127fa6914476aca49babd5fb6c5387f92c7465f797c96e568573f930d6"
     },
     "dev-edit/scripts/edit-gate.mjs": {
-      "sha256": "e025481f71c88afe040ef658d33449c55ab426065d33fa7aec12a359b3482e64"
+      "sha256": "131cacab4d40bc54babc564db0a9b2de045e7bd2b539abaf8873a7381ab7929a"
     },
     "dev-explore/SKILL.md": {
       "sha256": "4ebe661f7e12a006ccb52e237099a2410bb9e8cf7f2f8a192b50e2da743037c8"
@@ -82,7 +82,7 @@
       "sha256": "c7c55e9ff1bb432f3d2ebc93ae95a676326bff23baaafb5e873e9f3fac9a5219"
     },
     "dev-flow/scripts/flow-start-ergonomics.mjs": {
-      "sha256": "67ec19cba125ef17b2c9afc166b116dba7c743445ced64f3238d3a8a4d64592d"
+      "sha256": "836817bc0a3d83cac972c23ff4abc38323574e55281d94578246de0dc39f2e49"
     },
     "dev-flow/scripts/flow-start-helpers.mjs": {
       "sha256": "c3eb2db5ff80ae58107b1c2c25fff2e2b7d5b41053d641fb2b2b50863dc34cb3"

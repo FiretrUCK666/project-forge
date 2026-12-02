@@ -4,7 +4,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { critiqueTextFingerprint } from '../../kit/skills/lib/critique-rounds.mjs'
@@ -311,6 +311,14 @@ export function registerErgonomicsGuardHardeningCases(cases) {
       if (!okRes.ok || okRes.blocked || okRes.verifiedPlanDocs !== 1) {
         return `合法 approved SPEC 被误拦：${JSON.stringify(okRes)}`
       }
+
+      // 7. 反例：未提交 git mv 将非规划源码移入 docs/specs/ -> 必须通过 stRes.entries[].oldFile 拦住污染
+      gitSync(dir, ['mv', 'src/app.mjs', 'docs/specs/261202-renamed-src.md'])
+      const mvContaminated = await evaluatePlanOnlyDeliveryDiff({ repoRoot: dir, mainRoot: dir, baseSha, headSha: 'HEAD' })
+      if (!mvContaminated.blocked || mvContaminated.code !== 'BLOCKED_PLAN_ONLY_CONTAMINATED_DIFF'
+        || !mvContaminated.contaminated?.includes('src/app.mjs')) {
+        return `未提交 git mv 的 oldFile 未被 plan-only 拦截：${JSON.stringify(mvContaminated)}`
+      }
       return true
     } finally {
       rmTree(dir)
@@ -546,6 +554,49 @@ export function registerErgonomicsGuardHardeningCases(cases) {
       gitInit(dir, { branch: 'main' })
       installGitHooks(dir)
       gitCommitFast(dir, 'chore: install githooks')
+      const postHookStatus = gitSync(dir, ['status', '--porcelain'], { encoding: 'utf8' }).stdout.trim()
+      if (postHookStatus !== '') {
+        return `gitCommitFast 提交可执行钩子后工作树未保持干净：${postHookStatus}`
+      }
+      if (process.platform !== 'win32') {
+        const hookTree = gitSync(dir, ['ls-tree', 'HEAD', '.githooks/pre-commit'], { encoding: 'utf8' }).stdout.trim()
+        if (!hookTree.startsWith('100755 ')) {
+          return `非 Windows 平台 fast-commit 未保留 .githooks/pre-commit 100755 模式：${hookTree}`
+        }
+        chmodSync(join(dir, 'src/a.mjs'), 0o755)
+        gitCommitFast(dir, 'chore: chmod exec bit')
+        const postChmodStatus = gitSync(dir, ['status', '--porcelain'], { encoding: 'utf8' }).stdout.trim()
+        const aTree = gitSync(dir, ['ls-tree', 'HEAD', 'src/a.mjs'], { encoding: 'utf8' }).stdout.trim()
+        if (postChmodStatus !== '' || !aTree.startsWith('100755 ')) {
+          return `仅改可执行位（blob SHA 未变）fast-commit 未同步更新索引与树模式：status=${postChmodStatus} tree=${aTree}`
+        }
+        chmodSync(join(dir, 'src/a.mjs'), 0o644)
+        gitCommitFast(dir, 'chore: restore mode')
+      }
+
+      // 静态守卫：githooks 脚本中 $(...) 内禁止直接嵌套 case ...)，防止 macOS /bin/sh (bash 3.2.57) 解析期语法崩溃
+      const findCmdSubstCase = (shText) => {
+        const cleaned = shText.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+        for (let i = 0; i < cleaned.length - 1; i += 1) {
+          if (cleaned[i] !== '$' || cleaned[i + 1] !== '(') continue
+          let depth = 1
+          let j = i + 2
+          while (j < cleaned.length && depth > 0) {
+            if (cleaned[j] === '$' && cleaned[j + 1] === '(') { depth += 1; j += 2; continue }
+            if (cleaned[j] === ')') depth -= 1
+            j += 1
+          }
+          const body = cleaned.slice(i + 2, j - 1)
+          if (/\bcase\s+/.test(body)) return body.slice(0, 80)
+        }
+        return null
+      }
+      for (const hookRel of ['.githooks/pre-commit', '.githooks/pre-push']) {
+        const badSubst = findCmdSubstCase(readFileSync(join(dir, hookRel), 'utf8'))
+        if (badSubst) {
+          return `${hookRel} 在 $(...) 内直接嵌套 case 会在 macOS bash 3.2.57 触发语法崩溃：${badSubst}`
+        }
+      }
 
       // SF-1a: guard-check -u（未跟踪纯文档目录放行）、AM 新增 release-notes 放行、重命名受保护 archive 报 oldFile
       mkdirSync(join(dir, 'docs/new-notes'), { recursive: true })
@@ -572,10 +623,16 @@ export function registerErgonomicsGuardHardeningCases(cases) {
       }
       gitSync(dir, ['reset', '--hard', 'HEAD'])
 
-      // SF-1b: pre-commit 无 Node POSIX fallback 含空格纯文档名放行、含空格源码名阻断
+      // SF-1b: pre-commit 无 Node POSIX fallback 含空格纯文档名放行、含空格源码名阻断，并过 sh -n 语法检查
       const hookPath = join(dir, '.githooks/pre-commit')
       const shCheck = spawnSync('sh', ['-c', 'command -v sh'], { encoding: 'utf8' })
       if (shCheck.status === 0) {
+        for (const hRel of ['.githooks/pre-commit', '.githooks/pre-push']) {
+          const syn = spawnSync('sh', ['-n', join(dir, hRel)], { cwd: dir, encoding: 'utf8' })
+          if (syn.status !== 0) {
+            return `${hRel} 未通过 sh -n POSIX 语法检查：exit=${syn.status} err=${syn.stderr}`
+          }
+        }
         mkdirSync(join(dir, 'docs'), { recursive: true })
         writeFileSync(join(dir, 'docs/my guide.md'), '# Spaced Doc\n', 'utf8')
         gitSync(dir, ['add', 'docs/my guide.md'])

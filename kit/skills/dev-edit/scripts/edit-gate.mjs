@@ -22,8 +22,8 @@ import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { readBlobBatch } from '../../lib/git-fast-objects.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
-import { parseDevProfile, resolveEffectiveMaxFileLines } from '../../lib/profile.mjs'
-import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
+import { parseDevProfile } from '../../lib/profile.mjs'
+import { resolveAdapterMaxFileLinesPolicy } from '../../lib/repo-adapter.mjs'
 import {
   classifyTestFileTier, detectOptionalNativeCheckers, detectTestTierMetadata,
 } from '../../lib/profile-sniffer.mjs'
@@ -241,10 +241,7 @@ export async function runEditGate(opts = {}) {
     return hints.find((h) => h.dir === (d === '.' ? '.' : d))?.siblings ?? []
   }
 
-  const adapterForCap = resolveRepoAdapter(workTreeRoot, { changedFiles: checkedFiles })
-  const maxLinesPolicy = resolveEffectiveMaxFileLines(
-    adapterForCap?.hasAdapterJson ? adapterForCap : devProfile,
-  )
+  const maxLinesPolicy = resolveAdapterMaxFileLinesPolicy(workTreeRoot, { changedFiles: checkedFiles, devProfile })
   const lineCapDisabled = maxLinesPolicy.disabled
   const lineCap = maxLinesPolicy.lineCap ?? 800
   const nearCap = Math.min(NEAR_LIMIT_LINES, Math.max(1, lineCap - 70))

@@ -29,6 +29,19 @@ if [ -f "${git_dir}/MERGE_HEAD" ] \
   exit 0
 fi
 
+# Helper kept at top-level (not nested inside $(...)) for macOS /bin/sh (bash 3.2.57) compatibility
+pf_find_non_doc() {
+  git diff --cached --name-only 2>/dev/null | while IFS= read -r p; do
+    [ -z "$p" ] && continue
+    case "$p" in
+      docs/release-notes/*) continue ;;
+      AGENTS.md|SKILL.md|CLAUDE.md|.github/*|.project-forge/*|.agents/*|docs/archive/*) printf '%s\n' "$p"; break ;;
+      *.md|*.txt|*.rst) continue ;;
+      *) printf '%s\n' "$p"; break ;;
+    esac
+  done
+}
+
 # Primary path: delegate to vendored zero-host guard primitive
 if command -v node >/dev/null 2>&1 && [ -f ".agents/skills/pf-run.mjs" ]; then
   if ! node ".agents/skills/pf-run.mjs" guard --stage pre-commit; then
@@ -59,15 +72,7 @@ else
     fi
   done
   if [ "$on_protected" = "1" ]; then
-    non_doc=$(git diff --cached --name-only 2>/dev/null | while IFS= read -r p; do
-      [ -z "$p" ] && continue
-      case "$p" in
-        docs/release-notes/*) continue ;;
-        AGENTS.md|SKILL.md|CLAUDE.md|.github/*|.project-forge/*|.agents/*|docs/archive/*) printf '%s\n' "$p"; break ;;
-        *.md|*.txt|*.rst) continue ;;
-        *) printf '%s\n' "$p"; break ;;
-      esac
-    done || true)
+    non_doc=$(pf_find_non_doc || true)
     if [ -n "$non_doc" ]; then
       printf 'BLOCKED_GUARD_PROTECTED_BRANCH: 受保护分支 %s 禁止直接提交非放行文件（%s）。\n' "$cur_branch" "$non_doc" >&2
       printf 'Next: node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <taskId> --adopt-dirty\n' >&2

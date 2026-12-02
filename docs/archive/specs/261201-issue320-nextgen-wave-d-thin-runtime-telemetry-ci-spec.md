@@ -6,7 +6,7 @@ tier: L3
 created: 2026-12-01
 updated: 2026-12-02
 issue: 320
-pr: null
+pr: 321
 branch: feat/nextgen-wave-d-thin-runtime-telemetry-ci
 owner: planner-nextgen-e14
 approved: true
@@ -30,7 +30,7 @@ scope_files: [scripts/lib/equip-runtime.mjs, kit/skills/pf-run.mjs, templates/ci
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（升级外部锁版本运行时与自举分轨、多语 `SCC=0`、遥测提案、迁自检后删除警察与 671 条逐字注入收敛、零宿主名文档配方与全仓文档对齐；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-d-thin-runtime-telemetry-ci` / #320 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-d-thin-runtime-telemetry-ci` / #320 / #321 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R2 -> 修订待 R3 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B、Wave C1、Wave C2 全部合入，认领总控 PRD `C6`、`C7` 并为合入后 `C8` 做好分支真包验真） |
 | 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue320-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md` |

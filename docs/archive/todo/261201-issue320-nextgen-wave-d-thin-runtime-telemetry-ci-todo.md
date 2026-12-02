@@ -5,7 +5,7 @@ status: done
 created: 2026-12-01
 updated: 2026-12-02
 issue: 320
-pr: null
+pr: 321
 branch: feat/nextgen-wave-d-thin-runtime-telemetry-ci
 owner: planner-nextgen-e14
 approved: false

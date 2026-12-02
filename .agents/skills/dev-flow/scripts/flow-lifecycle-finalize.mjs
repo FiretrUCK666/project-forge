@@ -109,6 +109,29 @@ export async function handleFinalize(opts, roots) {
   const currentHead = headRes.ok ? headRes.stdout.trim() : null
   const today = docIsoDate()
 
+  // deliveryKind === 'plan-only'（显式 --delivery plan-only）：不提前归档规划文档，100% 校验变更目录净度与逐份审批凭证
+  if (ledger.deliveryKind === 'plan-only' && ledger.planOnlyDelivery === true && ledger.planning !== true && ledger.status !== 'planning') {
+    const { evaluatePlanOnlyDeliveryDiff } = await import('./flow-start-ergonomics.mjs')
+    const baseShaPlan = await resolveEffectiveBaseSha(implRoot, ledger, { gitCommonDir: roots.gitDir })
+    const purity = await evaluatePlanOnlyDeliveryDiff({ repoRoot: implRoot, baseSha: baseShaPlan, headSha: currentHead || 'HEAD' })
+    if (purity.blocked) {
+      return emitBlockedOutput({ opts, code: purity.code, reason: purity.reason, exitCode: purity.exitCode ?? EXIT.FACT, extra: purity })
+    }
+    ledger.finalized = true
+    ledger.finalizedHead = currentHead
+    ledger.status = 'finalized'
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+      ...cur, finalized: true, finalizedHead: currentHead, status: 'finalized',
+    }), { createIfMissing: true, defaults: ledger })
+    const nextPlanOnly = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode gate --json` }]
+    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ ok: true, taskId, deliveryKind: 'plan-only', finalized: true, finalizedHead: currentHead, purity }, nextPlanOnly, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    else {
+      process.stdout.write(`plan-only finalize 完成（${purity.verifiedPlanDocs} 份受管规划文档净度与审批校验通过，不提前归档）。\n`)
+      printNextStep(nextPlanOnly, { repoRoot: roots.mainRoot })
+    }
+    return { exitCode: EXIT.OK }
+  }
+
   // contributor-fork：若上游仓库并未接入 docs/ 体系，严禁把本地私有 docs/ 混入 PR diff
   if (ledger.role === 'contributor-fork') {
     const forkOut = await handleForkFinalize({ implRoot, roots, ledger, taskId, stZ, currentHead, opts })

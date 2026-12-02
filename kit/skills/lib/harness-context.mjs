@@ -106,6 +106,7 @@ export function enforceSlotBoundary({
   commits = 1,
   sandbox = false,
   creatingIsolatedWorktree = false,
+  isolatedFeatureBranchPassThrough = false,
 } = {}) {
   const caseNum = Number(caseType ?? 3)
   const hasCommits = Number(commits ?? 1) > 0
@@ -129,8 +130,8 @@ export function enforceSlotBoundary({
       reason: '主仓工作区存在未提交脏改动，隔离沙箱禁止在脏主仓原地操作或合入主干；请先清理或提交主仓改动。',
     }
   }
-  if (caseNum === 1 && !isSandboxSlot) {
-    return { ok: true, inPlace: isSameMain }
+  if ((caseNum === 1 || isolatedFeatureBranchPassThrough) && !isSandboxSlot) {
+    return { ok: true, inPlace: isSameMain, ...(isolatedFeatureBranchPassThrough ? { branchPassThrough: true } : {}) }
   }
   if (hasCommits && isSameMain) {
     return {

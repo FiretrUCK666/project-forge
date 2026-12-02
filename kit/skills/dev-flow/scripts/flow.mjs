@@ -3,7 +3,7 @@
  * flow.mjs —— Git 协同流转状态机总入口（零记忆自动推断 --task，按子命令按需加载减少启动耗时）。
  *
  * 子命令：
- *   inspect | next | orient | explore | intake | start | promote | issue | close | milestone | claim | release | finalize | verify | submit | rework | sync | merge | cleanup | status | abort | batch
+ *   inspect | next | orient | explore | intake | start | promote | issue | close | milestone | claim | release | finalize | verify | submit | ship | guard | rework | sync | merge | cleanup | status | abort | batch
  */
 
 import { basename } from 'node:path'
@@ -35,6 +35,7 @@ export const FLOW_COMMAND_SPEC = defineCommandSpec({
     'strict-deps', 'enqueue-only', 'new-pr', 'trial-local', 'handoff', 'no-tdd', 'offline',
     'ack-no-issue-context', 'apply', 'dry-run', 'skip-edit-gate', 'skip-govern', 'strict-lifecycle', 'run-govern-hook',
     'allow-plan-bootstrap', 'planning', 'all', 'reopen', 'sandbox', 'inner', 'conflicts-tdd', 'worktree',
+    'with-orient', 'adopt-dirty', 'use-current-workspace', 'once-per-head',
   ],
   valueFlags: [
     'task', 'slug', 'case', 'files', 'external-pr', 'pr', 'issue', 'issues', 'base',
@@ -43,7 +44,8 @@ export const FLOW_COMMAND_SPEC = defineCommandSpec({
     'labels', 'method', 'reason', 'into', 'after', 'onto', 'tasks', 'enqueue', 'action', 'focus',
     'milestone', 'due', 'due-on', 'description',
     'feature-ref', 'decision', 'rationale', 'rationale-file', 'duplicate-of', 'context-basis',
-    'visual-blocked-reason', 'host-mode', 'reviewer-id', 'preview-hash', 'write-scope', 'role',
+    'visual-blocked-reason', 'surface-blocked-reason', 'host-mode', 'reviewer-id', 'preview-hash', 'write-scope', 'role',
+    'delivery', 'slice', 'stage', 'file', 'message',
     'input-file', 'input',
   ],
   aliases: {
@@ -66,16 +68,18 @@ export const FLOW_COMMAND_SPEC = defineCommandSpec({
     '  orient    [--task <id>] [--role <implementer|reviewer|critique|plan|explore>] [--base <sha>] [--spec <path>] [--json]',
     '  explore   [--task <id>] [--focus <subdir>] [--mode <mode>] [--agent <id>] [--json]',
     '  intake    [--pr <M> | --issue <N>] [--decision <accept|reject|merge-duplicate|needs-info|defer>] [--rationale "<说明>" | --rationale-file <路径>] [--duplicate-of <N>] [--feature-ref <path>] [--context-basis <sha256>] [--apply | --dry-run] [--json]',
-    '  start     [--task <id>] [--base <branch>] [--slug <slug>] [--case <1..5>] [--worktree] [--sandbox] [--write-scope <glob,...>] [--issue <N>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--body "<内容>" | --body-file <路径>] [--spec <path>] [--todo <path>] [--prd <path>] [--pr <M|URL>] [--milestone <N|标题|URL>] [--after <parent>] [--files <a,b>] [--parallel] [--planning] [--external-pr <M>] [--clone-choice <c>] [--strict-deps] [--allow-plan-bootstrap] [--force] [--json]',
+    '  start     [--task <id>] [--base <branch>] [--slug <slug>] [--case <1..5>] [--worktree] [--sandbox] [--write-scope <glob,...>] [--issue <N>] [--slice <key>] [--delivery <impl|plan-only>] [--with-orient] [--adopt-dirty] [--use-current-workspace] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--body "<内容>" | --body-file <路径>] [--spec <path>] [--todo <path>] [--prd <path>] [--pr <M|URL>] [--milestone <N|标题|URL>] [--after <parent>] [--files <a,b>] [--parallel] [--planning] [--external-pr <M>] [--clone-choice <c>] [--strict-deps] [--allow-plan-bootstrap] [--force] [--json]',
     '  promote   [--task <id>] [--issue <N>] [--issues <a,b>] [--body "<内容>" | --body-file <路径>] [--todo <path>] [--no-issue --reason "<原因>"] [--conflicts-tdd] [--agent <id>] [--json]',
     '  issue     <create|list|view|comment|close|migrate> [--issue <N>] [--title "<标题>"] [--case <1..5>] [--spec <path>] [--todo <path>] [--prd <path>] [--files <a,b>] [--body "<内容>" | --body-file <路径>] [--labels a,b] [--milestone <N|标题>] [--state open|closed|all] [--reason "<原因>"] [--json]',
     '  close     --issue <N> [--into <targetIssue>] --reason "<原因>" [--task <id>] [--json]',
     '  milestone <create|list|assign|close> [--milestone <N|标题|URL>] [--title "<标题>"] [--description "<描述>"] [--due <ISO>] [--issue <N>] [--pr <N>] [--task <id>] [--state open|closed|all] [--json]',
-    '  claim     [--task <id>] [--issue <N>] [--agent <id>] [--takeover --reason "<原因>"] [--json]',
+    '  claim     [--task <id>] [--issue <N>] [--slice <key>] [--agent <id>] [--with-orient] [--takeover --reason "<原因>"] [--json]',
     '  release   [--task <id>] [--issue <N>] [--agent <id>] [--reason "<原因>"] [--json]',
     '  finalize  [--task <id>] [--note <text> | --note-file <path>] [--strict-sync] [--no-tdd] [--include-master-prd] [--skip-govern] [--json]',
-    '  verify    [--task <id>] [--mode quick|smoke|full|gate] [--inner] [--timeout <ms>] [--target <file>] [--cmd <custom>] [--e2e-evidence <text>] [--visual-evidence <text>] [--artifact <path>] [--visual-checked] [--visual-blocked-reason <text>] [--human-approved] [--skip-edit-gate] [--skip-govern] [--json]',
+    '  verify    [--task <id>] [--mode quick|smoke|full|gate] [--inner] [--timeout <ms>] [--target <file>] [--cmd <custom>] [--e2e-evidence <text>] [--visual-evidence <text>] [--artifact <path>] [--visual-checked] [--visual-blocked-reason <text>] [--surface-blocked-reason <text>] [--human-approved] [--skip-edit-gate] [--skip-govern] [--json]',
     '  submit    [--task <id>] [--agent <id>] [--note <text> | --note-file <path>] [--host-mode <multi-agent|single-session>] [--human-approved] [--draft] [--new-pr] [--offline] [--reset-review-slot] [--json]',
+    '  ship      [--task <id>] [--agent <id>] [--mode full|gate] [--message "<提交说明>"] [--note <text> | --note-file <path>] [--e2e-evidence <text>] [--surface-blocked-reason <text>] [--draft] [--offline] [--json]',
+    '  guard     [--stage <pre-write|pre-commit|pre-push|stop-check>] [--file <path>] [--once-per-head] [--json]',
     '  rework    [--task <id>] [--reopen --reason "<原因>"] [--rebut "<findingId>: <reason>"] [--json]',
     '  sync      [--task <id>] [--onto <branch>] [--probe-auth] [--json]',
     '  merge     [--task <id>] [--reviewer-id <id>] [--method merge|squash|rebase] [--note <text> | --note-file <path>] [--human-approved] [--reason <text>] [--skip-govern] [--json]',
@@ -247,6 +251,17 @@ async function main(argv) {
       return (await handleMilestone(opts, roots)).exitCode
     }
     if (sub === 'claim' || sub === 'release' || sub === 'merge' || sub === 'cleanup' || sub === 'status' || sub === 'abort') {
+      if (sub === 'claim' && !opts.task && (opts.issue !== undefined || opts.issues !== undefined)) {
+        const { listTaskLedgers } = await import('../../lib/ledger.mjs')
+        const { parseIssueNumbers } = await import('../../lib/platform.mjs')
+        const reqIssues = parseIssueNumbers([opts.issue, opts.issues], { strict: true })
+        const existingMatch = reqIssues.length > 0 && listTaskLedgers(roots.mainRoot, { includeTerminal: false })
+          .some((t) => (t.linkedIssues ?? []).some((n) => reqIssues.includes(Number(n))))
+        if (!existingMatch) {
+          const { handleStart } = await import('./flow-inspect.mjs')
+          return (await handleStart({ ...opts, 'with-orient': opts['with-orient'] !== false }, roots)).exitCode
+        }
+      }
       const { handleClaim, handleRelease, handleMerge, handleCleanup, handleStatus, handleAbort } = await import('./flow-merge.mjs')
       if (sub === 'claim') return (await handleClaim(opts, roots)).exitCode
       if (sub === 'release') return (await handleRelease(opts, roots)).exitCode
@@ -262,6 +277,20 @@ async function main(argv) {
     if (sub === 'batch') {
       const { handleBatch } = await import('./flow-batch.mjs')
       return (await handleBatch(opts, roots)).exitCode
+    }
+    if (sub === 'ship') {
+      const { handleShip } = await import('./flow-ship.mjs')
+      return (await handleShip(opts, roots)).exitCode
+    }
+    if (sub === 'guard') {
+      const { runGuardCli } = await import('../../lib/guard-check.mjs')
+      const guardArgs = []
+      if (opts.stage) guardArgs.push('--stage', String(opts.stage))
+      if (opts.file) guardArgs.push('--file', String(opts.file))
+      if (opts['once-per-head']) guardArgs.push('--once-per-head')
+      if (cli.json) guardArgs.push('--json')
+      if (cli.targetDir) guardArgs.push('--dir', cli.targetDir)
+      return runGuardCli(guardArgs, { cwd: cli.targetDir })
     }
     if (sub === 'finalize' || sub === 'verify' || sub === 'submit' || sub === 'rework') {
       const { handleFinalize, handleVerify, handleSubmit, handleRework } = await import('./flow-lifecycle.mjs')

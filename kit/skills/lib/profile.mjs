@@ -670,6 +670,19 @@ export function parseAgentsProfile(repoRoot, { agentsText } = {}) {
   return profile
 }
 
+/** 统一单源解析 `max-file-lines`（供 edit-gate / review-gates / govern-checks 共用，支持整数上限与 `none` 禁用）。 */
+export function resolveEffectiveMaxFileLines(profileOrAdapter = null, fallback = 800) {
+  const raw = profileOrAdapter && typeof profileOrAdapter === 'object'
+    ? (profileOrAdapter['max-file-lines'] !== undefined ? profileOrAdapter['max-file-lines'] : profileOrAdapter.maxFileLines)
+    : undefined
+  if (raw === null || (typeof raw === 'string' && raw.trim().toLowerCase() === 'none')) {
+    return { disabled: true, lineCap: null, highCap: null }
+  }
+  const n = Number(raw)
+  const lineCap = Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
+  return { disabled: false, lineCap, highCap: Math.max(lineCap * 2, 1500) }
+}
+
 /** 面向审查与审计脚本的键值对数组视图（与 parseAgentsProfile 单源同构）。 */
 export function parseDevProfile(repoRoot) {
   const p = parseAgentsProfile(repoRoot)

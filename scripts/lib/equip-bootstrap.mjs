@@ -594,35 +594,43 @@ export function installGitHooks(targetDir, { dryRun = false } = {}) {
     }
   }
 
-  const tplPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'templates', 'githooks-pre-push.sh')
-  if (!existsSync(tplPath)) {
-    throw new Error('缺少模板文件：templates/githooks-pre-push.sh')
-  }
-  const tplContent = readFileSync(tplPath, 'utf8').replace(/\r\n/g, '\n')
-  const destAbs = join(root, '.githooks', 'pre-push')
-  const prevContent = existsSync(destAbs) ? readFileSync(destAbs, 'utf8').replace(/\r\n/g, '\n') : null
-  const fileNeedsWrite = prevContent !== tplContent
+  const templatesDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'templates')
+  const hookSpecs = [
+    { tplRel: 'templates/githooks-pre-push.sh', tplAbs: join(templatesDir, 'githooks-pre-push.sh'), destRel: '.githooks/pre-push' },
+    { tplRel: 'templates/githooks-pre-commit.sh', tplAbs: join(templatesDir, 'githooks-pre-commit.sh'), destRel: '.githooks/pre-commit' },
+  ]
+  const hookPlans = hookSpecs.map((spec) => {
+    if (!existsSync(spec.tplAbs)) throw new Error(`缺少模板文件：${spec.tplRel}`)
+    const tplContent = readFileSync(spec.tplAbs, 'utf8').replace(/\r\n/g, '\n')
+    const destAbs = join(root, spec.destRel)
+    const prevContent = existsSync(destAbs) ? readFileSync(destAbs, 'utf8').replace(/\r\n/g, '\n') : null
+    return { ...spec, destAbs, tplContent, needsWrite: prevContent !== tplContent }
+  })
+  const fileNeedsWrite = hookPlans.some((p) => p.needsWrite)
+  const preCommitUpdated = hookPlans[1].needsWrite
   const configNeedsUpdate = state.coreHooksPath !== '.githooks'
 
   if (!dryRun) {
-    if (fileNeedsWrite) {
-      mkdirSync(dirname(destAbs), { recursive: true })
-      writeAtomic(destAbs, tplContent)
-    }
-    try {
-      chmodSync(destAbs, 0o755)
-    } catch { /* windows NTFS ignores POSIX mode */ }
-    const trackedHook = spawnSync('git', ['ls-files', '--stage', '--', '.githooks/pre-push'], {
-      cwd: root,
-      encoding: 'utf8',
-      windowsHide: true,
-    })
-    if (trackedHook.status === 0 && trackedHook.stdout.trim() && !/^100755\s/m.test(trackedHook.stdout)) {
-      spawnSync('git', ['update-index', '--chmod=+x', '.githooks/pre-push'], {
+    for (const plan of hookPlans) {
+      if (plan.needsWrite) {
+        mkdirSync(dirname(plan.destAbs), { recursive: true })
+        writeAtomic(plan.destAbs, plan.tplContent)
+      }
+      try {
+        chmodSync(plan.destAbs, 0o755)
+      } catch { /* windows NTFS ignores POSIX mode */ }
+      const trackedHook = spawnSync('git', ['ls-files', '--stage', '--', plan.destRel], {
         cwd: root,
         encoding: 'utf8',
         windowsHide: true,
       })
+      if (trackedHook.status === 0 && trackedHook.stdout.trim() && !/^100755\s/m.test(trackedHook.stdout)) {
+        spawnSync('git', ['update-index', '--chmod=+x', plan.destRel], {
+          cwd: root,
+          encoding: 'utf8',
+          windowsHide: true,
+        })
+      }
     }
     if (configNeedsUpdate) {
       const res = spawnSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], {
@@ -644,14 +652,16 @@ export function installGitHooks(targetDir, { dryRun = false } = {}) {
     action: (fileNeedsWrite || configNeedsUpdate) ? 'installed' : 'preserve',
     dryRun,
     dest: '.githooks/pre-push',
+    dests: hookPlans.map((p) => p.destRel),
     hooksPath: '.githooks',
     fileUpdated: fileNeedsWrite,
+    preCommitUpdated,
     gitConfigUpdated: configNeedsUpdate,
     message: status === 'unchanged'
-      ? '跨宿主 .githooks/pre-push 与局部 core.hooksPath=.githooks 已是最新状态'
+      ? '跨宿主 .githooks/pre-push、.githooks/pre-commit 与局部 core.hooksPath=.githooks 已是最新状态'
       : (dryRun
-          ? '[dry-run] 将写入 .githooks/pre-push（+x）并设置 git config --local core.hooksPath .githooks'
-          : '已安装跨宿主 .githooks/pre-push（+x）并设置 git config --local core.hooksPath .githooks'),
+          ? '[dry-run] 将写入 .githooks/pre-push、.githooks/pre-commit（+x）并设置 git config --local core.hooksPath .githooks'
+          : '已安装跨宿主 .githooks/pre-push、.githooks/pre-commit（+x）并设置 git config --local core.hooksPath .githooks'),
   }
 }
 

@@ -185,11 +185,13 @@ export async function handleSandboxStart({
     return { exitCode: EXIT.OK }
   }
 
-  const slotChk = await checkStartMainCleanAndSlot(roots.mainRoot, {
-    caseType: Math.max(2, Number(opts.case ?? 3)),
-    commits: state.commits,
-    creatingIsolatedWorktree: true,
-  })
+  const slotChk = opts['adopt-dirty']
+    ? { ok: true }
+    : await checkStartMainCleanAndSlot(roots.mainRoot, {
+        caseType: Math.max(2, Number(opts.case ?? 3)),
+        commits: state.commits,
+        creatingIsolatedWorktree: true,
+      })
   if (!slotChk.ok) return emitBlockedStart(opts, slotChk)
   if (Number(state.commits ?? 0) <= 0) {
     return emitBlockedStart(opts, {
@@ -310,6 +312,14 @@ export async function handleSandboxStart({
   ledger.depsMode = depMount.mode
   ledger.status = 'sandbox-iterating'
   recordMountedDepsInLedger(ledger, sandboxRel, depMount)
+  let adoptResult = null
+  if (opts['adopt-dirty']) {
+    const { adoptDirtyChangesIntoWorktree } = await import('./flow-adopt-dirty.mjs')
+    adoptResult = await adoptDirtyChangesIntoWorktree({
+      mainRoot: roots.mainRoot, targetRoot: sandboxAbs, gitDir: roots.gitDir, label: `adopt-sandbox-${taskId}`,
+    })
+    if (adoptResult.blocked) return emitBlockedStart(opts, adoptResult)
+  }
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
 
   const nextSteps = [
@@ -318,8 +328,14 @@ export async function handleSandboxStart({
   ]
   const sbRadar = admit.radar
   const sbWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(sbRadar.warnings ?? [])]
+  let orientPayload = null
+  if (opts['with-orient']) {
+    const { buildOrientEnvelope } = await import('./flow-next.mjs')
+    const oRes = await buildOrientEnvelope({ task: taskId, role: opts.role || 'implementer' }, roots)
+    if (oRes.ok) orientPayload = oRes.payload
+  }
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, depsMount: depMount, concurrencyRadar: sbRadar, ...(sbWarnings.length > 0 ? { warnings: sbWarnings } : {}) }, nextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, depsMount: depMount, concurrencyRadar: sbRadar, ...(adoptResult ? { adoptedDirty: adoptResult } : {}), ...(orientPayload ? { orient: orientPayload } : {}), ...(sbWarnings.length > 0 ? { warnings: sbWarnings } : {}) }, nextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   } else {
     process.stdout.write(`隔离沙箱任务 ${taskId} 已就绪：\n`)
     process.stdout.write(`- 沙箱工作位: ${sandboxRel}（分支: ${branch}，依赖模式: ${depMount.mode}）\n`)

@@ -20,7 +20,7 @@
 - **多维护者团队协同（`team-collaborator`）四条规则**：
   1. **零历史新成员验权**：刚加入组织/团队、本地尚无提交历史的成员先跑 `survey.mjs --probe-auth` 或 `flow.mjs inspect --probe-auth` 验证写权限并确认 `maintainer`（`collaborationScope: team-collaborator`），避免离线回退保守状态。
   2. **认领防撞车与接管/释放双写**：开工跑 `flow.mjs claim`（自动调用 `listComments` 核对无他人有效 `pf-state` `claim`）写清认领人与分支；接手同事未合分支必须带 `--takeover --reason` 在 Issue 与 PR 双写「接管」评论；放弃认领用 `flow.mjs release --reason` 写释放评论并卸除 `in-progress` 标签。`flow.mjs start --create-issue --title "..."` 可由维护者建单并联动重命名关联文档。
-  3. **独立分支与合前同步**：每人保持独立分支，开 PR 前同步默认分支最新提交，遵守 `CODEOWNERS` 与 Merge Queue（若启用），严禁直推主干。
+  3. **独立分支与合前同步**：每人保持独立分支，开 PR 前同步默认分支最新提交，遵守 `CODEOWNERS` 与 Merge Queue（若启用），严禁直推主干；本地可配 `templates/githooks-pre-commit.sh` 与 `.agents/skills/pf-run.mjs`（`guard`）拦受保护分支误提交。
   4. **团队互审**：坚持 `reviewerId !== implementerId` 由同事或独立上下文执行双门与故障注入审查；保守仓可在 `AGENTS.md`「## 取舍」设 `merge-authority: human`。
 
 ## 二、五档开工分流与三问定档

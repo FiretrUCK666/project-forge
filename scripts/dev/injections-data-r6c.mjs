@@ -8,7 +8,7 @@ export const INJECTIONS_R6C = [
     what: 'C11 review-gates.mjs 退回使用 split("\\n").length 误判 800 行文件为 801 行',
     file: 'kit/skills/dev-review/scripts/review-gates.mjs',
     alsoDropIn: ['.agents/skills/dev-review/scripts/review-gates.mjs'],
-    from: '    const fullLineCount = fullText ? countTextLines(fullText) : 0',
+    from: '    const fullLineCount = fullText ? countEffectiveSourceLines(fullText, f) : 0',
     to: "    const fullLineCount = fullText ? fullText.split('\\n').length : 0",
     expect: '[C11]',
   },

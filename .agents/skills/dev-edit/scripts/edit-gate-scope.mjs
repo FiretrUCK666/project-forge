@@ -8,12 +8,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
 import { formatPreEditEnrichmentLines } from '../../lib/concurrency-radar.mjs'
-import { execSafe, resolveExecutable } from '../../lib/exec.mjs'
+import { execSafe, execShellCommand, resolveExecutable } from '../../lib/exec.mjs'
 import {
   LIKELY_DEFAULT_BRANCHES, gitDiffNameStatusZ, gitRun, gitStatusPorcelainZ, isMacOsJunkPath,
   posixPath, readJsonSafe, readTextSafe, sha256Text,
 } from '../../lib/git.mjs'
 import { readGitObjectFast, readHeadFast, resolveCommonGitDir, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { CODE_EXT_RE, FIXTURE_FILE_RE, TEST_FILE_RE } from '../../lib/static-gates.mjs'
 import { extractSymbols } from '../../lib/symbol-index.mjs'
 import { PF_MANIFEST_REL } from '../../lib/tool-owned.mjs'
@@ -252,40 +253,80 @@ export function collectSiblingReuseHints(workRoot, targetFiles) {
   return hints
 }
 
+/** 合并 `adapter.json`（含 `scopes[].nativeCheckers`）声明的原生校验器并排在嗅探校验器之前优先委托。 */
+export function mergeAdapterNativeCheckers(workRoot, nativeInfo, changedFiles = []) {
+  const adapter = resolveRepoAdapter(workRoot, { changedFiles })
+  const declaredCmds = Array.isArray(adapter?.nativeCheckers) ? adapter.nativeCheckers : []
+  const baseConfigured = Array.isArray(nativeInfo?.configured) ? nativeInfo.configured : []
+  if (declaredCmds.length === 0) return nativeInfo
+  const seenCmds = new Set()
+  const adapterEntries = []
+  for (let i = 0; i < declaredCmds.length; i += 1) {
+    const cmd = String(declaredCmds[i] ?? '').trim()
+    if (!cmd || seenCmds.has(cmd)) continue
+    seenCmds.add(cmd)
+    adapterEntries.push({
+      id: `adapter-native-${i + 1}`,
+      tool: cmd.split(/\s+/)[0],
+      command: cmd,
+      declared: true,
+      source: 'adapter.json',
+    })
+  }
+  const mergedConfigured = [
+    ...adapterEntries,
+    ...baseConfigured.filter((c) => !c?.command || !seenCmds.has(String(c.command).trim())),
+  ]
+  return {
+    ...(nativeInfo ?? {}),
+    hasNativeConfig: true,
+    adapterDelegated: true,
+    configured: mergedConfigured,
+  }
+}
+
 export async function runOptionalNativeChecks(workRoot, nativeInfo) {
   const results = []
   if (!nativeInfo?.hasNativeConfig) {
-    return { executed: false, skipped: 'no-native-config', results }
+    return { executed: false, delegatedToNative: false, skipped: 'no-native-config', results }
   }
   for (const item of nativeInfo.configured) {
     if (!item.declared || !item.command) {
       results.push({ id: item.id, tool: item.tool, status: 'skipped', reason: 'not-declared-in-scripts' })
       continue
     }
-    const parts = item.command.split(/\s+/).filter(Boolean)
-    const cmd = parts[0]
-    const args = parts.slice(1)
-    if (!resolveExecutable(cmd, { cwd: workRoot })) {
-      results.push({ id: item.id, tool: item.tool, command: item.command, status: 'skipped', reason: 'binary-unavailable' })
-      continue
+    const useShell = item.source === 'adapter.json' || /[|&;<>'"`$()]/.test(item.command)
+    let res
+    if (useShell) {
+      res = await execShellCommand(item.command, workRoot, { timeout: 30000 })
+    } else {
+      const parts = item.command.split(/\s+/).filter(Boolean)
+      const cmd = parts[0]
+      const args = parts.slice(1)
+      if (!resolveExecutable(cmd, { cwd: workRoot })) {
+        results.push({ id: item.id, tool: item.tool, command: item.command, status: 'skipped', reason: 'binary-unavailable' })
+        continue
+      }
+      res = await execSafe(cmd, args, { cwd: workRoot, timeoutMs: 30000 })
     }
-    const res = await execSafe(cmd, args, { cwd: workRoot, timeoutMs: 30000 })
     if (res.ok) {
-      results.push({ id: item.id, tool: item.tool, command: item.command, status: 'passed' })
-    } else if (/ENOENT|not recognized|not found/i.test(String(res.stderr ?? '') + String(res.error ?? ''))) {
-      results.push({ id: item.id, tool: item.tool, command: item.command, status: 'skipped', reason: 'binary-unavailable' })
+      results.push({ id: item.id, tool: item.tool, command: item.command, source: item.source ?? 'sniffed', status: 'passed' })
+    } else if (!useShell && /ENOENT|not recognized|not found/i.test(String(res.stderr ?? '') + String(res.error ?? ''))) {
+      results.push({ id: item.id, tool: item.tool, command: item.command, source: item.source ?? 'sniffed', status: 'skipped', reason: 'binary-unavailable' })
     } else {
       results.push({
         id: item.id,
         tool: item.tool,
         command: item.command,
+        source: item.source ?? 'sniffed',
         status: 'failed',
         exitCode: res.status ?? res.code ?? 1,
         output: String(res.stderr || res.stdout || '').trim().slice(0, 300),
       })
     }
   }
-  return { executed: results.some((r) => r.status === 'passed' || r.status === 'failed'), results }
+  const executed = results.some((r) => r.status === 'passed' || r.status === 'failed')
+  return { executed, delegatedToNative: executed, results }
 }
 
 export function formatEditGateText(res) {

@@ -23,8 +23,9 @@ export const INJECTIONS_WORKFLOW = [
   },
   {
     id: 'I53',
-    what: '跳过 zip.mjs readZip 的 CRC32 完整性校验',
-    file: 'scripts/zip.mjs',
+    what: '跳过 snapshot-zip.mjs readZip 的 CRC32 完整性校验',
+    file: 'kit/skills/lib/snapshot-zip.mjs',
+    alsoDropIn: ['.agents/skills/lib/snapshot-zip.mjs'],
     from: '    if (actualCrc !== expectedCrc) {',
     to: '    if (false && actualCrc !== expectedCrc) {',
     expect: '损坏 CRC32 的 .zip 未被拦截',

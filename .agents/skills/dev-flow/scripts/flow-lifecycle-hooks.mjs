@@ -185,7 +185,15 @@ export function assertSubmitOwnership(ledger, opts = {}, { mainRoot = null, docR
 /** 校核任务在 finalize/verify 前的认领与探索前置态（已释放任务硬阻断，其余输出提醒或严格拦截）。 */
 export function checkTaskSlotBoundaryOrEmit(mainRoot, implRoot, ledger, opts = {}) {
   if (!ledger || ledger.tier === 1) return { ok: true }
-  const slotCheck = enforceSlotBoundary({ mainRoot, implRoot, caseType: ledger.caseType, isDirtyMain: false, commits: ledger.baseSha ? 1 : 0 })
+  const passThrough = Boolean(
+    ledger.lowRiskBranchPassThrough === true
+    || ledger.workspaceTopology === 'isolated-clone'
+    || ledger.workspaceTopology === 'host-worktree',
+  )
+  const slotCheck = enforceSlotBoundary({
+    mainRoot, implRoot, caseType: ledger.caseType, isDirtyMain: false, commits: ledger.baseSha ? 1 : 0,
+    isolatedFeatureBranchPassThrough: passThrough,
+  })
   if (slotCheck.ok) return { ok: true }
   if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: slotCheck.code, reason: slotCheck.reason }, null, 2)}\n`)
   process.stderr.write(`${slotCheck.code}: ${slotCheck.reason}\n`)

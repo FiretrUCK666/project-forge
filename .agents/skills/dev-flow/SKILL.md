@@ -60,21 +60,24 @@ node ".agents/skills/dev-flow/scripts/flow.mjs" close --issue <N> [--into <targe
 node ".agents/skills/dev-flow/scripts/flow.mjs" milestone <create|list|assign|close> [--milestone <N|标题|URL>] [--issue <N>] [--task <id>] [--json]
 node ".agents/skills/dev-flow/scripts/flow.mjs" status [--task <id>] [--all] [--json]
 
-# 2. 启动工作位（--sandbox / --worktree / --planning）、晋升、同步与并行队列
-node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <id> --slug <slug> [--case <1..5>] [--sandbox] [--worktree] [--write-scope a,b] [--agent <id>] [--base <branch>] [--planning] [--issue <N|URL>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--spec <path>] [--todo <path>] [--prd <path>] [--external-pr <M|URL>] [--allow-plan-bootstrap] [--offline]
+# 2. 启动工作位（--sandbox / --worktree / --planning / --delivery plan-only / --adopt-dirty / --use-current-workspace / --with-orient）、晋升、同步与并行队列
+node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <id> --slug <slug> [--case <1..5>] [--sandbox] [--worktree] [--write-scope a,b] [--agent <id>] [--base <branch>] [--planning] [--delivery <impl|plan-only>] [--with-orient] [--adopt-dirty] [--use-current-workspace] [--issue <N|URL>] [--slice <key>] [--create-issue --title "<标题>"] [--no-issue --reason "<原因>"] [--spec <path>] [--todo <path>] [--prd <path>] [--external-pr <M|URL>] [--allow-plan-bootstrap] [--offline]
 node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task <id> [--issue <N|URL>] [--todo <path>] [--no-issue --reason "<原因>"] [--conflicts-tdd] [--json]
 node ".agents/skills/dev-flow/scripts/flow.mjs" sync [--task <id>] [--onto <branch>]
 node ".agents/skills/dev-flow/scripts/flow.mjs" batch <plan|check-disjoint|merge-queue|resume-session> [--tasks <a,b>] [--enqueue <id>] [--handoff]
 node ".agents/skills/dev-flow/scripts/flow.mjs" abort [--task <id>] [--confirm] [--allow-outbound <路径>]
 
-# 3. 实施者探索 / 认领 / 释放 / 归档锁与内环/外环分层实证
+# 3. 实施者探索 / 认领 / 释放 / 归档锁、执行期护栏与内环/外环分层实证
 node ".agents/skills/dev-flow/scripts/flow.mjs" explore [--task <id>] [--mode <mode>] [--agent <id>] [--focus <dir>]
-node ".agents/skills/dev-flow/scripts/flow.mjs" claim [--agent <id>] [--issue <N|URL>] [--takeover --reason "<接管原因>"] [--offline]
+node ".agents/skills/dev-flow/scripts/flow.mjs" claim [--agent <id>] [--issue <N|URL>] [--slice <key>] [--with-orient] [--takeover --reason "<接管原因>"] [--offline]
 node ".agents/skills/dev-flow/scripts/flow.mjs" release [--task <id>] [--reason "<释放原因>"]
 node ".agents/skills/dev-flow/scripts/flow.mjs" finalize [--note <text> | --note-file <path>] [--strict-sync] [--include-master-prd]
-node ".agents/skills/dev-flow/scripts/flow.mjs" verify --mode quick|smoke|full|gate [--target <file>] [--inner] [--e2e-evidence "<观察>"] [--visual-evidence "<视觉>"] [--artifact <path>]... [--visual-checked] [--visual-blocked-reason "<原因>"]
+node ".agents/skills/dev-flow/scripts/flow.mjs" verify --mode quick|smoke|full|gate [--target <file>] [--inner] [--e2e-evidence "<观察>"] [--visual-evidence "<视觉>"] [--artifact <path>]... [--visual-checked] [--visual-blocked-reason "<原因>"] [--surface-blocked-reason "<原因>"]
+node ".agents/skills/dev-flow/scripts/flow.mjs" guard --stage <pre-write|pre-commit|pre-push|stop-check> [--file <path>] [--once-per-head] [--json]
+node ".agents/skills/pf-run.mjs" guard --stage <pre-write|pre-commit|pre-push|stop-check> [--file <path>] [--json]
 
-# 4. 实施者提审 -> 移交 dev-review -> 返工 -> 审查者合入 -> 确认清理
+# 4. 实施者一键幂等交付（ship）或分步提审（submit）-> 移交 dev-review -> 返工 -> 审查者合入 -> 确认清理
+node ".agents/skills/dev-flow/scripts/flow.mjs" ship --agent <id> [--mode full|gate] [--message "<提交说明>"] [--note <text> | --note-file <path>] [--e2e-evidence "<观察>"] [--surface-blocked-reason "<原因>"] [--draft] [--offline]
 node ".agents/skills/dev-flow/scripts/flow.mjs" submit --agent <id> [--note <text> | --note-file <path>] [--host-mode <multi-agent|single-session>] [--human-approved] [--draft] [--new-pr] [--offline] [--reset-review-slot]
 node ".agents/skills/dev-flow/scripts/flow.mjs" rework [--reopen --reason "<原因>"] [--rebut "<findingId>: <reason>"]
 node ".agents/skills/dev-flow/scripts/flow.mjs" merge [--agent <reviewerId> | --reviewer-id <id>] [--method merge|squash|rebase] [--note <text> | --note-file <path>] [--human-approved] [--reason "<原因>"]

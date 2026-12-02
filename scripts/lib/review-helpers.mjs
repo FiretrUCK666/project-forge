@@ -262,7 +262,7 @@ const GOVERNANCE_PRD_TITLE_RE = /(?:项目治理|全仓治理|规范化|标准�
 const ARTIFACT_COVERAGE_TOKENS = Object.freeze({
   'pre-backup': ['pre-backup', 'backup', '快照', '.zip'],
   'git-baseline': ['git-baseline', '.gitattributes', '.gitignore', 'git 基线', '版本库'],
-  'git-hooks': ['git-hooks', '.githooks', 'pre-push', '--with-hooks'],
+  'git-hooks': ['git-hooks', '.githooks', 'pre-push', 'pre-commit', '--with-hooks'],
   'kit-skills': ['kit-skills', '.agents/skills', '技能套件', 'equip'],
   'docs-tdd': ['docs-tdd', 'tdd.md', 'docs/tdd', '技术设计'],
   'agents-contract': ['agents-contract', 'agents.md', '工程契约', '项目契约', 'compose-agents'],

@@ -16,7 +16,8 @@ import {
 import { readBlobBatch } from '../../lib/git-fast-objects.mjs'
 import { collectGateReceiptKey, hasReusableGateCheck } from '../../lib/gate-receipt.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
-import { readDecisions } from '../../lib/profile.mjs'
+import { readDecisions, resolveEffectiveMaxFileLines } from '../../lib/profile.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { MAX_ANALYZE_FILE_BYTES, measureFileMetricsStreaming } from '../../lib/static-analyzer.mjs'
 import {
   CODE_EXT_RE, TEST_FILE_RE, buildLexedViews, checkProcessArtifactFilename, countEffectiveSourceLines,
@@ -370,11 +371,25 @@ async function prepareHygieneContext(workRoot, mainRoot, isGit, files, devProfil
   const changedCodeRels = (isGit && changedSet)
     ? files.filter((f) => CODE_EXT_RE.test(f.name) && changedSet.has(f.rel) && !isTestOrFixtureFile(f.rel)).map((f) => f.rel)
     : []
+  const adapter = resolveRepoAdapter(workRoot, { changedFiles: changedSet ? [...changedSet] : [] })
+  const maxLinesPolicy = resolveEffectiveMaxFileLines(adapter?.hasAdapterJson ? adapter : devProfile, GOD_FILE_WARN_LINES)
+  const nativeDelegation = {
+    delegatedToNative: (adapter?.nativeCheckers?.length ?? 0) > 0,
+    nativeCheckers: adapter?.nativeCheckers ?? [],
+  }
   const headBlobMap = changedCodeRels.length > 0 ? await readBlobBatch(workRoot, 'HEAD', changedCodeRels) : new Map()
   return {
     changedSet, reusedHygiene, reusedArch, homeRe, gitAttributesText, agentsText, decisions, trackedSet, forgeHooksConfig,
+    maxLinesPolicy, nativeDelegation,
     headBlobMap, oversizedNonExemptFiles: [], pendingRatchetFiles: [], codeRelList: [],
   }
+}
+
+/** 查询目标仓在 `dev-govern` 中配置的原生校验器委托清单（优先于自研静态兜底）。 */
+export function resolveGovernNativeDelegation(workRoot, changedFiles = []) {
+  const adapter = resolveRepoAdapter(workRoot, { changedFiles })
+  const checkers = Array.isArray(adapter?.nativeCheckers) ? adapter.nativeCheckers : []
+  return { delegatedToNative: checkers.length > 0, nativeCheckers: checkers }
 }
 
 function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLines) {
@@ -425,25 +440,28 @@ function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLine
     const lines = getLines() ?? []
     const lineCount = info.truncatedAnalysis ? info.lineCount : countEffectiveSourceLines(info.text, f.rel)
     const skipFixtureHygiene = isTestOrFixtureFile(f.rel)
+    const maxLinesCfg = ctx.maxLinesPolicy ?? { disabled: false, lineCap: GOD_FILE_WARN_LINES, highCap: GOD_FILE_HIGH_LINES }
+    const effWarnLines = maxLinesCfg.lineCap ?? GOD_FILE_WARN_LINES
+    const effHighLines = maxLinesCfg.highCap ?? GOD_FILE_HIGH_LINES
     const structCheck = evaluateFileHygiene({
       fileRel: f.rel, lines, fullText: info.text, fullLineCount: lineCount,
-      warnLines: GOD_FILE_WARN_LINES, highLines: GOD_FILE_HIGH_LINES,
+      warnLines: effWarnLines, highLines: effHighLines,
       skipFixtureCheck: true, gitAttributesText: ctx.gitAttributesText, agentsText: ctx.agentsText,
       forgeHooksConfig: ctx.forgeHooksConfig, truncatedAnalysis: Boolean(info.truncatedAnalysis),
     })
-    if (!isTestOrFixtureFile(f.rel) && !f.name.endsWith('.min.js') && lineCount > GOD_FILE_WARN_LINES) {
+    if (!maxLinesCfg.disabled && !isTestOrFixtureFile(f.rel) && !f.name.endsWith('.min.js') && lineCount > effWarnLines) {
       if (structCheck.godFile && !structCheck.oversizedExempt?.exempt) {
         if (ctx.changedSet && ctx.changedSet.has(f.rel) && isGit) {
           ctx.pendingRatchetFiles.push({ rel: f.rel, lineCount, truncatedAnalysis: Boolean(info.truncatedAnalysis) })
         } else {
-          const isHigh = lineCount > GOD_FILE_HIGH_LINES
+          const isHigh = lineCount > effHighLines
           ctx.oversizedNonExemptFiles.push({ rel: f.rel, lines: lineCount })
           addFinding(findings, {
             id: `hygiene.god-file.${f.rel}`,
             category: 'hygiene',
             severity: isHigh ? 'high' : 'medium',
             file: f.rel,
-            title: `Oversized source file (${lineCount} lines > ${isHigh ? GOD_FILE_HIGH_LINES : GOD_FILE_WARN_LINES}): ${f.rel}`,
+            title: `Oversized source file (${lineCount} lines > ${isHigh ? effHighLines : effWarnLines}): ${f.rel}`,
             detail: info.truncatedAnalysis ? `Truncated lexical analysis at first ${info.analyzedBytes}B; exact streaming line count: ${lineCount}.` : '',
             action: 'Split cohesive responsibilities into smaller focused modules rather than expanding a god file.',
             truncatedAnalysis: Boolean(info.truncatedAnalysis),
@@ -505,19 +523,22 @@ async function finalizeHygieneRepoLevel(workRoot, mainRoot, isGit, defaultBranch
     const ratchetBlobMap = cmpRef === 'HEAD'
       ? headBlobMap
       : await readBlobBatch(workRoot, cmpRef, pendingRatchetFiles.map((x) => x.rel))
+    const maxLinesCfg = ctx.maxLinesPolicy ?? { disabled: false, lineCap: GOD_FILE_WARN_LINES, highCap: GOD_FILE_HIGH_LINES }
+    const effWarnLines = maxLinesCfg.lineCap ?? GOD_FILE_WARN_LINES
+    const effHighLines = maxLinesCfg.highCap ?? GOD_FILE_HIGH_LINES
     for (const item of pendingRatchetFiles) {
       const baseText = ratchetBlobMap.get(item.rel) ?? null
       const baseLineCount = baseText ? countEffectiveSourceLines(baseText, item.rel) : 0
-      const ratchetPass = Boolean(baseText && baseLineCount > GOD_FILE_WARN_LINES && (item.lineCount - baseLineCount) <= 80)
+      const ratchetPass = maxLinesCfg.disabled || Boolean(baseText && baseLineCount > effWarnLines && (item.lineCount - baseLineCount) <= 80)
       if (!ratchetPass) {
-        const isHigh = item.lineCount > GOD_FILE_HIGH_LINES
+        const isHigh = item.lineCount > effHighLines
         oversizedNonExemptFiles.push({ rel: item.rel, lines: item.lineCount })
         addFinding(findings, {
           id: `hygiene.god-file.${item.rel}`,
           category: 'hygiene',
           severity: isHigh ? 'high' : 'medium',
           file: item.rel,
-          title: `Oversized source file (${item.lineCount} lines > ${isHigh ? GOD_FILE_HIGH_LINES : GOD_FILE_WARN_LINES}): ${item.rel}`,
+          title: `Oversized source file (${item.lineCount} lines > ${isHigh ? effHighLines : effWarnLines}): ${item.rel}`,
           action: 'Split cohesive responsibilities into smaller focused modules rather than expanding a god file.',
           truncatedAnalysis: Boolean(item.truncatedAnalysis),
         })

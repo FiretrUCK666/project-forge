@@ -17,13 +17,13 @@ import { posixPath, readTextSafe } from '../../lib/git.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from '../../lib/master-criteria-sync.mjs'
 import { appendFallbackCriteriaFromTask, extractCriteriaFromBodyText } from '../../lib/plan-sync.mjs'
-import { hasHumanMergeAuthority as checkHumanMergeAuthority, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
+import { hasHumanMergeAuthority as checkHumanMergeAuthority, resolveAuthoritativeTddPath, resolveEffectiveMaxFileLines } from '../../lib/profile.mjs'
 import {
   CODE_EXT_RE, GATE_WORKFLOW_FILE_RE, LOCKFILE_NAMES, TEST_FILE_RE,
-  classifyDoorType, countTextLines, detectGateWeakeningInEntry, evaluateArchRules, evaluateFileHygiene,
+  classifyDoorType, countEffectiveSourceLines, detectGateWeakeningInEntry, evaluateArchRules, evaluateFileHygiene,
   isLegalArchiveMove, isTestOrFixtureFile, isUiVisualFile, matchGlob, splitDiffByFile, summarizeHunkChanges,
 } from '../../lib/static-gates.mjs'
-import { EXTRA_CI_FILE_RE, hasValidE2eObservationOnHead } from '../../lib/workflow-policy.mjs'
+import { EXTRA_CI_FILE_RE, hasValidE2eObservationOnHead, isOneWayBoundaryFile } from '../../lib/workflow-policy.mjs'
 import { formatReviewContextLines } from './review-context.mjs'
 
 const EXPORT_API_RE = /^\s*(?:export\s+(?:default\s+|async\s+)?(?:function|const|let|var|class|type|interface|enum|\{)|module\.exports\b|exports\.[A-Za-z0-9_]+\s*=|pub\s+(?:fn|struct|enum|trait|mod|type)\s+|func\s+[A-Z]|def\s+[a-zA-Z][a-zA-Z0-9_]*\s*\()/
@@ -412,7 +412,9 @@ export function assessStructuralGate({ reviewRoot, mainRoot = reviewRoot, diff, 
     const mv = parity?.mermaidViolations ?? []
     return { status: mv.length > 0 ? 'warn' : 'clean', tombstoneComments, excuseSuppressions, archViolations: [], godFiles, mermaidViolations: mv, reusedGateReceipt: true }
   }
-  const lineCap = typeof devProfile?.['max-file-lines'] === 'number' && devProfile['max-file-lines'] > 0 ? devProfile['max-file-lines'] : 800
+  const maxLinesPolicy = resolveEffectiveMaxFileLines(devProfile)
+  const lineCap = maxLinesPolicy.lineCap ?? 800
+  const highCap = maxLinesPolicy.highCap ?? 1500
   for (const entry of allEntries) {
     const f = entry.file
     if (entry.status === 'D' || !CODE_EXT_RE.test(f)) continue
@@ -422,15 +424,15 @@ export function assessStructuralGate({ reviewRoot, mainRoot = reviewRoot, diff, 
     const added = entry.status === '?' ? (readTextSafe(join(reviewRoot, f))?.split('\n') ?? []) : parsedChunk.added
     const hunks = parsedChunk ? parsedChunk.hunks : null
     const fullText = !isTestOrFixtureFile(f) ? readTextSafe(join(reviewRoot, f), 2 * 1024 * 1024) : undefined
-    const fullLineCount = fullText ? countTextLines(fullText) : 0
+    const fullLineCount = fullText ? countEffectiveSourceLines(fullText, f) : 0
     const hy = evaluateFileHygiene({
       fileRel: f, lines: added, hunks, fullText, fullLineCount,
-      warnLines: lineCap, highLines: 1500, gitAttributesText, agentsText, forgeHooksConfig,
+      warnLines: lineCap, highLines: highCap, gitAttributesText, agentsText, forgeHooksConfig,
     })
 
     for (const tc of hy.tombstoneComments) tombstoneComments.push({ file: f, line: tc.line, excerpt: tc.excerpt, hint: 'Remove historical evolution commentary; comments should describe current invariants only.' })
     for (const ex of hy.excuseSuppressions) excuseSuppressions.push({ file: f, line: ex.line, excerpt: ex.excerpt, hint: 'Fix the underlying type/lint/architecture issue rather than silencing checks with suppression pragmas or workaround markers.' })
-    if (hy.godFile && !hy.oversizedExempt?.exempt) {
+    if (!maxLinesPolicy.disabled && hy.godFile && !hy.oversizedExempt?.exempt) {
       godFiles.push({ file: f, lines: hy.godFile.lines, severity: hy.godFile.severity, hint: `File exceeds ${lineCap} lines (${hy.godFile.lines}); extract cohesive modules instead of expanding a god file.` })
     }
   }
@@ -448,6 +450,8 @@ export function assessStructuralGate({ reviewRoot, mainRoot = reviewRoot, diff, 
     mermaidViolations,
   }
 }
+
+export { evaluateReviewLensPlan } from '../../lib/review-stagnation.mjs'
 
 export function assessDoor({ reviewRoot, mainRoot, diff, devProfile, hrHits, parity, task, gateWeakenedHits }) {
   const deterministicHits = gateWeakenedHits.filter((h) => h.severity !== 'advisory')
@@ -486,19 +490,14 @@ export function assessDoor({ reviewRoot, mainRoot, diff, devProfile, hrHits, par
     const base = f.split('/').pop()?.toLowerCase() ?? ''
     if (GATE_WORKFLOW_FILE_RE.test(f) || EXTRA_CI_FILE_RE.test(f) || f.startsWith('.husky/') || f.startsWith('.githooks/') || f.startsWith('.agents/skills/')) {
       untrustedSurface = true
-      if (!oneWayReasons.includes('Modifies CI workflow, git hook, or agent skill entrypoint')) {
-        oneWayReasons.push('Modifies CI workflow, git hook, or agent skill entrypoint')
-      }
     }
-    if (base === 'package.json' || base === '.gitattributes' || LOCKFILE_NAMES.has(base) || base === 'releasing.md') {
-      if (!oneWayReasons.includes('Modifies packaging, lockfile, or release contract boundary')) {
-        oneWayReasons.push('Modifies packaging, lockfile, or release contract boundary')
-      }
-    }
-    if (/(?:^|\/)(?:migrations?|schema|auth|rbac|acl|security|secrets?)(?:\/|\.)/i.test(f)) {
-      if (!oneWayReasons.includes('Modifies schema/migration or security/auth boundary')) {
-        oneWayReasons.push('Modifies schema/migration or security/auth boundary')
-      }
+    if (!isExemptArchive(f) && (isOneWayBoundaryFile(f, { repoRoot: reviewRoot }) || base === 'releasing.md')) {
+      const reason = (GATE_WORKFLOW_FILE_RE.test(f) || EXTRA_CI_FILE_RE.test(f) || f.startsWith('.husky/') || f.startsWith('.githooks/') || f.startsWith('.agents/skills/') || f.startsWith('.project-forge/'))
+        ? 'Modifies CI workflow, git hook, policy adapter, or agent skill entrypoint'
+        : (base === 'package.json' || base === '.gitattributes' || LOCKFILE_NAMES.has(base) || base === 'releasing.md')
+            ? 'Modifies packaging, lockfile, or release contract boundary'
+            : 'Modifies schema/migration or security/auth one-way boundary'
+      if (!oneWayReasons.includes(reason)) oneWayReasons.push(reason)
     }
     if (!isExemptArchive(f) && doNotEdit.some((pat) => matchGlob(f, pat))) {
       if (!oneWayReasons.includes('Modifies path listed in do-not-edit')) {

@@ -36,9 +36,11 @@
  *
  * 两种都是合规流，判据只有一条：**这份规划的错，撤得回来吗**。
  */
+import { EXIT } from './exit-codes.mjs'
 import { scanLines } from './markdown-scan.mjs'
 
 export const PLAN_MODES = Object.freeze(['interactive', 'autonomous'])
+export const DECISION_KINDS = Object.freeze(['business', 'technical'])
 
 /** Frontmatter 历史兼容字段名（新文档不再写入，仅用于旧文档兼容读与非法枚举拦截）。 */
 export const PLAN_MODE_FIELD = 'plan_mode'
@@ -240,4 +242,142 @@ export function pendingDecisionErrors(rawText) {
     fixHint: '每条要么写「已定：…」给出结论，要么删掉它。只写「建议：…」不算拍板——'
       + '建议是提给谁看的，不是谁拍的板。',
   }]
+}
+
+const TABLE_SEP_CELL_RE = /^:?-{2,}:?$/
+const KIND_COL_RE = /^(?:kind|类型|性质|分类|决策类型|decision\s*kind)$/i
+const TOPIC_COL_RE = /^(?:决策|决定|事项|问题|议题|取舍|decision|item|topic|question)$/i
+const CONCLUSION_COL_RE = /^(?:结论|方案|选择|结果|answer|conclusion|resolution|choice|decision)$/i
+const SOURCE_COL_RE = /^(?:依据|来源|拍板人|出处|source|basis|evidence|origin|owner)$/i
+const HUMAN_BASIS_RE = /(?:(?:#\d+)|(?:issue\s*#?\d+)|(?:人类|用户已定|用户确认|维护者已定|产品已定|人工拍板|preinit|authgrant|human[- ]?approved|confirmed\s+by\s+(?:user|human)))/i
+
+function splitMdTableRow(line) {
+  const trimmed = String(line ?? '').trim()
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return null
+  return trimmed.slice(1, -1).split('|').map((c) => c.trim())
+}
+
+function isTableSeparatorRow(cells) {
+  return Array.isArray(cells) && cells.length >= 2 && cells.every((c) => TABLE_SEP_CELL_RE.test(c))
+}
+
+function normalizeDecisionKind(raw) {
+  const clean = String(raw ?? '').replace(/`/g, '').trim().toLowerCase()
+  if (clean === 'technical' || clean === 'tech' || clean === '技术') return 'technical'
+  // 保守默认 business：缺失或未知枚举绝不允许 AI 静默降级为纯技术决策
+  return 'business'
+}
+
+/**
+ * 解析规划文档中的结构化决策表（支持 `kind: business | technical` 列，缺省保守归一为 `business`）。
+ */
+export function parseStructuredDecisionTable(rawText) {
+  const scanned = scanLines(String(rawText ?? '').replace(/\r\n/g, '\n'))
+  const rows = []
+  for (let i = 0; i < scanned.length - 2; i += 1) {
+    if (scanned[i].inFence) continue
+    const headerCells = splitMdTableRow(scanned[i].line)
+    if (!headerCells || headerCells.length < 2) continue
+    const sepCells = splitMdTableRow(scanned[i + 1].line)
+    if (!isTableSeparatorRow(sepCells) || sepCells.length !== headerCells.length) continue
+
+    const kindIdx = headerCells.findIndex((c) => KIND_COL_RE.test(c.replace(/`/g, '').trim()))
+    const topicIdx = headerCells.findIndex((c) => TOPIC_COL_RE.test(c.replace(/`/g, '').trim()))
+    if (kindIdx < 0) continue
+    const conclusionIdx = headerCells.findIndex((c, idx) => idx !== kindIdx && idx !== topicIdx && CONCLUSION_COL_RE.test(c.replace(/`/g, '').trim()))
+    const sourceIdx = headerCells.findIndex((c, idx) => idx !== kindIdx && SOURCE_COL_RE.test(c.replace(/`/g, '').trim()))
+
+    for (let r = i + 2; r < scanned.length; r += 1) {
+      if (scanned[r].inFence) break
+      const cells = splitMdTableRow(scanned[r].line)
+      if (!cells || cells.length !== headerCells.length) break
+      const rawKind = cells[kindIdx] ?? ''
+      const kind = normalizeDecisionKind(rawKind)
+      const topic = topicIdx >= 0 ? cells[topicIdx] : (cells[0] ?? '')
+      const conclusion = conclusionIdx >= 0 ? cells[conclusionIdx] : (cells[1] ?? '')
+      const source = sourceIdx >= 0 ? cells[sourceIdx] : ''
+      if (!topic && !conclusion) continue
+      rows.push({
+        line: r + 1,
+        topic: topic.replace(/`/g, '').trim(),
+        conclusion: conclusion.replace(/`/g, '').trim(),
+        source: source.replace(/`/g, '').trim(),
+        rawKind: rawKind.replace(/`/g, '').trim(),
+        kind,
+        defaultedToBusiness: !rawKind.replace(/`/g, '').trim() || !/^(?:business|technical|tech|业务|技术)$/i.test(rawKind.replace(/`/g, '').trim()),
+      })
+    }
+  }
+  return rows
+}
+
+function extractMatchTokens(text) {
+  return [...new Set(
+    String(text ?? '')
+      .toLowerCase()
+      .split(/[\s,，。；;:：/()（）[\]`'"|]+/)
+      .filter((t) => t.length >= 2),
+  )]
+}
+
+/**
+ * Critic 反核结构化决策表中的 `kind: business` 项：
+ *   - `kind: technical` 直接放行；
+ *   - `kind: business`（含缺省保守归类的项）必须在原 Issue 正文、已消解 `preInit.openQuestions`、
+ *     显式人类拍板来源或有效 `authGrant` 中有可验证依据，禁止 AI 擅自拍板业务决策。
+ */
+export function verifyBusinessDecisionsAgainstContext({
+  docText = '',
+  issueBody = '',
+  preInitOpenQuestions = [],
+  authGrant = null,
+} = {}) {
+  const rows = parseStructuredDecisionTable(docText)
+  if (rows.length === 0) return { ok: true, blocked: false, rows, unverified: [] }
+
+  const issueNorm = String(issueBody ?? '').toLowerCase()
+  const resolvedPreInitTexts = (Array.isArray(preInitOpenQuestions) ? preInitOpenQuestions : [])
+    .filter((q) => {
+      if (!q || typeof q !== 'object') return false
+      const st = String(q.status ?? '').toLowerCase()
+      return st === 'resolved' || st === 'decided' || Boolean(String(q.answer ?? q.resolution ?? q.decision ?? '').trim())
+    })
+    .map((q) => `${q.question ?? q.topic ?? ''} ${q.answer ?? q.resolution ?? q.decision ?? ''}`.toLowerCase())
+  const authText = authGrant && typeof authGrant === 'object'
+    ? `${authGrant.userQuote ?? ''} ${authGrant.scope ?? ''} ${authGrant.oobRef ?? ''}`.toLowerCase()
+    : ''
+  const contextCorpus = [issueNorm, ...resolvedPreInitTexts, authText].filter(Boolean).join('\n')
+
+  const unverified = []
+  for (const row of rows) {
+    if (row.kind === 'technical') continue
+    const explicitHumanRef = HUMAN_BASIS_RE.test(`${row.source} ${row.conclusion}`)
+    if (explicitHumanRef) {
+      // 若标注来源为 Issue/preInit 且传入了原文，则进一步反核原文中确实提及该业务主题或结论
+      const tokens = extractMatchTokens(`${row.topic} ${row.conclusion}`)
+      const hasContextCheck = Boolean(issueNorm || resolvedPreInitTexts.length > 0)
+      if (!hasContextCheck || tokens.some((tok) => contextCorpus.includes(tok))) continue
+    }
+    const tokens = extractMatchTokens(`${row.topic} ${row.conclusion}`)
+    const matchedInContext = Boolean(contextCorpus) && tokens.some((tok) => contextCorpus.includes(tok))
+    if (matchedInContext) continue
+    unverified.push({
+      line: row.line,
+      topic: row.topic,
+      kind: row.kind,
+      source: row.source || '(空)',
+      reason: `L${row.line}「${row.topic}」为 business 决策，但原 Issue 正文与已消解 preInit.openQuestions 均无对应人类拍板依据`,
+    })
+  }
+
+  if (unverified.length === 0) return { ok: true, blocked: false, rows, unverified: [] }
+  return {
+    ok: false,
+    blocked: true,
+    code: 'BLOCKED_UNVERIFIED_BUSINESS_DECISION',
+    exitCode: EXIT.FACT,
+    rows,
+    unverified,
+    reason: `BLOCKED_UNVERIFIED_BUSINESS_DECISION: 发现 ${unverified.length} 条未经原 Issue 或 preInit.openQuestions 实证的人类拍板 business 决策（${unverified.slice(0, 3).map((u) => u.topic).join('、')}），请交人类确认或附明确依据。`,
+  }
 }

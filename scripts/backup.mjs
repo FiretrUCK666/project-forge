@@ -26,7 +26,7 @@ import { flushAndExit, isMainModule, posixPath, readJsonSafe } from './lib/text.
 import { withFileLockSync } from '../kit/skills/lib/exec.mjs'
 import { resolveCommonGitDir } from '../kit/skills/lib/git-index-fast.mjs'
 import { recordStepStateSafe } from '../kit/skills/lib/session-state.mjs'
-import { ZIP32_MAX_BYTES, ZIP32_MAX_ENTRIES, readZip, writeZip } from './zip.mjs'
+import { ZIP32_MAX_BYTES, ZIP32_MAX_ENTRIES, readZip, writeZip } from '../kit/skills/lib/snapshot-zip.mjs'
 
 export { packTar, truncateUtf8Bytes, unpackTar }
 

@@ -22,7 +22,8 @@ import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { readBlobBatch } from '../../lib/git-fast-objects.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
-import { parseDevProfile } from '../../lib/profile.mjs'
+import { parseDevProfile, resolveEffectiveMaxFileLines } from '../../lib/profile.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import {
   classifyTestFileTier, detectOptionalNativeCheckers, detectTestTierMetadata,
 } from '../../lib/profile-sniffer.mjs'
@@ -47,7 +48,7 @@ import {
 import { reconcileWorktreeDeps } from '../../lib/worktree-dep-pool.mjs'
 import {
   collectChangedEntries, collectSiblingReuseHints, formatEditGateText, isUnmodifiedManagedSkillFile,
-  loadManagedSkillManifestHashes, normalizeRelFile, resolveCompareBaseSha, runOptionalNativeChecks,
+  loadManagedSkillManifestHashes, mergeAdapterNativeCheckers, normalizeRelFile, resolveCompareBaseSha, runOptionalNativeChecks,
 } from './edit-gate-scope.mjs'
 
 export { EXIT }
@@ -234,7 +235,7 @@ export async function runEditGate(opts = {}) {
     }
   }
 
-  const nativeCheckers = detectOptionalNativeCheckers(workTreeRoot)
+  const nativeCheckers = mergeAdapterNativeCheckers(workTreeRoot, detectOptionalNativeCheckers(workTreeRoot), checkedFiles)
   const findSiblingsFor = (hints, rel) => {
     const d = posixPath(dirname(rel))
     return hints.find((h) => h.dir === (d === '.' ? '.' : d))?.siblings ?? []
@@ -311,9 +312,12 @@ export async function runEditGate(opts = {}) {
     diffChunks = splitDiffByFile(diffRes.stdout.toString('utf8').replace(/\r\n/g, '\n'))
   }
 
-  const rawMaxFileLines = devProfile['max-file-lines']
-  const lineCap = typeof rawMaxFileLines === 'number' && rawMaxFileLines > 0 ? rawMaxFileLines : 800
-  const lineCapDisabled = rawMaxFileLines === null
+  const adapterForCap = resolveRepoAdapter(workTreeRoot, { changedFiles: checkedFiles })
+  const maxLinesPolicy = resolveEffectiveMaxFileLines(
+    adapterForCap?.hasAdapterJson ? adapterForCap : devProfile,
+  )
+  const lineCapDisabled = maxLinesPolicy.disabled
+  const lineCap = maxLinesPolicy.lineCap ?? 800
   const nearCap = Math.min(NEAR_LIMIT_LINES, Math.max(1, lineCap - 70))
 
   for (const entry of dedupEntries) {

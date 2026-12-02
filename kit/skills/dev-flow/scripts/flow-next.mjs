@@ -596,8 +596,8 @@ export async function handleNext(opts, roots) {
   return { exitCode: EXIT.OK, payload }
 }
 
-/** 拉取式实时定向入口：`flow.mjs orient [--task id] [--role r] [--json]`（零缓存纯函数投影）。 */
-export async function handleOrient(opts, roots) {
+/** 纯函数构造定向信封（无 stdout 副作用，供 `handleOrient` 与 `flow start --with-orient` 共用）。 */
+export async function buildOrientEnvelope(opts, roots) {
   const rawRole = opts.role !== undefined ? String(opts.role) : 'implementer'
   const canonRole = normalizeOrientRole(rawRole)
   if (!canonRole) {
@@ -608,9 +608,7 @@ export async function handleOrient(opts, roots) {
       requiredSkill: 'dev-flow',
       exitCode: EXIT.USAGE,
     })
-    if (opts.json) process.stdout.write(`${JSON.stringify(err, null, 2)}\n`)
-    process.stderr.write(err.text)
-    return { exitCode: err.exitCode }
+    return { ok: false, exitCode: err.exitCode, error: err, payload: null }
   }
 
   let selectedTask = null
@@ -701,7 +699,18 @@ export async function handleOrient(opts, roots) {
       commitsBehindBase,
     })
   }
-  if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-  else process.stdout.write(payload.text)
-  return { exitCode: EXIT.OK, payload }
+  return { ok: true, exitCode: EXIT.OK, payload }
+}
+
+/** 拉取式实时定向入口：`flow.mjs orient [--task id] [--role r] [--json]`（零缓存纯函数投影）。 */
+export async function handleOrient(opts, roots) {
+  const res = await buildOrientEnvelope(opts, roots)
+  if (!res.ok) {
+    if (opts.json) process.stdout.write(`${JSON.stringify(res.error, null, 2)}\n`)
+    process.stderr.write(res.error.text)
+    return { exitCode: res.exitCode }
+  }
+  if (opts.json) process.stdout.write(`${JSON.stringify(res.payload, null, 2)}\n`)
+  else process.stdout.write(res.payload.text)
+  return { exitCode: EXIT.OK, payload: res.payload }
 }

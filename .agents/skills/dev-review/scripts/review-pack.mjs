@@ -36,7 +36,7 @@ import {
 } from './review-diff.mjs'
 import {
   assessBehavioralGate, assessDoor, assessStructuralGate, buildPackNextSteps, checkDocCodeParity,
-  collectGateWeakeningHits, collectHighRiskHits, formatPackText, parseAcceptanceCriteria,
+  collectGateWeakeningHits, collectHighRiskHits, evaluateReviewLensPlan, formatPackText, parseAcceptanceCriteria,
 } from './review-gates.mjs'
 import {
   checkDirtyFaultResidueBeforeSync, computeEmpiricalRequirements, computeWorkspaceFingerprint,
@@ -62,13 +62,13 @@ export const REVIEW_PACK_COMMAND_SPEC = defineCommandSpec({
   booleanFlags: [
     'local', 'staged', 'untrusted-scan', 'human-approved-exec', 'override-intake',
     'human-approved', 'include-diff', 'visual-checked',
-    'reset-review-slot', 'enforce-gates', 'no-enforce-gates', 'escalate', 'no-escalate',
+    'reset-review-slot', 'reset-stagnation', 'enforce-gates', 'no-enforce-gates', 'escalate', 'no-escalate',
   ],
   valueFlags: [
     'worktree', 'base', 'head', 'task', 'pr', 'external-pr', 'issue', 'round',
     'review-token', 'phase',
     'verdict', 'reviewer-id', 'implementer-id', 'fault-injection', 'criteria-status',
-    'summary', 'note', 'note-file', 'comment', 'reason', 'e2e-evidence', 'visual-evidence', 'visual-blocked-reason', 'agent', 'evidence',
+    'summary', 'note', 'note-file', 'comment', 'reason', 'hypothesis', 'e2e-evidence', 'visual-evidence', 'visual-blocked-reason', 'surface-blocked-reason', 'agent', 'evidence',
     'input-file', 'input',
   ],
   multiFlags: ['cmd', 'artifact', 'must-fix', 'should-fix', 'pre-existing', 'disposition', 'rebut-accepted', 'resolved'],
@@ -109,7 +109,7 @@ export const REVIEW_PACK_COMMAND_SPEC = defineCommandSpec({
     '  [--implementer-id <id>] [--must-fix <textOrJson>...] [--should-fix <text>...]',
     '  [--pre-existing <text>...] [--disposition "<idOrFp>:<outcome>"...]',
     '  [--rebut-accepted <idOrFp>...] [--resolved <idOrFp>...] [--fault-injection <text>] [--summary <text>] [--note <text> | --note-file <path>] [--comment <text>]',
-    '  [--enforce-gates] [--no-enforce-gates] [--evidence <text>] [--artifact <path>]... [--e2e-evidence <text>] [--visual-blocked-reason <text>] [--visual-checked] [--visual-evidence <text>] [--no-escalate --reason <text>] [--human-approved] [--reason <text>]',
+    '  [--enforce-gates] [--no-enforce-gates] [--evidence <text>] [--artifact <path>]... [--e2e-evidence <text>] [--visual-blocked-reason <text>] [--surface-blocked-reason <text>] [--visual-checked] [--visual-evidence <text>] [--no-escalate --reason <text>] [--human-approved] [--reset-stagnation --hypothesis <text>] [--reason <text>]',
     '',
     `Exit Codes: 0=ok, 1=error, 2=usage, ${EXIT.FACT}=BLOCKED_EMPIRICAL_FIRST/DIRTY_RESIDUE/UNTRUSTED_HAZARD, ${EXIT.HUMAN}=STOP_LOSS_ESCALATE`,
   ],
@@ -380,6 +380,9 @@ async function main(argv = process.argv.slice(2)) {
     return emitBlock('INVALID_INPUT_PAYLOAD', { opts, reason: err.message }).exitCode
   }
   opts.humanApprovedExec = Boolean(opts['human-approved-exec'])
+  if (opts['surface-blocked-reason'] && !opts['visual-blocked-reason']) {
+    opts['visual-blocked-reason'] = opts['surface-blocked-reason']
+  }
   const startDir = opts.worktree ? resolve(String(opts.worktree)) : cli.targetDir
   const roots = await resolveRepoRoots(startDir)
   if (!roots.isGit) {
@@ -535,6 +538,7 @@ async function main(argv = process.argv.slice(2)) {
     const doorAssessment = assessDoor({
       reviewRoot, mainRoot, diff, devProfile: effectiveProfile, hrHits, parity, task, gateWeakenedHits,
     })
+    const lensPlan = evaluateReviewLensPlan({ diff, task, hrHits, doorAssessment })
 
     let headMismatchWarning = ''
     if (task) {
@@ -709,6 +713,7 @@ async function main(argv = process.argv.slice(2)) {
       behavioralGate,
       structuralGate,
       doorAssessment,
+      lensPlan,
       reviewContext: reviewContextRest,
       contextBrief: contextBrief ?? null,
       concurrencyRadar,

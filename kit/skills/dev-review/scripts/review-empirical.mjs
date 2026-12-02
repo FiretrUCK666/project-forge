@@ -6,7 +6,8 @@
  */
 
 import { printNextStep } from '../../lib/cli.mjs'
-import { computeWorktreeEnv, gitRun, posixPath } from '../../lib/git.mjs'
+import { gitRun, posixPath } from '../../lib/git.mjs'
+import { resolveWorktreeAdapterEnv } from '../../lib/worktree-dep-pool.mjs'
 import { hasExecutableCodeMutation } from '../../lib/gate-enforcement.mjs'
 import { updateTaskLedger } from '../../lib/ledger.mjs'
 import { CODE_EXT_RE } from '../../lib/static-gates.mjs'
@@ -151,27 +152,12 @@ export function computeEmpiricalRequirements({
   const e2eObservationRequired = !isEmptyDiff && !isLowRiskPureDoc && (smokeRequired || visualCheckRequired || businessFlowEmpiricalRequired)
 
   return {
-    isEmptyDiff,
-    isLowRiskPureDoc,
-    isPureDocsNoneRepo,
+    isEmptyDiff, isLowRiskPureDoc, isPureDocsNoneRepo,
     staticDocCheckRequired: policy.staticDocCheckRequired || isPureDocsNoneRepo,
-    changedFiles: allFiles,
-    riskTier: policy.riskTier,
-    autoCommands,
-    scopedGate: {
-      scoped: scopedGate.scoped,
-      affectedStacks: scopedGate.affectedStacks,
-      affectedPackages: scopedGate.affectedPackages,
-      skippedCommands: scopedSkippedCommands,
-    },
-    hasDevProfileTestCmds,
-    empiricalRequired,
-    faultRequired,
-    faultExemptReason,
-    visualCheckRequired,
-    smokeRequired,
-    businessFlowEmpiricalRequired,
-    e2eObservationRequired,
+    changedFiles: allFiles, riskTier: policy.riskTier, autoCommands,
+    scopedGate: { scoped: scopedGate.scoped, affectedStacks: scopedGate.affectedStacks, affectedPackages: scopedGate.affectedPackages, skippedCommands: scopedSkippedCommands },
+    hasDevProfileTestCmds, empiricalRequired, faultRequired, faultExemptReason,
+    visualCheckRequired, smokeRequired, businessFlowEmpiricalRequired, e2eObservationRequired,
     hasPresetVerificationTools: Boolean(reviewContext?.empiricalTaskOrder?.hasPresetTools),
   }
 }
@@ -183,27 +169,10 @@ export function evaluateIncludeDiffGate({
 }) {
   if (requirements.isEmptyDiff) {
     return {
-      required: false,
-      faultRequired: false,
-      visualCheckRequired: false,
-      readyForDiff: true,
-      dirtyFaultResidue: false,
-      mode,
-      round,
-      targetRoot: posixPath(reviewRoot),
-      headSha,
-      diffScope,
-      workspaceFingerprint,
-      steps: {
-        mechanicalPack: { done: true },
-        empirical: { done: true, status: 'empty-diff' },
-        faultFail: { done: true },
-        faultRestore: { done: true },
-        visualCheck: { required: false, done: true },
-      },
-      missingSteps: [],
-      unblockCommands: [],
-      nextSteps: [],
+      required: false, faultRequired: false, visualCheckRequired: false, readyForDiff: true, dirtyFaultResidue: false,
+      mode, round, targetRoot: posixPath(reviewRoot), headSha, diffScope, workspaceFingerprint,
+      steps: { mechanicalPack: { done: true }, empirical: { done: true, status: 'empty-diff' }, faultFail: { done: true }, faultRestore: { done: true }, visualCheck: { required: false, done: true } },
+      missingSteps: [], unblockCommands: [], nextSteps: [],
     }
   }
 
@@ -216,9 +185,6 @@ export function evaluateIncludeDiffGate({
     mode, round, headSha, diffScope, currentFingerprint: workspaceFingerprint,
   }) || ((mode === 'task' || mode === 'pr') && dirtyEntries.length > 0)
 
-  const mechanicalDone = Boolean(
-    requirements.isLowRiskPureDoc || (matchesBaseline && receipt.mechanicalPackSeen === true),
-  )
   const empiricalDone = !requirements.empiricalRequired || Boolean(
     matchesBaseline
     && receipt.empiricalVerified
@@ -226,6 +192,16 @@ export function evaluateIncludeDiffGate({
     && receipt.empiricalVerified.headSha === headSha
     && receipt.empiricalVerified.diffScope === diffScope
     && (mode !== 'task' || Number(receipt.empiricalVerified.round) === Number(round)),
+  )
+  const storedCleanEv = task?.taskId && gitDir ? readVerificationEvidence(gitDir, task.taskId) : null
+  const sameHeadCleanEvidence = Boolean(
+    storedCleanEv && !storedCleanEv.dirty && storedCleanEv.inner !== true
+    && Number(storedCleanEv.exitCode) === 0 && headSha && headSha !== 'UNBORN' && storedCleanEv.headSha === headSha,
+  )
+  const mechanicalDone = Boolean(
+    requirements.isLowRiskPureDoc
+    || (matchesBaseline && receipt.mechanicalPackSeen === true)
+    || (sameHeadCleanEvidence && empiricalDone),
   )
   const faultFailDone = !requirements.faultRequired || Boolean(
     matchesBaseline
@@ -467,7 +443,7 @@ export async function handleCheckEmpirical(ctx) {
       ? 'empty-diff-no-checks'
       : (requirements.isPureDocsNoneRepo ? 'pure-docs-static-verified' : 'low-risk-no-runtime-checks')
   } else {
-    const wtEnv = computeWorktreeEnv({ mainRoot, gitDir, taskId: task?.taskId ?? mode, slotIndex: task?.slotIndex })
+    const wtEnv = resolveWorktreeAdapterEnv({ mainRoot, worktreeRoot: reviewRoot, gitDir, taskId: task?.taskId ?? mode, slotIndex: task?.slotIndex })
     cmdResults = await runCommandList(commandsToRun, { cwd: reviewRoot, env: wtEnv, stopOnFail: true })
     const failed = cmdResults.find((r) => !r.ok || r.errorOnly)
     if (failed) {
@@ -659,7 +635,7 @@ export async function handleCheckFault(ctx) {
     return EXIT.USAGE
   }
 
-  const wtEnv = computeWorktreeEnv({ mainRoot, gitDir, taskId: task?.taskId ?? mode, slotIndex: task?.slotIndex })
+  const wtEnv = resolveWorktreeAdapterEnv({ mainRoot, worktreeRoot: reviewRoot, gitDir, taskId: task?.taskId ?? mode, slotIndex: task?.slotIndex })
   const targetFlags = buildModeTargetFlags({ mode, task, round, prNo, baseRef: opts.base, reviewRoot, mainRoot })
 
   if (phase === 'fail') {

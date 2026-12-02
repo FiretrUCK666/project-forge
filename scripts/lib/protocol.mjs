@@ -106,9 +106,10 @@ export const LEGACY_MARKERS = Object.freeze([
   { re: /<!--\s*pf:(?:todo|author|if|endif|include|endscaffold|scaffold|keep|needs-summary)\b/, what: '旧版条件与待填标记' },
 ])
 
-/** 旧版在目标项目里留下的东西（路径 + 一句话说明）。 */
+/** 旧版在目标项目里留下的东西（路径 + 一句话说明；仅匹配旧版清单/账本文件，绝不误杀目标仓 adapter.json）。 */
 export const LEGACY_PATH_SPECS = Object.freeze([
-  { path: '.project-forge', kind: 'dir', what: '旧版账本目录（本 skill 早期版本的归属记录）' },
+  { path: '.project-forge/manifest.json', kind: 'file', what: '旧版账本清单（本 skill 早期版本的归属记录）' },
+  { path: '.project-forge/ledger.json', kind: 'file', what: '旧版账本文件（本 skill 早期版本的归属记录）' },
   { path: 'scripts/review-record.mjs', kind: 'file', what: '旧版落到目标项目的审查记录脚本' },
 ])
 
@@ -196,6 +197,39 @@ export const FULL_READ_REFS = Object.freeze([
 /** 工程套件预算上限（与 AGENTS_* 上限同源于 tool-owned.mjs）。 */
 export const KIT_SKILL_MAX_LINES = 180
 export const PF_MANIFEST_SCHEMA_VERSION = 3
+export const SUPPORTED_PF_MANIFEST_VERSIONS = Object.freeze([1, 2, 3])
+
+/**
+ * 唯一 `.pf-manifest.json` 架构版本校验与内存归一化入口（兼容 v1/v2/v3，下游严禁再手写 schemaVersion 分支）。
+ */
+export function normalizePfManifest(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { valid: false, data: null }
+  }
+  const ver = Number(raw.schemaVersion)
+  if (!SUPPORTED_PF_MANIFEST_VERSIONS.includes(ver)) {
+    return { valid: false, data: null }
+  }
+  if (!raw.files || typeof raw.files !== 'object' || Array.isArray(raw.files)) {
+    return { valid: false, data: null }
+  }
+  return {
+    valid: true,
+    data: {
+      ...raw,
+      schemaVersion: ver,
+      normalizedSchemaVersion: PF_MANIFEST_SCHEMA_VERSION,
+      files: raw.files,
+      disabledSkills: Array.isArray(raw.disabledSkills) ? raw.disabledSkills : [],
+      removedFiles: Array.isArray(raw.removedFiles)
+        ? raw.removedFiles
+        : (raw.removedFiles && typeof raw.removedFiles === 'object' ? raw.removedFiles : {}),
+      customizedFiles: Array.isArray(raw.customizedFiles)
+        ? raw.customizedFiles
+        : (raw.customizedFiles && typeof raw.customizedFiles === 'object' ? raw.customizedFiles : {}),
+    },
+  }
+}
 
 /** 跨代升级 `AGENTS.md` 受管区块名称迁移表（旧版 ID -> 当前规范 ID，供 `compose-agents` 无损自动迁移）。 */
 export const REGION_MIGRATIONS = Object.freeze({

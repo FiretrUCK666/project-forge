@@ -14,7 +14,10 @@ import { hydrateIssueBody } from './issue-template-hydrate.mjs'
 import { readGitConfigFast, resolveGitDirFast } from './git-fast.mjs'
 import { readTaskLedger, resolveLedgerRoot, updateTaskLedger } from './ledger.mjs'
 import { detectGitModeMarkers, isVerifiedTier, parseRemoteUrls, probeForWrite, resolveRemoteTarget } from './platform.mjs'
+import { computeDefectKey } from './signals.mjs'
 import { createTaskBackend } from './task-backend.mjs'
+
+export { computeDefectKey }
 
 const EXPLICIT_WORK_PREFIX_RE = /^(?:(?:docs|fix|feat|refactor|chore|test|ci|build|perf|style|revert)(?:\([^)]+\))?:\s+|\[[^\]]+\]\s*)/i
 const PF_SIG_RE = /\bpf-sig:([0-9a-f]{12})\b/i

@@ -465,10 +465,12 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         ref: { file: 'references/docs-set.md', section: '二、四层设计文档体系' },
       }))
   } else if (needsTdd) {
-    if (facts.docs.tdd) {
+    if (authTddPath && facts.docs.tdd && authTddPath.toLowerCase() !== String(facts.docs.tdd).toLowerCase()) {
+      add(finding('ok', 'docs', 'docs.tdd.ok', `已按权威架构指针使用存量设计文档（${authTddPath}）`))
+    } else if (facts.docs.tdd) {
       add(finding('ok', 'docs', 'docs.tdd.ok', `技术设计文档已就绪（${facts.docs.tdd}）`))
     } else if (authTddPath) {
-      add(finding('ok', 'docs', 'docs.tdd.ok', `已按 tdd-authority 声明使用存量设计文档（${authTddPath}）`))
+      add(finding('ok', 'docs', 'docs.tdd.ok', `已按权威架构声明使用存量设计文档（${authTddPath}）`))
     } else if (existingArchDocs.length > 0) {
       add(finding('ok', 'docs', 'docs.tdd.ok', `已存在存量架构设计文档（${existingArchDocs.slice(0, 3).join('、')}）`))
     } else if (!decisions.has('no-tdd')) {

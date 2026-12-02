@@ -286,14 +286,14 @@ export function registerPlanWaveCases(cases) {
       if (!PLAN_MODES.includes(triJson.planMode)) return `triage 没有给出规划态：${JSON.stringify(triJson.planMode)}`
       if (triJson.planMode !== 'interactive') return `跨模块契约变更应推导为 interactive，实际 ${triJson.planMode}`
 
-      // 正向 2：显式 --plan-mode 写进 Frontmatter
+      // 正向 2：新生成文档停写 plan_mode（Frontmatter 仅存客观成熟态，兼容旧文档读）
       const initOk = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
         'init', '--dir', dir, '--kind', 'pair', '--slug', 'pm', '--title', 'PM', '--owner', 'arch-1', '--plan-mode', 'autonomous', '--json',
       ])
       if (initOk.status !== 0) return `init --plan-mode 失败：${initOk.stderr}`
       for (const rel of JSON.parse(initOk.stdout).files) {
         const txt = readFileSync(join(dir, rel), 'utf8')
-        if (!/^plan_mode: autonomous$/m.test(txt)) return `${rel} 没有写入 plan_mode: autonomous`
+        if (/^plan_mode:/m.test(txt)) return `${rel} 不应再向新文档 Frontmatter 写入 plan_mode:`
       }
 
       // 反向 1：非法枚举被结构化拒绝（不是静默降级）
@@ -306,10 +306,10 @@ export function registerPlanWaveCases(cases) {
         return `非法 --plan-mode 没有给出结构化错误：${initBad.stdout.slice(0, 200)}`
       }
 
-      // 反向 2：文档里被改成非法值时 audit 抓得住
+      // 反向 2：存量旧文档里被改成非法 plan_mode 值时 audit 依然抓得住（兼容读保护）
       const todoRel = JSON.parse(initOk.stdout).files.find((f) => f.endsWith('-todo.md'))
       const todoAbs = join(dir, todoRel)
-      writeFileSync(todoAbs, readFileSync(todoAbs, 'utf8').replace(/^plan_mode: .*$/m, 'plan_mode: manual'), 'utf8')
+      writeFileSync(todoAbs, readFileSync(todoAbs, 'utf8').replace(/^approved:.*$/m, 'plan_mode: manual\napproved: false'), 'utf8')
       const auditBad = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['audit', todoRel, '--dir', dir, '--json'])
       if (auditBad.status === 0) return '非法 plan_mode 的文档通过了 audit'
       if (!auditBad.stdout.includes('INVALID_PLAN_MODE')) return `audit 报的不是 INVALID_PLAN_MODE：${auditBad.stdout.slice(0, 300)}`

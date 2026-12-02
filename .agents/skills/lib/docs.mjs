@@ -25,10 +25,11 @@ export {
 }
 export { collectOwnerHistory, isApprovingStatus, isApprovingStatusValue, PREVIOUS_OWNERS_KEY } from './doc-approval.mjs'
 
+/** Frontmatter 字段规范顺序（`plan_mode` 仅保留历史兼容读位，新模板不再写入）。 */
 export const DOC_FRONTMATTER_KEY_ORDER = Object.freeze({
-  prd: ['kind', 'title', 'status', 'created', 'updated', 'issue', 'pr', 'owner', 'previous_owners', 'plan_mode', 'plan_critique', 'critique_rounds', 'critique_override', 'related_spec', 'related_todo'],
-  spec: ['kind', 'title', 'status', 'tier', 'created', 'updated', 'issue', 'pr', 'branch', 'owner', 'previous_owners', 'plan_mode', 'approved', 'implemented', 'plan_critique', 'critique_rounds', 'critique_override', 'related_prd', 'related_todo', 'high_risk_paths'],
-  todo: ['kind', 'title', 'status', 'created', 'updated', 'issue', 'pr', 'branch', 'owner', 'previous_owners', 'plan_mode', 'approved', 'done_at', 'task_id', 'planned_at', 'related_prd', 'related_spec'],
+  prd: ['kind', 'title', 'status', 'created', 'updated', 'issue', 'pr', 'owner', 'owner_account', 'previous_owners', 'plan_critique', 'critique_rounds', 'critique_override', 'related_spec', 'related_todo', 'plan_mode'],
+  spec: ['kind', 'title', 'status', 'tier', 'created', 'updated', 'issue', 'pr', 'branch', 'owner', 'owner_account', 'previous_owners', 'planned_at', 'approved', 'implemented', 'plan_critique', 'critique_rounds', 'critique_override', 'related_prd', 'related_todo', 'high_risk_paths', 'plan_mode'],
+  todo: ['kind', 'title', 'status', 'created', 'updated', 'issue', 'pr', 'branch', 'owner', 'owner_account', 'previous_owners', 'approved', 'done_at', 'task_id', 'planned_at', 'related_prd', 'related_spec', 'plan_mode'],
 })
 
 

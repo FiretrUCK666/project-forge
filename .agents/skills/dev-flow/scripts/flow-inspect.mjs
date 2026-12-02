@@ -617,6 +617,7 @@ export async function handleStart(opts, roots) {
       status: isPlanning ? 'planning' : 'started',
       planning: isPlanning,
       planBootstrap: isBootstrap,
+      deliveryKind: (isPlanning || isBootstrap) ? 'plan-only' : 'impl',
       explored: null,
       ...stackFields, ...depMeta, ...(milestoneVal ? { milestone: milestoneVal } : {}), ...(filesList.length > 0 ? { files: filesList } : {}),
     })
@@ -646,6 +647,7 @@ export async function handleStart(opts, roots) {
     status: isPlanning ? 'planning' : 'started',
     planning: isPlanning,
     planBootstrap: isBootstrap,
+    deliveryKind: (isPlanning || isBootstrap) ? 'plan-only' : 'impl',
     explored: null,
     ...stackFields, ...depMeta, ...(milestoneVal ? { milestone: milestoneVal } : {}), ...(filesList.length > 0 ? { files: filesList } : {}),
   })
@@ -661,6 +663,26 @@ export async function handleStart(opts, roots) {
     process.stderr.write(`${msg}\n`)
     return { exitCode: EXIT.FACT }
   }
+  let step5ClaimRollback = null
+  if (!isPlanning && !isBootstrap) {
+    const claimMod = await import('./flow-merge-claim.mjs')
+    const planLock = claimMod.probeOpenPlanClaimRefs(roots.mainRoot, { sliceKey: taskId, issueNumber: linkedIssues[0] ?? null, gitDir: roots.gitDir })
+    if (planLock.blocked) {
+      if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+      return emitBlockedOutput({ opts, code: 'BLOCKED_OPEN_PLAN_PR', reason: planLock.reason, exitCode: EXIT.FACT, extra: { lease: planLock.lease } })
+    }
+    const validLocalActor = role === 'local-only' && implementerId && implementerId !== 'local-agent'
+    if (validLocalActor) {
+      const leaseRes = await claimMod.acquireGitClaimLease(roots.mainRoot, taskId, {
+        taskId, actor: implementerId, branch, claimedAt: new Date().toISOString(),
+      }, { role: 'local-only', opts })
+      if (leaseRes?.blocked) {
+        if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+        return emitBlockedOutput({ opts, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', reason: `任务 ${taskId} 的 Git 租约已被 ${leaseRes.lease?.actor ?? '他人'} 持有。`, exitCode: EXIT.FACT, extra: { lease: leaseRes.lease } })
+      }
+      if (leaseRes?.oid) step5ClaimRollback = { previousOid: leaseRes.previousOid ?? '', newOid: leaseRes.oid, role: 'local-only' }
+    }
+  }
   let depMount = { mode: 'deferred-planning', mounted: [], mountedPaths: [] }
   try {
     if (!existsSync(implAbs)) {
@@ -671,6 +693,10 @@ export async function handleStart(opts, roots) {
     depMount = isPlanning ? depMount : mountSharedDeps(roots.mainRoot, implAbs)
   } catch (err) {
     if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+    if (step5ClaimRollback) {
+      const { rollbackGitClaimLeaseCas } = await import('./flow-merge-claim.mjs')
+      await rollbackGitClaimLeaseCas(roots.mainRoot, taskId, step5ClaimRollback).catch(() => null)
+    }
     throw err
   }
   Object.assign(ledger, { depsMode: depMount.mode, status: finalStatus })

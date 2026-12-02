@@ -16,14 +16,24 @@ import {
   verifyPlanningProvenance,
 } from './doc-approval.mjs'
 import {
-  canonicalPath, gitRun, posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, resolveRepoRoots, samePath, withFileLock, withFileLockSync, writeJsonAtomic,
+  canonicalPath, gitRun, posixPath, readJsonSafe, readTextSafe, resolveRepoRoots, samePath, withFileLock, withFileLockSync, writeJsonAtomic,
 } from './git.mjs'
 import { hasDotGitInAncestors, readHeadFast, resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import { parseIssueNumbers, parsePrNumber } from './github-parse.mjs'
+import { resolveStateLocksDir } from './state-paths.mjs'
 
 export { readPlanningProvenanceIndex, verifyPlanningProvenance }
 
+export const LEDGER_SCHEMA_VERSION = 1
 export const TERMINAL_TASK_STATUSES = Object.freeze(new Set(['cleaned', 'aborted']))
+
+/** 将历史或新账本在内存中归一至最新 schemaVersion（零下游版本分支）。 */
+export function normalizeLedgerSchema(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+  const deliveryKind = raw.deliveryKind === 'plan-only' ? 'plan-only' : 'impl'
+  const claimEpoch = Number.isInteger(Number(raw.claimEpoch)) && Number(raw.claimEpoch) >= 0 ? Number(raw.claimEpoch) : 0
+  return { ...raw, schemaVersion: LEDGER_SCHEMA_VERSION, deliveryKind, claimEpoch, externalRef: raw.externalRef ?? null, plannedAt: raw.plannedAt ?? null }
+}
 export const TERMINAL_DOC_STATUSES = Object.freeze(new Set(['implemented', 'done', 'archived', 'superseded', 'dropped']))
 const PRE_SUBMIT_STATUSES = new Set(['planned', 'planning', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec'])
 const OPEN_TASK_STATUSES = new Set(['planned', 'planning', 'starting', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec', 'finalized', 'verified', 'verify-failed', 'submitted', 'rework', 'review-ready', 'awaiting-upstream-merge', 'local-ready'])
@@ -270,9 +280,16 @@ export function hasExploredEvidence(ledger) {
 export function createDefaultLedger(partial = {}) {
   const taskId = sanitizeTaskId(partial.taskId)
   const role = partial.role ?? 'local-only'
+  const deliveryKind = partial.deliveryKind === 'plan-only' ? 'plan-only' : 'impl'
+  const claimEpoch = Number.isInteger(Number(partial.claimEpoch)) && Number(partial.claimEpoch) >= 0 ? Number(partial.claimEpoch) : 0
   return {
+    schemaVersion: LEDGER_SCHEMA_VERSION,
     taskId,
     slug: partial.slug ?? defaultSlug(taskId),
+    deliveryKind,
+    claimEpoch,
+    externalRef: partial.externalRef ?? null,
+    plannedAt: partial.plannedAt ?? null,
     caseType: partial.caseType ?? 3,
     tier: partial.tier ?? 2,
     isolation: partial.isolation ?? 'worktree',
@@ -305,27 +322,12 @@ export function createDefaultLedger(partial = {}) {
     issueBinding: partial.issueBinding && typeof partial.issueBinding === 'object' && !Array.isArray(partial.issueBinding)
       ? partial.issueBinding
       : null,
-    /**
-     * 验收标准的冻结指纹。
-     *
-     * 批准那一刻记下 `C1..Cn` 的指纹；之后实现阶段回到 SPEC 里改标准，
-     * 指纹就对不上。**这是「批准后标准不许变」的唯一机械保证**——
-     * 在此之前，改标准既不报错也不留痕，只能靠审查者记得原文。
-     */
+    /** 验收标准冻结指纹（批准时记录 C1..Cn 指纹，用于后续防漂移校验）。 */
     criteriaFingerprint: partial.criteriaFingerprint ?? null,
-    /** 冻结发生在哪个文件上（SPEC 或 Todo），以及冻结时的审批人/时间。 */
     criteriaFrozenFrom: partial.criteriaFrozenFrom ?? null,
     criteriaFrozenAt: partial.criteriaFrozenAt ?? null,
-    /**
-     * 贴进来的 Issue 到底说了什么。
-     *
-     * 只记编号不够：AI 拿着一个 「42」 什么也做不了，只能要么自己再跑一次 `gh issue view`
-     * （没人检查它做没做），要么凭编号猜。这里把标题与正文摘要落在账本里。
-     */
     issueContext: Array.isArray(partial.issueContext) ? partial.issueContext : [],
-    /** 没取到正文的 Issue 编号。非空时 `flow next` 要提示先去取。 */
     issueContextUnavailable: Array.isArray(partial.issueContextUnavailable) ? partial.issueContextUnavailable : [],
-    /** 无法联网或无权读取 Issue 时，用户显式确认继续的放行记录。 */
     issueContextAck: partial.issueContextAck && typeof partial.issueContextAck === 'object'
       ? {
           issues: Array.isArray(partial.issueContextAck.issues) ? partial.issueContextAck.issues.map(Number).filter(Boolean) : [],
@@ -358,13 +360,7 @@ export function createDefaultLedger(partial = {}) {
     empiricalVisualCheckRequired: Boolean(partial.empiricalVisualCheckRequired),
     visualVerifiedHead: partial.visualVerifiedHead ?? null,
     visualCheckEvidence: partial.visualCheckEvidence ?? null,
-    /**
-     * 环境确实无法渲染时的诚实报阻说明。
-     *
-     * 它与 `visualCheckEvidence` 是两件事，不能共用一个字段：前者是「我没看到」，
-     * 后者是「我看到了什么」。混在一起，读的人分不出「真核验过」和「报了个阻」，
-     * 而这两件事的后果完全相反——一个可以合，一个必须等人工或有界面节点复核。
-     */
+    /** 环境无法渲染时的诚实报阻说明（与 visualCheckEvidence 分离）。 */
     visualBlockedReason: partial.visualBlockedReason ?? null,
     implementerId: partial.implementerId ?? null,
     claimedBy: partial.claimedBy ?? null,
@@ -373,24 +369,9 @@ export function createDefaultLedger(partial = {}) {
     verifiedPlatformLogin: Boolean(partial.verifiedPlatformLogin),
     agent: partial.agent ?? null,
     reviewEmpirical: partial.reviewEmpirical ?? null,
-    /**
-     * 探索证据：这个任务开干之前，有没有人真的读过这个仓。
-     *
-     * 形状冻结在这里，因为三处要读它——`flow next`（缺了就只给探索这一步）、
-     * `flow merge`（缺了拦）、`review-pack`（写进审查材料）。三处各定义一个字段名，
-     * 就会出现「写了没人读、读了没人写」。
-     *
-     * `by` 是派发者标识（子代理名或会话标识）。它不承担防伪——防伪在 `reviewTokens`；
-     * 它承担的是「事后能追到是谁说的」。
-     */
+    /** 探索证据（flow next / flow merge / review-pack 共用单源形态）。 */
     explored: normalizeExploredEvidence(partial.explored),
-    /**
-     * 独立审查的一次性令牌。
-     *
-     * `--reviewer-id` 是命令行传进来的自由字符串，谁都能编一个不一样的名字。
-     * 令牌把「随便编个名」抬成「至少得伪造一个 `flow next` 现场发的东西」，
-     * 且一个令牌只能被消费一次。
-     */
+    /** 独立审查的一次性令牌清单（由 flow next 签发，单次消费）。 */
     reviewTokens: Array.isArray(partial.reviewTokens) ? partial.reviewTokens : [],
     rounds: Array.isArray(partial.rounds) ? partial.rounds : [],
     lastReview: partial.lastReview ?? null,
@@ -473,7 +454,8 @@ export function rememberPreviousImplementer(ledger, nextActor) {
 }
 
 export function readTaskLedger(mainRoot, taskId) {
-  return readJsonSafe(taskLedgerPath(mainRoot, taskId))
+  const raw = readJsonSafe(taskLedgerPath(mainRoot, taskId))
+  return raw ? normalizeLedgerSchema(raw) : null
 }
 
 /** 将 `mountSharedDeps` 实际挂载/已挂载的单元路径同步写入账本，供 `cleanup` 精确识别工具挂载。 */
@@ -522,9 +504,7 @@ function writeTaskLedgerUnlocked(mainRoot, ledger) {
 }
 
 function resolveLedgerLockDir(mainRoot) {
-  const commonDir = resolveCommonGitDir(mainRoot)
-  if (commonDir) return join(resolveFlowStateRoot(commonDir, mainRoot), 'locks')
-  return join(mainRoot, '.worktrees', '.state', 'locks')
+  return resolveStateLocksDir(mainRoot)
 }
 
 function finalizeLedgerPatchUnlocked(mainRoot, id, base, nextRaw) {
@@ -603,10 +583,11 @@ export function listTaskLedgers(mainRoot, { includeTerminal = true, includePendi
       if (!name.endsWith('.json')) continue
       const data = readJsonSafe(join(dir, name))
       if (!data || !data.taskId) continue
-      const liveness = classifyTaskLiveness(data, { repoRoot: effRoot, graph, headOid })
+      const norm = normalizeLedgerSchema(data)
+      const liveness = classifyTaskLiveness(norm, { repoRoot: effRoot, graph, headOid })
       if (!includeTerminal && liveness === 'terminal') continue
       if (!includePendingCleanup && liveness === 'terminal-pending-cleanup') continue
-      out.push(data)
+      out.push(norm)
     }
   } catch { /* 忽略不可读条目 */ }
   return out

@@ -69,7 +69,11 @@ const CLAIM_OPTIONAL_INFRA_DIRS = new Set([
 ])
 
 const CLAIM_INLINE_CODE_RE = /`([^`\n]+)`/g
-const CLAIM_FENCE_BLOCK_RE = /```[a-zA-Z]*\n([\s\S]*?)```/g
+const CLAIM_FENCE_BLOCK_RE = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g
+const NON_SHELL_CLAIM_FENCE_LANGS = new Set([
+  'mermaid', 'json', 'jsonc', 'diff', 'patch', 'markdown', 'md',
+  'html', 'xml', 'css', 'svg', 'sql', 'graphql', 'text', 'txt', 'plaintext',
+])
 const CLAIM_BRANCH_CMD_RE = /\bgit\s+(?:switch|checkout)\s+([A-Za-z0-9][A-Za-z0-9._/-]*)/g
 const DEV_PROFILE_CMD_PREFIX_RE = /^(?:[-*]\s+)?`?(?:quick-test|full-test|smoke-verify|merge-gate)`?\s*:\s*(.*)$/i
 
@@ -81,16 +85,16 @@ export const PLACEHOLDER_PATH_RE = /^(?:\.\/)?(?:path\/to|foo\/bar|example|your-
 export const OPTIONAL_PATH_PREFIX_RE = /(?:若存在|如存在|如果存在|可选|按需|optional|if\s+(?:it\s+)?exists?)\s*[:：]?\s*$/i
 export const OPTIONAL_PATH_SUFFIX_RE = /^\s*[（(]\s*(?:若存在|如存在|如果存在|可选|按需|if\s+(?:it\s+)?exists?|optional)[^）)]*[）)]/i
 
-/** 按空白、逗号及非 URL/非盘符场景下的中英文冒号拆词，提取契约文本中的候选路径词元。 */
+/** 按空白、中英文标点及非 URL/非盘符场景下的中英文冒号拆词，提取契约文本中的候选路径词元。 */
 export function splitClaimWords(text) {
   const out = []
-  for (const raw of String(text ?? '').split(/[\s,]+/)) {
-    const tok = raw.trim()
+  for (const raw of String(text ?? '').split(/[\s,、，。；;（）【】「」『』《》—]+/)) {
+    const tok = raw.trim().replace(/^[\[(\{]+|[\])\}`]+$/g, '')
     if (!tok) continue
     const isUrlOrDrive = /^(?:https?:|mailto:|ssh:|git@|[A-Za-z]:[\\/]|[^@\s]+@[^:\s]+:)/i.test(tok)
     if (!isUrlOrDrive && /[:：]/.test(tok)) {
       for (const part of tok.split(/[:：]+/)) {
-        const clean = part.trim()
+        const clean = part.trim().replace(/^[\[(\{]+|[\])\}`]+$/g, '')
         if (clean) out.push(clean)
       }
     } else {
@@ -473,7 +477,7 @@ function normalizeClaimProfileDir(token) {
  */
 export function extractContractClaims(text, { ignoreAfterDecisionsHeading = false } = {}) {
   const fullSource = String(text ?? '').replace(/\r\n/g, '\n')
-  const cutIdx = ignoreAfterDecisionsHeading ? fullSource.search(/^##\s+取舍\b/m) : -1
+  const cutIdx = ignoreAfterDecisionsHeading ? fullSource.search(/^##\s+(?:取舍|Decisions)(?:$|[\s（(:：])/im) : -1
   const source = cutIdx >= 0 ? fullSource.slice(0, cutIdx) : fullSource
 
   const paths = new Set()
@@ -490,16 +494,20 @@ export function extractContractClaims(text, { ignoreAfterDecisionsHeading = fals
     if (!scriptRefKeys.has(key)) { scriptRefKeys.add(key); scriptRefs.push({ cwd, script }) }
   }
 
-  for (const m of source.matchAll(CLAIM_INLINE_CODE_RE)) {
+  const inlineSource = source.replace(CLAIM_FENCE_BLOCK_RE, (full, lang = '') => (
+    NON_SHELL_CLAIM_FENCE_LANGS.has(String(lang).toLowerCase()) ? full.replace(/[^\n]/g, ' ') : full
+  ))
+
+  for (const m of inlineSource.matchAll(CLAIM_INLINE_CODE_RE)) {
     const token = m[1].trim()
-    const lineStart = source.lastIndexOf('\n', m.index) + 1
-    const rawLineEnd = source.indexOf('\n', m.index)
-    const lineText = source.slice(lineStart, rawLineEnd === -1 ? source.length : rawLineEnd).trim()
+    const lineStart = inlineSource.lastIndexOf('\n', m.index) + 1
+    const rawLineEnd = inlineSource.indexOf('\n', m.index)
+    const lineText = inlineSource.slice(lineStart, rawLineEnd === -1 ? inlineSource.length : rawLineEnd).trim()
     if ((lineText.startsWith('|') || /^(?:[-*]|\d+\.)\s/.test(lineText)) && /<[^>\n]+>/.test(lineText)) {
       continue
     }
-    const after = source.slice(m.index + m[0].length, m.index + m[0].length + 28)
-    const before = source.slice(Math.max(0, m.index - 24), m.index)
+    const after = inlineSource.slice(m.index + m[0].length, m.index + m[0].length + 28)
+    const before = inlineSource.slice(Math.max(0, m.index - 24), m.index)
     const optional = OPTIONAL_PATH_SUFFIX_RE.test(after) || OPTIONAL_PATH_PREFIX_RE.test(before)
 
     const parsed = parseCommandCwdAndTargets(token)
@@ -511,7 +519,8 @@ export function extractContractClaims(text, { ignoreAfterDecisionsHeading = fals
   }
 
   for (const block of source.matchAll(CLAIM_FENCE_BLOCK_RE)) {
-    for (const rawLine of block[1].split('\n')) {
+    if (NON_SHELL_CLAIM_FENCE_LANGS.has(String(block[1] ?? '').toLowerCase())) continue
+    for (const rawLine of block[2].split('\n')) {
       const clean = rawLine.replace(/\s+#.*$/, '').trim()
       if (!clean || clean.startsWith('#')) continue
       const dpMatch = DEV_PROFILE_CMD_PREFIX_RE.exec(clean)
@@ -560,7 +569,8 @@ export function extractContractClaims(text, { ignoreAfterDecisionsHeading = fals
   if (targetSections.length === 0 && !hasHeadings) targetSections.push(source)
   for (const sec of targetSections) {
     for (const block of sec.matchAll(CLAIM_FENCE_BLOCK_RE)) {
-      for (const rawLine of block[1].split('\n')) {
+      if (NON_SHELL_CLAIM_FENCE_LANGS.has(String(block[1] ?? '').toLowerCase())) continue
+      for (const rawLine of block[2].split('\n')) {
         const code = rawLine.replace(/(?:^|\s)#.*$/, '').trim()
         if (!code || code.startsWith('#')) continue
         const dpMatch = DEV_PROFILE_CMD_PREFIX_RE.exec(code)

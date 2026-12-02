@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { buildDocGraph } from './doc-graph.mjs'
 import { PURE_DOC_EXT_RE } from './ecosystem-registry.mjs'
-import { isMacOsJunkPath, posixPath, readTextSafe } from './git.mjs'
+import { isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import { scanLines } from './markdown-scan.mjs'
 import { parseAgentsDocLists, readDecisionMap, scanManagedMarkers } from './tool-owned.mjs'
 import {
@@ -210,14 +210,53 @@ export function discoverDesignDocs(repoRoot, files = null) {
   return found.sort()
 }
 
+const THIN_TDD_POINTER_HINT_RE = /(?:权威|架构|设计|详见|参见|见|移至|外置|指针|pointer|see\s+also|authoritative|canonical|redirect)/i
+
+/**
+ * 识别薄指针 `docs/TDD.md`：正文短小、无未填模板占位符，且显式指向仓内另一份存在的非空 Markdown 架构文档。
+ * 统一 `review.mjs` 与 `govern-docs.mjs` 对存量架构文档薄指针的口径（根治 P1-11）。
+ */
+export function resolveThinTddPointerTarget(repoRoot, relPath, text = null) {
+  const content = String(text ?? readTextSafe(join(repoRoot, relPath)) ?? '').replace(/\r\n/g, '\n')
+  if (!content.trim() || /\{\{[A-Z0-9_]+\}\}|<!--\s*project-forge:\s*fill\b/i.test(content)) return null
+  const nonEmptyLines = content.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  if (nonEmptyLines.length === 0 || nonEmptyLines.length > 20) return null
+  if (!THIN_TDD_POINTER_HINT_RE.test(content)) return null
+  const selfNorm = posixPath(relPath).replace(/^\.\//, '').toLowerCase()
+  const candidates = []
+  for (const m of content.matchAll(/\[[^\]]+\]\(([^)\s#]+\.mdx?)(?:#[^)]*)?\)/gi)) candidates.push(m[1])
+  for (const m of content.matchAll(/`([^`\n]+\.mdx?)`/gi)) candidates.push(m[1])
+  for (const raw of candidates) {
+    const clean = posixPath(raw.trim()).replace(/^\.\//, '')
+    if (!clean || clean.includes('..') || clean.startsWith('/')) continue
+    const resolvedRel = clean.startsWith('docs/') || existsSync(join(repoRoot, clean))
+      ? clean
+      : posixPath(join(relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '', clean))
+    if (!resolvedRel || resolvedRel.includes('..') || resolvedRel.toLowerCase() === selfNorm) continue
+    const targetAbs = join(repoRoot, resolvedRel)
+    if (!existsSync(targetAbs)) continue
+    const targetText = readTextSafe(targetAbs) ?? ''
+    if (targetText.trim().length >= 40) return resolvedRel
+  }
+  return null
+}
+
 /**
  * 按项目实际优先识别权威架构文档路径：
- *   1. `AGENTS.md`「## 取舍」显式声明的 `tdd-authority`（且文件真实存在）；
- *   2. 声明 `no-tdd` 时返回 `null`（合法豁免）；
- *   3. 依次检查 `docs/TDD.md`、`*-TDD.md`、`ARCHITECTURE.md`、`docs/architecture.md`、
- *      `docs/design/README.md` 等既有架构文档。
+ *   1. 目标仓 adapter.json 中显式声明的 `docs.architecture`（且文件真实存在）；
+ *   2. `AGENTS.md`「## 取舍」显式声明的 `tdd-authority`（且文件真实存在）；
+ *   3. 声明 `no-tdd` 时返回 `null`（合法豁免）；
+ *   4. 依次检查 `docs/TDD.md`（若为有效薄指针则解引至真实架构文档）、`*-TDD.md`、`ARCHITECTURE.md`、`docs/architecture.md` 等既有架构文档。
  */
 export function resolveAuthoritativeTddPath(repoRoot, decisions = null) {
+  const adapterJson = readJsonSafe(join(repoRoot, '.project-forge', 'adapter.json'))
+  const adapterArch = typeof adapterJson?.docs?.architecture === 'string'
+    ? posixPath(adapterJson.docs.architecture.trim()).replace(/^\.\//, '')
+    : ''
+  if (adapterArch && !adapterArch.includes('..') && existsSync(join(repoRoot, adapterArch))) {
+    return adapterArch
+  }
+
   const agentsText = (decisions instanceof Map || typeof decisions === 'string')
     ? (typeof decisions === 'string' ? decisions : null)
     : readTextSafe(join(repoRoot, 'AGENTS.md'))
@@ -243,7 +282,10 @@ export function resolveAuthoritativeTddPath(repoRoot, decisions = null) {
     'tdd.md',
   ]
   for (const rel of fixedCandidates) {
-    if (existsSync(join(repoRoot, rel))) return rel
+    if (existsSync(join(repoRoot, rel))) {
+      const thinTarget = resolveThinTddPointerTarget(repoRoot, rel)
+      return thinTarget ?? rel
+    }
   }
 
   for (const dirRel of ['', 'docs']) {
@@ -397,9 +439,9 @@ export function detectEcosystemCommands(repoRoot) {
  *   - 支持单行/多行 YAML 列表、`[a, b]`、`## 高风险路径` 表格与 `## 取舍`；
  *   - 严格将显式 `none` 记入 `explicitNone` 集合，绝不回退覆盖。
  */
-export function parseAgentsProfile(repoRoot) {
+export function parseAgentsProfile(repoRoot, { agentsText } = {}) {
   const agentsPath = join(repoRoot, 'AGENTS.md')
-  const text = readTextSafe(agentsPath)
+  const text = agentsText !== undefined ? (agentsText === null ? undefined : String(agentsText)) : readTextSafe(agentsPath)
   const explicitNone = new Set()
   const declaredKeys = new Set()
   const profile = {

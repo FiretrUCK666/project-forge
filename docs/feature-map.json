@@ -219,6 +219,8 @@
         "kit/skills/lib/credential-scan.mjs",
         "kit/skills/lib/profile-sniffer-packages.mjs",
         "kit/skills/lib/profile-sniffer-ci.mjs",
+        "kit/skills/lib/ci-manifest-parser.mjs",
+        "kit/skills/lib/repo-adapter.mjs",
         "kit/skills/lib/ecosystem-registry.mjs",
         "kit/skills/lib/toml-lite.mjs",
         "scripts/lib/survey-workspace-secrets.mjs",
@@ -700,7 +702,7 @@
         "scripts/dev/fixtures-plan-wave-helpers.mjs"
       ],
       "docAnchors": [
-        "docs/TDD.md#支柱一宿主无关双态规划门禁与波次并行调度",
+        "docs/TDD.md#支柱一三生命周期分离单源适配与波次并行调度",
         "docs/TDD.md#7-三层常青文档与工作区安全"
       ],
       "domain": "kit-skills-core",
@@ -850,7 +852,11 @@
         "kit/skills/lib/session-topics.mjs",
         "kit/skills/lib/concurrency-radar.mjs",
         "kit/skills/lib/gate-enforcement.mjs",
-        "kit/skills/lib/mutability.mjs"
+        "kit/skills/lib/mutability.mjs",
+        "kit/skills/lib/state-paths.mjs",
+        "kit/skills/lib/repo-adapter.mjs",
+        "kit/skills/lib/command-spec.mjs",
+        "kit/skills/lib/cli-envelope.mjs"
       ],
       "businessFlows": [
         "双轴身份探测、全局 intake 分诊、高频隔离沙箱（start --sandbox + promote 真实差分路由）与 Worktree 隔离启动",
@@ -938,7 +944,8 @@
         "scripts/dev/fixtures-local-backend.mjs",
         "scripts/dev/fixtures-ownership-concurrency-rust.mjs",
         "scripts/dev/fixtures-r5-plan-flow.mjs",
-        "scripts/dev/fixtures-worktree-policy-v2.mjs"
+        "scripts/dev/fixtures-worktree-policy-v2.mjs",
+        "scripts/dev/fixtures-adapter-aci-core.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#5-八个内置技能与日常研发流转",
@@ -1737,6 +1744,8 @@
       "name": "CLI 标准参数解析与下一跳",
       "entrypoints": [
         "kit/skills/lib/cli.mjs",
+        "kit/skills/lib/command-spec.mjs",
+        "kit/skills/lib/cli-envelope.mjs",
         "kit/skills/lib/architecture-map-verify.mjs",
         "kit/skills/lib/architecture-map.mjs",
         "kit/skills/lib/bypass-audit.mjs",
@@ -1745,6 +1754,8 @@
       ],
       "modules": [
         "kit/skills/lib/cli.mjs",
+        "kit/skills/lib/command-spec.mjs",
+        "kit/skills/lib/cli-envelope.mjs",
         "kit/skills/lib/architecture-map-verify.mjs",
         "kit/skills/lib/architecture-map.mjs",
         "kit/skills/lib/bypass-audit.mjs",
@@ -1783,7 +1794,8 @@
       "testRefs": [
         "scripts/dev/fixtures-core.mjs",
         "scripts/dev/fixtures-conv-s3.mjs",
-        "scripts/dev/injections-data-conv-s3.mjs"
+        "scripts/dev/injections-data-conv-s3.mjs",
+        "scripts/dev/fixtures-adapter-aci-core.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#2-系统架构全景与模块边界"
@@ -2014,7 +2026,7 @@
         }
       ],
       "docAnchors": [
-        "docs/TDD.md#支柱一宿主无关双态规划门禁与波次并行调度"
+        "docs/TDD.md#支柱一三生命周期分离单源适配与波次并行调度"
       ]
     },
     {

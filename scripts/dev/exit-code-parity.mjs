@@ -42,6 +42,35 @@ const TIER_BY_CONST = Object.freeze({
 const CODE_RE = /\bcode:\s*'([A-Z][A-Z0-9_]{3,})'/g
 const EXIT_RE = /\bexitCode:\s*(EXIT\.[A-Z]+)/g
 const PLAN_ERR_RE = /makePlanError\(\s*'([A-Z][A-Z0-9_]{3,})'\s*,\s*(EXIT\.[A-Z]+)/g
+const EMIT_BLOCK_RE = /\bemitBlock\(\s*'([A-Z][A-Z0-9_]{3,})'/g
+const ANY_BLOCKED_LITERAL_RE = /(['"])(BLOCKED_[A-Z0-9_]{3,})\1/g
+
+/** 存量未入册 BLOCKED_* 标签基线（只允许变短，绝不允许新增任何未入册 BLOCKED_*）。 */
+export const LEGACY_UNREGISTERED_BLOCKED_BASELINE = Object.freeze([
+  'BLOCKED_ACK_MISSING_REASON', 'BLOCKED_ACK_REQUIRES_TASK', 'BLOCKED_AGENTS_OVERSIZED_GROWTH',
+  'BLOCKED_APPLY_ISSUES_FAILED', 'BLOCKED_ARCH_BOUNDARY', 'BLOCKED_ARTIFACT_EMPTY',
+  'BLOCKED_ARTIFACT_INVALID', 'BLOCKED_ARTIFACT_IS_DIRECTORY', 'BLOCKED_ARTIFACT_MISSING',
+  'BLOCKED_ARTIFACT_NOT_REGULAR', 'BLOCKED_ARTIFACT_TOO_LARGE', 'BLOCKED_BRANCH_DELETE_FAILED',
+  'BLOCKED_BROKEN_COMMENT_PATH', 'BLOCKED_CIRCULAR_IMPORT', 'BLOCKED_CI_FAILED',
+  'BLOCKED_CI_PENDING', 'BLOCKED_CI_UNVERIFIED', 'BLOCKED_CONFIRMATION_REQUIRED',
+  'BLOCKED_CORRUPT_FEATURE_MAP', 'BLOCKED_DEAD_CODE_BLOCK', 'BLOCKED_DO_NOT_EDIT',
+  'BLOCKED_DRIFT', 'BLOCKED_EDIT_GATE', 'BLOCKED_FILE_OVERSIZED',
+  'BLOCKED_FILE_OVERSIZED_GROWTH', 'BLOCKED_GIT_CONFLICT_IN_PROGRESS', 'BLOCKED_HACK_WITHOUT_ISSUE',
+  'BLOCKED_INTAKE_REJECTED', 'BLOCKED_LINE_SQUASH_CHEAT', 'BLOCKED_MAIN_WORKTREE_REMOVAL',
+  'BLOCKED_MERGE_MCP_DELEGATE', 'BLOCKED_MIGRATE_NO_REMOTE', 'BLOCKED_MIGRATE_UNSUPPORTED_BACKEND',
+  'BLOCKED_MISSING_IMPLEMENTER', 'BLOCKED_MISSING_REVIEW_EVIDENCE', 'BLOCKED_NATIVE_CHECK_FAILED',
+  'BLOCKED_NOT_FINALIZED', 'BLOCKED_NO_REWORK_CHANGES', 'BLOCKED_OPEN_FORK_PR',
+  'BLOCKED_OUTBOUND_LINKS', 'BLOCKED_PENDING_DECISIONS', 'BLOCKED_PRE_MERGE_SHA_MISMATCH',
+  'BLOCKED_PROCESS_ARTIFACT_FILENAME', 'BLOCKED_PR_UNRESOLVED', 'BLOCKED_REVIEW_TOKEN',
+  'BLOCKED_SAME_REVIEWER_REREVIEW', 'BLOCKED_SHALLOW_EVIDENCE', 'BLOCKED_SLICE_CYCLE',
+  'BLOCKED_SLICE_OVERLAP', 'BLOCKED_SPEC_IMPL_NOTE', 'BLOCKED_STACKED_PR',
+  'BLOCKED_STALE_FINALIZE', 'BLOCKED_STALE_HIGH_RISK_TOOL', 'BLOCKED_SUPPRESSION_BYPASS',
+  'BLOCKED_TEST_HARD_SLEEP', 'BLOCKED_TEST_MOCK_TAUTOLOGY', 'BLOCKED_TEST_NON_HEADLESS',
+  'BLOCKED_TEST_ZERO_ASSERTION', 'BLOCKED_TOMBSTONE_COMMENT', 'BLOCKED_TOOL_RUN_FAILED',
+  'BLOCKED_UNREGISTERED_WORKTREE', 'BLOCKED_VERIFY_EVIDENCE', 'BLOCKED_VERIFY_PRECHECK',
+  'BLOCKED_VISUAL_EVIDENCE_STALE', 'BLOCKED_VISUAL_OBSERVATION_PLACEHOLDER', 'BLOCKED_VISUAL_OBSERVATION_REQUIRED',
+])
+const LEGACY_UNREGISTERED_SET = new Set(LEGACY_UNREGISTERED_BLOCKED_BASELINE)
 
 /**
  * 从一份源码里抽出「码 → 返回档位」的配对。
@@ -139,12 +168,16 @@ export function evaluateExitCodeParity(sources, lookup) {
 
   for (const { file, text } of sources) {
     if (isTestVector(file)) continue
+    const source = String(text ?? '')
+    const lineOf = (idx) => source.slice(0, idx).split('\n').length
+    const flaggedCodes = new Set()
     // 所有 `code:` 字面量都数一遍，不管配没配上档位——覆盖率要能被看见。
-    literals += [...String(text).matchAll(CODE_RE)].length
-    for (const pair of extractEmittedPairs(text)) {
+    literals += [...source.matchAll(CODE_RE)].length
+    for (const pair of extractEmittedPairs(source)) {
       checked += 1
       const registered = lookup(pair.code)
       if (registered === null) {
+        flaggedCodes.add(pair.code)
         failures.push(`${file}:${pair.line} 的阻断码 ${pair.code} 未在 exit-codes 里登记档位——`
           + '没登记的码拿不到确定档位，调用方只能猜该改命令还是该去补前置事实')
         continue
@@ -155,6 +188,26 @@ export function evaluateExitCodeParity(sources, lookup) {
       }
       if (!seen.has(pair.code)) seen.set(pair.code, new Set())
       seen.get(pair.code).add(pair.tier)
+    }
+    for (const bm of source.matchAll(EMIT_BLOCK_RE)) {
+      const code = bm[1]
+      checked += 1
+      const registered = lookup(code)
+      if (registered === null) {
+        flaggedCodes.add(code)
+        failures.push(`${file}:${lineOf(bm.index)} 的 emitBlock('${code}') 未在 exit-codes 里登记档位——闭集 emitBlock 禁止未入册阻断码`)
+      } else {
+        if (!seen.has(code)) seen.set(code, new Set())
+        seen.get(code).add(registered)
+      }
+    }
+    for (const lm of source.matchAll(ANY_BLOCKED_LITERAL_RE)) {
+      const code = lm[2]
+      if (flaggedCodes.has(code)) continue
+      if (lookup(code) === null && !LEGACY_UNREGISTERED_SET.has(code)) {
+        flaggedCodes.add(code)
+        failures.push(`${file}:${lineOf(lm.index)} 新增了未入册阻断码 ${code}（不在 exit-codes 登记表也不在存量基线内）——全仓禁止新增未入册 BLOCKED_*`)
+      }
     }
   }
 

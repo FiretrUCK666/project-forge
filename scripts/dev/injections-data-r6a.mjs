@@ -62,7 +62,7 @@ export const INJECTIONS_R6A_STATE = [
     what: '关闭 flow-merge-claim.mjs acquireGitClaimLease refs/pf/claims/ 并发互斥检查',
     file: 'kit/skills/dev-flow/scripts/flow-merge-claim.mjs',
     alsoDropIn: ['.agents/skills/dev-flow/scripts/flow-merge-claim.mjs'],
-    from: "  if (existing && !takeover && (!prevActor || !nextActor || prevActor !== nextActor)) return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', lease: existing }",
+    from: "  if (existing && !takeover && (!prevActor || !nextActor || prevActor !== nextActor)) {\n    return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', exitCode: EXIT.FACT, lease: existing }\n  }",
     to: '  if (false && existing && !takeover) return { ok: false }',
     expect: 'R6A-C4: plan-exit-gate',
   },

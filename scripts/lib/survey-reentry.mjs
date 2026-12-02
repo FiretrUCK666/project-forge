@@ -159,15 +159,9 @@ export function detectKit(root, { kitDir, rawFiles } = {}) {
   if (manifestExists) {
     try { manifest = rawText ? JSON.parse(rawText) : null } catch { manifest = null }
   }
-  const manifestValid = Boolean(
-    manifestExists
-    && manifest
-    && typeof manifest === 'object'
-    && (manifest.schemaVersion === 1 || manifest.schemaVersion === 2 || manifest.schemaVersion === 3)
-    && manifest.files
-    && typeof manifest.files === 'object'
-    && !Array.isArray(manifest.files),
-  )
+  const normManifest = manifestExists ? protocol.normalizePfManifest(manifest) : { valid: false, data: null }
+  const manifestValid = normManifest.valid
+  if (manifestValid) manifest = normManifest.data
 
   const installedSkills = listInstalledSkillDirNames(root, rawFiles?.textByRel ?? null)
   const manifestManagedDirs = new Set()

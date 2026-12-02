@@ -4,16 +4,17 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），拆分自 flow-merge.mjs 以严守单文件 <= 800 行红线。
  */
 
-import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { buildContextBrief, extractDocBriefSeeds, formatContextBriefLines } from '../../lib/context-brief.mjs'
+import { evaluateIssueCloseGuard } from '../../lib/doc-approval.mjs'
 import { formatAttribution } from '../../lib/docs.mjs'
 import { buildSliceGraph } from '../../lib/doc-slice-graph.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { gitRun, posixPath } from '../../lib/git.mjs'
-import { readGitConfigFast } from '../../lib/git-fast.mjs'
+import { readGitConfigFast, readGitObjectFast, resolveCommonGitDir } from '../../lib/git-fast.mjs'
 import { isNonImplRoleActor, isValidActorName, resolveHostMode } from '../../lib/harness-context.mjs'
 import { TERMINAL_DOC_STATUSES, rememberPreviousImplementer, resolveTaskContext, sanitizeTaskId, updateTaskLedger, verifyPlanningProvenance } from '../../lib/ledger.mjs'
 import { collectMasterIssueCriteriaState } from '../../lib/master-criteria-sync.mjs'
@@ -21,6 +22,7 @@ import {
   detectDeclaredRepo, isVerifiedTier, parseFlowInputs, parseIssueNumbers, parsePfStateTags, parsePrNumber,
   parseRemoteUrls, probeForWrite, resolveIdentityLayers,
 } from '../../lib/platform.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { registerImplementer } from '../../lib/sandbox-scope.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { buildTargetRepoContext, syncTaskDocsSafe } from './flow-context.mjs'
@@ -127,6 +129,31 @@ export function evaluateMasterIssueCloseGuard({
   baseBranch = null,
 } = {}) {
   const issNum = Number(issueNumber)
+  const closeCheck = evaluateIssueCloseGuard({ ledger, issueNumber: issNum })
+  if (!closeCheck.shouldClose) {
+    let matchedMaster = null
+    if (mainRoot && (ledger?.prdFile || ledger?.archivedPrdFile || Number.isInteger(issNum))) {
+      try {
+        const g0 = buildSliceGraph(mainRoot)
+        const ledgerPrd = ledger?.prdFile ? posixPath(ledger.prdFile) : (ledger?.archivedPrdFile ? posixPath(ledger.archivedPrdFile) : null)
+        matchedMaster = [...(g0.masters ?? []), ...(g0.prds ?? [])]
+          .filter((p) => p && p.data?.multi_spec === true)
+          .find((p) => (Number(p.data?.issue) > 0 && Number(p.data?.issue) === issNum)
+            || (ledgerPrd && (posixPath(p.rel) === ledgerPrd || posixPath(p.rel).endsWith(`/${ledgerPrd.split('/').pop()}`))))
+          ?? null
+      } catch { /* ignore */ }
+    }
+    return {
+      shouldClose: false,
+      isMasterPrd: Boolean(matchedMaster),
+      ...(matchedMaster ? { masterPrd: matchedMaster.rel } : {}),
+      reason: closeCheck.reason,
+      remainingSiblings: [],
+      progressNote: matchedMaster
+        ? `[规划引导合并保护] 本 PR 为总控 PRD \`${matchedMaster.rel}\` 的规划交付（deliveryKind=${ledger?.deliveryKind ?? 'plan-only'}），保留 Master Issue #${issNum} 开启（Part of #${issNum}）。`
+        : `[规划交付保护] 当前任务 deliveryKind=${ledger?.deliveryKind ?? 'plan-only'}，保留 Issue #${issNum} 开启（Part of #${issNum}）。`,
+    }
+  }
   if (!mainRoot || !Number.isInteger(issNum) || issNum <= 0) {
     return { shouldClose: true, isMasterPrd: false, remainingSiblings: [], progressNote: null }
   }
@@ -162,17 +189,6 @@ export function evaluateMasterIssueCloseGuard({
   })
   if (!master) {
     return { shouldClose: true, isMasterPrd: false, remainingSiblings: [], progressNote: null }
-  }
-
-  if (ledger?.planBootstrap === true) {
-    return {
-      shouldClose: false,
-      isMasterPrd: true,
-      masterPrd: master.rel,
-      reason: 'plan-bootstrap-master-issue',
-      remainingSiblings: [],
-      progressNote: `[规划引导合并保护] 本 PR 为总控 PRD \`${master.rel}\` 的规划引导拆分（planBootstrap），保留 Master Issue #${issNum} 开启。`,
-    }
   }
 
   const siblings = (graph.slices ?? []).filter((s) => s.kind === 'spec' && s.masterRel === master.rel)
@@ -248,32 +264,146 @@ export async function readGitClaimLease(mainRoot, taskId) {
   const body = await gitRun(mainRoot, ['log', '-1', '--format=%B', oid]).catch(() => ({ ok: false, stdout: '' }))
   return { ref, oid, ...parseClaimCommitBody(body.stdout) }
 }
+function parseCommitPayloadFromObject(rawBuf) {
+  if (!rawBuf) return {}
+  const text = Buffer.isBuffer(rawBuf) ? rawBuf.toString('utf8') : String(rawBuf)
+  const bodyIdx = text.indexOf('\n\n')
+  return parseClaimCommitBody(bodyIdx >= 0 ? text.slice(bodyIdx + 2) : text)
+}
+
+/** 零 spawn 极速读取本地全部 `refs/pf/claims/*`（散列 ref + `packed-refs` + 对象直读），保 `flow next <= 300ms`。 */
+export function readAllLocalGitClaimLeasesFast(mainRoot, gitDir = null) {
+  const commonDir = gitDir ? (resolveCommonGitDir(gitDir, { treatAsGitDir: true }) ?? gitDir) : resolveCommonGitDir(mainRoot)
+  if (!commonDir || !existsSync(commonDir)) return []
+  const refsMap = new Map()
+  const packedPath = join(commonDir, 'packed-refs')
+  if (existsSync(packedPath)) {
+    try {
+      for (const ln of readFileSync(packedPath, 'utf8').split('\n')) {
+        const m = /^([0-9a-f]{40})\s+(refs\/pf\/claims\/\S+)$/i.exec(ln.trim())
+        if (m) refsMap.set(m[2], m[1].toLowerCase())
+      }
+    } catch { /* ignore */ }
+  }
+  const claimsRoot = join(commonDir, 'refs', 'pf', 'claims')
+  const walk = (dir, prefix) => {
+    if (!existsSync(dir)) return
+    let entries = []
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      const abs = join(dir, e.name)
+      const rel = prefix ? `${prefix}/${e.name}` : e.name
+      if (e.isDirectory()) walk(abs, rel)
+      else if (e.isFile()) {
+        try {
+          const oid = readFileSync(abs, 'utf8').trim()
+          if (/^[0-9a-f]{40}$/i.test(oid)) refsMap.set(`refs/pf/claims/${rel}`, oid.toLowerCase())
+        } catch { /* ignore */ }
+      }
+    }
+  }
+  walk(claimsRoot, '')
+  const out = []
+  for (const [ref, oid] of [...refsMap.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const obj = readGitObjectFast(commonDir, oid)
+    const meta = obj?.data ? parseCommitPayloadFromObject(obj.data) : {}
+    const key = ref.slice('refs/pf/claims/'.length)
+    out.push({ ref, key, oid, ...meta })
+  }
+  return out
+}
+
+/** 探测跨平台 `refs/pf/claims/plan-*` 未合规划 PR 锁；命中则阻断 `BLOCKED_OPEN_PLAN_PR`（`EXIT.FACT`）。 */
+export function probeOpenPlanClaimRefs(mainRoot, { sliceKey = null, issueNumber = null, gitDir = null } = {}) {
+  const leases = readAllLocalGitClaimLeasesFast(mainRoot, gitDir)
+  const wantKey = sliceKey ? String(sliceKey).trim().toLowerCase() : null
+  const wantIssue = Number.isInteger(Number(issueNumber)) && Number(issueNumber) > 0 ? Number(issueNumber) : null
+  for (const lease of leases) {
+    if (!lease.key.startsWith('plan-')) continue
+    const suffix = lease.key.slice('plan-'.length).toLowerCase()
+    const keyHit = wantKey && (suffix === wantKey || String(lease.taskId ?? '').trim().toLowerCase() === wantKey)
+    const issueHit = wantIssue !== null && (
+      suffix === `issue-${wantIssue}`
+      || Number(lease.issue) === wantIssue
+      || (Array.isArray(lease.issues) && lease.issues.map(Number).includes(wantIssue))
+    )
+    if (keyHit || issueHit) {
+      return {
+        blocked: true,
+        code: 'BLOCKED_OPEN_PLAN_PR',
+        exitCode: EXIT.FACT,
+        lease,
+        reason: `BLOCKED_OPEN_PLAN_PR: 检测到未合并规划 PR 占位租约 ${lease.ref}（持有者=${lease.actor ?? 'unknown'}），请待规划 PR 合入后再认领实施。`,
+      }
+    }
+  }
+  return { blocked: false, code: null, exitCode: EXIT.OK, lease: null }
+}
+
+/** Step 5 建 worktree 失败精准 CAS 回滚：新建删 `:<ref>`，`--takeover` 恢复原 `previousOid`，杜绝僵尸锁。 */
+export async function rollbackGitClaimLeaseCas(mainRoot, taskId, { previousOid = '', newOid = '', remoteUrls = {}, role = 'local-only', opts = {} } = {}) {
+  const ref = claimRef(taskId)
+  const expectedNew = String(newOid ?? '').trim()
+  const prev = String(previousOid ?? '').trim()
+  if (prev) {
+    await gitRun(mainRoot, expectedNew ? ['update-ref', ref, prev, expectedNew] : ['update-ref', ref, prev]).catch(() => null)
+  } else {
+    await gitRun(mainRoot, expectedNew ? ['update-ref', '-d', ref, expectedNew] : ['update-ref', '-d', ref]).catch(() => null)
+  }
+  const remote = claimRemote(remoteUrls, role, opts)
+  if (remote && !opts?.['skip-push'] && !opts?._ghClient) {
+    const leaseFlag = expectedNew ? `--force-with-lease=${ref}:${expectedNew}` : '--force-with-lease'
+    const refspec = prev ? `${prev}:${ref}` : `:${ref}`
+    await gitRun(mainRoot, ['push', remote, refspec, leaseFlag]).catch(() => null)
+  }
+  return { rolledBack: true, ref, restoredOid: prev || null }
+}
+
 export async function acquireGitClaimLease(mainRoot, taskId, payload = {}, { remoteUrls = {}, role = 'local-only', takeover = false, opts = {} } = {}) {
   await fetchGitClaimRefs(mainRoot, { remoteUrls, role, branch: payload.branch, opts })
   const existing = await readGitClaimLease(mainRoot, taskId)
+  const previousOid = existing?.oid ?? ''
   const nextActor = String(payload.actor || payload.agent || payload.account || '').trim().toLowerCase()
   const prevActor = String(existing?.actor || existing?.agent || existing?.account || '').trim().toLowerCase()
-  if (existing && !takeover && (!prevActor || !nextActor || prevActor !== nextActor)) return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', lease: existing }
+  if (existing && !takeover && (!prevActor || !nextActor || prevActor !== nextActor)) {
+    return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', exitCode: EXIT.FACT, lease: existing }
+  }
   const treeRes = await gitRun(mainRoot, ['mktree'], { input: '' }).catch(() => ({ ok: false, stdout: '' }))
   const treeOid = (treeRes?.ok && treeRes.stdout.trim()) ? treeRes.stdout.trim() : '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
   const subjectActor = String(payload.actor || payload.agent || payload.account || 'local').trim() || 'local'
   const commitMsg = `chore(claim): ${takeover ? 'takeover' : 'claim'} ${sanitizeTaskId(taskId)} by ${subjectActor}\n\n${JSON.stringify(payload)}`
   const commit = await gitRun(mainRoot, ['-c', 'user.name=pf', '-c', 'user.email=pf@local', 'commit-tree', treeOid, '-m', commitMsg])
-  if (!commit.ok) return { ok: true, skipped: true }
+  if (!commit.ok) return { ok: true, skipped: true, previousOid }
   const newOid = commit.stdout.trim()
   const ref = claimRef(taskId)
-  const cas = await gitRun(mainRoot, ['update-ref', ref, newOid, existing?.oid ?? ''])
-  if (!cas.ok) return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', lease: await readGitClaimLease(mainRoot, taskId) }
+  const cas = await gitRun(mainRoot, ['update-ref', ref, newOid, previousOid])
+  if (!cas.ok) return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', exitCode: EXIT.FACT, lease: await readGitClaimLease(mainRoot, taskId) }
   const remote = claimRemote(remoteUrls, role, opts)
   if (remote && !opts?.['skip-push'] && !opts?._ghClient) {
-    const pushRes = await gitRun(mainRoot, ['push', remote, `${ref}:${ref}`, `--force-with-lease=${ref}:${existing?.oid ?? ''}`])
-    if (!pushRes.ok && /(stale info|rejected|failed to push)/i.test(pushRes.stderr || '')) {
-      await gitRun(mainRoot, existing?.oid ? ['update-ref', ref, existing.oid] : ['update-ref', '-d', ref]).catch(() => null)
-      await fetchGitClaimRefs(mainRoot, { remoteUrls, role, opts })
-      return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', lease: await readGitClaimLease(mainRoot, taskId) }
+    const pushRes = await gitRun(mainRoot, ['push', remote, `${ref}:${ref}`, `--force-with-lease=${ref}:${previousOid}`])
+    if (!pushRes.ok) {
+      const lsRes = await gitRun(mainRoot, ['ls-remote', remote, ref]).catch(() => ({ ok: false, stdout: '' }))
+      const afterOid = (lsRes?.ok ? (lsRes.stdout.trim().split(/\s+/)[0] ?? '') : '').toLowerCase()
+      const raceDetected = Boolean(afterOid && afterOid !== previousOid.toLowerCase())
+      if (raceDetected) {
+        await gitRun(mainRoot, previousOid ? ['update-ref', ref, previousOid] : ['update-ref', '-d', ref]).catch(() => null)
+        await fetchGitClaimRefs(mainRoot, { remoteUrls, role, opts })
+        return { ok: false, blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', exitCode: EXIT.FACT, afterOid, lease: await readGitClaimLease(mainRoot, taskId) }
+      }
+      return {
+        ok: true,
+        ref,
+        oid: newOid,
+        previousOid,
+        afterOid: afterOid || null,
+        warning: {
+          code: 'WARN_GIT_CLAIM_REF_UNSUPPORTED',
+          message: `WARN_GIT_CLAIM_REF_UNSUPPORTED: 远端 ${remote} 拒绝自定义引用 ${ref}（afterOid 未变动），已安全降级为本地租约。`,
+        },
+      }
     }
   }
-  return { ok: true, ref, oid: newOid }
+  return { ok: true, ref, oid: newOid, previousOid }
 }
 export async function releaseGitClaimLease(mainRoot, taskId, { remoteUrls = {}, role = 'local-only', opts = {} } = {}) {
   const ref = claimRef(taskId)
@@ -421,7 +551,8 @@ export async function handleClaim(opts, roots) {
   const targetCtx = buildTargetRepoContext(ledger.role, remoteUrls, declaredRepo, null, { cwd: roots.mainRoot, providerHint: ledger.providerId })
   const { targetRepo } = targetCtx
 
-  const skipApi = Boolean(opts.offline) || ledger.role === 'local-only' || ledger.role === 'local-ledger-only' || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || (ledger.linkedIssues ?? []).length === 0 || !targetRepo
+  const adapterZeroApi = Boolean(resolveRepoAdapter(roots.mainRoot)?.tickets?.zeroApi)
+  const skipApi = Boolean(opts.offline) || adapterZeroApi || ledger.role === 'local-only' || ledger.role === 'local-ledger-only' || ledger.role === 'generic-git' || targetCtx.capabilities?.api !== true || (ledger.linkedIssues ?? []).length === 0 || !targetRepo
   if (skipApi) {
     const gitNameRes = await gitRun(roots.mainRoot, ['config', 'user.name']).catch(() => ({ ok: false, stdout: '' }))
     const localLayers = resolveIdentityLayers({
@@ -465,7 +596,7 @@ export async function handleClaim(opts, roots) {
     const casClaim = await acquireGitClaimLease(roots.mainRoot, taskId, {
       taskId, actor: String(opts.agent ?? '').trim() || localLayers.agent || localLayers.account || null,
       branch: ledger.branch, claimedAt: new Date().toISOString(), takeover: isTakeover,
-    }, { remoteUrls, role: 'local-ledger-only', takeover: isTakeover, opts })
+    }, { remoteUrls, role: ledger.role, takeover: isTakeover, opts })
     if (casClaim?.blocked) {
       const msg = `BLOCKED_ISSUE_ALREADY_CLAIMED: 任务 ${taskId} 的 Git 租约 ${casClaim.lease?.ref ?? ''} 已被 ${casClaim.lease?.actor ?? '他人'} 持有，如需接管请传 --takeover --agent <id> --reason "<原因>"。`
       if (opts.json) process.stdout.write(`${JSON.stringify({ blocked: true, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', taskId, lease: casClaim.lease }, null, 2)}\n`)
@@ -491,6 +622,7 @@ export async function handleClaim(opts, roots) {
       ...(localLayers.account ? { account: localLayers.account, verifiedPlatformLogin: localLayers.verifiedPlatformLogin } : {}),
       ...(localLayers.agent ? { agent: localLayers.agent, implementerId: localLayers.agent } : (!cur.implementerId && localLayers.account ? { implementerId: localLayers.account } : {})),
       status: cur.sandboxMode === true ? (cur.status || 'sandbox-iterating') : 'claimed',
+      claimEpoch: (Number(cur.claimEpoch) || 0) + 1,
       pendingClaim: false,
       claimedAt: ledger.claimedAt,
       claimedBy: ledger.claimedBy,
@@ -499,9 +631,11 @@ export async function handleClaim(opts, roots) {
     }), { createIfMissing: true, defaults: ledger })
     const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)
     const localClaimNext = buildClaimNextSteps(ledger, taskId)
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, mode: 'local-ledger-only', status: ledger.status, takeover: isTakeover, contextBrief }, localClaimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    const localWarnings = casClaim?.warning ? [casClaim.warning] : []
+    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, mode: 'local-ledger-only', status: ledger.status, takeover: isTakeover, ...(localWarnings.length > 0 ? { warnings: localWarnings } : {}), contextBrief }, localClaimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
       process.stdout.write(`已在本地账本登记认领（role=${ledger.role}，未触碰平台 API）。\n`)
+      for (const w of localWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
       const briefLines = formatContextBriefLines(contextBrief)
       if (briefLines.length > 0) process.stdout.write(`${briefLines.join('\n')}\n`)
       printNextStep(localClaimNext, { repoRoot: roots.mainRoot })
@@ -616,6 +750,7 @@ export async function handleClaim(opts, roots) {
     ...(onlineLayers.account ? { account: onlineLayers.account, verifiedPlatformLogin: onlineLayers.verifiedPlatformLogin } : {}),
     ...(onlineLayers.agent ? { agent: onlineLayers.agent, implementerId: onlineLayers.agent } : (!cur.implementerId && onlineLayers.account ? { implementerId: onlineLayers.account } : {})),
     status: cur.sandboxMode === true ? (cur.status || 'sandbox-iterating') : 'claimed',
+    claimEpoch: (Number(cur.claimEpoch) || 0) + 1,
     pendingClaim: false,
     claimedAt: ledger.claimedAt,
     claimedBy: ledger.claimedBy,
@@ -624,10 +759,12 @@ export async function handleClaim(opts, roots) {
   }), { createIfMissing: true, defaults: ledger })
   const contextBrief = computeClaimContextBrief(roots, claimRoot, ledger, taskId)
   const claimNext = buildClaimNextSteps(ledger, taskId)
+  const onlineWarnings = casClaim?.warning ? [casClaim.warning] : []
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, targetRepo, takeover: isTakeover, claimResults, ...(prTakeoverResult ? { prTakeoverResult } : {}), contextBrief }, claimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify(withNextSteps({ taskId, role: ledger.role, targetRepo, takeover: isTakeover, claimResults, ...(prTakeoverResult ? { prTakeoverResult } : {}), ...(onlineWarnings.length > 0 ? { warnings: onlineWarnings } : {}), contextBrief }, claimNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   } else {
     process.stdout.write(`任务 ${taskId} 已${isTakeover ? '接管' : '认领'}（target=${targetRepo}, issues=${ledger.linkedIssues.join(',')}）。\n`)
+    for (const w of onlineWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
     const briefLines = formatContextBriefLines(contextBrief)
     if (briefLines.length > 0) process.stdout.write(`${briefLines.join('\n')}\n`)
     printNextStep(claimNext, { repoRoot: roots.mainRoot })

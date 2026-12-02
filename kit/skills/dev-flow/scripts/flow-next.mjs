@@ -20,7 +20,8 @@ import { buildPlanHandoff, evaluatePlanNextState } from '../../lib/plan-next.mjs
 import { parseAgentsProfile } from '../../lib/profile.mjs'
 import {
   buildCoordinatorRehydration, buildMainAgentReanchor, buildSessionOrientation,
-  buildTaskOrientation, formatCoordinatorRehydrationBlock, formatDriftRecoveryError,
+  buildStatelessBriefSnippet, buildTaskOrientation, formatCoordinatorRehydrationBlock,
+  formatDriftRecoveryError, formatP2pHandoffCard, reconstructOrientationFromGit,
 } from '../../lib/session-orient.mjs'
 import { matchTopicForContext, readSessionState } from '../../lib/session-state.mjs'
 import { getVisualBriefSummary } from '../../lib/visual-brief.mjs'
@@ -496,9 +497,50 @@ export async function handleNext(opts, roots) {
     targetPaths: taskRuntime?.changedFiles ?? [],
     targetDocs: [selectedTask?.specFile, selectedTask?.todoFile, selectedTask?.prdFile].filter(Boolean),
   })
+  const readyList = Array.isArray(out.readySlices) ? out.readySlices : []
+  const anchorSource = activeTasks.length >= 2
+    ? activeTasks
+    : (activeTasks.length === 0 && readyList.length >= 2
+        ? readyList
+        : (activeTasks.length + readyList.length >= 2 ? [...activeTasks, ...readyList] : []))
+  const multiSliceAnchors = (!selectedTask && anchorSource.length >= 2)
+    ? anchorSource.map((t) => {
+        const tid = t.taskId ?? t.slug ?? null
+        const spec = t.specFile ?? t.file ?? null
+        return {
+          taskId: tid,
+          branch: t.branch ?? null,
+          baseSha: t.baseSha ?? null,
+          specFile: spec,
+          briefSnippet: buildStatelessBriefSnippet({ taskId: tid, role: 'implementer', baseSha: t.baseSha ?? null, specFile: spec, branch: t.branch ?? null }),
+        }
+      })
+    : null
+  const singleBriefSnippet = selectedTask
+    ? buildStatelessBriefSnippet({
+        taskId: selectedTask.taskId,
+        role: out.phase === 'needs-review' ? 'reviewer' : (out.phase === 'planning' ? 'plan' : 'implementer'),
+        baseSha: selectedTask.baseSha ?? null,
+        specFile: selectedTask.specFile ?? null,
+        branch: selectedTask.branch ?? null,
+      })
+    : null
+  const handoffCard = selectedTask
+    ? formatP2pHandoffCard({
+        taskId: selectedTask.taskId,
+        role: out.phase === 'needs-review' ? 'reviewer' : (out.phase === 'planning' ? 'plan' : 'implementer'),
+        branch: selectedTask.branch ?? '-',
+        headSha: taskRuntime?.headSha ?? '-',
+        worktreePath: out.phase === 'needs-review' ? (selectedTask.reviewWorktreePath ?? `.worktrees/review-${selectedTask.taskId}`) : (selectedTask.worktreePath ?? '-'),
+        nextCommand: out.command ?? '',
+      })
+    : null
   const payload = {
     ...out,
     ...reanchor,
+    ...(singleBriefSnippet ? { briefSnippet: singleBriefSnippet } : {}),
+    ...(handoffCard ? { handoffCard } : {}),
+    ...(multiSliceAnchors ? { sliceAnchors: multiSliceAnchors, anchorOnly: true } : {}),
     hydration,
     visualBrief,
     concurrencyRadar,
@@ -579,8 +621,13 @@ export async function handleOrient(opts, roots) {
 
   let selectedTask = null
   if (opts.task && String(opts.task).trim() !== '') {
-    const ctx = await resolveTaskContext(roots, opts, { requireExisting: true })
-    selectedTask = ctx.ledger
+    try {
+      const ctx = await resolveTaskContext(roots, opts, { requireExisting: true })
+      selectedTask = ctx.ledger
+    } catch (err) {
+      if (!opts.base && !opts.spec) throw err
+      selectedTask = null
+    }
   } else {
     try {
       const ctx = await resolveTaskContext(roots, opts, { requireExisting: true })
@@ -608,30 +655,58 @@ export async function handleOrient(opts, roots) {
   const locateRoot = selectedTask?.worktreePath && existsSync(resolve(roots.mainRoot, selectedTask.worktreePath))
     ? resolve(roots.mainRoot, selectedTask.worktreePath)
     : roots.workTreeRoot
-  const contextBrief = buildContextBrief(locateRoot, {
-    paths: [...(selectedTask ? collectTaskDeclaredScope(selectedTask) : []), ...(rt?.changedFiles ?? [])],
-    keywords: [selectedTask?.taskId, selectedTask?.slug].filter(Boolean),
-    excludeFiles: ['AGENTS.md'],
-    limit: 3,
-    budgetLines: 32,
-    role: canonRole,
-    profile,
-  })
-  const payload = buildTaskOrientation({
-    mainRoot: roots.mainRoot,
-    taskId: selectedTask?.taskId ?? (opts.task ? String(opts.task).trim() : null),
-    ledger: selectedTask,
-    role: canonRole,
-    profile,
-    policy: rt?.policy ?? null,
-    evidence,
-    evidenceValidation: rt?.evidenceValidation ?? null,
-    changedFiles: rt?.changedFiles ?? [],
-    headSha: snap?.headSha ?? null,
-    baseSha: selectedTask?.baseSha ?? null,
-    dirty: snap?.dirty ?? 0,
-    contextBrief,
-  })
+  const effectiveBaseRef = opts.base ?? selectedTask?.baseBranch ?? selectedTask?.baseSha ?? null
+  let commitsBehindBase = 0
+  if (roots.isGit && effectiveBaseRef) {
+    const behindRes = await gitRun(locateRoot, ['rev-list', '--count', `HEAD..${effectiveBaseRef}`])
+    if (behindRes.ok) commitsBehindBase = Math.max(0, Number(behindRes.stdout.trim()) || 0)
+  }
+  let payload
+  if (!selectedTask && roots.isGit) {
+    const branchRes = await gitRun(locateRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    const headRes = await gitRun(locateRoot, ['rev-parse', 'HEAD'])
+    const stRes = await gitRun(locateRoot, ['status', '--porcelain'])
+    const changed = opts.base ? await getChangedFiles(locateRoot, String(opts.base)) : []
+    payload = reconstructOrientationFromGit({
+      mainRoot: roots.mainRoot,
+      taskId: opts.task ? String(opts.task).trim() : null,
+      role: canonRole,
+      baseSha: opts.base ? String(opts.base).trim() : null,
+      specFile: opts.spec ? String(opts.spec).trim() : null,
+      branch: branchRes.ok ? branchRes.stdout.trim() : null,
+      headSha: headRes.ok ? headRes.stdout.trim() : null,
+      changedFiles: changed,
+      dirty: stRes.ok ? stRes.stdout.split('\n').filter(Boolean).length : 0,
+      profile,
+      commitsBehindBase,
+    })
+  } else {
+    const contextBrief = buildContextBrief(locateRoot, {
+      paths: [...(selectedTask ? collectTaskDeclaredScope(selectedTask) : []), ...(rt?.changedFiles ?? [])],
+      keywords: [selectedTask?.taskId, selectedTask?.slug].filter(Boolean),
+      excludeFiles: ['AGENTS.md'],
+      limit: 3,
+      budgetLines: 32,
+      role: canonRole,
+      profile,
+    })
+    payload = buildTaskOrientation({
+      mainRoot: roots.mainRoot,
+      taskId: selectedTask?.taskId ?? (opts.task ? String(opts.task).trim() : null),
+      ledger: selectedTask,
+      role: canonRole,
+      profile,
+      policy: rt?.policy ?? null,
+      evidence,
+      evidenceValidation: rt?.evidenceValidation ?? null,
+      changedFiles: rt?.changedFiles ?? [],
+      headSha: snap?.headSha ?? null,
+      baseSha: opts.base ?? selectedTask?.baseSha ?? null,
+      dirty: snap?.dirty ?? 0,
+      contextBrief,
+      commitsBehindBase,
+    })
+  }
   if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
   else process.stdout.write(payload.text)
   return { exitCode: EXIT.OK, payload }

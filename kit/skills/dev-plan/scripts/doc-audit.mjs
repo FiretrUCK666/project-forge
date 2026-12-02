@@ -20,6 +20,7 @@ import {
 import { buildContextBrief } from '../../lib/context-brief.mjs'
 import { stripNegatedClauses } from '../../lib/path-intent.mjs'
 import { discoverWorkspacePackages, parseAgentsProfile, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { readPlanCritiqueEntrySync } from '../../lib/critique-rounds.mjs'
 import { pendingDecisionErrors, planModeErrors } from '../../lib/pending-decisions.mjs'
 import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
@@ -161,12 +162,13 @@ export function triageTask({
   const hasRuntimeBug = bugfix || signals.runtimeBugSignals.length > 0 || RUNTIME_BUG_RE.test(signals.maskedText)
   const hasExplicitFeature = EXPLICIT_FEATURE_RE.test(signals.maskedText)
   const isReadOnlyResearch = isReadOnlyResearchIntent({ signals, fileCount, touchesContract, conflictsTdd, bugfix, hasExplicitFeature, hasRuntimeBug })
+  const adapter = repoRoot ? resolveRepoAdapter(repoRoot) : null
+  const effectiveHighRisk = adapter?.highRisk?.length ? adapter.highRisk : (profile?.highRisk ?? [])
+  const hasExplicitDocOnlyPaths = effectivePaths.length > 0 && signals.pathsVerifiedDocOnly
+    && !effectivePaths.some((p) => /^(?:agents\.md|skill\.md|\.project-forge\/|\.github\/)/i.test(p))
   const isConflict = conflictsTdd || conflictRe.test(effectiveText)
   const isContract = touchesContract
-    || contractRe.test(effectiveText)
-    || isCrossCutting
-    || isGovernance
-    || prdNeed.required
+    || (!hasExplicitDocOnlyPaths && (contractRe.test(effectiveText) || isCrossCutting || isGovernance || prdNeed.required))
 
   const pureDocCue = (DOC_CUE_RE.test(signals.maskedText) || (signals.docPaths.length > 0 && signals.pathsVerifiedDocOnly))
     && !hasRuntimeBug && !hasExplicitFeature
@@ -174,15 +176,16 @@ export function triageTask({
   const looksDocOnly = docOnly
     || signals.pureQa
     || isReadOnlyResearch
+    || (hasExplicitDocOnlyPaths && !touchesContract && !conflictsTdd && !hasRuntimeBug && !hasExplicitFeature)
     || (pureDocCue && !isCrossCutting && !isGovernance && hasOnlyDocFaces && (fileCount === undefined || fileCount <= 3))
   const isBugfix = bugfix || (!looksDocOnly && (hasRuntimeBug || FIX_VERB_RE.test(signals.maskedText)) && !hasExplicitFeature && !isCrossCutting && !isGovernance && (fileCount === undefined || fileCount <= 3))
 
   const door = classifyDoorType({
     changedFiles: effectivePaths,
-    summary: text,
+    summary: effectiveText,
     touchesContract: Boolean(isContract || isConflict),
-    highRisk: profile?.highRisk ?? [],
-    gateWeakened: /弱化门禁|跳过测试|skip\s+test/i.test(text),
+    highRisk: effectiveHighRisk,
+    gateWeakened: /弱化门禁|跳过测试|skip\s+test/i.test(effectiveText),
   })
 
   const buildCase2 = (pureDocCheck = null) => {

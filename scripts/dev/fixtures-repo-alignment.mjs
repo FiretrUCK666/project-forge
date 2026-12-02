@@ -96,8 +96,8 @@ export function registerRepoAlignmentCases(cases) {
       }
 
       const prdTpl = readFileSync(join(SKILL_ROOT, 'kit', 'skills', 'templates', 'docs-prd.md'), 'utf8')
-      if (!/^plan_mode:\s*interactive$/m.test(prdTpl) || !/^multi_spec:\s*false$/m.test(prdTpl) || !prdTpl.includes('superseded')) {
-        return 'docs-prd.md 缺少 plan_mode: interactive / multi_spec: false / superseded'
+      if (/^plan_mode:/m.test(prdTpl) || !/^multi_spec:\s*false$/m.test(prdTpl) || !prdTpl.includes('superseded')) {
+        return 'docs-prd.md 仍写入 plan_mode 或缺少 multi_spec: false / superseded'
       }
 
       const specTpl = readFileSync(join(SKILL_ROOT, 'kit', 'skills', 'templates', 'docs-spec.md'), 'utf8')

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { assertNoAsciiControlChars } from './cli.mjs'
 import { formatDocPathList, projectCriteriaLifecycleState, renderCriteriaProgressChecklist, renderNarrativeField } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
+import { evaluateIssueCloseGuard } from './doc-approval.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
 import { evaluateObservationSubstance, formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
@@ -390,12 +391,6 @@ export function hydratePrTemplateBody({
   const masterClosure = (repoRoot && prdRel)
     ? evaluateMasterPrdClosureState(repoRoot, prdRel, { currentSpecRel: specRel, currentTodoRel: todoRel })
     : null
-  const keepOpenMasterIssue = (n) => {
-    if (ledger?.planBootstrap === true) return true
-    if (!masterClosure?.applies || !masterClosure?.isMasterPrd) return false
-    if (masterClosure.state === 'ready-auto-close' || masterClosure.state === 'already-archived') return false
-    return Number(n) === prdIssueNum
-  }
   const uniqueLinkedIssues = [...new Set(
     (ledger?.linkedIssues ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0),
   )]
@@ -414,14 +409,15 @@ export function hydratePrTemplateBody({
   const resolvedStage = criteriaStage || (ledger?.status === 'merged' ? 'merged' : (ledger?.reviewPassed === true ? 'review_passed' : (latestStatusPhase === 'rework-submit' ? 'reworked' : 'submitted')))
   const rawIssueRefs = formatRichIssueRefList(linkMeta.items, {
     remoteTarget: linkMeta.remoteTarget,
-    keyword: (item) => (keepOpenMasterIssue(item.number) ? 'Part of' : 'Fixes'),
+    keyword: (item) => evaluateIssueCloseGuard({ ledger, issueNumber: item.number, masterClosure, prdIssueNum }).keyword,
     separator: '\n',
     preferExplicitTitle: true,
   })
   const issueLines = rawIssueRefs
     ? rawIssueRefs.split('\n').filter(Boolean).map((line) => `- 关联工单：${line}`).join('\n')
     : '- 关联工单：无（独立变更任务）'
-  const bootstrapDocs = ledger?.planBootstrap
+  const isPlanOnlyPr = Boolean(ledger?.deliveryKind === 'plan-only' || ledger?.planBootstrap === true)
+  const bootstrapDocs = isPlanOnlyPr
     ? (Array.isArray(changedFiles) ? changedFiles.filter((f) => /^docs\/(?:prd|specs|todo)\/.*\.md$/.test(posixPath(f))) : [])
     : []
   const docLinks = [...new Set([specRel, todoRel, prdRel, ...bootstrapDocs].filter(Boolean))]
@@ -438,7 +434,7 @@ export function hydratePrTemplateBody({
   const orderedTexts = resolvePrimaryPlanDocOrder(ledger).map((k) => docByKind[k]).filter(Boolean)
   const primaryGoalDoc = orderedTexts[0] ?? ''
   const specGoalBullets = extractMeaningfulBullets(extractMarkdownSectionText(primaryGoalDoc, [/(?:目标|范围|概述|要解决的问题|背景|产品目标|summary|overview|goal|motivation|background|context|problem)/i]), 3)
-  const todoOutcomeBullets = ledger?.planBootstrap === true
+  const todoOutcomeBullets = isPlanOnlyPr
     ? []
     : extractMeaningfulBullets(extractMarkdownSectionText(todoText, [/(?:完成后的记录|实际结果|成果|results?|outcomes?|summary|notes)/i]), 3)
   const headlessFallback = (todoOutcomeBullets.length === 0 && specGoalBullets.length === 0)

@@ -23,11 +23,11 @@ export const INJECTIONS_POLICY_AXES = [
   },
   {
     id: 'I973',
-    what: 'C1 review-empirical: faultRequired 退回旧逻辑强制普通 medium 运行时改动做故障注入',
-    file: 'kit/skills/dev-review/scripts/review-empirical.mjs',
-    alsoDropIn: ['.agents/skills/dev-review/scripts/review-empirical.mjs'],
-    from: '  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && Boolean(policy.faultInjectionRequired) && (runtimeTouched || smokeRequired) && (!policy.smokeExplicitNone || hasTestableRuntimeChecks)',
-    to: '  const faultRequired = !isEmptyDiff && !isLowRiskPureDoc && (runtimeTouched || smokeRequired)',
+    what: 'C1 workflow-policy: resolveFaultInjectionRequirement 退回旧逻辑强制普通 medium 运行时改动做故障注入',
+    file: 'kit/skills/lib/workflow-policy.mjs',
+    alsoDropIn: ['.agents/skills/lib/workflow-policy.mjs'],
+    from: '  if (isEmptyDiff || isLowRiskPureDoc || !isHighRisk) return false',
+    to: '  if (isEmptyDiff || isLowRiskPureDoc) return false',
     expect: '[Policy-C1]',
   },
   {

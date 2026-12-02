@@ -111,10 +111,10 @@ export const INJECTIONS_ENGINE_HARDENING = [
   },
   {
     id: 'I238',
-    what: '移除 handoff.mjs 对 .pf-manifest.json schemaVersion === 3 的支持',
-    file: 'scripts/handoff.mjs',
-    from: '        && (manifest.schemaVersion === 1 || manifest.schemaVersion === 2 || manifest.schemaVersion === 3)',
-    to: '        && (manifest.schemaVersion === 1 || manifest.schemaVersion === 2)',
+    what: '移除 protocol.mjs 单源 normalizePfManifest 对 .pf-manifest.json schemaVersion === 3 的支持',
+    file: 'scripts/lib/protocol.mjs',
+    from: 'export const SUPPORTED_PF_MANIFEST_VERSIONS = Object.freeze([1, 2, 3])',
+    to: 'export const SUPPORTED_PF_MANIFEST_VERSIONS = Object.freeze([1, 2])',
     expect: 'C7：handoff.mjs dirname(rel) 校验',
   },
   {

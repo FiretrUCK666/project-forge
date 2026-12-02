@@ -15,6 +15,7 @@ import {
   buildCritiqueScope, collectExcludedReviewers, CRITIQUE_FINDINGS_KEY,
   evaluateCritiqueOverride, parseCritiqueRounds, persistPlanCritiqueEntrySync, readPlanCritiqueEntrySync,
 } from '../../lib/critique-rounds.mjs'
+import { assertHumanApprovalForDoc } from '../../lib/doc-approval.mjs'
 import { renderVerificationForReviewer, verifyDocClaims } from '../../lib/doc-verify.mjs'
 import {
   DOC_FRONTMATTER_KEY_ORDER, docDateTag, docIsoDate, isApprovingStatus, parseDocFrontmatter,
@@ -26,15 +27,15 @@ import { summarizeTargetEntropy } from '../../lib/entropy-signals.mjs'
 import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { canonicalPath, ensureWorktreesIgnored, gitRun, isDefaultBranch, posixPath, readTextSafe, sha256Text, writeAtomic } from '../../lib/git.mjs'
-import { readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
+import { readHeadFast, resolveDefaultBranchFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { readTaskLedger, recordPlanningProvenance, sanitizeTaskId, TERMINAL_TASK_STATUSES, updateTaskLedger } from '../../lib/ledger.mjs'
 import { parseIssueNumbers } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { buildDuplicatePlanDocError, findDuplicatePlanDocs, indexPlanDocs, resolveExplicitDoc } from '../../lib/plan-index.mjs'
 import { deriveEffectivePlanRemoteRole } from '../../lib/plan-sync.mjs'
 import { consumePreInitNotes, readPreInitState, resolveInheritedTriagePlanMode } from '../../lib/session-state.mjs'
-import { migrateVisualBriefOnInit, refreshVisualBriefForDoc, sanitizeBriefKey, upsertVisualBrief } from '../../lib/visual-brief.mjs'
-import { formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
+import { formatShowUserNotice, migrateVisualBriefOnInit, refreshVisualBriefForDoc, sanitizeBriefKey, syncVisualBrief, upsertVisualBrief } from '../../lib/visual-brief.mjs'
 import { probeWorkspaceDocShape } from '../../lib/doc-shape.mjs'
 import { collectTddFacts } from '../../lib/tdd-facts.mjs'
 import { buildPreFilledTdd } from '../../lib/tdd-scaffold.mjs'
@@ -62,7 +63,7 @@ export async function runWithCliOut(outPath, fn) {
 /** 校验 Critique/Audit/停损条件后批准 SPEC/PRD/Todo 并冻结 C1..Cn 验收指纹。 */
 export function approveSpec({
   repoRoot, mainRoot = repoRoot, gitDir = null, file, skipCritiqueReason, taskId = null,
-  hostMode = 'multi-agent', humanApproved = false,
+  hostMode = 'multi-agent', humanApproved = false, userQuote = '', oobRef = '', issuedBy = 'human',
 }) {
   let abs = resolve(repoRoot, file)
   if (!existsSync(abs)) {
@@ -93,6 +94,7 @@ export function approveSpec({
     throw new Error(`${file} 当前状态为 ${curStatus}，不允许直接 approve`)
   }
   if (!/^- \[[ xX]\]\s+C\d+\b/m.test(text)) throw new Error(`${file} 至少需要包含一条「- [ ] C<N>: ...」可判定验收标准才可批准`)
+  const approveAdapter = mainRoot ? resolveRepoAdapter(mainRoot) : null
 
   const docType = detectDocType(audit.file, text)
   if (docType === 'spec' && typeof fm.data?.related_prd === 'string' && fm.data.related_prd.trim() && !/^(?:null|none|无)$/i.test(fm.data.related_prd.trim())) {
@@ -156,9 +158,9 @@ export function approveSpec({
       const critiqueVal = String(fm.data?.plan_critique ?? (/^(?:-\s+)?Plan Critique:\s*(.+)$/mi.exec(workingText)?.[1] ?? '')).trim()
       if (!/^passed\b/i.test(critiqueVal)) {
         if (skipCritiqueReason && String(skipCritiqueReason).trim()) {
-          if (!(hostMode === 'single-session' && humanApproved)) {
+          if (!(hostMode === 'single-session' && humanApproved) || (approveAdapter?.hasAdapterJson && approveAdapter?.authority?.allowSingleSession === false)) {
             throw Object.assign(
-              new Error(`BLOCKED_CRITIQUE_REQUIRED: ${audit.file} 在 ${hostMode} 模式下禁止用 --skip-critique-reason 跳过规划内审；仅 --host-mode single-session --human-approved 才允许跳过。`),
+              new Error(`BLOCKED_CRITIQUE_REQUIRED: ${audit.file} 在当前模式/adapter.authority 策略下禁止用 --skip-critique-reason 跳过规划内审。`),
               { code: 'BLOCKED_CRITIQUE_REQUIRED', exitCode: EXIT.FACT },
             )
           }
@@ -198,6 +200,7 @@ export function approveSpec({
       }
     }
   }
+  assertHumanApprovalForDoc({ mainRoot, docRel: audit.file, taskId: fm.data?.task_id ?? taskId, fmData: fm.data, docText: text, adapter: approveAdapter, humanApproved, userQuote, oobRef, issuedBy })
 
   const nextStatus = docType === 'todo'
     ? (['draft', 'pending'].includes(curStatus) ? 'active' : curStatus)
@@ -443,6 +446,10 @@ export async function initDoc({
     ? { ok: true, stdout: fastHead.oid }
     : (isGit ? await gitRun(writeRoot, ['rev-parse', 'HEAD']) : { ok: false, stdout: '' })
   const headSha = headRes.ok && headRes.stdout ? headRes.stdout.trim() : 'uncommitted'
+  const derivedOwnerAccount = isGit ? ((await gitRun(writeRoot, ['config', 'user.email'])).stdout?.trim() || (await gitRun(writeRoot, ['config', 'user.name'])).stdout?.trim() || null) : null
+  const defaultBase = existingLedger?.baseBranch || (isGit ? resolveDefaultBranchFast(writeRoot, gitDir, { strict: false }) : null) || 'main'
+  const mergeBaseRes = isGit && headSha !== 'uncommitted' ? await gitRun(writeRoot, ['merge-base', 'HEAD', defaultBase]) : { ok: false, stdout: '' }
+  const plannedAtSha = mergeBaseRes.ok && mergeBaseRes.stdout.trim() ? mergeBaseRes.stdout.trim() : headSha
   let headBranch = branch ?? (fastHead?.branch ?? null)
   if (!headBranch && isGit && !fastHead) {
     const sym = await gitRun(writeRoot, ['symbolic-ref', '--short', 'HEAD'])
@@ -508,7 +515,7 @@ export async function initDoc({
     } else {
       content = renderStandardDocTemplate({
         kind: item.kind, repoRoot: writeRoot, title, safeSlug, today, headSha, headBranch,
-        taskId, issueNum, owner, quickCmd, relatedPrdRel, relatedSpecRel,
+        taskId, issueNum, owner, ownerAccount: derivedOwnerAccount, plannedAt: plannedAtSha, quickCmd, relatedPrdRel, relatedSpecRel,
         scopePaths, criteria, dependsOn,
         pruneUnfilled: false, noPrune: Boolean(noPrune), docShape, planMode,
         multiSpec: Boolean(multiSpec && item.kind === 'prd'),

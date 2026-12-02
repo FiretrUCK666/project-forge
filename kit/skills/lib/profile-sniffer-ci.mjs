@@ -8,6 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { EXTRA_CI_MANIFEST_FILES, extractYamlRunBlocks, parseCiManifestSteps } from './ci-manifest-parser.mjs'
 import {
   classifyCommandText, commandHeadOf, isTestCommandIntent, splitCommandSegments,
   stripQuotedAndComment, validateExecutableCommandShape,
@@ -15,6 +16,8 @@ import {
 import { SCRIPT_EXT_SRC } from './ecosystem-registry.mjs'
 import { isMacOsJunkPath, readTextSafe } from './git.mjs'
 import { stripWrapQuotes } from './profile-sniffer-packages.mjs'
+
+export { extractYamlRunBlocks }
 
 export const NEUTRAL_CI_CONFIGS = Object.freeze([
   '.circleci/config.yml', '.circleci/config.yaml',
@@ -71,126 +74,7 @@ const CMD_HEAD_TO_ECOSYSTEM = Object.freeze({
   mix: 'elixir',
 })
 
-/** 兼容 2 空格 / 4 空格 / 混合缩进 YAML 的 `run:` / `script:` / `commands:` / `command:` 提取器（跳过 `jobs.<name>:` 键）。 */
-export function extractYamlRunBlocks(relFile, text) {
-  const steps = []
-  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n')
-  const stepMappingKeyRe = /^(?:name|command|shell|working[-_]directory|environment|env|when|no_output_timeout|background|if|id|continue-on-error)\s*:/i
-  let inJobs = false
-  let inJobDefaultsRun = false
-  let jobWorkingDir = null
-  let stepWorkingDir = null
-  let stepBaseIndent = -1
-  const pushStep = (lineNo, cmdText) => {
-    const wd = stepWorkingDir ?? jobWorkingDir ?? null
-    steps.push({ file: relFile, line: lineNo, cmd: cmdText, ...(wd ? { workingDirectory: wd } : {}) })
-  }
-  for (let i = 0; i < lines.length; i += 1) {
-    const rawLine = lines[i]
-    const trimmed = rawLine.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const lineIndent = rawLine.length - rawLine.trimStart().length
-    if (lineIndent === 0 && /^jobs\s*:/.test(trimmed)) { inJobs = true; continue }
-    if (lineIndent === 0 && /^[A-Za-z0-9_-]+\s*:/.test(trimmed)) { inJobs = false; inJobDefaultsRun = false; jobWorkingDir = null }
-    if (inJobs && lineIndent === 2 && /^[A-Za-z0-9_-]+\s*:/.test(trimmed)) {
-      jobWorkingDir = null; inJobDefaultsRun = false; stepWorkingDir = null; stepBaseIndent = -1
-      continue
-    }
-    if (inJobs && lineIndent >= 4 && /^defaults\s*:/.test(trimmed)) { inJobDefaultsRun = false; continue }
-    if (inJobs && lineIndent >= 6 && /^run\s*:\s*$/.test(trimmed)) { inJobDefaultsRun = true; continue }
-    if (inJobDefaultsRun) {
-      const wdM = /^working[-_]directory\s*:\s*["']?([^"'\n]+)["']?/.exec(trimmed)
-      if (wdM) { jobWorkingDir = wdM[1].trim(); continue }
-      if (lineIndent <= 4) inJobDefaultsRun = false
-    }
-    if (/^\s*-\s+/.test(rawLine) && (stepBaseIndent === -1 || lineIndent <= stepBaseIndent)) {
-      stepBaseIndent = lineIndent; stepWorkingDir = null
-    } else if (stepBaseIndent >= 0 && lineIndent < stepBaseIndent) {
-      stepWorkingDir = null; stepBaseIndent = -1
-    }
-    const stepWdM = /^\s*(?:-\s+)?working[-_]directory\s*:\s*["']?([^"'\n]+)["']?/.exec(rawLine)
-    if (stepWdM) { stepWorkingDir = stepWdM[1].trim(); continue }
-
-    const m = /^(\s*)(?:-\s+)?(?:run|script|commands|command)\s*:\s*(.*)$/.exec(rawLine)
-    if (!m) continue
-    const listPrefix = /^(\s*-\s+)(?:run|script|commands|command)\s*:/.exec(rawLine)
-    const baseIndent = listPrefix ? listPrefix[1].length : m[1].length
-    const tail = m[2].trim()
-    const startLine = i + 1
-
-    if (!tail || /^[|>][+-]?$/.test(tail)) {
-      const blockLines = []
-      let blockIndent = null
-      let isYamlStepObject = false
-      for (let j = i + 1; j < lines.length; j += 1) {
-        const raw = lines[j]
-        if (!raw.trim()) { blockLines.push(''); continue }
-        const curIndent = /^(\s*)/.exec(raw)[1].length
-        if (curIndent <= baseIndent) break
-        if (!tail && stepMappingKeyRe.test(raw.trim())) { isYamlStepObject = true; break }
-        if (!tail && /^\s*-\s+/.test(raw)) {
-          const itemCmd = raw.replace(/^\s*-\s+/, '').replace(/\s+#.*$/, '').trim()
-          if (itemCmd && !/^(?:true|false|null)$/i.test(itemCmd)) {
-            pushStep(j + 1, stripWrapQuotes(itemCmd))
-          }
-          i = j
-          continue
-        }
-        if (blockIndent === null) blockIndent = curIndent
-        else if (curIndent < blockIndent) break
-        blockLines.push(raw.slice(Math.min(blockIndent, raw.length)))
-        i = j
-      }
-      if (!isYamlStepObject) {
-        let idx = 0
-        while (idx < blockLines.length) {
-          const clean = blockLines[idx].trim()
-          if (!clean || clean.startsWith('#')) { idx += 1; continue }
-          const stepStart = startLine + idx + 1
-          let chunk = clean
-          const hdM = /<<-?\s*['"]?([A-Za-z0-9_]+)['"]?/.exec(clean)
-          if (hdM) {
-            const endTag = hdM[1]
-            idx += 1
-            while (idx < blockLines.length) {
-              const sub = blockLines[idx].trim()
-              chunk += `\n${sub}`
-              idx += 1
-              if (sub === endTag) break
-            }
-            pushStep(stepStart, chunk)
-            continue
-          }
-          if (/^(?:if|for|while|until|case)\b/.test(clean) && !/\b(?:fi|done|esac)\s*$/.test(clean)) {
-            let depth = 1
-            idx += 1
-            while (idx < blockLines.length && depth > 0) {
-              const sub = blockLines[idx].trim()
-              chunk += `\n${sub}`
-              if (/^(?:if|for|while|until|case)\b/.test(sub) && !/\b(?:fi|done|esac)\s*$/.test(sub)) depth += 1
-              else if (/^(?:fi|done|esac)\b/.test(sub)) depth -= 1
-              idx += 1
-            }
-            pushStep(stepStart, chunk)
-            continue
-          }
-          while (/(?:^|[^\\])\\\s*$/.test(chunk) && idx + 1 < blockLines.length) {
-            idx += 1
-            chunk += `\n${blockLines[idx].trim()}`
-          }
-          pushStep(stepStart, chunk)
-          idx += 1
-        }
-      }
-    } else {
-      const clean = stripWrapQuotes(tail.replace(/\s+#.*$/, '').trim())
-      if (clean && !/^(?:true|false|null)$/i.test(clean)) pushStep(startLine, clean)
-    }
-  }
-  return steps
-}
-
-/** 扫描仓库中所有中立 CI 配置（支持 2/4 空格 YAML 与 Jenkinsfile）。 */
+/** 扫描仓库中所有中立 CI 配置（支持 GitHub 可复用工作流、多 CI manifest 与 Jenkinsfile）。 */
 export function scanNeutralCiSteps(repoRoot) {
   const steps = []
   const ciConfigFiles = []
@@ -202,12 +86,12 @@ export function scanNeutralCiSteps(repoRoot) {
         const rel = `.github/workflows/${name}`
         ciConfigFiles.push(rel)
         const text = readTextSafe(join(wfDir, name))
-        if (text) steps.push(...extractYamlRunBlocks(rel, text))
+        if (text) steps.push(...parseCiManifestSteps(repoRoot, rel, text).steps)
       }
     } catch { /* ignore */ }
   }
 
-  for (const rel of NEUTRAL_CI_CONFIGS) {
+  for (const rel of [...new Set([...NEUTRAL_CI_CONFIGS, ...EXTRA_CI_MANIFEST_FILES])]) {
     const abs = join(repoRoot, rel)
     if (!existsSync(abs)) continue
     ciConfigFiles.push(rel)
@@ -220,7 +104,7 @@ export function scanNeutralCiSteps(repoRoot) {
         }
       })
     } else {
-      steps.push(...extractYamlRunBlocks(rel, text))
+      steps.push(...parseCiManifestSteps(repoRoot, rel, text).steps)
     }
   }
 

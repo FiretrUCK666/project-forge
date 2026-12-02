@@ -86,7 +86,7 @@ function readCodebase(root) {
  * @param {string} name
  * @returns {{ ok: boolean, why?: string }}
  */
-function checkNameExists(codeText, name) {
+export function checkNameExists(codeText, name) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const re = new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`)
   return re.test(codeText) ? { ok: true } : { ok: false, why: '源码里没有这个名字' }

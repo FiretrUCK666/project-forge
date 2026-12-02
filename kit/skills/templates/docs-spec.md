@@ -9,7 +9,8 @@ issue: {{ISSUE}}
 pr: null
 branch: {{BRANCH}}
 owner: "{{OWNER}}"
-plan_mode: interactive
+owner_account: null
+planned_at: null
 approved: false
 implemented: false
 plan_critique: pending

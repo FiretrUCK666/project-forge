@@ -20,6 +20,7 @@ import { TERMINAL_DOC_STATUSES, indexPlanDocs, isPlanDocApproved, resolveExplici
 import { readAgentsPrincipleLines } from './profile.mjs'
 import { resolveRepoAdapter } from './repo-adapter.mjs'
 import { readPreInitState } from './session-state.mjs'
+import { readVisualBriefSummaryLight } from './state-paths.mjs'
 import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
 const EMPTY_WT = Object.freeze({ exists: false, worktreePath: null, branch: null, dirtyCount: 0, activeActor: null, owner: null })
@@ -188,7 +189,7 @@ export async function evaluatePlanNextState({
   if (!selectedDoc) {
     return makePlanState({
       phase: 'needs-triage', deliveryMode, taskId: resolvedTaskId, preInit, concurrencyRadar,
-      visualBrief: null,
+      visualBrief: readVisualBriefSummaryLight(effMain, [preInit?.briefKey, resolvedTaskId, preInit?.topic]),
       contextBrief: buildContextBrief(repoRoot || effMain, { paths: preInit?.anchors ?? [], keywords: preInit?.topic ? [preInit.topic] : [], excludeFiles: ['AGENTS.md'] }),
       nextAction: '当前无在途规划文档；先跑 dev-explore 核清仓内复用，再执行 doc-plan.mjs triage 定档分流。',
       command: 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --summary "<需求描述>"',
@@ -211,7 +212,7 @@ export async function evaluatePlanNextState({
   const docScopePaths = [...(Array.isArray(selectedDoc.data?.scope_files) ? selectedDoc.data.scope_files : []), ...extractDocPaths(selectedDoc.text), ...(preInit?.anchors ?? [])]
   const contextBrief = buildContextBrief(selectedDoc.root || repoRoot || effMain, { paths: docScopePaths, keywords: [effTask, selectedDoc.data?.title, preInit?.topic].filter(Boolean), excludeFiles: [relDoc, 'AGENTS.md'] })
   const masterPrdInfo = masterPrd ? { file: masterPrd.rel, status: masterPrd.status, approved: isPlanDocApproved(masterPrd) } : null
-  const visualBrief = null
+  const visualBrief = readVisualBriefSummaryLight(effMain, [docLedger?.briefKey, effTask, selectedDoc?.slug, preInit?.briefKey, masterPrd?.rel, relDoc])
   const sliceSummary = childSlices.length > 0 ? { totalSlices: childSlices.length, approvedSlices: childSlices.filter((s) => isPlanDocApproved(s)).length, pendingSlices: childSlices.filter((s) => !isPlanDocApproved(s)).map((s) => s.rel) } : null
 
   if (TERMINAL_DOC_STATUSES.has(selectedDoc.status) || relDoc.startsWith('docs/archive/')) {

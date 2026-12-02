@@ -9,14 +9,17 @@ import { basename, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { formatClickableFileUri } from '../cli-envelope.mjs'
-import { parseDocFilename, parseDocFrontmatter } from '../doc-frontmatter.mjs'
+import { critiqueTextFingerprint, parseDocFilename, parseDocFrontmatter } from '../doc-frontmatter.mjs'
 import { EXIT } from '../exit-codes.mjs'
-import { stripHomedirLeaks } from '../git-core.mjs'
+import { normRel, stripHomedirLeaks } from '../git-core.mjs'
 import { resolveCommonGitDir } from '../git-fast.mjs'
 import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLockSync, writeJsonAtomic } from '../git.mjs'
 import { TERMINAL_DOC_STATUSES, TERMINAL_TASK_STATUSES, listTaskLedgers } from '../ledger.mjs'
 import { indexPlanDocs } from '../plan-index.mjs'
 import { readSessionState } from '../session-state.mjs'
+import { resolveBriefsDir } from '../state-paths.mjs'
+
+export { resolveBriefsDir }
 
 export const BRIEF_SCHEMA_VERSION = 1
 export const MAX_PROTOTYPE_FILE_BYTES = 512 * 1024
@@ -25,12 +28,6 @@ export const SAFE_BRIEF_KEY_RE = /^[a-z0-9\u4e00-\u9fa5._-]{1,80}$/
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg)$/i
 const HTML_EXT_RE = /\.(?:html?|xhtml)$/i
-
-export function resolveBriefsDir(mainRoot) {
-  const root = resolve(String(mainRoot || process.cwd()))
-  const gitCommonDir = resolveCommonGitDir(root)
-  return gitCommonDir ? join(resolveFlowStateRoot(gitCommonDir, root), 'briefs') : join(root, '.worktrees', '.state', 'briefs')
-}
 
 export function resolveBriefLockPath(mainRoot, briefKey = null) {
   const root = resolve(String(mainRoot || process.cwd()))
@@ -219,10 +216,22 @@ export function normalizeSidecar(raw = {}, fallbackKey = 'default') {
     decisions: uniqClean(raw.decisions ?? []),
     openQuestions: uniqClean(raw.openQuestions ?? []),
     prototypes,
+    ...(raw.boundDocsFingerprint ? { boundDocsFingerprint: String(raw.boundDocsFingerprint).trim().slice(0, 64) } : {}),
+    ...(raw.verdictLocale ? { verdictLocale: String(raw.verdictLocale).trim().slice(0, 16) } : {}),
     confirmedAt: raw.confirmedAt ? String(raw.confirmedAt) : null,
     confirmedFingerprint: raw.confirmedFingerprint ? String(raw.confirmedFingerprint) : null,
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : null,
   }
+}
+
+/** 对绑定规划文档集合计算正文语义指纹（单源复用 `critiqueTextFingerprint`，仅改元数据不变、改正文必变）。 */
+export function computeBoundDocsFingerprint(relevantDocs = []) {
+  const docs = (Array.isArray(relevantDocs) ? relevantDocs : [])
+    .filter((d) => d && typeof d.text === 'string' && d.text.trim())
+    .map((d) => ({ rel: normRel(d.rel || d.file || 'doc'), sha: critiqueTextFingerprint(d.text) }))
+    .sort((a, b) => a.rel.localeCompare(b.rel))
+  if (docs.length === 0) return null
+  return sha256Text(docs.map((d) => `${d.rel}:${d.sha}`).join('\n')).slice(0, 16)
 }
 
 export function readBriefSidecar(mainRoot, briefKey) {
@@ -253,14 +262,18 @@ export function listBriefSidecars(mainRoot) {
   return out.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
 }
 
-export function computeBriefFingerprint(sidecar) {
+export function computeBriefFingerprint(sidecar, { boundDocsFingerprint = null } = {}) {
   const n = normalizeSidecar(sidecar, sidecar?.briefKey || 'default')
+  const effBound = boundDocsFingerprint !== null && boundDocsFingerprint !== undefined
+    ? String(boundDocsFingerprint).trim()
+    : (n.boundDocsFingerprint ?? '')
   return sha256Text(JSON.stringify({
     title: n.title, verdict: n.verdict, goals: n.goals, nonGoals: n.nonGoals,
     affectedDomains: n.affectedDomains, affectedFeatures: n.affectedFeatures,
     featureChanges: n.featureChanges, addedFeatures: n.addedFeatures, removedFeatures: n.removedFeatures,
     affectedFlows: n.affectedFlows, flowDeltas: n.flowDeltas,
     decisions: n.decisions, openQuestions: n.openQuestions,
+    ...(effBound ? { boundDocsFingerprint: effBound } : {}),
     prototypes: n.prototypes.map((p) => ({
       id: p.id, title: p.title, kind: p.kind, target: p.target,
       stagedFile: p.stagedFile ?? null, sourceSkill: p.sourceSkill ?? null, note: p.note ?? null, selected: Boolean(p.selected),
@@ -268,9 +281,10 @@ export function computeBriefFingerprint(sidecar) {
   }))
 }
 
-export function resolveConfirmedState(sidecar, fingerprint = null) {
+export function resolveConfirmedState(sidecar, fingerprint = null, { boundDocsFingerprint = null } = {}) {
   if (!sidecar?.confirmedAt || !sidecar?.confirmedFingerprint) return 'draft'
-  return sidecar.confirmedFingerprint === (fingerprint || computeBriefFingerprint(sidecar)) ? 'confirmed' : 'stale'
+  const fp = fingerprint || computeBriefFingerprint(sidecar, { boundDocsFingerprint })
+  return sidecar.confirmedFingerprint === fp ? 'confirmed' : 'stale'
 }
 
 export function removePrototypeAttachment({ mainRoot, briefKey, sidecar, prototypeId }) {
@@ -389,7 +403,7 @@ export function formatShowUserNotice({ stage = 'render', brief = null, visual = 
   if (visual?.htmlUri) {
     const tabs = Array.isArray(visual.activeTabs) ? visual.activeTabs.length : 1
     const summary = `${tabs} 个视图${visual.bytes ? ` · ${visual.bytes} B` : ''}`
-    const text = `[SHOW USER] VisualViewModel v1（${stage}）· ${title || '架构视图'}（${summary}）\n  -> ${visual.htmlUri}`
+    const text = `[SHOW USER] VisualViewModel v2（${stage}）· ${title || '架构视图'}（${summary}）\n  -> ${visual.htmlUri}`
     return { stage, kind: 'visual-viewmodel', uri: visual.htmlUri, summary, text }
   }
   if (!brief?.htmlUri) return null
@@ -407,8 +421,9 @@ export function emitShowUserNotice(notice, { json = false, stream = process.stdo
 export function buildBriefSummaryObject(mainRoot, sidecar, extra = {}) {
   if (!sidecar) return null
   const paths = resolveBriefPaths(mainRoot, sidecar.briefKey)
-  const fp = extra.briefFingerprint || computeBriefFingerprint(sidecar)
-  const confirmedState = extra.confirmedState || resolveConfirmedState(sidecar, fp)
+  const boundDocsFingerprint = extra.boundDocsFingerprint ?? sidecar.boundDocsFingerprint ?? null
+  const fp = extra.briefFingerprint || computeBriefFingerprint(sidecar, { boundDocsFingerprint })
+  const confirmedState = extra.confirmedState || resolveConfirmedState(sidecar, fp, { boundDocsFingerprint })
   const selected = (sidecar.prototypes ?? []).find((p) => p.selected) ?? null
   const oc = extra.viewModel?.overlayCounts || null
   const verdictStatus = extra.viewModel?.verdict?.status || null

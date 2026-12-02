@@ -7,9 +7,10 @@
  */
 
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
-import { canonicalPath, posixPath } from './git-core.mjs'
+import { formatClickableFileUri } from './cli-envelope.mjs'
+import { canonicalPath, posixPath, readJsonSafe, resolveFlowStateRoot, sha256Text } from './git-core.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 
 export const STATE_DOMAINS = Object.freeze(['state', 'telemetry'])
@@ -94,4 +95,67 @@ export function resolveGovernArtifactPath(mainRoot, filename, opts = {}) {
 /** 仓外状态域 rejected-findings.json 路径（不污染仓库工作树）。 */
 export function resolveRejectedFindingsPath(mainRoot, opts = {}) {
   return join(resolveStateDomainDir(mainRoot, 'state', opts), 'rejected-findings.json')
+}
+
+/** 单源仓外视觉增量缓存目录：Git 仓走 flow 状态域下独立 `visual-cache`，非 Git 仓降级 `.worktrees/.state/visual-cache`。 */
+export function resolveVisualCacheDir(mainRoot = process.cwd(), { gitDir = null, isGit = null } = {}) {
+  const root = canonicalPath(resolve(String(mainRoot || process.cwd())))
+  if (isGit === false) return join(root, '.worktrees', '.state', 'visual-cache')
+  const commonDir = gitDir ? resolve(String(gitDir)) : resolveCommonGitDir(root)
+  if (commonDir) return join(resolveFlowStateRoot(commonDir, root), 'visual-cache')
+  return join(root, '.worktrees', '.state', 'visual-cache')
+}
+
+/** 单源仓外 Visual Briefs 目录：Git 仓走 flow 状态域 `briefs`，非 Git 仓降级 `.worktrees/.state/briefs`。 */
+export function resolveBriefsDir(mainRoot = process.cwd(), { gitDir = null, isGit = null } = {}) {
+  const root = resolve(String(mainRoot || process.cwd()))
+  if (isGit === false) return join(root, '.worktrees', '.state', 'briefs')
+  const commonDir = gitDir ? resolve(String(gitDir)) : resolveCommonGitDir(root)
+  return commonDir ? join(resolveFlowStateRoot(commonDir, root), 'briefs') : join(root, '.worktrees', '.state', 'briefs')
+}
+
+function normLightBriefKey(raw) {
+  const src = String(raw ?? '').trim().normalize('NFC')
+  if (!src) return null
+  const hasNonAscii = /[^\x20-\x7e]/.test(src)
+  const slug = src.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/\.{2,}/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '')
+  if (!hasNonAscii && slug && slug.length <= 48) return slug
+  return `${(slug || 'topic').slice(0, 36).replace(/-+$/g, '') || 'topic'}-${sha256Text(src).slice(0, 6)}`
+}
+
+/** 零 `visual/` 导入纯 JSON 轻读仓外 Visual Brief 摘要（供 `plan-next` 与 `flow-lifecycle-hooks` 复用，绝不写盘）。 */
+export function readVisualBriefSummaryLight(mainRoot, candidates = []) {
+  if (!mainRoot) return null
+  const dir = resolveBriefsDir(mainRoot)
+  if (!existsSync(dir)) return null
+  const keys = []
+  for (const raw of Array.isArray(candidates) ? candidates : [candidates]) {
+    const s = String(raw ?? '').trim()
+    if (!s) continue
+    const k = normLightBriefKey(s.endsWith('.md') ? basename(s, '.md').replace(/^\d{6,8}-(?:issue\d+-)?/i, '').replace(/-(?:prd|spec|todo)$/i, '') : s)
+    if (k && !keys.includes(k)) keys.push(k)
+  }
+  for (const key of keys) {
+    const jsonPath = join(dir, `${key}.json`)
+    if (!existsSync(jsonPath)) continue
+    const sc = readJsonSafe(jsonPath)
+    if (!sc || typeof sc !== 'object') continue
+    const htmlPath = join(dir, `${key}.html`)
+    const protos = Array.isArray(sc.prototypes) ? sc.prototypes : []
+    const selected = protos.find((p) => p?.selected) ?? null
+    return {
+      briefKey: String(sc.briefKey || key),
+      kind: String(sc.kind || 'topic'),
+      title: String(sc.title || key),
+      confirmedState: sc.confirmedAt && sc.confirmedFingerprint ? 'confirmed' : 'draft',
+      confirmedAt: sc.confirmedAt ?? null,
+      htmlPath,
+      htmlUri: formatClickableFileUri(htmlPath),
+      jsonPath,
+      prototypeCount: protos.length,
+      selectedPrototypeId: selected?.id ?? null,
+      updatedAt: sc.updatedAt ?? null,
+    }
+  }
+  return null
 }

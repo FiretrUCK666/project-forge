@@ -1,30 +1,37 @@
 /**
- * visual/viewmodel.mjs —— 单向只读 VisualViewModel v1 构建器与严格单调状态优先级内核。
+ * visual/viewmodel.mjs —— 单向只读 VisualViewModel v2 构建器与严格单调状态优先级内核。
  *
+ * 融合 10 镜头三层证据、Git Churn 热点、`H0 -> H1 -> H2` 多跳波及链、8 类角色图例、
+ * 双语 Verdict（含纯架构态中性徽章）与无 `feature-map.json` 自动合成模块图。
  * 严格零第三方依赖（仅 Node 18+ 内置模块），零仓内 HTML 写入。
- * 产出 2+1 真实数据视图：
- *   1. `dependencyGraph`（域-模块 4 态依赖图）；
- *   2. `blueprint`（变更蓝图与决策卡）；
- *   3. `churnHotspots`（Git Churn 热点树）。
  */
 
 import { existsSync, mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 
 import { formatClickableFileUri } from '../cli-envelope.mjs'
-import { parseDocFrontmatter } from '../doc-frontmatter.mjs'
 import { FEATURE_MAP_REL, readFeatureMapStatus } from '../feature-map.mjs'
 import { computeFeatureMapFingerprint } from '../feature-map-graph.mjs'
+import { posixPath, resolveFlowStateRoot, writeAtomic } from '../git-core.mjs'
 import { resolveCommonGitDir } from '../git-fast.mjs'
-import { posixPath, resolveFlowStateRoot, writeAtomic } from '../git.mjs'
 import { isPlanDocApproved } from '../plan-index.mjs'
 import { resolveRepoAdapter } from '../repo-adapter.mjs'
 import { analyzeRepoStaticSync } from '../static-analyzer.mjs'
+import { extractPlanDocProjection } from './brief-extract.mjs'
+import { DIAGRAM_TITLES, DIAGRAM_TITLES_EN, extractMultiDiagramEvidenceSync } from './evidence.mjs'
 import { renderVisualViewModelHtml } from './render.mjs'
+import {
+  buildFeatureDependencyEdges,
+  buildRoleLegend,
+  classifyFeatureRole,
+  computeImpactPropagation,
+  resolveDomainTitle,
+} from './semantics.mjs'
 
-export const VISUAL_VIEWMODEL_SCHEMA_VERSION = 1
+export const VISUAL_VIEWMODEL_SCHEMA_VERSION = 2
 
 export const VISUAL_STATE_PRIORITY = Object.freeze({
+  architecture: 0,
   draft: 0,
   confirmed: 1,
   stale: 2,
@@ -36,6 +43,7 @@ export const VISUAL_STATE_PRIORITY = Object.freeze({
 
 const VERDICT_LABELS = Object.freeze({
   'zh-CN': Object.freeze({
+    architecture: { status: '架构全景', tone: 'neutral' },
     merged: { status: '已完成', tone: 'pass' },
     in_review: { status: '审查中', tone: 'pass' },
     implementing: { status: '实施中', tone: 'pass' },
@@ -45,6 +53,7 @@ const VERDICT_LABELS = Object.freeze({
     draft: { status: '草稿', tone: 'warn' },
   }),
   en: Object.freeze({
+    architecture: { status: 'Architecture', tone: 'neutral' },
     merged: { status: 'Merged', tone: 'pass' },
     in_review: { status: 'In Review', tone: 'pass' },
     implementing: { status: 'Implementing', tone: 'pass' },
@@ -88,7 +97,6 @@ function makeVerdict(state, locale) {
 /**
  * 严格单调生命周期状态优先级裁决：
  * `merged/cleaned > in_review/submitted/local-ready > implementing/started/verified/finalized > approved > stale（仅未批准规划态）> confirmed > draft`。
- * 显式忽略 `finalize` 写入的 Todo `done` 对未审状态的污染。
  */
 export function resolveBriefVerdictMeta({
   relevantDocs = [],
@@ -105,12 +113,12 @@ export function resolveBriefVerdictMeta({
   const slices = Array.isArray(childSlices) ? childSlices : []
   const isMultiSpecPrd = Boolean(prdDoc && (prdDoc.data?.multi_spec === true || String(prdDoc.data?.multi_spec).toLowerCase() === 'true'))
 
-  if (briefKind === 'master-prd' || isMultiSpecPrd) {
+  if (briefKind === 'master-prd' || (isMultiSpecPrd && !specDoc)) {
     const prdSt = String(prdDoc?.status ?? prdDoc?.data?.status ?? '').trim().toLowerCase()
-    const prdTerminal = Boolean(prdDoc && (prdDoc.archived || ['implemented', 'merged'].includes(prdSt)))
+    const prdTerminal = Boolean(prdDoc && (prdDoc.archived || ['implemented', 'done', 'merged'].includes(prdSt)))
     if (slices.length > 0) {
       const stOf = (s) => String(s?.status ?? '').trim().toLowerCase()
-      const isMergedSlice = (s) => Boolean(s?.done) || ['implemented', 'merged', 'cleaned'].includes(stOf(s))
+      const isMergedSlice = (s) => Boolean(s?.done) || ['implemented', 'done', 'merged', 'cleaned'].includes(stOf(s))
       const isRunningSlice = (s) => !isMergedSlice(s) && [
         'implementing', 'started', 'verified', 'finalized', 'in_review', 'submitted', 'local-ready', 'awaiting-upstream-merge', 'active',
       ].includes(stOf(s))
@@ -136,112 +144,32 @@ export function resolveBriefVerdictMeta({
   const docSt = String(primary?.status ?? primary?.data?.status ?? '').trim().toLowerCase()
   const hasActiveUnmergedLedger = ACTIVE_LEDGER_REVIEW.has(ledSt) || ACTIVE_LEDGER_IMPLEMENTING.has(ledSt)
 
-  // Tier 6: merged / cleaned（绝不因 Todo done 提前标已完成）
   if (TERMINAL_LEDGER_MERGED.has(ledSt)) return makeVerdict('merged', lang)
   if (!hasActiveUnmergedLedger && !primaryIsTodo && (primary?.archived || ['implemented', 'merged'].includes(docSt))) {
     return makeVerdict('merged', lang)
   }
-
-  // Tier 5: in_review / submitted / local-ready
   if (ACTIVE_LEDGER_REVIEW.has(ledSt)) return makeVerdict('in_review', lang)
-  if (!primaryIsTodo && ['in_review', 'submitted', 'local-ready'].includes(docSt)) {
-    return makeVerdict('in_review', lang)
-  }
-
-  // Tier 4: implementing / started / verified / finalized
+  if (!primaryIsTodo && ['in_review', 'submitted', 'local-ready'].includes(docSt)) return makeVerdict('in_review', lang)
   if (ACTIVE_LEDGER_IMPLEMENTING.has(ledSt)) return makeVerdict('implementing', lang)
-  if (!primaryIsTodo && ['implementing', 'started', 'verified', 'finalized'].includes(docSt)) {
-    return makeVerdict('implementing', lang)
-  }
-
-  // Tier 3: approved（已批准状态绝不被 stale 覆写）
-  if (docSt === 'approved' || (primary && isPlanDocApproved(primary))) {
-    return makeVerdict('approved', lang)
-  }
-
-  // Tier 2: stale（仅未批准规划态允许生效）
+  if (!primaryIsTodo && ['implementing', 'started', 'verified', 'finalized'].includes(docSt)) return makeVerdict('implementing', lang)
+  if (docSt === 'approved' || (primary && isPlanDocApproved(primary))) return makeVerdict('approved', lang)
   if (confirmedState === 'stale') return makeVerdict('stale', lang)
-  // Tier 1: confirmed
   if (confirmedState === 'confirmed') return makeVerdict('confirmed', lang)
-  // Tier 0: draft
   return makeVerdict('draft', lang)
 }
 
-/** 从受管规划文档集合提取目标、非目标、已拍板决策、验收清单与影响路径。 */
-export function extractCompactPlanProjection({ relevantDocs = [], featureMap = null, manualFeatureChanges = {}, prDiff = null } = {}) {
-  const goals = []
-  const nonGoals = []
-  const decisions = []
-  const criteria = []
-  const scopeFiles = []
-  const seenGoals = new Set()
-  const seenNonGoals = new Set()
-  const seenDecisions = new Set()
-  const seenCriteria = new Set()
-  const seenScope = new Set()
-  let specSummaryLine = ''
-
-  const pushUniq = (arr, set, val, max = 20) => {
-    const clean = String(val ?? '').trim()
-    if (!clean || set.has(clean) || arr.length >= max) return
-    set.add(clean)
-    arr.push(clean)
-  }
-
-  for (const doc of Array.isArray(relevantDocs) ? relevantDocs : []) {
-    const text = String(doc?.text ?? '')
-    const data = doc?.data ?? parseDocFrontmatter(text)?.data ?? {}
-    if (Array.isArray(data.scope_files)) {
-      for (const f of data.scope_files) pushUniq(scopeFiles, seenScope, posixPath(String(f ?? '')).replace(/^\.\//, ''), 120)
-    }
-    const lines = text.replace(/\r\n/g, '\n').split('\n')
-    for (const line of lines) {
-      const mSummary = /^-\s+\*\*(?:变更一句话|要改什么|目标)\*\*\s*[:：]\s*(.+)$/.exec(line.trim())
-      if (mSummary) {
-        if (!specSummaryLine) specSummaryLine = mSummary[1].trim()
-        pushUniq(goals, seenGoals, mSummary[1].trim(), 12)
-      }
-      const mNonGoal = /^-\s+\*\*(?:本期不做|不改什么|明确不做|非目标)\*\*\s*[:：]\s*(.+)$/.exec(line.trim())
-      if (mNonGoal) pushUniq(nonGoals, seenNonGoals, mNonGoal[1].trim(), 12)
-      const mDec = /(?:已定|已确认|已拍板|结论)\s*[:：]\s*(.+)$/.exec(line.trim())
-      if (mDec) pushUniq(decisions, seenDecisions, mDec[1].trim().slice(0, 240), 16)
-      const mCrit = /^\s*-\s*\[([ xX])\]\s+(C\d+)\s*[:：]\s*(.+)$/.exec(line)
-      if (mCrit && !seenCriteria.has(mCrit[2])) {
-        seenCriteria.add(mCrit[2])
-        criteria.push({ id: mCrit[2], checked: mCrit[1].toLowerCase() === 'x', text: `${mCrit[2]}: ${mCrit[3].trim()}` })
-      }
-    }
-  }
-
-  for (const f of Array.isArray(prDiff?.materialFiles) ? prDiff.materialFiles : []) {
-    pushUniq(scopeFiles, seenScope, posixPath(String(f ?? '')).replace(/^\.\//, ''), 120)
-  }
-
-  const featureList = Array.isArray(featureMap?.features) ? featureMap.features : []
-  const scopeSet = new Set(scopeFiles)
-  const autoModifiedFeatureIds = []
-  for (const feat of featureList) {
-    const refs = [...(feat?.entrypoints ?? []), ...(feat?.modules ?? []), ...(feat?.tests ?? [])]
-      .map((p) => posixPath(String(p ?? '')).replace(/^\.\//, ''))
-    if (refs.some((r) => scopeSet.has(r))) autoModifiedFeatureIds.push(feat.id)
-  }
-
-  return {
-    specSummaryLine,
-    goals,
-    nonGoals,
-    decisions,
-    criteria,
-    scopeFiles,
-    autoModifiedFeatureIds,
-    mergedFeatureChanges: { ...(manualFeatureChanges ?? {}) },
-  }
+/** 兼容入口：委托围栏免疫的 `brief-extract.mjs:extractPlanDocProjection`。 */
+export function extractCompactPlanProjection(opts = {}) {
+  return extractPlanDocProjection(opts)
 }
 
-function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null) {
+function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null, archDiagram = null, locale = 'zh-CN') {
   const rawDomains = Array.isArray(featureMap?.domains) ? featureMap.domains : []
   const rawFeatures = Array.isArray(featureMap?.features) ? featureMap.features : []
-  const domainTitleMap = new Map(rawDomains.map((d) => [String(d.id), String(d.title || d.id)]))
+  const useSynthesized = rawFeatures.length === 0 && Array.isArray(archDiagram?.nodes) && archDiagram.nodes.length > 0
+
+  const domainMap = new Map(rawDomains.map((d) => [String(d.id), d]))
+  const domainTitleOf = (id) => resolveDomainTitle(domainMap.get(String(id)), String(id))
 
   const addedNodes = Array.isArray(diffOverlay?.addedNodes) ? diffOverlay.addedNodes : []
   const removedList = Array.isArray(diffOverlay?.removed) ? diffOverlay.removed : []
@@ -253,28 +181,62 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null)
   const nodes = []
   const seenIds = new Set()
 
-  for (const f of rawFeatures) {
-    const id = String(f?.id ?? '').trim()
-    if (!id || seenIds.has(id)) continue
-    seenIds.add(id)
-    const domain = String(f.domain || 'core')
-    const fc = featureChanges[id] || null
-    let diffState = 'context'
-    if (removedMap.has(id) || fc?.state === 'removed') diffState = 'removed'
-    else if (modifiedSet.has(id) || fc?.state === 'modified') diffState = 'modified'
-    else if (impactedSet.has(id) || fc?.state === 'impacted') diffState = 'impacted'
-    nodes.push({
-      id,
-      title: String(f.title || f.name || id),
-      domain,
-      domainTitle: domainTitleMap.get(domain) || domain,
-      diffState,
-      description: String(f.description || f.summary || ''),
-      entrypoints: Array.isArray(f.entrypoints) ? f.entrypoints.slice(0, 6) : [],
-      modules: Array.isArray(f.modules) ? f.modules.slice(0, 12) : [],
-      dependsOn: Array.isArray(f.dependsOn) ? f.dependsOn.filter(Boolean) : [],
-      changeDetail: fc,
-    })
+  if (useSynthesized) {
+    for (const sn of archDiagram.nodes) {
+      const id = String(sn?.id ?? '').trim()
+      if (!id || seenIds.has(id)) continue
+      seenIds.add(id)
+      const dom = String(sn.domain || 'root')
+      const fc = featureChanges[id] || null
+      let diffState = 'context'
+      if (removedMap.has(id) || fc?.state === 'removed') diffState = 'removed'
+      else if (modifiedSet.has(id) || fc?.state === 'modified') diffState = 'modified'
+      else if (impactedSet.has(id) || fc?.state === 'impacted') diffState = 'impacted'
+      nodes.push({
+        id,
+        title: String(sn.label || id),
+        domain: dom,
+        domainTitle: String(sn.domainTitle || dom),
+        role: sn.role || 'core',
+        diffState,
+        impactHop: null,
+        impactPath: [],
+        description: '',
+        entrypoints: [],
+        modules: Array.isArray(sn.files) ? sn.files.slice(0, 12) : [],
+        dependsOn: [],
+        changeDetail: fc,
+      })
+    }
+  } else {
+    for (const f of rawFeatures) {
+      const id = String(f?.id ?? '').trim()
+      if (!id || seenIds.has(id)) continue
+      seenIds.add(id)
+      const domain = String(f.domain || 'core')
+      const fc = featureChanges[id] || null
+      let diffState = 'context'
+      if (removedMap.has(id) || fc?.state === 'removed') diffState = 'removed'
+      else if (fc?.state === 'added') diffState = 'added'
+      else if (modifiedSet.has(id) || fc?.state === 'modified') diffState = 'modified'
+      else if (impactedSet.has(id) || fc?.state === 'impacted') diffState = 'impacted'
+      const roleInfo = classifyFeatureRole(f, domainMap.get(domain) || null, analysis)
+      nodes.push({
+        id,
+        title: String(f.title || f.name || id),
+        domain,
+        domainTitle: domainTitleOf(domain),
+        role: roleInfo.id,
+        diffState,
+        impactHop: null,
+        impactPath: [],
+        description: String(f.description || f.summary || ''),
+        entrypoints: Array.isArray(f.entrypoints) ? f.entrypoints.slice(0, 6) : [],
+        modules: Array.isArray(f.modules) ? f.modules.slice(0, 12) : [],
+        dependsOn: Array.isArray(f.dependsOn) ? f.dependsOn.filter(Boolean) : [],
+        changeDetail: fc,
+      })
+    }
   }
 
   for (const add of addedNodes) {
@@ -282,12 +244,16 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null)
     if (!id || seenIds.has(id)) continue
     seenIds.add(id)
     const domain = String(add.domain || 'planned')
+    const roleInfo = classifyFeatureRole(add, domainMap.get(domain) || null, analysis)
     nodes.push({
       id,
       title: String(add.title || id),
       domain,
-      domainTitle: domainTitleMap.get(domain) || domain,
+      domainTitle: domainTitleOf(domain),
+      role: roleInfo.id,
       diffState: 'added',
+      impactHop: 0,
+      impactPath: [id],
       description: String(add.summary || add.description || ''),
       entrypoints: [],
       modules: [],
@@ -297,38 +263,70 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null)
   }
 
   const nodeIdSet = new Set(nodes.map((n) => n.id))
-  const edges = []
-  const reverseDeps = new Map()
-  for (const n of nodes) {
-    for (const dep of n.dependsOn) {
-      if (!nodeIdSet.has(dep) || dep === n.id) continue
-      edges.push({ from: n.id, to: dep, kind: 'dependsOn' })
-      if (!reverseDeps.has(dep)) reverseDeps.set(dep, [])
-      reverseDeps.get(dep).push(n.id)
+  const edgeMap = new Map()
+  const addEdge = (from, to, kind = 'dependsOn', source = 'declared') => {
+    if (!nodeIdSet.has(from) || !nodeIdSet.has(to) || from === to) return
+    const key = `${from}->${to}`
+    const prev = edgeMap.get(key)
+    if (prev) {
+      if (prev.source !== source) prev.source = 'both'
+      return
     }
+    edgeMap.set(key, { from, to, kind, source })
   }
 
-  // 自动传播 1 跳下游波及态（仅将受影响 context 节点标为 impacted）
+  if (useSynthesized) {
+    for (const e of archDiagram.edges ?? []) addEdge(e.from, e.to, 'imports', 'inferred')
+  } else {
+    for (const n of nodes) {
+      for (const dep of n.dependsOn) addEdge(n.id, dep, 'dependsOn', 'declared')
+    }
+    const { edges: inferred } = buildFeatureDependencyEdges(rawFeatures, analysis)
+    for (const inf of inferred) addEdge(inf.toId, inf.fromId, 'imports', 'inferred')
+  }
+
+  const edges = [...edgeMap.values()]
+  const directChangedIds = nodes
+    .filter((n) => n.diffState === 'added' || n.diffState === 'modified' || n.diffState === 'removed')
+    .map((n) => n.id)
+  const prop = computeImpactPropagation(nodes, edges, directChangedIds, { maxHops: 2 })
   for (const n of nodes) {
-    if (n.diffState !== 'modified' && n.diffState !== 'removed') continue
-    for (const downstreamId of reverseDeps.get(n.id) ?? []) {
-      const target = nodes.find((x) => x.id === downstreamId)
-      if (target && target.diffState === 'context') target.diffState = 'impacted'
+    const hop = prop.hopById.get(n.id)
+    if (hop === 0) {
+      n.impactHop = 0
+      n.impactPath = prop.pathById.get(n.id) || [n.id]
+    } else if (hop >= 1) {
+      n.impactHop = hop
+      n.impactPath = prop.pathById.get(n.id) || []
+      if (n.diffState === 'context') n.diffState = 'impacted'
     }
   }
 
   const domainIds = [...new Set([...rawDomains.map((d) => String(d.id)), ...nodes.map((n) => n.domain)])]
-  const domains = domainIds.map((id) => ({
-    id,
-    title: domainTitleMap.get(id) || id,
-    nodeCount: nodes.filter((n) => n.domain === id).length,
-  })).filter((d) => d.nodeCount > 0)
+  const domains = domainIds
+    .map((id) => ({
+      id,
+      name: useSynthesized ? id : domainTitleOf(id),
+      title: useSynthesized ? id : domainTitleOf(id),
+      nodeCount: nodes.filter((n) => n.domain === id).length,
+    }))
+    .filter((d) => d.nodeCount > 0)
 
   const overlayCounts = { added: 0, modified: 0, removed: 0, impacted: 0, context: 0 }
   for (const n of nodes) overlayCounts[n.diffState] = (overlayCounts[n.diffState] ?? 0) + 1
-
   const cycles = Array.isArray(analysis?.cycles) ? analysis.cycles.slice(0, 20) : []
-  return { domains, nodes, edges, cycles, overlayCounts }
+  const roleLegend = buildRoleLegend(nodes, { locale })
+
+  return {
+    domains,
+    nodes,
+    edges,
+    cycles,
+    overlayCounts,
+    roleLegend,
+    propagationChains: prop.chains,
+    synthesized: useSynthesized,
+  }
 }
 
 function buildChurnHotspotsView(analysis = null, featureMap = null) {
@@ -347,7 +345,6 @@ function buildChurnHotspotsView(analysis = null, featureMap = null) {
       if (clean && !featByFile.has(clean)) featByFile.set(clean, String(f.domain || 'core'))
     }
   }
-
   const churnMap = analysis?.churn && typeof analysis.churn === 'object' ? analysis.churn : {}
   const couplingMap = analysis?.coupling && typeof analysis.coupling === 'object' ? analysis.coupling : {}
   const byPath = new Map()
@@ -357,14 +354,14 @@ function buildChurnHotspotsView(analysis = null, featureMap = null) {
     if (!cleanRel) continue
     const coup = couplingMap[cleanRel]
     const ch = churnMap[cleanRel]
-    const churn = Number(node.churnCommits ?? (typeof ch === 'object' ? ch?.commits : ch) ?? 0) || 0
-    const lineCount = Number(node.lines ?? node.lineCount ?? 0) || 0
-    const fanIn = Number(node.fanIn ?? coup?.fanIn ?? 0) || 0
-    const fanOut = Number(node.fanOut ?? coup?.fanOut ?? 0) || 0
-    const isCycleMember = Boolean(node.inCycle || coup?.inCycle || cycleFiles.has(cleanRel))
-    byPath.set(cleanRel, { churn, lineCount, fanIn, fanOut, isCycleMember })
+    byPath.set(cleanRel, {
+      churn: Number(node.churnCommits ?? (typeof ch === 'object' ? ch?.commits : ch) ?? 0) || 0,
+      lineCount: Number(node.lines ?? node.lineCount ?? 0) || 0,
+      fanIn: Number(node.fanIn ?? coup?.fanIn ?? 0) || 0,
+      fanOut: Number(node.fanOut ?? coup?.fanOut ?? 0) || 0,
+      isCycleMember: Boolean(node.inCycle || coup?.inCycle || cycleFiles.has(cleanRel)),
+    })
   }
-
   for (const [rel, ch] of Object.entries(churnMap)) {
     const cleanRel = posixPath(rel).replace(/^\.\//, '')
     if (!cleanRel || byPath.has(cleanRel)) continue
@@ -380,42 +377,20 @@ function buildChurnHotspotsView(analysis = null, featureMap = null) {
     })
   }
 
-  const filesObj = analysis?.files && typeof analysis.files === 'object' ? analysis.files : {}
-  for (const [rel, meta] of Object.entries(filesObj)) {
-    const cleanRel = posixPath(rel).replace(/^\.\//, '')
-    if (!cleanRel || !meta || typeof meta !== 'object' || byPath.has(cleanRel)) continue
-    byPath.set(cleanRel, {
-      churn: Number(meta.churn ?? meta.commits ?? meta.gitChurn ?? 0) || 0,
-      lineCount: Number(meta.lineCount ?? meta.lines ?? 0) || 0,
-      fanIn: Number(meta.fanIn ?? 0) || 0,
-      fanOut: Number(meta.fanOut ?? 0) || 0,
-      isCycleMember: Boolean(meta.inCycle || cycleFiles.has(cleanRel)),
-    })
-  }
-
   const items = []
   for (const [cleanRel, meta] of byPath.entries()) {
     const score = meta.churn * 3 + meta.fanIn * 2 + Math.round(meta.lineCount / 100)
-    items.push({
-      path: cleanRel,
-      domain: featByFile.get(cleanRel) || cleanRel.split('/')[0] || 'root',
-      churn: meta.churn,
-      lineCount: meta.lineCount,
-      fanIn: meta.fanIn,
-      fanOut: meta.fanOut,
-      score,
-      isCycleMember: meta.isCycleMember,
-    })
+    items.push({ path: cleanRel, domain: featByFile.get(cleanRel) || cleanRel.split('/')[0] || 'root', ...meta, score })
   }
   items.sort((a, b) => b.churn - a.churn || b.score - a.score || a.path.localeCompare(b.path))
   const topItems = items.slice(0, 40)
-  const maxChurn = topItems.reduce((m, it) => Math.max(m, it.churn), 0)
-  return { totalFiles: items.length, maxChurn, items: topItems }
+  return { totalFiles: items.length, maxChurn: topItems.reduce((m, it) => Math.max(m, it.churn), 0), items: topItems }
 }
 
-/** 构建严格单向只读 VisualViewModel v1（2+1 真实数据视图 + 严格单调状态 + i18n）。 */
+/** 构建严格单向只读 VisualViewModel v2（10 镜头三层证据 + Churn 热点 + 机器真相蓝图 + 双语单调 Verdict）。 */
 export function buildVisualViewModel({
   repoRoot = null,
+  mainRoot = null,
   mode = 'architecture',
   locale = null,
   title = '',
@@ -423,56 +398,93 @@ export function buildVisualViewModel({
   featureMap = null,
   featureMapSha256 = '',
   analysis = null,
+  evidence = null,
   diffOverlay = {},
   brief = null,
   verdict = null,
   telemetrySpans = null,
 } = {}) {
-  const resolvedLocale = resolveVisualLocale(repoRoot, locale)
+  const resolvedLocale = resolveVisualLocale(mainRoot || repoRoot, locale)
   const fm = featureMap && typeof featureMap === 'object' ? featureMap : { version: 2, domains: [], features: [] }
   const fp = featureMapSha256 || computeFeatureMapFingerprint(fm)
-  const resolvedRepoName = String(repoName || fm.repoName || fm.project || (repoRoot ? basename(resolve(repoRoot)) : 'project')).trim()
+  const effectiveNameRoot = mainRoot || repoRoot
+  const resolvedRepoName = String(repoName || fm.repoName || fm.project || (effectiveNameRoot ? basename(resolve(effectiveNameRoot)) : 'project')).trim()
   const resolvedTitle = String(title || (resolvedLocale === 'en' ? `${resolvedRepoName} — Architecture & Change View` : `${resolvedRepoName} — 架构与变更视图`)).trim()
 
-  const dependencyGraph = buildDependencyGraphView(fm, diffOverlay, analysis)
+  let resolvedEvidence = evidence
+  if (!resolvedEvidence && (analysis || telemetrySpans)) {
+    try {
+      resolvedEvidence = extractMultiDiagramEvidenceSync(repoRoot || mainRoot || process.cwd(), {
+        mainRoot: mainRoot || repoRoot,
+        analysis: analysis || { repoFiles: [], nodes: [], edges: [], churn: {}, cycles: [] },
+        featureMap: fm,
+        telemetrySpans,
+        useCache: Boolean(repoRoot || mainRoot),
+      })
+    } catch {
+      resolvedEvidence = { activeTabs: [], skippedTabs: [], diagrams: {}, budget: null }
+    }
+  }
+  const diagrams = resolvedEvidence?.diagrams && typeof resolvedEvidence.diagrams === 'object' ? resolvedEvidence.diagrams : {}
+  const dependencyGraph = buildDependencyGraphView(fm, diffOverlay, analysis, diagrams.architecture ?? null, resolvedLocale)
   const churnHotspots = buildChurnHotspotsView(analysis, fm)
+
   const blueprint = {
     kind: brief?.kind || (mode === 'visual-brief' ? 'task' : 'architecture'),
-    confirmedState: brief?.confirmedState || 'draft',
+    confirmedState: brief?.confirmedState || (mode === 'architecture' ? 'architecture' : 'draft'),
     summary: String(brief?.summary || verdict?.summary || ''),
     goals: Array.isArray(brief?.goals) ? brief.goals : [],
     nonGoals: Array.isArray(brief?.nonGoals) ? brief.nonGoals : [],
     decisions: Array.isArray(brief?.decisions) ? brief.decisions : [],
+    structuredDecisions: Array.isArray(brief?.structuredDecisions) ? brief.structuredDecisions : [],
     openQuestions: Array.isArray(brief?.openQuestions) ? brief.openQuestions : [],
     pendingDecisions: Array.isArray(brief?.pendingDecisions) ? brief.pendingDecisions : [],
     criteria: Array.isArray(brief?.criteria) ? brief.criteria : [],
     scopeFiles: Array.isArray(brief?.scopeFiles) ? brief.scopeFiles : [],
+    fileDiffTruth: brief?.fileDiffTruth && typeof brief.fileDiffTruth === 'object' ? brief.fileDiffTruth : {},
+    impactChains: dependencyGraph.propagationChains,
     flowDeltas: Array.isArray(brief?.flowDeltas) ? brief.flowDeltas : [],
     childSlices: Array.isArray(brief?.childSlices) ? brief.childSlices : [],
     critiqueRounds: Array.isArray(brief?.critiqueRounds) ? brief.critiqueRounds : [],
     activeWorktrees: Array.isArray(brief?.activeWorktrees) ? brief.activeWorktrees : [],
     prototypes: Array.isArray(brief?.prototypes) ? brief.prototypes : [],
+    walkthrough: Array.isArray(brief?.walkthrough) ? brief.walkthrough : [],
     nav: brief?.nav || { parentBriefHref: null, childBriefLinks: [], siblingBriefLinks: [] },
   }
 
   const resolvedVerdict = verdict && verdict.state
     ? verdict
-    : makeVerdict('draft', resolvedLocale)
+    : makeVerdict(mode === 'architecture' ? 'architecture' : 'draft', resolvedLocale)
 
-  const activeTabs = [{ id: 'dependency-graph', label: resolvedLocale === 'en' ? 'Dependency Graph' : '域-模块依赖图' }]
+  const isEn = resolvedLocale === 'en'
+  const activeTabs = []
   const hasBlueprintContent = Boolean(
     mode === 'visual-brief'
     || blueprint.goals.length > 0 || blueprint.decisions.length > 0
     || blueprint.criteria.length > 0 || blueprint.scopeFiles.length > 0,
   )
-  if (hasBlueprintContent) {
-    activeTabs.push({ id: 'blueprint', label: resolvedLocale === 'en' ? 'Change Blueprint' : '变更蓝图决策卡' })
+  const depTab = { id: 'dependency-graph', tier: 1, label: isEn ? 'Dependency Graph' : '域-模块依赖图' }
+  const bpTab = { id: 'blueprint', tier: 1, label: isEn ? 'Change Blueprint' : '变更蓝图决策卡' }
+  if (mode === 'visual-brief' && hasBlueprintContent) {
+    activeTabs.push(bpTab, depTab)
+  } else {
+    activeTabs.push(depTab)
+    if (hasBlueprintContent) activeTabs.push(bpTab)
+  }
+
+  for (const tab of resolvedEvidence?.activeTabs ?? []) {
+    if (!tab?.id || tab.id === 'architecture') continue
+    activeTabs.push({
+      id: tab.id,
+      tier: tab.tier,
+      label: isEn ? (tab.titleEn || DIAGRAM_TITLES_EN[tab.id] || tab.id) : (tab.title || DIAGRAM_TITLES[tab.id] || tab.id),
+    })
   }
   if (churnHotspots.items.length > 0) {
-    activeTabs.push({ id: 'churn-hotspots', label: resolvedLocale === 'en' ? 'Git Churn Hotspots' : 'Git 热点树' })
+    activeTabs.push({ id: 'churn-hotspots', tier: 1, label: isEn ? 'Git Churn Hotspots' : 'Git 热点树' })
   }
   if (blueprint.prototypes.length > 0) {
-    activeTabs.push({ id: 'prototypes', label: resolvedLocale === 'en' ? 'Prototypes' : '方案原型' })
+    activeTabs.push({ id: 'prototypes', tier: 1, label: isEn ? 'Prototypes' : '方案原型' })
   }
 
   return Object.freeze({
@@ -491,6 +503,12 @@ export function buildVisualViewModel({
     },
     overlayCounts: dependencyGraph.overlayCounts,
     activeTabs,
+    diagrams,
+    diagramSummary: {
+      activeIds: Object.keys(diagrams),
+      skippedTabs: resolvedEvidence?.skippedTabs ?? [],
+      budget: resolvedEvidence?.budget ?? null,
+    },
     ...(Array.isArray(telemetrySpans) ? { telemetrySpans } : {}),
     views: {
       dependencyGraph,
@@ -510,7 +528,7 @@ export function resolveOutOfRepoVisualPath(mainRoot, fileName = 'architecture-ma
   return join(baseDir, basename(String(fileName || 'architecture-map.html')))
 }
 
-/** 按需仓外渲染只读架构视图（供 `verify-tools.mjs render` 显式调用，零仓内 HTML 写入）。 */
+/** 按需仓外渲染只读架构视图（无 `feature-map.json` 时自动合成模块图，损坏时报错拦截）。 */
 export function renderOutOfRepoArchitectureView(workRoot, {
   mainRoot = workRoot,
   outPath = null,
@@ -521,24 +539,32 @@ export function renderOutOfRepoArchitectureView(workRoot, {
   const effWork = resolve(String(workRoot || process.cwd()))
   const effMain = resolve(String(mainRoot || effWork))
   const fmStatus = readFeatureMapStatus(effWork)
-  if (!fmStatus.exists || fmStatus.corrupt || !fmStatus.raw) {
+  if (fmStatus.exists && fmStatus.corrupt) {
     return {
       ok: false,
       schemaVersion: VISUAL_VIEWMODEL_SCHEMA_VERSION,
-      message: `${FEATURE_MAP_REL} 不存在或损坏，请先运行 verify-tools.mjs sync 生成功能地图`,
+      message: `${FEATURE_MAP_REL} JSON 损坏，请先修复或重新运行 verify-tools.mjs sync`,
     }
   }
+  const rawFeatureMap = fmStatus.exists && fmStatus.raw ? fmStatus.raw : { version: 2, domains: [], features: [], flows: [] }
   let analysis = null
-  try {
-    analysis = analyzeRepoStaticSync(effWork, { cacheRoot: effMain })
-  } catch { analysis = null }
+  try { analysis = analyzeRepoStaticSync(effWork, { cacheRoot: effMain }) } catch { analysis = null }
+  const evidence = extractMultiDiagramEvidenceSync(effWork, {
+    mainRoot: effMain,
+    analysis,
+    featureMap: rawFeatureMap,
+    telemetrySpans,
+    cacheRoot: effMain,
+  })
 
   const viewModel = buildVisualViewModel({
     repoRoot: effWork,
+    mainRoot: effMain,
     mode: 'architecture',
     locale,
-    featureMap: fmStatus.raw,
+    featureMap: rawFeatureMap,
     analysis,
+    evidence,
     telemetrySpans,
   })
   const rendered = renderVisualViewModelHtml(viewModel)
@@ -562,6 +588,7 @@ export function renderOutOfRepoArchitectureView(workRoot, {
     locale: viewModel.locale,
     featureMapSha256: viewModel.featureMapSha256,
     activeTabs: viewModel.activeTabs,
+    activeDiagramIds: Object.keys(viewModel.diagrams),
     ...(Array.isArray(telemetrySpans) ? { telemetrySpans, telemetrySpansCount: telemetrySpans.length } : {}),
     viewModel,
   }

@@ -1,7 +1,8 @@
 /**
- * visual/render.mjs —— VisualViewModel v1 单文件离线 HTML/SVG 渲染器。
+ * visual/render.mjs —— VisualViewModel v2 单文件离线 HTML/SVG 渲染器。
  *
- * 严格零第三方依赖、零外部网络请求、离线 `file://` 可直接打开，支持浅/深色主题与中英文 i18n。
+ * 严格零第三方依赖、零外部网络请求、离线 `file://` 可直接打开，支持浅/深色主题、
+ * 中英文 i18n、10 镜头证据面板、结构化决策与 `H0 -> H1 -> H2` 波及链展示。
  */
 
 import { stripHomedirLeaks } from '../git-core.mjs'
@@ -25,6 +26,7 @@ const I18N = Object.freeze({
     pending: '待确认与开放问题',
     criteria: '验收标准',
     scopeFiles: '涉及文件',
+    impactChains: '下游波及链 (H0 -> H1 -> H2)',
     childSlices: '子切片进度',
     hotspotsEmpty: '当前未采集到 Git 变更热度数据。',
     graphEmpty: '当前功能地图为空。',
@@ -53,6 +55,7 @@ const I18N = Object.freeze({
     pending: 'Open / Pending',
     criteria: 'Acceptance Criteria',
     scopeFiles: 'Scope Files',
+    impactChains: 'Downstream Impact Chains (H0 -> H1 -> H2)',
     childSlices: 'Child Slices',
     hotspotsEmpty: 'No Git churn data available.',
     graphEmpty: 'Feature map has no modules.',
@@ -110,30 +113,20 @@ function renderDependencySvg(graph, t) {
     const h = headerH + Math.max(1, list.length) * (nodeH + nodeGap) + 12
     domainBoxes.push({ dom, x, y: rowTop, w: colW, h })
     list.forEach((n, ni) => {
-      const nx = x + 12
-      const ny = rowTop + headerH + ni * (nodeH + nodeGap)
-      coords.set(n.id, { x: nx, y: ny, w: colW - 24, h: nodeH, node: n })
+      coords.set(n.id, { x: x + 12, y: rowTop + headerH + ni * (nodeH + nodeGap), w: colW - 24, h: nodeH, node: n })
     })
-    if (col === colsPerRow - 1 || idx === domains.length - 1) {
-      maxY = Math.max(maxY, rowTop + h)
-    }
+    if (col === colsPerRow - 1 || idx === domains.length - 1) maxY = Math.max(maxY, rowTop + h)
   })
 
   const svgW = Math.max(480, pad * 2 + colsPerRow * colW + (colsPerRow - 1) * colGap)
   const svgH = Math.max(240, maxY + pad)
-
   const parts = [
     `<svg class="pf-svg" viewBox="0 0 ${svgW} ${svgH}" width="100%" role="img" aria-label="${esc(t.nodes)}">`,
     '<defs><marker id="pf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" /></marker></defs>',
   ]
-
   for (const b of domainBoxes) {
-    parts.push(
-      `<g class="pf-zone"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" />`
-      + `<text x="${b.x + 12}" y="${b.y + 22}" class="pf-zone-title">${esc(b.dom.title)} (${b.dom.nodeCount})</text></g>`,
-    )
+    parts.push(`<g class="pf-zone"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" /><text x="${b.x + 12}" y="${b.y + 22}" class="pf-zone-title">${esc(b.dom.title)} (${b.dom.nodeCount})</text></g>`)
   }
-
   for (const e of edges.slice(0, 120)) {
     const a = coords.get(e.from)
     const b = coords.get(e.to)
@@ -145,18 +138,17 @@ function renderDependencySvg(graph, t) {
     const midY = Math.round((y1 + y2) / 2)
     parts.push(`<path class="pf-edge" d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" marker-end="url(#pf-arrow)" />`)
   }
-
   for (const c of coords.values()) {
     const st = c.node.diffState || 'context'
     const label = c.node.title.length > 22 ? `${c.node.title.slice(0, 21)}…` : c.node.title
+    const hopTag = c.node.impactHop >= 1 ? ` · H${c.node.impactHop}` : ''
     parts.push(
       `<g class="pf-node is-${esc(st)}" data-node-id="${esc(c.node.id)}">`
       + `<rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="7" />`
       + `<text x="${c.x + 10}" y="${c.y + 19}" class="pf-node-title">${esc(label)}</text>`
-      + `<text x="${c.x + 10}" y="${c.y + 34}" class="pf-node-meta">${esc(c.node.id)} · ${esc(t[st] || st)}</text></g>`,
+      + `<text x="${c.x + 10}" y="${c.y + 34}" class="pf-node-meta">${esc(c.node.id)} · ${esc(t[st] || st)}${esc(hopTag)}</text></g>`,
     )
   }
-
   parts.push('</svg>')
   return parts.join('')
 }
@@ -179,6 +171,9 @@ function renderBlueprintPanel(bp, t, graph = null) {
     }).join('')
     cards.push(`<section class="pf-card"><h3>${esc(t.blueprint)}</h3><ul>${lis}</ul></section>`)
   }
+  if (Array.isArray(bp.impactChains) && bp.impactChains.length > 0) {
+    cards.push(renderListCard(t.impactChains, bp.impactChains.slice(0, 12).map((c) => `H${c.hop}: ${(c.path ?? []).join(' -> ')}`)))
+  }
   cards.push(renderListCard(t.goals, bp.goals))
   cards.push(renderListCard(t.decisions, bp.decisions))
   const pendingAll = [
@@ -191,7 +186,8 @@ function renderBlueprintPanel(bp, t, graph = null) {
     const lis = bp.criteria.map((c) => `<li class="${c.checked ? 'is-done' : ''}">[${c.checked ? 'x' : ' '}] ${esc(c.text)}</li>`).join('')
     cards.push(`<section class="pf-card"><h3>${esc(t.criteria)}</h3><ul class="pf-check">${lis}</ul></section>`)
   }
-  cards.push(renderListCard(t.scopeFiles, (bp.scopeFiles ?? []).slice(0, 40)))
+  const truth = bp.fileDiffTruth ?? {}
+  cards.push(renderListCard(t.scopeFiles, (bp.scopeFiles ?? []).slice(0, 40).map((f) => (truth[f] ? `[${t[truth[f]] || truth[f]}] ${f}` : f))))
   if (Array.isArray(bp.childSlices) && bp.childSlices.length > 0) {
     const lis = bp.childSlices.map((s) => `<li>W${s.wave || 1} · ${esc(s.key)} (${esc(s.status)})</li>`).join('')
     cards.push(`<section class="pf-card"><h3>${esc(t.childSlices)}</h3><ul>${lis}</ul></section>`)
@@ -212,6 +208,64 @@ function renderHotspotsPanel(hotspots, t) {
   return `<div class="pf-table-wrap"><table class="pf-table"><thead><tr><th>${esc(t.churnColFile)}</th>`
     + `<th>${esc(t.churnColDomain)}</th><th>${esc(t.churnColChurn)}</th><th>${esc(t.churnColLoc)}</th>`
     + `<th>${esc(t.churnColFan)}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+}
+
+function renderEvidenceDiagramPanel(id, diag, locale) {
+  if (!diag || typeof diag !== 'object') return ''
+  const isEn = locale === 'en'
+  if (id === 'erd') {
+    const entItems = (diag.entities ?? []).slice(0, 24).map((e) => `${e.name} (${(e.fields ?? []).slice(0, 6).join(', ')})`)
+    const relItems = (diag.relations ?? []).slice(0, 32).map((r) => `${r.from} -> ${r.to} [${r.label}]`)
+    return `<div class="pf-grid">${renderListCard(isEn ? 'Entities' : '数据实体', entItems)}${renderListCard(isEn ? 'Relations' : '外键与关联', relItems)}</div>`
+  }
+  if (id === 'class') {
+    const edgeItems = (diag.edges ?? []).slice(0, 40).map((e) => `${e.from} --${e.kind}--> ${e.to}`)
+    return `<div class="pf-grid">${renderListCard(isEn ? 'Type Hierarchy' : '类型继承与实现', edgeItems)}</div>`
+  }
+  if (id === 'sequence') {
+    const chains = Array.isArray(diag.chains) && diag.chains.length > 0 ? diag.chains : [{ label: 'Primary', steps: diag.steps ?? [] }]
+    const cards = chains.map((ch) => renderListCard(`${ch.label} (${(ch.steps ?? []).length})`, (ch.steps ?? []).map((s) => `${s.hop}. ${s.from} -> ${s.to} [${s.label || ''}]`)))
+    return `<div class="pf-grid">${cards.join('')}</div>`
+  }
+  if (id === 'lifecycle') {
+    const machines = Array.isArray(diag.machines) && diag.machines.length > 0 ? diag.machines : [{ name: 'Lifecycle', transitions: diag.transitions ?? [] }]
+    const cards = machines.map((m) => renderListCard(m.name, (m.transitions ?? []).map((tr) => `${tr.from} -> ${tr.to}`)))
+    return `<div class="pf-grid">${cards.join('')}</div>`
+  }
+  if (id === 'dataflow') {
+    const lanes = Array.isArray(diag.lanes) && diag.lanes.length > 0 ? diag.lanes : [{ name: 'Pipeline', edges: diag.edges ?? [] }]
+    const cards = lanes.map((ln) => renderListCard(ln.name, (ln.edges ?? []).map((e) => `${e.from} -> ${e.to}`)))
+    return `<div class="pf-grid">${cards.join('')}</div>`
+  }
+  if (id === 'workflow') {
+    const items = (diag.edges ?? []).length > 0
+      ? diag.edges.slice(0, 40).map((e) => `${e.from} -> ${e.to}${e.isBackEdge ? ' (back-edge)' : ''}`)
+      : (diag.steps ?? []).slice(0, 40).map((s) => `${s.index + 1}. ${s.action || s.label || s.feature}`)
+    return `<div class="pf-grid">${renderListCard(isEn ? 'Workflow Steps' : '调用流与步骤', items)}</div>`
+  }
+  if (id === 'tree') {
+    const lines = []
+    const walk = (n, depth = 0) => {
+      if (!n || lines.length >= 120) return
+      lines.push(`${'  '.repeat(depth)}${n.name}${n.fileCount ? ` (${n.fileCount})` : ''}`)
+      for (const c of n.children ?? []) walk(c, depth + 1)
+    }
+    walk(diag.root, 0)
+    return `<section class="pf-card"><pre class="pf-mono">${esc(lines.join('\n'))}</pre></section>`
+  }
+  if (id === 'timeline') {
+    const items = (diag.events ?? []).slice(-40).reverse().map((ev) => `[${ev.date || ev.kind}] ${ev.label || ev.id}`)
+    return `<div class="pf-grid">${renderListCard(isEn ? 'Milestones' : '版本与里程碑', items)}</div>`
+  }
+  if (id === 'waterfall') {
+    const total = Math.max(1, diag.totalMs || 1)
+    const rows = (diag.spans ?? []).map((sp) => {
+      const pct = Math.min(100, Math.round((sp.durationMs / total) * 100))
+      return `<tr><td class="pf-mono">${esc(sp.label)}</td><td>${sp.startMs} ms</td><td><div class="pf-bar"><span style="width:${pct}%"></span><em>${sp.durationMs} ms</em></div></td></tr>`
+    }).join('')
+    return `<div class="pf-table-wrap"><table class="pf-table"><thead><tr><th>Span</th><th>Start</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table></div>`
+  }
+  return ''
 }
 
 const SAFE_RENDER_PROTOCOLS = new Set(['http:', 'https:', 'file:'])
@@ -255,7 +309,7 @@ const CSS = `:root{--bg:#f4f7fb;--sf:#fff;--ink:#0f172a;--mut:#475569;--bd:#cbd5
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif}
 .pf-wrap{max-width:1280px;margin:0 auto;padding:20px}.pf-top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
 .pf-title{margin:0;font-size:20px}.pf-badges{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pf-badge{padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--bd);background:var(--sf)}
+.pf-badge{padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--bd);background:var(--sf);color:var(--ink);text-decoration:none}
 .pf-badge.is-pass{border-color:var(--add);color:var(--add)}.pf-badge.is-warn{border-color:var(--mod);color:var(--mod)}
 .pf-tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}.pf-tab,.pf-btn{padding:6px 12px;border-radius:8px;border:1px solid var(--bd);background:var(--sf);color:var(--ink);cursor:pointer;font:inherit}
 .pf-tab.is-active{border-color:var(--ac);color:var(--ac);font-weight:600}.pf-panel{display:none}.pf-panel.is-active{display:block}
@@ -278,7 +332,7 @@ var tb=document.getElementById('pf-theme-btn');if(tb)tb.addEventListener('click'
 var tabs=document.querySelectorAll('.pf-tab');var panels=document.querySelectorAll('.pf-panel');
 tabs.forEach(function(btn){btn.addEventListener('click',function(){var id=btn.dataset.tab;tabs.forEach(function(b){b.classList.toggle('is-active',b.dataset.tab===id)});panels.forEach(function(p){p.classList.toggle('is-active',p.dataset.panel===id)})})});})();`
 
-/** 将 VisualViewModel v1 渲染为单文件离线可读 HTML（零外部依赖，自动剥离宿主目录泄漏）。 */
+/** 将 VisualViewModel v2 渲染为单文件离线可读 HTML（零外部依赖，自动剥离宿主目录泄漏）。 */
 export function renderVisualViewModelHtml(viewModel) {
   const vm = viewModel && typeof viewModel === 'object' ? viewModel : {}
   const locale = vm.locale === 'en' ? 'en' : 'zh-CN'
@@ -289,7 +343,8 @@ export function renderVisualViewModelHtml(viewModel) {
   const graph = vm.views?.dependencyGraph ?? { domains: [], nodes: [], edges: [], cycles: [] }
   const bp = vm.views?.blueprint ?? {}
   const hotspots = vm.views?.churnHotspots ?? { totalFiles: 0, maxChurn: 0, items: [] }
-  const verdict = vm.verdict ?? { status: '', tone: 'pass' }
+  const verdict = vm.verdict ?? { status: '', tone: 'neutral' }
+  const diagrams = vm.diagrams ?? {}
 
   const tabButtons = tabs.map((tab, idx) => (
     `<button type="button" class="pf-tab${idx === 0 ? ' is-active' : ''}" data-tab="${esc(tab.id)}">${esc(tab.label)}</button>`
@@ -301,9 +356,12 @@ export function renderVisualViewModelHtml(viewModel) {
     'churn-hotspots': renderHotspotsPanel(hotspots, t),
     prototypes: renderPrototypesPanel(bp.prototypes, t),
   }
-  const panelHtml = tabs.map((tab, idx) => (
-    `<div class="pf-panel${idx === 0 ? ' is-active' : ''}" data-panel="${esc(tab.id)}">${panelMap[tab.id] ?? ''}</div>`
-  )).join('')
+  const panelHtml = tabs.map((tab, idx) => {
+    const content = Object.prototype.hasOwnProperty.call(panelMap, tab.id)
+      ? panelMap[tab.id]
+      : renderEvidenceDiagramPanel(tab.id, diagrams[tab.id], locale)
+    return `<div class="pf-panel${idx === 0 ? ' is-active' : ''}" data-panel="${esc(tab.id)}">${content ?? ''}</div>`
+  }).join('')
 
   const navLinks = []
   const safeParentHref = sanitizeRenderUri(bp.nav?.parentBriefHref)
@@ -312,6 +370,10 @@ export function renderVisualViewModelHtml(viewModel) {
     const safeChildHref = sanitizeRenderUri(ch?.href)
     if (safeChildHref) navLinks.push(`<a class="pf-badge" href="${esc(safeChildHref)}">${esc(ch.key)}</a>`)
   }
+  for (const sb of (bp.nav?.siblingBriefLinks ?? []).slice(0, 8)) {
+    const safeSibHref = sanitizeRenderUri(sb?.href)
+    if (safeSibHref) navLinks.push(`<a class="pf-badge" href="${esc(safeSibHref)}">${esc(sb.key)}</a>`)
+  }
 
   const rawHtml = [
     '<!DOCTYPE html>',
@@ -319,7 +381,7 @@ export function renderVisualViewModelHtml(viewModel) {
     `<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${esc(vm.title || vm.repoName || 'Visual View')}</title><style>${CSS}</style></head>`,
     '<body><main class="pf-wrap">',
     `<header class="pf-top"><h1 class="pf-title">${esc(vm.title || vm.repoName || 'Visual View')}</h1><div class="pf-badges">`,
-    verdict.status ? `<span class="pf-badge is-${esc(verdict.tone || 'pass')}">${esc(verdict.status)}</span>` : '',
+    verdict.status ? `<span class="pf-badge is-${esc(verdict.tone || 'neutral')}">${esc(verdict.status)}</span>` : '',
     `<span class="pf-badge">${esc(t.nodes)}: ${graph.nodes?.length ?? 0}</span>`,
     `<span class="pf-badge">${esc(t.edges)}: ${graph.edges?.length ?? 0}</span>`,
     `<span class="pf-badge">${esc(t.cycles)}: ${graph.cycles?.length ?? 0}</span>`,

@@ -71,7 +71,7 @@ export function registerVisualDebloatContractsCases(cases) {
       if (txt.includes('architecture-map.html')) return `${rel} 仍残留 architecture-map.html 引用`
     }
 
-    const staticVisualImportRe = /^\s*import\b[^;\n]*from\s+['"][^'"]*(?:\/visual\/|visual-|static-evidence|architecture-map)/m
+    const staticVisualImportRe = /^\s*import\b(?:(?!\bimport\b)[^;])*?\bfrom\s+['"][^'"]*(?:\/visual\/|visual-|static-evidence|architecture-map)/m
     const dynamicVisualRe = /import\(\s*['"][^'"]*\/visual\//
     const allowedLazyCallers = new Set([
       'kit/skills/dev-plan/scripts/doc-plan-brief.mjs',
@@ -201,7 +201,7 @@ export function registerVisualDebloatContractsCases(cases) {
         },
         verdict: mergedStale,
       })
-      if (viewModel.schemaVersion !== 1) return `VisualViewModel schemaVersion 异常：${viewModel.schemaVersion}`
+      if (viewModel.schemaVersion !== 2) return `VisualViewModel schemaVersion 异常：${viewModel.schemaVersion}`
       if (!viewModel.views?.dependencyGraph || !viewModel.views?.blueprint || !viewModel.views?.churnHotspots) {
         return `VisualViewModel 缺少 2+1 视图：${Object.keys(viewModel.views ?? {}).join(',')}`
       }

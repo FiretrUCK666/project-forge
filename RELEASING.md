@@ -81,7 +81,8 @@
    node scripts/dev/fixtures.mjs                               # 行为断言：正反双向
    node scripts/dev/bench.mjs                                  # 核心命令与快照性能基准
    node scripts/dev/e2e-zip-harness.mjs                        # 真包解压 E2E 沙盒全链路实证
-   node scripts/dev/verify-injections.mjs --jobs 4             # 故障注入全量复验（全红、还原后全绿）
+   node scripts/dev/eval-routing-refusal.mjs                   # 离线路由与拒答回归 Eval
+   node scripts/dev/verify-injections.mjs --jobs 4             # 语义级故障、跨代兼容与跨层契约矩阵复验（逐字注入 0/0 锁零）
    node scripts/compose-agents.mjs . --check                   # 本仓库契约完好
    node scripts/equip.mjs . --check                            # kit/skills 与 .agents/skills 字节级一致
    node scripts/review.mjs .                                   # 交付体检，0 个「缺」

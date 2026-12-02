@@ -138,7 +138,7 @@ README 的环境要求节**——只改一处，另一处就开始说假话。
 
 - **全区间采集防漏**：始终从**上一个可达发布标签到 `HEAD`**（首发无标签时覆盖全量提交史）完整汇总；写说明前先运行 `.agents/skills/dev-govern/` 下的 `govern-audit.mjs release-prep [--from <基线>] [--version <目标号>]`（兼容浅克隆警告并聚合多子包版本），核对最低运行版本升降信号、已实现规格及有变更的公开入口是否遗漏。
 - **面向人类读者的严格过滤**：只写最终用户或接入方**明显能感知的变化**，合并同类提交为清晰人话；**严禁倾倒内部重构、测试/夹具增删、CI 微调、文件搬移流水账、内部编号、分支名或晦涩源码符号**。
-- **双标题格式与零空节**：`templates/ci-release.yml` 既支持 `docs/release-notes/<标签>.md`，也支持 `CHANGELOG.md` 下的 `## [v1.2.3]` 与 Keep a Changelog 常见的 `## [1.2.3]`；空节整节删去。
+- **双标题格式与零空节**：`templates/ci-release.yml` 既支持 `docs/release-notes/<标签>.md`，也支持 `CHANGELOG.md` 下的 `## [v1.2.3]` 与 Keep a Changelog 常见的 `## [1.2.3]`；空节整节删去。非 GitHub 托管仓的检查流水线见 `templates/ci-gitlab.yml` 与 `templates/ci-generic.sh`。
 
 ### `RELEASE_TOKEN` 配置与可信发布（OIDC）分步接线
 

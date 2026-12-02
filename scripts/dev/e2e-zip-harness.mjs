@@ -242,7 +242,7 @@ async function runScenarioD(pkgRoot, sandbox, env) {
     'package.json': '{"name":"local-app","version":"1.0.0","scripts":{"test":"node -e \\"process.exit(0)\\""}}\n',
     'src/a.mjs': 'export const a = 1\n',
   })
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoD1, '--no-backup'], repoD1, env), 'Scenario D1 equip')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoD1, '--vendor', '--no-backup'], repoD1, env), 'Scenario D1 equip')
   const composeD1 = runNodeScript(join(pkgRoot, 'scripts', 'compose-agents.mjs'), [repoD1, '--no-backup'], repoD1, env)
   assertOk(composeD1, 'Scenario D1 compose')
   const agentsD1 = readFileSync(join(repoD1, 'AGENTS.md'), 'utf8')
@@ -293,7 +293,7 @@ async function runScenarioD(pkgRoot, sandbox, env) {
   runGit(bareD2, ['init', '--bare', '-q'])
   runGit(repoD2, ['config', `url.${bareD2.replace(/\\/g, '/')}.pushInsteadOf`, 'https://git.internal.corp/team/app.git'])
 
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoD2, '--no-backup'], repoD2, env), 'Scenario D2 equip')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoD2, '--vendor', '--no-backup'], repoD2, env), 'Scenario D2 equip')
   runGit(repoD2, ['add', '-A'])
   runGit(repoD2, ['commit', '-qm', 'chore: equip'])
   const flowD2 = join(repoD2, '.agents', 'skills', 'dev-flow', 'scripts', 'flow.mjs')
@@ -325,7 +325,7 @@ async function runScenarioE(pkgRoot, sandbox, env) {
     'docs/specs/261116-issue12-child2-spec.md': '---\nkind: spec\ntitle: "Child2"\nstatus: draft\ntier: L3\ncreated: 2026-11-16\nupdated: 2026-11-16\nissue: 12\npr: null\nbranch: null\nowner: "alice"\napproved: false\nimplemented: false\nplan_critique: pending\nrelated_prd: ../prd/261116-issue10-master-prd.md\nrelated_todo: null\nscope_files: [src/untouched.mjs]\ndepends_on: []\nhigh_risk_paths: []\n---\n# Child2\n\n## 要解决的问题\n- 调整 `src/untouched.mjs` 出口。\n\n## 本期不做\n- 不修改 `src/app.mjs`。\n\n## 门型与回滚路径\n- two-way，回滚 `src/untouched.mjs`。\n\n## 验收标准\n- [ ] C1: `src/untouched.mjs` future\n',
   })
 
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoE, '--no-backup'], repoE, env), 'Scenario E equip')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoE, '--vendor', '--no-backup'], repoE, env), 'Scenario E equip')
   const planE = join(repoE, '.agents', 'skills', 'dev-plan', 'scripts', 'doc-plan.mjs')
   const flowE = join(repoE, '.agents', 'skills', 'dev-flow', 'scripts', 'flow.mjs')
   const revE = join(repoE, '.agents', 'skills', 'dev-review', 'scripts', 'review-pack.mjs')
@@ -404,7 +404,7 @@ async function runScenarioF(pkgRoot, sandbox, env) {
     'AGENTS.md': '# f\n\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: none\nmerge-gate: exit 0\nhigh-risk: none\n```\n',
     'base.mjs': 'export const b = 1\n',
   })
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoF, '--no-backup'], repoF, env), 'Scenario F equip')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoF, '--vendor', '--no-backup'], repoF, env), 'Scenario F equip')
   runGit(repoF, ['add', '-A'])
   runGit(repoF, ['commit', '-qm', 'chore: equip'])
 
@@ -447,7 +447,7 @@ async function runScenarioG(pkgRoot, sandbox, env) {
     'src/a.mjs': 'export const a = 1\n',
     'src/b.mjs': 'export const b = 1\n',
   })
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoG, '--no-backup'], repoG, env), 'Scenario G equip')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoG, '--vendor', '--no-backup'], repoG, env), 'Scenario G equip')
   runGit(repoG, ['add', '-A'])
   runGit(repoG, ['commit', '-qm', 'equip skills'])
   const flowG = join(repoG, '.agents', 'skills', 'dev-flow', 'scripts', 'flow.mjs')
@@ -560,7 +560,14 @@ async function main() {
     applyLowPriority(process.pid)
     try {
       SEEDED_GIT_TEMPLATE = workerArgs['seed-git'] || null
-      const env = { PF_BACKUP_DIR: workerArgs['backup-dir'] || join(workerArgs.sandbox, 'backups'), PF_NO_REAL_AUTH_PROBE: '1' }
+      const homeDir = join(workerArgs.sandbox, 'home')
+      mkdirSync(homeDir, { recursive: true })
+      const env = {
+        HOME: homeDir,
+        USERPROFILE: homeDir,
+        PF_BACKUP_DIR: workerArgs['backup-dir'] || join(workerArgs.sandbox, 'backups'),
+        PF_NO_REAL_AUTH_PROBE: '1',
+      }
       await runSingleScenario(workerArgs.worker, workerArgs['pkg-root'], workerArgs.sandbox, env)
       return 0
     } catch (err) {
@@ -594,7 +601,7 @@ async function main() {
       throw new Error(detail)
     }
     const ms = Math.round(performance.now() - t0)
-    process.stdout.write(`真 .zip 安装包 Fake-Agent E2E 全通：基础场景 A–G + 生命周期与演化 Scenarios H–L（包条目 ${entryCount}，${jobs} 进程并发，耗时 ${ms} ms）。\n`)
+    process.stdout.write(`真 .zip 安装包 Fake-Agent E2E 全通：基础场景 A–G + 生命周期与演化 Scenarios H–M（包条目 ${entryCount}，${jobs} 进程并发，耗时 ${ms} ms）。\n`)
     return 0
   } catch (err) {
     process.stderr.write(`FAIL  e2e-zip-harness: ${err instanceof Error ? err.stack || err.message : String(err)}\n`)

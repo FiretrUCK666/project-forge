@@ -21,7 +21,7 @@ import {
 import { extractLineCommentInfo } from '../../kit/skills/lib/static-gates-lexer.mjs'
 import { analyzeRepoStaticSync } from '../../kit/skills/lib/static-analyzer.mjs'
 import { projectVisualBriefViewModel } from '../../kit/skills/lib/visual-brief.mjs'
-import { ENTRY_SPECS, HAND_ROLLED_SPECS } from './cli-parity.mjs'
+import { ENTRY_SPECS, HAND_ROLLED_SPECS } from './preflight-command-spec.mjs'
 import { evaluateExitCodeParity, LEGACY_UNREGISTERED_BLOCKED_BASELINE } from './exit-code-parity.mjs'
 import { gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, SKILL_ROOT, tmpProject } from './fixtures-helpers.mjs'
 import {

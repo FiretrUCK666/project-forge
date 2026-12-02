@@ -51,7 +51,7 @@ export function registerR5OnboardingCases(cases) {
         return `survey gaps 未报 ignores.governance-shadowed：${JSON.stringify(facts.gaps)}`
       }
 
-      const eq = equip(dir, { noBackup: true })
+      const eq = equip(dir, { vendor: true, noBackup: true })
       if ((eq.warnings?.length ?? 0) === 0 || !eq.warnings.some((w) => w.includes('!.agents/skills/**'))) {
         return `equip 未输出 .gitignore 遮蔽精确回纳告警：${JSON.stringify(eq.warnings)}`
       }
@@ -180,7 +180,7 @@ export function registerR5OnboardingCases(cases) {
       }
 
       // 2. equip 装配后模拟崩溃残留 3 段式 .tmp-pid-ts-seq：checkEquip 清理死进程残留并通过，活进程残留保留
-      const eq = equip(dir, { noBackup: true })
+      const eq = equip(dir, { vendor: true, noBackup: true })
       if (!eq.manifestUpdated) return '测试前置条件：equip 未成功装配'
       const deadTmp = join(dir, '.agents/skills/lib/git.mjs.tmp-999999-1700000000-1')
       const liveTmp = join(dir, `.agents/skills/lib/git.mjs.tmp-${liveProc.pid}-1700000000-2`)

@@ -17,11 +17,7 @@ import { checkMermaidLabelWidth } from '../../kit/skills/lib/docs.mjs'
 import { DOC_TEMPLATE_VARS } from '../../kit/skills/lib/doc-template-render.mjs'
 import { buildNonInteractiveEnv as kitBuildNonInteractiveEnv } from '../../kit/skills/lib/git.mjs'
 import { DEV_PROFILE_KEYS } from '../../kit/skills/lib/profile.mjs'
-import {
-  auditEntry, auditGlobalWhitelist, auditHandRolled, auditSkillDocsAndNextSteps,
-  evaluateParity, ENTRY_SPECS, HAND_ROLLED_SPECS,
-} from './cli-parity.mjs'
-import { evaluateSubcommandParity } from './subcommand-parity.mjs'
+import { runCommandSpecChecks } from './preflight-command-spec.mjs'
 import { evaluateExitCodeParity } from './exit-code-parity.mjs'
 import { blockedExitOf } from '../../kit/skills/lib/exit-codes.mjs'
 import { validateDocTocAnchors } from './preflight-contracts.mjs'
@@ -296,11 +292,9 @@ function checkOrphanScripts({ ROOT, rel, readText, walk, fail, note }) {
     graph.set(s, deps)
   }
 
-  // 动态按功能域前缀自动发现的夹具与故障注入模块，自动纳入对应调度器的可达边
+  // 动态按功能域前缀自动发现的夹具模块，自动纳入调度器可达边
   const autoFixtures = allScripts.filter((s) => /^scripts\/dev\/fixtures-[^/]+\.mjs$/.test(s) && s !== 'scripts/dev/fixtures-helpers.mjs')
-  const autoInjections = allScripts.filter((s) => /^scripts\/dev\/injections-data-[^/]+\.mjs$/.test(s))
   if (graph.has('scripts/dev/fixtures.mjs')) graph.get('scripts/dev/fixtures.mjs').push(...autoFixtures)
-  if (graph.has('scripts/dev/injections-data.mjs')) graph.get('scripts/dev/injections-data.mjs').push(...autoInjections)
 
   const reachable = new Set(roots)
   const queue = [...roots]
@@ -412,7 +406,7 @@ async function checkPlatformSemanticParity({ ROOT, readText, fail, note }) {
   note('平台语义对齐：scripts/lib/platform/ 与 kit/skills/lib/platform.mjs 无交互变量、StrictHostKeyChecking=yes、SSH 别名、generic-git 与身份分类全对齐')
 }
 
-const MULTI_FORGE_CORE_RE = /^(?:kit\/skills\/lib\/(?:platform(?:-[a-z-]+)?|task-backend|ci-manifest-parser)\.mjs|scripts\/lib\/platform\/[^/]+\.mjs)$/
+const MULTI_FORGE_CORE_RE = /^(?:kit\/skills\/lib\/(?:platform(?:-[a-z-]+)?|task-backend|ci-manifest-parser)\.mjs|scripts\/lib\/platform\/[^/]+\.mjs|templates\/ci-gitlab\.yml|scripts\/equip-ci\.mjs|references\/(?:publish|remote-github)\.md)$/
 
 function checkPlatformLock({ ROOT, rel, readText, walk, fail, note }) {
   const targets = [
@@ -709,26 +703,6 @@ function checkKitWriteProbes({ ROOT, fail, note }) {
 }
 
 /**
- * 参数三重对拍：注册表、帮助声明、读取点。
- *
- * 一个参数只活在三分之二处，比完全没有更坏——它看起来像能用。所以这里不查文档写得好不好，
- * 只查这三件事对不对得上：帮助里有的必须注册得上，注册了的必须有人读，暗参数只许少不许多。
- */
-function checkCliParity({ ROOT, fail, note, walk }) {
-  const audits = [
-    ...ENTRY_SPECS.map((spec) => auditEntry(spec, { ROOT, walk })),
-    ...HAND_ROLLED_SPECS.map((spec) => auditHandRolled(spec, { ROOT })),
-  ]
-  const { failures, notes } = evaluateParity(audits)
-  const docParity = auditSkillDocsAndNextSteps({ ROOT })
-  const allFailures = [...failures, ...docParity.failures]
-  for (const message of allFailures) fail(`参数对拍：${message}`)
-  const globalCheck = auditGlobalWhitelist({ ROOT })
-  if (!globalCheck.ok) fail(`参数对拍：${globalCheck.error}`)
-  if (allFailures.length === 0) note(`参数对拍：${notes.join('；')}；SKILL.md/printNextStep ${docParity.checkedCommands} 条命令零漂移`)
-}
-
-/**
  * 退出码档位对拍：登记表 vs 实际返回。
  *
  * 登记表说「事实档」，代码返「用法档」，两边都写得很整齐，没有任何东西会发现——
@@ -774,10 +748,7 @@ export async function runSuiteChecks(ctx) {
   checkPlatformLock(ctx)
   checkStructureRules(ctx)
   await yieldEventLoop()
-  checkCliParity(ctx)
-  const subParity = evaluateSubcommandParity(ctx.ROOT)
-  for (const message of subParity.failures) ctx.fail(`子命令对拍：${message}`)
-  if (subParity.ok) ctx.note(`子命令对拍：${subParity.notes.join('、')} 全部与 SUBCOMMAND_META 对齐`)
+  runCommandSpecChecks(ctx)
   checkExitCodeParity(ctx)
   await yieldEventLoop()
   checkKitWriteProbes(ctx)

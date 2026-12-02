@@ -88,11 +88,11 @@ node "<本 skill 目录>/scripts/update.mjs" --quiet
 node "<本 skill 目录>/scripts/survey.mjs" "<项目目录>" --markdown --probe-auth
 # S3 第 0 步：非空仓写前 .zip 快照（钉住 pre-forge 基线；支持 list / restore）
 node "<本 skill 目录>/scripts/backup.mjs" create "<项目目录>" --label pre-forge
-# S3 装配 / 升级套件（空目录 --bootstrap-empty --stack <栈> --name <名>；--with-hooks 装局部钩子）
+# S3 装配 / 升级套件（默认外部仓 thin-runtime 薄桩，--vendor 空气隔离整包；--bootstrap-empty 空目录起步；--with-hooks 装局部钩子）
 node "<本 skill 目录>/scripts/equip.mjs" "<项目目录>"
 # S3 生成或无损刷新 AGENTS.md（--check / --upgrade / --allow-custom-oversize / --clean / --no-backup）
 node "<本 skill 目录>/scripts/compose-agents.mjs" "<项目目录>"
-# S3 落盘 CI 骨架或配开关 A 分支保护（--kind check|release | --protect-branch [--branch <分支>]）
+# S3 落盘 CI / 通用 Shell 骨架或配开关 A 分支保护（--kind check|release|generic | --protect-branch [--branch <分支>]）
 node "<本 skill 目录>/scripts/equip-ci.mjs" "<项目目录>" --kind check
 # S4 交付体检与交棒检查（--scan | --verify [--json]；退出码：0 干净 / 1 有痕迹 / 3 没扫全 / 4 本仓源码不适用）
 node "<本 skill 目录>/scripts/review.mjs" "<项目目录>"

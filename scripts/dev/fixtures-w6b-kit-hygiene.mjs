@@ -21,9 +21,9 @@ import { assessStructuralGate } from '../../kit/skills/dev-review/scripts/review
 import { SKILL_ROOT, gitCommitFast, gitInit, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 export function registerW6bKitHygieneCases(cases) {
-  cases.push(['W6B C7：SUBCOMMAND_META 单源、subcommand-parity 对拍与 doc-verify/triage-rules 消费（正反双向）', async () => {
+  cases.push(['W6B C7：SUBCOMMAND_META 单源、preflight-command-spec 对拍与 doc-verify/triage-rules 消费（正反双向）', async () => {
     const metaMod = await import('../../kit/skills/lib/subcommand-meta.mjs')
-    const parityMod = await import('./subcommand-parity.mjs')
+    const parityMod = await import('./preflight-command-spec.mjs')
 
     if (!metaMod.SUBCOMMAND_META || typeof metaMod.subcommandNamesFor !== 'function'
       || typeof metaMod.mutatingSubcommandsFor !== 'function' || typeof metaMod.allSubcommandNames !== 'function') {
@@ -38,7 +38,7 @@ export function registerW6bKitHygieneCases(cases) {
       return `flow mutatingSubcommandsFor 判定异常：${JSON.stringify(flowMutating)}`
     }
     const parityRes = parityMod.evaluateSubcommandParity(SKILL_ROOT)
-    if (!parityRes.ok) return `subcommand-parity 对拍失败：${parityRes.failures.join('；')}`
+    if (!parityRes.ok) return `preflight-command-spec 子命令对拍失败：${parityRes.failures.join('；')}`
 
     // 反向：doc-verify 拒绝变更型子命令（含新增的 intake / critique-reject / cycle）
     const dir = tmpProject({ 'README.md': '# c7\n\nSubcommand check.\n', 'src/app.mjs': 'export const ok = true\n' })

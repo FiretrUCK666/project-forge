@@ -4,7 +4,7 @@
  *
  * ## 三阶段 CPU 预算 DAG
  *
- * 1. Stage 1 (`fast-readonly`)：非重型只读校验步有限并发，任一步失败即阻断，不进入 Stage 2/3；
+ * 1. Stage 1 (`fast-readonly`)：非重型只读校验步（含 `eval-routing-refusal.mjs`）有限并发，任一步失败即阻断，不进入 Stage 2/3；
  * 2. Stage 2 (`exclusive-bench`)：`bench.mjs` 绝对独占执行，零并发争抢保校准精度，失败立即短路阻断 Stage 3；
  * 3. Stage 3 (`heavy-parallel`)：`fixtures.mjs` / `verify-injections.mjs` / `e2e-zip-harness.mjs` / `blind-run-harness.mjs`
  *    按 `maxConcurrentHeavy` 核预算错峰并发，经 `PF_WORKER_BUDGET` 透传核上限且不改写派生命令文本。

@@ -370,7 +370,7 @@ export function registerWorktreePolicyV2Cases(cases) {
       }
     } finally { rmTree(monoDir) }
 
-    // 3. intake contextBasis SHA-256 防脏写复核 + 帮助文案 + subcommand-parity
+    // 3. intake contextBasis SHA-256 防脏写复核 + 帮助文案 + CommandSpec 对拍
     const { computeIntakeContextBasis } = await import('../../kit/skills/lib/intake-triage.mjs')
     const b1 = computeIntakeContextBasis({ targetType: 'issue', targetNumber: 77, state: 'OPEN', title: 'Feat A', body: 'Details', labels: ['bug', 'triage'] })
     const b2 = computeIntakeContextBasis({ targetType: 'issue', targetNumber: 77, state: 'OPEN', title: 'Feat A', body: 'Details', labels: ['triage', 'bug'] })

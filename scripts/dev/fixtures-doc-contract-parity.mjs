@@ -6,11 +6,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { blockedExitOf, EXIT } from '../../kit/skills/lib/exit-codes.mjs'
-import { DARK_BASELINE } from './cli-parity.mjs'
+import { DARK_BASELINE, evaluateSkillSubcommandCoverage, evaluateSubcommandParity } from './preflight-command-spec.mjs'
 import { evaluateExitCodeParity } from './exit-code-parity.mjs'
 import { rmTree, runAbsAsync, SKILL_ROOT, tmpProject } from './fixtures-helpers.mjs'
 import { evergreenFreshnessErrors } from './preflight-suite-checks.mjs'
-import { evaluateSkillSubcommandCoverage, evaluateSubcommandParity } from './subcommand-parity.mjs'
 
 const THREE_POWERS_DOCS = [
   'SKILL.md',
@@ -107,7 +106,7 @@ export function registerDocContractParityCases(cases) {
       return `BLOCKED_VISUAL_EVIDENCE_PLACEHOLDER 未登记为 EXIT.FACT：actual=${blockedExitOf('BLOCKED_VISUAL_EVIDENCE_PLACEHOLDER')}`
     }
     if ((DARK_BASELINE['审查入口'] ?? []).includes('escalate')) {
-      return 'scripts/dev/cli-parity.mjs DARK_BASELINE[审查入口] 仍保留已公开参数 escalate'
+      return 'scripts/dev/preflight-command-spec.mjs DARK_BASELINE[审查入口] 仍保留已公开参数 escalate'
     }
 
     const helpRes = await runAbsAsync('kit/skills/dev-review/scripts/review-pack.mjs', ['--help'], { cwd: SKILL_ROOT })
@@ -169,7 +168,7 @@ export function registerDocContractParityCases(cases) {
     if (!cov.ok) return `真实仓库 SKILL 子命令覆盖失败：${cov.failures.join('；')}`
     const fullParity = evaluateSubcommandParity(SKILL_ROOT)
     if (!fullParity.ok || fullParity.notes.filter((n) => n.includes('full:')).length !== 6) {
-      return `subcommand-parity notes 契约漂移：${JSON.stringify(fullParity)}`
+      return `preflight-command-spec notes 契约漂移：${JSON.stringify(fullParity)}`
     }
 
     const fm = JSON.parse(readRepoFile('docs/feature-map.json'))

@@ -25,7 +25,7 @@ import {
   getCachedRangeDiffCommits, isAncestorLinearFast, readHeadFast, resolveGitDirFast, setCachedRangeDiffCommits,
 } from '../../lib/git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, resolveTaskContext, sanitizeTaskId, updateTaskLedger, nextReviewRound } from '../../lib/ledger.mjs'
-import { parseDevProfile } from '../../lib/profile.mjs'
+import { resolveEffectiveDevProfile } from '../../lib/repo-adapter.mjs'
 import { formatDriftRecoveryError } from '../../lib/session-orient.mjs'
 import { readPreInitState } from '../../lib/session-state.mjs'
 import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
@@ -345,8 +345,15 @@ async function prepareReviewTargetContext(roots, opts, { syncSlot = true } = {})
   }
 
   const diff = await collectDiff(reviewRoot, diffSpec)
-  const reviewProfile = parseDevProfile(reviewRoot)
-  const effectiveProfile = existsSync(join(reviewRoot, 'AGENTS.md')) ? reviewProfile : parseDevProfile(mainRoot)
+  const hasReviewPolicy = existsSync(join(reviewRoot, 'AGENTS.md')) || existsSync(join(reviewRoot, '.project-forge/adapter.json'))
+  const untrustedForAdapter = Boolean(
+    opts['untrusted-scan'] || opts.pr !== undefined || opts['external-pr'] !== undefined || isExternalPrTaskLedger(task),
+  )
+  const effectiveProfile = resolveEffectiveDevProfile(hasReviewPolicy ? reviewRoot : mainRoot, {
+    baseRefOid: prResolution?.baseRefOid ?? null,
+    untrustedExternalPr: untrustedForAdapter,
+    changedFiles: diff.files.map((f) => f.file),
+  })
 
   return {
     task, mode, isFlowMode, prNo, prResolution, intakeGuard, baseRef, slotSyncRes, reviewRoot, round, headSha,
@@ -377,6 +384,9 @@ async function main(argv = process.argv.slice(2)) {
   try {
     hydrateCliInputPayload(opts, { baseRoot: cli.targetDir, allowedKeys: allowedKeysOfCommandSpec(REVIEW_PACK_COMMAND_SPEC) })
   } catch (err) {
+    if (err?.code === 'BLOCKED_PREFERENCES_POLICY_KEY') {
+      return emitBlock('BLOCKED_PREFERENCES_POLICY_KEY', { opts, reason: err.message, extra: { rejectedKeys: err.rejectedKeys ?? [] } }).exitCode
+    }
     return emitBlock('INVALID_INPUT_PAYLOAD', { opts, reason: err.message }).exitCode
   }
   opts.humanApprovedExec = Boolean(opts['human-approved-exec'])

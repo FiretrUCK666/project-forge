@@ -128,3 +128,11 @@
 7. **删远端分支之前查两件事**：远端还在不在（`git ls-remote --heads origin <分支>`）、有没有下游堆叠 PR 以该分支为 base，以及 Fork 场景上游 PR 是否仍 `OPEN`；**两件都清了才** `git push origin --delete <分支>`。
 
 **第 5 步之前先把要删的清单列出来问一次**：明确汇报哪个 worktree、哪条本地分支、哪条远端分支以及「干净的」是哪几项；**问到人点头才删**（对应带 `--confirm --preview-hash <hash>` 执行清理并校验安全删条件），绝不私自自动清理或绕过确认（`contributor-fork` 在上游 PR 仍 `OPEN` 时硬锁禁止删分支）。
+
+## 十、原生多代理编排（Swarm / Agent Teams）与个人 `pf-run.mjs guard` 协同配方
+
+在支持原生多代理编排（Swarm / Agent Teams）的宿主体中，无需额外封装私有桥接器，按三条边界即可与本套件无摩擦协同：
+
+1. **宿主管并发调度，套件管确定性门禁**：由原生编排器按 `flow.mjs batch plan --json` 输出的波次派发隔离 worker，每个 worker 首步运行 `node ".agents/skills/pf-run.mjs" orient --task <id> --role <role> --json` 拉取单源上下文与锁定的 `.worktrees/impl-<id>/` 写域；写文件前或提交前调用 `node ".agents/skills/pf-run.mjs" guard --stage pre-write|pre-commit|pre-push|stop-check` 拦截禁改区、受保护主干直写与越界修改。
+2. **薄运行时锁版本与跨仓离线校验**：外部目标仓默认落盘 `thin-runtime`（8 份薄 `SKILL.md` + `pf-run.mjs` + `.pf-manifest.json` 含 `runtimeVersion`/`runtimeSha256`），`pf-run.mjs` 按「仓内 `vendored` → `PF_RUNTIME_DIR` → `~/.project-forge/runtimes/<version>/`」三级离线解析并强校 SHA-256（缺失或篡改即退 `3`）；无共享环境或空气隔离仓使用 `equip.mjs --vendor` 整套随仓携带。
+3. **个人偏好白名单与遥测提案分权**：本机 `~/.project-forge/preferences.md` 仅允许 `locale`、`maxConcurrency`、`color` 三个纯体验键（写入任何门禁或权限键以 `BLOCKED_PREFERENCES_POLICY_KEY` 退 `3`）；个人会话遥测由 `govern-audit.mjs retro` 压缩并产出待提交 PR 的手术级 Diff 提案，绝不从未提交 `signals.jsonl` 私改本机规则。

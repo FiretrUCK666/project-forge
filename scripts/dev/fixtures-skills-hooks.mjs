@@ -733,7 +733,7 @@ export function registerStageBOnboardingCases(cases) {
 
       const blockedPush = gitSync(workDir, ['push', 'origin', 'main'], { encoding: 'utf8' })
       const blockedMsg = `${blockedPush.stdout ?? ''}\n${blockedPush.stderr ?? ''}`
-      if (blockedPush.status === 0 || !blockedMsg.includes('[NEXT STEP]') || !blockedMsg.includes('flow.mjs start')) {
+      if (blockedPush.status === 0 || !blockedMsg.includes('[NEXT STEP]') || (!blockedMsg.includes('pf-run.mjs flow start') && !blockedMsg.includes('flow.mjs start'))) {
         return `直推默认分支未被 .githooks/pre-push 拦截或缺少 [NEXT STEP]：code=${blockedPush.status}, out=${blockedMsg}`
       }
       const bypassPush = gitSync(workDir, ['push', 'origin', 'main'], { encoding: 'utf8', env: { ...process.env, PF_ALLOW_DIRECT_PUSH: '1' } })

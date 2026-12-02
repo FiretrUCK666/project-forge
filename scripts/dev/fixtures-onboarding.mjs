@@ -417,7 +417,7 @@ export function registerOnboardingCases(cases) {
   cases.push(['C7：equip --check 深度一致性校验（核心技能、lib 导入断链、frontmatter）', async () => {
     const dir = tmpProject({ 'README.md': '# eq\n', 'src/index.mjs': 'export const a = 1\n' })
     try {
-      const eq = await runNode('equip.mjs', [dir, '--no-backup'])
+      const eq = await runNode('equip.mjs', [dir, '--vendor', '--no-backup'])
       if (eq.status !== 0) return `equip 失败：${eq.stderr}`
       const chk = await runNode('equip.mjs', [dir, '--check'])
       if (chk.status !== 0) return `完好仓 equip --check 应返回 0：${chk.stdout}${chk.stderr}`

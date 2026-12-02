@@ -89,7 +89,7 @@ export async function runEvolutionBlindMatrix(tracker, sandbox, envExtra) {
   try {
     // 1. S1-S4 onboarding on LoopForge-style sandbox (nested local/skills/* + overlays + bilingual docs)
     const s1 = await survey(dir, { quiet: true })
-    const eq1 = runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [dir, '--no-backup'], dir, envExtra)
+    const eq1 = runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [dir, '--vendor', '--no-backup'], dir, envExtra)
     const ca1 = runNode(join(SKILL_ROOT, 'scripts', 'compose-agents.mjs'), [dir, '--no-backup'], dir, envExtra)
     const agentsPath = join(dir, 'AGENTS.md')
     const agentsText = existsSync(agentsPath) ? readFileSync(agentsPath, 'utf8') : ''
@@ -155,7 +155,7 @@ export async function runEvolutionBlindMatrix(tracker, sandbox, envExtra) {
     const iterMainBlocked = runNode(iterScript, ['generate', dir, '--focus', 'scheduler', '--tier', 'integration', '--write', '--json'], dir, envExtra)
     const iterWt = join(sandbox, 'wt-matrix-iterate')
     spawnSync('git', ['worktree', 'add', '-b', 'feat/matrix-iterate', iterWt, 'HEAD'], { cwd: dir, env: envExtra, stdio: 'pipe' })
-    runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [iterWt, '--no-backup'], iterWt, envExtra)
+    runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [iterWt, '--vendor', '--no-backup'], iterWt, envExtra)
     const iterWtScript = join(iterWt, '.agents/skills/dev-iterate/scripts/iterate.mjs')
     const iterGen = runNode(iterWtScript, ['generate', iterWt, '--focus', 'scheduler', '--tier', 'integration', '--write', '--json'], iterWt, envExtra)
     const iterRun = iterGen.status === 0

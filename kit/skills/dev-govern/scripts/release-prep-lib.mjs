@@ -11,6 +11,7 @@ import { printNextStep } from '../../lib/cli.mjs'
 import { CODE_EXT_RE, PURE_DOC_EXT_SRC, SCRIPT_EXT_RE, isTestOrFixtureFile } from '../../lib/ecosystem-registry.mjs'
 import { gitRun, posixPath } from '../../lib/git.mjs'
 import { readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import {
   BREAKING_SUBJECT_RE,
   collectCommitsAndFiles,
@@ -204,7 +205,9 @@ export async function handleReleasePrep(repoRoot, mainRoot, gitDir, isGit, opts)
     mismatchWarning = `Sync authoritative manifest(s) from ${currentVersion} to ${normalizedVersion} in the release prep commit before tagging.`
   }
 
+  const adapter = resolveRepoAdapter(repoRoot)
   const notesMode = detectNotesMode(repoRoot, targetTag)
+  const configuredNotesRel = adapter.hasAdapterJson && adapter.docs?.releaseNotes ? posixPath(adapter.docs.releaseNotes) : null
   const shallowCloneWarning = range.isShallow
     ? 'Shallow clone detected (.git/shallow); git describe/log history is truncated — run `git fetch --unshallow --tags` before relying on release range or unaccountedPublicFiles.'
     : null
@@ -244,6 +247,9 @@ export async function handleReleasePrep(repoRoot, mainRoot, gitDir, isGit, opts)
   ].join('\n')
 
   for (const item of netChangedFiles) {
+    if (configuredNotesRel && (item.file === configuredNotesRel || item.file.startsWith(`${configuredNotesRel.replace(/\/+$/, '')}/`))) {
+      continue
+    }
     const kind = classifyPublicSurface(item.file, pkgPublicPaths)
     if (!kind || seenPublic.has(item.file)) continue
     seenPublic.add(item.file)

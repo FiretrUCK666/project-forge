@@ -141,7 +141,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: 故障注入门禁防空转复验
+      - name: 离线路由与拒答回归 Eval
+        run: node scripts/dev/eval-routing-refusal.mjs
+
+      - name: 语义级故障、跨代兼容与跨层契约矩阵复验
         run: node scripts/dev/verify-injections.mjs --jobs 4
 
   # ── 分支保护要的那个检查 ─────────────────────────────────────────────

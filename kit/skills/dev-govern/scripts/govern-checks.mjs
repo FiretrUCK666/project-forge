@@ -18,6 +18,7 @@ import { collectGateReceiptKey, hasReusableGateCheck } from '../../lib/gate-rece
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import { readDecisions, resolveEffectiveMaxFileLines } from '../../lib/profile.mjs'
 import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
+import { detectMultiLangImportCycles, evaluateImportSccGate } from '../../lib/import-graph.mjs'
 import { MAX_ANALYZE_FILE_BYTES, measureFileMetricsStreaming } from '../../lib/static-analyzer.mjs'
 import {
   CODE_EXT_RE, TEST_FILE_RE, buildLexedViews, checkProcessArtifactFilename, countEffectiveSourceLines,
@@ -576,6 +577,21 @@ async function finalizeHygieneRepoLevel(workRoot, mainRoot, isGit, defaultBranch
       title: `Architecture boundary violation (${v.rule}): ${v.file}:${v.line} imports "${v.specifier}"`,
       detail: v.lineText,
       action: v.fixHint,
+    })
+  }
+
+  const sccTier = resolveRepoAdapter(workRoot).governanceTier
+  const sccCycles = detectMultiLangImportCycles(workRoot, codeRelList)
+  const sccGate = evaluateImportSccGate({ cycles: sccCycles, tier: sccTier })
+  for (const item of [...sccGate.blockers, ...sccGate.warnings]) {
+    addFinding(findings, {
+      id: `hygiene.circular-import.${item.key}`,
+      category: 'hygiene',
+      severity: item.code ? 'high' : 'low',
+      file: item.file,
+      line: 1,
+      title: item.message,
+      action: item.fixHint || 'Break cyclic module imports to keep SCC = 0.',
     })
   }
 

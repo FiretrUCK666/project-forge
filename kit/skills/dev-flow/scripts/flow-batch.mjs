@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlock } from '../../lib/cli-envelope.mjs'
 import { buildSliceGraph } from '../../lib/doc-slice-graph.mjs'
 import {
   gitRun, posixPath, readJsonSafe, resolveDefaultBranch, resolveFlowStateRoot, withMergeLock, writeJsonAtomic,
@@ -23,6 +24,7 @@ import { detectDeclaredRepo, parseRemotesTopology, parseRemoteUrls, probeForWrit
 import { parseAgentsProfile } from '../../lib/profile.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { evaluateRemoteChecks } from '../../lib/gate-truth.mjs'
+import { loadUserPreferences } from '../../lib/user-preferences.mjs'
 import { buildMultiTaskWavePlan, evaluateNextState, hasRepoCiWorkflow, scanUnstartedReadySlices } from '../../lib/workflow-policy.mjs'
 import { buildTargetRepoContext, getChangedFiles } from './flow-context.mjs'
 import { assertPreMergeGates, syncPostMergeTargets } from './flow-merge.mjs'
@@ -184,12 +186,35 @@ async function handleBatchPlan(opts, roots) {
   const combined = [...items, ...readySlices]
   const filesMap = Object.fromEntries(combined.map((it) => [it.taskId, it.files ?? []]))
   const wavePlan = buildMultiTaskWavePlan(combined, filesMap)
-  const waves = wavePlan.waves
+  const prefRes = loadUserPreferences()
+  if (!prefRes.ok) {
+    return emitBlock('BLOCKED_PREFERENCES_POLICY_KEY', {
+      opts,
+      reason: prefRes.reason,
+      extra: { rejectedKeys: prefRes.rejectedKeys ?? [] },
+      repoRoot: roots.mainRoot,
+    })
+  }
+  const maxConc = prefRes.preferences.maxConcurrency
+  const waves = []
+  if (maxConc && maxConc >= 1) {
+    let waveIdx = 1
+    for (const w of wavePlan.waves) {
+      const tasks = Array.isArray(w.tasks) ? w.tasks : []
+      for (let i = 0; i < tasks.length; i += maxConc) {
+        const chunk = tasks.slice(i, i + maxConc)
+        waves.push({ ...w, wave: waveIdx++, tasks: chunk, canParallel: chunk.length > 1 })
+      }
+    }
+  } else {
+    waves.push(...wavePlan.waves)
+  }
 
   const out = {
     ok: true,
     totalTasks: wavePlan.totalTasks,
     parallelDispatch: wavePlan.parallelDispatch,
+    ...(maxConc ? { effectiveMaxConcurrency: maxConc } : {}),
     readySlicesCount: readySlices.length,
     ...(excludedLockedTasks.length > 0 ? { excludedLockedTasks } : {}),
     slices: combined.map((it) => ({

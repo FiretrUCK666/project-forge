@@ -74,7 +74,7 @@ export function assertNoAsciiControlChars(value, fieldLabel = '文本内容') {
 /**
  * 统一读取成对的自由文本与 UTF-8 文件 CLI 参数（默认 `--note` / `--note-file`）：
  * - 同时非空时 fail-closed 抛 `BLOCKED_CONFLICTING_TEXT_FLAGS`（退出码 2）；
- * - 显式静态键读取点适配 `cli-parity.mjs`，全路径统一执行 `\r\n -> \n` 与 C0 控制字符校验。
+ * - 显式静态键读取点适配 `preflight-command-spec.mjs`，全路径统一执行 `\r\n -> \n` 与 C0 控制字符校验。
  */
 export function resolveTextOrFileOption(baseRoot, opts, {
   textKey = 'note',

@@ -213,12 +213,16 @@ export function normalizePfManifest(raw) {
   if (!raw.files || typeof raw.files !== 'object' || Array.isArray(raw.files)) {
     return { valid: false, data: null }
   }
+  const rawMode = raw.mode === 'thin-runtime' || raw.mode === 'vendored' ? raw.mode : undefined
   return {
     valid: true,
     data: {
       ...raw,
       schemaVersion: ver,
       normalizedSchemaVersion: PF_MANIFEST_SCHEMA_VERSION,
+      ...(rawMode ? { mode: rawMode } : {}),
+      ...(typeof raw.runtimeVersion === 'string' && raw.runtimeVersion.trim() ? { runtimeVersion: raw.runtimeVersion.trim() } : {}),
+      ...(typeof raw.runtimeSha256 === 'string' && raw.runtimeSha256.trim() ? { runtimeSha256: raw.runtimeSha256.trim() } : {}),
       files: raw.files,
       disabledSkills: Array.isArray(raw.disabledSkills) ? raw.disabledSkills : [],
       removedFiles: Array.isArray(raw.removedFiles)

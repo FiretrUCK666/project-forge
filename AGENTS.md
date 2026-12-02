@@ -125,11 +125,12 @@ node scripts/sync-toc.mjs README.md README.en.md --check # 双语 README 目录�
 node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .
 ```
 
-导出包与注入验证（用完删临时文件；CI 中执行 node scripts/dev/preflight.mjs --package "${{ runner.temp }}/package-list.txt"）：
+导出包、语义故障矩阵与离线 Eval 验证（用完删临时文件；CI 中执行 node scripts/dev/preflight.mjs --package "${{ runner.temp }}/package-list.txt"）：
 
 ```sh
 git archive --format=tar -o "$TMPDIR/pf-pkg.tar" HEAD && tar -tf "$TMPDIR/pf-pkg.tar" > package-list.txt && node scripts/dev/preflight.mjs --package package-list.txt
 node scripts/dev/verify-injections.mjs --jobs 4
+node scripts/dev/eval-routing-refusal.mjs
 ```
 
 **形式门禁通过且真实运行/E2E 达标（`smoke-verify` 非 `none` 须跑通并附 `--e2e-evidence`；UI 核交互与浅深色图）才算完成**——无实证不得声称「已验证」。

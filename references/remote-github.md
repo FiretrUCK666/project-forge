@@ -63,6 +63,7 @@
 ## 七、持续集成
 
 - 检查骨架 `templates/ci-check.yml`（Push / PR 时跑构建、静态检查、测试与契约校验）与发布页骨架 `templates/ci-release.yml`（Tag 推送触发，校验版本号与说明文件正文非空并回读比对 Release 正文；支持 `docs/release-notes/<标签>.md` 与 `CHANGELOG.md` 的 `## [v1.2.3]` / `## [1.2.3]` 双标题格式；模板默认专注说明同步与校验，需上传构建附件的项目可在校验步骤后追加资产上传步骤）。
+- 多平台与通用检查骨架：非 GitHub 托管或通用 Git 仓可通过 `equip-ci.mjs --kind gitlab` 使用 `templates/ci-gitlab.yml` 生成 `.gitlab-ci.yml`，或通过 `--kind generic` 使用 `templates/ci-generic.sh` 在目标仓生成 POSIX `/bin/sh` 通用检查脚本（`ci-check.sh`）。
 - **外部 PR 供应链与弱化门禁防线**：外来 Fork PR 触碰工作流、锁文件或生命周期脚本时必须先只读扫描并经人工确认才运行；本地 `flow.mjs merge` 检测到弱化门禁时以退出码 `4` 阻断，必须 `--human-approved` 方可放行；`govern-audit.mjs` 解析 `.github/workflows/*.{yml,yaml}` 比对孤儿测试套。
 
 ## 事实来源

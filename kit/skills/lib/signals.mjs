@@ -11,9 +11,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { CODE_EXT_RE } from './git-core.mjs'
-import { canonicalPath, posixPath, readTextSafe, sha256Text, withFileLock } from './git.mjs'
+import { canonicalPath, posixPath, readJsonSafe, readTextSafe, sha256Text, updateJsonLockedSync, withFileLock } from './git.mjs'
 import { readHeadFast, resolveGitDirFast } from './git-fast.mjs'
-import { resolveTelemetrySignalsPaths } from './state-paths.mjs'
+import { resolveRejectedFindingsPath, resolveTelemetrySignalsPaths } from './state-paths.mjs'
 import { isTestOrFixtureFile } from './ecosystem-registry.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
 
@@ -323,4 +323,26 @@ export async function appendGovernSignal(opts = {}) {
     if (!silent) throw err
     return { ok: false, stateDir, signalsPath: posixPath(signalsPath), event, error: err instanceof Error ? err.message : String(err) }
   }
+}
+
+export function rejectedFindingsPath(mainRoot, gitDir = null, isGit = Boolean(gitDir)) {
+  return resolveRejectedFindingsPath(mainRoot, { gitDir, isGit })
+}
+
+export function loadRejectedFindings(mainRoot, gitDir = null, isGit = Boolean(gitDir)) {
+  const path = rejectedFindingsPath(mainRoot, gitDir, isGit)
+  const raw = readJsonSafe(path)
+  return { path: posixPath(path), items: Array.isArray(raw?.items) ? raw.items : [] }
+}
+
+export async function recordRejectedFinding(mainRoot, gitDir, isGit, { fingerprint, reason = '', ruleId = '' } = {}) {
+  const fp = String(fingerprint ?? '').trim()
+  if (!fp) return { ok: false, error: 'fingerprint is required' }
+  const path = rejectedFindingsPath(mainRoot, gitDir, isGit)
+  const entry = { fingerprint: fp, ruleId: String(ruleId || ''), reason: String(reason || '').trim(), rejectedAt: new Date().toISOString() }
+  const data = updateJsonLockedSync(path, (raw) => {
+    const prev = Array.isArray(raw?.items) ? raw.items.filter((x) => x?.fingerprint !== fp) : []
+    return { schemaVersion: 1, updatedAt: entry.rejectedAt, items: [...prev, entry].slice(-500) }
+  })
+  return { ok: true, path: posixPath(path), entry, total: data.items.length }
 }

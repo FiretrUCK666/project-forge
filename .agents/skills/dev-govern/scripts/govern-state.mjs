@@ -21,12 +21,18 @@ import { applyIssuesToBackend, buildIssues } from '../../lib/escalation.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { formatDeEntropyPoolLines } from '../../lib/entropy-signals.mjs'
 import { formatCoordinatorRehydrationBlock } from '../../lib/session-orient.mjs'
-import { appendGovernSignal, computeDefectKey, inferSignalModule, readSignalsJsonl, resolveGovernStateDir } from '../../lib/signals.mjs'
+import {
+  appendGovernSignal, computeDefectKey, inferSignalModule, loadRejectedFindings,
+  readSignalsJsonl, recordRejectedFinding, rejectedFindingsPath, resolveGovernStateDir,
+} from '../../lib/signals.mjs'
 import { resolveGovernArtifactPath } from '../../lib/state-paths.mjs'
 import { formatFlowStartCommand } from '../../lib/workflow-helpers.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, readTextStrictInfo } from './govern-checks.mjs'
 
-export { applyIssuesToBackend, buildIssues, computeDefectKey, readSignalsJsonl, resolveGovernStateDir }
+export {
+  applyIssuesToBackend, buildIssues, computeDefectKey, loadRejectedFindings,
+  readSignalsJsonl, recordRejectedFinding, rejectedFindingsPath, resolveGovernStateDir,
+}
 export const applyGitHubIssues = applyIssuesToBackend
 
 const SEVERITY_RANK = Object.freeze({ info: 0, low: 1, medium: 2, high: 3, critical: 4 })
@@ -571,15 +577,11 @@ export function buildGovernNextSteps({ mode, opts, mainRoot, cluster, devProfile
     for (const c of cmds) nextSteps.push(`  $ ${c}`)
   } else if (opts.issues || mode === 'issues') {
     const localOnly = isLocalOnlyGovernRepo(mainRoot)
-    if (localOnly) {
-      nextSteps.push(opts.applyIssues
-        ? 'Local issues created via `flow.mjs issue`.'
-        : 'Review generated payloads; pass `--apply-issues` after confirming with user to record local issues via `flow.mjs issue create`.')
-    } else {
-      nextSteps.push(opts.applyIssues
-        ? 'Issues created safely via TaskBackend UTF-8 --body-file.'
-        : 'Review generated payloads; pass `--apply-issues` after confirming with user to create issues via TaskBackend (`flow.mjs issue create`).')
-    }
+    nextSteps.push(opts.applyIssues
+      ? (localOnly ? 'Local issues created via `flow.mjs issue`.' : 'Issues created safely via TaskBackend UTF-8 --body-file.')
+      : (localOnly
+          ? 'Review generated payloads; pass `--apply-issues` after confirming with user to record local issues via `flow.mjs issue create`.'
+          : 'Review generated payloads; pass `--apply-issues` after confirming with user to create issues via TaskBackend (`flow.mjs issue create`).'))
   } else {
     nextSteps.push('Run `plan` (`--plan-only`), `reconcile`, `audit --cluster`, or `sample` for rule-sinking.')
     if (count > 0 && !opts.baselineApplied && !opts.baselineSaved) {
@@ -590,13 +592,14 @@ export function buildGovernNextSteps({ mode, opts, mainRoot, cluster, devProfile
 }
 
 export function formatTextReport(result) {
-  const lines = []
   const counts = result.counts
-  lines.push(`=== DEV-GOVERN (${result.mode.toUpperCase()}) ===`)
-  lines.push(`Repo Root  : ${posixPath(result.repoRoot)}`)
-  if (result.mainRoot && result.mainRoot !== result.repoRoot) lines.push(`Main Root  : ${posixPath(result.mainRoot)}`)
-  lines.push(`Scope      : ${result.scope || '(entire repository)'}`)
-  lines.push(`Categories : ${result.categories.join(', ')}`)
+  const lines = [
+    `=== DEV-GOVERN (${result.mode.toUpperCase()}) ===`,
+    `Repo Root  : ${posixPath(result.repoRoot)}`,
+    ...(result.mainRoot && result.mainRoot !== result.repoRoot ? [`Main Root  : ${posixPath(result.mainRoot)}`] : []),
+    `Scope      : ${result.scope || '(entire repository)'}`,
+    `Categories : ${result.categories.join(', ')}`,
+  ]
   const totalMatched = result.totalMatchedFindings ?? result.findings.length
   const truncCount = result.truncatedFindingsCount ?? 0
   lines.push(`Summary    : ${totalMatched} finding(s) [critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}, low=${counts.low}, info=${counts.info}]${truncCount > 0 ? ` (showing top ${result.findings.length}, truncated ${truncCount}; pass --all for full output)` : ''}`)
@@ -617,16 +620,12 @@ export function formatTextReport(result) {
     lines.push('', '[RECONCILE]')
     lines.push(`  AGENTS.md Bytes : ${r.agentsBytes ?? 'missing'} / ${AGENTS_MAX_BYTES} (warn >= ${AGENTS_WARN_BYTES})`)
     lines.push(`  docs/TDD.md     : ${r.tddPresent ? 'present' : 'missing'}`)
-    if (Array.isArray(r.evergreenDocs) && r.evergreenDocs.length > 0) {
-      lines.push(`  Evergreen Docs  : ${r.evergreenDocs.map((d) => `${d.path}(${d.family})`).join(', ')}`)
-    }
+    if (Array.isArray(r.evergreenDocs) && r.evergreenDocs.length > 0) lines.push(`  Evergreen Docs  : ${r.evergreenDocs.map((d) => `${d.path}(${d.family})`).join(', ')}`)
     if (r.featureMapDrift) {
       const fd = r.featureMapDrift
       lines.push(`  FeatureMap Drift: unmapped=${fd.unmappedSourceModules?.length ?? 0}, missing=${fd.missingEntryPaths?.length ?? 0}, stale=${fd.staleFeatures?.length ?? 0}, hotSkew=${fd.hotDocSkewModules?.length ?? 0}`)
     }
-    if (Array.isArray(r.nextCommands) && r.nextCommands.length > 0) {
-      lines.push(`  Next Commands   : ${r.nextCommands.join(' ; ')}`)
-    }
+    if (Array.isArray(r.nextCommands) && r.nextCommands.length > 0) lines.push(`  Next Commands   : ${r.nextCommands.join(' ; ')}`)
     lines.push(`  Worktrees       : ${r.worktrees.total} registered [merged=${wc.merged ?? 0}, squash_or_rebase=${wc.squash_or_rebase_merged ?? 0}, no_own_commits=${wc.no_own_commits ?? 0}, unmerged=${wc.unmerged ?? 0}] | ${r.worktrees.stale.length} candidate(s)`)
     lines.push(`  Skill Manifest  : ${r.manifest.status}${r.manifest.checkedFiles !== undefined ? ` (${r.manifest.checkedFiles} managed files, ${r.manifest.customizedCount ?? 0} customized)` : ''}`)
   }
@@ -635,17 +634,13 @@ export function formatTextReport(result) {
     const ti = result.testInventory
     const dirs = (ti.testDirectories ?? []).slice(0, 6).map((d) => `${d.dir}(${d.files})`).join(', ') || 'none'
     const scriptBuckets = Object.keys(ti.definedScripts ?? {}).join(', ') || 'none'
-    lines.push('', '[TEST_INVENTORY]')
-    lines.push(`  Test Files      : ${ti.totalTestFiles} | Dirs: ${dirs}`)
-    lines.push(`  CI Config       : ${ti.hasCiConfig ? `present (${(ti.ciConfigFiles ?? []).join(', ') || 'workflows'})` : 'none (local-only profile/scripts)'}`)
-    lines.push(`  Defined Scripts : ${scriptBuckets}`)
+    lines.push('', '[TEST_INVENTORY]', `  Test Files      : ${ti.totalTestFiles} | Dirs: ${dirs}`)
+    lines.push(`  CI Config       : ${ti.hasCiConfig ? `present (${(ti.ciConfigFiles ?? []).join(', ') || 'workflows'})` : 'none (local-only profile/scripts)'}`, `  Defined Scripts : ${scriptBuckets}`)
   }
 
-  lines.push('', '[GAP_SCAN]')
-  lines.push(`  total=${result.findings.length} critical=${counts.critical} high=${counts.high} medium=${counts.medium} low=${counts.low} info=${counts.info}`)
-  if (result.findings.length === 0) {
-    lines.push('  No new/unbaselined governance gaps found in selected scope/categories.')
-  } else {
+  lines.push('', '[GAP_SCAN]', `  total=${result.findings.length} critical=${counts.critical} high=${counts.high} medium=${counts.medium} low=${counts.low} info=${counts.info}`)
+  if (result.findings.length === 0) lines.push('  No new/unbaselined governance gaps found in selected scope/categories.')
+  else {
     for (const f of result.findings) {
       const loc = f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''
       const tag = f.baselineStatus ? `[${f.baselineStatus.toUpperCase()}]` : ''
@@ -658,8 +653,7 @@ export function formatTextReport(result) {
     lines.push('', '--- Governance Buffer Clusters (Module + Pattern, >=2 => Rule Sinking) ---')
     lines.push(`  Events=${result.cluster.totalEvents} (signals=${result.cluster.signalEvents}, audit=${result.cluster.auditFindings}) | Clusters=${result.cluster.totalClusters} | Sink Candidates=${result.cluster.sinkCandidateCount}`)
     for (const c of result.cluster.clusters.slice(0, 15)) {
-      const tag = c.sinkCandidate ? `[RULE_SINK:${c.recommendedTier}]` : '[OBSERVE]'
-      lines.push(`  - ${tag} ${c.key} x${c.count} (signals=${c.signalCount}, audit=${c.auditCount})`)
+      lines.push(`  - ${c.sinkCandidate ? `[RULE_SINK:${c.recommendedTier}]` : '[OBSERVE]'} ${c.key} x${c.count} (signals=${c.signalCount}, audit=${c.auditCount})`)
       if (c.sinkCandidate) lines.push(`      Action: ${c.rootCauseFix}`)
     }
   }
@@ -690,9 +684,7 @@ export function formatTextReport(result) {
   }
 
   if (result.loop) {
-    lines.push('', '--- Multi-Round Convergence Loop ---')
-    lines.push(`  Round ${result.loop.snapshot.round} | Tracker: ${result.loop.statePath}`)
-    lines.push(`  Remaining: critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}`)
+    lines.push('', '--- Multi-Round Convergence Loop ---', `  Round ${result.loop.snapshot.round} | Tracker: ${result.loop.statePath}`, `  Remaining: critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}`)
   }
 
   if (result.rehydration) {
@@ -751,13 +743,9 @@ export async function recordGovernAuditCheckpoint(mainRoot, gitDir, isGit, entry
 export async function recordGovernRetroCheckpoint(mainRoot, gitDir, isGit, entry = {}) {
   const { statePath, state } = await updateGovernState(mainRoot, gitDir, isGit, (cur) => {
     cur.lastRetro = {
-      at: new Date().toISOString(),
-      taskId: entry.taskId ?? null,
-      auto: Boolean(entry.auto),
-      signalCount: Number(entry.signalCount ?? 0),
-      tier1Count: Number(entry.tier1Count ?? 0),
-      tier2Count: Number(entry.tier2Count ?? 0),
-      tier3Count: Number(entry.tier3Count ?? 0),
+      at: new Date().toISOString(), taskId: entry.taskId ?? null, auto: Boolean(entry.auto),
+      signalCount: Number(entry.signalCount ?? 0), tier1Count: Number(entry.tier1Count ?? 0),
+      tier2Count: Number(entry.tier2Count ?? 0), tier3Count: Number(entry.tier3Count ?? 0),
     }
     if (entry.tier1Escalations && typeof entry.tier1Escalations === 'object') {
       cur.tier1Escalations = { ...cur.tier1Escalations, ...entry.tier1Escalations }

@@ -739,3 +739,31 @@ export function resolveAdapterMaxFileLinesPolicy(repoRoot, { changedFiles = [], 
   )
   return resolveEffectiveMaxFileLines(useAdapter ? adapter : (devProfile ?? adapter), fallback)
 }
+
+/** 将 `resolveRepoAdapter` 单源适配结果投影为审查/审计共用的 `devProfile` 视图（含外部 PR `baseRefOid` 锁定）。 */
+export function resolveEffectiveDevProfile(repoRoot, options = {}) {
+  const adapter = resolveRepoAdapter(repoRoot, options)
+  const p = adapter.profile ?? {}
+  const touchesForgeDir = Array.isArray(options?.changedFiles)
+    && options.changedFiles.some((f) => posixPath(String(f ?? '')).replace(/^\.\//, '').startsWith('.project-forge/'))
+  const includeForcedForge = Boolean(adapter.hasAdapterJson || options?.untrustedExternalPr || options?.baseRefOid || touchesForgeDir)
+  const effectiveHighRisk = includeForcedForge ? [...(adapter.highRisk ?? [])] : [...(p.highRisk ?? [])]
+  return {
+    'quick-test': adapter.commands?.quickTest ? [adapter.commands.quickTest] : [],
+    'full-test': adapter.commands?.fullTest ? [adapter.commands.fullTest] : [],
+    'smoke-verify': adapter.commands?.smokeVerify ? [adapter.commands.smokeVerify] : [],
+    'merge-gate': adapter.commands?.mergeGate ? [adapter.commands.mergeGate] : [],
+    'arch-rules': (adapter.archRules ?? []).map((r) => r.raw),
+    archRuleDiagnostics: [...(p.archRuleDiagnostics ?? [])],
+    'high-risk': effectiveHighRisk,
+    'do-not-edit': [...(adapter.doNotEdit ?? [])],
+    'evergreen-docs': [...(adapter.docs?.evergreen ?? [])],
+    'worktree-shared-readonly': [...(adapter.worktreeSharedReadonly ?? [])],
+    'max-file-lines': adapter.maxFileLines,
+    explicitNone: adapter.explicitNone,
+    mergeAuthority: adapter.authority?.mergeAuthority ?? p.mergeAuthority ?? 'reviewer',
+    governanceTier: adapter.governanceTier,
+    policySource: adapter.policySource,
+    untrustedPolicyModified: Boolean(adapter.untrustedPolicyModified),
+  }
+}

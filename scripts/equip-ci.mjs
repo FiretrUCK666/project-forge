@@ -22,7 +22,7 @@
  *   node scripts/equip-ci.mjs <目录> --kind check|release [--dry-run] [--json]
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -33,17 +33,19 @@ import {
   probeGitHubEnv,
 } from './lib/platform/index.mjs'
 import { survey } from './survey.mjs'
-import { formatEngineCommand, quoteCliArg } from './lib/text.mjs'
+import { formatEngineCommand, isMainModule, quoteCliArg } from './lib/text.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const TEMPLATES = join(HERE, '..', 'templates')
 
 const USAGE = `用法：
-  node scripts/equip-ci.mjs <目录> --kind check|release [--dry-run] [--json]
+  node scripts/equip-ci.mjs <目录> --kind check|release|gitlab|generic [--dry-run] [--json]
   node scripts/equip-ci.mjs <目录> --protect-branch [--branch <分支>] [--required-check <名称>] [--dry-run] [--json]
 
   --kind check               生成 .github/workflows/check.yml
   --kind release             生成 .github/workflows/release.yml（仅 GitHub 远端）
+  --kind gitlab              生成 .gitlab-ci.yml（GitLab CI 检查流水线）
+  --kind generic             生成 scripts/ci-check.sh（跨平台 POSIX 通用检查脚本）
   --protect-branch           为默认分支启用开关 A 分支保护（禁直推/强推/删分支、要求 PR 与 Checks，不强制审批）
   --branch <分支>            指定保护的目标分支（默认读取勘察默认分支或 main）
   --required-check <名称>    指定必过状态检查名（可重复；默认从既有 check.yml 自动提取）
@@ -395,6 +397,31 @@ function hydrateReleaseTemplate(template, facts) {
   return out
 }
 
+function collectRunLines(facts) {
+  const commands = facts.commands ?? {}
+  return ['install', 'build', 'typecheck', 'lint', 'test', 'verify']
+    .map((k) => commands[k])
+    .filter((v) => typeof v === 'string' && v.trim())
+}
+
+function hydrateGitlabTemplate(template, facts) {
+  const runLines = collectRunLines(facts)
+  if (runLines.length === 0) return template
+  return template.replace(
+    / {4}- <安装命令>\n {4}- <构建命令>\n {4}- <测试命令>/,
+    runLines.map((c) => `    - ${c}`).join('\n'),
+  )
+}
+
+function hydrateGenericShellTemplate(template, facts) {
+  const runLines = collectRunLines(facts)
+  if (runLines.length === 0) return template
+  return template.replace(
+    / {2}# TODO\(1\): replace placeholder commands with real project checks\n {2}printf '%s\\n' 'TODO: replace <安装命令> \/ <构建命令> \/ <测试命令> with real project checks' >&2\n {2}return 2/,
+    runLines.map((c) => `  ${c}`).join('\n'),
+  )
+}
+
 async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv)
   if (args.help || args._.length === 0 || (!args.kind && !args.protectBranch)) {
@@ -423,29 +450,31 @@ async function main(argv = process.argv.slice(2)) {
     return 0
   }
 
-  if (!['check', 'release'].includes(args.kind)) {
-    process.stderr.write(`--kind 只能是 check 或 release，收到：${args.kind}\n`)
+  if (!['check', 'release', 'gitlab', 'generic'].includes(args.kind)) {
+    process.stderr.write(`--kind 只能是 check、release、gitlab 或 generic，收到：${args.kind}\n`)
     return 2
   }
 
   const facts = await survey(target, {})
   const caps = facts.git?.capabilities ?? null
   const providerId = caps?.providerId ?? facts.git?.providerId ?? null
-  const planId = args.kind === 'check' ? 'ci-check' : 'ci-release'
-  const planItem = (facts.artifactPlan ?? []).find((item) => item.id === planId)
-
-  // 直接消费 survey.computeArtifactPlan 产出的 facts.artifactPlan 决定是否落盘 CI 模板
-  if (planItem?.action === 'skip') {
-    const msg = `按勘察产物计划（${planId}: ${planItem.status}）跳过生成：${planItem.detail}`
-    if (args.json) {
-      process.stdout.write(`${JSON.stringify({ status: 'SKIPPED_BY_ARTIFACT_PLAN', planId, action: planItem.action, providerId, message: msg }, null, 2)}\n`)
-    } else {
-      process.stdout.write(`${msg}\n`)
+  if (args.kind === 'check' || args.kind === 'release') {
+    const planId = args.kind === 'check' ? 'ci-check' : 'ci-release'
+    const planItem = (facts.artifactPlan ?? []).find((item) => item.id === planId)
+    if (planItem?.action === 'skip') {
+      const msg = `按勘察产物计划（${planId}: ${planItem.status}）跳过生成：${planItem.detail}`
+      if (args.json) {
+        process.stdout.write(`${JSON.stringify({ status: 'SKIPPED_BY_ARTIFACT_PLAN', planId, action: planItem.action, providerId, message: msg }, null, 2)}\n`)
+      } else {
+        process.stdout.write(`${msg}\n`)
+      }
+      return 0
     }
-    return 0
   }
 
-  const tplName = args.kind === 'check' ? 'ci-check.yml' : 'ci-release.yml'
+  const tplMap = { check: 'ci-check.yml', release: 'ci-release.yml', gitlab: 'ci-gitlab.yml', generic: 'ci-generic.sh' }
+  const destMap = { check: '.github/workflows/check.yml', release: '.github/workflows/release.yml', gitlab: '.gitlab-ci.yml', generic: 'scripts/ci-check.sh' }
+  const tplName = tplMap[args.kind]
   const tplPath = join(TEMPLATES, tplName)
   if (!existsSync(tplPath)) {
     process.stderr.write(`模板缺失：templates/${tplName}\n`)
@@ -454,9 +483,11 @@ async function main(argv = process.argv.slice(2)) {
   const template = readFileSync(tplPath, 'utf8')
   const rendered = args.kind === 'check'
     ? hydrateCheckTemplate(template, facts)
-    : hydrateReleaseTemplate(template, facts)
+    : (args.kind === 'release'
+        ? hydrateReleaseTemplate(template, facts)
+        : (args.kind === 'gitlab' ? hydrateGitlabTemplate(template, facts) : hydrateGenericShellTemplate(template, facts)))
 
-  const destRel = args.kind === 'check' ? '.github/workflows/check.yml' : '.github/workflows/release.yml'
+  const destRel = destMap[args.kind]
   const destAbs = join(target, destRel)
 
   // 已有就**不覆盖**：里面可能有这个项目自己的门禁，覆盖等于把别人的门拆了。
@@ -475,12 +506,14 @@ async function main(argv = process.argv.slice(2)) {
 
   mkdirSync(dirname(destAbs), { recursive: true })
   writeFileSync(destAbs, rendered)
+  if (args.kind === 'generic') {
+    try { chmodSync(destAbs, 0o755) } catch { /* ignore on non-POSIX fs */ }
+  }
   if (args.json) process.stdout.write(`${JSON.stringify({ status: 'WRITTEN', dest: destRel, bytes: Buffer.byteLength(rendered) }, null, 2)}\n`)
   else process.stdout.write(`已写入 ${destRel}（${Buffer.byteLength(rendered)} 字节）\n`)
   return 0
 }
 
-const isMain = () => process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
-if (isMain()) process.exitCode = await main()
+if (isMainModule(import.meta.url, process.argv[1])) process.exitCode = await main()
 
-export { hydrateCheckTemplate, hydrateReleaseTemplate, main }
+export { hydrateCheckTemplate, hydrateGenericShellTemplate, hydrateGitlabTemplate, hydrateReleaseTemplate, main }

@@ -1,30 +1,19 @@
 /**
- * injections-data.mjs —— 故障注入复验数据表（供 verify-injections.mjs 并行隔离注入）。
- * 按功能域通用自动发现并加载 `scripts/dev/injections-data-*.mjs`，新增功能域数据文件无需改动本索引。
+ * injections-data.mjs —— 逐字源码替换注入归零棘轮注册表（只降不增，永久锁零 0/0）。
+ *
+ * Wave D 已将旧 628/671 条逐字 `from -> to` 注入收敛为语义级故障矩阵（`fixtures-semantic-faults.mjs`）、
+ * 跨代兼容金丝雀（`fixtures-schema-compat.mjs`）与跨层契约矩阵（`fixtures-cross-layer-contract.mjs`），
+ * 由 `verify-injections.mjs` 统一调度执行；此处扫描任何残余或新增 `injections-data-*.mjs` 并锁死上限为 0。
  */
 
 import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const PRIORITY_FILES = [
-  'injections-data-core.mjs',
-  'injections-data-workflow.mjs',
-  'injections-data-gates.mjs',
-  'injections-data-adaptive.mjs',
-  'injections-data-sandbox-flow.mjs',
-  'injections-data-triage-parity.mjs',
-]
-const PRIORITY_INDEX = new Map(PRIORITY_FILES.map((name, i) => [name, i]))
-
 const HERE = dirname(fileURLToPath(import.meta.url))
 const dataFiles = readdirSync(HERE)
   .filter((n) => /^injections-data-[^/]+\.mjs$/.test(n))
-  .sort((a, b) => {
-    const pa = PRIORITY_INDEX.has(a) ? PRIORITY_INDEX.get(a) : Number.MAX_SAFE_INTEGER
-    const pb = PRIORITY_INDEX.has(b) ? PRIORITY_INDEX.get(b) : Number.MAX_SAFE_INTEGER
-    return pa !== pb ? pa - pb : a.localeCompare(b)
-  })
+  .sort()
 
 const collected = []
 for (const file of dataFiles) {
@@ -36,15 +25,10 @@ for (const file of dataFiles) {
   }
 }
 
-/** 每条注入：改哪个文件、把什么换成什么、期望哪条断言变红。 */
 export const INJECTIONS = collected
 
-/**
- * 逐字源码替换注入（`from -> to`）数量只降不增棘轮上限（锁定实盘基线 628）。
- * 换轨注销规则：禁止新增任何 `from -> to` 逐字替换注入；当后续波次删除或合源旧实现并补齐等价契约测试时，
- * 须在同 PR 同步注销对应旧 `injections-data-*.mjs` 条目并同步下调本上限。
- */
-export const VERBATIM_INJECTION_RATCHET_MAX = 628
+/** 逐字源码替换注入（`from -> to`）数量只降不增棘轮上限：Wave D 收敛后永久锁零（0）。 */
+export const VERBATIM_INJECTION_RATCHET_MAX = 0
 
 /** 校验逐字 `from -> to` 源码替换注入条目数不超过只降不增棘轮上限。 */
 export function evaluateVerbatimInjectionRatchet(injections = INJECTIONS, maxAllowed = VERBATIM_INJECTION_RATCHET_MAX) {
@@ -65,6 +49,6 @@ export function evaluateVerbatimInjectionRatchet(injections = INJECTIONS, maxAll
     excess: Math.max(0, verbatimCount - maxAllowed),
     reason: ok
       ? null
-      : `逐字替换注入数量超棘轮上限：当前 ${verbatimCount} 条 > 上限 ${maxAllowed} 条（禁止新增 from -> to 逐字替换注入；重构删改旧实现并补齐契约测试时，须在同 PR 注销旧条目并下调 VERBATIM_INJECTION_RATCHET_MAX）`,
+      : `逐字替换注入数量超棘轮上限：当前 ${verbatimCount} 条 > 上限 ${maxAllowed} 条（已全面收敛为语义故障/兼容/跨层契约矩阵，禁止新增 from -> to 逐字替换注入）`,
   }
 }

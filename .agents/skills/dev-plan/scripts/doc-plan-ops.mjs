@@ -15,7 +15,7 @@ import {
   buildCritiqueScope, collectExcludedReviewers, CRITIQUE_FINDINGS_KEY,
   evaluateCritiqueOverride, parseCritiqueRounds, persistPlanCritiqueEntrySync, readPlanCritiqueEntrySync,
 } from '../../lib/critique-rounds.mjs'
-import { assertHumanApprovalForDoc } from '../../lib/doc-approval.mjs'
+import { assertHumanApprovalForDoc, authorizePlanScope } from '../../lib/doc-approval.mjs'
 import { renderVerificationForReviewer, verifyDocClaims } from '../../lib/doc-verify.mjs'
 import {
   DOC_FRONTMATTER_KEY_ORDER, docDateTag, docIsoDate, isApprovingStatus, parseDocFrontmatter,
@@ -59,10 +59,11 @@ export async function runWithCliOut(outPath, fn) {
   }
 }
 
-/** 校验 Critique/Audit/停损条件后批准 SPEC/PRD/Todo 并冻结 C1..Cn 验收指纹。 */
+/** 校验 Critique/Audit/停损条件后批准 SPEC/PRD/Todo 并冻结 C1..Cn 验收指纹（纯同步，`briefState` 槽位供上层按需注入）。 */
 export function approveSpec({
   repoRoot, mainRoot = repoRoot, gitDir = null, file, skipCritiqueReason, taskId = null,
   hostMode = 'multi-agent', humanApproved = false, userQuote = '', oobRef = '', issuedBy = 'human',
+  briefState = null,
 }) {
   let abs = resolve(repoRoot, file)
   if (!existsSync(abs)) {
@@ -109,7 +110,7 @@ export function approveSpec({
         const { entry: prdEntry } = readPlanCritiqueEntrySync({
           repoRoot, mainRoot, gitDir, taskId: prdFm.data?.task_id ?? taskId, fmData: prdFm.data, relDoc: prdRel,
         })
-        const prdBasis = resolveApprovalBasis({ rel: prdRel, kind: 'prd', docType: 'prd', text: prdText, data: prdFm.data, ledgerEntry: prdEntry })
+        const prdBasis = resolveApprovalBasis({ rel: prdRel, kind: 'prd', docType: 'prd', text: prdText, data: prdFm.data, ledgerEntry: prdEntry, repoRoot })
         const prdApproved = isApprovingStatus('prd', prdStatus) || prdStatus === 'done'
         if (!prdApproved || !prdBasis.hasBasis) {
           throw Object.assign(
@@ -199,7 +200,13 @@ export function approveSpec({
       }
     }
   }
-  assertHumanApprovalForDoc({ mainRoot, docRel: audit.file, taskId: fm.data?.task_id ?? taskId, fmData: fm.data, docText: text, adapter: approveAdapter, humanApproved, userQuote, oobRef, issuedBy })
+  assertHumanApprovalForDoc({
+    mainRoot, docRoot: repoRoot, docRel: audit.file, docKind: docType,
+    taskId: fm.data?.task_id ?? taskId, fmData: fm.data, docText: text,
+    adapter: approveAdapter, humanApproved, userQuote, oobRef, issuedBy, briefState,
+    skipCritiqueReason: skippedCritiqueValue ? (skipApprovalEntry?.reason ?? '') : '',
+    hostMode,
+  })
 
   const nextStatus = docType === 'todo'
     ? (['draft', 'pending'].includes(curStatus) ? 'active' : curStatus)
@@ -718,4 +725,15 @@ export async function runCritiqueScopeSubcommand({ opts, cli, roots, repoRoot, m
     process.stdout.write(`${factsText}${briefBlock}${entropyBlock}${exclNote}\n${scope.prompt}`)
   }
   return 0
+}
+
+/** 承接 `doc-plan.mjs authorize --auth-scope` 子命令，原子落盘仓外 `authGrant` v2。 */
+export function authorizeDoc({
+  repoRoot, mainRoot = repoRoot, authScope, file = null, taskId = null, topic = null,
+  reason = '', oobRef = '', issuedBy = 'human',
+}) {
+  const adapter = mainRoot ? resolveRepoAdapter(mainRoot) : null
+  return authorizePlanScope(mainRoot, {
+    docRoot: repoRoot, authScope, file, taskId, topicId: topic, reason, oobRef, issuedBy, adapter,
+  })
 }

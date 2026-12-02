@@ -18,6 +18,7 @@
  *   critique-continue --file <docPath> --reason <改进方向> [--by <actor>] [--task <id>] [--json]
  *   critique-override --file <docPath> --human-approved --reason <text> [--by <actor>] [--json]
  *   approve           --file <specPath> [--skip-critique-reason <text>] [--human-approved] [--reason <text>] [--oob-ref <ref>] [--json]
+ *   authorize         --auth-scope <doc|master-prd|repo-autonomous|topic-autonomous> [--file <docPath>] [--task <id>] [--topic <id>] [--reason <text>] [--oob-ref <ref>] [--json]
  *   archive        [<slug-or-path>] [--task <id>] [--done-at YYYY-MM-DD] [--include-master-prd] [--drop --reason <原因>] [--json]
  *   supersede      <oldSpec> --by <newSpec> [--json]
  *   list           [--json]
@@ -27,6 +28,7 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlock } from '../../lib/cli-envelope.mjs'
 import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
@@ -56,7 +58,7 @@ import { parseIssueNumbers, parsePrNumber } from '../../lib/platform.mjs'
 import { auditDoc, auditRepoDocs, listDocs, stripCritiqueMeta, triageTask } from './doc-audit.mjs'
 import { describeAuditNotApplicable } from './doc-audit-repo.mjs'
 import { handleBriefSubcommand, handleNoteSubcommand, handleTriageSubcommand } from './doc-plan-brief.mjs'
-import { approveSpec, clarifyDoc, initDoc, runCritiqueScopeSubcommand, runWithCliOut, sliceSpec, supersedeSpec } from './doc-plan-ops.mjs'
+import { approveSpec, authorizeDoc, clarifyDoc, initDoc, runCritiqueScopeSubcommand, runWithCliOut, sliceSpec, supersedeSpec } from './doc-plan-ops.mjs'
 import {
   isValidPlanMode, normalizePlanMode, PLAN_MODES,
 } from '../../lib/pending-decisions.mjs'
@@ -106,22 +108,14 @@ function safeSyncPlan(payload) {
   }))
 }
 
-/**
- * 校验 `--plan-mode`：显式给了就必须是合法枚举，没给则返回 null 交给下游按门型/档位推导。
- *
- * 非法值直接抛结构化错误而不是静默降级——静默降级会让人以为自己选了 interactive，
- * 实际跑的是 autonomous，逐题澄清那一步就这样悄悄消失了。
- */
+/** 校验 `--plan-mode`：显式给出必为合法枚举，缺省返回 null 交下游推导；非法值直接抛结构化错误。 */
 function resolveCliPlanMode(raw) {
   if (raw === undefined || raw === null || raw === '') return null
   const norm = normalizePlanMode(raw)
   if (isValidPlanMode(norm)) return norm
   const err = new Error(`--plan-mode 仅支持 ${PLAN_MODES.join(' | ')}，收到：${raw}`)
   err.code = 'INVALID_PLAN_MODE'
-  err.details = {
-    allowed: [...PLAN_MODES],
-    fixHint: '不可逆或跨契约的规划用 interactive（逐题确认到零待拍板），局部可逆的改动用 autonomous（默认推进，仅单向门 / Case 5 / 真业务歧义才停）。',
-  }
+  err.details = { allowed: [...PLAN_MODES], fixHint: '不可逆或跨契约规划用 interactive（逐题确认到零待拍板），局部可逆改动用 autonomous。' }
   throw err
 }
 
@@ -132,7 +126,7 @@ export const DOC_PLAN_COMMAND_SPEC = defineCommandSpec({
   scriptRel: 'kit/skills/dev-plan/scripts/doc-plan.mjs',
   subcommands: SUBCOMMANDS,
   booleanFlags: ['touches-contract', 'conflicts-tdd', 'doc-only', 'bugfix', 'force', 'approve', 'implemented', 'include-master-prd', 'no-prune', 'human-approved', 'worktree', 'in-place', 'multi-spec', 'handoff', 'plan-only', 'run-commands', 'reset', 'allow-open-draft', 'confirm', 'open-browser'],
-  valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'oob-ref', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
+  valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'oob-ref', 'auth-scope', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
   multiFlags: ['findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'remove-prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
   aliases: { type: 'kind', owner: 'agent' },
   flagPresets: { 'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true } },
@@ -156,6 +150,8 @@ export const DOC_PLAN_COMMAND_SPEC = defineCommandSpec({
     '  critique-continue  --file <docPath> --reason <改进方向> [--by <actor>] [--task <id>] [--json]',
     '  critique-override  --file <docPath> --human-approved --reason <原因> [--by <actor>] [--json]',
     '  approve            --file <specPath> [--skip-critique-reason <文本>] [--host-mode <m>] [--human-approved] [--reason <原因>] [--oob-ref <凭据>] [--json]',
+    '  authorize          --auth-scope <doc|master-prd|repo-autonomous|topic-autonomous> [--file <docPath>] [--task <id>] [--topic <主题>] [--reason <原因>] [--oob-ref <凭据>] [--json]',
+    '  --auth-scope <域>  authorize 授权域（doc | master-prd | repo-autonomous | topic-autonomous）',
     '  archive            [<slug-or-path>] [--task <id>] [--done-at <YYYY-MM-DD>] [--include-master-prd] [--drop --reason <原因>] [--json]',
     '  supersede          <oldSpec> --by <newSpec> [--json]',
     '  list               [--json]',
@@ -174,16 +170,13 @@ async function main(argv) {
 
   let cli
   try {
-    const firstSub = (() => {
-      for (let i = 0; i < argv.length; i += 1) {
-        const a = argv[i]
-        if (a === '--') break
-        if (a === '--dir' || a === '-C') { i += 1; continue }
-        if (a.startsWith('-')) continue
-        return a
-      }
-      return null
-    })()
+    let firstSub = null
+    for (let i = 0; i < argv.length; i += 1) {
+      const a = argv[i]
+      if (a === '--') break
+      if (a === '--dir' || a === '-C') { i += 1; continue }
+      if (!a.startsWith('-')) { firstSub = a; break }
+    }
     const normalizedArgv = firstSub === 'archive'
       ? argv.map((a) => (a === '--drop' ? '--drop=true' : a))
       : argv
@@ -651,6 +644,20 @@ async function main(argv) {
       return 0
     }
 
+    if (sub === 'authorize') {
+      const { root: authRoot, file: authFile } = opts.file
+        ? resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
+        : { root: repoRoot, file: null }
+      const res = authorizeDoc({
+        repoRoot: authRoot, mainRoot, authScope: opts['auth-scope'], file: authFile,
+        taskId: opts.task ?? null, topic: opts.topic ?? null,
+        reason: opts.reason ?? '', oobRef: opts['oob-ref'] ?? '', issuedBy: opts.by ?? opts.agent ?? 'human',
+      })
+      if (cli.json) process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
+      else process.stdout.write(`已写入仓外授权（scope=${res.grant.scope}, mode=${res.grant.mode}, id=${res.grant.id}）${res.grant.docRel ? `：${res.grant.docRel}` : ''}\n`)
+      return 0
+    }
+
     if (sub === 'archive') {
       let targetSlugOrPath = opts._[0] ?? opts.file ?? opts.slug
       let taskLedger = null
@@ -720,6 +727,20 @@ async function main(argv) {
     throw new Error(`未知子命令：${sub}`)
   } catch (err) {
     const code = Number(err?.exitCode) || 1
+    if (code === EXIT.HUMAN || err?.reviewPacket) {
+      return emitBlock(err?.code || 'BLOCKED_HUMAN_APPROVAL_REQUIRED', {
+        opts: cli,
+        reason: err instanceof Error ? err.message : String(err),
+        waiting: true,
+        reviewPacket: err?.reviewPacket ?? null,
+        extra: {
+          ...(err?.details ?? {}),
+          ...(err?.presentationSha ? { presentationSha: err.presentationSha } : {}),
+          ...(err?.driftReason ? { driftReason: err.driftReason } : {}),
+        },
+        repoRoot: mainRoot,
+      }).exitCode
+    }
     if (cli.json) {
       process.stdout.write(`${JSON.stringify({
         ok: false,

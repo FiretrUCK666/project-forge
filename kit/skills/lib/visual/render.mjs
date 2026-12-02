@@ -1,10 +1,10 @@
 /**
- * visual-html.mjs —— VisualViewModel v1 单文件离线 HTML/SVG 渲染器。
+ * visual/render.mjs —— VisualViewModel v1 单文件离线 HTML/SVG 渲染器。
  *
  * 严格零第三方依赖、零外部网络请求、离线 `file://` 可直接打开，支持浅/深色主题与中英文 i18n。
  */
 
-import { stripHomedirLeaks } from './git-core.mjs'
+import { stripHomedirLeaks } from '../git-core.mjs'
 
 const I18N = Object.freeze({
   'zh-CN': Object.freeze({

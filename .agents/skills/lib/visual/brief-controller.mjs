@@ -1,5 +1,5 @@
 /**
- * visual-brief.mjs —— 面向 `doc-plan brief` 的单向只读仓外简报门面（消费 VisualViewModel v1）。
+ * visual/brief-controller.mjs —— 面向 `doc-plan brief` 的单向只读仓外简报门面（消费 VisualViewModel v1）。
  *
  * 严格零第三方依赖（仅 Node 18+ 内置模块），零仓内 HTML 写入。
  */
@@ -7,16 +7,16 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { buildSliceGraph, evaluateSliceGraph } from './doc-slice-graph.mjs'
-import { EXIT } from './exit-codes.mjs'
-import { FEATURE_MAP_REL, readFeatureMapStatus } from './feature-map.mjs'
-import { computeFeatureMapFingerprint } from './feature-map-graph.mjs'
-import { posixPath, writeAtomic } from './git.mjs'
-import { TERMINAL_TASK_STATUSES, listTaskLedgers } from './ledger.mjs'
-import { analyzePendingDecisions } from './pending-decisions.mjs'
-import { indexPlanDocs, isPlanDocApproved } from './plan-index.mjs'
-import { readSessionState, setTopicBriefKey } from './session-state.mjs'
-import { analyzeRepoStaticSync } from './static-analyzer.mjs'
+import { buildSliceGraph, evaluateSliceGraph } from '../doc-slice-graph.mjs'
+import { EXIT } from '../exit-codes.mjs'
+import { FEATURE_MAP_REL, readFeatureMapStatus } from '../feature-map.mjs'
+import { computeFeatureMapFingerprint } from '../feature-map-graph.mjs'
+import { posixPath, writeAtomic } from '../git.mjs'
+import { TERMINAL_TASK_STATUSES, listTaskLedgers } from '../ledger.mjs'
+import { analyzePendingDecisions } from '../pending-decisions.mjs'
+import { indexPlanDocs, isPlanDocApproved } from '../plan-index.mjs'
+import { readSessionState, setTopicBriefKey } from '../session-state.mjs'
+import { analyzeRepoStaticSync } from '../static-analyzer.mjs'
 import {
   ALLOWED_PROTOTYPE_SCHEMES, BRIEF_SCHEMA_VERSION, MAX_PROTOTYPE_FILE_BYTES, SAFE_BRIEF_KEY_RE,
   buildBriefSummaryObject, buildRenderablePrototypes, computeBriefFingerprint, deriveMasterPrdBriefKey,
@@ -26,12 +26,12 @@ import {
   removePrototypeAttachment, resolveBriefPaths, resolveBriefsDir, resolveBriefTargetKey,
   resolveConfirmedState, resolveEffectiveWorkRoot, sanitizeBriefKey, stagePrototypeAttachment,
   uniqClean, withBriefLockSync, writeBriefSidecar,
-} from './visual-brief-store.mjs'
-import { renderVisualViewModelHtml } from './visual-html.mjs'
+} from './brief-store.mjs'
+import { renderVisualViewModelHtml } from './render.mjs'
 import {
   VISUAL_VIEWMODEL_SCHEMA_VERSION, buildVisualViewModel, extractCompactPlanProjection,
   resolveBriefVerdictMeta,
-} from './visual-viewmodel.mjs'
+} from './viewmodel.mjs'
 
 export {
   ALLOWED_PROTOTYPE_SCHEMES, BRIEF_SCHEMA_VERSION, MAX_PROTOTYPE_FILE_BYTES, SAFE_BRIEF_KEY_RE,

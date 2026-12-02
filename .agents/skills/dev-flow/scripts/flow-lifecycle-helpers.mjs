@@ -504,30 +504,35 @@ export function recordVerifyEvidenceForFlow({
   return { overallExit: finalOverallExit, smokeVerifiedOnHead, e2eObservation, shallowE2eEvidence, precheck, evidence: savedEvidence }
 }
 
-export function validatePlanningReadyForFinalize({ implRoot, ledger, taskId, specRel, todoRel, prdRel }) {
-  if (ledger?.planning !== true && ledger?.status !== 'planning') {
+export function validatePlanningReadyForFinalize({ implRoot, mainRoot = implRoot, ledger, taskId, specRel, todoRel, prdRel, changedFiles = [] }) {
+  const isPlanning = ledger?.planning === true || ledger?.status === 'planning'
+  const caseNum = Number(ledger?.caseType)
+  const isUnplannedCodeImpl = !isPlanning && caseNum >= 4
+    && ledger?.deliveryKind !== 'plan-only' && ledger?.planBootstrap !== true
+    && ledger?.sandboxMode !== true && ledger?.role !== 'inbound-external-pr'
+  if (!isPlanning && !isUnplannedCodeImpl) {
     return { ok: true, blocked: false, shouldPromotePlanning: false }
   }
-  if (Number(ledger?.caseType) >= 4 && !specRel) {
-    return {
-      ok: false,
-      blocked: true,
-      code: PLAN_EXIT_BLOCK_CODE,
-      exitCode: EXIT.FACT,
-      message: `${PLAN_EXIT_BLOCK_CODE}: Case 4 任务 ${taskId} 处于 planning 态且尚未绑定 SPEC，禁止 finalize；请先生成 SPEC、过 Critique 并 approve。`,
+  if (caseNum >= 4 && !specRel) {
+    if (isPlanning || changedFiles.some((f) => f && !/^docs\//.test(posixPath(f)))) {
+      return {
+        ok: false, blocked: true, code: PLAN_EXIT_BLOCK_CODE, exitCode: EXIT.FACT,
+        message: `${PLAN_EXIT_BLOCK_CODE}: Case ${caseNum} 任务 ${taskId} 尚未绑定已批准 SPEC，禁止 finalize；请先生成 SPEC、过 Critique 并 approve。`,
+      }
     }
+    return { ok: true, blocked: false, shouldPromotePlanning: false }
+  }
+  if (!isPlanning && specRel && posixPath(specRel).startsWith('docs/archive/')) {
+    return { ok: true, blocked: false, shouldPromotePlanning: false }
   }
   const planGate = evaluatePlanExitGate(implRoot, {
-    caseType: ledger?.caseType,
-    slug: ledger?.slug,
-    taskId,
-    issue: ledger?.linkedIssues?.[0] ?? null,
+    caseType: ledger?.caseType, slug: ledger?.slug, taskId, issue: ledger?.linkedIssues?.[0] ?? null,
     docs: { spec: specRel, todo: todoRel, prd: prdRel },
-    allowBootstrap: Boolean(ledger?.planBootstrap),
-    planCritique: ledger?.planCritique ?? null,
+    allowBootstrap: Boolean(isPlanning && ledger?.planBootstrap),
+    role: ledger?.role ?? null, mainRoot, planCritique: ledger?.planCritique ?? null,
   })
   if (planGate.blocked) return planGate
-  return { ok: true, blocked: false, shouldPromotePlanning: true }
+  return { ok: true, blocked: false, shouldPromotePlanning: isPlanning }
 }
 
 export function promotePlanningInLedgerOnFinalize(ledger, opts = {}) {
@@ -707,27 +712,18 @@ export async function collectTaskRuntimeSnapshot({
     mainDirtyCount = mainStatus?.ok ? mainStatus.entries.length : 0
   }
   let commitsAheadOfBase = 0
-  if (exists) {
-    const countBase = effectiveBaseSha || ledger?.baseBranch || ledger?.baseSha
-    if (countBase) {
-      const countRes = await gitRun(implRoot, ['rev-list', '--count', `${countBase}..HEAD`])
-      if (countRes.ok) commitsAheadOfBase = Number(countRes.stdout.trim()) || 0
-    }
+  const countBase = exists ? (effectiveBaseSha || ledger?.baseBranch || ledger?.baseSha) : null
+  if (countBase) {
+    const countRes = await gitRun(implRoot, ['rev-list', '--count', `${countBase}..HEAD`])
+    if (countRes.ok) commitsAheadOfBase = Number(countRes.stdout.trim()) || 0
   }
   let mergeState = null
   if (includeMergeState && ledger?.branch) {
     const targetDefault = ledger?.baseBranch || await resolveDefaultBranch(mainRoot, { strict: true })
-    if (targetDefault) {
-      mergeState = await inspectBranchMergeState(mainRoot, { branch: ledger.branch, headSha: headSha ?? undefined, defaultBranch: targetDefault, gitDir: effectiveGitDir })
-    }
+    if (targetDefault) mergeState = await inspectBranchMergeState(mainRoot, { branch: ledger.branch, headSha: headSha ?? undefined, defaultBranch: targetDefault, gitDir: effectiveGitDir })
   }
-  const taskRuntime = {
-    opInProgress: Boolean(op.inProgress), opName: op.op ?? null, headSha, dirty: stZ.entries.length,
-    mainDirtyCount, policy, evidenceValidation, nonDocChangesAfterFinalize, profile, commitsAheadOfBase, hasDevReview: effectiveHasDevReview,
-  }
-  const evaluated = evaluateNext
-    ? evaluateNextState({ activeTasks, allLedgers, pendingCleanupTasks, selectedTask: ledger, taskRuntime, multiTaskFiles, repoRoot })
-    : null
+  const taskRuntime = { opInProgress: Boolean(op.inProgress), opName: op.op ?? null, headSha, dirty: stZ.entries.length, mainDirtyCount, policy, evidenceValidation, nonDocChangesAfterFinalize, profile, commitsAheadOfBase, hasDevReview: effectiveHasDevReview }
+  const evaluated = evaluateNext ? evaluateNextState({ activeTasks, allLedgers, pendingCleanupTasks, selectedTask: ledger, taskRuntime, multiTaskFiles, repoRoot }) : null
   return {
     implRoot, exists, headSha, dirty: stZ.entries.length, statusEntries: stZ.entries, diffEntries: sharedEntries,
     diffText: diffRawRes?.ok && typeof diffRawRes.diffText === 'string' ? diffRawRes.diffText : undefined,
@@ -737,31 +733,14 @@ export async function collectTaskRuntimeSnapshot({
   }
 }
 
-/**
- * `planBootstrap` 提审时，将实际生成的 PRD 与切片 SPEC/Todo 列表同步写回关联总控 Issue，
- * 替换占位产物描述并保留人类手写的其余正文。
- */
-export async function syncBootstrapMasterIssueArtifacts({
-  backend, targetRepo = null, linkedIssues = [], ledger, changedFiles = [],
-} = {}) {
+/** `planBootstrap` 提审时同步实际生成的 PRD 与切片 SPEC/Todo 列表写回关联总控 Issue，保留手写正文。 */
+export async function syncBootstrapMasterIssueArtifacts({ backend, targetRepo = null, linkedIssues = [], ledger, changedFiles = [] } = {}) {
   if (!ledger?.planBootstrap || !backend || (!targetRepo && backend.capabilities?.api !== false) || linkedIssues.length === 0) return []
   const effectiveRepo = targetRepo ?? 'local'
-  const docs = [...new Set([
-    ledger.prdFile,
-    ledger.specFile,
-    ledger.todoFile,
-    ...(Array.isArray(changedFiles) ? changedFiles.map((f) => posixPath(f)).filter((f) => /^docs\/(?:prd|specs|todo)\/.*\.md$/.test(f)) : []),
-  ].filter(Boolean))].sort()
+  const docs = [...new Set([ledger.prdFile, ledger.specFile, ledger.todoFile, ...(Array.isArray(changedFiles) ? changedFiles.map((f) => posixPath(f)).filter((f) => /^docs\/(?:prd|specs|todo)\/.*\.md$/.test(f)) : [])].filter(Boolean))].sort()
   if (docs.length === 0) return []
-
-  const section = [
-    '## 规划产出文档',
-    '',
-    '<!-- pf:bootstrap-artifacts:begin -->',
-    ...docs.map((d) => `- \`${d}\``),
-    '<!-- pf:bootstrap-artifacts:end -->',
-  ].join('\n')
-
+  const blockLines = ['<!-- pf:bootstrap-artifacts:begin -->', ...docs.map((d) => `- \`${d}\``), '<!-- pf:bootstrap-artifacts:end -->'].join('\n')
+  const section = `## 规划产出文档\n\n${blockLines}`
   const out = []
   for (const iss of linkedIssues) {
     if (typeof backend.getIssue !== 'function' || typeof backend.updateIssueBody !== 'function') break
@@ -770,10 +749,7 @@ export async function syncBootstrapMasterIssueArtifacts({
     const curBody = String(got.body ?? '').replace(/\r\n/g, '\n')
     let nextBody = curBody
     if (/<!--\s*pf:bootstrap-artifacts:begin\s*-->[\s\S]*?<!--\s*pf:bootstrap-artifacts:end\s*-->/.test(curBody)) {
-      nextBody = curBody.replace(
-        /<!--\s*pf:bootstrap-artifacts:begin\s*-->[\s\S]*?<!--\s*pf:bootstrap-artifacts:end\s*-->/,
-        ['<!-- pf:bootstrap-artifacts:begin -->', ...docs.map((d) => `- \`${d}\``), '<!-- pf:bootstrap-artifacts:end -->'].join('\n'),
-      )
+      nextBody = curBody.replace(/<!--\s*pf:bootstrap-artifacts:begin\s*-->[\s\S]*?<!--\s*pf:bootstrap-artifacts:end\s*-->/, blockLines)
     } else if (/^##\s+规划产出文档\s*$/m.test(curBody)) {
       nextBody = curBody.replace(/^##\s+规划产出文档\s*\n[\s\S]*?(?=\n##\s+|$)/m, `${section}\n`)
     } else {

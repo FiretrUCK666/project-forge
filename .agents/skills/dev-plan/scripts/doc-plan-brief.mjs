@@ -6,6 +6,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { resolve } from 'node:path'
 
 import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
@@ -16,12 +17,6 @@ import { gitStatusPorcelainZ } from '../../lib/git.mjs'
 import { readTaskLedger, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { resolveDocPlanMode } from '../../lib/pending-decisions.mjs'
 import { appendPreInitNote, matchTopicForContext, normalizeTopicId, readSessionState, recordTriageDecision } from '../../lib/session-state.mjs'
-import {
-  getVisualBriefSummary,
-  readBriefSidecar,
-  sanitizeBriefKey,
-  upsertVisualBrief,
-} from '../../lib/visual-brief.mjs'
 import { triageTask } from './doc-audit.mjs'
 
 function openInBrowser(uri) {
@@ -241,10 +236,18 @@ function parseBriefFeatureSpecs(rawAffected, rawAdded, rawRemoved) {
 }
 
 export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
+  const {
+    emitShowUserNotice,
+    formatShowUserNotice,
+    getVisualBriefSummary,
+    readBriefSidecar,
+    sanitizeBriefKey,
+    upsertVisualBrief,
+  } = await import('../../lib/visual/index.mjs')
   const topicId = opts.topic ? normalizeTopicId(opts.topic) : null
   const taskId = opts.task ? sanitizeTaskId(opts.task) : null
   const ledger = taskId ? readTaskLedger(mainRoot, taskId) : null
-  const effectiveWorkRoot = ledger?.worktreePath ? `${mainRoot}/${ledger.worktreePath}` : repoRoot
+  const effectiveWorkRoot = ledger?.worktreePath ? resolve(mainRoot, ledger.worktreePath) : repoRoot
 
   const title = opts.title ?? null
   const verdict = opts.verdict ?? null
@@ -333,10 +336,12 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
   })
 
   const browserRes = openBrowser ? openInBrowser(res.htmlUri) : null
+  const showUserNotice = formatShowUserNotice({ stage: 'brief', brief: res.summary, title: res.sidecar.title })
   const payload = {
     ok: true,
     briefKey: res.briefKey,
     visualBrief: res.summary,
+    ...(showUserNotice ? { showUserNotice } : {}),
     sidecar: res.sidecar,
     liveProjection: res.liveProjection,
     bytes: res.bytes,
@@ -365,6 +370,7 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
     process.stdout.write(`Living Visual Brief [${res.briefKey}] (${res.summary.confirmedState}, ${res.bytes} B)\n`)
     process.stdout.write(`- HTML: ${res.htmlUri}\n`)
     process.stdout.write(`- Prototypes: ${res.summary.prototypeCount}${res.summary.selectedPrototypeId ? ` (selected=${res.summary.selectedPrototypeId})` : ''}\n`)
+    if (showUserNotice) emitShowUserNotice(showUserNotice, { json: false })
     printNextStep(nextSteps, { repoRoot: mainRoot })
   }
   return 0

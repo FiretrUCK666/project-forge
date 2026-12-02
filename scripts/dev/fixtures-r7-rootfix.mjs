@@ -234,6 +234,8 @@ export function registerR7RootfixCases(cases) {
     })
     try {
       gitInit(dir)
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       // 1. status: active 但 plan_critique: pending 的 PRD 必须被 doc-audit 拦截 APPROVAL_WITHOUT_BASIS
       const prdAudit = auditDoc({ repoRoot: dir, file: 'docs/prd/261124-master-prd.md' })
       if (prdAudit.ok || !prdAudit.errors.some((e) => e.code === 'APPROVAL_WITHOUT_BASIS')) {
@@ -387,13 +389,20 @@ export function registerR7RootfixCases(cases) {
       gitInit(dir, { branch: 'main', name: 'Alice Author', email: 'alice@example.com' })
       gitSync(dir, ['remote', 'add', 'origin', bare])
       gitSync(dir, ['push', '-u', 'origin', 'main'])
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
 
-      const { readSessionState } = await import('../../kit/skills/lib/session-state.mjs')
+      const { readSessionState, markTriageConsumed } = await import('../../kit/skills/lib/session-state.mjs')
       recordTriageDecision(dir, { caseType: 4, summary: 'refactor entire auth pipeline' })
+      const unconsumedBlock = findBlockingTriageDowngrade(readSessionState(dir), {
+        taskId: 'fix-typo', slug: 'fix-typo', summary: 'fix typo in readme', nextCase: 2, reason: '',
+      })
+      if (unconsumedBlock.ok) return `未消费高档 Case 4 triage 跨任务降档竟未阻断：${JSON.stringify(unconsumedBlock)}`
+      markTriageConsumed(dir, { taskId: 'auth-refactor', slug: 'auth-refactor' })
       const diffTask = findBlockingTriageDowngrade(readSessionState(dir), {
         taskId: 'fix-typo', slug: 'fix-typo', summary: 'fix typo in readme', nextCase: 2, reason: '',
       })
-      if (!diffTask.ok) return `不同任务 ID 与不同摘要的新 Case 2 被旧 unconsumedFresh 误杀：${JSON.stringify(diffTask)}`
+      if (!diffTask.ok) return `已消费高档 triage 后不同任务 ID 与不同摘要的新 Case 2 被误杀：${JSON.stringify(diffTask)}`
 
       // 2. issue-template-hydrate matchedCount === 0 兜底正文
       const hydrated = hydrateIssueBody(dir, 'bug', { title: 'Null Crash', summary: 'Crash when payload is null' })

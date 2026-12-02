@@ -739,8 +739,9 @@ export function renderAuthAuditHeaderBlock({ authGrant = null, ledger = null, ad
   const grant = (authGrant && typeof authGrant === 'object')
     ? authGrant
     : (ledger?.authGrant && typeof ledger.authGrant === 'object' ? ledger.authGrant : null)
-  const isPreAuth = Boolean(grant || ledger?.preAuthorized === true || String(ledger?.planMode ?? '').toLowerCase() === 'autonomous')
+  const isPreAuth = Boolean(grant || ledger?.preAuthorized === true)
   if (!isPreAuth) return ''
+  const scope = cleanAuditVal(grant?.scope ?? (ledger?.preAuthorized ? 'repo-autonomous' : 'doc'))
   const mode = cleanAuditVal(grant?.mode ?? adapter?.authority?.mode ?? 'agent-attested')
   const mergeCeiling = cleanAuditVal(adapter?.authority?.mergeAuthority ?? 'reviewer')
   const evidenceRef = cleanAuditVal(grant?.oobRef || grant?.userQuote || ledger?.authQuote || 'autonomous-pre-authorized')
@@ -751,7 +752,7 @@ export function renderAuthAuditHeaderBlock({ authGrant = null, ledger = null, ad
   return [
     AUTH_AUDIT_HEADER_START,
     '> **授权审计（前置授权直通 · 不可抑制）**',
-    `> - 通道与天花板：\`${mode}\` | \`mergeAuthority=${mergeCeiling}\` | \`riskTier=${riskTier}\``,
+    `> - 域与天花板：\`scope=${scope}\` | \`${mode}\` | \`mergeAuthority=${mergeCeiling}\` | \`riskTier=${riskTier}\``,
     `> - 授权依据：${evidenceRef} | 签发：\`${issuedBy}\` | 时间：\`${recordedAt}\` | 基线：\`${baseRefOid.slice(0, 12)}\``,
     AUTH_AUDIT_HEADER_END,
   ].join('\n')

@@ -33,11 +33,14 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
+import { hasLegacyNoShaPassedInGit, verifyPlanApprovalState } from './doc-approval.mjs'
 import { normalizeStatus, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { critiqueTextFingerprint, evaluateCritiqueOverride, parseCritiqueStamp, readPlanCritiqueEntrySync } from './critique-rounds.mjs'
+import { EXIT } from './exit-codes.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { analyzePendingDecisions, planModeErrors } from './pending-decisions.mjs'
 import { INERT_PLAN_STATUSES } from './plan-index.mjs'
+import { resolveRepoAdapter } from './repo-adapter.mjs'
 
 /** 阻断码与退出码：与 `flow-inspect.mjs` 的 `EXIT_POLICY_BLOCK` 同义。 */
 export const PLAN_EXIT_BLOCK_CODE = 'BLOCKED_PLAN_NOT_READY'
@@ -94,6 +97,7 @@ function readPlanDoc(repoRoot, rel) {
   return {
     rel: normRel,
     abs,
+    repoRoot,
     exists: true,
     text,
     data: fm.data ?? {},
@@ -258,6 +262,15 @@ export function resolveApprovalBasis(doc) {
       }
       return { applicable: true, hasBasis: true, basis: APPROVAL_BASIS.PASSED, evidence: stamp, warning: null }
     }
+    if (doc?.repoRoot && !hasLegacyNoShaPassedInGit(doc.repoRoot, doc.rel)) {
+      return {
+        applicable: true,
+        hasBasis: false,
+        basis: APPROVAL_BASIS.CRITIQUE_UNREADY,
+        evidence: `${stamp}（新文档缺少 sha= 正文指纹绑定且非 Git 历史旧文档）`,
+        warning: null,
+      }
+    }
     return {
       applicable: true,
       hasBasis: true,
@@ -271,7 +284,7 @@ export function resolveApprovalBasis(doc) {
     }
   }
 
-  // 严格白名单依据二：显式跳过且实质理由达标（存在账本/仓上下文时须命中授权留痕，禁裸写 YAML 绕过）。
+  // 严格白名单依据二：显式跳过且实质理由达标（存在账本/仓上下文时须命中授权留痕且强制匹配当前正文 SHA）。
   if (critique === 'skipped') {
     const reason = skippedReasonOf(stamp)
     const skipAuth = ledgerEntry?.skipApproved
@@ -283,7 +296,8 @@ export function resolveApprovalBasis(doc) {
           && skipAuth?.humanApproved === true
           && skipAuth?.hostMode === 'single-session'
           && typeof skipAuth?.reason === 'string' && skipAuth.reason.trim().length >= SKIPPED_REASON_MIN_CHARS
-          && (!skipAuth?.sha || skipAuth.sha.toLowerCase() === critiqueTextFingerprint(text).toLowerCase()),
+          && Boolean(skipAuth?.sha)
+          && String(skipAuth.sha).trim().toLowerCase() === critiqueTextFingerprint(text).toLowerCase(),
         )
         if (skipValid) {
           return { applicable: true, hasBasis: true, basis: APPROVAL_BASIS.SKIPPED, evidence: reason, warning: null }
@@ -393,7 +407,7 @@ export function resolveCritiqueReadiness(doc) {
 /**
  * 单份文档的退场判据。返回 `reasons` 数组，空数组即合格。
  */
-function evaluateDoc(doc, { requireApproval = true, warnings = null } = {}) {
+function evaluateDoc(doc, { requireApproval = true, warnings = null, mainRoot = null, taskId = null, adapter = null } = {}) {
   const reasons = []
   if (!doc.exists) {
     reasons.push({
@@ -467,6 +481,35 @@ function evaluateDoc(doc, { requireApproval = true, warnings = null } = {}) {
         message: `${doc.rel} ${readiness.message}`,
         fixHint: readiness.fixHint,
       })
+    } else if ((doc.kind === 'spec' || doc.kind === 'prd') && reasons.length === 0) {
+      const effMain = mainRoot || doc.repoRoot
+      if (effMain) {
+        const approval = verifyPlanApprovalState({
+          mainRoot: effMain,
+          docRoot: doc.repoRoot || effMain,
+          docRel: doc.rel,
+          docText: doc.text,
+          fmData: data,
+          docKind: doc.kind,
+          taskId: taskId ?? data?.task_id ?? null,
+          adapter: adapter ?? resolveRepoAdapter(effMain),
+          ledgerEntry: doc.ledgerEntry ?? null,
+          checkLegacyNoShaInGit: Boolean(doc.repoRoot),
+        })
+        if (!approval.ok) {
+          reasons.push({
+            code: approval.code || PLAN_EXIT_BLOCK_CODE,
+            exitCode: approval.exitCode ?? EXIT.FACT,
+            waiting: Boolean(approval.waiting),
+            reviewPacket: approval.reviewPacket ?? null,
+            file: doc.rel,
+            message: approval.reason,
+            fixHint: approval.exitCode === EXIT.HUMAN
+              ? '请先向人类呈递上述链接并获明确授权后，再继续审批或开工。'
+              : '请先补齐规划文档审核与批准流程后再开工。',
+          })
+        }
+      }
     }
   }
 
@@ -476,7 +519,7 @@ function evaluateDoc(doc, { requireApproval = true, warnings = null } = {}) {
 /**
  * 关联总控 PRD 的退场判据。
  */
-function evaluateMasterPrd(repoRoot, specDoc, { requireApproval = true, warnings = null, planCritique = null } = {}) {
+function evaluateMasterPrd(repoRoot, specDoc, { requireApproval = true, warnings = null, planCritique = null, mainRoot = null, taskId = null, adapter = null } = {}) {
   const raw = specDoc?.data?.related_prd
   if (typeof raw !== 'string' || !raw.trim() || /^(?:无|none|null)$/i.test(raw.trim())) return []
   const prdAbs = resolve(dirname(specDoc.abs), raw.trim())
@@ -487,8 +530,8 @@ function evaluateMasterPrd(repoRoot, specDoc, { requireApproval = true, warnings
   if (!prd || !prd.exists) return []
   if (isArchivedFinalizedPrd(prd)) return []
   const ledgerEntry = planCritique?.[prd.rel]
-    ?? readPlanCritiqueEntrySync({ repoRoot, fmData: prd.data, relDoc: prd.rel }).entry
-  return evaluateDoc({ ...prd, kind: 'prd', ledgerEntry }, { requireApproval, warnings }).map((r) => ({
+    ?? readPlanCritiqueEntrySync({ repoRoot, mainRoot: mainRoot || repoRoot, fmData: prd.data, relDoc: prd.rel }).entry
+  return evaluateDoc({ ...prd, kind: 'prd', ledgerEntry }, { requireApproval, warnings, mainRoot: mainRoot || repoRoot, taskId, adapter }).map((r) => ({
     ...r,
     message: `${r.message}（作为 ${specDoc.rel} 认领的总控 PRD）`,
   }))
@@ -505,15 +548,19 @@ export function evaluatePlanExitGate(repoRoot, {
   docs = {},
   allowBootstrap = false,
   reusePrRef = false,
+  role = null,
+  mainRoot = null,
   planCritique = null,
 } = {}) {
   const num = Number(caseType)
   if (!Number.isInteger(num) || num <= 2 || num === 5) {
     return { ok: true, blocked: false, applicable: false, reasons: [], checked: [] }
   }
-  if (reusePrRef) {
+  if (reusePrRef && role === 'inbound-external-pr') {
     return { ok: true, blocked: false, applicable: false, reasons: [], checked: [], reason: 'pr-continuation' }
   }
+  const effMainRoot = mainRoot || repoRoot
+  const adapter = effMainRoot ? resolveRepoAdapter(effMainRoot) : null
 
   const bound = collectBoundDocs(repoRoot, docs)
   const reasons = []
@@ -544,10 +591,10 @@ export function evaluatePlanExitGate(repoRoot, {
   }
   for (const doc of bound) {
     const ledgerEntry = planCritique?.[doc.rel]
-      ?? (doc.exists ? readPlanCritiqueEntrySync({ repoRoot, taskId, fmData: doc.data, relDoc: doc.rel }).entry : null)
-    reasons.push(...evaluateDoc({ ...doc, ledgerEntry }, { requireApproval, warnings }))
+      ?? (doc.exists ? readPlanCritiqueEntrySync({ repoRoot, mainRoot: effMainRoot, taskId, fmData: doc.data, relDoc: doc.rel }).entry : null)
+    reasons.push(...evaluateDoc({ ...doc, ledgerEntry }, { requireApproval, warnings, mainRoot: effMainRoot, taskId, adapter }))
     if (doc.kind === 'spec' && doc.exists) {
-      reasons.push(...evaluateMasterPrd(repoRoot, doc, { requireApproval, warnings, planCritique }))
+      reasons.push(...evaluateMasterPrd(repoRoot, doc, { requireApproval, warnings, planCritique, mainRoot: effMainRoot, taskId, adapter }))
     }
   }
 
@@ -567,6 +614,23 @@ export function evaluatePlanExitGate(repoRoot, {
       ok: true, blocked: false, applicable: true, reasons: [], checked,
       bootstrap: true, wouldBlock: reasons,
       ...(warnings.length > 0 ? { warnings } : {}),
+    }
+  }
+
+  const humanReason = reasons.find((r) => r.exitCode === EXIT.HUMAN || r.code === 'BLOCKED_HUMAN_APPROVAL_REQUIRED')
+  if (humanReason) {
+    return {
+      ok: false,
+      blocked: true,
+      applicable: true,
+      code: humanReason.code || 'BLOCKED_HUMAN_APPROVAL_REQUIRED',
+      exitCode: EXIT.HUMAN,
+      waiting: true,
+      reviewPacket: humanReason.reviewPacket ?? null,
+      reasons,
+      checked,
+      ...(warnings.length > 0 ? { warnings } : {}),
+      message: humanReason.message,
     }
   }
 

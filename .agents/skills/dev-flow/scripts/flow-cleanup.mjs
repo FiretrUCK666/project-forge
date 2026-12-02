@@ -9,6 +9,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { buildHumanReviewPacket, emitBlock } from '../../lib/cli-envelope.mjs'
 import {
   DOC_FRONTMATTER_KEY_ORDER, docIsoDate, isSharedMasterPrd,
   parseDocFrontmatter, serializeDocFrontmatter, syncPlanDocBodyMeta, updateDocFrontmatter,
@@ -298,15 +299,27 @@ export async function handleCleanup(opts, roots) {
       !opts['keep-branch'] && opts['keep-local-branch'] ? '--keep-local-branch' : null,
       !opts['keep-branch'] && opts['keep-remote-branch'] ? '--keep-remote-branch' : null,
     ].filter(Boolean)
-    const preservedSuffix = preservedFlags.length > 0 ? ` ${preservedFlags.join(' ')}` : ''
-    const confirmNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" cleanup --task ${taskId}${preservedSuffix} --confirm --preview-hash ${previewHash}` }]
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ blocked: true, code: 'BLOCKED_CONFIRMATION_REQUIRED', previewHash, checklist: cl }, confirmNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
-    else {
-      process.stdout.write(`BLOCKED_CONFIRMATION_REQUIRED: 缺少 --confirm，已拒绝执行删除（previewHash=${previewHash}）。\n`)
-      printCleanupChecklistText(cl)
-      printNextStep(confirmNext, { repoRoot: roots.mainRoot })
-    }
-    return { exitCode: EXIT.FACT }
+    const reason = `缺少 --confirm，已拒绝执行删除（previewHash=${previewHash}）。`
+    const cleanupArtifacts = [
+      ...worktreesToRemove.map((w) => ({ label: `Worktree ${w.path}${w.dirty ? ' [脏]' : ''}`, path: w.path, kind: 'worktree' })),
+      ...[ledger.specFile, ledger.archivedSpecFile, ledger.todoFile, ledger.archivedTodoFile].filter(Boolean).slice(0, 2).map((p) => ({ label: p, path: p, kind: 'plan-doc' })),
+    ]
+    const reviewPacket = buildHumanReviewPacket({
+      title: `等待人类确认清理任务：${taskId}`,
+      reason,
+      artifacts: cleanupArtifacts,
+      workRoot: roots.mainRoot,
+      mainRoot: roots.mainRoot,
+      promptLines: [
+        `待删除本地分支：${keepLocalBr ? '保留' : (cl.localBranch ?? '无')} | 远端分支：${keepRemoteBr ? '保留' : (cl.remoteBranch ?? '无')} | previewHash=${previewHash}${preservedFlags.length > 0 ? ` | 保留选项：${preservedFlags.join(' ')}` : ''}`,
+        '请先核对待删清单并由人类明确确认，未获确认前代理严禁自行附加 --confirm 执行删除。',
+      ],
+    })
+    if (!opts.json) printCleanupChecklistText(cl)
+    return emitBlock('BLOCKED_CONFIRMATION_REQUIRED', {
+      opts, reason, waiting: true, reviewPacket,
+      extra: { taskId, previewHash, checklist: cl, preservedFlags }, repoRoot: roots.mainRoot,
+    })
   }
   const hashCheck = verifyCleanupPreviewHash(previewHash, opts['preview-hash'])
   if (!hashCheck.ok) {
@@ -514,13 +527,22 @@ export async function handleAbort(opts, roots) {
   const { taskId, ledger } = ctx
   const worktrees = [ledger.reviewWorktreePath, ledger.worktreePath].filter(Boolean).map((p) => ({ path: p, abs: resolve(roots.mainRoot, p) })).filter((w) => existsSync(w.abs))
   if (!opts.confirm) {
-    const abortNext = [{ skill: 'dev-flow', text: `确认放弃后运行：node ".agents/skills/dev-flow/scripts/flow.mjs" abort --task ${taskId} --confirm` }]
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ blocked: true, code: 'BLOCKED_CONFIRMATION_REQUIRED', taskId, worktrees: worktrees.map((w) => w.path), branch: ledger.branch }, abortNext, { repoRoot: roots.mainRoot }), null, 2)}\n`)
-    else {
-      process.stdout.write(`BLOCKED_CONFIRMATION_REQUIRED: 放弃任务 ${taskId} 将移除 worktree (${worktrees.map((w) => w.path).join(', ') || '无'}) 并标记账本为 aborted。\n`)
-      printNextStep(abortNext, { repoRoot: roots.mainRoot })
-    }
-    return { exitCode: EXIT.FACT }
+    const reason = `放弃任务 ${taskId} 将移除 worktree (${worktrees.map((w) => w.path).join(', ') || '无'}) 并标记账本为 aborted。`
+    const reviewPacket = buildHumanReviewPacket({
+      title: `等待人类确认放弃任务：${taskId}`,
+      reason,
+      artifacts: worktrees.map((w) => ({ label: `Worktree ${w.path}`, absPath: w.abs, kind: 'worktree' })),
+      workRoot: roots.mainRoot,
+      mainRoot: roots.mainRoot,
+      promptLines: [
+        `关联分支：${ledger.branch ?? '无'}`,
+        '请由人类明确确认放弃该任务，未获确认前代理严禁自行附加 --confirm 删除工作树。',
+      ],
+    })
+    return emitBlock('BLOCKED_CONFIRMATION_REQUIRED', {
+      opts, reason, waiting: true, reviewPacket,
+      extra: { taskId, worktrees: worktrees.map((w) => w.path), branch: ledger.branch }, repoRoot: roots.mainRoot,
+    })
   }
   const rmOut = await safeRemoveWorktrees(roots, ledger, worktrees, opts, { isAbort: true })
   if (!rmOut.ok) return { exitCode: rmOut.exitCode }

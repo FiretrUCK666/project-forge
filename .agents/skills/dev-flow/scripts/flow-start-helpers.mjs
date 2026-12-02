@@ -8,6 +8,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlock } from '../../lib/cli-envelope.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { extractDocBriefSeeds } from '../../lib/context-brief.mjs'
 import { criteriaFingerprint, extractCriteria } from '../../lib/criteria-lock.mjs'
@@ -464,19 +465,29 @@ export async function resolveOrBindStartIssue({
   }
 }
 
-export function runStartPlanGate(gateRoot, { caseType, slug, taskId, issue, docs, opts, planCritique = null }) {
+export function runStartPlanGate(gateRoot, { caseType, slug, taskId, issue, docs, opts, planCritique = null, role = null, mainRoot = null }) {
   const planGate = evaluatePlanExitGate(gateRoot, {
     caseType, slug, taskId, issue, docs,
     allowBootstrap: Boolean(opts[PLAN_BOOTSTRAP_FLAG]),
     reusePrRef: Boolean(opts['pr-ref']),
+    role,
+    mainRoot: mainRoot || gateRoot,
     planCritique,
   })
-  const lines = formatPlanExitGate(planGate)
   if (planGate.blocked) {
+    if (planGate.exitCode === EXIT.HUMAN || planGate.reviewPacket) {
+      const res = emitBlock(planGate.code || 'BLOCKED_HUMAN_APPROVAL_REQUIRED', {
+        opts, reason: planGate.message, waiting: true, reviewPacket: planGate.reviewPacket ?? null,
+        extra: { reasons: planGate.reasons, checked: planGate.checked }, repoRoot: mainRoot || gateRoot,
+      })
+      return { blocked: true, exitCode: res.exitCode }
+    }
+    const lines = formatPlanExitGate(planGate)
     if (opts.json) process.stdout.write(`${JSON.stringify(planGate, null, 2)}\n`)
     else for (const line of lines) process.stderr.write(`${line}\n`)
     return { blocked: true, exitCode: planGate.exitCode ?? EXIT.FACT }
   }
+  const lines = formatPlanExitGate(planGate)
   if (!opts.json) for (const line of lines) process.stderr.write(`${line}\n`)
   return { blocked: false }
 }
@@ -510,11 +521,7 @@ export async function ackInboundExternalPr(roots, state, prNumber, opts = {}) {
   }
 }
 
-/**
- * 若 `flow start` 绑定的 SPEC/Todo/PRD 在建账前已获批准（`approved: true` 或 `status: approved`），
- * 补齐账本的 `criteriaFingerprint` / `criteriaFrozenFrom` / `criteriaFrozenAt`，
- * 使后续 `submit` / `review-pack record` 仍可强制校验标准防篡改。
- */
+/** 若 `flow start` 绑定的规划已获批，补齐账本的 `criteriaFingerprint` 供后续防篡改校验。 */
 export function backfillCriteriaFingerprint(docRoot, ledger) {
   if (!docRoot || !ledger || ledger.criteriaFingerprint) return null
   const candidates = [ledger.specFile, ledger.archivedSpecFile, ledger.todoFile, ledger.archivedTodoFile, ledger.prdFile, ledger.archivedPrdFile].filter(Boolean)
@@ -551,6 +558,8 @@ export async function promotePlanningToStarted({
     docs: { spec: existing.specFile, todo: existing.todoFile, prd: existing.prdFile },
     opts,
     planCritique: existing.planCritique ?? null,
+    role: existing.role || role || null,
+    mainRoot: roots.mainRoot,
   })
   if (gateRes.blocked) return { blocked: true, exitCode: gateRes.exitCode }
 
@@ -670,10 +679,7 @@ export async function resolveLocalBranchRef({ roots, state, branch, reusedPrBran
   return await gitRun(roots.mainRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
 }
 
-/**
- * 仓级原子准入临界区（复用 `withFileLockSync` 锁住 `start-admission.lock`）：
- * 串行校验同分支冲突、写入 `starting` 占位账本并即时投影并发雷达，彻底关闭跨进程 TOCTOU 竞态。
- */
+/** 仓级原子准入临界区：校验同分支冲突、写入占位账本并投影并发雷达。 */
 export function admitStartTaskLocked({
   gitDir = null, mainRoot, taskId, branch = null, ledger, writeScope = [], files = [],
   workRoot = null, baseBranch = null, baseSha = null, stateWorktrees = [], skipBranchConflictCheck = false,
@@ -730,14 +736,8 @@ export function rollbackStartingLedger(mainRoot, taskId, gitDir = null) {
 /** 输出 Tier 1 启动结果与下一步指引。 */
 export function emitTier1StartOutput({ opts, roots, ledger, taskId, isPlanning, inPlaceOnExisting, role, createdIssue }) {
   const nextTier1 = isPlanning
-    ? [
-        { skill: 'dev-plan', text: `1. 在分支 ${ledger.branch} 起草规划文档并经 critique-pass 与 approve` },
-        { skill: 'dev-flow', text: `2. 过审后执行 flow.mjs start --task ${taskId} 转入实施` },
-      ]
-    : [
-        { skill: 'dev-flow', text: `1. 执行 flow.mjs claim 认领任务：node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${taskId}` },
-        { skill: 'dev-flow', text: `2. 完成实施并提交后运行：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId}` },
-      ]
+    ? [{ skill: 'dev-plan', text: `1. 在分支 ${ledger.branch} 起草规划文档并经 critique-pass 与 approve` }, { skill: 'dev-flow', text: `2. 过审后执行 flow.mjs start --task ${taskId} 转入实施` }]
+    : [{ skill: 'dev-flow', text: `1. 执行 flow.mjs claim 认领任务：node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${taskId}` }, { skill: 'dev-flow', text: `2. 完成实施并提交后运行：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId}` }]
   if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, ...(createdIssue ? { createdIssue } : {}) }, nextTier1, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   else {
     if (createdIssue) process.stdout.write(`已创建工单 #${createdIssue.number}${createdIssue.url ? ` (${createdIssue.url})` : ''}。\n`)
@@ -748,32 +748,20 @@ export function emitTier1StartOutput({ opts, roots, ledger, taskId, isPlanning, 
 }
 
 /** 输出 Tier 2 Worktree 启动结果、并发雷达摘要与下一步指引。 */
-export function emitTier2StartOutput({
-  opts, roots, ledger, taskId, isPlanning, implRel, reviewRel, branch, depMount,
-  migratedDocs, role, baseBranch, baseSha, startRadar, startWarnings, state, createdIssue,
-}) {
+export function emitTier2StartOutput({ opts, roots, ledger, taskId, isPlanning, implRel, reviewRel, branch, depMount, migratedDocs, role, baseBranch, baseSha, startRadar, startWarnings, state, createdIssue }) {
   const nextTier2 = isPlanning
-    ? [
-        { skill: 'dev-plan', text: `1. 在 ${implRel} 内编写/完善 SPEC 与 Todo 并完成 critique-pass 与 approve` },
-        { skill: 'dev-flow', text: `2. 过审后在同工作区执行 flow.mjs start --task ${taskId} 转入实施阶段` },
-      ]
-    : [
-        { skill: 'dev-flow', text: `1. 先执行 flow.mjs claim 认领任务：node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${taskId}` },
-        `2. 在 ${implRel} 中推进实施、验证与提审（提交评审时将自动同步创建 ${reviewRel} 审查工作树）。`,
-      ]
+    ? [{ skill: 'dev-plan', text: `1. 在 ${implRel} 内编写/完善 SPEC 与 Todo 并完成 critique-pass 与 approve` }, { skill: 'dev-flow', text: `2. 过审后在同工作区执行 flow.mjs start --task ${taskId} 转入实施阶段` }]
+    : [{ skill: 'dev-flow', text: `1. 先执行 flow.mjs claim 认领任务：node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${taskId}` }, `2. 在 ${implRel} 中推进实施、验证与提审（提交评审时将自动同步创建 ${reviewRel} 审查工作树）。`]
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, depsMount: depMount, migratedDocs, concurrencyRadar: startRadar, ...(startWarnings.length > 0 ? { warnings: startWarnings } : {}), ...(createdIssue ? { createdIssue } : {}) }, nextTier2, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   } else {
     if (createdIssue) process.stdout.write(`已创建工单 #${createdIssue.number}${createdIssue.url ? ` (${createdIssue.url})` : ''}。\n`)
-    process.stdout.write(`任务 ${taskId} 已就绪（Tier 2 Worktree 模式${isPlanning ? '·规划隔离' : ''}）：\n`)
-    process.stdout.write(`- 实施位: ${implRel}（分支: ${branch}，依赖模式: ${depMount.mode}）\n`)
+    process.stdout.write(`任务 ${taskId} 已就绪（Tier 2 Worktree 模式${isPlanning ? '·规划隔离' : ''}）：\n- 实施位: ${implRel}（分支: ${branch}，依赖模式: ${depMount.mode}）\n`)
     if (migratedDocs.length > 0) process.stdout.write(`- 已迁入规划文档: ${migratedDocs.join(', ')}\n`)
     process.stdout.write(`- 角色: ${role} | 基线: ${baseBranch}@${(baseSha ?? '').slice(0, 7)}\n`)
     for (const w of startWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
     for (const rl of formatConcurrencyRadarLines(startRadar)) process.stdout.write(`${rl}\n`)
-    if (Array.isArray(state.driftWarnings)) {
-      for (const w of state.driftWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
-    }
+    if (Array.isArray(state.driftWarnings)) for (const w of state.driftWarnings) process.stdout.write(`- [提醒] ${w.message}\n`)
     printNextStep(nextTier2, { repoRoot: roots.mainRoot })
   }
   return { exitCode: EXIT.OK }

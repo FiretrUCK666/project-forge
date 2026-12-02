@@ -291,6 +291,8 @@ export function registerFlowStateCases(cases) {
 
     try {
       const { handleStart } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 1:N 多切片测试仓常规方案自动审批权限' })
       const { handleFinalize, handleVerify } = await import('../../kit/skills/dev-flow/scripts/flow-lifecycle.mjs')
       const { handleClaim } = await import('../../kit/skills/dev-flow/scripts/flow-merge.mjs')
       const { auditDoc, auditRepoDocs } = await import('../../kit/skills/dev-plan/scripts/doc-plan.mjs')

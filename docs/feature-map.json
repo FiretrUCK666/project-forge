@@ -628,10 +628,11 @@
         "kit/skills/templates/docs-spec.md",
         "kit/skills/templates/docs-tdd.md",
         "kit/skills/templates/docs-todo.md",
-        "kit/skills/lib/visual-brief.mjs",
-        "kit/skills/lib/visual-brief-store.mjs",
-        "kit/skills/lib/visual-viewmodel.mjs",
-        "kit/skills/lib/visual-html.mjs",
+        "kit/skills/lib/visual/index.mjs",
+        "kit/skills/lib/visual/brief-controller.mjs",
+        "kit/skills/lib/visual/brief-store.mjs",
+        "kit/skills/lib/visual/viewmodel.mjs",
+        "kit/skills/lib/visual/render.mjs",
         "kit/skills/dev-plan/scripts/doc-plan-brief.mjs",
         "kit/skills/lib/path-intent.mjs"
       ],
@@ -682,7 +683,8 @@
         "scripts/dev/fixtures-deentropy-visual-freshness.mjs",
         "scripts/dev/fixtures-doc-graph.mjs",
         "scripts/dev/fixtures-plan-wave-helpers.mjs",
-        "scripts/dev/fixtures-visual-debloat-contracts.mjs"
+        "scripts/dev/fixtures-visual-debloat-contracts.mjs",
+        "scripts/dev/fixtures-human-confirm-gate.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#支柱一三生命周期分离单源适配与波次并行调度",
@@ -964,8 +966,9 @@
         "kit/skills/lib/entropy-signals.mjs",
         "kit/skills/lib/module-doc-extract.mjs",
         "kit/skills/lib/diff-materiality.mjs",
-        "kit/skills/lib/visual-viewmodel.mjs",
-        "kit/skills/lib/visual-html.mjs",
+        "kit/skills/lib/visual/index.mjs",
+        "kit/skills/lib/visual/viewmodel.mjs",
+        "kit/skills/lib/visual/render.mjs",
         "kit/skills/lib/verify-state.mjs",
         "kit/skills/dev-verify-tools/SKILL.md",
         "kit/skills/lib/static-analyzer-git.mjs"

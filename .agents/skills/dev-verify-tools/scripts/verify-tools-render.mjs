@@ -13,8 +13,6 @@ import {
   FEATURE_MAP_REL, prefillFeatureMapFromRepoMap, pruneDanglingFeatureDependsOn, writeFeatureMap,
 } from '../../lib/feature-map.mjs'
 import { gitRun, posixPath, readJsonSafe } from '../../lib/git.mjs'
-import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief-store.mjs'
-import { renderOutOfRepoArchitectureView } from '../../lib/visual-viewmodel.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
 import { guardExistingFeatureMapForWrite } from './verify-tools-audit.mjs'
 
@@ -69,7 +67,7 @@ export async function handleSync(opts, roots) {
 
 function validateOptionalTelemetrySpans(workRoot, rawPath) {
   const p = String(rawPath ?? '').trim()
-  if (!p) return { ok: true }
+  if (!p) return { ok: true, spans: null }
   const abs = isAbsolute(p) ? p : resolve(workRoot, p)
   if (!existsSync(abs)) {
     return { ok: false, exitCode: EXIT.ACTION, code: 'FILE_NOT_FOUND', message: `找不到 --telemetry-spans 文件：${p}` }
@@ -78,7 +76,7 @@ function validateOptionalTelemetrySpans(workRoot, rawPath) {
   if (!parsed || (!Array.isArray(parsed) && !Array.isArray(parsed.spans))) {
     return { ok: false, exitCode: EXIT.USAGE, code: 'INVALID_FACT_FORMAT', message: `--telemetry-spans 不是合法 JSON span 列表：${p}` }
   }
-  return { ok: true }
+  return { ok: true, spans: Array.isArray(parsed) ? parsed : parsed.spans }
 }
 
 export async function handleRender(opts, roots) {
@@ -91,11 +89,17 @@ export async function handleRender(opts, roots) {
     return { exitCode: spansChk.exitCode, ...spansChk }
   }
 
+  const {
+    emitShowUserNotice,
+    formatShowUserNotice,
+    renderOutOfRepoArchitectureView,
+  } = await import('../../lib/visual/index.mjs')
   const explicitOut = typeof opts.out === 'string' && opts.out.trim() ? opts.out.trim() : null
   const res = renderOutOfRepoArchitectureView(workRoot, {
     mainRoot,
     outPath: explicitOut,
     write: !opts.check,
+    telemetrySpans: spansChk.spans ?? null,
   })
   if (!res.ok) {
     emitRenderOut(opts, res, [`[verify-tools render] FAILED: ${res.message}`])

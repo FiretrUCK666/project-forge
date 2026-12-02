@@ -122,22 +122,23 @@ cases.push(['flow.mjs + doc-plan.mjs：五档分流、Issue+PR 复用与依赖�
     const { handleFinalize, handleVerify, handleSubmit } = await import('../../kit/skills/dev-flow/scripts/flow-lifecycle.mjs')
     const lRoots = await resolveRepoRoots(localDir)
 
-    const start1 = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['start', '--task', 't-flow', '--case', '3', '--slug', 'demo-feat', '--agent', 'alice', '--allow-plan-bootstrap', '--json'], { cwd: localDir })
+    // 先建未勾选 Todo 并提交，再 Case 3 start 绑定该 Todo（严守 --allow-plan-bootstrap 锁定 plan-only）
+    const todoInit = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['init', '--type', 'todo', '--slug', 'demo-feat', '--title', '测试任务', '--task', 't-flow', '--owner', 'planner', '--in-place', '--json'], { cwd: localDir })
+    if (todoInit.status !== 0) return `doc-plan init todo 失败：${todoInit.stderr}`
+    const todoInfo = JSON.parse(todoInit.stdout)
+    gitCommitFast(localDir, 'docs: init demo-feat todo', { files: [todoInfo.file] })
+
+    const start1 = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['start', '--task', 't-flow', '--case', '3', '--slug', 'demo-feat', '--todo', todoInfo.file, '--agent', 'alice', '--json'], { cwd: localDir })
     if (start1.status !== 0) return `flow start 失败：${start1.stderr}`
     await seedExploredFor(localDir, 't-flow')
     const ledger1 = JSON.parse(start1.stdout)
     const wtRoot = join(localDir, ledger1.worktreePath)
 
-    // 建未勾选 Todo -> finalize 必须失败
-    const todoInit = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['init', '--type', 'todo', '--slug', 'demo-feat', '--title', '测试任务', '--task', 't-flow', '--owner', 'planner', '--json'], { cwd: wtRoot })
-    if (todoInit.status !== 0) return `doc-plan init todo 失败：${todoInit.stderr}`
-    const todoInfo = JSON.parse(todoInit.stdout)
-
     const finBlocked = await handleFinalize({ task: 't-flow' }, lRoots)
     if (finBlocked.exitCode === 0) return 'Todo 仍有未勾选条目，finalize 却放行了'
 
     // 勾选 Todo 并提交；故意不运行 finalize，先 verify 再 submit -> submit 必须返回 3（BLOCKED_NOT_FINALIZED）
-    const todoAbs = join(wtRoot, todoInfo.file)
+    const todoAbs = join(wtRoot, ledger1.todoFile || todoInfo.file)
     writeFileSync(todoAbs, readFileSync(todoAbs, 'utf8').replace(/- \[ \]/g, '- [x]'))
     gitCommitFast(wtRoot, 'check todo')
 
@@ -199,10 +200,10 @@ cases.push(['flow inspect + fork 禁止 merge 与 OPEN PR 禁止 cleanup', async
       return `contributor-fork 未禁止 merge：exit=${mBlocked.status} stderr=${mBlocked.stderr}`
     }
 
-    // 清理未带 --confirm 必须阻断（exit 3）
+    // 清理未带 --confirm 必须以 EXIT.HUMAN (4) 阻断且不泄漏绕过 Next:
     const cNoConfirm = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['cleanup', '--task', 't-fork', '--json'], { cwd: forkDir })
-    if (cNoConfirm.status !== 3 || !/BLOCKED_CONFIRMATION_REQUIRED/.test(cNoConfirm.stdout)) {
-      return `cleanup 未带 --confirm 未阻断：exit=${cNoConfirm.status} out=${cNoConfirm.stdout}`
+    if (cNoConfirm.status !== 4 || !/BLOCKED_CONFIRMATION_REQUIRED/.test(cNoConfirm.stdout)) {
+      return `cleanup 未带 --confirm 未按 EXIT.HUMAN(4) 阻断：exit=${cNoConfirm.status} out=${cNoConfirm.stdout}`
     }
     const previewHash = JSON.parse(cNoConfirm.stdout).previewHash
 

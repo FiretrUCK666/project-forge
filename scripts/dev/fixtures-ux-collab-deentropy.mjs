@@ -345,12 +345,17 @@ export function registerUxCollabDeentropyCases(cases) {
         return `C3.6 单会话人类终审放行或审计记录失败：${ssOk.err}`
       }
 
-      // C3.7: cleanup 预演回显 --keep-branch --only-review-worktree 且 previewHash 直接匹配
+      // C3.7: cleanup 预演回显 --keep-branch --only-review-worktree、切换 EXIT.HUMAN(4) 无绕过 Next 且 previewHash 匹配
       const clPrev = await withQuietIo(() => handleCleanup({ task: 'm3', 'keep-branch': true, 'only-review-worktree': true, json: true }, roots))
       const clPrevJson = JSON.parse(clPrev.out)
-      const clStep = JSON.stringify(clPrevJson.nextSteps ?? [])
-      if (!clStep.includes('--only-review-worktree') || !clStep.includes('--keep-branch') || !clStep.includes(clPrevJson.previewHash)) {
-        return `C3.7 cleanup 预演命令未回显保留标志：${clStep}`
+      const clPrompt = JSON.stringify({
+        preservedFlags: clPrevJson.preservedFlags ?? [],
+        promptLines: clPrevJson.humanReview?.promptLines ?? [],
+        previewHash: clPrevJson.previewHash ?? '',
+      })
+      if (clPrev.res.exitCode !== 4 || clPrevJson.waiting !== true || (clPrevJson.nextSteps ?? []).length !== 0
+        || !clPrompt.includes('--only-review-worktree') || !clPrompt.includes('--keep-branch') || !clPrevJson.previewHash) {
+        return `C3.7 cleanup 预演未切换 EXIT.HUMAN(4) 或未回显保留标志/previewHash：exit=${clPrev.res.exitCode} json=${clPrev.out}`
       }
 
       // C3.8: verify-tools run 文本模式渲染 unblockHints（先采基线再删改导出符号触发高风险过时阻断）

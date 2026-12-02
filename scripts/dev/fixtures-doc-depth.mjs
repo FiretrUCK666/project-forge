@@ -253,6 +253,8 @@ export function registerDocDepthCases(cases) {
       'src/app.mjs': 'export function runCli() { return 0 }\n',
     })
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 DocDepth-C3 测试仓级常规方案审批权限' })
 
     try {
       // 1. 拦截 `- **本期不做**：待补齐`、暂无、暂缺、裸 `无` 与纯套话
@@ -470,6 +472,8 @@ export function registerDocDepthCases(cases) {
       'docs/archive/specs/261118-feat-spec.md': '---\nkind: spec\ntitle: "Same Date Null"\nstatus: implemented\nissue: null\nrelated_prd: null\n---\n\n# Same Date Null\n',
     })
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 DocDepth-C3 测试仓级常规方案审批权限' })
 
     try {
       const masterPrdBefore = readFileSync(join(dir, 'docs/prd/261117-master-prd.md'), 'utf8')

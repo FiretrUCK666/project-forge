@@ -9,6 +9,8 @@ import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
+import { readPlanCritiqueEntrySync } from '../../lib/critique-rounds.mjs'
+import { verifyPlanApprovalState } from '../../lib/doc-approval.mjs'
 import { parseDocFrontmatter } from '../../lib/docs.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import {
@@ -25,6 +27,7 @@ import {
   detectDeclaredRepo, parseIssueNumbers, parseRemoteUrls,
 } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import {
   collectTaskDeclaredScope, isInnerVerifyMode, normalizeWriteScope, registerImplementer,
 } from '../../lib/sandbox-scope.mjs'
@@ -524,25 +527,26 @@ export async function handlePromote(opts, roots) {
     hasDevReview,
     repoRoot: workRoot,
   })
+  const promoteAdapter = resolveRepoAdapter(roots.mainRoot)
   const findApprovedSpecForPromote = () => {
-    const checkSpecRel = (rawRel) => {
+    const checkSpecRel = (rawRel, baseList = [workRoot, roots.mainRoot]) => {
       if (!rawRel) return null
       const norm = posixPath(String(rawRel)).replace(/^\.\//, '')
-      for (const base of [workRoot, roots.mainRoot]) {
+      for (const base of baseList) {
         const abs = resolve(base, norm)
         if (!existsSync(abs)) continue
-        const fm = parseDocFrontmatter(readTextSafe(abs) ?? '')
-        const st = String(fm.data?.status ?? '').toLowerCase()
-        if (st === 'approved' || fm.data?.approved === true) return norm
+        const text = readTextSafe(abs) ?? ''
+        const fm = parseDocFrontmatter(text)
+        const { entry } = readPlanCritiqueEntrySync({ repoRoot: base, mainRoot: roots.mainRoot, gitDir: roots.gitDir, taskId, fmData: fm.data, relDoc: norm })
+        if (verifyPlanApprovalState({ mainRoot: roots.mainRoot, docRoot: base, docRel: norm, docText: text, fmData: fm.data, docKind: 'spec', taskId, adapter: promoteAdapter, ledgerEntry: entry }).ok) return norm
       }
       return null
     }
     const explicitHit = checkSpecRel(opts.spec ?? ledger.specFile)
     if (explicitHit) return explicitHit
     for (const base of [workRoot, roots.mainRoot]) {
-      const specs = indexPlanDocs(base, { includeArchive: false, includeWorktrees: false, managedOnly: true })
-        .filter((d) => d.kind === 'spec' && (String(d.status).toLowerCase() === 'approved' || d.data?.approved === true))
-      const hit = specs.find((d) => d.taskId === taskId || d.slug === ledger.slug || d.slug === taskId)
+      const hit = indexPlanDocs(base, { includeArchive: false, includeWorktrees: false, managedOnly: true })
+        .find((d) => d.kind === 'spec' && (d.taskId === taskId || d.slug === ledger.slug || d.slug === taskId) && checkSpecRel(d.rel, [base]))
       if (hit) return hit.rel
     }
     return null
@@ -681,30 +685,17 @@ export async function handlePromote(opts, roots) {
   }
 
   const now = new Date().toISOString()
-  ledger.sandboxMode = false
-  ledger.promotedFromSandbox = true
-  ledger.promotedAt = now
-  ledger.pocStatus = 'in-place-promoted'
-  ledger.caseType = resolvedCase
-  ledger.status = 'started'
-  ledger.verifiedHead = null
-  ledger.lastVerifyExitCode = null
-  ledger.linkedIssues = [...new Set(bindRes.linkedIssues)]
-  ledger.issueBinding = bindRes.issueBinding
-  if (specRel) ledger.specFile = specRel
-  if (todoRel) ledger.todoFile = todoRel
+  Object.assign(ledger, {
+    sandboxMode: false, promotedFromSandbox: true, promotedAt: now, pocStatus: 'in-place-promoted',
+    caseType: resolvedCase, status: 'started', verifiedHead: null, lastVerifyExitCode: null,
+    linkedIssues: [...new Set(bindRes.linkedIssues)], issueBinding: bindRes.issueBinding,
+    ...(specRel ? { specFile: specRel } : {}), ...(todoRel ? { todoFile: todoRel } : {}),
+  })
   if (!keepPendingClaim) {
     ledger.pendingClaim = false
-    if (!ledger.claimedAt) {
-      ledger.claimedAt = now
-      ledger.claimedBy = primaryImplementer
-    }
-    if (!ledger.implementerId || ledger.implementerId === 'local-agent') {
-      ledger.implementerId = primaryImplementer
-    }
-    if (!ledger.agent && explicitPromoteActor) {
-      ledger.agent = explicitPromoteActor
-    }
+    if (!ledger.claimedAt) { ledger.claimedAt = now; ledger.claimedBy = primaryImplementer }
+    if (!ledger.implementerId || ledger.implementerId === 'local-agent') ledger.implementerId = primaryImplementer
+    if (!ledger.agent && explicitPromoteActor) ledger.agent = explicitPromoteActor
     if (!Array.isArray(ledger.implementers) || ledger.implementers.length === 0) {
       ledger.implementers = [{ actor: primaryImplementer, writeScope: [], phase: 'sandbox', registeredAt: now, updatedAt: now }]
     }
@@ -712,24 +703,14 @@ export async function handlePromote(opts, roots) {
   if (resolvedCase >= 3 && !ledger.explored?.at) {
     inheritExploredCredentials({ mainRoot: roots.mainRoot, docRoot: workRoot, ledger, implementerId: primaryImplementer })
     if (!ledger.explored?.at) {
-      ledger.explored = createExploredEvidence({
-        at: now,
-        source: 'sandbox-promote',
-        tier: 'sandbox-diff',
-        symbolCount: changedFiles.length,
-        by: primaryImplementer ?? 'pending-claim',
-      })
+      ledger.explored = createExploredEvidence({ at: now, source: 'sandbox-promote', tier: 'sandbox-diff', symbolCount: changedFiles.length, by: primaryImplementer ?? 'pending-claim' })
     }
   }
   await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
-    ...cur,
-    sandboxMode: false, promotedFromSandbox: true, promotedAt: now, pocStatus: 'in-place-promoted',
-    caseType: resolvedCase, status: 'started', verifiedHead: null, lastVerifyExitCode: null,
-    pendingClaim: keepPendingClaim,
-    linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...ledger.linkedIssues])],
-    issueBinding: ledger.issueBinding,
-    ...(specRel ? { specFile: specRel } : {}),
-    ...(todoRel ? { todoFile: todoRel } : {}),
+    ...cur, sandboxMode: false, promotedFromSandbox: true, promotedAt: now, pocStatus: 'in-place-promoted',
+    caseType: resolvedCase, status: 'started', verifiedHead: null, lastVerifyExitCode: null, pendingClaim: keepPendingClaim,
+    linkedIssues: [...new Set([...(cur.linkedIssues ?? []), ...ledger.linkedIssues])], issueBinding: ledger.issueBinding,
+    ...(specRel ? { specFile: specRel } : {}), ...(todoRel ? { todoFile: todoRel } : {}),
     ...(!keepPendingClaim && !cur.claimedAt ? { claimedAt: now, claimedBy: primaryImplementer } : {}),
     ...(!keepPendingClaim && (!cur.implementerId || cur.implementerId === 'local-agent') ? { implementerId: primaryImplementer } : {}),
     ...(!keepPendingClaim && !cur.agent && explicitPromoteActor ? { agent: explicitPromoteActor } : {}),
@@ -742,21 +723,10 @@ export async function handlePromote(opts, roots) {
     : [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${policy.requiredGates?.[0] ?? 'full'}` }]
 
   const payload = {
-    ok: true,
-    outcome: 'promoted',
-    taskId,
-    caseType: resolvedCase,
-    sandboxMode: false,
-    promotedFromSandbox: true,
-    pocStatus: ledger.pocStatus,
-    status: ledger.status,
-    linkedIssues: ledger.linkedIssues,
-    issueBinding: ledger.issueBinding,
+    ok: true, outcome: 'promoted', taskId, caseType: resolvedCase, sandboxMode: false, promotedFromSandbox: true,
+    pocStatus: ledger.pocStatus, status: ledger.status, linkedIssues: ledger.linkedIssues, issueBinding: ledger.issueBinding,
     ...(bindRes.createdIssue ? { createdIssue: bindRes.createdIssue } : {}),
-    claimedBy: ledger.claimedBy,
-    claimedAt: ledger.claimedAt,
-    explored: ledger.explored,
-    policy,
+    claimedBy: ledger.claimedBy, claimedAt: ledger.claimedAt, explored: ledger.explored, policy,
   }
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(withNextSteps(payload, nextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)

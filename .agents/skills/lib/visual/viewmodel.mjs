@@ -1,5 +1,5 @@
 /**
- * visual-viewmodel.mjs —— 单向只读 VisualViewModel v1 构建器与严格单调状态优先级内核。
+ * visual/viewmodel.mjs —— 单向只读 VisualViewModel v1 构建器与严格单调状态优先级内核。
  *
  * 严格零第三方依赖（仅 Node 18+ 内置模块），零仓内 HTML 写入。
  * 产出 2+1 真实数据视图：
@@ -10,17 +10,17 @@
 
 import { existsSync, mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
-import { parseDocFrontmatter } from './doc-frontmatter.mjs'
-import { FEATURE_MAP_REL, readFeatureMapStatus } from './feature-map.mjs'
-import { computeFeatureMapFingerprint } from './feature-map-graph.mjs'
-import { resolveCommonGitDir } from './git-fast.mjs'
-import { posixPath, resolveFlowStateRoot, writeAtomic } from './git.mjs'
-import { isPlanDocApproved } from './plan-index.mjs'
-import { resolveRepoAdapter } from './repo-adapter.mjs'
-import { analyzeRepoStaticSync } from './static-analyzer.mjs'
-import { renderVisualViewModelHtml } from './visual-html.mjs'
+import { formatClickableFileUri } from '../cli-envelope.mjs'
+import { parseDocFrontmatter } from '../doc-frontmatter.mjs'
+import { FEATURE_MAP_REL, readFeatureMapStatus } from '../feature-map.mjs'
+import { computeFeatureMapFingerprint } from '../feature-map-graph.mjs'
+import { resolveCommonGitDir } from '../git-fast.mjs'
+import { posixPath, resolveFlowStateRoot, writeAtomic } from '../git.mjs'
+import { isPlanDocApproved } from '../plan-index.mjs'
+import { resolveRepoAdapter } from '../repo-adapter.mjs'
+import { analyzeRepoStaticSync } from '../static-analyzer.mjs'
+import { renderVisualViewModelHtml } from './render.mjs'
 
 export const VISUAL_VIEWMODEL_SCHEMA_VERSION = 1
 
@@ -426,6 +426,7 @@ export function buildVisualViewModel({
   diffOverlay = {},
   brief = null,
   verdict = null,
+  telemetrySpans = null,
 } = {}) {
   const resolvedLocale = resolveVisualLocale(repoRoot, locale)
   const fm = featureMap && typeof featureMap === 'object' ? featureMap : { version: 2, domains: [], features: [] }
@@ -490,6 +491,7 @@ export function buildVisualViewModel({
     },
     overlayCounts: dependencyGraph.overlayCounts,
     activeTabs,
+    ...(Array.isArray(telemetrySpans) ? { telemetrySpans } : {}),
     views: {
       dependencyGraph,
       blueprint,
@@ -514,6 +516,7 @@ export function renderOutOfRepoArchitectureView(workRoot, {
   outPath = null,
   locale = null,
   write = true,
+  telemetrySpans = null,
 } = {}) {
   const effWork = resolve(String(workRoot || process.cwd()))
   const effMain = resolve(String(mainRoot || effWork))
@@ -536,6 +539,7 @@ export function renderOutOfRepoArchitectureView(workRoot, {
     locale,
     featureMap: fmStatus.raw,
     analysis,
+    telemetrySpans,
   })
   const rendered = renderVisualViewModelHtml(viewModel)
   const targetAbs = outPath
@@ -552,12 +556,13 @@ export function renderOutOfRepoArchitectureView(workRoot, {
     ok: true,
     schemaVersion: VISUAL_VIEWMODEL_SCHEMA_VERSION,
     outPath: targetAbs,
-    htmlUri: pathToFileURL(targetAbs).href,
+    htmlUri: formatClickableFileUri(targetAbs),
     bytes: rendered.bytes,
     written,
     locale: viewModel.locale,
     featureMapSha256: viewModel.featureMapSha256,
     activeTabs: viewModel.activeTabs,
+    ...(Array.isArray(telemetrySpans) ? { telemetrySpans, telemetrySpansCount: telemetrySpans.length } : {}),
     viewModel,
   }
 }

@@ -238,6 +238,8 @@ export function registerR6aStateCases(cases) {
     try {
       const { specRel, todoRel } = seedAuditedSpecAndTodo(dir, { taskId: 'c3-generic', slug: 'c3-generic', audited: true, validRefs: true })
       gitCommitFast(dir, 'docs: add audited plan')
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const roots = await resolveRepoRoots(dir)
       const startRes = await withCaptureIo(() => handleStart({
         task: 'c3-generic', case: '4', spec: specRel, todo: todoRel, json: true, agent: 'impl-a',

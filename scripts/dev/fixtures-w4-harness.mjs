@@ -155,6 +155,8 @@ export function registerW4HarnessCases(cases) {
       // 3) author === implementer 在 planning->started 晋升时阻断
       writeValidSpec(dir, 'docs/specs/261122-same-owner-spec.md', { owner: 'same-dev', status: 'approved' })
       gitCommitFast(dir, 'docs: add approved spec')
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const planStart = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [
         'start', '--task', 'same-owner', '--case', '4', '--planning', '--dir', dir, '--json',
       ], { cwd: dir })

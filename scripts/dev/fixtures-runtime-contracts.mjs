@@ -272,6 +272,7 @@ export function registerRuntimeContractsCases(cases) {
         .replace(/^- \[ \] C1:.*$/m, '- [x] C1: `src/app.mjs` verified')
         .replace(/^- \[ \] C2:.*$/m, '- [x] C2: `src/app.mjs` verified'), 'utf8')
       await runAbsAsync(DP_SCRIPT, ['critique-pass', '--file', specRel, '--reviewer', 'critic-c3'], { cwd: dir })
+      await runAbsAsync(DP_SCRIPT, ['authorize', '--file', specRel, '--auth-scope', 'doc', '--reason', '用户已阅读规划方案并确认按此审批执行'], { cwd: dir })
       const appRes = await runAbsAsync(DP_SCRIPT, ['approve', '--file', specRel, '--json'], { cwd: dir })
       if (appRes.status !== 0) return `approve 失败：${appRes.stderr}`
       const appJson = JSON.parse(appRes.stdout)

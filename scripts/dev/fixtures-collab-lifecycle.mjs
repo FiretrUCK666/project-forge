@@ -197,6 +197,7 @@ export function registerCollabLifecycleCases(cases) {
       'docs/specs/261129-issue30-arch-spec.md': [
         '---', 'kind: spec', 'title: 归档路径刷新', 'status: approved', 'tier: L3', 'created: 2026-11-29', 'updated: 2026-11-29',
         'issue: 30', 'branch: feat/arch', 'owner: plan-1', 'approved: true', 'implemented: false',
+        'plan_critique: passed',
         'related_todo: ../todo/261129-issue30-arch-todo.md', '---', '', '# 归档路径刷新', '',
         '## 五、冻结的验收标准', '', '- [x] C1: 完成归档刷新',
       ].join('\n'),
@@ -208,6 +209,8 @@ export function registerCollabLifecycleCases(cases) {
       ].join('\n'),
     })
     gitInit(dir, { branch: 'main' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予归档路径刷新测试仓级常规方案审批权限' })
     try {
       const baseSha = gitSync(dir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
       const roots = await resolveRepoRoots(dir)
@@ -471,6 +474,8 @@ export function registerCollabLifecycleCases(cases) {
     // 双编号空间（Issue #1 + MR !1）同时双写两个目标；单编号空间（GitHub Issue #1 + PR #1）仅写 PR #1 不重复
     const dir = tmpProject({ 'README.md': '# dual-ns\n' })
     gitInit(dir, { branch: 'main' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予归档路径刷新测试仓级常规方案审批权限' })
     try {
       gitSync(dir, ['remote', 'add', 'origin', 'https://gitlab.com/org/repo.git'])
       const glPosted = []
@@ -549,6 +554,8 @@ export function registerCollabLifecycleCases(cases) {
       'AGENTS.md': '# loc\n\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: none\nmerge-gate: exit 0\n```\n',
     })
     gitInit(dir, { branch: 'main' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予归档路径刷新测试仓级常规方案审批权限' })
     try {
       const created = await createLocalIssue({ mainRoot: dir, title: '本地工单', body: '## 背景\n\n测试' })
       const c1 = await claimLocalIssue({ mainRoot: dir, number: created.number, taskId: 't-loc', agent: 'impl-1', branch: 'feat/loc' })
@@ -660,6 +667,8 @@ export function registerCollabLifecycleCases(cases) {
     // session-state appendPreInitNote 将多行 decision 拆分为独立条目
     const dir = tmpProject({ 'README.md': '# sess\n' })
     gitInit(dir, { branch: 'main' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予归档路径刷新测试仓级常规方案审批权限' })
     try {
       const res = appendPreInitNote(dir, { topic: 'multi-dec', decision: parsed.opts.decision })
       const decs = res?.topicState?.decisions ?? []

@@ -6,7 +6,7 @@
 
 import { basename } from 'node:path'
 
-import { readTextSafe, writeAtomic } from './git.mjs'
+import { readTextSafe, sha256Text, writeAtomic } from './git.mjs'
 import { scanLines } from './markdown-scan.mjs'
 
 export const DOC_STANDARD_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)-(prd|spec|todo)\.md$/
@@ -383,4 +383,9 @@ export function stripCritiqueMeta(text) {
     .replace(/(\bdocs\/(?:prd|specs|todo)\/\d{6})-issue\d+-/gi, '$1-')
     .trim()
   return `${JSON.stringify(stableMeta)}\n${cleanBody}`
+}
+
+/** 正文指纹单源实现：剥离易变生命周期元字段后取 SHA256 前 12 位（下沉至此以保 SCC = 0）。 */
+export function critiqueTextFingerprint(rawText) {
+  return sha256Text(stripCritiqueMeta(rawText)).slice(0, 12)
 }

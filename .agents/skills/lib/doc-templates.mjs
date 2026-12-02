@@ -310,7 +310,6 @@ export function buildStandardDocContent({
   pruneUnfilled = true,
   noPrune = false,
   docShape = null,
-  planMode = null,
   multiSpec = false,
   caseType = null,
   serializeFm,

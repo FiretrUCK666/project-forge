@@ -643,6 +643,10 @@ export function registerOnboardingCases(cases) {
       try {
         const { dir, bares } = await setupMatrixRepo('norev', 'local-only', { caseType, excludeSkills: ['dev-review'] })
         cleanups.push(dir, ...bares)
+        if (caseType >= 4) {
+          const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+          recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
+        }
         const taskId = `hr-${label.toLowerCase().replace(/[^a-z0-9]/g, '')}`
         const roots = await resolveRepoRoots(dir)
         const s = await handleStart({

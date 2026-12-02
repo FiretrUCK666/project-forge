@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, printNextStep, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlock } from '../../lib/cli-envelope.mjs'
 import { FEATURE_MAP_REL } from '../../lib/feature-map.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
 import { parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
@@ -159,8 +160,34 @@ export async function handleFinalize(opts, roots) {
     })
   }
 
-  const planningCheck = validatePlanningReadyForFinalize({ implRoot, ledger, taskId, specRel, todoRel, prdRel })
+  const effectiveBase = await resolveEffectiveBaseSha(implRoot, ledger, { gitCommonDir: roots.gitDir })
+  const finDiff = effectiveBase
+    ? (currentHead && currentHead === effectiveBase ? { ok: true, entries: [], diffText: '' } : await gitDiffRawEntriesAndText(implRoot, `${effectiveBase}..HEAD`))
+    : null
+  const finDiffEntries = finDiff?.ok ? finDiff.entries : undefined
+  const changed = await collectFinalizeChangedFiles(implRoot, ledger, stZ.entries, roots.gitDir, currentHead, finDiffEntries)
+
+  if (ledger.planBootstrap === true) {
+    const codePollution = changed.filter((f) => f && !/^docs\//.test(posixPath(f)))
+    if (codePollution.length > 0) {
+      return emitBlockedOutput({
+        opts,
+        code: 'BLOCKED_PLAN_ONLY_CONTAMINATED_DIFF',
+        reason: `BLOCKED_PLAN_ONLY_CONTAMINATED_DIFF: 任务 ${taskId} 经 --allow-plan-bootstrap 锁定为 plan-only，严禁携带非文档代码改动（${codePollution.slice(0, 6).join(', ')}）或静默转正 impl；请完成规划审批后另建实施位。`,
+        exitCode: EXIT.FACT,
+        extra: { taskId, codePollution },
+      })
+    }
+  }
+
+  const planningCheck = validatePlanningReadyForFinalize({ implRoot, mainRoot: roots.mainRoot, ledger, taskId, specRel, todoRel, prdRel, changedFiles: changed })
   if (planningCheck.blocked) {
+    if (planningCheck.exitCode === EXIT.HUMAN || planningCheck.reviewPacket) {
+      return emitBlock(planningCheck.code || 'BLOCKED_HUMAN_APPROVAL_REQUIRED', {
+        opts, reason: planningCheck.message, waiting: true, reviewPacket: planningCheck.reviewPacket ?? null,
+        extra: { taskId, reasons: planningCheck.reasons, checked: planningCheck.checked }, repoRoot: roots.mainRoot,
+      })
+    }
     return emitBlockedOutput({ opts, code: planningCheck.code ?? 'BLOCKED_PLAN_NOT_READY', reason: planningCheck.message, exitCode: planningCheck.exitCode ?? EXIT.FACT, extra: planningCheck })
   }
 
@@ -201,12 +228,6 @@ export async function handleFinalize(opts, roots) {
     }
   }
 
-  const effectiveBase = await resolveEffectiveBaseSha(implRoot, ledger, { gitCommonDir: roots.gitDir })
-  const finDiff = effectiveBase
-    ? (currentHead && currentHead === effectiveBase ? { ok: true, entries: [], diffText: '' } : await gitDiffRawEntriesAndText(implRoot, `${effectiveBase}..HEAD`))
-    : null
-  const finDiffEntries = finDiff?.ok ? finDiff.entries : undefined
-  const changed = await collectFinalizeChangedFiles(implRoot, ledger, stZ.entries, roots.gitDir, currentHead, finDiffEntries)
   const parity = await checkTddSyncParity(implRoot, changed, ledger, {
     statusEntries: stZ.entries, diffEntries: finDiffEntries, diffText: finDiff?.diffText,
   })
@@ -299,11 +320,6 @@ export async function handleFinalize(opts, roots) {
   }
 
   if (planningCheck.shouldPromotePlanning) promotePlanningInLedgerOnFinalize(ledger, opts)
-  const graduateBootstrapImpl = Boolean(!isPlanBootstrapDocs && ledger.planBootstrap === true)
-  if (graduateBootstrapImpl) {
-    ledger.planBootstrap = false
-    ledger.deliveryKind = 'impl'
-  }
   ledger.finalized = true
   ledger.finalizedHead = currentHead
   ledger.status = 'finalized'
@@ -331,7 +347,6 @@ export async function handleFinalize(opts, roots) {
       } : {}),
       ...(archivedGroup.byKind.todo ? { todoFile: ledger.todoFile, archivedTodoFile: ledger.archivedTodoFile } : {}),
       ...(mergedRenames.length > 0 ? { archivedDocRenames: mergedRenames } : {}),
-      ...(graduateBootstrapImpl ? { planBootstrap: false, deliveryKind: 'impl' } : {}),
       finalized: true,
       finalizedHead: currentHead,
       status: 'finalized',

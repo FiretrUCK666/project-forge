@@ -73,6 +73,7 @@ node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-reject --file "docs
 node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-continue --file "docs/specs/<file>" --reason "<改进方向>"
 node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-override --file "docs/specs/<file>" --human-approved --reason "<裁决理由>"
 node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "docs/specs/<file>"
+node ".agents/skills/dev-plan/scripts/doc-plan.mjs" authorize --auth-scope <doc|master-prd|repo-autonomous|topic-autonomous> [--file "docs/specs/<file>"] --reason "<人类授权原话>"
 node ".agents/skills/dev-plan/scripts/doc-plan.mjs" archive [<slug-or-path>] [--task <id>] [--include-master-prd]
 node ".agents/skills/dev-plan/scripts/doc-plan.mjs" supersede "<oldSpec>" --by "<newSpec>"
 node ".agents/skills/dev-plan/scripts/doc-plan.mjs" list

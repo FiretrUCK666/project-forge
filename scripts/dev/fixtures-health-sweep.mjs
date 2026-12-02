@@ -422,8 +422,8 @@ export function registerHealthSweepCases(cases) {
       const { writeTaskLedger } = await import('../../kit/skills/lib/ledger.mjs')
       writeTaskLedger(dir, { taskId: 'cl-t', status: 'merged', branch: 'feat/cl-t', baseBranch: 'main', role: 'local-only', linkedIssues: [] })
       const noConf = await withQuietIo(() => handleCleanup({ task: 'cl-t', json: true }, roots))
-      if (noConf.res.exitCode !== EXIT.FACT || !noConf.stdout.includes('BLOCKED_CONFIRMATION_REQUIRED')) {
-        return `handleCleanup 缺 --confirm 未阻断：exit=${noConf.res.exitCode} out=${noConf.stdout}`
+      if (noConf.res.exitCode !== EXIT.HUMAN || !noConf.stdout.includes('BLOCKED_CONFIRMATION_REQUIRED')) {
+        return `handleCleanup 缺 --confirm 未按 EXIT.HUMAN(4) 阻断：exit=${noConf.res.exitCode} out=${noConf.stdout}`
       }
       const badHash = await withQuietIo(() => handleCleanup({ task: 'cl-t', confirm: true, 'preview-hash': '00000000', json: true }, roots))
       if (badHash.res.exitCode !== EXIT.FACT || !badHash.stdout.includes('previewHash')) {

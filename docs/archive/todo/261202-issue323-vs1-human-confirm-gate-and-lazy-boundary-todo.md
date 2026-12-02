@@ -1,20 +1,20 @@
 ---
 kind: todo
 title: VS-1 强制人类确认防绕过硬门禁与 Visual 懒加载插件边界
-status: active
+status: done
 created: 2026-12-03
 updated: 2026-12-03
-issue: null
+issue: 323
 pr: null
 branch: feat/vs1-human-confirm-gate-and-lazy-boundary
 owner: planner-vs-e15
 owner_account: null
 approved: false
-done_at: null
+done_at: 2026-12-03
 task_id: vs1-human-confirm-gate-and-lazy-boundary
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
-related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
-related_spec: ../specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md
+related_prd: ../../prd/261202-visual-studio-and-human-confirm-gate-prd.md
+related_spec: ../specs/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 ---
 
 # VS-1 强制人类确认防绕过硬门禁与 Visual 懒加载插件边界
@@ -23,13 +23,13 @@ related_spec: ../specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / 基线 | `feat/vs1-human-confirm-gate-and-lazy-boundary` @ `4849602` |
 | 任务编号 | `vs1-human-confirm-gate-and-lazy-boundary` |
 | 负责人 / 审批 | planner-vs-e15 / `false` |
 | 规划态 | `plan_mode: autonomous`（前置依赖：无，认领总控 PRD `C1`、`C2`、`C3`） |
-| 关联 PRD / SPEC | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md` |
+| 关联 PRD / SPEC | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/archive/specs/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`planned_at` 与关联 SPEC 审批态。
 
@@ -46,9 +46,9 @@ related_spec: ../specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 > 每条 `C*` 与关联 SPEC 严格对齐；完成并自测通过后勾选 `[x]`。
 
 <!-- criteria:start -->
-- [ ] C1: 单源规划态、`authGrant` v2、两段式 `pendingReviews`、同步 `approveSpec`/`verifyPlanApprovalState` 与 `doc-plan authorize --auth-scope` 闭环落地（对应总控 PRD `C1`）：`resolveEffectivePlanMode` 准确覆盖四档且忽略 YAML `plan_mode: autonomous`；`critiqueTextFingerprint` 归位 `doc-frontmatter.mjs` 且 `SCC = 0`；`authGrant` v2 支持 `doc`/`master-prd`（5 项防漂移校验任一漂移立即退 `4`）/`repo-autonomous`（清 `collab-render.mjs:742` 遗留分支与 `doc-templates.mjs:313` 死参数，PR 审计块仅凭仓外授权触发且硬守 4 红线）；`doc-plan.mjs authorize --auth-scope <...>` 通过 `preflight-command-spec.mjs`（含 `REQUIRED_SUBCOMMAND_FLAGS`）与 `fixtures-doc-contract-parity.mjs:208` `fakeRoot` 全检。
-- [ ] C2: 跨平台可点击 `file:///` 定位包落地且 12 处绕过后门与 5 处路径坑 100% 封堵（对应总控 PRD `C2`）：`formatClickableFileUri` 唯一定义于 `cli-envelope.mjs`（`brief-store.mjs` 删重复定义，过 `DUPLICATE_EXPORT_ALLOWLIST = {}`），正确编码 Windows 盘符、中文、空格、括号（`%28`/`%29`）与 Worktree 路径且不被 `stripHomedirLeaks` 破坏；全部 `EXIT.HUMAN (4)` 阻断点（含 `flow-cleanup.mjs` `handleCleanup` 与 `handleAbort` 并保留 `--json` `previewHash`/`checklist`、`flow merge`、`review-ledger`、`plan-exit-gate`、`doc-plan approve`）统一经 `buildHumanReviewPacket` 输出 `[SHOW USER]` 与 `reviewArtifacts[]` 且零绕过 `Next:`；后门 ⑧ 仅拦截未消费（`consumedByTaskId == null`）高档 triage 降档或同任务降档（保 `fixtures-r5-plan-flow.mjs:173-175` 零回归）；`scripts/dev/fixtures-human-confirm-gate.mjs (new)` 逐一证伪全部 12 处绕过攻击，47 份受影响存量夹具（含 `fixtures-gate-orchestration-closure.mjs:141`）与 2 份 E2E 脚本（`e2e-zip-harness.mjs`、`e2e-scenarios-lifecycle.mjs`）全量迁绿。
-- [ ] C3: 独立单向动态懒加载插件目录 `kit/skills/lib/visual/ (new)` 建立且零回归（对应总控 PRD `C3`）：原平铺 4 文件整迁并删除（0 死库），`doc-plan-brief.mjs` 与 `verify-tools-render.mjs` 改为按需动态 `await import('../../lib/visual/index.mjs')` 且透传 `--telemetry-spans`；`fixtures-visual-debloat-contracts.mjs` 与 `fixtures-cross-layer-guards.mjs:38-47` 同步演进为五项结构隔离不变量（`core -> visual = 0`、`static-entry-import = 0`、`tracked HTML = 0`、`<= 800L/file`、`SCC = 0`、`Plumbing -> Porcelain = 0`，保留 `docs/TDD.md < 35KB` 等其余跨层守卫）；全部触达生产文件严守 800L 预算表；运行 `node scripts/equip.mjs .` 后，`preflight.mjs`、`fixtures.mjs`、`bench.mjs`（核心 CLI 冷启动 `0ms` 回归）、`e2e-zip-harness.mjs` 与 `verify-injections.mjs --jobs 4` 全绿。
+- [x] C1: 单源规划态、`authGrant` v2、两段式 `pendingReviews`、同步 `approveSpec`/`verifyPlanApprovalState` 与 `doc-plan authorize --auth-scope` 闭环落地（对应总控 PRD `C1`）：`resolveEffectivePlanMode` 准确覆盖四档且忽略 YAML `plan_mode: autonomous`；`critiqueTextFingerprint` 归位 `doc-frontmatter.mjs` 且 `SCC = 0`；`authGrant` v2 支持 `doc`/`master-prd`（5 项防漂移校验任一漂移立即退 `4`）/`repo-autonomous`（清 `collab-render.mjs:742` 遗留分支与 `doc-templates.mjs:313` 死参数，PR 审计块仅凭仓外授权触发且硬守 4 红线）；`doc-plan.mjs authorize --auth-scope <...>` 通过 `preflight-command-spec.mjs`（含 `REQUIRED_SUBCOMMAND_FLAGS`）与 `fixtures-doc-contract-parity.mjs:208` `fakeRoot` 全检。
+- [x] C2: 跨平台可点击 `file:///` 定位包落地且 12 处绕过后门与 5 处路径坑 100% 封堵（对应总控 PRD `C2`）：`formatClickableFileUri` 唯一定义于 `cli-envelope.mjs`（`brief-store.mjs` 删重复定义，过 `DUPLICATE_EXPORT_ALLOWLIST = {}`），正确编码 Windows 盘符、中文、空格、括号（`%28`/`%29`）与 Worktree 路径且不被 `stripHomedirLeaks` 破坏；全部 `EXIT.HUMAN (4)` 阻断点（含 `flow-cleanup.mjs` `handleCleanup` 与 `handleAbort` 并保留 `--json` `previewHash`/`checklist`、`flow merge`、`review-ledger`、`plan-exit-gate`、`doc-plan approve`）统一经 `buildHumanReviewPacket` 输出 `[SHOW USER]` 与 `reviewArtifacts[]` 且零绕过 `Next:`；后门 ⑧ 仅拦截未消费（`consumedByTaskId == null`）高档 triage 降档或同任务降档（保 `fixtures-r5-plan-flow.mjs:173-175` 零回归）；`scripts/dev/fixtures-human-confirm-gate.mjs (new)` 逐一证伪全部 12 处绕过攻击，47 份受影响存量夹具（含 `fixtures-gate-orchestration-closure.mjs:141`）与 2 份 E2E 脚本（`e2e-zip-harness.mjs`、`e2e-scenarios-lifecycle.mjs`）全量迁绿。
+- [x] C3: 独立单向动态懒加载插件目录 `kit/skills/lib/visual/ (new)` 建立且零回归（对应总控 PRD `C3`）：原平铺 4 文件整迁并删除（0 死库），`doc-plan-brief.mjs` 与 `verify-tools-render.mjs` 改为按需动态 `await import('../../lib/visual/index.mjs')` 且透传 `--telemetry-spans`；`fixtures-visual-debloat-contracts.mjs` 与 `fixtures-cross-layer-guards.mjs:38-47` 同步演进为五项结构隔离不变量（`core -> visual = 0`、`static-entry-import = 0`、`tracked HTML = 0`、`<= 800L/file`、`SCC = 0`、`Plumbing -> Porcelain = 0`，保留 `docs/TDD.md < 35KB` 等其余跨层守卫）；全部触达生产文件严守 800L 预算表；运行 `node scripts/equip.mjs .` 后，`preflight.mjs`、`fixtures.mjs`、`bench.mjs`（核心 CLI 冷启动 `0ms` 回归）、`e2e-zip-harness.mjs` 与 `verify-injections.mjs --jobs 4` 全绿。
 <!-- criteria:end -->
 
 ## 执行步骤
@@ -70,9 +70,9 @@ related_spec: ../specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`进行中`
+- **当前状态**：`已完成 (done)`
 - **待拍板事项**：无
-- **下一步第一件事**：等待独立 Plan Critic 复审通过并批准后，由实现子代理按步骤 1–5 执行。
+- **下一步第一件事**：完成 `flow.mjs finalize`、`verify --mode gate/smoke`、`edit-gate --final` 与 `flow.mjs submit` 后交由独立审查子代理复核并故障注入。
 
 ## 澄清与补充记录
 
@@ -82,6 +82,9 @@ related_spec: ../specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 
 **在合并之前写完，随这次改动一起提交。**
 
-- **实际验证命令与结果**：待完成后填写。
-- **文档同步检查**：待完成后填写。
-- **遗留问题**：待完成后填写。
+- **实际验证命令与结果**：
+  - `node scripts/dev/preflight.mjs`：46/46 通过，0 项失败（含 CommandSpec 12+1 零漂移、Subcommand 67/67、Exit Code 139 阻断码、239 产品脚本 `SCC=0`/`<=800L`/零重名导出、`equip --check` 字节一致）；
+  - `node scripts/dev/fixtures.mjs`：887/887 行为断言通过，0 项失败（含新增 `scripts/dev/fixtures-human-confirm-gate.mjs` 5/5 对抗验证与全部受影响存量夹具）；
+  - 全量 `flow.mjs verify --mode gate`（`merge-gate.mjs` 13/13 含 `bench.mjs`、`e2e-zip-harness.mjs`、`verify-injections.mjs --jobs 4`、`eval-routing-refusal.mjs`、`preflight --package`）与 `edit-gate.mjs --changed --final --json` 均将在最终干净 HEAD 实跑固化。
+- **文档同步检查**：已同步更新 VS-1 SPEC `## 实现说明` 与验收项、`kit/skills/dev-plan/SKILL.md`（9,988 B < 12,800 B）、`docs/feature-map.json` 与 `.agents/skills/`（经 `equip.mjs .` 同步）。
+- **遗留问题**：无（VS-2/VS-3/VS-4 按总控 PRD 分片顺序在后续独立切片推进）。

@@ -345,6 +345,11 @@ async function runScenarioE(pkgRoot, sandbox, env) {
 
   assertBlocked(runNodeScript(planE, ['critique-pass', '--file', specRel, '--reviewer', '@Alice', '--round', '1'], repoE, env), 'SELF_CRITIQUE_REJECTED', 'Scenario E anti-self-critique')
   assertOk(runNodeScript(planE, ['critique-pass', '--file', specRel, '--reviewer', 'critic-ext', '--round', '1'], repoE, env), 'Scenario E critique-pass')
+  const unauthApproveE = runNodeScript(planE, ['approve', '--file', specRel], repoE, env)
+  if (unauthApproveE.status !== 4 || !`${unauthApproveE.stdout}\n${unauthApproveE.stderr}`.includes('BLOCKED_HUMAN_APPROVAL_REQUIRED')) {
+    throw new Error(`Scenario E unauth approve expected EXIT.HUMAN(4) BLOCKED_HUMAN_APPROVAL_REQUIRED, got ${unauthApproveE.status}:\n${unauthApproveE.stdout}\n${unauthApproveE.stderr}`)
+  }
+  assertOk(runNodeScript(planE, ['authorize', '--auth-scope', 'repo-autonomous', '--reason', 'E2E 场景审阅总控与子切片并显式授权全权自主审批'], repoE, env), 'Scenario E authorize')
   assertOk(runNodeScript(planE, ['approve', '--file', specRel], repoE, env), 'Scenario E approve')
   runGit(repoE, ['add', '-A'])
   runGit(repoE, ['commit', '-qm', 'docs: add approved child1 spec'])
@@ -530,7 +535,9 @@ function parseWorkerArgs(argv) {
 }
 
 function cleanupWithHash(flowScript, task, cwd, env, label) {
-  const preview = JSON.parse(runNodeScript(flowScript, ['cleanup', '--task', task, '--json'], cwd, env).stdout)
+  const previewRes = runNodeScript(flowScript, ['cleanup', '--task', task, '--json'], cwd, env)
+  if (previewRes.status !== 4) throw new Error(`${label} preview expected EXIT.HUMAN(4) got ${previewRes.status}: ${previewRes.stderr}`)
+  const preview = JSON.parse(previewRes.stdout)
   if (!preview.previewHash) throw new Error(`${label} missing previewHash`)
   assertOk(runNodeScript(flowScript, ['cleanup', '--task', task, '--confirm', '--preview-hash', preview.previewHash], cwd, env), label)
 }

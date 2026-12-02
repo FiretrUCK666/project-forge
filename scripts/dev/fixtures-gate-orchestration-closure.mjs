@@ -138,9 +138,11 @@ export function registerGateOrchestrationClosureCases(cases) {
       'README.md': '# sb\n',
       'src/a/one.mjs': 'export const a = 1\n',
       'src/b/two.mjs': 'export const b = 2\n',
-      'docs/specs/261129-sb-approved-spec.md': '---\nkind: spec\ntitle: SB Approved\nstatus: approved\napproved: true\ntask_id: sb-needs\n---\n# SPEC\n',
+      'docs/specs/261129-sb-approved-spec.md': '---\nkind: spec\ntitle: SB Approved\nstatus: approved\napproved: true\nplan_critique: passed\ntask_id: sb-needs\n---\n# SPEC\n',
     })
     gitInit(dir, { branch: 'main' })
+    const { recordAuthGrant: grantGoc } = await import('../../kit/skills/lib/doc-approval.mjs')
+    grantGoc(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 GOC-C2 沙箱晋升测试仓级常规审批权限' })
     try {
       const roots = await resolveRepoRoots(dir)
       const headSha = gitSync(dir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()

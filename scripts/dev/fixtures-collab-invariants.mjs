@@ -638,6 +638,8 @@ export function registerCollabInvariantsCases(cases) {
     gitInit(dir, { branch: 'main' })
     gitSync(dir, ['config', 'user.name', 'Dev'])
     gitSync(dir, ['config', 'user.email', 'dev@local.dev'])
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 E3 全链路回归测试仓级常规方案审批权限' })
     const extDir = join(tmpdir(), `pf-e3-c6-${process.pid}-${Date.now()}`)
     mkdirSync(extDir, { recursive: true })
     const extPng = join(extDir, 'e3-c6-proof.png')

@@ -35,16 +35,17 @@ export function registerCrossLayerGuardsCases(cases) {
     if (equipL >= 795) return `scripts/equip.mjs 行数超标：${equipL} >= 795`
     if (govStateL >= 795) return `govern-state.mjs 行数超标：${govStateL} >= 795`
 
-    const visualFiles = readdirSync(join(SKILL_ROOT, 'kit', 'skills', 'lib'))
+    const flatVisual = readdirSync(join(SKILL_ROOT, 'kit', 'skills', 'lib'))
       .filter((f) => f.startsWith('visual-') && f.endsWith('.mjs')).sort()
-    if (visualFiles.length > 5 || visualFiles.length === 0) return `visual-*.mjs 数量应为 1..5，实际 ${visualFiles.length}: ${visualFiles.join(', ')}`
-    let totalVisualLines = 0
-    for (const vf of visualFiles) {
-      const vl = countL(`kit/skills/lib/${vf}`)
-      totalVisualLines += vl
-      if (vl >= 740) return `${vf} 行数超 740L 预算：${vl}`
+    if (flatVisual.length > 0) return `kit/skills/lib/ 仍残留平铺 visual-*.mjs：${flatVisual.join(', ')}`
+    const visualDir = join(SKILL_ROOT, 'kit', 'skills', 'lib', 'visual')
+    if (!existsSync(visualDir)) return '缺少独立视觉隔离目录 kit/skills/lib/visual/'
+    const visualMods = readdirSync(visualDir).filter((f) => f.endsWith('.mjs')).sort()
+    if (visualMods.length === 0) return 'kit/skills/lib/visual/ 无模块'
+    for (const vf of visualMods) {
+      const vl = countL(`kit/skills/lib/visual/${vf}`)
+      if (vl > 800) return `kit/skills/lib/visual/${vf} 行数超 800L 硬上限：${vl}`
     }
-    if (totalVisualLines > 1800) return `visual-*.mjs 总行数超 1800L 预算：${totalVisualLines}`
 
     const tddBytes = Buffer.byteLength(readFileSync(join(SKILL_ROOT, 'docs', 'TDD.md'), 'utf8'), 'utf8')
     if (tddBytes >= 35 * 1024) return `docs/TDD.md 超出 35KB 瘦身目标：${tddBytes}B`

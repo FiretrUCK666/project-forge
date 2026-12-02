@@ -119,6 +119,8 @@ export function registerParallelDispatchCases(cases) {
   cases.push(['C1：规划隔离 --planning 与 doc-plan init --worktree 落于独立工作树，过审后同 worktree 转正且未过审常规 start 阻断', async () => {
     const dir = makeRichGitRepo()
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const roots = await resolveRepoRoots(dir)
       // 1) flow start --planning 允许在无 SPEC 时建规划工作树
       const stPlan = await captureIo(() => handleStart({
@@ -233,6 +235,8 @@ export function registerParallelDispatchCases(cases) {
   cases.push(['C3：账本态 planCritique、严格白名单 SHA 校验、warnings 输出与停损后允许继续重写复核', async () => {
     const dir = makeRichGitRepo()
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const roots = await resolveRepoRoots(dir)
       await captureIo(() => handleStart({ task: 'c3-t', slug: 'c3-t', case: '4', planning: true, implementer: 'dev-a', json: true }, roots))
       const wt = join(dir, '.worktrees', 'impl-c3-t')
@@ -488,6 +492,8 @@ export function registerParallelDispatchCases(cases) {
         taskId: 'c7-t', issue: 120, status: 'approved', approved: true, critique: 'passed',
       }))
       gitCommitFast(dir, 'docs: add c7 spec', { files: [specRel], name: 'p', email: 'p@example.com' })
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const roots = await resolveRepoRoots(dir)
       const st = await captureIo(() => handleStart({
         task: 'c7-t', slug: 'c7-t', case: '4', spec: specRel, implementer: 'dev-a', json: true,

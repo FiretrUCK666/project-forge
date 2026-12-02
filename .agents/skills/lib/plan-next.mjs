@@ -14,10 +14,11 @@ import { summarizeTargetEntropy } from './entropy-signals.mjs'
 import { gitStatusPorcelainZ, posixPath } from './git.mjs'
 import { readTaskLedger, sanitizeTaskId } from './ledger.mjs'
 import { evaluateMutability } from './mutability.mjs'
-import { analyzePendingDecisions, normalizePlanMode } from './pending-decisions.mjs'
+import { analyzePendingDecisions, resolveEffectivePlanMode } from './pending-decisions.mjs'
 import { resolveCritiqueReadiness } from './plan-exit-gate.mjs'
 import { TERMINAL_DOC_STATUSES, indexPlanDocs, isPlanDocApproved, resolveExplicitDoc, resolveLinkedPlanGraph } from './plan-index.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
+import { resolveRepoAdapter } from './repo-adapter.mjs'
 import { readPreInitState } from './session-state.mjs'
 import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
@@ -197,7 +198,15 @@ export async function evaluatePlanNextState({
   const relDoc = selectedDoc.rel
   const effTask = resolvedTaskId ?? (selectedDoc.data?.task_id ? sanitizeTaskId(selectedDoc.data.task_id) : null)
   const docLedger = activeLedger ?? (effTask ? readTaskLedger(effMain, effTask) : null)
-  const docPlanMode = normalizePlanMode(selectedDoc.data?.plan_mode) || 'autonomous'
+  const docPlanMode = resolveEffectivePlanMode({
+    kind: selectedDoc.kind,
+    tier: selectedDoc.data?.tier ?? null,
+    caseType: selectedDoc.data?.case ?? selectedDoc.data?.case_type ?? null,
+    doorType: selectedDoc.data?.door_type ?? null,
+    multiSpec: selectedDoc.data?.multi_spec === true,
+    adapter: resolveRepoAdapter(effMain),
+    docText: selectedDoc.text,
+  })
   const interruptedWorktree = await inspectWorktreeInterruption({ mainRoot: effMain, selectedDoc, taskId: effTask, ledger: docLedger })
   const docScopePaths = [...(Array.isArray(selectedDoc.data?.scope_files) ? selectedDoc.data.scope_files : []), ...extractDocPaths(selectedDoc.text), ...(preInit?.anchors ?? [])]
   const contextBrief = buildContextBrief(selectedDoc.root || repoRoot || effMain, { paths: docScopePaths, keywords: [effTask, selectedDoc.data?.title, preInit?.topic].filter(Boolean), excludeFiles: [relDoc, 'AGENTS.md'] })
@@ -221,7 +230,7 @@ export async function evaluatePlanNextState({
   const nextRound = rounds.reduce((m, r) => Math.max(m, Number(r?.round) || 0), 0) + 1
   const excludedReviewers = collectExcludedReviewers(rounds, selectedDoc.data?.owner)
   const currentSha = critiqueTextFingerprint(selectedDoc.text)
-  const readiness = resolveCritiqueReadiness({ rel: relDoc, kind: selectedDoc.kind, docType: selectedDoc.kind, text: selectedDoc.text, data: selectedDoc.data, ledgerEntry: critiqueEntry })
+  const readiness = resolveCritiqueReadiness({ rel: relDoc, kind: selectedDoc.kind, docType: selectedDoc.kind, text: selectedDoc.text, data: selectedDoc.data, ledgerEntry: critiqueEntry, repoRoot: selectedDoc.root })
   const auditErrors = ((typeof auditDocFn === 'function' ? auditDocFn({ repoRoot: selectedDoc.root, file: relDoc }) : null)?.errors ?? []).filter((e) => e.code !== 'BLOCKED_PENDING_DECISIONS')
   const continueActive = Boolean(critiqueEntry?.continued?.active)
   const continueFromSha = critiqueEntry?.continued?.fromSha ?? critiqueEntry?.continued?.sha ?? null

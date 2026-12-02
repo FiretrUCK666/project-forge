@@ -89,6 +89,53 @@ export function resolveDocPlanMode({ kind = null, tier = null, caseType = null, 
   return deriveDefaultPlanMode({ kind, tier, caseType, doorType })
 }
 
+const EXPLICIT_ONE_WAY_DOC_RE = /(?:^|\n)[^\n]*门型[^\n]*[:：]\s*`?one-way`?(?=\s|$|[；;，,。])/i
+
+/**
+ * 单源有效规划态推导（永不信任 Frontmatter `plan_mode: autonomous` 绕过交互门禁）：
+ * - Case 1/2（无规划文档）-> `'not-applicable'`
+ * - Case 3 独立 `two-way` L2 Todo -> `'autonomous'`（除非 `one-way`、`platform-oob` 或显式 `interactive`）
+ * - Case 4 / L3 / SPEC / PRD（含 `multi_spec`）/ `one-way` / Case 5 (`tdd`) / `platform-oob` -> `'interactive'`
+ */
+export function resolveEffectivePlanMode({
+  kind = null,
+  tier = null,
+  caseType = null,
+  doorType = null,
+  multiSpec = false,
+  adapter = null,
+  explicit = null,
+  docText = '',
+} = {}) {
+  const kindNorm = typeof kind === 'string' ? kind.trim().toLowerCase() : ''
+  const tierNorm = typeof tier === 'string' ? tier.trim().toUpperCase() : ''
+  const door = typeof doorType === 'string' ? doorType.trim().toLowerCase() : ''
+  const num = Number(caseType)
+  const exp = normalizePlanMode(explicit)
+  const rawText = String(docText ?? '')
+  const docOneWay = !door && Boolean(rawText) && EXPLICIT_ONE_WAY_DOC_RE.test(rawText) && !/two-way\s*\|\s*one-way/i.test(rawText)
+
+  if (num === 5 || kindNorm === 'tdd') return 'interactive'
+  if (Number.isInteger(num) && (num === 1 || num === 2) && kindNorm !== 'prd' && kindNorm !== 'spec') {
+    return 'not-applicable'
+  }
+  if (
+    door === 'one-way'
+    || docOneWay
+    || adapter?.authority?.mode === 'platform-oob'
+    || kindNorm === 'prd'
+    || Boolean(multiSpec)
+    || kindNorm === 'spec'
+    || tierNorm === 'L3'
+    || tierNorm === 'L4'
+    || (Number.isInteger(num) && num >= 4)
+    || exp === 'interactive'
+  ) {
+    return 'interactive'
+  }
+  return 'autonomous'
+}
+
 /**
  * Frontmatter 里的 `plan_mode` 枚举校验。
  *

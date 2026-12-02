@@ -85,6 +85,8 @@ export function registerConvS1MergeCases(cases) {
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@m827.test', origin: 'https://github.com/acme/m827.git' })
     gitSync(dir, ['remote', 'set-url', '--push', 'origin', bare.replace(/\\/g, '/')])
     gitSync(dir, ['push', '-u', 'origin', 'main'])
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 S1Merge 测试仓级常规方案自动审批权限' })
 
     const labels = new Map([
       [20, new Set(['planning', 'in-progress', 'in-review', 'changes-requested', 'needs-human-decision', 'feature'])],

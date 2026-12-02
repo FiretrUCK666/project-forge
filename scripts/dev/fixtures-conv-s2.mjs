@@ -49,6 +49,8 @@ export function registerConvS2Cases(cases) {
       'docs/TDD.md': '# TDD\n\n- `src/auth.mjs`\n',
     })
     gitInit(dir, { branch: 'main', name: 'dev', email: 'dev@conv.test' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 ConvS2-C6 测试仓级常规方案审批权限' })
     try {
       const roots = await resolveRepoRoots(dir)
       const statePath = resolveSessionStatePath(dir)
@@ -147,6 +149,8 @@ export function registerConvS2Cases(cases) {
       'docs/TDD.md': '# TDD\n\n- `src/mod-a.mjs`\n- `src/mod-b.mjs`\n',
     })
     gitInit(dir, { branch: 'main', name: 'dev', email: 'dev@conv.test' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 ConvS2-C6 测试仓级常规方案审批权限' })
     try {
       const roots = await resolveRepoRoots(dir)
 
@@ -260,6 +264,8 @@ export function registerConvS2Cases(cases) {
       'src/b.mjs': 'export const b = 2\n',
     })
     gitInit(dir, { branch: 'main', name: 'dev', email: 'dev@conv.test' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 ConvS2-C6 测试仓级常规方案审批权限' })
     try {
       const roots = await resolveRepoRoots(dir)
 

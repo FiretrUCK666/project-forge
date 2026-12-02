@@ -222,6 +222,8 @@ export function registerIssueBindingCases(cases) {
     })
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
     gitSync(dir, ['remote', 'add', 'origin', 'https://github.com/acme/demo.git'])
+    const { recordAuthGrant: grantIb } = await import('../../kit/skills/lib/doc-approval.mjs')
+    grantIb(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予工单绑定与作者分离测试仓级常规审批权限' })
     try {
       const gh = makeMockGh(300)
       const roots = await resolveRepoRoots(dir)
@@ -353,6 +355,8 @@ export function registerIssueBindingCases(cases) {
     })
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
     gitSync(dir, ['remote', 'add', 'origin', 'https://github.com/acme/demo.git'])
+    const { recordAuthGrant: grantIb } = await import('../../kit/skills/lib/doc-approval.mjs')
+    grantIb(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予工单绑定与作者分离测试仓级常规审批权限' })
     try {
       const gh = makeMockGh(400)
       const roots = await resolveRepoRoots(dir)

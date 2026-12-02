@@ -54,6 +54,7 @@ export const SUBCOMMAND_META = Object.freeze({
       entry('critique-reject', true),
       entry('critique-continue', true),
       entry('critique-override', true),
+      entry('authorize', true),
       entry('approve', true),
       entry('archive', true),
       entry('supersede', true),

@@ -342,10 +342,11 @@ cases.push(['Tier 2 review 槽同步防空 Diff、changes 清零 reviewPassedHea
     const { handleRecord, handleOverride } = await import('../../kit/skills/dev-review/scripts/review-ledger.mjs')
     const roots = await resolveRepoRoots(dir)
 
-    const t2Init = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['init', '--kind', 'todo', '--slug', 't2-feat', '--title', 'T2 Feature', '--owner', 'planner', '--in-place'], { cwd: dir })
+    const t2Init = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['init', '--kind', 'todo', '--slug', 't2-feat', '--title', 'T2 Feature', '--owner', 'planner', '--in-place', '--json'], { cwd: dir })
     if (t2Init.status !== 0) return `t2 doc-plan init 失败：${t2Init.stderr}`
+    const t2TodoFile = JSON.parse(t2Init.stdout).file
     gitCommitFast(dir, 'docs: t2 todo')
-    const stT2 = await handleStart({ task: 't-t2', case: '3', slug: 't2-feat', implementer: 'alice', 'allow-plan-bootstrap': true }, roots)
+    const stT2 = await handleStart({ task: 't-t2', case: '3', slug: 't2-feat', todo: t2TodoFile, implementer: 'alice' }, roots)
     if (stT2.exitCode !== 0) return `t-t2 start 失败：${stT2.exitCode}`
     await handleClaim({ task: 't-t2', agent: 'alice' }, roots)
     await seedExploredFor(dir, 't-t2')
@@ -562,7 +563,7 @@ cases.push(['全链路 URL 直传、finalize 实现说明拦截、submit 零脏�
     if (dpBad.status === 0) return 'doc-plan --issue 误放行了 PR URL'
 
     const stPrPos = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [
-      'start', 'https://github.com/acme/demo/pull/88', '--pr-ref', 'HEAD', '--no-issue', '--reason', '复用已有PR88验证URL位置参数', '--json',
+      'start', 'https://github.com/acme/demo/pull/88', '--case', '2', '--pr-ref', 'HEAD', '--no-issue', '--reason', '复用已有PR88验证URL位置参数', '--json',
     ], { cwd: urlDir })
     if (stPrPos.status !== 0 || JSON.parse(stPrPos.stdout).prNumber !== 88) {
       return `flow start 位置 PR URL 失败：${stPrPos.stdout} ${stPrPos.stderr}`
@@ -610,6 +611,8 @@ cases.push(['全链路 URL 直传、finalize 实现说明拦截、submit 零脏�
       .replace(/^approved: false$/m, 'approved: true')
       .replace(/^plan_critique: pending$/m, 'plan_critique: passed'))
     gitCommitFast(urlDir, 'spec todo', { files: [spRel] })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(urlDir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
     const stNote = await startUrl({ task: 'note-case', slug: 'note-case', case: '4', spec: spRel, implementer: 'url-dev', 'no-issue': true, reason: '回归夹具聚焦 finalize 实现说明拦截' }, urlRoots)
     if (stNote.exitCode !== 0) return `note-case start 失败：${stNote.exitCode}`
     await claimUrl({ task: 'note-case', agent: 'url-dev' }, urlRoots)
@@ -680,6 +683,7 @@ cases.push(['doc-plan approve 移交 flow start 与静态回归（mergeAuthority
       .replace(/^- \[ \] C1:.*$/m, '- [x] C1: `src/app.mjs` verified')
       .replace(/^- \[ \] C2:.*$/m, '- [x] C2: `src/app.mjs` verified'))
     await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['critique-pass', '--file', apRel, '--reviewer', 'critic-next'], { cwd: apDir })
+    await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['authorize', '--auth-scope', 'doc', '--file', apRel, '--reason', '维护者审阅规格书并批准进入实现阶段'], { cwd: apDir })
     const apRes = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', apRel, '--json'], { cwd: apDir })
     const apJson = apRes.status === 0 ? JSON.parse(apRes.stdout) : null
     if (!apJson?.nextStep?.includes('flow.mjs" start') || !apJson?.nextStep?.includes('--issue 55')) {

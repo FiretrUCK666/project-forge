@@ -1,21 +1,22 @@
 /**
- * visual-brief-store.mjs —— 仓外 Visual Brief sidecar 读写、原型附件暂存、提示格式化与过期清理。
+ * visual/brief-store.mjs —— 仓外 Visual Brief sidecar 读写、原型附件暂存、提示格式化与过期清理。
  *
  * 严格零第三方依赖（仅 Node 18+ 内置模块），零仓内写入。
  */
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
-import { parseDocFilename, parseDocFrontmatter } from './doc-frontmatter.mjs'
-import { EXIT } from './exit-codes.mjs'
-import { stripHomedirLeaks } from './git-core.mjs'
-import { resolveCommonGitDir } from './git-fast.mjs'
-import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLockSync, writeJsonAtomic } from './git.mjs'
-import { TERMINAL_DOC_STATUSES, TERMINAL_TASK_STATUSES, listTaskLedgers } from './ledger.mjs'
-import { indexPlanDocs } from './plan-index.mjs'
-import { readSessionState } from './session-state.mjs'
+import { formatClickableFileUri } from '../cli-envelope.mjs'
+import { parseDocFilename, parseDocFrontmatter } from '../doc-frontmatter.mjs'
+import { EXIT } from '../exit-codes.mjs'
+import { stripHomedirLeaks } from '../git-core.mjs'
+import { resolveCommonGitDir } from '../git-fast.mjs'
+import { posixPath, readJsonSafe, readTextSafe, resolveFlowStateRoot, sha256Text, withFileLockSync, writeJsonAtomic } from '../git.mjs'
+import { TERMINAL_DOC_STATUSES, TERMINAL_TASK_STATUSES, listTaskLedgers } from '../ledger.mjs'
+import { indexPlanDocs } from '../plan-index.mjs'
+import { readSessionState } from '../session-state.mjs'
 
 export const BRIEF_SCHEMA_VERSION = 1
 export const MAX_PROTOTYPE_FILE_BYTES = 512 * 1024
@@ -106,9 +107,7 @@ export function resolveEffectiveWorkRoot({ mainRoot, workRoot = null, ledger = n
   return workRoot ? resolve(String(workRoot)) : effMain
 }
 
-export function formatClickableFileUri(absPath) {
-  return pathToFileURL(resolve(String(absPath || ''))).href
-}
+export { formatClickableFileUri }
 
 export { stripHomedirLeaks }
 

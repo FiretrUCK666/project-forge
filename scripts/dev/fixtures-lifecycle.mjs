@@ -73,6 +73,8 @@ export function registerLifecycleCases(cases) {
     try {
       gitInit(dir)
       gitCommitFast(dir, 'init')
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
 
       // 造一个挂 Issue 的任务：认领那一格才会出现
       const start = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [

@@ -5,12 +5,15 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块），由 workflow-policy.mjs 重导出。
  */
 
+import { readPlanCritiqueEntrySync } from './critique-rounds.mjs'
+import { verifyPlanApprovalState } from './doc-approval.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { buildMultiTaskWavePlan, buildSliceGraph, collectPlanDocs, scanUnstartedReadySlices } from './doc-slice-graph.mjs'
 import { posixPath } from './git-core.mjs'
 import { TERMINAL_DOC_STATUSES, classifyTaskLiveness, nextReviewRound } from './ledger.mjs'
 import { evaluateMutability } from './mutability.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
+import { resolveRepoAdapter } from './repo-adapter.mjs'
 import { collectTaskDeclaredScope } from './sandbox-scope.mjs'
 import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
@@ -425,14 +428,19 @@ export function evaluateNextState({
         if (repoRoot) {
           try {
             const specNorm = t.specFile ? posixPath(t.specFile) : ''
+            const adapter = resolveRepoAdapter(repoRoot)
             const docs = indexPlanDocs(repoRoot, { includeArchive: false, includeWorktrees: true })
             approvedSpec = docs.some((d) => {
               if (d.kind !== 'spec') return false
-              const st = String(d.data?.status ?? '').trim().toLowerCase()
-              if (d.data?.approved !== true && st !== 'approved') return false
-              if (specNorm && posixPath(d.rel) === specNorm) return true
-              if (t.taskId && String(d.data?.task_id ?? '') === String(t.taskId)) return true
-              return Boolean(t.slug && d.slug === t.slug)
+              const matched = (specNorm && posixPath(d.rel) === specNorm)
+                || (t.taskId && String(d.data?.task_id ?? '') === String(t.taskId))
+                || Boolean(t.slug && d.slug === t.slug)
+              if (!matched) return false
+              const { entry } = readPlanCritiqueEntrySync({ repoRoot: d.root || repoRoot, mainRoot: repoRoot, taskId: t.taskId, fmData: d.data, relDoc: d.rel })
+              return verifyPlanApprovalState({
+                mainRoot: repoRoot, docRoot: d.root || repoRoot, docRel: d.rel,
+                docText: d.text, fmData: d.data, docKind: 'spec', taskId: t.taskId, adapter, ledgerEntry: entry,
+              }).ok
             })
           } catch { /* ignore plan index fallback */ }
         }

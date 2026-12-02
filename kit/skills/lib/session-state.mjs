@@ -357,7 +357,8 @@ export function findBlockingTriageDowngrade(sess, { taskId = null, slug = null, 
     const callerHasIdentity = Boolean(cleanTask || cleanSlug || cleanTopic)
     const fpDistinct = Boolean(fp && rec.fingerprint && fp !== rec.fingerprint)
     const unconsumedFresh = !recConsumed && !recTask && !recSlug && !recTopic && !callerHasIdentity && !fpDistinct
-    if (!idMatched && !fpMatched && !unconsumedFresh) continue
+    const unconsumedHighCase = !recConsumed && Number(rec.caseType) >= 4
+    if (!idMatched && !fpMatched && !unconsumedFresh && !unconsumedHighCase) continue
     const chk = checkTriageDowngrade({ previousCase: rec.caseType, nextCase, reason })
     if (!chk.ok) return chk
   }

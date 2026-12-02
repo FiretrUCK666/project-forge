@@ -7,6 +7,7 @@
 import { existsSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
+import { verifyAuthGrant } from './doc-approval.mjs'
 import { EXIT } from './exit-codes.mjs'
 import {
   DOC_FRONTMATTER_KEY_ORDER, docIsoDate, parseDocFilename,
@@ -15,7 +16,7 @@ import {
 import { posixPath, readTextSafe, writeAtomic } from './git.mjs'
 import { scanLines } from './markdown-scan.mjs'
 import { evaluateMutability } from './mutability.mjs'
-import { DECIDED_RE, RISK_NON_DECISION_HEADING_RE } from './pending-decisions.mjs'
+import { DECIDED_RE, resolveEffectivePlanMode, RISK_NON_DECISION_HEADING_RE } from './pending-decisions.mjs'
 import { resolveExplicitDoc } from './plan-index.mjs'
 import { resolveRepoAdapter } from './repo-adapter.mjs'
 
@@ -336,10 +337,26 @@ export function clarifyDoc({
     )
   }
   const adapter = mainRoot ? resolveRepoAdapter(mainRoot) : null
-  const legacyMode = String(fmCheck.data?.plan_mode ?? '').trim().toLowerCase()
   const isOneWayDoc = /(?:^|\n)[^\n]*门型[^\n]*[:：]\s*`?one-way`?(?=\s|$|[；;，,。])/i.test(norm) && !/two-way\s*\|\s*one-way/i.test(norm)
-  const requiresUserClarify = legacyMode === 'interactive'
-    || (!legacyMode && (adapter?.authority?.mode === 'platform-oob' || isOneWayDoc))
+  const effMode = resolveEffectivePlanMode({
+    kind: docKind,
+    tier: fmCheck.data?.tier ?? null,
+    caseType: fmCheck.data?.case ?? fmCheck.data?.case_type ?? null,
+    doorType: isOneWayDoc ? 'one-way' : 'two-way',
+    multiSpec: fmCheck.data?.multi_spec === true,
+    adapter,
+    docText: norm,
+  })
+  let requiresUserClarify = effMode === 'interactive'
+  if (requiresUserClarify && mainRoot && !isOneWayDoc && docKind !== 'tdd' && fmCheck.data?.conflicts_tdd !== true && adapter?.authority?.mode !== 'platform-oob') {
+    const autoChk = verifyAuthGrant(mainRoot, {
+      docRel: relFile, docKind, docText: norm, fmData: fmCheck.data, docRoot: repoRoot,
+      taskId: fmCheck.data?.task_id ?? null, adapter,
+    })
+    if (autoChk.ok && (autoChk.scope === 'repo-autonomous' || autoChk.scope === 'topic-autonomous')) {
+      requiresUserClarify = false
+    }
+  }
   if (requiresUserClarify) {
     const actor = String(explicitBy ?? '').trim().toLowerCase()
     if (actor !== 'user') {

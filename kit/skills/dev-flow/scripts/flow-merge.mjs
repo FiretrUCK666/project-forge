@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
+import { buildHumanReviewPacket, emitBlock } from '../../lib/cli-envelope.mjs'
 import { buildEscalatedResolvedComment } from '../../lib/doc-comments.mjs'
 import { buildMergeComments, formatAttribution } from '../../lib/docs.mjs'
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
@@ -386,59 +387,38 @@ export async function assertPreMergeGates({
   }
 
   const profile = preProfile ?? parseAgentsProfile(mainRoot)
-  const sharedDiffEntries = diffNsRes?.ok ? diffNsRes.entries : undefined
-  const [gateFindings] = await Promise.all([
-    detectGateWeakening(implRoot, effectiveBase, ledger.baseBranch, { headSha: currentHead, nameStatusEntries: sharedDiffEntries }),
-  ])
-  const snap = await collectTaskRuntimeSnapshot({
-    mainRoot, gitDir, ledger, profile, evaluateNext: false, gateFindingsOverride: gateFindings,
-  })
-  const changed = snap.changedFiles
-  const hasDevReview = snap.hasDevReview
-  const policy = snap.policy
-  const evidence = snap.evidence
-  const evCheck = snap.evidenceValidation
+  const gateFindings = await detectGateWeakening(implRoot, effectiveBase, ledger.baseBranch, { headSha: currentHead, nameStatusEntries: diffNsRes?.ok ? diffNsRes.entries : undefined })
+  const snap = await collectTaskRuntimeSnapshot({ mainRoot, gitDir, ledger, profile, evaluateNext: false, gateFindingsOverride: gateFindings })
+  const { changedFiles: changed, hasDevReview, policy, evidence, evidenceValidation: evCheck } = snap
   if (!evCheck.ok) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: evCheck.code, reason: evCheck.reason, policy }, null, 2)}\n`)
     process.stderr.write(`${evCheck.code}: ${evCheck.reason}\n`)
     return { ok: false, exitCode: evCheck.exitCode ?? EXIT.FACT, code: evCheck.code }
   }
-
   const highRiskHits = changed.filter((f) => profile.highRisk.some((pat) => matchGlob(f, pat)))
   const rounds = ledger.rounds ?? []
   const lastRound = rounds.length > 0 ? rounds[rounds.length - 1] : null
   const effectiveReviewer = lastRound?.reviewerId ?? ledger.reviewerId ?? ledger.lastReview?.reviewerId
+  const emitMergeHumanBlock = (code, reason, extra = {}) => {
+    const artifacts = [ledger.specFile, ledger.archivedSpecFile, ledger.todoFile, ledger.archivedTodoFile].filter(Boolean).slice(0, 3).map((p) => ({ label: p, path: p, kind: 'plan-doc' }))
+    const reviewPacket = buildHumanReviewPacket({ title: `等待人类裁决合并：${taskId}`, reason, artifacts, workRoot: implRoot, mainRoot, promptLines: ['请人工核查上述阻断原因与相关变更，由人类明确裁决后再执行合并；代理严禁自行附加 --human-approved 重试。'] })
+    return { ok: false, exitCode: emitBlock(code, { opts, reason, waiting: true, reviewPacket, extra: { taskId, ...extra }, repoRoot: mainRoot }).exitCode, code }
+  }
   if (gateFindings.length > 0 && !opts['human-approved']) {
     const doorInfo = classifyDoorType({ changedFiles: changed, highRisk: profile.highRisk, gateWeakened: true })
     const summary = gateFindings.map((f) => `[${f.type}] ${f.file}: ${f.detail}`).join('; ')
-    const gateNext = [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId} --human-approved` }]
-    if (opts.json) {
-      process.stdout.write(`${JSON.stringify(withNextSteps({
-        ok: false, blocked: true, code: 'BLOCKED_GATE_WEAKENING', doorType: doorInfo.doorType, findings: gateFindings,
-        nextStep: '请向人类报告上述门禁弱化发现，获准后再附 --human-approved 重试 merge',
-      }, gateNext, { repoRoot: mainRoot }), null, 2)}\n`)
-    } else {
-      process.stderr.write(`BLOCKED_GATE_WEAKENING (one-way door): 检测到门禁弱化改动，须人类确认：${summary}\n`)
-      printNextStep(gateNext, { repoRoot: mainRoot })
-    }
-    return { ok: false, exitCode: EXIT.HUMAN, code: 'BLOCKED_GATE_WEAKENING' }
+    return emitMergeHumanBlock('BLOCKED_GATE_WEAKENING', `检测到门禁弱化改动 (one-way door)，须人类确认：${summary}`, { doorType: doorInfo.doorType, findings: gateFindings })
   }
 
   const stopLossActive = Boolean(ledger.lastReview?.stopLossTriggered || lastRound?.stopLossTriggered)
   const humanApprovedUnlock = Boolean(opts['human-approved'] || ledger.humanApprovedStopLoss)
   if (stopLossActive && !humanApprovedUnlock) {
-    return emitBlockedOutput({ opts, code: 'BLOCKED_STOP_LOSS_ESCALATE', reason: '独立审查已触发停损升级（STOP_LOSS_ESCALATE），须人类裁决后带 --human-approved --reason "..." 放行。', exitCode: EXIT.HUMAN })
+    return emitMergeHumanBlock('BLOCKED_STOP_LOSS_ESCALATE', '独立审查已触发停损升级（STOP_LOSS_ESCALATE），须人类裁决放行。', { stopLoss: true })
   }
   if (stopLossActive && opts['human-approved']) {
-    // 解锁停损是放行点里最重的一个：它让「连续两轮同一阻塞项」或「三轮未收口」的结论
-    // 直接失效。此前这里在缺省 `--reason` 时自动填一句占位串，等于校验点要求理由、
-    // 调用点却自己编一个——校验被绕过，而账本里留下一句谁也没说过的「理由」。
     const reasonCheck = evaluateReleaseReason(opts.reason, { subject: '停损解锁理由' })
     if (!reasonCheck.ok) {
-      const msg = `BLOCKED_STOP_LOSS_REASON_REQUIRED: ${reasonCheck.reason} 解锁停损必须写清：为什么这次可以放过、放过的代价是什么。\n`
-      if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_STOP_LOSS_REASON_REQUIRED', stopLoss: true, message: msg.trim() }, null, 2)}\n`)
-      process.stderr.write(msg)
-      return { ok: false, exitCode: EXIT.HUMAN, code: 'BLOCKED_STOP_LOSS_REASON_REQUIRED' }
+      return emitMergeHumanBlock('BLOCKED_STOP_LOSS_REASON_REQUIRED', `${reasonCheck.reason} 解锁停损必须写清：为什么这次可以放过、放过的代价是什么。`, { stopLoss: true })
     }
     ledger.humanApprovedStopLoss = true
     ledger.humanApprovedReason = reasonCheck.cleaned
@@ -448,10 +428,7 @@ export async function assertPreMergeGates({
     const hasApprove = Boolean(opts['human-approved'])
     const reasonCheck = evaluateReleaseReason(opts.reason, { subject: '高风险人工确认理由' })
     if (!hasApprove || !reasonCheck.ok) {
-      const msg = `BLOCKED_HIGH_RISK_HUMAN_APPROVAL: 未装配 dev-review 且触及高风险/one-way 边界（${policy.reasons.join('；')}），须人类确认并同时附加 --human-approved --reason "<确认原因>"。\n`
-      if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_HIGH_RISK_HUMAN_APPROVAL', reasons: policy.reasons, message: msg.trim() }, null, 2)}\n`)
-      process.stderr.write(msg)
-      return { ok: false, exitCode: EXIT.HUMAN, code: 'BLOCKED_HIGH_RISK_HUMAN_APPROVAL' }
+      return emitMergeHumanBlock('BLOCKED_HIGH_RISK_HUMAN_APPROVAL', `未装配 dev-review 且触及高风险/one-way 边界（${policy.reasons.join('；')}），须人类确认并写清确认原因。`, { reasons: policy.reasons })
     }
     ledger.humanApprovedReason = reasonCheck.cleaned
   }
@@ -496,7 +473,7 @@ export async function assertPreMergeGates({
   }
 
   if (profile.mergeAuthority === 'human' && !opts['human-approved']) {
-    return emitBlockedOutput({ opts, code: 'BLOCKED_HUMAN_MERGE_AUTHORITY', reason: '项目「取舍」声明了 merge-authority: human，请经人类确认后附加 --human-approved。', exitCode: EXIT.HUMAN })
+    return emitMergeHumanBlock('BLOCKED_HUMAN_MERGE_AUTHORITY', '项目「取舍」声明了 merge-authority: human，请经人类确认后再执行合并。')
   }
   if (requiresReview && !allowSingleSessionHuman && !(profile.mergeAuthority === 'human' && opts['human-approved']) && !(stopLossActive && humanApprovedUnlock)) {
     if (!callerActor) {

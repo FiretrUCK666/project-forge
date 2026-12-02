@@ -6,11 +6,11 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { existsSync, readdirSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { EXIT } from './exit-codes.mjs'
-import { matchGlob, normRel, posixPath, readJsonSafe, updateJsonLockedSync } from './git-core.mjs'
+import { canonicalPath, matchGlob, normRel, posixPath, readJsonSafe, resolveFlowStateRoot, updateJsonLockedSync } from './git-core.mjs'
 import {
   readHeadFast,
   readRefsFast,
@@ -211,17 +211,69 @@ function isAllowedProtectedBranchEntry(entry, adapter) {
   return false
 }
 
-function buildBlocked({ stage, code, reason, next, details = {} }) {
+function buildBlocked({ stage, code, reason, next, details = {}, exitCode = EXIT.USAGE }) {
   return {
     ok: false,
     allowed: false,
-    exitCode: EXIT.USAGE,
+    exitCode,
     stage,
     code,
     reason,
     next,
     details,
   }
+}
+
+function findActiveTaskLedgerForRootSync(root, commonGitDir, currentBranch) {
+  const mainRoot = dirname(commonGitDir)
+  const taskDirs = [
+    join(resolveFlowStateRoot(commonGitDir, mainRoot), 'tasks'),
+    join(mainRoot, '.worktrees', '.state', 'tasks'),
+  ].filter((d) => existsSync(d))
+  if (taskDirs.length === 0) return null
+  const canonRoot = canonicalPath(root)
+  const term = new Set(['merged', 'cleaned', 'aborted', 'closed'])
+  for (const tasksDir of taskDirs) {
+    let entries = []
+    try { entries = readdirSync(tasksDir).filter((n) => n.endsWith('.json')) } catch { continue }
+    for (const name of entries) {
+      const rec = readJsonSafe(join(tasksDir, name))
+      if (!rec || typeof rec !== 'object' || term.has(String(rec.status ?? '').toLowerCase())) continue
+      if (rec.worktreePath && canonicalPath(resolve(mainRoot, rec.worktreePath)) === canonRoot) return rec
+      if (currentBranch && rec.branch === currentBranch && (!rec.worktreePath || canonicalPath(resolve(mainRoot, rec.worktreePath)) === canonRoot)) return rec
+    }
+  }
+  return null
+}
+
+function checkPlanBootstrapOrMissingSpecEntries(stage, entries, root, commonGitDir, currentBranch) {
+  const ledger = findActiveTaskLedgerForRootSync(root, commonGitDir, currentBranch)
+  if (!ledger || ledger.role === 'inbound-external-pr' || ledger.sandboxMode === true) return null
+  const nonDocFiles = entries
+    .map((e) => normRel(e?.file ?? ''))
+    .filter((f) => f && !/^docs\//.test(f) && !PURE_DOC_EXT_RE.test(f))
+  if (nonDocFiles.length === 0) return null
+  if (ledger.planBootstrap === true || ledger.deliveryKind === 'plan-only') {
+    return buildBlocked({
+      stage,
+      code: 'BLOCKED_PLAN_ONLY_CONTAMINATED_DIFF',
+      exitCode: EXIT.FACT,
+      reason: `任务 ${ledger.taskId} 处于 plan-only / --allow-plan-bootstrap 规划态，禁止提交或残留非文档代码改动（${nonDocFiles.slice(0, 4).join(', ')}）`,
+      next: `先移除非文档改动或完成 SPEC 审批后正式启动实施位（flow.mjs start --task ${ledger.taskId}）`,
+      details: { taskId: ledger.taskId, files: nonDocFiles },
+    })
+  }
+  if (Number(ledger.caseType) >= 4 && !ledger.specFile && !ledger.archivedSpecFile) {
+    return buildBlocked({
+      stage,
+      code: 'BLOCKED_PLAN_NOT_READY',
+      exitCode: EXIT.FACT,
+      reason: `Case ${ledger.caseType} 任务 ${ledger.taskId} 尚未绑定已批准 SPEC，禁止直接提交或残留代码改动（${nonDocFiles.slice(0, 4).join(', ')}）`,
+      next: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${ledger.slug || ledger.taskId} --task ${ledger.taskId} --title "${ledger.slug || ledger.taskId}" --agent <id>`,
+      details: { taskId: ledger.taskId, files: nonDocFiles },
+    })
+  }
+  return null
 }
 
 function buildAllowed({ stage, reason = 'ok', details = {} }) {
@@ -347,6 +399,8 @@ export function evaluateGuardCheck({
         })
       }
     }
+    const planGuardHit = checkPlanBootstrapOrMissingSpecEntries(cleanStage, entries, root, commonGitDir, currentBranch)
+    if (planGuardHit) return planGuardHit
     return buildAllowed({ stage: cleanStage, reason: 'pre-commit-ok', details: { branch: currentBranch, count: entries.length } })
   }
 
@@ -378,6 +432,8 @@ export function evaluateGuardCheck({
   // stop-check
   const cachePath = join(commonGitDir, 'project-forge-flow', 'guard-stop-cache.json')
   const dirtyEntries = readPorcelainEntriesSync(root)
+  const stopPlanHit = dirtyEntries.length > 0 ? checkPlanBootstrapOrMissingSpecEntries(cleanStage, dirtyEntries, root, commonGitDir, currentBranch) : null
+  if (stopPlanHit) return stopPlanHit
   if (oncePerHead && dirtyEntries.length === 0) {
     const cached = readJsonSafe(cachePath)
     if (cached && cached.headSha === head.oid && cached.branch === currentBranch) {

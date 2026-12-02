@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { printNextStep, resolveAvailableSkills, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
+import { buildHumanReviewPacket, emitBlock } from '../../lib/cli-envelope.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
 import { artifactPathsOf, formatPublicArtifactPath, mergeArtifactRecords, normalizeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
 import { autoEscalateBlockingFindings, buildEscalationIssuePayload, evaluateNoEscalateExemption } from '../../lib/escalation.mjs'
@@ -344,14 +345,7 @@ export async function handleRecord(opts, roots) {
     return EXIT.FACT
   }
 
-  // 整轮通过不等于所有历史阻塞项都被解决。
-  //
-  // 过去这里把「本轮 verdict=pass」当成「上一轮每一条都修好了」的证据，但那只是
-  // 「本轮没再提」，两件事之间没有因果关系：审查者这轮换了说法、换了视角，
-  // 或者根本没收进本轮视野，都会产出 pass。批量置 resolved 等于替审查者宣布结论。
-  //
-  // 现在的口径：pass 只说明本轮没有新的阻塞项。历史未终结项的去向由上一段的三态决定，
-  // 没被证实解决的继续挂着，未提及的单列进 `unmentionedFromPrev`。
+  // 本轮 pass 只说明没有新增阻塞项，历史未终结项由三态记录追踪，不批量置 resolved。
 
   const slPre = evaluateThreeRoundStopLoss({
     round,
@@ -365,11 +359,16 @@ export async function handleRecord(opts, roots) {
   const humanApprovedNow = Boolean(opts['human-approved'])
   const stopLossReason = String(opts.reason ?? '').trim()
   if (slPre.stopLoss && humanApprovedNow && !baseLedger.humanApprovedStopLoss && !stopLossReason) {
-    const msg = 'BLOCKED_STOP_LOSS_REASON_REQUIRED: 第 3 轮触发停损时，--human-approved 必须提供非空 --reason 说明为何批准继续。'
-    if (opts.json) process.stdout.write(`${JSON.stringify({ status: 'BLOCKED_STOP_LOSS_REASON_REQUIRED', code: 'BLOCKED_STOP_LOSS_REASON_REQUIRED', exitCode: EXIT.HUMAN, taskId, round, error: msg }, null, 2)}\n`)
-    else process.stdout.write(`${msg}\n`)
-    process.stderr.write(`${msg}\n`)
-    return EXIT.HUMAN
+    const reason = '第 3 轮触发停损时，--human-approved 必须提供非空 --reason 说明为何批准继续。'
+    const reviewPacket = buildHumanReviewPacket({
+      title: `等待人类说明停损解锁理由：${taskId}`, reason, workRoot: workTreeRoot || mainRoot, mainRoot,
+      artifacts: [baseLedger.specFile, baseLedger.todoFile].filter(Boolean).map((p) => ({ label: p, path: p })),
+    })
+    return emitBlock('BLOCKED_STOP_LOSS_REASON_REQUIRED', {
+      opts, reason, waiting: true, reviewPacket,
+      extra: { status: 'BLOCKED_STOP_LOSS_REASON_REQUIRED', taskId, round, error: `BLOCKED_STOP_LOSS_REASON_REQUIRED: ${reason}` },
+      repoRoot: mainRoot,
+    }).exitCode
   }
   const humanApprovedEffective = Boolean((humanApprovedNow && stopLossReason) || baseLedger.humanApprovedStopLoss)
   const sl = evaluateThreeRoundStopLoss({
@@ -617,35 +616,41 @@ export async function handleRecord(opts, roots) {
           noEscalateReason: noEscalateExemption.reason ?? '', _ghProbe: opts._ghProbe, _ghClient: opts._ghClient,
         }).catch((e) => ({ ok: false, error: e?.message }))
       : null
-    const payload = withNextSteps({
-      status: waitingHuman ? 'BLOCKED_STAGNATION_WAITING_HUMAN' : 'STOP_LOSS_ESCALATE',
-      exitCode: EXIT.HUMAN, taskId, round, headSha, reasons: effectiveStopReasons,
-      ...(nextStagnationState ? { stagnation: nextStagnationState } : {}),
-      unresolvedMustFix: mustFixList, rebuttedItems, resolvedItems, excludedReviewers, stopLossPacket, escalationPayload,
-      ...(escalatedIssue ? { escalatedIssue } : {}),
-      ...(noEscalateExemption.skip ? { escalationSkipped: { reason: noEscalateExemption.reason } } : {}),
-      ledgerPath: posixPath(tPath), githubSync,
-      ...(waitingHuman ? {} : { nextStep: stopLossPacket.recoveryCommand }),
-    }, waitingHuman ? [] : [stopLossPacket.recoveryCommand], { repoRoot: mainRoot })
-    if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-    else {
+    const stopCode = waitingHuman ? 'BLOCKED_STAGNATION_WAITING_HUMAN' : 'STOP_LOSS_ESCALATE'
+    const stopArtifacts = [
+      ...[updated.specFile, updated.todoFile].filter(Boolean).map((p) => ({ label: p, path: p, kind: 'plan-doc' })),
+      ...(stopLossPacket.hotspotFiles ?? []).slice(0, 3).map((p) => ({ label: `Hotspot: ${p}`, path: p, kind: 'hotspot' })),
+    ]
+    const reviewPacket = buildHumanReviewPacket({
+      title: `审查停损升级，等待人类裁决：${taskId} (Round ${round})`,
+      reason: effectiveStopReasons.join('; '),
+      artifacts: stopArtifacts,
+      workRoot: workTreeRoot || mainRoot,
+      mainRoot,
+      promptLines: ['请人工检视热点文件与未决 Must-Fix，明确裁决方向后再恢复流程；代理严禁自行解锁停损。'],
+    })
+    if (!opts.json) {
       process.stdout.write([
-        waitingHuman ? 'BLOCKED_STAGNATION_WAITING_HUMAN' : 'STOP_LOSS_ESCALATE',
-        `Task     : ${taskId} | Round ${round} | HEAD ${headSha}`,
-        `Exit Code: ${EXIT.HUMAN} (escalate to human maintainer)`,
+        `${stopCode} | Task: ${taskId} | Round ${round} | HEAD ${headSha}`,
         `Reasons  : ${effectiveStopReasons.join('; ')}`,
         ...(stopLossPacket.hotspotFiles.length > 0 ? [`Hotspots : ${stopLossPacket.hotspotFiles.join(', ')}`] : []),
         ...(githubSync.synced ? [`GitHub   : synced to ${githubSync.targetRepo} (${githubSync.results.map((r) => `${r.kind}#${r.number}`).join(', ')})`] : []),
-        ...(githubSync.labelWarnings?.length > 0 ? [`LabelWarn: ${githubSync.labelWarnings.join('; ')}`] : []),
         ...(escalatedIssue?.ok ? [`Escalated: Issue #${escalatedIssue.number} (${escalatedIssue.title})`] : []),
-        ...(escalatedIssue?.warning ? [`EscWarn  : ${escalatedIssue.warning}`] : []),
         'Remaining Must-Fix:',
         ...(mustFixList.length > 0 ? mustFixList.map((m) => `  - [${m.id}] (fp:${m.fingerprint}) ${m.summary}`) : ['  - (verdict=changes at round >= 3)']),
       ].join('\n') + '\n')
-      if (!waitingHuman) printNextStep([stopLossPacket.recoveryCommand], { repoRoot: mainRoot })
     }
-    process.stderr.write(`${waitingHuman ? 'BLOCKED_STAGNATION_WAITING_HUMAN' : 'STOP_LOSS_ESCALATE'}: ${effectiveStopReasons.join('; ')} (exit ${EXIT.HUMAN})\n`)
-    return EXIT.HUMAN
+    return emitBlock(stopCode, {
+      opts, reason: effectiveStopReasons.join('; '), waiting: true, reviewPacket, repoRoot: mainRoot,
+      extra: {
+        status: stopCode, taskId, round, headSha, reasons: effectiveStopReasons,
+        ...(nextStagnationState ? { stagnation: nextStagnationState } : {}),
+        unresolvedMustFix: mustFixList, rebuttedItems, resolvedItems, excludedReviewers, stopLossPacket, escalationPayload,
+        ...(escalatedIssue ? { escalatedIssue } : {}),
+        ...(noEscalateExemption.skip ? { escalationSkipped: { reason: noEscalateExemption.reason } } : {}),
+        ledgerPath: posixPath(tPath), githubSync,
+      },
+    }).exitCode
   }
 
   if (stagnationMeltdown) {
@@ -664,53 +669,34 @@ export async function handleRecord(opts, roots) {
     return EXIT.FACT
   }
 
-  const normalEscalations = collectNormalReviewEscalations({
-    preExistingList, outOfScopeList, mustFixList, taskId, round, milestone: updated.milestone ?? undefined,
-  })
+  const normalEscalations = collectNormalReviewEscalations({ preExistingList, outOfScopeList, mustFixList, taskId, round, milestone: updated.milestone ?? undefined })
   const escalationPayloads = normalEscalations.payloads
   const escalatedIssues = []
+  const escalateItem = async (item) => {
+    const res = await autoEscalateBlockingFindings({ repoRoot: mainRoot, item, deduplicate: true, noEscalate: noEscalateExemption.skip, noEscalateReason: noEscalateExemption.reason ?? '', _ghProbe: opts._ghProbe, _ghClient: opts._ghClient }).catch((e) => ({ ok: false, error: e?.message }))
+    escalatedIssues.push({ ...res, fingerprint: item.fingerprint })
+  }
   if (shouldWriteEscalation && normalEscalations.items.length > 0) {
-    for (const item of normalEscalations.items) {
-      const res = await autoEscalateBlockingFindings({
-        repoRoot: mainRoot, item, deduplicate: true, noEscalate: noEscalateExemption.skip,
-        noEscalateReason: noEscalateExemption.reason ?? '', _ghProbe: opts._ghProbe, _ghClient: opts._ghClient,
-      }).catch((e) => ({ ok: false, error: e?.message }))
-      escalatedIssues.push({ ...res, fingerprint: item.fingerprint })
-    }
+    for (const item of normalEscalations.items) await escalateItem(item)
   } else if (shouldWriteEscalation && hasRepeatedSevereBlockers && mustFixList.length > 0) {
     const first = mustFixList[0]
-    const repItem = {
-      source: 'review', severity: 'high', caseType: 4, taskId,
-      title: `repeated review blocker for ${taskId}: ${first.id}`,
-      summary: first.summary, fingerprint: first.fingerprint,
-      criteria: [`C1: 解决连续两轮未闭环严重阻塞 [${first.id}] ${first.summary}`],
-      labels: ['escalation'],
-    }
-    const res = await autoEscalateBlockingFindings({
-      repoRoot: mainRoot, item: repItem, deduplicate: true, noEscalate: noEscalateExemption.skip,
-      noEscalateReason: noEscalateExemption.reason ?? '', _ghProbe: opts._ghProbe, _ghClient: opts._ghClient,
-    }).catch((e) => ({ ok: false, error: e?.message }))
-    escalatedIssues.push({ ...res, fingerprint: repItem.fingerprint })
+    await escalateItem({ source: 'review', severity: 'high', caseType: 4, taskId, title: `repeated review blocker for ${taskId}: ${first.id}`, summary: first.summary, fingerprint: first.fingerprint, criteria: [`C1: 解决连续两轮未闭环严重阻塞 [${first.id}] ${first.summary}`], labels: ['escalation'] })
   }
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({
-      status: verdict === 'pass' ? 'REVIEW_PASSED' : 'CHANGES_REQUESTED',
-      taskId, round, headSha, reviewerId, excludedReviewers, optionalLowRisk: optionalLowRiskRecord,
+      status: verdict === 'pass' ? 'REVIEW_PASSED' : 'CHANGES_REQUESTED', taskId, round, headSha, reviewerId, excludedReviewers, optionalLowRisk: optionalLowRiskRecord,
       reviewPassed: updated.reviewPassed, reviewPassedHead: updated.reviewPassedHead, visualVerifiedHead: updated.visualVerifiedHead,
-      mustFixCount: mustFixList.length, shouldFixCount: shouldFixList.length, preExistingCount: preExistingList.length,
-      outOfScopeCount: outOfScopeList.length, dispositionStats, rebuttedItems, resolvedItems,
-      ...(escalationPayloads.length > 0 ? { escalationPayloads } : {}),
-      ...(escalatedIssues.length > 0 ? { escalatedIssues } : {}),
+      mustFixCount: mustFixList.length, shouldFixCount: shouldFixList.length, preExistingCount: preExistingList.length, outOfScopeCount: outOfScopeList.length,
+      dispositionStats, rebuttedItems, resolvedItems,
+      ...(escalationPayloads.length > 0 ? { escalationPayloads } : {}), ...(escalatedIssues.length > 0 ? { escalatedIssues } : {}),
       ...(noEscalateExemption.skip ? { escalationSkipped: { reason: noEscalateExemption.reason } } : {}),
       ledgerPath: posixPath(tPath), githubSync, nextSteps,
     }, null, 2)}\n`)
   } else {
     const lines = [
       verdict === 'pass' ? 'REVIEW_PASSED' : 'CHANGES_REQUESTED',
-      `Task     : ${taskId} | Round ${round} | HEAD ${headSha}`,
-      `Reviewer : ${reviewerId}`,
-      `Ledger   : ${posixPath(tPath)}`,
+      `Task     : ${taskId} | Round ${round} | HEAD ${headSha}`, `Reviewer : ${reviewerId}`, `Ledger   : ${posixPath(tPath)}`,
       ...(githubSync.synced ? [`GitHub   : synced to ${githubSync.targetRepo} (${githubSync.results.map((r) => `${r.kind}#${r.number}`).join(', ')})`] : []),
       ...(githubSync.labelWarnings?.length > 0 ? [`LabelWarn: ${githubSync.labelWarnings.join('; ')}`] : []),
       ...(githubSync.hint ? [`Hint     : ${githubSync.hint}`] : []),
@@ -727,14 +713,9 @@ export async function handleRecord(opts, roots) {
 
 export async function handleOverride(opts, roots) {
   const { mainRoot, workTreeRoot } = roots
-  const ctx = await resolveTaskContext(roots, opts, { requireExisting: true })
-  const { taskId, ledger } = ctx
-
+  const { taskId, ledger } = await resolveTaskContext(roots, opts, { requireExisting: true })
   if (opts['reset-stagnation']) {
-    const resetRes = applyStagnationReset(ledger.stagnation, {
-      hypothesis: opts.hypothesis ?? '',
-      actor: String(opts['reviewer-id'] ?? opts.agent ?? 'implementer').trim(),
-    })
+    const resetRes = applyStagnationReset(ledger.stagnation, { hypothesis: opts.hypothesis ?? '', actor: String(opts['reviewer-id'] ?? opts.agent ?? 'implementer').trim() })
     if (!resetRes.ok) {
       if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, taskId, ...resetRes }, null, 2)}\n`)
       process.stderr.write(`${resetRes.reason}\n`)
@@ -746,27 +727,14 @@ export async function handleOverride(opts, roots) {
     else process.stdout.write(`STAGNATION_RESET: task=${taskId} resetCount=${resetRes.resetCount} (remaining=${resetRes.remainingResets})\n`)
     return EXIT.OK
   }
-
-  if (!opts['human-approved']) {
-    process.stderr.write('Error: `override` requires explicit `--human-approved --reason "<text>"`.\n')
-    return EXIT.USAGE
-  }
+  if (!opts['human-approved']) { process.stderr.write('Error: `override` requires explicit `--human-approved --reason "<text>"`.\n'); return EXIT.USAGE }
   const reason = String(opts.reason ?? '').trim()
-  if (!reason) {
-    process.stderr.write('Error: `override` requires non-empty `--reason "<text>"` documenting human rationale.\n')
-    return EXIT.USAGE
-  }
-
+  if (!reason) { process.stderr.write('Error: `override` requires non-empty `--reason "<text>"` documenting human rationale.\n'); return EXIT.USAGE }
   const headSha = await resolveReviewTargetSha(mainRoot, workTreeRoot, ledger, opts.head ?? 'HEAD')
   const humanApprovedAt = new Date().toISOString()
   const humanApprovedBy = String(opts['reviewer-id'] ?? opts.agent ?? 'human-maintainer').trim()
   const { ledger: updated, path: tPath } = await updateTaskLedger(mainRoot, taskId, (cur) => ({
-    ...cur,
-    humanApprovedStopLoss: true,
-    humanApprovedReason: reason,
-    humanApprovedAt,
-    humanApprovedHead: headSha,
-    humanApprovedBy,
+    ...cur, humanApprovedStopLoss: true, humanApprovedReason: reason, humanApprovedAt, humanApprovedHead: headSha, humanApprovedBy,
     lastReview: cur.lastReview ? { ...cur.lastReview, stopLossOverridden: true } : cur.lastReview,
   }))
   const skills = resolveAvailableSkills(mainRoot)
@@ -775,13 +743,8 @@ export async function handleOverride(opts, roots) {
     : skills.has('dev-flow')
       ? [`node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId} --human-approved --reason "${reason.replace(/"/g, '\\"')}"`]
       : [`Proceed to merge approved branch at HEAD ${headSha.slice(0, 7)} per human decision.`]
-
-  if (opts.json) {
-    process.stdout.write(`${JSON.stringify({
-      status: 'STOP_LOSS_OVERRIDDEN', taskId, headSha, humanApprovedStopLoss: true, humanApprovedReason: reason,
-      ledgerPath: posixPath(tPath), nextSteps,
-    }, null, 2)}\n`)
-  } else {
+  if (opts.json) process.stdout.write(`${JSON.stringify({ status: 'STOP_LOSS_OVERRIDDEN', taskId, headSha, humanApprovedStopLoss: true, humanApprovedReason: reason, ledgerPath: posixPath(tPath), nextSteps }, null, 2)}\n`)
+  else {
     process.stdout.write(['STOP_LOSS_OVERRIDDEN', `Task     : ${taskId} | HEAD ${headSha}`, `Reason   : ${reason}`, `Ledger   : ${posixPath(tPath)}`].join('\n') + '\n')
     printNextStep(nextSteps, { repoRoot: mainRoot })
   }

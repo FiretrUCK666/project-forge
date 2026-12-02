@@ -369,6 +369,16 @@ export async function handleStart(opts, roots) {
     if (opts.prd) existing.prdFile = opts.prd
     if (opts['allow-plan-bootstrap']) existing.planBootstrap = true
     const existingWorkRootPre = existing.worktreePath ? resolve(roots.mainRoot, existing.worktreePath) : roots.mainRoot
+    if (!isPlanning && !explicitPlanOnly && existing.isolation !== 'review-pr' && !(existing.status === 'planning' || existing.planning === true)
+      && (opts.spec || opts.todo || opts.prd || opts['allow-plan-bootstrap'])) {
+      const reGate = runStartPlanGate(existsSync(existingWorkRootPre) ? existingWorkRootPre : roots.mainRoot, {
+        caseType: opts.case !== undefined ? Number(opts.case) : existing.caseType,
+        slug: existing.slug ?? slug, taskId, issue: existing.linkedIssues?.[0] ?? null,
+        docs: { spec: existing.specFile, todo: existing.todoFile, prd: existing.prdFile },
+        opts, planCritique: existing.planCritique ?? null, role: existing.role || role, mainRoot: roots.mainRoot,
+      })
+      if (reGate.blocked) return { exitCode: reGate.exitCode }
+    }
     const specIssuePre = collectDocIssueNumbers(roots, [existing.specFile], existingWorkRootPre)[0] ?? null
     if (specIssuePre && !linkedIssues.includes(specIssuePre)) linkedIssues.push(specIssuePre)
     const newlyBoundIssues = linkedIssues.filter((n) => !(existing.linkedIssues ?? []).includes(n))
@@ -535,6 +545,8 @@ export async function handleStart(opts, roots) {
       docs: { spec: initialSpec, todo: initialTodo, prd: initialPrd },
       opts,
       planCritique: existing?.planCritique ?? null,
+      role,
+      mainRoot: roots.mainRoot,
     })
     if (gateRes.blocked) return { exitCode: gateRes.exitCode }
   }

@@ -157,6 +157,48 @@ export async function resolveRepoRoots(cwd = process.cwd()) {
   }
 }
 
+/**
+ * 识别当前工作区拓扑形态（供 `flow start --use-current-workspace` 双态领养）：
+ *   - `managed-worktree`：位于 `<mainRoot>/.worktrees/` 下的受管工作树；
+ *   - `host-worktree`：与主仓共享 `gitCommonDir` 的外部宿主工作树（零套娃直绑共享账本）；
+ *   - `isolated-clone`：拥有独立 `.git` 目录的隔离克隆（建影子账本，验收仅认 Git/PR 真源）。
+ */
+export async function resolveWorkspaceTopology(cwd = process.cwd(), roots = null) {
+  const r = roots ?? await resolveRepoRoots(cwd)
+  if (!r?.isGit) {
+    return {
+      topology: 'isolated-clone',
+      isManagedWorktree: false,
+      sharedGitCommonDir: false,
+      mainRoot: r?.mainRoot ?? canonicalPath(cwd),
+      workTreeRoot: r?.workTreeRoot ?? canonicalPath(cwd),
+      gitCommonDir: null,
+    }
+  }
+  const mainAbs = canonicalPath(r.mainRoot)
+  const wtAbs = canonicalPath(r.workTreeRoot)
+  const managedDir = canonicalPath(join(mainAbs, '.worktrees'))
+  const insideManaged = wtAbs.startsWith(`${managedDir}/`) || wtAbs.startsWith(`${managedDir}\\`)
+  if (r.isWorktree) {
+    return {
+      topology: insideManaged ? 'managed-worktree' : 'host-worktree',
+      isManagedWorktree: insideManaged,
+      sharedGitCommonDir: true,
+      mainRoot: mainAbs,
+      workTreeRoot: wtAbs,
+      gitCommonDir: r.gitDir,
+    }
+  }
+  return {
+    topology: 'isolated-clone',
+    isManagedWorktree: false,
+    sharedGitCommonDir: false,
+    mainRoot: mainAbs,
+    workTreeRoot: wtAbs,
+    gitCommonDir: r.gitDir,
+  }
+}
+
 function hasWorktreesRuleInFile(filePath) {
   const txt = readTextSafe(filePath)
   return Boolean(txt && txt.split('\n').some((l) => /^\/?\.worktrees\/?$/.test(l.trim())))

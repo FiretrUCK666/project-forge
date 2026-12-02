@@ -19,6 +19,9 @@ import {
 } from '../../lib/ledger.mjs'
 import { parseIssueNumbers, parsePrNumber } from '../../lib/platform.mjs'
 import {
+  applyStagnationReset, buildStagnationMeltdownOutput, coordinateReviewStopLossAndStagnation, evaluateStagnationState,
+} from '../../lib/review-stagnation.mjs'
+import {
   appendGovernSignal, computeSignalFingerprint, inferDefectClass, inferPyramidTier, inferSignalModule,
 } from '../../lib/signals.mjs'
 import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
@@ -368,17 +371,37 @@ export async function handleRecord(opts, roots) {
     process.stderr.write(`${msg}\n`)
     return EXIT.HUMAN
   }
+  const humanApprovedEffective = Boolean((humanApprovedNow && stopLossReason) || baseLedger.humanApprovedStopLoss)
   const sl = evaluateThreeRoundStopLoss({
     round,
     verdict,
     items: mustFixList,
     prevItems: remainingFromPrev,
-    humanApproved: Boolean((humanApprovedNow && stopLossReason) || baseLedger.humanApprovedStopLoss),
+    humanApproved: humanApprovedEffective,
     matchesSame: sameBlockerItem,
     maxRounds: 3,
   })
-  const stopLoss = sl.stopLoss
-  const stopReasons = sl.reasons
+  const stagnationResult = verdict === 'changes'
+    ? evaluateStagnationState(baseLedger.stagnation, {
+        gateId: mustFixList[0]?.criterion || 'review',
+        primaryFile: mustFixList[0]?.file || '',
+        errorSig: mustFixList[0]?.summary || preResolvedNote || evidenceRaw,
+        errorCount: mustFixList.length,
+        diffSha: headSha,
+        round,
+      })
+    : null
+  const coord = coordinateReviewStopLossAndStagnation({
+    sl,
+    stagnationResult,
+    humanApproved: humanApprovedEffective,
+    prevResetCount: Number(baseLedger.stagnation?.resetCount) || 0,
+  })
+  const effectiveStopLoss = coord.effectiveStopLoss
+  const effectiveStopReasons = coord.effectiveStopReasons
+  const stagnationMeltdown = coord.stagnationMeltdown
+  const waitingHuman = coord.waitingHuman
+  const nextStagnationState = coord.nextStagnationState
 
   const fr = baseLedger.faultRecord
   const autoFaultText = fr?.restoredAt
@@ -456,8 +479,9 @@ export async function handleRecord(opts, roots) {
     faultInjection: effectiveFaultInjection,
     visualChecked,
     ...(artifactRecords.length > 0 ? { artifacts: mergeArtifactRecords(prevRound?.artifacts ?? [], artifactRecords) } : {}),
-    stopLossTriggered: stopLoss,
-    stopLossReasons: stopReasons,
+    stopLossTriggered: effectiveStopLoss,
+    stopLossReasons: effectiveStopReasons,
+    ...(stagnationMeltdown ? { stagnationMeltdown: true } : {}),
     recordedAt: new Date().toISOString(),
   }
 
@@ -466,8 +490,8 @@ export async function handleRecord(opts, roots) {
   filteredRounds.sort((a, b) => a.round - b.round)
   const dispositionStats = computeDispositionStats(filteredRounds)
   const excludedReviewers = collectExcludedReviewers(filteredRounds, implementerId)
-  const stopLossPacket = stopLoss
-    ? buildReviewStopLossPacket({ taskId, round, headSha, reasons: stopReasons, repeatedItems: sl.repeatedItems, mustFixList, excludedReviewers })
+  const stopLossPacket = effectiveStopLoss
+    ? buildReviewStopLossPacket({ taskId, round, headSha, reasons: effectiveStopReasons, repeatedItems: sl.repeatedItems, mustFixList, excludedReviewers })
     : null
 
   const prOptNum = opts.pr !== undefined ? parsePrNumber(opts.pr, { strict: true }) : null
@@ -503,9 +527,10 @@ export async function handleRecord(opts, roots) {
       implementerId: implementerId || cur.implementerId, reviewerId,
       ...(consumedTok ? { reviewTokens: curTokens } : {}), ...(reviewEmpirical ? { reviewEmpirical } : {}),
       rounds: curRounds, dispositionStats: computeDispositionStats(curRounds),
+      ...(nextStagnationState ? { stagnation: nextStagnationState } : (verdict === 'pass' ? { stagnation: null } : {})),
       ...(stopLossPacket ? { stopLossPacket } : {}),
-      lastReview: { round, verdict, headSha, reviewerId, stopLossTriggered: stopLoss, stopLossReasons: stopReasons, ...(stopLossPacket ? { stopLossPacket } : {}) },
-      reviewPassed: verdict === 'pass' && !stopLoss, reviewPassedHead: (verdict === 'pass' && !stopLoss) ? headSha : null,
+      lastReview: { round, verdict, headSha, reviewerId, stopLossTriggered: effectiveStopLoss, stopLossReasons: effectiveStopReasons, ...(stagnationMeltdown ? { stagnationMeltdown: true } : {}), ...(stopLossPacket ? { stopLossPacket } : {}) },
+      reviewPassed: verdict === 'pass' && !effectiveStopLoss, reviewPassedHead: (verdict === 'pass' && !effectiveStopLoss) ? headSha : null,
     }
     if (visualChecked) {
       patch.visualVerifiedHead = headSha
@@ -518,18 +543,18 @@ export async function handleRecord(opts, roots) {
   await appendGovernSignal({
     mainRoot, gitDir: roots.gitDir, isGit: roots.isGit, workRoot: targetRoot, category: 'review',
     module: mustFixList[0]?.file ? undefined : 'review',
-    pattern: stopLoss ? 'review.stop-loss' : (verdict === 'pass' ? 'review.pass' : 'review.changes'),
-    severity: stopLoss ? 'high' : (verdict === 'pass' ? 'info' : 'medium'),
+    pattern: effectiveStopLoss ? 'review.stop-loss' : (stagnationMeltdown ? 'review.stagnation-meltdown' : (verdict === 'pass' ? 'review.pass' : 'review.changes')),
+    severity: (effectiveStopLoss || stagnationMeltdown) ? 'high' : (verdict === 'pass' ? 'info' : 'medium'),
     source: 'review-record', file: mustFixList[0]?.file ?? '',
-    message: `review round ${round} verdict=${verdict}${stopLoss ? ' [STOP_LOSS]' : ''} (mustFix=${mustFixList.length}, rebutted=${rebuttedItems.length})`,
+    message: `review round ${round} verdict=${verdict}${effectiveStopLoss ? ' [STOP_LOSS]' : (stagnationMeltdown ? ' [STAGNATION_MELTDOWN]' : '')} (mustFix=${mustFixList.length}, rebutted=${rebuttedItems.length})`,
     taskId, round, verdict,
-    meta: { dispositions: roundDispositions, dispositionStats, mustFixCount: mustFixList.length, ...(stopLossPacket ? { stopLossPacket } : {}) },
+    meta: { dispositions: roundDispositions, dispositionStats, mustFixCount: mustFixList.length, ...(stagnationMeltdown ? { stagnationMeltdown: true } : {}), ...(stopLossPacket ? { stopLossPacket } : {}) },
   })
   for (const mf of mustFixList) {
     const modRoot = inferSignalModule(mf.file)
     const ruleId = mf.criterion ? `review.must-fix.${mf.criterion}` : `review.must-fix.${mf.id}`
     const defectClass = inferDefectClass({ ruleId, pattern: 'review.must-fix', category: 'review', message: mf.summary })
-    const pyramidTier = inferPyramidTier(defectClass, { stopLoss })
+    const pyramidTier = inferPyramidTier(defectClass, { stopLoss: effectiveStopLoss })
     const fingerprint = computeSignalFingerprint({ ruleId, pattern: 'review.must-fix', defectClass, moduleRoot: modRoot })
     await appendGovernSignal({
       mainRoot, gitDir: roots.gitDir, isGit: roots.isGit, workRoot: targetRoot, category: 'review', module: modRoot,
@@ -561,7 +586,7 @@ export async function handleRecord(opts, roots) {
   const nextSteps = resolveRecordNextSteps({ taskId, verdict, round, role: updated.role, providerId: updated.providerId, mainRoot, excludedReviewers, reviewerId })
   const githubSync = await syncReviewToGitHub({
     mainRoot, workTreeRoot: targetRoot, ledger: updated, round, verdict, headSha, reviewerId, implementerId,
-    empiricalSummary: reviewEmpirical, summary: opts.summary ?? '', stopLoss, stopReasons, mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems, nextSteps, artifacts: roundEntry.artifacts ?? [], opts: { ...opts, reviewNotes: preResolvedNote },
+    empiricalSummary: reviewEmpirical, summary: opts.summary ?? '', stopLoss: effectiveStopLoss, stopReasons: effectiveStopReasons, mustFixList, shouldFixList, preExistingList, rebuttedItems, resolvedItems, nextSteps, artifacts: roundEntry.artifacts ?? [], opts: { ...opts, reviewNotes: preResolvedNote },
   })
   if (Array.isArray(githubSync.syncFailures) && githubSync.syncFailures.length > 0) {
     await updateTaskLedger(mainRoot, taskId, (cur) => ({
@@ -572,15 +597,15 @@ export async function handleRecord(opts, roots) {
   const hasRepeatedSevereBlockers = mustFixList.length > 0 && prevRounds.length >= 1
     && mustFixList.some((m) => (prevRounds.at(-1)?.mustFix ?? []).some((pm) => sameBlockerItem(m, pm)))
   const shouldWriteEscalation = !noEscalateExemption.skip && Boolean(
-    opts.escalate || stopLoss || outOfScopeList.length > 0 || hasRepeatedSevereBlockers
+    opts.escalate || effectiveStopLoss || outOfScopeList.length > 0 || hasRepeatedSevereBlockers
     || updated.role === 'local-only' || opts._ghProbe || opts._ghClient,
   )
 
-  if (stopLoss) {
+  if (effectiveStopLoss) {
     const escalationItem = {
       source: 'review', stopLoss: true, severity: 'high', caseType: 4, taskId,
       title: `stop-loss escalation for ${taskId} (Round ${round})`,
-      summary: stopReasons.join('; '),
+      summary: effectiveStopReasons.join('; '),
       rootCause: stopLossPacket.rootCauseHypothesis,
       criteria: mustFixList.length > 0 ? mustFixList.map((m, idx) => `C${idx + 1}: 根治 [${m.id}] ${m.summary}`) : ['C1: 拆解架构前提冲突并补全双向实证'],
       stopLossPacket, milestone: updated.milestone ?? undefined, labels: ['stop-loss', 'escalation'],
@@ -593,20 +618,22 @@ export async function handleRecord(opts, roots) {
         }).catch((e) => ({ ok: false, error: e?.message }))
       : null
     const payload = withNextSteps({
-      status: 'STOP_LOSS_ESCALATE', exitCode: EXIT.HUMAN, taskId, round, headSha, reasons: stopReasons,
+      status: waitingHuman ? 'BLOCKED_STAGNATION_WAITING_HUMAN' : 'STOP_LOSS_ESCALATE',
+      exitCode: EXIT.HUMAN, taskId, round, headSha, reasons: effectiveStopReasons,
+      ...(nextStagnationState ? { stagnation: nextStagnationState } : {}),
       unresolvedMustFix: mustFixList, rebuttedItems, resolvedItems, excludedReviewers, stopLossPacket, escalationPayload,
       ...(escalatedIssue ? { escalatedIssue } : {}),
       ...(noEscalateExemption.skip ? { escalationSkipped: { reason: noEscalateExemption.reason } } : {}),
       ledgerPath: posixPath(tPath), githubSync,
-      nextStep: stopLossPacket.recoveryCommand,
-    }, [stopLossPacket.recoveryCommand], { repoRoot: mainRoot })
+      ...(waitingHuman ? {} : { nextStep: stopLossPacket.recoveryCommand }),
+    }, waitingHuman ? [] : [stopLossPacket.recoveryCommand], { repoRoot: mainRoot })
     if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
     else {
       process.stdout.write([
-        'STOP_LOSS_ESCALATE',
+        waitingHuman ? 'BLOCKED_STAGNATION_WAITING_HUMAN' : 'STOP_LOSS_ESCALATE',
         `Task     : ${taskId} | Round ${round} | HEAD ${headSha}`,
         `Exit Code: ${EXIT.HUMAN} (escalate to human maintainer)`,
-        `Reasons  : ${stopReasons.join('; ')}`,
+        `Reasons  : ${effectiveStopReasons.join('; ')}`,
         ...(stopLossPacket.hotspotFiles.length > 0 ? [`Hotspots : ${stopLossPacket.hotspotFiles.join(', ')}`] : []),
         ...(githubSync.synced ? [`GitHub   : synced to ${githubSync.targetRepo} (${githubSync.results.map((r) => `${r.kind}#${r.number}`).join(', ')})`] : []),
         ...(githubSync.labelWarnings?.length > 0 ? [`LabelWarn: ${githubSync.labelWarnings.join('; ')}`] : []),
@@ -615,10 +642,26 @@ export async function handleRecord(opts, roots) {
         'Remaining Must-Fix:',
         ...(mustFixList.length > 0 ? mustFixList.map((m) => `  - [${m.id}] (fp:${m.fingerprint}) ${m.summary}`) : ['  - (verdict=changes at round >= 3)']),
       ].join('\n') + '\n')
-      printNextStep([stopLossPacket.recoveryCommand], { repoRoot: mainRoot })
+      if (!waitingHuman) printNextStep([stopLossPacket.recoveryCommand], { repoRoot: mainRoot })
     }
-    process.stderr.write(`STOP_LOSS_ESCALATE: ${stopReasons.join('; ')} (exit ${EXIT.HUMAN})\n`)
+    process.stderr.write(`${waitingHuman ? 'BLOCKED_STAGNATION_WAITING_HUMAN' : 'STOP_LOSS_ESCALATE'}: ${effectiveStopReasons.join('; ')} (exit ${EXIT.HUMAN})\n`)
     return EXIT.HUMAN
+  }
+
+  if (stagnationMeltdown) {
+    const meltdownView = buildStagnationMeltdownOutput({
+      taskId, round, headSha, reviewerId, reason: coord.meltdownReason,
+      stagnationState: nextStagnationState, mustFixList, excludedReviewers,
+      ledgerPath: posixPath(tPath), githubSync,
+    })
+    const meltdownNext = [{ skill: 'dev-review', text: meltdownView.resetCmd }]
+    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(meltdownView.payload, meltdownNext, { repoRoot: mainRoot }), null, 2)}\n`)
+    else {
+      process.stdout.write(`${meltdownView.lines.join('\n')}\n`)
+      printNextStep(meltdownNext, { repoRoot: mainRoot })
+    }
+    process.stderr.write(`BLOCKED_STAGNATION_MELTDOWN: ${coord.meltdownReason} (exit ${EXIT.FACT})\n`)
+    return EXIT.FACT
   }
 
   const normalEscalations = collectNormalReviewEscalations({
@@ -686,6 +729,23 @@ export async function handleOverride(opts, roots) {
   const { mainRoot, workTreeRoot } = roots
   const ctx = await resolveTaskContext(roots, opts, { requireExisting: true })
   const { taskId, ledger } = ctx
+
+  if (opts['reset-stagnation']) {
+    const resetRes = applyStagnationReset(ledger.stagnation, {
+      hypothesis: opts.hypothesis ?? '',
+      actor: String(opts['reviewer-id'] ?? opts.agent ?? 'implementer').trim(),
+    })
+    if (!resetRes.ok) {
+      if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, taskId, ...resetRes }, null, 2)}\n`)
+      process.stderr.write(`${resetRes.reason}\n`)
+      return resetRes.exitCode
+    }
+    const { path: tPath } = await updateTaskLedger(mainRoot, taskId, (cur) => ({ ...cur, stagnation: resetRes.state }))
+    const out = { status: 'STAGNATION_RESET', ok: true, taskId, resetCount: resetRes.resetCount, remainingResets: resetRes.remainingResets, stagnation: resetRes.state, ledgerPath: posixPath(tPath) }
+    if (opts.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
+    else process.stdout.write(`STAGNATION_RESET: task=${taskId} resetCount=${resetRes.resetCount} (remaining=${resetRes.remainingResets})\n`)
+    return EXIT.OK
+  }
 
   if (!opts['human-approved']) {
     process.stderr.write('Error: `override` requires explicit `--human-approved --reason "<text>"`.\n')

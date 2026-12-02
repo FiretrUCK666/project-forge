@@ -26,6 +26,8 @@ export const SUBCOMMAND_META = Object.freeze({
       entry('finalize', true),
       entry('verify', true),
       entry('submit', true),
+      entry('ship', true),
+      entry('guard', false),
       entry('rework', true),
       entry('sync', true),
       entry('merge', true),

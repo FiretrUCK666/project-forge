@@ -24,6 +24,7 @@ import {
   parseArchRuleItem,
   readDecisionMap,
   resolveAuthoritativeTddPath,
+  resolveEffectiveMaxFileLines,
 } from './profile.mjs'
 
 export const ADAPTER_SCHEMA_VERSION = 1
@@ -229,6 +230,11 @@ function normalizeArchRulesList(rawList) {
   return out
 }
 
+function pickRawMaxFileLines(obj) {
+  if (!obj || typeof obj !== 'object') return undefined
+  return obj.maxFileLines !== undefined ? obj.maxFileLines : obj['max-file-lines']
+}
+
 function normalizeMaxFileLines(raw, fallback = 800) {
   if (raw === undefined) return fallback
   if (raw === null || String(raw).trim().toLowerCase() === 'none') return null
@@ -264,7 +270,7 @@ function normalizeScopeEntry(raw) {
       mergeGate: normalizeCommandVal(cmds.mergeGate ?? cmds['merge-gate'] ?? raw.mergeGate),
     },
     nativeCheckers: uniqStrings(Array.isArray(raw.nativeCheckers) ? raw.nativeCheckers : []),
-    maxFileLines: normalizeMaxFileLines(raw.maxFileLines ?? raw['max-file-lines'], undefined),
+    maxFileLines: normalizeMaxFileLines(pickRawMaxFileLines(raw), undefined),
     archRules: normalizeArchRulesList(raw.archRules ?? raw['arch-rules'] ?? []),
     worktreeEnv: wtEnv,
   }
@@ -306,7 +312,7 @@ export function checkSubdirPrivilegeRelaxation(rootAdapter, subRaw, subRel = '')
   }
 
   if (subRaw.maxFileLines !== undefined || subRaw['max-file-lines'] !== undefined) {
-    const subLimit = normalizeMaxFileLines(subRaw.maxFileLines ?? subRaw['max-file-lines'], undefined)
+    const subLimit = normalizeMaxFileLines(pickRawMaxFileLines(subRaw), undefined)
     const rootLimit = rootAdapter?.maxFileLines ?? 800
     if (rootLimit !== null && (subLimit === null || subLimit > rootLimit)) {
       violations.push(`${tag}: maxFileLines 试图从 ${rootLimit} 放宽为 ${subLimit === null ? 'none' : subLimit}`)
@@ -391,6 +397,134 @@ export function resolveAdapterArchitectureDoc(repoRoot, { decisions = null, adap
  *   - 下游拿到统一归一化结构，零 `if (legacy)` 分支；
  *   - 外部 PR 锁定 `baseRefOid` 基线；子目录仅允许单向收紧，违者返回 `BLOCKED_ADAPTER_PRIVILEGE_RELAXATION`。
  */
+const KNOWN_SURFACE_KINDS = Object.freeze(['unit', 'ui', 'http', 'cli', 'data'])
+
+function normalizeSurfaceDefs(raw) {
+  const defs = []
+  const names = []
+  const pushDef = (kindRaw, globsRaw = [], command = null) => {
+    const kind = String(kindRaw ?? '').trim().toLowerCase()
+    if (!kind) return
+    const globs = uniqStrings((Array.isArray(globsRaw) ? globsRaw : (globsRaw ? [globsRaw] : [])).map((g) => posixPath(String(g).trim())).filter(Boolean))
+    names.push(kind)
+    defs.push({ kind, globs, ...(command ? { command: String(command).trim() } : {}) })
+  }
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string') pushDef(item)
+      else if (item && typeof item === 'object') {
+        pushDef(item.kind ?? item.name ?? item.surface, item.paths ?? item.globs ?? item.glob, item.command ?? item.probe ?? null)
+      }
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v === false || v === null) continue
+      if (v === true) pushDef(k)
+      else if (Array.isArray(v) || typeof v === 'string') pushDef(k, v)
+      else if (typeof v === 'object') pushDef(k, v.paths ?? v.globs ?? v.glob, v.command ?? v.probe ?? null)
+    }
+  }
+  if (names.length === 0) pushDef('unit')
+  const uniqueNames = uniqStrings(names)
+  if (!uniqueNames.includes('unit')) {
+    uniqueNames.unshift('unit')
+    defs.unshift({ kind: 'unit', globs: [] })
+  }
+  return { surfaces: uniqueNames, surfaceDefs: defs }
+}
+
+/** 按 `adapter.json` 的显式 `surfaces` 声明与变更文件列表推导本次需要核验的实证表面（`unit` 恒为默认一级表面）。 */
+export function resolveRequiredSurfaces(adapter, changedFiles = []) {
+  const files = (Array.isArray(changedFiles) ? changedFiles : []).map((f) => normRel(f)).filter(Boolean)
+  const defs = Array.isArray(adapter?.surfaceDefs) ? adapter.surfaceDefs : [{ kind: 'unit', globs: [] }]
+  const required = ['unit']
+  const matchedBySurface = { unit: files }
+  for (const def of defs) {
+    const kind = String(def?.kind ?? '').trim().toLowerCase()
+    if (!kind || kind === 'unit' || !KNOWN_SURFACE_KINDS.includes(kind)) continue
+    const globs = Array.isArray(def.globs) ? def.globs : []
+    if (globs.length === 0) {
+      if (!required.includes(kind)) required.push(kind)
+      matchedBySurface[kind] = files
+      continue
+    }
+    const hits = files.filter((f) => globs.some((g) => matchGlob(f, g)))
+    if (hits.length > 0) {
+      if (!required.includes(kind)) required.push(kind)
+      matchedBySurface[kind] = hits
+    }
+  }
+  return {
+    required,
+    nonUnitRequired: required.filter((s) => s !== 'unit'),
+    matchedBySurface,
+  }
+}
+
+const SHALLOW_BLOCKED_REASON_RE = /^(?:ok|skip|skipped|none|n\/a|na|todo|tbd|pass|passed|blocked|headless)$/i
+
+/** 探测当前执行环境是否为无头/受限环境，并返回结构化环境探针事实。 */
+export function probeHeadlessEnvironment(env = process.env) {
+  const hasDisplay = Boolean(String(env?.DISPLAY ?? '').trim() || String(env?.WAYLAND_DISPLAY ?? '').trim())
+  const isCi = /^(?:1|true|yes)$/i.test(String(env?.CI ?? '').trim())
+  const headless = process.platform === 'linux' ? !hasDisplay : isCi
+  return {
+    platform: process.platform,
+    ci: isCi,
+    hasDisplay,
+    headless,
+    nodeVersion: process.version,
+  }
+}
+
+/**
+ * 核验 `adapter.json: surfaces` 显式声明的非 `unit` 表面（`ui`/`http`/`cli`/`data`）是否满足实证或诚实环境报阻。
+ */
+export function evaluateSurfaceVerification({
+  repoRoot = process.cwd(),
+  changedFiles = [],
+  mode = 'full',
+  isInner = false,
+  e2eEvidence = '',
+  artifacts = [],
+  surfaceBlockedReason = '',
+  adapter = null,
+  env = process.env,
+} = {}) {
+  const effAdapter = adapter ?? resolveRepoAdapter(repoRoot, { changedFiles })
+  const surfacePlan = resolveRequiredSurfaces(effAdapter, changedFiles)
+  if (isInner || mode === 'quick' || surfacePlan.nonUnitRequired.length === 0) {
+    return { ok: true, blocked: false, surfaces: surfacePlan.required, nonUnitRequired: surfacePlan.nonUnitRequired, satisfiedBy: 'unit-only-or-inner' }
+  }
+  const hasEvidence = String(e2eEvidence ?? '').trim().length >= 8
+  const hasArtifacts = Array.isArray(artifacts) && artifacts.length > 0
+  if (hasEvidence || hasArtifacts) {
+    return { ok: true, blocked: false, surfaces: surfacePlan.required, nonUnitRequired: surfacePlan.nonUnitRequired, satisfiedBy: hasArtifacts ? 'artifact' : 'e2e-evidence' }
+  }
+  const cleanBlocked = String(surfaceBlockedReason ?? '').trim()
+  if (cleanBlocked.length >= 8 && !SHALLOW_BLOCKED_REASON_RE.test(cleanBlocked)) {
+    const headlessProbe = probeHeadlessEnvironment(env)
+    return {
+      ok: true,
+      blocked: false,
+      surfaces: surfacePlan.required,
+      nonUnitRequired: surfacePlan.nonUnitRequired,
+      satisfiedBy: 'surface-blocked-reason',
+      surfaceBlockedReason: cleanBlocked,
+      headlessProbe,
+    }
+  }
+  return {
+    ok: false,
+    blocked: true,
+    code: 'BLOCKED_SURFACE_CHECK_REQUIRED',
+    exitCode: EXIT.FACT,
+    surfaces: surfacePlan.required,
+    missingSurfaces: surfacePlan.nonUnitRequired,
+    reason: `BLOCKED_SURFACE_CHECK_REQUIRED: 改动命中显式声明的实证表面（${surfacePlan.nonUnitRequired.join(', ')}），请提供 --e2e-evidence "<实测观察>" / --artifact <路径>，或在无头环境传入具体 --surface-blocked-reason "<环境阻塞说明>"。`,
+  }
+}
+
 export function resolveRepoAdapter(repoRoot = process.cwd(), {
   subdir = null,
   baseRefOid = null,
@@ -460,7 +594,7 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
   const scopes = (Array.isArray(rootRaw?.scopes) ? rootRaw.scopes : [])
     .map(normalizeScopeEntry)
     .filter(Boolean)
-  const surfaces = uniqStrings(Array.isArray(rootRaw?.surfaces) ? rootRaw.surfaces : ['unit'])
+  const { surfaces, surfaceDefs } = normalizeSurfaceDefs(rootRaw?.surfaces)
   const archDocCandidate = rawDocs.architecture ? normRel(rawDocs.architecture) : null
   const architectureDoc = (archDocCandidate && !archDocCandidate.includes('..') && existsSync(join(root, archDocCandidate)))
     ? archDocCandidate
@@ -485,6 +619,9 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
       specsDir: normRel(rawDocs.specsDir ?? 'docs/specs') || 'docs/specs',
       todoDir: normRel(rawDocs.todoDir ?? 'docs/todo') || 'docs/todo',
       archiveDir: normRel(rawDocs.archiveDir ?? 'docs/archive') || 'docs/archive',
+      releaseNotes: rawDocs.releaseNotes
+        ? normRel(rawDocs.releaseNotes)
+        : (doNotEdit.find((p) => /release[-_]?notes/i.test(String(p ?? '')))?.replace(/\/+$/, '') || null),
       evergreen: uniqStrings([...(profile.evergreenDocs ?? []), ...(Array.isArray(rawDocs.evergreen) ? rawDocs.evergreen : [])]),
       nonGoverned: uniqStrings([...(profile.nonGovernedDocs ?? []), ...(Array.isArray(rawDocs.nonGoverned) ? rawDocs.nonGoverned : [])]),
       coupledPaths: [...(profile.coupledPaths ?? []), ...(Array.isArray(rawDocs.coupledPaths) ? rawDocs.coupledPaths : [])],
@@ -494,7 +631,7 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
     highRisk,
     doNotEdit,
     archRules,
-    maxFileLines: normalizeMaxFileLines(rootRaw?.maxFileLines ?? rootRaw?.['max-file-lines'], profile.maxFileLines),
+    maxFileLines: normalizeMaxFileLines(pickRawMaxFileLines(rootRaw), profile.maxFileLines),
     worktreeSharedReadonly: uniqStrings([
       ...(profile.worktreeSharedReadonly ?? []),
       ...(Array.isArray(rootRaw?.worktreeSharedReadonly) ? rootRaw.worktreeSharedReadonly : []),
@@ -504,6 +641,7 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
       : {},
     nativeCheckers: uniqStrings(Array.isArray(rootRaw?.nativeCheckers) ? rootRaw.nativeCheckers : []),
     surfaces,
+    surfaceDefs,
     scopes,
     codeowners,
     overlays: rootRaw?.overlays && typeof rootRaw.overlays === 'object' ? rootRaw.overlays : {},
@@ -553,7 +691,7 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
         if (subRaw.authority.allowSingleSession === false) adapter.authority.allowSingleSession = false
       }
       if (subRaw.maxFileLines !== undefined || subRaw['max-file-lines'] !== undefined) {
-        const subLimit = normalizeMaxFileLines(subRaw.maxFileLines ?? subRaw['max-file-lines'], adapter.maxFileLines)
+        const subLimit = normalizeMaxFileLines(pickRawMaxFileLines(subRaw), adapter.maxFileLines)
         if (subLimit !== null && (adapter.maxFileLines === null || subLimit < adapter.maxFileLines)) {
           adapter.maxFileLines = subLimit
         }
@@ -561,7 +699,11 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
       if (Array.isArray(subRaw.highRisk)) adapter.highRisk = uniqStrings([...adapter.highRisk, ...subRaw.highRisk])
       if (Array.isArray(subRaw.doNotEdit)) adapter.doNotEdit = uniqStrings([...adapter.doNotEdit, ...subRaw.doNotEdit])
       if (Array.isArray(subRaw.archRules)) adapter.archRules = normalizeArchRulesList([...adapter.archRules, ...subRaw.archRules])
-      if (Array.isArray(subRaw.surfaces)) adapter.surfaces = uniqStrings([...adapter.surfaces, ...subRaw.surfaces])
+      if (subRaw.surfaces !== undefined) {
+        const subSurf = normalizeSurfaceDefs(subRaw.surfaces)
+        adapter.surfaces = uniqStrings([...adapter.surfaces, ...subSurf.surfaces])
+        adapter.surfaceDefs = [...adapter.surfaceDefs, ...subSurf.surfaceDefs.filter((d) => d.kind !== 'unit')]
+      }
       if (Array.isArray(subRaw.nativeCheckers)) adapter.nativeCheckers = uniqStrings([...adapter.nativeCheckers, ...subRaw.nativeCheckers])
       if (subRaw.worktreeEnv && typeof subRaw.worktreeEnv === 'object') {
         adapter.worktreeEnv = { ...adapter.worktreeEnv, ...subRaw.worktreeEnv }
@@ -581,4 +723,19 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
 /** 结合 `isProfileExplicitNone` 判断适配层指定验证命令是否显式禁用。 */
 export function isAdapterCommandDisabled(adapter, dashKey) {
   return isProfileExplicitNone(adapter, dashKey)
+}
+
+/** 单源结合 `adapter.json`（含 `scopes[].maxFileLines`）与 `devProfile` 解析生效文件行数上限。 */
+export function resolveAdapterMaxFileLinesPolicy(repoRoot, { changedFiles = [], devProfile = null, fallback = 800 } = {}) {
+  const adapter = resolveRepoAdapter(repoRoot, { changedFiles })
+  const hasExplicitProfileCap = Boolean(
+    devProfile && Object.prototype.hasOwnProperty.call(devProfile, 'max-file-lines') && devProfile['max-file-lines'] !== undefined,
+  )
+  const useAdapter = Boolean(
+    adapter?.hasAdapterJson
+    && ((adapter.activeScope?.maxFileLines !== undefined && adapter.activeScope?.maxFileLines !== null)
+      || adapter.maxFileLines !== adapter.profile?.maxFileLines
+      || !hasExplicitProfileCap),
+  )
+  return resolveEffectiveMaxFileLines(useAdapter ? adapter : (devProfile ?? adapter), fallback)
 }

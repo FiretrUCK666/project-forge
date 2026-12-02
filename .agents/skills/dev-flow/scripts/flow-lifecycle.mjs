@@ -15,8 +15,9 @@ import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
 import { buildSubmitComments, docIsoDate, formatAttribution } from '../../lib/docs.mjs'
 import { cmdContainsSubcommand, resolveMergeGateDeduction } from '../../lib/gate-receipt.mjs'
 import {
-  computeWorktreeEnv, detectInProgressGitOp, execShellCommand, gitDiffNameStatusZ, gitRun, gitStatusPorcelainZ, posixPath, readTextSafe, sha256Text,
+  detectInProgressGitOp, execShellCommand, gitDiffNameStatusZ, gitRun, gitStatusPorcelainZ, posixPath, readTextSafe, sha256Text,
 } from '../../lib/git.mjs'
+import { resolveWorktreeAdapterEnv } from '../../lib/worktree-dep-pool.mjs'
 import { readGitConfigFast, readHeadFast, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { deriveReworkState, nextReviewRound, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
 import {
@@ -169,7 +170,8 @@ export async function handleVerify(opts, roots) {
     || ''
   const artifactsInput = normalizeArtifactList(opts.artifact)
   const visualCheckedRawInput = Boolean(opts['visual-checked'])
-  const visualBlockedReasonInput = typeof opts['visual-blocked-reason'] === 'string' ? opts['visual-blocked-reason'].trim() : ''
+  const surfaceBlockedReasonInput = typeof opts['surface-blocked-reason'] === 'string' ? opts['surface-blocked-reason'].trim() : ''
+  const visualBlockedReasonInput = (typeof opts['visual-blocked-reason'] === 'string' ? opts['visual-blocked-reason'].trim() : '') || surfaceBlockedReasonInput
   const hasVisualCheckFlag = Boolean(visualCheckedRawInput || opts['visual-evidence'] || opts['e2e-evidence'] || artifactsInput.length > 0 || visualBlockedReasonInput)
 
   let preRunSnap = null
@@ -274,7 +276,7 @@ export async function handleVerify(opts, roots) {
     await emitFlowSignal(roots, { category: 'tests', module: 'workflow', pattern: `verify.${mode}.invalid-timeout`, severity: 'low', source: 'flow-verify', message: `invalid timeout: ${opts.timeout}`, taskId })
     return emitBlockedOutput({ opts, code: 'INVALID_TIMEOUT_ARG', reason: `--timeout 须为 >= 1000 的毫秒数，收到：${opts.timeout}`, exitCode: EXIT.ACTION })
   }
-  const wtEnv = computeWorktreeEnv({ mainRoot: roots.mainRoot, gitDir: roots.gitDir, taskId, slotIndex: ledger.slotIndex })
+  const wtEnv = resolveWorktreeAdapterEnv({ mainRoot: roots.mainRoot, worktreeRoot: implRoot, gitDir: roots.gitDir, taskId, slotIndex: ledger.slotIndex })
   const hasSharedNodeModules = roots.mainRoot !== implRoot && (
     ledger.depsMode === 'shared'
     || (Array.isArray(ledger.mountedDeps) && ledger.mountedDeps.some((p) => /(?:^|\/)node_modules$/.test(String(p))))
@@ -284,6 +286,15 @@ export async function handleVerify(opts, roots) {
     ? { ...wtEnv, PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false' }
     : wtEnv)
   const prePolicySnap = preRunSnap ?? await computeVerifyPolicy()
+  const { evaluateSurfaceVerification } = await import('../../lib/repo-adapter.mjs')
+  const surfCheck = evaluateSurfaceVerification({
+    repoRoot: implRoot, changedFiles: prePolicySnap.changedFiles, mode, isInner: sbVerify.inner,
+    e2eEvidence: e2eEvidenceInput, artifacts: artifactsInput, surfaceBlockedReason: surfaceBlockedReasonInput,
+  })
+  if (surfCheck.blocked) {
+    process.stderr.write(`${surfCheck.reason}\n`)
+    return handleVerifyPrecheckBlock({ opts, roots, taskId, mode, ledger, evRec: { precheck: surfCheck }, finalExit: surfCheck.exitCode, updateTaskLedger })
+  }
   const preRunPrecheck = runFlowVerifyPrecheck({
     implRoot, roots, taskId, headSha: prePolicySnap.currentHead, dirty: prePolicySnap.dirty,
     policy: prePolicySnap.policy, mode, isInner: sbVerify.inner,
@@ -505,6 +516,15 @@ export async function handleSubmit(opts, roots) {
     hasCiWorkflow: hasRepoCiWorkflow(implRoot),
     visualFilesChanged: changedForVisual.filter((f) => isUiVisualFile(f, { repoRoot: implRoot })), diffText: submitDiffRes?.ok ? (submitDiffRes.diffText ?? null) : null, profile, hasDevReview, repoRoot: implRoot,
   })
+  if (ledger.deliveryKind === 'plan-only' && ledger.planOnlyDelivery === true && ledger.planning !== true && ledger.status !== 'planning') {
+    const { evaluatePlanOnlyDeliveryDiff } = await import('./flow-start-ergonomics.mjs')
+    const purity = await evaluatePlanOnlyDeliveryDiff({
+      repoRoot: implRoot, mainRoot: roots.mainRoot, gitDir: roots.gitDir, taskId, baseSha: effectiveBase, headSha: currentHead || 'HEAD',
+    })
+    if (purity.blocked) {
+      return emitBlockedOutput({ opts, code: purity.code, reason: purity.reason, exitCode: purity.exitCode ?? EXIT.FACT, extra: purity })
+    }
+  }
   if (ledger.planning === true || ledger.status === 'planning') {
     const unlockCmd = formatFlowStartCommand({ taskId })
     const msg = `BLOCKED_PLAN_NOT_READY: 任务 ${taskId} 仍处于规划阶段（planning），请先批准规划并运行 ${unlockCmd} 转入实施后再提交。`

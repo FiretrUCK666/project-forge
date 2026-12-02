@@ -16,7 +16,7 @@ import {
 } from './critique-diff.mjs'
 import {
   persistPlanCritiqueEntry, persistPlanCritiqueEntrySync,
-  readPlanCritiqueEntry, readPlanCritiqueEntrySync,
+  readPlanCritiqueEntry, readPlanCritiqueEntrySync, resolveBusinessDecisionContext,
 } from './critique-store.mjs'
 import {
   collectOwnerHistory, DOC_FRONTMATTER_KEY_ORDER, docIsoDate, parseDocFrontmatter,
@@ -25,6 +25,7 @@ import {
 import { isValidActorName } from './harness-context.mjs'
 import { extractDocSnapshot } from './doc-snapshot.mjs'
 import { posixPath, readTextSafe, sha256Text, writeAtomic } from './git.mjs'
+import { verifyBusinessDecisionsAgainstContext } from './pending-decisions.mjs'
 import { appendGovernSignal } from './signals.mjs'
 
 export { parseCritiqueOverride, parseCritiqueStamp, parseFindings, serializeFindings }
@@ -395,6 +396,7 @@ export async function critiquePassDoc({
   repoRoot, mainRoot = repoRoot, gitDir = null, isGit = false,
   file, reviewer, round = null, summary = '', findings = [], shouldFix = [],
   resolved = [], rebutAccepted = [], auditDoc = null, docType = null, taskId = null,
+  topic = null, issueBody = '', preInitOpenQuestions = [], authGrant = null,
 }) {
   const abs = resolve(repoRoot, file)
   if (!existsSync(abs)) throw makePlanError('FILE_NOT_FOUND', EXIT.ACTION, `找不到文档：${file}`)
@@ -425,6 +427,11 @@ export async function critiquePassDoc({
   }
 
   const text = readTextSafe(abs) ?? rawPre
+  const bizCtx = await resolveBusinessDecisionContext({ repoRoot, mainRoot, gitDir, taskId: taskId ?? fmPre.data?.task_id ?? null, topic, fmData: fmPre.data, relDoc, issueBody, preInitOpenQuestions, authGrant })
+  const bizCheck = verifyBusinessDecisionsAgainstContext({ docText: text, ...bizCtx })
+  if (bizCheck.blocked) {
+    throw makePlanError(bizCheck.code, bizCheck.exitCode, bizCheck.reason, { file: relDoc, unverified: bizCheck.unverified })
+  }
   const fm = parseDocFrontmatter(text)
   const effType = docType ?? inferDocTypeLight(relDoc, fm.data)
   const snap = extractDocSnapshot(text)

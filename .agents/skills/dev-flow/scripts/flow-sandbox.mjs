@@ -185,11 +185,13 @@ export async function handleSandboxStart({
     return { exitCode: EXIT.OK }
   }
 
-  const slotChk = await checkStartMainCleanAndSlot(roots.mainRoot, {
-    caseType: Math.max(2, Number(opts.case ?? 3)),
-    commits: state.commits,
-    creatingIsolatedWorktree: true,
-  })
+  const slotChk = opts['adopt-dirty']
+    ? { ok: true }
+    : await checkStartMainCleanAndSlot(roots.mainRoot, {
+        caseType: Math.max(2, Number(opts.case ?? 3)),
+        commits: state.commits,
+        creatingIsolatedWorktree: true,
+      })
   if (!slotChk.ok) return emitBlockedStart(opts, slotChk)
   if (Number(state.commits ?? 0) <= 0) {
     return emitBlockedStart(opts, {
@@ -197,6 +199,12 @@ export async function handleSandboxStart({
       exitCode: EXIT.FACT,
       reason: '仓库尚无初始提交，无法创建隔离沙箱工作树（请先提交初始 commit）。',
     })
+  }
+  let adoptPrecheck = null
+  if (opts['adopt-dirty']) {
+    const { precheckAdoptDirtyChanges } = await import('./flow-adopt-dirty.mjs')
+    adoptPrecheck = await precheckAdoptDirtyChanges(roots.mainRoot)
+    if (adoptPrecheck.blocked) return emitBlockedStart(opts, adoptPrecheck)
   }
 
   const probeReg = isPendingClaim
@@ -294,6 +302,16 @@ export async function handleSandboxStart({
   }
 
   let depMount
+  let createdWorktree = false
+  let createdBranch = false
+  const rollbackSandboxStart = async () => {
+    const { rollbackFailedStartWorktree } = await import('./flow-adopt-dirty.mjs')
+    await rollbackFailedStartWorktree({
+      mainRoot: roots.mainRoot, targetRoot: sandboxAbs, branch, createdWorktree, createdBranch,
+      depMount, placeholderCreated: admit.placeholderCreated, taskId, gitDir: roots.gitDir,
+      rollbackStartingLedger,
+    })
+  }
   try {
     if (!existsSync(sandboxAbs)) {
       const hasBranch = Boolean(resolveRefShaFast(roots.gitDir, `refs/heads/${branch}`))
@@ -301,15 +319,35 @@ export async function handleSandboxStart({
       const addArgs = hasBranch ? ['worktree', 'add', sandboxAbs, branch] : ['worktree', 'add', '-b', branch, sandboxAbs, baseSha]
       const wtRes = await gitRun(roots.mainRoot, addArgs)
       if (!wtRes.ok) throw new Error(`创建隔离沙箱 worktree 失败：${wtRes.stderr}`)
+      createdWorktree = true
+      createdBranch = !hasBranch
     }
     depMount = mountSharedDeps(roots.mainRoot, sandboxAbs)
   } catch (err) {
-    if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+    await rollbackSandboxStart()
     throw err
   }
   ledger.depsMode = depMount.mode
   ledger.status = 'sandbox-iterating'
   recordMountedDepsInLedger(ledger, sandboxRel, depMount)
+  let adoptResult = null
+  if (opts['adopt-dirty']) {
+    const { adoptDirtyChangesIntoWorktree } = await import('./flow-adopt-dirty.mjs')
+    try {
+      adoptResult = await adoptDirtyChangesIntoWorktree({
+        mainRoot: roots.mainRoot, targetRoot: sandboxAbs, gitDir: roots.gitDir,
+        entries: adoptPrecheck?.entries ?? null, label: `adopt-sandbox-${taskId}`,
+        onBeforeVerify: opts._onBeforeAdoptVerify ?? null,
+      })
+    } catch (err) {
+      await rollbackSandboxStart()
+      throw err
+    }
+    if (adoptResult.blocked) {
+      await rollbackSandboxStart()
+      return emitBlockedStart(opts, adoptResult)
+    }
+  }
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
 
   const nextSteps = [
@@ -318,8 +356,14 @@ export async function handleSandboxStart({
   ]
   const sbRadar = admit.radar
   const sbWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(sbRadar.warnings ?? [])]
+  let orientPayload = null
+  if (opts['with-orient']) {
+    const { buildOrientEnvelope } = await import('./flow-next.mjs')
+    const oRes = await buildOrientEnvelope({ task: taskId, role: opts.role || 'implementer' }, roots)
+    if (oRes.ok) orientPayload = oRes.payload
+  }
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, depsMount: depMount, concurrencyRadar: sbRadar, ...(sbWarnings.length > 0 ? { warnings: sbWarnings } : {}) }, nextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify(withNextSteps({ ...ledger, depsMount: depMount, concurrencyRadar: sbRadar, ...(adoptResult ? { adoptedDirty: adoptResult } : {}), ...(orientPayload ? { orient: orientPayload } : {}), ...(sbWarnings.length > 0 ? { warnings: sbWarnings } : {}) }, nextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
   } else {
     process.stdout.write(`隔离沙箱任务 ${taskId} 已就绪：\n`)
     process.stdout.write(`- 沙箱工作位: ${sandboxRel}（分支: ${branch}，依赖模式: ${depMount.mode}）\n`)

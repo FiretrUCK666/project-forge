@@ -32,7 +32,16 @@ export function normalizeLedgerSchema(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const deliveryKind = raw.deliveryKind === 'plan-only' ? 'plan-only' : 'impl'
   const claimEpoch = Number.isInteger(Number(raw.claimEpoch)) && Number(raw.claimEpoch) >= 0 ? Number(raw.claimEpoch) : 0
-  return { ...raw, schemaVersion: LEDGER_SCHEMA_VERSION, deliveryKind, claimEpoch, externalRef: raw.externalRef ?? null, plannedAt: raw.plannedAt ?? null }
+  return {
+    ...raw,
+    schemaVersion: LEDGER_SCHEMA_VERSION,
+    deliveryKind,
+    claimEpoch,
+    externalRef: raw.externalRef ?? null,
+    plannedAt: raw.plannedAt ?? null,
+    workspaceTopology: raw.workspaceTopology ?? null,
+    stagnation: raw.stagnation ?? null,
+  }
 }
 export const TERMINAL_DOC_STATUSES = Object.freeze(new Set(['implemented', 'done', 'archived', 'superseded', 'dropped']))
 const PRE_SUBMIT_STATUSES = new Set(['planned', 'planning', 'started', 'claimed', 'released', 'sandbox-iterating', 'sandbox-ready-to-promote', 'sandbox-needs-spec'])
@@ -290,6 +299,10 @@ export function createDefaultLedger(partial = {}) {
     claimEpoch,
     externalRef: partial.externalRef ?? null,
     plannedAt: partial.plannedAt ?? null,
+    workspaceTopology: partial.workspaceTopology ?? null,
+    acceptanceSource: partial.acceptanceSource ?? null,
+    lowRiskBranchPassThrough: Boolean(partial.lowRiskBranchPassThrough),
+    stagnation: partial.stagnation ?? null,
     caseType: partial.caseType ?? 3,
     tier: partial.tier ?? 2,
     isolation: partial.isolation ?? 'worktree',

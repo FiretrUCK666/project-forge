@@ -464,8 +464,8 @@ export const INJECTIONS_GATES = [
     what: 'govern-checks.mjs god-file 检查退回只认 TEST_FILE_RE（夹具与注入数据误报 god-file）',
     file: 'kit/skills/dev-govern/scripts/govern-checks.mjs',
     alsoDropIn: ['.agents/skills/dev-govern/scripts/govern-checks.mjs'],
-    from: "    if (!isTestOrFixtureFile(f.rel) && !f.name.endsWith('.min.js') && lineCount > GOD_FILE_WARN_LINES) {",
-    to: "    if (!TEST_FILE_RE.test(f.rel) && !f.name.endsWith('.min.js') && lineCount > GOD_FILE_WARN_LINES) {",
+    from: "    if (!maxLinesCfg.disabled && !isTestOrFixtureFile(f.rel) && !f.name.endsWith('.min.js') && lineCount > effWarnLines) {",
+    to: "    if (!maxLinesCfg.disabled && !TEST_FILE_RE.test(f.rel) && !f.name.endsWith('.min.js') && lineCount > effWarnLines) {",
     expect: 'FIXTURE_FILE_RE 豁免夹具/注入且不放行普通长脚本',
   },
   {

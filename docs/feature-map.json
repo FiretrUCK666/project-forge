@@ -166,7 +166,8 @@
       "id": "templates",
       "name": "templates",
       "entrypoints": [
-        "templates/githooks-pre-push.sh"
+        "templates/githooks-pre-push.sh",
+        "templates/githooks-pre-commit.sh"
       ]
     }
   ],
@@ -308,6 +309,9 @@
         "scripts/equip.mjs",
         "scripts/equip-ci.mjs",
         "scripts/zip.mjs",
+        "kit/skills/lib/snapshot-zip.mjs",
+        "kit/skills/pf-run.mjs",
+        "templates/githooks-pre-commit.sh",
         "scripts/lib/equip-bootstrap.mjs",
         "scripts/lib/equip-upgrade.mjs",
         "scripts/lib/merge3.mjs",
@@ -854,7 +858,13 @@
         "kit/skills/lib/state-paths.mjs",
         "kit/skills/lib/repo-adapter.mjs",
         "kit/skills/lib/command-spec.mjs",
-        "kit/skills/lib/cli-envelope.mjs"
+        "kit/skills/lib/cli-envelope.mjs",
+        "kit/skills/pf-run.mjs",
+        "kit/skills/lib/guard-check.mjs",
+        "kit/skills/lib/snapshot-zip.mjs",
+        "kit/skills/dev-flow/scripts/flow-adopt-dirty.mjs",
+        "kit/skills/dev-flow/scripts/flow-ship.mjs",
+        "kit/skills/dev-flow/scripts/flow-start-ergonomics.mjs"
       ],
       "businessFlows": [
         "双轴身份探测、全局 intake 分诊、高频隔离沙箱（start --sandbox + promote 真实差分路由）与 Worktree 隔离启动",
@@ -944,7 +954,8 @@
         "scripts/dev/fixtures-r5-plan-flow.mjs",
         "scripts/dev/fixtures-worktree-policy-v2.mjs",
         "scripts/dev/fixtures-adapter-aci-core.mjs",
-        "scripts/dev/fixtures-visual-debloat-contracts.mjs"
+        "scripts/dev/fixtures-visual-debloat-contracts.mjs",
+        "scripts/dev/fixtures-guard-ergonomics-handoff.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#5-八个内置技能与日常研发流转",
@@ -1080,7 +1091,8 @@
         "kit/skills/lib/review-comment-render.mjs",
         "kit/skills/dev-review/SKILL.md",
         "kit/skills/lib/gate-enforcement.mjs",
-        "kit/skills/lib/harness-context.mjs"
+        "kit/skills/lib/harness-context.mjs",
+        "kit/skills/lib/review-stagnation.mjs"
       ],
       "businessFlows": [
         "按变更文件装配受波及 businessFlows、依赖逆邻域与运行时能力切片",
@@ -1135,7 +1147,8 @@
         "scripts/dev/fixtures-multi-platform.mjs",
         "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
-        "scripts/dev/fixtures-review-token.mjs"
+        "scripts/dev/fixtures-review-token.mjs",
+        "scripts/dev/fixtures-guard-ergonomics-handoff.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#5-八个内置技能与日常研发流转",

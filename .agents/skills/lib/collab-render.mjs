@@ -722,4 +722,49 @@ export function formatDocPathList(paths = [], { buildUrl = null, emptyText = '' 
     const url = typeof buildUrl === 'function' ? String(buildUrl(p) ?? '').trim() : ''
     return /^https?:\/\/[^\s)]+$/i.test(url) ? `[\`${p}\`](${url})` : `\`${p}\``
   }).join('、')
+}
+
+export const AUTH_AUDIT_HEADER_START = '<!-- pf-auth-audit:start -->'
+export const AUTH_AUDIT_HEADER_END = '<!-- pf-auth-audit:end -->'
+
+function cleanAuditVal(val, fallback = 'none') {
+  const s = String(val ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return s ? balanceInlineBackticks(s.slice(0, 160)) : fallback
+}
+
+/**
+ * 渲染前置授权直通 PR 顶部的不可抑制授权审计块（普通非前置授权 PR 返回空串，零噪音）。
+ */
+export function renderAuthAuditHeaderBlock({ authGrant = null, ledger = null, adapter = null, policy = null } = {}) {
+  const grant = (authGrant && typeof authGrant === 'object')
+    ? authGrant
+    : (ledger?.authGrant && typeof ledger.authGrant === 'object' ? ledger.authGrant : null)
+  const isPreAuth = Boolean(grant || ledger?.preAuthorized === true || String(ledger?.planMode ?? '').toLowerCase() === 'autonomous')
+  if (!isPreAuth) return ''
+  const mode = cleanAuditVal(grant?.mode ?? adapter?.authority?.mode ?? 'agent-attested')
+  const mergeCeiling = cleanAuditVal(adapter?.authority?.mergeAuthority ?? 'reviewer')
+  const evidenceRef = cleanAuditVal(grant?.oobRef || grant?.userQuote || ledger?.authQuote || 'autonomous-pre-authorized')
+  const issuedBy = cleanAuditVal(grant?.issuedBy ?? grant?.actor ?? ledger?.account ?? 'human')
+  const recordedAt = cleanAuditVal(grant?.recordedAt ?? grant?.issuedAt ?? ledger?.startedAt ?? '')
+  const baseRefOid = cleanAuditVal(grant?.baseRefOid ?? ledger?.baseSha ?? '', 'HEAD')
+  const riskTier = cleanAuditVal(policy?.riskTier ?? 'medium')
+  return [
+    AUTH_AUDIT_HEADER_START,
+    '> **授权审计（前置授权直通 · 不可抑制）**',
+    `> - 通道与天花板：\`${mode}\` | \`mergeAuthority=${mergeCeiling}\` | \`riskTier=${riskTier}\``,
+    `> - 授权依据：${evidenceRef} | 签发：\`${issuedBy}\` | 时间：\`${recordedAt}\` | 基线：\`${baseRefOid.slice(0, 12)}\``,
+    AUTH_AUDIT_HEADER_END,
+  ].join('\n')
+}
+
+/** 从 PR 正文提取/剥离受管授权审计块（供 `mergeRefreshedPrBody` 强制置顶不可抑制刷新）。 */
+export function extractAuthAuditHeaderBlock(md) {
+  const text = String(md ?? '').replace(/\r\n/g, '\n')
+  const sIdx = text.indexOf(AUTH_AUDIT_HEADER_START)
+  const eIdx = sIdx >= 0 ? text.indexOf(AUTH_AUDIT_HEADER_END, sIdx) : -1
+  if (sIdx < 0 || eIdx < 0) return { block: '', rest: text }
+  const endPos = eIdx + AUTH_AUDIT_HEADER_END.length
+  const block = text.slice(sIdx, endPos).trim()
+  const rest = `${text.slice(0, sIdx).trimEnd()}\n\n${text.slice(endPos).trimStart()}`.trim()
+  return { block, rest }
 }import { balanceInlineBackticks, scanBacktickSpans } from './markdown-scan.mjs'

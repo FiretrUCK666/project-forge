@@ -8,9 +8,12 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assertNoAsciiControlChars } from './cli.mjs'
-import { formatDocPathList, projectCriteriaLifecycleState, renderCriteriaProgressChecklist, renderNarrativeField } from './collab-render.mjs'
+import {
+  extractAuthAuditHeaderBlock, formatDocPathList, projectCriteriaLifecycleState,
+  renderAuthAuditHeaderBlock, renderCriteriaProgressChecklist, renderNarrativeField,
+} from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
-import { evaluateIssueCloseGuard } from './doc-approval.mjs'
+import { evaluateIssueCloseGuard, readAuthGrantStore } from './doc-approval.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-snapshot.mjs'
 import { evaluateObservationSubstance, formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
@@ -377,9 +380,14 @@ export function hydratePrTemplateBody({
   issueContext = null,
   gitDir = null,
   profile = null,
+  authGrant = null,
+  adapter = null,
 } = {}) {
   if (rawBody) assertNoAsciiControlChars(String(rawBody), 'PR rawBody')
   if (authorNote) assertNoAsciiControlChars(String(authorNote), 'PR authorNote')
+  const storedGrants = !authGrant && !ledger?.authGrant && repoRoot ? (readAuthGrantStore(repoRoot)?.grants ?? []) : []
+  const matchedGrant = authGrant ?? ledger?.authGrant ?? storedGrants.find((g) => g && !g.revoked && (!taskId || !g.taskId || g.taskId === taskId)) ?? null
+  const authAuditHeader = renderAuthAuditHeaderBlock({ authGrant: matchedGrant, ledger, adapter, policy })
   const shortHead = String(currentHead ?? '').slice(0, 7) || 'unknown'
   const specRel = ledger?.specFile ?? ledger?.archivedSpecFile
   const todoRel = ledger?.todoFile ?? ledger?.archivedTodoFile
@@ -532,6 +540,7 @@ export function hydratePrTemplateBody({
       prdText,
     })
     const fallbackRendered = [
+      ...(authAuditHeader ? [authAuditHeader, ''] : []),
       `## ${PR_SECTION_TITLES.summary}`, '', summaryText,
       '', `## ${PR_SECTION_TITLES.why}`, '', whyText,
       '', `## ${PR_SECTION_TITLES.issues}`, '', issueAndDocsBlock,
@@ -601,7 +610,10 @@ export function hydratePrTemplateBody({
         return rep.matched ? rep.text : `${body.trimEnd()}\n\n${latestSection}`
       })()
     : body
-  const rendered = `${bodyWithLatest.replace(/\n{3,}/g, '\n\n').trimEnd()}\n\n${pfTag}\n`
+  const withAuthAudit = authAuditHeader
+    ? `${authAuditHeader}\n\n${extractAuthAuditHeaderBlock(bodyWithLatest).rest}`
+    : bodyWithLatest
+  const rendered = `${withAuthAudit.replace(/\n{3,}/g, '\n\n').trimEnd()}\n\n${pfTag}\n`
   assertNoAsciiControlChars(rendered, 'PR 模板渲染正文')
   assertWellFormedMarkdownBody(rendered, 'PR 模板渲染正文')
   return rendered
@@ -680,8 +692,11 @@ export function mergeRefreshedPrBody(existingBody, freshBody) {
     return { body: normFresh, changed: true, skippedReason: null }
   }
 
-  const exSplitRaw = extractPfStateTagsOutsideFences(normExisting)
-  const frSplitRaw = extractPfStateTagsOutsideFences(normFresh)
+  const exAudit = extractAuthAuditHeaderBlock(normExisting)
+  const frAudit = extractAuthAuditHeaderBlock(normFresh)
+  const topAuthAudit = frAudit.block || exAudit.block
+  const exSplitRaw = extractPfStateTagsOutsideFences(exAudit.rest)
+  const frSplitRaw = extractPfStateTagsOutsideFences(frAudit.rest)
   const exParts = splitSections(exSplitRaw.clean)
   const frParts = splitSections(frSplitRaw.clean)
   const hasManagedHeading = exParts.sections.some((s) => classifyManagedHeading(s.heading) !== null)
@@ -732,6 +747,7 @@ export function mergeRefreshedPrBody(existingBody, freshBody) {
   const finalTag = frSplitRaw.tags.at(-1) ?? exSplitRaw.tags.at(-1) ?? ''
   const headText = exParts.head.trim()
   const pieces = [
+    ...(topAuthAudit ? [topAuthAudit] : []),
     ...(headText ? [headText] : []),
     ...mergedSections.map((s) => s.text.trimEnd()).filter(Boolean),
     ...(finalTag ? [finalTag] : []),

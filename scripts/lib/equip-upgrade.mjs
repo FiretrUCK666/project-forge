@@ -285,7 +285,7 @@ export function collectManagedDirExtras(
     sidecarAllowed.add(info?.conflictFile || `${k}.pf-conflict`)
   }
   const managedTopDirs = new Set(
-    [...kitSkills, 'lib', ...[...kitFiles.keys()].map((k) => k.split('/')[0]).filter(Boolean)],
+    [...kitSkills, 'lib', ...[...kitFiles.keys()].filter((k) => k.includes('/')).map((k) => k.split('/')[0]).filter(Boolean)],
   )
   for (const top of managedTopDirs) {
     const topPath = join(skillsDir, top)

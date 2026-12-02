@@ -499,6 +499,12 @@ function partitionPlanDir(root, dirRel) {
 const WORK_DIR_CANDIDATES = ['docs/todo', 'docs/work', 'docs/tasks', 'todo', 'work']
 
 export const FORGE_HOOK_MARKER = '# project-forge: githooks-pre-push'
+export const FORGE_PRE_COMMIT_MARKER = '# project-forge: githooks-pre-commit'
+
+function isManagedForgeHookContent(text) {
+  const s = String(text ?? '')
+  return s.includes(FORGE_HOOK_MARKER) || s.includes(FORGE_PRE_COMMIT_MARKER)
+}
 
 const STANDARD_GIT_HOOK_NAMES = new Set([
   'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit',
@@ -596,7 +602,7 @@ export function detectGitHooksState(root, { coreHooksPath, hooksPathScope } = {}
     } catch {}
   }
 
-  // 3) .githooks/ 存在不含 FORGE_HOOK_MARKER 的用户自定义钩子文件
+  // 3) .githooks/ 存在不含受管标记的用户自定义钩子文件
   const prePushAbs = join(root, '.githooks', 'pre-push')
   const hasPrePush = existsSync(prePushAbs)
   let managedPrePush = false
@@ -612,6 +618,21 @@ export function detectGitHooksState(root, { coreHooksPath, hooksPathScope } = {}
       prePushExecutable = process.platform === 'win32' ? (managedPrePush || /^#!\/bin\/sh/.test(content)) : (mode & 0o111) !== 0
     } catch { prePushExecutable = false }
   }
+  const preCommitAbs = join(root, '.githooks', 'pre-commit')
+  const hasPreCommit = existsSync(preCommitAbs)
+  let managedPreCommit = false
+  let preCommitExecutable = false
+  if (hasPreCommit) {
+    const content = readTextSafe(preCommitAbs) ?? ''
+    managedPreCommit = content.includes(FORGE_PRE_COMMIT_MARKER)
+    if (!managedPreCommit) {
+      conflicts.push({ kind: 'custom-githooks-pre-commit', path: '.githooks/pre-commit', detail: '仓库已存在非本工具创建的 .githooks/pre-commit，preserve 不覆写' })
+    }
+    try {
+      const mode = statSync(preCommitAbs).mode
+      preCommitExecutable = process.platform === 'win32' ? (managedPreCommit || /^#!\/bin\/sh/.test(content)) : (mode & 0o111) !== 0
+    } catch { preCommitExecutable = false }
+  }
   const hooksDirAbs = join(root, '.githooks')
   const hasGithooksDir = existsSync(hooksDirAbs)
   let githooksFiles = []
@@ -622,7 +643,7 @@ export function detectGitHooksState(root, { coreHooksPath, hooksPathScope } = {}
         .map((e) => e.name).sort()
     } catch { githooksFiles = [] }
   }
-  const customHookFiles = githooksFiles.filter((name) => name !== 'pre-push' && !(readTextSafe(join(hooksDirAbs, name)) ?? '').includes(FORGE_HOOK_MARKER))
+  const customHookFiles = githooksFiles.filter((name) => name !== 'pre-push' && name !== 'pre-commit' && !isManagedForgeHookContent(readTextSafe(join(hooksDirAbs, name))))
   if (customHookFiles.length > 0) {
     conflicts.push({ kind: 'custom-githooks', path: '.githooks/', files: customHookFiles, detail: `仓库已存在既有 .githooks/ 钩子（${customHookFiles.join('、')}），preserve 不覆写` })
   }
@@ -646,7 +667,9 @@ export function detectGitHooksState(root, { coreHooksPath, hooksPathScope } = {}
   return {
     coreHooksPath: normalizedHooksPath || undefined, coreHooksPathScope: scope || undefined,
     hasGithooksDir, githooksFiles, hasPrePush, managedPrePush, prePushExecutable,
+    hasPreCommit, managedPreCommit, preCommitExecutable,
     installed: Boolean(hasPrePush && managedPrePush && normalizedHooksPath === '.githooks'),
+    preCommitInstalled: Boolean(hasPreCommit && managedPreCommit && normalizedHooksPath === '.githooks'),
     conflicts, hasConflict: conflicts.length > 0,
   }
 }

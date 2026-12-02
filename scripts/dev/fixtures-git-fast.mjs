@@ -127,11 +127,22 @@ function statToTimes(st) {
   }
 }
 
+function shouldTrackFileMode(cfgTxt) {
+  if (process.platform === 'win32') return false
+  return !/^\s*filemode\s*=\s*false\b/im.test(String(cfgTxt ?? ''))
+}
+
+function resolveGitFileMode(st, prevMode, trackFileMode) {
+  if (trackFileMode) return (st.mode & 0o111) !== 0 ? 0o100755 : 0o100644
+  return prevMode ?? 0o100644
+}
+
 export function tryFastNodeInitialCommit(dir, branchName, cName, cEmail, message) {
   const gitDir = join(dir, '.git')
   if (existsSync(join(gitDir, 'reftable')) || gitattributesNeedsRealAdd(dir)) return false
   const cfg = readFileSync(join(gitDir, 'config'), 'utf8')
   if (/^\s*objectformat\s*=\s*sha256\b/im.test(cfg)) return false
+  const trackFileMode = shouldTrackFileMode(cfg)
 
   const entriesMap = new Map()
   const stack = [{ abs: dir, rel: '' }]
@@ -148,7 +159,7 @@ export function tryFastNodeInitialCommit(dir, branchName, cName, cEmail, message
         const buf = readFileSync(full)
         if (buf.includes(13)) return false
         const blob = writeGitObj(join(gitDir, 'objects'), 'blob', buf)
-        entriesMap.set(rel, { mode: 0o100644, rawSha: blob.rawSha, ...statToTimes(st) })
+        entriesMap.set(rel, { mode: resolveGitFileMode(st, undefined, trackFileMode), rawSha: blob.rawSha, ...statToTimes(st) })
       }
     }
   }
@@ -283,6 +294,7 @@ export function tryFastNodeCommit(wtDir, message, opts = {}) {
   }
   const cfgTxt = readTextSafe(join(commonDir, 'config')) ?? ''
   if (/^\s*objectformat\s*=\s*sha256\b/im.test(cfgTxt)) return false
+  const trackFileMode = shouldTrackFileMode(cfgTxt)
 
   const headInfo = readHeadFast(wtGitDir, commonDir)
   if (!headInfo || !headInfo.oid) return false
@@ -309,17 +321,18 @@ export function tryFastNodeCommit(wtDir, message, opts = {}) {
     if (!st.isFile() || st.isSymbolicLink()) return false
     const buf = readFileSync(abs)
     const prev = entriesMap.get(rel)
+    const nextMode = resolveGitFileMode(st, prev?.mode, trackFileMode)
     if (buf.includes(13)) {
-      if (prev && sha1BlobBuf(stripCrLf(buf)).equals(prev.rawSha)) return true
+      if (prev && prev.mode === nextMode && sha1BlobBuf(stripCrLf(buf)).equals(prev.rawSha)) return true
       return false
     }
     const rawSha = sha1BlobBuf(buf)
     if (prev && rawSha.equals(prev.rawSha)) {
-      entriesMap.set(rel, { mode: prev.mode, rawSha: prev.rawSha, ...statToTimes(st) })
+      entriesMap.set(rel, { mode: nextMode, rawSha: prev.rawSha, ...statToTimes(st) })
       return true
     }
     const blob = writeGitObj(objectsDir, 'blob', buf)
-    entriesMap.set(rel, { mode: prev?.mode ?? 0o100644, rawSha: blob.rawSha, ...statToTimes(st) })
+    entriesMap.set(rel, { mode: nextMode, rawSha: blob.rawSha, ...statToTimes(st) })
     return true
   }
 

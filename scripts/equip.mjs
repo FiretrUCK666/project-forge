@@ -138,15 +138,15 @@ export function checkEquip(targetDir, { kitDir = DEFAULT_KIT_SKILLS_DIR, env = p
   }
 
   for (const [rel, src] of kitFiles.entries()) {
-    const top = rel.split('/')[0]
-    if (disabledSet.has(top) || removedMap[rel]) continue
+    const top = rel.includes('/') ? rel.split('/')[0] : null
+    if ((top && disabledSet.has(top)) || removedMap[rel]) continue
     inspectManagedEntry(rel, src)
   }
 
   if (existing.valid) {
     for (const rel of prevFiles.keys()) {
-      const top = rel.split('/')[0]
-      if (disabledSet.has(top) || removedMap[rel] || kitFiles.has(rel)) continue
+      const top = rel.includes('/') ? rel.split('/')[0] : null
+      if ((top && disabledSet.has(top)) || removedMap[rel] || kitFiles.has(rel)) continue
       extraManaged.push(rel)
     }
   }
@@ -240,6 +240,7 @@ export function equip(targetDir, {
   if (existing.valid) {
     const trackedBySkill = new Map()
     for (const rel of prevFiles.keys()) {
+      if (!rel.includes('/')) continue
       const top = rel.split('/')[0]
       if (!top || top === 'lib') continue
       if (!trackedBySkill.has(top)) trackedBySkill.set(top, [])
@@ -256,8 +257,8 @@ export function equip(targetDir, {
       }
     }
     for (const [rel, oldHash] of prevFiles.entries()) {
-      const top = rel.split('/')[0]
-      if (disabledSet.has(top) || !kitFiles.has(rel)) continue
+      const top = rel.includes('/') ? rel.split('/')[0] : null
+      if ((top && disabledSet.has(top)) || !kitFiles.has(rel)) continue
       if (restoreMatcher && restoreMatcher(rel)) continue
       if (!existsSync(join(skillsDir, rel))) {
         if (!removedMap[rel]) {
@@ -334,8 +335,8 @@ export function equip(targetDir, {
   const kitKeys = [...kitFiles.keys()].sort()
   for (const rel of kitKeys) {
     const src = kitFiles.get(rel)
-    const top = rel.split('/')[0]
-    if (untrackedCustomSkills.has(top)) {
+    const top = rel.includes('/') ? rel.split('/')[0] : null
+    if (top && untrackedCustomSkills.has(top)) {
       if (rel === `${top}/SKILL.md`) {
         const dest = join(skillsDir, rel)
         const diskHash = normalizedSha256(readFileSync(dest))
@@ -347,13 +348,13 @@ export function equip(targetDir, {
     const oldHash = prevFiles.get(rel)
 
     if (existsSync(dest)) {
-      if (disabledSet.has(top)) disabledSet.delete(top)
+      if (top && disabledSet.has(top)) disabledSet.delete(top)
       if (removedMap[rel]) delete removedMap[rel]
     } else {
       if (disabledSet.has(top) || removedMap[rel]) continue
       pendingWrites.push({ dest, buf: src.buf })
       nextFiles[rel] = { sha256: src.sha256 }
-      if (restoreMatcher && (restoreMatcher(rel) || restoreMatcher(top))) restored.push(rel)
+      if (restoreMatcher && (restoreMatcher(rel) || (top && restoreMatcher(top)))) restored.push(rel)
       else added.push(rel)
       continue
     }

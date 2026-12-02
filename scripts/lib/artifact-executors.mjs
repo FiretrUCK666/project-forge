@@ -91,7 +91,7 @@ export const ARTIFACT_EXECUTORS = Object.freeze({
   'git-hooks': {
     mode: 'auto',
     command: 'node scripts/equip.mjs <目录> --with-hooks',
-    how: '从 templates/githooks-pre-push.sh 写入 .githooks/pre-push（+x）并配局部 core.hooksPath；遇既有 Hook 时 preserve 共存',
+    how: '从 templates/githooks-pre-push.sh 与 templates/githooks-pre-commit.sh 写入 .githooks/pre-push、.githooks/pre-commit（+x）并配局部 core.hooksPath；遇既有 Hook 时 preserve 共存',
   },
   'feature-map': {
     mode: 'auto',

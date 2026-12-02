@@ -435,7 +435,9 @@ const REQUIRED_SUBCOMMAND_FLAGS = Object.freeze({
   },
   'review-pack.mjs': {
     record: ({ flags }) => ['verdict', 'reviewer-id'].filter((f) => !flags.has(f)).map((f) => `--${f}`),
-    override: ({ flags }) => ['human-approved', 'reason'].filter((f) => !flags.has(f)).map((f) => `--${f}`),
+    override: ({ flags }) => (flags.has('reset-stagnation')
+      ? (flags.has('hypothesis') ? [] : ['--hypothesis'])
+      : ['human-approved', 'reason'].filter((f) => !flags.has(f)).map((f) => `--${f}`)),
     'check-fault': ({ flags }) => ['phase', 'cmd'].filter((f) => !flags.has(f)).map((f) => `--${f}`),
   },
   'iterate.mjs': {

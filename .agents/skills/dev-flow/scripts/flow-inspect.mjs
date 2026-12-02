@@ -210,7 +210,7 @@ export async function handleStart(opts, roots) {
   if (!roots.isGit) throw new Error('当前目录还不是 Git 仓库，请先初始化版本库')
   const [
     {
-      ackInboundExternalPr, admitStartTaskLocked, applyLocalAutoClaim, backfillCriteriaFingerprint, buildStartReuseNextSteps, calibrateLedgerBaseBranch, checkStartAuthorSeparation,
+      admitStartTaskLocked, applyLocalAutoClaim, backfillCriteriaFingerprint, buildStartReuseNextSteps, calibrateLedgerBaseBranch, checkStartAuthorSeparation,
       checkStartMainCleanAndSlot, checkStartTriageDowngrade, collectDocIssueNumbers, emitBlockedStart,
       emitTier1StartOutput, emitTier2StartOutput, inheritExploredCredentials, markStartTriageConsumed, promotePlanningToStarted,
       resolveLocalBranchRef, resolveOrBindStartIssue, resolveStartIdentity, rollbackStartingLedger, runStartPlanGate, validateStartIssueFlags,
@@ -218,7 +218,7 @@ export async function handleStart(opts, roots) {
     { fetchGitClaimRefs }, { runLifecycleVisualBriefHook }, { workTypePrefix },
     { filterBootstrapAutoAttachDocs, resolveBootstrapStartDocs }, { mountSharedDeps },
     { parseDocFilename, slugify }, { assertNoDuplicatePrForTask, checkUnresolvedDependencies },
-    { buildTargetRepoContext, findMatchingDocStrict, migrateUncommittedPlanDocs, resolveAndHydrateTaskContexts, resolvePreferredRemoteName, resolveStartBaseAndStack, syncTaskDocsSafe },
+    { buildTargetRepoContext, findMatchingDocStrict, migrateUncommittedPlanDocs, resolveAndHydrateTaskContexts, resolveStartBaseAndStack, syncTaskDocsSafe },
   ] = await Promise.all([
     import('./flow-start-helpers.mjs'), import('./flow-merge-claim.mjs'), import('./flow-lifecycle-hooks.mjs'),
     import('../../lib/escalation.mjs'), import('../../lib/master-criteria-sync.mjs'), import('../../lib/worktree-deps.mjs'),
@@ -344,7 +344,16 @@ export async function handleStart(opts, roots) {
     return handleSandboxStart({ opts, roots, state, taskId, slug, role, providerId, linkedIssues })
   }
 
-  const isPlanning = Boolean(opts.planning)
+  const {
+    attachStartOrientEnvelope, evaluateLowRiskBranchPassThrough, handleExternalPrReviewStart,
+    handleUseCurrentWorkspaceStart, prepareUnifiedIssueClaimFrontDoor, provisionTier2StartWorktree, resolveDeliveryKindFlag,
+  } = await import('./flow-start-ergonomics.mjs')
+  const delivRes = resolveDeliveryKindFlag(opts)
+  if (!delivRes.ok) return emitBlockedStart(opts, delivRes)
+  const deliveryKind = delivRes.deliveryKind
+  const explicitPlanOnly = delivRes.explicit && deliveryKind === 'plan-only'
+
+  const isPlanning = Boolean(opts.planning) && !explicitPlanOnly
   if (!opts.offline && role !== 'local-only' && role !== 'local-ledger-only') {
     await fetchGitClaimRefs(roots.mainRoot, { remoteUrls: state.remoteUrls ?? {}, role, opts })
   }
@@ -463,10 +472,15 @@ export async function handleStart(opts, roots) {
       ...(existing.mountedDepsByWorktree ? { mountedDepsByWorktree: existing.mountedDepsByWorktree, mountedDeps: existing.mountedDeps } : {}),
     }), { createIfMissing: true, defaults: existing })
     const reuseNextSteps = buildStartReuseNextSteps(existing, taskId)
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps({ ...existing, ...(createdIssue ? { createdIssue } : {}) }, reuseNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
+    const reusePayload = await attachStartOrientEnvelope({
+      opts, roots, taskId,
+      payload: { ...existing, ...(createdIssue ? { createdIssue } : {}) },
+    })
+    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(reusePayload, reuseNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
     else {
       if (createdIssue) process.stdout.write(`已创建工单 #${createdIssue.number}${createdIssue.url ? ` (${createdIssue.url})` : ''}。\n`)
       process.stdout.write(`任务 ${taskId} 已存在（幂等复用）：isolation=${existing.isolation}, branch=${existing.branch ?? 'detached'}\n`)
+      if (reusePayload.orient?.text) process.stdout.write(`\n${reusePayload.orient.text}`)
       printNextStep(reuseNextSteps, { repoRoot: roots.mainRoot })
     }
     return { exitCode: EXIT.OK }
@@ -484,52 +498,9 @@ export async function handleStart(opts, roots) {
   await ensureWorktreesIgnored(roots.mainRoot, roots.gitDir)
 
   if (effectiveExternalPr) {
-    const targetCtx = buildTargetRepoContext(role, state.remoteUrls ?? {}, state.declaredRepo, state.remotesTopology ? { origin: state.remotesTopology[0] } : null, { cwd: roots.mainRoot })
-    const { targetRepo } = targetCtx
-    const {
-      issueContext, issueContextUnavailable, prContext, prContextUnavailable, prPatch,
-    } = await resolveAndHydrateTaskContexts({
-      mainRoot: roots.mainRoot, gitDir: roots.gitDir, remoteUrls: state.remoteUrls ?? {},
-      providerId, role, targetRepo, issueNumbers: linkedIssues, prNumber: effectiveExternalPr, opts,
+    return handleExternalPrReviewStart({
+      opts, roots, state, taskId, slug, caseType, role, providerId, baseBranch, baseSha, linkedIssues, effectiveExternalPr,
     })
-    const reviewRel = `.worktrees/review-pr-${effectiveExternalPr}`
-    const reviewAbs = join(roots.mainRoot, reviewRel)
-    let targetSha = opts['pr-ref'] ?? null
-    if (!targetSha) {
-      const fetchRemote = resolvePreferredRemoteName(state.remotesTopology, state.identity.providerId ?? targetCtx.providerId ?? 'github')
-      const fullRef = (targetCtx.mrRefPattern ?? 'refs/pull/{id}/head').replace(/\{id\}/g, String(effectiveExternalPr))
-      const fetchSpec = fullRef.replace(/^refs\//, '')
-      const fetchRes = await gitRun(roots.mainRoot, ['fetch', fetchRemote, fetchSpec])
-      if (fetchRes.ok) {
-        const fh = await gitRun(roots.mainRoot, ['rev-parse', 'FETCH_HEAD'])
-        if (fh.ok) targetSha = fh.stdout.trim()
-      } else {
-        const localRef = await gitRun(roots.mainRoot, ['rev-parse', '--verify', fullRef])
-        if (localRef.ok) targetSha = localRef.stdout.trim()
-      }
-    }
-    if (!targetSha) throw new Error(`无法拉取外部 PR #${effectiveExternalPr} 的提交（可传入 --pr-ref 指定本地测试 ref）`)
-    if (!existsSync(reviewAbs)) {
-      const wtAdd = await gitRun(roots.mainRoot, ['worktree', 'add', '--detach', reviewAbs, targetSha])
-      if (!wtAdd.ok) throw new Error(`创建外部 PR 审查位失败：${wtAdd.stderr}`)
-    }
-    const inboundAck = await ackInboundExternalPr(roots, state, effectiveExternalPr, opts)
-    const ledger = createDefaultLedger({
-      taskId, slug, caseType, tier: 3, isolation: 'review-pr', role: 'inbound-external-pr', providerId: state.identity.providerId ?? 'none',
-      branch: null, baseBranch, baseSha: baseSha ?? targetSha, worktreePath: null, reviewWorktreePath: reviewRel,
-      linkedIssues, prNumber: effectiveExternalPr, implementerId: `external-pr-${effectiveExternalPr}`,
-      issueContext, issueContextUnavailable, prContext, prContextUnavailable, ...prPatch,
-      status: 'review-ready', untrustedScanPassed: false, untrustedApproved: false, humanApprovedExec: false,
-      inboundAck,
-    })
-    await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
-    const extNextSteps = [{ skill: 'dev-review', text: `node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${effectiveExternalPr} --untrusted-scan` }]
-    if (opts.json) process.stdout.write(`${JSON.stringify(withNextSteps(ledger, extNextSteps, { repoRoot: roots.mainRoot }), null, 2)}\n`)
-    else {
-      process.stdout.write(`已建立外部 PR 审查隔离位：${reviewRel}（detached @ ${targetSha.slice(0, 7)}，未挂载依赖）\n`)
-      printNextStep(extNextSteps, { repoRoot: roots.mainRoot })
-    }
-    return { exitCode: EXIT.OK }
   }
 
   const branchPrefix = workTypePrefix(caseType)
@@ -539,20 +510,26 @@ export async function handleStart(opts, roots) {
   const checkBranchRef = () => resolveLocalBranchRef({ roots, state, branch, reusedPrBranch, opts })
 
   const isBootstrap = Boolean(opts['allow-plan-bootstrap'])
-  const dirtyDocs = isBootstrap
-    ? filterBootstrapAutoAttachDocs((state.dirty ?? []).map((e) => posixPath(e.file ?? '')), { isBootstrap, explicitSpec: opts.spec, explicitTodo: opts.todo })
+  const skipFrontDoor = isPlanning || isBootstrap || explicitPlanOnly
+  const frontDoor = (!skipFrontDoor && linkedIssues.length > 0)
+    ? await prepareUnifiedIssueClaimFrontDoor({ roots, state, opts, linkedIssues, taskId, baseBranch, baseSha })
+    : { ok: true, matched: false, driftWarnings: [] }
+  if (frontDoor.blocked) return emitBlockedStart(opts, frontDoor)
+  const autoPlanAttach = isBootstrap || explicitPlanOnly
+  const dirtyDocs = autoPlanAttach
+    ? filterBootstrapAutoAttachDocs((state.dirty ?? []).map((e) => posixPath(e.file ?? '')), { isBootstrap: autoPlanAttach, explicitSpec: opts.spec, explicitTodo: opts.todo })
     : []
   const initDocs = resolveBootstrapStartDocs({
     root: roots.mainRoot, slug, taskId, linkedIssues, extraDocs: dirtyDocs,
-    current: { prdFile: existing?.prdFile, specFile: existing?.specFile, todoFile: existing?.todoFile },
+    current: { prdFile: existing?.prdFile ?? frontDoor.prdFile, specFile: existing?.specFile ?? frontDoor.specFile, todoFile: existing?.todoFile ?? frontDoor.todoFile },
     explicit: { prd: opts.prd, spec: opts.spec, todo: opts.todo },
-    isBootstrap, findStrict: findMatchingDocStrict,
+    isBootstrap: autoPlanAttach, findStrict: findMatchingDocStrict,
   })
   const { prdFile: initialPrd, specFile: initialSpec, todoFile: initialTodo } = initDocs
 
   const specIssueNew = collectDocIssueNumbers(roots, [initialSpec], roots.mainRoot)[0] ?? null
 
-  if (!isPlanning) {
+  if (!isPlanning && !explicitPlanOnly) {
     const gateRes = runStartPlanGate(roots.mainRoot, {
       caseType, slug, taskId, issue: linkedIssues[0] ?? specIssueNew ?? null,
       docs: { spec: initialSpec, todo: initialTodo, prd: initialPrd },
@@ -570,14 +547,22 @@ export async function handleStart(opts, roots) {
     return emitBlockedStart(opts, authCheck)
   }
 
-  const slotChk = await checkStartMainCleanAndSlot(roots.mainRoot, { caseType, commits: state.commits, creatingIsolatedWorktree: state.commits > 0 && caseType >= 2 })
+  const slotChk = (opts['adopt-dirty'] || opts['use-current-workspace'])
+    ? { ok: true }
+    : await checkStartMainCleanAndSlot(roots.mainRoot, { caseType, commits: state.commits, creatingIsolatedWorktree: state.commits > 0 && caseType >= 2 })
   if (!slotChk.ok) return emitBlockedStart(opts, slotChk)
+  let adoptPrecheck = null
+  if (opts['adopt-dirty']) {
+    const { precheckAdoptDirtyChanges } = await import('./flow-adopt-dirty.mjs')
+    adoptPrecheck = await precheckAdoptDirtyChanges(roots.mainRoot)
+    if (adoptPrecheck.blocked) return emitBlockedStart(opts, adoptPrecheck)
+  }
 
   const bindRes = await resolveOrBindStartIssue({
     roots, docRoot: roots.mainRoot, state, role, providerId, prelimTaskId: taskId,
     caseType, isPlanning, externalPr: effectiveExternalPr, linkedIssues,
     docs: { spec: initialSpec, todo: initialTodo, prd: initialPrd },
-    ledger: existing, opts, implementerId,
+    ledger: existing, opts: explicitPlanOnly ? { ...opts, 'allow-plan-bootstrap': true } : opts, implementerId,
   })
   if (bindRes.blocked) {
     if (!bindRes.alreadyEmitted) emitBlockedStart(opts, bindRes)
@@ -597,7 +582,18 @@ export async function handleStart(opts, roots) {
     providerId, role, targetRepo, issueNumbers: linkedIssues, prNumber: prNumber ?? null, opts,
   })
 
-  if (state.commits === 0 || (caseType === 1 && !Boolean(opts.parallel) && !Boolean(opts.worktree))) {
+  if (opts['use-current-workspace']) {
+    return handleUseCurrentWorkspaceStart({
+      opts, roots, state, taskId, slug, caseType, role, providerId, branch, baseBranch, baseSha,
+      initialDocs: { prdFile: initialPrd, specFile: initialSpec, todoFile: initialTodo },
+      linkedIssues, issueBinding: bindRes.issueBinding, startIdentity, implementerId, prNumber,
+      issueContext, issueContextUnavailable, prContext, prContextUnavailable, prPatch,
+      deliveryKind, milestoneVal, filesList, stackFields, depMeta, createdIssue,
+    })
+  }
+  const lowRiskBranch = state.commits > 0 && caseType === 2 ? evaluateLowRiskBranchPassThrough({ mainRoot: roots.mainRoot, caseType, opts, state, filesList, taskId }) : { eligible: false }
+
+  if (state.commits === 0 || (caseType === 1 && !Boolean(opts.parallel) && !Boolean(opts.worktree)) || lowRiskBranch.eligible) {
     const inPlaceOnExisting = state.commits > 0 && caseType === 1
     if (!inPlaceOnExisting) {
       if (Boolean(opts.parallel)) throw new Error('仓库尚无初始提交，无法使用 worktree 并行隔离')
@@ -606,7 +602,11 @@ export async function handleStart(opts, roots) {
       if (!sw.ok) throw new Error(`切换分支 ${branch} 失败：${sw.stderr}`)
     }
     const ledger = createDefaultLedger({
-      taskId, slug, caseType, tier: 1, isolation: inPlaceOnExisting ? 'in-place' : 'branch', role, providerId,
+      taskId, slug, caseType, tier: 1, isolation: inPlaceOnExisting ? 'in-place' : 'branch',
+      lowRiskBranchPassThrough: lowRiskBranch.eligible === true,
+      workspaceTopology: null,
+      plannedAt: frontDoor.plannedAt ?? null,
+      role, providerId,
       branch: inPlaceOnExisting ? (state.branch && state.branch !== '(detached)' ? state.branch : branch) : branch,
       baseBranch, baseSha,
       worktreePath: null, reviewWorktreePath: inPlaceOnExisting ? null : `.worktrees/review-${taskId}`,
@@ -622,23 +622,31 @@ export async function handleStart(opts, roots) {
       explored: null,
       ...stackFields, ...depMeta, ...(milestoneVal ? { milestone: milestoneVal } : {}), ...(filesList.length > 0 ? { files: filesList } : {}),
     })
+    if (explicitPlanOnly) { ledger.deliveryKind = 'plan-only'; ledger.planOnlyDelivery = true }
     applyLocalAutoClaim(ledger, { role, isPlanning, implementerId, opts })
+    if (lowRiskBranch.eligible && !ledger.claimedAt && implementerId) {
+      ledger.claimedAt = new Date().toISOString()
+      ledger.claimedBy = implementerId
+    }
     if (!isPlanning) inheritExploredCredentials({ mainRoot: roots.mainRoot, docRoot: roots.mainRoot, ledger })
     backfillCriteriaFingerprint(roots.mainRoot, ledger)
     if (linkedIssues.length > 0) await syncTaskDocsSafe(roots.mainRoot, ledger, { mainRoot: roots.mainRoot, gitDir: roots.gitDir, _ghClient: opts._ghClient, _ghProbe: opts._ghProbe, skipPlanBackfill: Boolean(opts.knownIssueStates && !opts._ghClient && !opts._ghProbe) })
     await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
     markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
-    return emitTier1StartOutput({ opts, roots, ledger, taskId, isPlanning, inPlaceOnExisting, role, createdIssue })
+    const orientAttach = opts['with-orient'] ? (await attachStartOrientEnvelope({ opts, roots, taskId, payload: {} })).orient : null
+    return emitTier1StartOutput({ opts, roots, ledger: orientAttach ? { ...ledger, orient: orientAttach } : ledger, taskId, isPlanning, inPlaceOnExisting, role, createdIssue })
   }
 
-  // commits > 0 且 Case >= 2 全量进入 Tier 2 Worktree 隔离，不再允许在主仓原地切换分支
+  // commits > 0 且 Case >= 2 进入 Tier 2 Worktree 隔离
   const implRel = `.worktrees/impl-${taskId}`
   const reviewRel = `.worktrees/review-${taskId}`
   const implAbs = join(roots.mainRoot, implRel)
   const finalStatus = isPlanning ? 'planning' : 'started'
 
   const ledger = createDefaultLedger({
-    taskId, slug, caseType, tier: 2, isolation: 'worktree', role, providerId, branch, baseBranch, baseSha,
+    taskId, slug, caseType, tier: 2, isolation: 'worktree', workspaceTopology: 'managed-worktree',
+    plannedAt: frontDoor.plannedAt ?? null,
+    role, providerId, branch, baseBranch, baseSha,
     worktreePath: implRel, reviewWorktreePath: reviewRel, depsMode: isPlanning ? 'deferred-planning' : null,
     todoFile: initialTodo ?? null, specFile: initialSpec ?? null, prdFile: initialPrd ?? null,
     linkedIssues, issueBinding: bindRes.issueBinding, prNumber, implementerId,
@@ -652,6 +660,7 @@ export async function handleStart(opts, roots) {
     explored: null,
     ...stackFields, ...depMeta, ...(milestoneVal ? { milestone: milestoneVal } : {}), ...(filesList.length > 0 ? { files: filesList } : {}),
   })
+  if (explicitPlanOnly) { ledger.deliveryKind = 'plan-only'; ledger.planOnlyDelivery = true }
 
   const admit = admitStartTaskLocked({
     gitDir: roots.gitDir, mainRoot: roots.mainRoot, taskId, branch, ledger,
@@ -664,54 +673,21 @@ export async function handleStart(opts, roots) {
     process.stderr.write(`${msg}\n`)
     return { exitCode: EXIT.FACT }
   }
-  let step5ClaimRollback = null
-  if (!isPlanning && !isBootstrap) {
-    const claimMod = await import('./flow-merge-claim.mjs')
-    const planLock = claimMod.probeOpenPlanClaimRefs(roots.mainRoot, { sliceKey: taskId, issueNumber: linkedIssues[0] ?? null, gitDir: roots.gitDir })
-    if (planLock.blocked) {
-      if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
-      return emitBlockedOutput({ opts, code: 'BLOCKED_OPEN_PLAN_PR', reason: planLock.reason, exitCode: EXIT.FACT, extra: { lease: planLock.lease } })
-    }
-    const validLocalActor = role === 'local-only' && implementerId && implementerId !== 'local-agent'
-    if (validLocalActor) {
-      const leaseRes = await claimMod.acquireGitClaimLease(roots.mainRoot, taskId, {
-        taskId, actor: implementerId, branch, claimedAt: new Date().toISOString(),
-      }, { role: 'local-only', opts })
-      if (leaseRes?.blocked) {
-        if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
-        return emitBlockedOutput({ opts, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', reason: `任务 ${taskId} 的 Git 租约已被 ${leaseRes.lease?.actor ?? '他人'} 持有。`, exitCode: EXIT.FACT, extra: { lease: leaseRes.lease } })
-      }
-      if (leaseRes?.oid) step5ClaimRollback = { previousOid: leaseRes.previousOid ?? '', newOid: leaseRes.oid, role: 'local-only' }
-    }
-  }
-  let depMount = { mode: 'deferred-planning', mounted: [], mountedPaths: [] }
-  try {
-    if (!existsSync(implAbs)) {
-      const hasBranch = await checkBranchRef()
-      const wtRes = await gitRun(roots.mainRoot, hasBranch.ok ? ['worktree', 'add', implAbs, branch] : ['worktree', 'add', '-b', branch, implAbs, baseSha])
-      if (!wtRes.ok) throw new Error(`创建实施 worktree 失败：${wtRes.stderr}`)
-    }
-    depMount = isPlanning ? depMount : mountSharedDeps(roots.mainRoot, implAbs)
-  } catch (err) {
-    if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
-    if (step5ClaimRollback) {
-      const { rollbackGitClaimLeaseCas } = await import('./flow-merge-claim.mjs')
-      await rollbackGitClaimLeaseCas(roots.mainRoot, taskId, step5ClaimRollback).catch(() => null)
-    }
-    throw err
-  }
+  const prov = await provisionTier2StartWorktree({
+    opts, roots, state, taskId, branch, baseSha, implAbs, isPlanning, isBootstrap, explicitPlanOnly,
+    frontDoor, linkedIssues, implementerId, role, admit, checkBranchRef, adoptPrecheck, mountSharedDeps,
+  })
+  if (prov.blocked) return { exitCode: prov.exitCode }
+  const { depMount, adoptResult, claimLeaseWarning } = prov
   Object.assign(ledger, { depsMode: depMount.mode, status: finalStatus })
   applyLocalAutoClaim(ledger, { role, isPlanning, implementerId, opts })
   recordMountedDepsInLedger(ledger, implRel, depMount)
-  const migratedDocs = await migrateUncommittedPlanDocs(roots.mainRoot, implAbs, ledger, state.dirty)
-  const wtExtraDocs = isBootstrap && !ledger.prdFile
-    ? filterBootstrapAutoAttachDocs(((await gitStatusPorcelainZ(implAbs)).entries ?? []).map((e) => posixPath(e.file ?? '')), { isBootstrap, explicitSpec: opts.spec, explicitTodo: opts.todo })
-    : []
+  const migratedDocs = opts['adopt-dirty'] ? [] : await migrateUncommittedPlanDocs(roots.mainRoot, implAbs, ledger, state.dirty)
+  const wtExtraDocs = autoPlanAttach && !ledger.prdFile ? filterBootstrapAutoAttachDocs(((await gitStatusPorcelainZ(implAbs)).entries ?? []).map((e) => posixPath(e.file ?? '')), { isBootstrap: autoPlanAttach, explicitSpec: opts.spec, explicitTodo: opts.todo }) : []
   const wtResolved = resolveBootstrapStartDocs({
     root: implAbs, slug, taskId, linkedIssues, extraDocs: [...dirtyDocs, ...wtExtraDocs],
     current: { prdFile: ledger.prdFile, specFile: ledger.specFile, todoFile: ledger.todoFile },
-    explicit: { prd: opts.prd, spec: opts.spec, todo: opts.todo },
-    isBootstrap, findStrict: findMatchingDocStrict,
+    explicit: { prd: opts.prd, spec: opts.spec, todo: opts.todo }, isBootstrap: autoPlanAttach, findStrict: findMatchingDocStrict,
   })
   Object.assign(ledger, { prdFile: wtResolved.prdFile, specFile: wtResolved.specFile, todoFile: wtResolved.todoFile })
   const specIssueWt = collectDocIssueNumbers(roots, [ledger.specFile], implAbs)[0] ?? null
@@ -722,6 +698,8 @@ export async function handleStart(opts, roots) {
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
   markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
   await runLifecycleVisualBriefHook({ stage: 'start', mainRoot: roots.mainRoot, implRoot: implAbs, taskId, ledger, opts })
-  const startWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(admit.radar.warnings ?? [])]
-  return emitTier2StartOutput({ opts, roots, ledger, taskId, isPlanning, implRel, reviewRel, branch, depMount, migratedDocs, role, baseBranch, baseSha, startRadar: admit.radar, startWarnings, state, createdIssue })
+  const startWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(claimLeaseWarning ? [claimLeaseWarning] : []), ...(frontDoor.driftWarnings ?? []), ...(admit.radar.warnings ?? [])]
+  const orientAttach = opts['with-orient'] ? (await attachStartOrientEnvelope({ opts, roots, taskId, payload: {} })).orient : null
+  const outLedger = { ...ledger, ...(adoptResult ? { adoptedDirty: adoptResult } : {}), ...(orientAttach ? { orient: orientAttach } : {}) }
+  return emitTier2StartOutput({ opts, roots, ledger: outLedger, taskId, isPlanning, implRel, reviewRel, branch, depMount, migratedDocs, role, baseBranch, baseSha, startRadar: admit.radar, startWarnings, state, createdIssue })
 }

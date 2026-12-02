@@ -11,13 +11,14 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { withFileLockSync } from './exec.mjs'
+import { computeWorktreeEnv, withFileLockSync } from './exec.mjs'
 import { resolveCommonGitDir } from './git-fast.mjs'
 import {
   canonicalPath, ensureGitInfoExcludeLines, isInsideDir, posixPath, readJsonSafe, readTextSafe,
   samePath, sha256File, sha256Text, writeJsonAtomic,
 } from './git.mjs'
 import { discoverWorkspacePackages, parseAgentsProfile } from './profile.mjs'
+import { resolveRepoAdapter } from './repo-adapter.mjs'
 
 export { resolveCommonGitDir }
 
@@ -776,4 +777,19 @@ export function reconcileWorktreeDeps(mainRoot, wtRoot, { ledger = null } = {}) 
     }
   }
   return { ok: true, drifted, detached, unchanged }
+}
+
+/** 融合 `computeWorktreeEnv` 与 `adapter.json`（含 `scopes[].worktreeEnv`）透传自定义构建/缓存环境变量。 */
+export function resolveWorktreeAdapterEnv({ mainRoot, worktreeRoot = null, gitDir = null, taskId = 'default', slotIndex, basePort = 18000, changedFiles = [], subdir = null } = {}) {
+  const baseEnv = computeWorktreeEnv({ mainRoot, gitDir, taskId, slotIndex, basePort })
+  const adapter = mainRoot ? resolveRepoAdapter(mainRoot, { subdir, changedFiles }) : null
+  const extra = adapter?.worktreeEnv && typeof adapter.worktreeEnv === 'object' ? adapter.worktreeEnv : {}
+  const out = { ...baseEnv }
+  const wtVal = String(worktreeRoot || mainRoot || '')
+  const mainVal = String(mainRoot || '')
+  for (const [k, rawV] of Object.entries(extra)) {
+    if (!k || rawV === undefined || rawV === null) continue
+    out[k] = String(rawV).replace(/\{worktreeRoot\}/g, wtVal).replace(/\{mainRoot\}/g, mainVal).replace(/\{taskId\}/g, String(taskId ?? 'default')).replace(/\{cacheDir\}/g, baseEnv.PF_CACHE_DIR ?? '')
+  }
+  return out
 }

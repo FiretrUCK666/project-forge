@@ -1,21 +1,21 @@
 ---
 kind: spec
 title: Wave C2 薄路由 Guard、自包含快照、强模型直通与 Plan-Only 统一前门
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
-issue: null
-pr: null
+issue: 318
+pr: 319
 branch: feat/nextgen-wave-c2-ergonomics-guard-handoff
 owner: planner-nextgen-e14
-plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-nextgen-e14-r3, round=2, sha=d47444c85fc9, summary=R2 复核通过：F1（fixtures-guard-ergonomics-handoff.mjs 0 命中 PROCESS_ARTIFACT_FILENAME_RE）、F2（pf-run.mjs 迁入 kit/skills/pf-run.mjs 并核验 equip.mjs:243 与 collectManagedDirExtras 兼容，与 flow guard 共消费 guard-check.mjs 保 inDegree >= 2，templates/githooks-pre-commit.sh 于两篇参考文档字面引用过 checkLinks）、F3（subcommand-meta/dev-flow SKILL/AGENTS/profile/collab-render 5 个硬联动文件齐全）与 F4（scripts/zip.mjs 保留薄重导出保 release.yml:206 等调用方零破坏）均已实盘闭合。)"
-related_prd: ../prd/261201-nextgen-control-plane-prd.md
-related_todo: ../todo/261201-nextgen-wave-c2-ergonomics-guard-handoff-todo.md
+related_prd: ../../prd/261201-nextgen-control-plane-prd.md
+related_todo: ../todo/261201-issue318-nextgen-wave-c2-ergonomics-guard-handoff-todo.md
 high_risk_paths: [kit/, scripts/lib/, templates/, SKILL.md, AGENTS.md]
+plan_mode: autonomous
 task_id: nextgen-wave-c2-ergonomics-guard-handoff
 depends_on: [nextgen-wave-a-stability-fixes, nextgen-wave-b-adapter-aci-core, nextgen-wave-c1-visual-debloat-contracts]
 scope_files: [kit/skills/pf-run.mjs, templates/githooks-pre-commit.sh, kit/skills/lib/guard-check.mjs, kit/skills/lib/snapshot-zip.mjs, kit/skills/dev-flow/scripts/flow-ship.mjs, kit/skills/dev-flow/scripts/flow-adopt-dirty.mjs, kit/skills/lib/review-stagnation.mjs, scripts/lib/equip-bootstrap.mjs, scripts/lib/equip-upgrade.mjs, scripts/equip.mjs, scripts/lib/survey-docs.mjs, scripts/lib/review-helpers.mjs, scripts/lib/artifact-executors.mjs, scripts/backup.mjs, scripts/zip.mjs, kit/skills/lib/subcommand-meta.mjs, kit/skills/lib/profile.mjs, kit/skills/lib/collab-render.mjs, kit/skills/dev-flow/SKILL.md, kit/skills/dev-flow/scripts/flow.mjs, kit/skills/dev-flow/scripts/flow-start-helpers.mjs, kit/skills/dev-flow/scripts/flow-lifecycle.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-helpers.mjs, kit/skills/dev-flow/scripts/flow-merge-claim.mjs, kit/skills/lib/worktree-dep-pool.mjs, kit/skills/lib/concurrency-radar.mjs, kit/skills/lib/pr-template-hydrate.mjs, kit/skills/lib/pending-decisions.mjs, kit/skills/lib/critique-rounds.mjs, kit/skills/lib/workflow-policy.mjs, kit/skills/dev-edit/scripts/edit-gate.mjs, kit/skills/dev-edit/scripts/edit-gate-scope.mjs, kit/skills/dev-govern/scripts/govern-checks.mjs, kit/skills/dev-review/scripts/review-pack.mjs, kit/skills/dev-review/scripts/review-gates.mjs, kit/skills/dev-review/scripts/review-empirical.mjs, kit/skills/dev-review/scripts/review-empirical-state.mjs, kit/skills/dev-review/scripts/review-locks.mjs, references/version-control.md, references/collaboration.md, SKILL.md, templates/agents-project.md, AGENTS.md, scripts/dev/fixtures-guard-ergonomics-handoff.mjs, scripts/dev/fixtures.mjs]
@@ -27,13 +27,13 @@ scope_files: [kit/skills/pf-run.mjs, templates/githooks-pre-commit.sh, kit/skill
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（薄路由 `pf-run.mjs`+零宿主 `guard`、`.githooks/pre-commit`、自包含快照、`flow ship`/双态领养/Plan-Only 统一前门与自适应门禁；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-c2-ergonomics-guard-handoff` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-c2-ergonomics-guard-handoff` / #318 / #319 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R1 -> 修订待 R2 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B、Wave C1，认领总控 PRD `C5`） |
-| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-c2-ergonomics-guard-handoff-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue318-nextgen-wave-c2-ergonomics-guard-handoff-todo.md` |
 
 - **变更一句话**：在套件内前移落盘薄路由 `kit/skills/pf-run.mjs (new)`（经标准 `kit/skills/**` 清单同步为 `.agents/skills/pf-run.mjs (new)`，含零宿主 `guard` 与 vendored 转发）+ 精确 `.githooks/pre-commit`（经真实安装器 `scripts/lib/equip-bootstrap.mjs:578` `installGitHooks` 装配并在 `references/version-control.md`/`references/collaboration.md` 字面引用过 `checkLinks`），下沉自包含 `kit/skills/lib/snapshot-zip.mjs (new)` 并保留 `scripts/zip.mjs` 为薄重导出代理保 `release.yml:206` 兼容，上线幂等 `flow ship`、`flow guard`（同步 `subcommand-meta.mjs`/`kit/skills/dev-flow/SKILL.md`）、双态 `--use-current-workspace`、低风险分支直通、原生委托与统一 `profile.mjs` `max-file-lines`、条件双镜头、精细停滞熔断、PR 授权审计块（`collab-render.mjs`）、`flow start --delivery plan-only` 与 `flow start --issue N --with-orient` 统一前门。
 
@@ -141,11 +141,11 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: 套件内薄路由 `kit/skills/pf-run.mjs (new)`、零宿主 `guard` 与精确 `.githooks/pre-commit` 落地且全门禁绿灯（对应总控 PRD `C5`）：`kit/skills/pf-run.mjs (new)` 经标准 `kit/skills/**` 清单同步为 `.agents/skills/pf-run.mjs (new)`（核验 `equip.mjs:243` 与 `equip-upgrade.mjs` `collectManagedDirExtras` 兼容），与 `flow guard` 共同消费 `guard-check.mjs (new)`（`inDegree >= 2` 过 `scanDeadProdLibModules` 与 `checkOrphanScripts`）；`guard-check.mjs (new)` 对 `pre-write|pre-commit|pre-push|stop-check` 统一返 POSIX `0/2` + 通用 JSON（零多宿主方言表）；`scripts/lib/equip-bootstrap.mjs:578` `installGitHooks` 与 `scripts/equip.mjs` 安全装配 `.githooks/pre-commit`（明文放行 unborn HEAD/merge/rebase/Case 1 纯文档/`docs.releaseNotes`/`PF_ALLOW_DIRECT_COMMIT=1`/`pre-commit.local`，遇 `.husky` 严格 `preserve`），同步 `survey-docs`/`review-helpers`/`artifact-executors`，并在 `references/version-control.md` 与 `references/collaboration.md` 字面路径引用 `templates/githooks-pre-commit.sh` 通过 `preflight-contracts.mjs:147-152` `checkLinks`。
-- [ ] C2: 自包含快照、强模型直通、弱模型自救与双态领养落地（对应总控 PRD `C5`）：`kit/skills/lib/snapshot-zip.mjs (new)` 由 `flow-adopt-dirty.mjs (new)` 与 `scripts/backup.mjs` 单向共用（100% 通过 `preflight-suite.mjs:575-576` 自包含校验）且 `scripts/zip.mjs` 保留为薄重导出代理（转发 `readZip`/`stripCommonPrefix` 等全部导出，保 `.github/workflows/release.yml:206`/`scripts/lib/equip-upgrade.mjs:27`/`scripts/lib/update-net.mjs:12` 零破坏）；`flow start --adopt-dirty` 经快照与逐文件 SHA-256 核验无损迁入后复位主仓（哈希不匹配绝不复位）；`flow ship` 与 `flow guard` 同步登记 `kit/skills/lib/subcommand-meta.mjs` 与 `kit/skills/dev-flow/SKILL.md`，`flow ship` 先 `edit-gate --final` -> 先 `verify` -> 幂等归档/原子 commit -> 同树 6 维干净回执 -> 幂等 `submit`；`flow start --with-orient` 一次返回定向信封；`flow start --use-current-workspace` 精准区分 `host-worktree` 与 `isolated-clone`；单人无冲突低风险 Case 1–2 分支直通（往返 `<= 3` 步）且 `worktree-dep-pool.mjs` 透传 `scopes[].worktreeEnv`。
-- [ ] C3: 原生委托、显式 `surfaces`、条件双镜头盲审与精细停滞熔断落地（对应总控 PRD `C5`）：`edit-gate`/`govern-checks` 优先委托 `nativeCheckers` 并统一 `edit-gate.mjs:304`/`review-gates.mjs:415`/`kit/skills/lib/profile.mjs` 三处 `max-file-lines`（含 Rust 扣除与 `none`）；`unit` 为一级表面，`ui`/`http`/`cli`/`data` 由 `adapter.json` 显式声明并支持附环境探针的 `--surface-blocked-reason`；同一次盲审条件展开镜头 A / 镜头 B，同 `HEAD` 免多余 `mechanicalPackSeen` 往返，`one-way` 收归单源；精细指纹 `(gateId | primaryFile | normalizedErrorSig)` 2 轮无收敛熔断（错误数下降不误熔断），`--reset-stagnation --hypothesis` 限 1 次，3 轮转 `waiting_human`（exit 4）；`SKILL.md`、`templates/agents-project.md` 与同步生成的 `AGENTS.md` 写明权威层级。
-- [ ] C4: `flow start --delivery plan-only`、统一认领前门、PR 授权审计块与决策表 `kind` 列落地（对应总控 PRD `C5`）：`flow start --delivery plan-only` 对 `git diff base..HEAD` 100% 变更文件强检受管目录净度与逐份 `audit + approved + Critique SHA`（消除 `planning: true` 死锁）；`flow start --issue N [--slice <key>] --with-orient` 成为跨人异步认领唯一前门（`flow claim --issue` 降为极薄别名）；前置授权直通 PR 顶部由 `pr-template-hydrate.mjs` + `kit/skills/lib/collab-render.mjs` 注入不可抑制授权审计块；结构化决策表含 `kind: business | technical` 列且 Critic 反核原 Issue 与 `preInit.openQuestions`。
-- [ ] C5: 新夹具以功能域命名 `scripts/dev/fixtures-guard-ergonomics-handoff.mjs (new)` 零触发 `PROCESS_ARTIFACT_FILENAME_RE`，全部触达生产文件严格 `<= 800` 行且 `SCC = 0`，运行 `node scripts/equip.mjs .` 与 `node scripts/compose-agents.mjs .` 后，全套仓库门禁（`preflight`/`gap-coverage`/`fixtures`/`cli-parity`/`subcommand-parity`/`exit-code-parity`/`bench`/`equip --check`/`compose-agents --check`/`review`/`govern-audit`/`verify-injections --jobs 4`）全绿。
+- [x] C1: 套件内薄路由 `kit/skills/pf-run.mjs (new)`、零宿主 `guard` 与精确 `.githooks/pre-commit` 落地且全门禁绿灯（对应总控 PRD `C5`）：`kit/skills/pf-run.mjs (new)` 经标准 `kit/skills/**` 清单同步为 `.agents/skills/pf-run.mjs (new)`（核验 `equip.mjs:243` 与 `equip-upgrade.mjs` `collectManagedDirExtras` 兼容），与 `flow guard` 共同消费 `guard-check.mjs (new)`（`inDegree >= 2` 过 `scanDeadProdLibModules` 与 `checkOrphanScripts`）；`guard-check.mjs (new)` 对 `pre-write|pre-commit|pre-push|stop-check` 统一返 POSIX `0/2` + 通用 JSON（零多宿主方言表）；`scripts/lib/equip-bootstrap.mjs:578` `installGitHooks` 与 `scripts/equip.mjs` 安全装配 `.githooks/pre-commit`（明文放行 unborn HEAD/merge/rebase/Case 1 纯文档/`docs.releaseNotes`/`PF_ALLOW_DIRECT_COMMIT=1`/`pre-commit.local`，遇 `.husky` 严格 `preserve`），同步 `survey-docs`/`review-helpers`/`artifact-executors`，并在 `references/version-control.md` 与 `references/collaboration.md` 字面路径引用 `templates/githooks-pre-commit.sh` 通过 `preflight-contracts.mjs:147-152` `checkLinks`。
+- [x] C2: 自包含快照、强模型直通、弱模型自救与双态领养落地（对应总控 PRD `C5`）：`kit/skills/lib/snapshot-zip.mjs (new)` 由 `flow-adopt-dirty.mjs (new)` 与 `scripts/backup.mjs` 单向共用（100% 通过 `preflight-suite.mjs:575-576` 自包含校验）且 `scripts/zip.mjs` 保留为薄重导出代理（转发 `readZip`/`stripCommonPrefix` 等全部导出，保 `.github/workflows/release.yml:206`/`scripts/lib/equip-upgrade.mjs:27`/`scripts/lib/update-net.mjs:12` 零破坏）；`flow start --adopt-dirty` 经快照与逐文件 SHA-256 核验无损迁入后复位主仓（哈希不匹配绝不复位）；`flow ship` 与 `flow guard` 同步登记 `kit/skills/lib/subcommand-meta.mjs` 与 `kit/skills/dev-flow/SKILL.md`，`flow ship` 先 `edit-gate --final` -> 先 `verify` -> 幂等归档/原子 commit -> 同树 6 维干净回执 -> 幂等 `submit`；`flow start --with-orient` 一次返回定向信封；`flow start --use-current-workspace` 精准区分 `host-worktree` 与 `isolated-clone`；单人无冲突低风险 Case 1–2 分支直通（往返 `<= 3` 步）且 `worktree-dep-pool.mjs` 透传 `scopes[].worktreeEnv`。
+- [x] C3: 原生委托、显式 `surfaces`、条件双镜头盲审与精细停滞熔断落地（对应总控 PRD `C5`）：`edit-gate`/`govern-checks` 优先委托 `nativeCheckers` 并统一 `edit-gate.mjs:304`/`review-gates.mjs:415`/`kit/skills/lib/profile.mjs` 三处 `max-file-lines`（含 Rust 扣除与 `none`）；`unit` 为一级表面，`ui`/`http`/`cli`/`data` 由 `adapter.json` 显式声明并支持附环境探针的 `--surface-blocked-reason`；同一次盲审条件展开镜头 A / 镜头 B，同 `HEAD` 免多余 `mechanicalPackSeen` 往返，`one-way` 收归单源；精细指纹 `(gateId | primaryFile | normalizedErrorSig)` 2 轮无收敛熔断（错误数下降不误熔断），`--reset-stagnation --hypothesis` 限 1 次，3 轮转 `waiting_human`（exit 4）；`SKILL.md`、`templates/agents-project.md` 与同步生成的 `AGENTS.md` 写明权威层级。
+- [x] C4: `flow start --delivery plan-only`、统一认领前门、PR 授权审计块与决策表 `kind` 列落地（对应总控 PRD `C5`）：`flow start --delivery plan-only` 对 `git diff base..HEAD` 100% 变更文件强检受管目录净度与逐份 `audit + approved + Critique SHA`（消除 `planning: true` 死锁）；`flow start --issue N [--slice <key>] --with-orient` 成为跨人异步认领唯一前门（`flow claim --issue` 降为极薄别名）；前置授权直通 PR 顶部由 `pr-template-hydrate.mjs` + `kit/skills/lib/collab-render.mjs` 注入不可抑制授权审计块；结构化决策表含 `kind: business | technical` 列且 Critic 反核原 Issue 与 `preInit.openQuestions`。
+- [x] C5: 新夹具以功能域命名 `scripts/dev/fixtures-guard-ergonomics-handoff.mjs (new)` 零触发 `PROCESS_ARTIFACT_FILENAME_RE`，全部触达生产文件严格 `<= 800` 行且 `SCC = 0`，运行 `node scripts/equip.mjs .` 与 `node scripts/compose-agents.mjs .` 后，全套仓库门禁（`preflight`/`gap-coverage`/`fixtures`/`cli-parity`/`subcommand-parity`/`exit-code-parity`/`bench`/`equip --check`/`compose-agents --check`/`review`/`govern-audit`/`verify-injections --jobs 4`）全绿。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -163,6 +163,6 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
 
-- **实际落地摘要**：待实现阶段补齐
-- **与草案的差异**：待实现阶段补齐
-- **关联同步文件**：待实现阶段补齐
+- **实际落地摘要**：按 C1–C5 完整交付套件内薄路由 `kit/skills/pf-run.mjs`、零宿主纯仓态守卫 `kit/skills/lib/guard-check.mjs`（与 `flow guard` 共享消费，`inDegree >= 2`）、`.githooks/pre-commit`（`templates/githooks-pre-commit.sh` + `equip-bootstrap.mjs:installGitHooks`，遇 `.husky`/`lefthook` 严格 `preserve`）、自包含快照原语 `kit/skills/lib/snapshot-zip.mjs`（`scripts/zip.mjs` 保留薄重导出）、原子自救 `kit/skills/dev-flow/scripts/flow-adopt-dirty.mjs`、幂等交付 `kit/skills/dev-flow/scripts/flow-ship.mjs`（先 `edit-gate` -> 先 `verify` + `smoke` -> 原子提交 -> 同树 6 维干净回执 -> 幂等 `submit`）、低仪式启动编排 `kit/skills/dev-flow/scripts/flow-start-ergonomics.mjs`（`--with-orient`、双态 `--use-current-workspace`、单人低风险 Case 1–2 分支直通、`--delivery plan-only` 100% 净度与 Critique SHA 校验、`--issue N --slice` 统一认领前门及 `flow claim --issue` 极薄别名）、`worktreeEnv` 透传、原生 `nativeCheckers` 委托、三处统一 `max-file-lines`（含 Rust 测试块扣除与 `none`）、显式 `surfaces` 与 `--surface-blocked-reason`、条件双镜头与精细停滞熔断 `kit/skills/lib/review-stagnation.mjs`（2 轮熔断、1 次 `--reset-stagnation --hypothesis`、3 轮 `waiting_human` exit 4）、PR 顶部不可抑制授权审计块（`collab-render.mjs` + `pr-template-hydrate.mjs`）、结构化决策表 `kind: business | technical` 与 Critic 反核，以及双向功能域夹具 `scripts/dev/fixtures-guard-ergonomics-handoff.mjs`。
+- **与草案的差异**：为严守贴顶文件预算（`flow-inspect.mjs <= 744L`、`review-gates.mjs <= 744L`），将低仪式启动编排与外部 PR 审查槽启动收拢至 `kit/skills/dev-flow/scripts/flow-start-ergonomics.mjs`（`flow-inspect.mjs` 实测 735L），并将条件双镜头规划函数 `evaluateReviewLensPlan` 置于 `kit/skills/lib/review-stagnation.mjs` 并由 `review-gates.mjs` 透传导出（`review-gates.mjs` 实测 737L）；同步将 `.agents/skills/pf-run.mjs` 纳入 `kit/skills/lib/tool-owned.mjs` 的 `TOOL_OWNED_PREFIXES`（保装套件前后 `codeFiles` 零漂移），并在 `ledger` 用 `planOnlyDelivery: true` 显式区分 `--delivery plan-only` 与历史 `--allow-plan-bootstrap`。
+- **关联同步文件**：已同步 `.agents/skills/`（`equip.mjs . --check` 0）、`AGENTS.md`（`compose-agents.mjs . --check` 0）、`docs/TDD.md`、`docs/feature-map.json`、`references/version-control.md`、`references/collaboration.md`、`SKILL.md`、`kit/skills/dev-flow/SKILL.md`、`kit/skills/lib/subcommand-meta.mjs`、`kit/skills/lib/exit-codes.mjs`、`scripts/dev/cli-parity.mjs` 及 3 条同步换轨的既有故障注入条目（`I53`/`I158`/`I500`，棘轮保持 `628/628` 零增长）。

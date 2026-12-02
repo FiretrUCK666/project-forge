@@ -228,6 +228,7 @@ export const TOOL_OWNED_PREFIXES = Object.freeze([
   ...UNIFIED_SKILL_NAMES.map((name) => `.agents/skills/${name}/`),
   '.agents/skills/lib/',
   '.agents/skills/templates/',
+  '.agents/skills/pf-run.mjs',
   PF_MANIFEST_REL,
 ])
 
@@ -237,6 +238,7 @@ export const USER_EXTENSION_SLOTS = Object.freeze([
   '.agents/extensions/',
   '.agents/forge-hooks.json',
   '.githooks/pre-push.local',
+  '.githooks/pre-commit.local',
 ])
 
 /** 工具建的空骨架文件：目录存在不代表项目有真实内容。 */

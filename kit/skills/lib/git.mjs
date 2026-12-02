@@ -33,6 +33,7 @@ import {
   ensureWorktreesIgnored,
   parseWorktreeListPorcelain,
   resolveRepoRoots,
+  resolveWorkspaceTopology,
   syncDetachedWorktreeCore as syncDetachedWorktreeRaw,
 } from './git-worktree-env.mjs'
 
@@ -71,6 +72,7 @@ export {
   resolveFlowStateRoot,
   resolveRepoRoots,
   resolveScopedTempDir,
+  resolveWorkspaceTopology,
   samePath,
   sha256File,
   sha256Text,

@@ -12,8 +12,9 @@ import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { computePrDiffContext } from '../../lib/diff-materiality.mjs'
+import { parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
-import { gitStatusPorcelainZ } from '../../lib/git.mjs'
+import { gitStatusPorcelainZ, readTextSafe } from '../../lib/git.mjs'
 import { readTaskLedger, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { resolveDocPlanMode } from '../../lib/pending-decisions.mjs'
 import { appendPreInitNote, matchTopicForContext, normalizeTopicId, readSessionState, recordTriageDecision } from '../../lib/session-state.mjs'
@@ -374,4 +375,32 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
     printNextStep(nextSteps, { repoRoot: mainRoot })
   }
   return 0
+}
+
+/** `doc-plan approve` 前置异步 Brief 懒加载桥：交互审批文档自动补渲/刷新仓外 Brief，保持 `approveSpec` 纯同步。 */
+export async function prepareApproveBriefState({ repoRoot, mainRoot, file, taskId = null } = {}) {
+  if (!file || !mainRoot) return null
+  try {
+    const raw = readTextSafe(resolve(repoRoot || mainRoot, file)) ?? readTextSafe(resolve(mainRoot, file)) ?? ''
+    const fm = parseDocFrontmatter(raw)?.data ?? {}
+    const kind = String(fm.kind ?? '').toLowerCase()
+    const isInteractiveTarget = kind === 'spec' || kind === 'prd' || kind === 'tdd'
+      || /docs\/(?:specs|prd)\//i.test(String(file).replace(/\\/g, '/'))
+    if (!isInteractiveTarget) return null
+    const { ensureBriefForApprove } = await import('../../lib/visual/index.mjs')
+    return ensureBriefForApprove({ mainRoot, workRoot: repoRoot || mainRoot, file, taskId })
+  } catch {
+    return null
+  }
+}
+
+/** `doc-plan approve` 后置异步 Brief 确认桥：在人类批准落盘后原子写入 `confirmedFingerprint` 并重渲 HTML。 */
+export async function syncApprovedBriefConfirmation({ repoRoot, mainRoot, file, taskId = null, briefState = null } = {}) {
+  if (!briefState?.briefKey || !mainRoot) return null
+  try {
+    const { confirmBriefForApprove } = await import('../../lib/visual/index.mjs')
+    return confirmBriefForApprove({ mainRoot, workRoot: repoRoot || mainRoot, briefKey: briefState.briefKey, file, taskId })
+  } catch {
+    return null
+  }
 }

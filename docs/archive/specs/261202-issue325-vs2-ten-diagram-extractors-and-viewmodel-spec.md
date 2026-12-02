@@ -1,21 +1,21 @@
 ---
 kind: spec
 title: VS-2 十镜头跨语言证据提取器与 VisualViewModel v2 机器真相层
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
-issue: null
+issue: 325
 pr: null
 branch: feat/vs2-ten-diagram-extractors-and-viewmodel
 owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=f911055ddade, summary=R4复审通过：Layer1十镜头/ci-manifest-parser/state-paths与Layer2机器真相Diff/异步Brief桥边界清晰且守checkPlatformLock与800L预算，0 Must Fix)"
-related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
-related_todo: ../todo/261202-vs2-ten-diagram-extractors-and-viewmodel-todo.md
+related_prd: ../../prd/261202-visual-studio-and-human-confirm-gate-prd.md
+related_todo: ../todo/261202-issue325-vs2-ten-diagram-extractors-and-viewmodel-todo.md
 high_risk_paths: [kit/]
 task_id: vs2-ten-diagram-extractors-and-viewmodel
 scope_files: [kit/skills/lib/ci-manifest-parser.mjs, kit/skills/lib/state-paths.mjs, kit/skills/lib/visual/index.mjs, kit/skills/lib/visual/evidence-code.mjs, kit/skills/lib/visual/evidence-erd.mjs, kit/skills/lib/visual/evidence.mjs, kit/skills/lib/visual/semantics.mjs, kit/skills/lib/visual/brief-store.mjs, kit/skills/lib/visual/brief-extract.mjs, kit/skills/lib/visual/viewmodel.mjs, kit/skills/lib/visual/brief-controller.mjs, kit/skills/lib/plan-next.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-plan/scripts/doc-plan-brief.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs, scripts/dev/fixtures-visual-ten-diagrams.mjs, scripts/dev/fixtures-visual-debloat-contracts.mjs, scripts/dev/fixtures-living-brief.mjs, scripts/dev/fixtures-visual-brief-truth.mjs, scripts/dev/fixtures.mjs]
@@ -28,13 +28,13 @@ depends_on: [vs1-human-confirm-gate-and-lazy-boundary]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（Layer 1 十镜头三层证据门控提取器 + Layer 2 机器真相 Diff、`VisualViewModel v2` 与异步 CLI Brief 联动防死锁；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
-| 分支 / Issue / PR | `feat/vs2-ten-diagram-extractors-and-viewmodel` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/vs2-ten-diagram-extractors-and-viewmodel` / #325 / 未关联 |
 | 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（前置依赖 `vs1-human-confirm-gate-and-lazy-boundary`，认领总控 PRD `C4`、`C5`） |
-| 关联 PRD / Todo | `../prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `../todo/261202-vs2-ten-diagram-extractors-and-viewmodel-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/archive/todo/261202-issue325-vs2-ten-diagram-extractors-and-viewmodel-todo.md` |
 
 - **变更一句话**：在 `kit/skills/lib/ci-manifest-parser.mjs` 与 `kit/skills/lib/state-paths.mjs` 补齐平台中性 CI DAG 解析与单源仓外视觉缓存路径，在 `kit/skills/lib/visual/ (new)` 内落地 Layer 1 完整 10 种跨语言三层证据门控提取器与 Layer 2 机器真相 Diff / 围栏免疫文档提取 / `VisualViewModel v2`（修复当前主干全部 12 项缺陷并保留 Git Churn 热点），并在 `async` 入口 `doc-plan.mjs` 接通异步 Brief 自动补渲与确认闭环而不破坏同步 `approveSpec`。
 
@@ -152,9 +152,9 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: Layer 1 十镜头跨语言三层证据门控提取器完整落地（对应总控 PRD `C4`）：`ci-manifest-parser.mjs` 导出平台中性 `extractCiPipelineDags(repoRoot)`，`state-paths.mjs` 导出单源 `resolveVisualCacheDir`（含非 Git `.worktrees/.state/` 降级）；`evidence-code.mjs (new)`、`evidence-erd.mjs (new)`、`evidence.mjs (new)` 均 `< 650L`、`SCC = 0` 且零 `FORBIDDEN_PLATFORM_RE` 命中，10 种镜头均按证据准确显隐并修复旧版全部缺陷（含 `workflow` 多根真实 DAG 不造假、`tree` 单层 BFS 权重裁剪、`erd` Go GORM/Rust Diesel 与块扫描、`class` 11 语言+多行 Rust `impl`+`kind`、`sequence` 多入口+`symbol-index` 符号标注、`lifecycle` 两遍跨文件分组、`dataflow` 消费 `extractCiPipelineDags`+Dockerfile 分泳道、`timeline` 有界主线+单源仓外缓存、`waterfall` 实测 span），`fixtures-visual-ten-diagrams.mjs (new)` 全量通过。
-- [ ] C2: Layer 2 机器真相 Diff、`VisualViewModel v2`、主干 12 项缺陷根治与 Brief 防死锁联动落地（对应总控 PRD `C5`）：文件增删改仅由 Git 机器真相确定、`scanLines` 跳过围栏并过滤 `"无"`、`computeBriefFingerprint` 纳入 `critiqueTextFingerprint`（改元数据不假 `stale`、改正文必 `stale`）、无 `feature-map.json` 自动合成模块图且保留 Churn 热点、`H0->H1->H2` 传播链与中文 `domain.name` 完备、`approveSpec` 保持纯同步且由 `doc-plan.mjs` `async` 入口编排自动刷新与确认闭环、5 处 Brief 联动全通，`fixtures-visual-debloat-contracts.mjs:210` 同步 `schemaVersion: 2` 断言。
-- [ ] C3: 严守全部结构隔离与平台锁定不变量：全仓保持 `checkPlatformLock` 0 违例、`core -> visual = 0`、`static-entry-import = 0`、`tracked HTML = 0`、`SCC = 0`、`Plumbing -> Porcelain = 0`、`<= 800L/file`、零伪拆分命名、零多生态硬编码大正则违例；运行 `node scripts/equip.mjs .` 后，`preflight.mjs`、`fixtures.mjs`、`bench.mjs`（0ms 冷启动回归）全绿。
+- [x] C1: Layer 1 十镜头跨语言三层证据门控提取器完整落地（对应总控 PRD `C4`）：`ci-manifest-parser.mjs` 导出平台中性 `extractCiPipelineDags(repoRoot)`，`state-paths.mjs` 导出单源 `resolveVisualCacheDir`（含非 Git `.worktrees/.state/` 降级）；`evidence-code.mjs (new)`、`evidence-erd.mjs (new)`、`evidence.mjs (new)` 均 `< 650L`、`SCC = 0` 且零 `FORBIDDEN_PLATFORM_RE` 命中，10 种镜头均按证据准确显隐并修复旧版全部缺陷（含 `workflow` 多根真实 DAG 不造假、`tree` 单层 BFS 权重裁剪、`erd` Go GORM/Rust Diesel 与块扫描、`class` 11 语言+多行 Rust `impl`+`kind`、`sequence` 多入口+`symbol-index` 符号标注、`lifecycle` 两遍跨文件分组、`dataflow` 消费 `extractCiPipelineDags`+Dockerfile 分泳道、`timeline` 有界主线+单源仓外缓存、`waterfall` 实测 span），`fixtures-visual-ten-diagrams.mjs (new)` 全量通过。
+- [x] C2: Layer 2 机器真相 Diff、`VisualViewModel v2`、主干 12 项缺陷根治与 Brief 防死锁联动落地（对应总控 PRD `C5`）：文件增删改仅由 Git 机器真相确定、`scanLines` 跳过围栏并过滤 `"无"`、`computeBriefFingerprint` 纳入 `critiqueTextFingerprint`（改元数据不假 `stale`、改正文必 `stale`）、无 `feature-map.json` 自动合成模块图且保留 Churn 热点、`H0->H1->H2` 传播链与中文 `domain.name` 完备、`approveSpec` 保持纯同步且由 `doc-plan.mjs` `async` 入口编排自动刷新与确认闭环、5 处 Brief 联动全通，`fixtures-visual-debloat-contracts.mjs:210` 同步 `schemaVersion: 2` 断言。
+- [x] C3: 严守全部结构隔离与平台锁定不变量：全仓保持 `checkPlatformLock` 0 违例、`core -> visual = 0`、`static-entry-import = 0`、`tracked HTML = 0`、`SCC = 0`、`Plumbing -> Porcelain = 0`、`<= 800L/file`、零伪拆分命名、零多生态硬编码大正则违例；运行 `node scripts/equip.mjs .` 后，`preflight.mjs`、`fixtures.mjs`、`bench.mjs`（0ms 冷启动回归）全绿。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -171,6 +171,12 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
 
-- **实际落地摘要**：待实现后填写。
-- **与草案的差异**：待实现后填写。
-- **关联同步文件**：待实现后填写。
+- **实际落地摘要**：
+  - 平台中性与仓外缓存原语：`kit/skills/lib/ci-manifest-parser.mjs`（595L）新增平台中性 `extractCiPipelineDags(repoRoot, repoFiles)` 统一输出多平台 CI `jobs`/`stages`/`stage`/`needs` DAG；`kit/skills/lib/state-paths.mjs`（161L）新增单源 `resolveVisualCacheDir`（含非 Git `.worktrees/.state/visual-cache` 降级）以及零 `visual/` 导入的 `resolveBriefsDir`/`readVisualBriefSummaryLight`。
+  - Layer 1 十镜头提取器：`kit/skills/lib/visual/evidence-erd.mjs`（645L）、`evidence-code.mjs`（564L）、`evidence.mjs`（569L）全量落地 3 层证据门控（Tier 1 `architecture`/`workflow`/`tree`、Tier 2 `erd`/`class`/`sequence`/`lifecycle`/`dataflow`/`timeline`、Tier 3 `waterfall`），配备大仓预算与 `blobSha + extractorVer` 仓外增量缓存，严守 `< 650L`、`SCC = 0` 与零 `FORBIDDEN_PLATFORM_RE` 命中。
+  - Layer 2 机器真相层与异步 Brief 联动：`kit/skills/lib/visual/{semantics,brief-extract,brief-store,viewmodel,brief-controller,render,index}.mjs` 升级至 `VisualViewModel v2`（`schemaVersion: 2`），落地 Git 机器真相 Diff、`scanLines` 围栏免疫、`"无"` 过滤、词边界匹配、`boundDocsFingerprint`（绑定 `critiqueTextFingerprint`）、`H0 -> H1 -> H2` 传播链、Churn 热点保留与主干 12 项缺陷全修；`doc-plan.mjs`（772L `<= 781L`）通过 `doc-plan-brief.mjs` 懒加载桥异步编排 `ensureBriefForApprove`/`confirmBriefForApprove` 且保持 `doc-plan-ops.mjs:approveSpec` 纯同步零改动；`plan-next.mjs` 与 `flow-lifecycle-hooks.mjs`（762L `<= 765L`）通过 `readVisualBriefSummaryLight` 纯 JSON 轻读保持 `core -> visual = 0` 与 `static-entry-import = 0`。
+- **与草案的差异**：
+  - 将 `resolveBriefsDir` 与零依赖纯 JSON 轻读 `readVisualBriefSummaryLight` 一并归口至 `kit/skills/lib/state-paths.mjs`（161L），由 `visual/brief-store.mjs` 重新导出以同时满足 `DUPLICATE_EXPORT_ALLOWLIST = {}` 与 `core -> visual = 0`。
+  - 同步增强 `kit/skills/lib/visual/render.mjs` 以在静态回退页展示 v2 10 镜头摘要、兄弟切片链接与影响链；同步收紧 `scripts/dev/fixtures-visual-debloat-contracts.mjs` 的多行静态导入正则并更新 `schemaVersion: 2` 断言。
+  - `scripts/dev/fixtures.mjs` 已内置 `fixtures-*.mjs` 自动发现注册，`scripts/dev/fixtures-visual-ten-diagrams.mjs` 自动纳入全量回归，无需额外修改 `fixtures.mjs`；既有 `fixtures-living-brief.mjs` 与 `fixtures-visual-brief-truth.mjs` 原样全绿。
+- **关联同步文件**：已执行 `node scripts/equip.mjs .` 同步 `.agents/skills/`（含 `.pf-manifest.json`，202 脚本字节级一致），`preflight.mjs`（46 项 0 失败）、`fixtures.mjs`（891/891 全绿）、`bench.mjs`（6/6 在预算内）与 `govern-audit.mjs audit .`（0 critical/high）全部通过。

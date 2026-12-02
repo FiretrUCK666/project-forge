@@ -57,7 +57,7 @@ import {
 import { parseIssueNumbers, parsePrNumber } from '../../lib/platform.mjs'
 import { auditDoc, auditRepoDocs, listDocs, stripCritiqueMeta, triageTask } from './doc-audit.mjs'
 import { describeAuditNotApplicable } from './doc-audit-repo.mjs'
-import { handleBriefSubcommand, handleNoteSubcommand, handleTriageSubcommand } from './doc-plan-brief.mjs'
+import { handleBriefSubcommand, handleNoteSubcommand, handleTriageSubcommand, prepareApproveBriefState, syncApprovedBriefConfirmation } from './doc-plan-brief.mjs'
 import { approveSpec, authorizeDoc, clarifyDoc, initDoc, runCritiqueScopeSubcommand, runWithCliOut, sliceSpec, supersedeSpec } from './doc-plan-ops.mjs'
 import {
   isValidPlanMode, normalizePlanMode, PLAN_MODES,
@@ -591,14 +591,16 @@ async function main(argv) {
     if (sub === 'approve') {
       if (!opts.file) throw new Error('approve 需要 --file <specPath>')
       const { root: appRoot, file: appFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
+      const briefState = await prepareApproveBriefState({ repoRoot: appRoot, mainRoot, file: appFile, taskId: opts.task ?? null })
       const res = approveSpec({
         repoRoot: appRoot, mainRoot, gitDir: roots.gitDir,
         file: appFile, skipCritiqueReason: opts['skip-critique-reason'], taskId: opts.task ?? null,
         hostMode: resolveHostMode(opts), humanApproved: Boolean(opts['human-approved']),
-        userQuote: opts.reason ?? '', oobRef: opts['oob-ref'] ?? '', issuedBy: opts.by ?? opts.agent ?? 'human',
+        userQuote: opts.reason ?? '', oobRef: opts['oob-ref'] ?? '', issuedBy: opts.by ?? opts.agent ?? 'human', briefState,
       })
       const fm = parseDocFrontmatter(readTextSafe(resolve(appRoot, res.file)) ?? '')
       const taskKey = opts.task ?? fm.data?.task_id
+      if (briefState?.briefKey) res.visualBrief = await syncApprovedBriefConfirmation({ repoRoot: appRoot, mainRoot, file: res.file, taskId: taskKey ?? null, briefState })
       if (taskKey && res.criteriaFingerprint) {
         const sanitizedId = sanitizeTaskId(taskKey)
         if (readTaskLedger(mainRoot, sanitizedId)) {

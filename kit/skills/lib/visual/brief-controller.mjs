@@ -1,46 +1,55 @@
 /**
- * visual/brief-controller.mjs —— 面向 `doc-plan brief` 的单向只读仓外简报门面（消费 VisualViewModel v1）。
+ * visual/brief-controller.mjs —— 面向 `doc-plan brief` 与 `doc-plan approve` 的单向只读仓外简报门面。
  *
- * 严格零第三方依赖（仅 Node 18+ 内置模块），零仓内 HTML 写入。
+ * 整合围栏免疫文档抽取、Git 机器真相 Diff、`boundDocsFingerprint` 防假 stale、
+ * 10 镜头三层证据与 `approve` 自动补渲/确认原子闭环，严守零第三方依赖与零仓内 HTML 写入。
  */
 
 import { existsSync, mkdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
+import { parseCritiqueRounds, readPlanCritiqueEntrySync } from '../critique-rounds.mjs'
+import { parseDocFilename, parseDocFrontmatter } from '../doc-frontmatter.mjs'
 import { buildSliceGraph, evaluateSliceGraph } from '../doc-slice-graph.mjs'
 import { EXIT } from '../exit-codes.mjs'
 import { FEATURE_MAP_REL, readFeatureMapStatus } from '../feature-map.mjs'
 import { computeFeatureMapFingerprint } from '../feature-map-graph.mjs'
-import { posixPath, writeAtomic } from '../git.mjs'
+import { posixPath, readTextSafe, writeAtomic } from '../git-core.mjs'
 import { TERMINAL_TASK_STATUSES, listTaskLedgers } from '../ledger.mjs'
 import { analyzePendingDecisions } from '../pending-decisions.mjs'
 import { indexPlanDocs, isPlanDocApproved } from '../plan-index.mjs'
 import { readSessionState, setTopicBriefKey } from '../session-state.mjs'
 import { analyzeRepoStaticSync } from '../static-analyzer.mjs'
 import {
+  buildBriefNavLinks,
+  computeChildSlicesWithWaves,
+  extractPlanDocProjection,
+  selectRelevantPlanDocs,
+} from './brief-extract.mjs'
+import {
   ALLOWED_PROTOTYPE_SCHEMES, BRIEF_SCHEMA_VERSION, MAX_PROTOTYPE_FILE_BYTES, SAFE_BRIEF_KEY_RE,
-  buildBriefSummaryObject, buildRenderablePrototypes, computeBriefFingerprint, deriveMasterPrdBriefKey,
-  emitShowUserNotice, formatClickableFileUri, formatShowUserNotice, getVisualBriefSummary,
-  hasSubstantiveBriefContent, isValidBriefKey, listBriefSidecars, normAddedFeaturesList,
-  normFeatureChangesMap, normRemovedFeaturesList, normalizeSidecar, pruneStaleBriefs, readBriefSidecar,
-  removePrototypeAttachment, resolveBriefPaths, resolveBriefsDir, resolveBriefTargetKey,
-  resolveConfirmedState, resolveEffectiveWorkRoot, sanitizeBriefKey, stagePrototypeAttachment,
-  uniqClean, withBriefLockSync, writeBriefSidecar,
+  buildBriefSummaryObject, buildRenderablePrototypes, computeBoundDocsFingerprint, computeBriefFingerprint,
+  deriveMasterPrdBriefKey, emitShowUserNotice, formatClickableFileUri, formatShowUserNotice,
+  getVisualBriefSummary, hasSubstantiveBriefContent, isValidBriefKey, listBriefSidecars,
+  normAddedFeaturesList, normFeatureChangesMap, normRemovedFeaturesList, normalizeSidecar,
+  pruneStaleBriefs, readBriefSidecar, removePrototypeAttachment, resolveBriefPaths, resolveBriefsDir,
+  resolveBriefTargetKey, resolveConfirmedState, resolveEffectiveWorkRoot, sanitizeBriefKey,
+  stagePrototypeAttachment, uniqClean, withBriefLockSync, writeBriefSidecar,
 } from './brief-store.mjs'
+import { extractMultiDiagramEvidenceSync } from './evidence.mjs'
 import { renderVisualViewModelHtml } from './render.mjs'
 import {
-  VISUAL_VIEWMODEL_SCHEMA_VERSION, buildVisualViewModel, extractCompactPlanProjection,
-  resolveBriefVerdictMeta,
+  VISUAL_VIEWMODEL_SCHEMA_VERSION, buildVisualViewModel, resolveBriefVerdictMeta, resolveVisualLocale,
 } from './viewmodel.mjs'
 
 export {
   ALLOWED_PROTOTYPE_SCHEMES, BRIEF_SCHEMA_VERSION, MAX_PROTOTYPE_FILE_BYTES, SAFE_BRIEF_KEY_RE,
-  VISUAL_VIEWMODEL_SCHEMA_VERSION, buildBriefSummaryObject, computeBriefFingerprint,
-  deriveMasterPrdBriefKey, emitShowUserNotice, formatClickableFileUri, formatShowUserNotice,
-  getVisualBriefSummary, hasSubstantiveBriefContent, isValidBriefKey, listBriefSidecars,
-  normalizeSidecar, pruneStaleBriefs, readBriefSidecar, removePrototypeAttachment, resolveBriefPaths,
-  resolveBriefsDir, resolveBriefTargetKey, resolveBriefVerdictMeta, resolveConfirmedState,
-  resolveEffectiveWorkRoot, sanitizeBriefKey, stagePrototypeAttachment,
+  VISUAL_VIEWMODEL_SCHEMA_VERSION, buildBriefSummaryObject, computeBoundDocsFingerprint,
+  computeBriefFingerprint, deriveMasterPrdBriefKey, emitShowUserNotice, formatClickableFileUri,
+  formatShowUserNotice, getVisualBriefSummary, hasSubstantiveBriefContent, isValidBriefKey,
+  listBriefSidecars, normalizeSidecar, pruneStaleBriefs, readBriefSidecar, removePrototypeAttachment,
+  resolveBriefPaths, resolveBriefsDir, resolveBriefTargetKey, resolveBriefVerdictMeta,
+  resolveConfirmedState, resolveEffectiveWorkRoot, sanitizeBriefKey, stagePrototypeAttachment,
 }
 
 function loadFeatureMapWithPrecedence(mainRoot, workRoot) {
@@ -54,23 +63,41 @@ function loadFeatureMapWithPrecedence(mainRoot, workRoot) {
   return { raw: { version: 2, domains: [], features: [], flows: [] }, source: 'none' }
 }
 
-function selectRelevantDocs(allDocs, norm, masterRel) {
-  const key = sanitizeBriefKey(norm.taskId || norm.briefKey)
-  return allDocs.filter((d) => {
-    const rel = posixPath(d.rel)
-    if (norm.kind === 'master-prd' && masterRel) {
-      return rel === posixPath(masterRel) || posixPath(String(d.data?.related_prd ?? '')).endsWith(posixPath(masterRel).split('/').pop())
-    }
-    const tid = d.data?.task_id ? sanitizeBriefKey(d.data.task_id) : ''
-    return tid === key || rel.toLowerCase().includes(key)
-  })
+function resolveMasterContext(allDocs, norm, matchedLedger, effWork) {
+  const ledgerPrdRel = matchedLedger?.prdFile ? posixPath(matchedLedger.prdFile) : null
+  const ownDocs = selectRelevantPlanDocs({ allDocs, norm, masterRel: norm.masterPrdRel || ledgerPrdRel, effWork })
+  const specRelatedPrd = ownDocs.find((d) => d.kind === 'spec' && typeof d.data?.related_prd === 'string')?.data?.related_prd || null
+  const specPrdBase = specRelatedPrd ? basename(posixPath(specRelatedPrd)) : null
+
+  const matchingMasterPrd = allDocs.find((d) => d.kind === 'prd' && (
+    (norm.masterPrdRel && posixPath(d.rel) === posixPath(norm.masterPrdRel))
+    || (ledgerPrdRel && posixPath(d.rel) === ledgerPrdRel)
+    || (specPrdBase && basename(posixPath(d.rel)) === specPrdBase)
+    || (norm.kind === 'master-prd' && deriveMasterPrdBriefKey(d.rel) === norm.briefKey)
+    || (!norm.parentBriefKey && d.data?.multi_spec === true && deriveMasterPrdBriefKey(d.rel) === norm.briefKey)
+    || (norm.parentBriefKey && deriveMasterPrdBriefKey(d.rel) === norm.parentBriefKey)
+  )) ?? null
+
+  const masterRel = matchingMasterPrd?.rel || norm.masterPrdRel || ledgerPrdRel || null
+  const hasOwnSpec = ownDocs.some((d) => d.kind === 'spec')
+  const isMasterContext = norm.kind === 'master-prd'
+    || (!norm.parentBriefKey && !hasOwnSpec && Boolean(matchingMasterPrd && (matchingMasterPrd.data?.multi_spec === true || matchedLedger?.planBootstrap)))
+    || (!hasOwnSpec && ownDocs.some((d) => d.kind === 'prd' && d.data?.multi_spec === true))
+
+  const relevantDocs = isMasterContext && norm.kind !== 'master-prd'
+    ? selectRelevantPlanDocs({ allDocs, norm: { ...norm, kind: 'master-prd' }, masterRel, effWork })
+    : ownDocs
+  return { matchingMasterPrd, masterRel, isMasterContext, relevantDocs }
 }
 
-/** 单向只读投影仓外 VisualViewModel v1（严格单调生命周期状态 + 2+1 视图）。 */
-export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sidecar, prDiff = null, analysis = null, locale = null }) {
+/** 单向只读投影仓外 VisualViewModel v2（10 镜头证据 + 机器真相 Diff + `boundDocsFingerprint` + 兄弟切片）。 */
+export function projectVisualBriefViewModel({
+  mainRoot, workRoot = mainRoot, sidecar, prDiff = null, analysis = null, evidence = null, locale = null,
+}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
   const effWork = resolve(String(workRoot || effMain))
   const norm = normalizeSidecar(sidecar, sidecar?.briefKey || 'default')
+  const resolvedLocale = resolveVisualLocale(effMain, locale || norm.verdictLocale)
   const { raw: featureMap, source: featureMapSource } = loadFeatureMapWithPrecedence(effMain, effWork)
   const featureMapSha256 = computeFeatureMapFingerprint(featureMap)
 
@@ -83,12 +110,19 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   const liveTopic = norm.topicId && session?.topics?.[norm.topicId] ? session.topics[norm.topicId] : null
   const matchedLedger = ledgers.find((l) => l && (
     (norm.taskId && sanitizeBriefKey(l.taskId) === sanitizeBriefKey(norm.taskId))
+    || (l.briefKey && sanitizeBriefKey(l.briefKey) === norm.briefKey)
     || sanitizeBriefKey(l.taskId) === norm.briefKey
   )) ?? null
-  const masterRel = norm.masterPrdRel || matchedLedger?.prdFile || null
-  const relevantDocs = selectRelevantDocs(allDocs, norm, masterRel)
-  const docProj = extractCompactPlanProjection({
-    relevantDocs, featureMap, manualFeatureChanges: norm.featureChanges, prDiff,
+
+  const { masterRel, isMasterContext, relevantDocs } = resolveMasterContext(allDocs, norm, matchedLedger, effWork)
+  const childSlices = masterRel ? computeChildSlicesWithWaves({ sliceGraph, masterRel }) : []
+  const docProj = extractPlanDocProjection({
+    repoRoot: effWork,
+    baseRef: norm.prDiffBase || null,
+    relevantDocs,
+    featureMap,
+    manualFeatureChanges: norm.featureChanges,
+    prDiff,
   })
 
   const mergedGoals = uniqClean([...norm.goals, ...docProj.goals])
@@ -100,93 +134,68 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
   ])
 
   const pendingDecisions = []
+  const critiqueRounds = []
   for (const d of relevantDocs) {
     for (const u of analyzePendingDecisions(d.text).unresolved ?? []) {
       pendingDecisions.push({ file: d.rel, line: u.line, text: u.text })
     }
+    try {
+      const { entry } = readPlanCritiqueEntrySync({
+        repoRoot: d.root || effWork, mainRoot: effMain, taskId: d.taskId ?? norm.taskId ?? null, fmData: d.data, relDoc: d.rel,
+      })
+      const rounds = parseCritiqueRounds(d.data, d.text, entry)
+      if (rounds.length > 0) {
+        const last = rounds[rounds.length - 1]
+        critiqueRounds.push({ file: d.rel, rounds: rounds.length, lastRound: Math.max(rounds.length, Number(last.round) || 0), lastVerdict: last.verdict ?? 'unknown', approved: isPlanDocApproved(d) })
+      }
+    } catch { /* non-fatal critique read */ }
   }
-
-  const normMasterRel = masterRel ? posixPath(masterRel).replace(/^\.\//, '') : null
-  const masterBase = normMasterRel ? normMasterRel.split('/').pop() : null
-  const filteredRaw = (sliceGraph.slices ?? []).filter((s) => {
-    if (!normMasterRel) return true
-    const mRel = s.masterRel ? posixPath(s.masterRel).replace(/^\.\//, '') : ''
-    if (!mRel) return false
-    return mRel === normMasterRel || (Boolean(masterBase) && mRel.endsWith(`/${masterBase}`))
-  })
-  const dedupedByKey = new Map()
-  for (const s of filteredRaw) {
-    const key = s.key || s.rel
-    const prev = dedupedByKey.get(key)
-    if (!prev || (prev.kind !== 'spec' && s.kind === 'spec')) dedupedByKey.set(key, s)
-  }
-  const uniqueSlices = [...dedupedByKey.values()]
-  const sliceKeySet = new Set(uniqueSlices.map((s) => s.key).filter(Boolean))
-  const waveByKey = new Map()
-  const remaining = new Set(sliceKeySet)
-  let waveNum = 1
-  while (remaining.size > 0) {
-    const ready = [...remaining].filter((k) => {
-      const deps = dedupedByKey.get(k)?.dependsOn ?? []
-      return deps.every((d) => !sliceKeySet.has(d) || waveByKey.has(d))
-    })
-    if (ready.length === 0) break
-    for (const k of ready) { waveByKey.set(k, waveNum); remaining.delete(k) }
-    waveNum += 1
-  }
-  for (const k of remaining) waveByKey.set(k, waveNum)
-
-  const childSlices = uniqueSlices.map((s) => ({
-    key: s.key,
-    rel: s.rel,
-    title: s.title || s.key,
-    status: s.status || 'draft',
-    done: Boolean(s.archived || ['implemented', 'merged'].includes(String(s.status ?? '').toLowerCase())),
-    wave: waveByKey.get(s.key) ?? 1,
-    dependsOn: s.dependsOn ?? [],
-  }))
 
   const activeWorktrees = ledgers
     .filter((l) => l && !TERMINAL_TASK_STATUSES.has(String(l.status ?? '').toLowerCase()) && l.worktreePath)
     .map((l) => ({ taskId: l.taskId, status: l.status, branch: l.branch ?? null, worktreePath: l.worktreePath }))
 
-  const briefFingerprint = computeBriefFingerprint(norm)
-  const confirmedState = resolveConfirmedState(norm, briefFingerprint)
+  const boundDocsFingerprint = computeBoundDocsFingerprint(relevantDocs)
+  const briefFingerprint = computeBriefFingerprint(norm, { boundDocsFingerprint })
+  const confirmedState = resolveConfirmedState(norm, briefFingerprint, { boundDocsFingerprint })
+
   const featureList = Array.isArray(featureMap?.features) ? featureMap.features : []
   const domainAffected = norm.affectedDomains.length > 0
     ? featureList.filter((f) => norm.affectedDomains.includes(f?.domain)).map((f) => f.id)
     : []
   const modifiedFeatureIds = uniqClean([...norm.affectedFeatures, ...domainAffected, ...docProj.autoModifiedFeatureIds])
 
-  const isMasterContext = norm.kind === 'master-prd'
-    || relevantDocs.some((d) => d.kind === 'prd' && d.data?.multi_spec === true)
   const verdictMeta = resolveBriefVerdictMeta({
     relevantDocs,
     ledger: matchedLedger,
     confirmedState,
     briefKind: isMasterContext ? 'master-prd' : norm.kind,
     childSlices: isMasterContext ? childSlices : [],
-    locale: locale || 'zh-CN',
+    locale: resolvedLocale,
   })
 
   let resolvedAnalysis = analysis
   if (!resolvedAnalysis) {
     try { resolvedAnalysis = analyzeRepoStaticSync(effWork, { cacheRoot: effMain }) } catch { resolvedAnalysis = null }
   }
-
-  const parentBriefHref = norm.parentBriefKey && isValidBriefKey(norm.parentBriefKey) ? `./${norm.parentBriefKey}.html` : null
-  const childBriefLinks = norm.kind === 'master-prd'
-    ? childSlices.map((sl) => ({ key: sl.key, href: `./${sanitizeBriefKey(sl.key)}.html?from=${encodeURIComponent(norm.briefKey)}` }))
-    : []
+  const resolvedEvidence = evidence ?? extractMultiDiagramEvidenceSync(effWork, {
+    mainRoot: effMain,
+    analysis: resolvedAnalysis,
+    featureMap,
+    cacheRoot: effMain,
+  })
+  const nav = buildBriefNavLinks({ norm, childSlices, isMasterContext })
 
   const viewModel = buildVisualViewModel({
     repoRoot: effWork,
+    mainRoot: effMain,
     mode: 'visual-brief',
-    locale,
+    locale: resolvedLocale,
     title: `${norm.title} — Visual Brief`,
     featureMap,
     featureMapSha256,
     analysis: resolvedAnalysis,
+    evidence: resolvedEvidence,
     diffOverlay: {
       modified: modifiedFeatureIds,
       impacted: prDiff?.impactedFeatures ?? [],
@@ -199,26 +208,30 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
       summary: norm.verdict || `${norm.title} — ${verdictMeta.status}`,
     },
     brief: {
-      kind: norm.kind,
+      kind: isMasterContext ? 'master-prd' : norm.kind,
       confirmedState,
       summary: norm.verdict || docProj.specSummaryLine || '',
       goals: mergedGoals,
       nonGoals: mergedNonGoals,
       decisions: mergedDecisions,
+      structuredDecisions: docProj.structuredDecisions,
       openQuestions: mergedOpen,
       pendingDecisions,
       criteria: docProj.criteria,
       scopeFiles: docProj.scopeFiles,
+      fileDiffTruth: docProj.fileDiffTruth,
       flowDeltas: norm.flowDeltas,
-      childSlices: norm.kind === 'master-prd' ? childSlices : [],
+      childSlices: isMasterContext ? childSlices : [],
+      critiqueRounds,
       activeWorktrees,
       prototypes: buildRenderablePrototypes(effMain, norm.briefKey, norm.prototypes),
-      nav: { parentBriefHref, childBriefLinks, siblingBriefLinks: [] },
+      nav,
     },
   })
 
   return {
     sidecar: norm,
+    boundDocsFingerprint,
     briefFingerprint,
     confirmedState,
     featureMapSource,
@@ -230,19 +243,22 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
       sliceGraphErrors: sliceEval.errors.length,
       activeWorktrees,
       pendingDecisions,
+      critiqueRounds,
       mergedDecisions,
       mergedNonGoals,
       mergedOpen,
       criteria: docProj.criteria,
       scopeFiles: docProj.scopeFiles,
+      fileDiffTruth: docProj.fileDiffTruth,
+      siblingBriefLinks: nav.siblingBriefLinks,
       approved: relevantDocs.some((d) => isPlanDocApproved(d)),
     },
   }
 }
 
-export function renderVisualBrief({ mainRoot, workRoot = mainRoot, sidecar, prDiff = null, analysis = null, locale = null, lockHeld = false }) {
+export function renderVisualBrief({ mainRoot, workRoot = mainRoot, sidecar, prDiff = null, analysis = null, evidence = null, locale = null, lockHeld = false }) {
   const effMain = resolve(String(mainRoot || process.cwd()))
-  const projected = projectVisualBriefViewModel({ mainRoot: effMain, workRoot, sidecar, prDiff, analysis, locale })
+  const projected = projectVisualBriefViewModel({ mainRoot: effMain, workRoot, sidecar, prDiff, analysis, evidence, locale })
   const rendered = renderVisualViewModelHtml(projected.viewModel)
   const paths = resolveBriefPaths(effMain, projected.sidecar.briefKey)
   withBriefLockSync(effMain, projected.sidecar.briefKey, () => {
@@ -258,6 +274,17 @@ export function renderVisualBrief({ mainRoot, workRoot = mainRoot, sidecar, prDi
   }
 }
 
+function resolveDocsFingerprintForSidecar(effMain, effWork, sidecar) {
+  const allDocs = indexPlanDocs({ repoRoot: effWork, mainRoot: effMain, includeArchive: true, includeWorktrees: true, managedOnly: true })
+  const ledgers = listTaskLedgers(effMain, { includeTerminal: true, includePendingCleanup: true })
+  const matchedLedger = ledgers.find((l) => l && (
+    (sidecar.taskId && sanitizeBriefKey(l.taskId) === sanitizeBriefKey(sidecar.taskId))
+    || sanitizeBriefKey(l.taskId) === sidecar.briefKey
+  )) ?? null
+  const { relevantDocs } = resolveMasterContext(allDocs, sidecar, matchedLedger, effWork)
+  return computeBoundDocsFingerprint(relevantDocs)
+}
+
 export function upsertVisualBrief(mainRoot, {
   workRoot = mainRoot, briefKey, kind, parentBriefKey, prDiffBase, prDiff = null, title, topicId, taskId, masterPrdRel,
   verdict, goals, nonGoals, affectedDomains, affectedFeatures, featureChanges, addedFeatures, removedFeatures,
@@ -265,6 +292,7 @@ export function upsertVisualBrief(mainRoot, {
   selectPrototypeId = null, sourceSkill = '', prototypeNote = '', confirm = false, locale = null,
 } = {}) {
   const effMain = resolve(String(mainRoot || process.cwd()))
+  const effWork = resolve(String(workRoot || effMain))
   const key = sanitizeBriefKey(briefKey || taskId || topicId || (masterPrdRel ? deriveMasterPrdBriefKey(masterPrdRel) : null) || 'default')
   return withBriefLockSync(effMain, key, () => {
     const existing = readBriefSidecar(effMain, key)
@@ -306,6 +334,7 @@ export function upsertVisualBrief(mainRoot, {
       decisions: uniqClean(decisions ?? [], existing?.decisions ?? []),
       openQuestions: uniqClean(openQuestions ?? [], existing?.openQuestions ?? []),
       prototypes: [...(existing?.prototypes ?? [])],
+      ...(locale ? { verdictLocale: resolveVisualLocale(effMain, locale) } : (existing?.verdictLocale ? { verdictLocale: existing.verdictLocale } : {})),
       confirmedAt: existing?.confirmedAt ?? null,
       confirmedFingerprint: existing?.confirmedFingerprint ?? null,
       updatedAt: now,
@@ -313,36 +342,33 @@ export function upsertVisualBrief(mainRoot, {
 
     for (const rawProto of Array.isArray(prototypesToAdd) ? prototypesToAdd : (prototypesToAdd ? [prototypesToAdd] : [])) {
       const staged = stagePrototypeAttachment({
-        mainRoot: effMain, workRoot, briefKey: key, rawSpec: rawProto, sourceSkill, note: prototypeNote, existingCount: next.prototypes.length,
+        mainRoot: effMain, workRoot: effWork, briefKey: key, rawSpec: rawProto, sourceSkill, note: prototypeNote, existingCount: next.prototypes.length,
       })
       const idx = next.prototypes.findIndex((p) => p.id === staged.id)
       if (idx >= 0) next.prototypes[idx] = { ...staged, selected: next.prototypes[idx].selected }
       else next.prototypes.push(staged)
     }
-
     for (const rmId of Array.isArray(removePrototypeIds) ? removePrototypeIds : (removePrototypeIds ? [removePrototypeIds] : [])) {
       const { remaining } = removePrototypeAttachment({ mainRoot: effMain, briefKey: key, sidecar: next, prototypeId: rmId })
       next.prototypes = remaining
     }
-
     if (selectPrototypeId) {
       const want = sanitizeBriefKey(selectPrototypeId)
       const hit = next.prototypes.find((p) => p.id === want || p.id === selectPrototypeId || p.title.toLowerCase() === String(selectPrototypeId).trim().toLowerCase())
       if (!hit) {
-        throw Object.assign(
-          new Error(`PROTOTYPE_ID_NOT_FOUND: 未找到原型 "${selectPrototypeId}"`),
-          { code: 'PROTOTYPE_ID_NOT_FOUND', exitCode: EXIT.USAGE },
-        )
+        throw Object.assign(new Error(`PROTOTYPE_ID_NOT_FOUND: 未找到原型 "${selectPrototypeId}"`), { code: 'PROTOTYPE_ID_NOT_FOUND', exitCode: EXIT.USAGE })
       }
       next.prototypes = next.prototypes.map((p) => ({ ...p, selected: p.id === hit.id }))
     }
 
-    const fp = computeBriefFingerprint(next)
+    const boundDocsFingerprint = resolveDocsFingerprintForSidecar(effMain, effWork, next)
+    if (boundDocsFingerprint) next.boundDocsFingerprint = boundDocsFingerprint
+    const fp = computeBriefFingerprint(next, { boundDocsFingerprint })
     if (confirm) { next.confirmedAt = now; next.confirmedFingerprint = fp }
     writeBriefSidecar(effMain, key, next, { lockHeld: true })
     if (next.topicId) { try { setTopicBriefKey(effMain, next.topicId, key) } catch { /* non-fatal */ } }
 
-    const rendered = renderVisualBrief({ mainRoot: effMain, workRoot, sidecar: next, prDiff, locale, lockHeld: true })
+    const rendered = renderVisualBrief({ mainRoot: effMain, workRoot: effWork, sidecar: next, prDiff, locale, lockHeld: true })
     return {
       ok: true,
       briefKey: key,
@@ -355,5 +381,92 @@ export function upsertVisualBrief(mainRoot, {
       htmlUri: rendered.htmlUri,
       jsonPath: rendered.jsonPath,
     }
+  })
+}
+
+function resolveDocBriefSeed({ mainRoot, workRoot, file, taskId = null }) {
+  const effMain = resolve(String(mainRoot || process.cwd()))
+  const effWork = resolve(String(workRoot || effMain))
+  const abs = file ? resolve(effWork, file) : null
+  const raw = (abs && existsSync(abs) ? readTextSafe(abs) : null) ?? (file ? readTextSafe(resolve(effMain, file)) : null) ?? ''
+  const fm = parseDocFrontmatter(raw)?.data ?? {}
+  const fn = file ? parseDocFilename(file) : null
+  const isMasterPrd = String(fm.kind ?? '').toLowerCase() === 'prd' && fm.multi_spec === true
+  const existingKey = resolveBriefTargetKey({ mainRoot: effMain, workRoot: effWork, taskId, file })
+  const briefKey = existingKey
+    || (isMasterPrd ? deriveMasterPrdBriefKey(file) : null)
+    || sanitizeBriefKey(taskId || fm.task_id || fn?.slug || (file ? basename(file, '.md') : 'default'))
+  const kind = isMasterPrd ? 'master-prd' : 'task'
+  const title = String(fm.title || briefKey).trim()
+  const resolvedTaskId = isMasterPrd ? null : String(taskId || fm.task_id || fn?.slug || briefKey).trim()
+  const masterPrdRel = isMasterPrd ? posixPath(file) : null
+  return { effMain, effWork, briefKey, kind, title, resolvedTaskId, masterPrdRel, fm }
+}
+
+/** `doc-plan approve` 前置异步 Brief 自动补渲与刷新：确定性指纹（同正文重入一致，不破坏二段 presentationSha）。 */
+export function ensureBriefForApprove({ mainRoot, workRoot = mainRoot, file, taskId = null, locale = null } = {}) {
+  if (!file) return null
+  const seed = resolveDocBriefSeed({ mainRoot, workRoot, file, taskId })
+  return withBriefLockSync(seed.effMain, seed.briefKey, () => {
+    const existing = readBriefSidecar(seed.effMain, seed.briefKey)
+    const paths = resolveBriefPaths(seed.effMain, seed.briefKey)
+    const now = new Date().toISOString()
+    const next = normalizeSidecar({
+      ...(existing ?? {}),
+      briefKey: seed.briefKey,
+      kind: existing?.kind || seed.kind,
+      title: existing?.title || seed.title,
+      ...(seed.resolvedTaskId ? { taskId: existing?.taskId || seed.resolvedTaskId } : {}),
+      ...(seed.masterPrdRel ? { masterPrdRel: existing?.masterPrdRel || seed.masterPrdRel } : {}),
+      confirmedAt: existing?.confirmedAt ?? null,
+      confirmedFingerprint: existing?.confirmedFingerprint ?? null,
+      updatedAt: existing?.updatedAt || now,
+    }, seed.briefKey)
+
+    const boundDocsFingerprint = resolveDocsFingerprintForSidecar(seed.effMain, seed.effWork, next)
+    if (boundDocsFingerprint) next.boundDocsFingerprint = boundDocsFingerprint
+    const fp = computeBriefFingerprint(next, { boundDocsFingerprint })
+    const needsWrite = !existing || !existsSync(paths.htmlPath) || existing.boundDocsFingerprint !== next.boundDocsFingerprint
+    let rendered = null
+    if (needsWrite) {
+      next.updatedAt = now
+      writeBriefSidecar(seed.effMain, seed.briefKey, next, { lockHeld: true })
+      rendered = renderVisualBrief({ mainRoot: seed.effMain, workRoot: seed.effWork, sidecar: next, locale, lockHeld: true })
+    }
+    const confirmedState = resolveConfirmedState(next, fp, { boundDocsFingerprint })
+    return {
+      briefKey: seed.briefKey,
+      briefFingerprint: fp,
+      boundDocsFingerprint,
+      confirmedState,
+      htmlPath: paths.htmlPath,
+      htmlUri: formatClickableFileUri(paths.htmlPath),
+      jsonPath: paths.jsonPath,
+      refreshed: needsWrite,
+      summary: buildBriefSummaryObject(seed.effMain, next, rendered ?? { briefFingerprint: fp, boundDocsFingerprint, confirmedState }),
+    }
+  })
+}
+
+/** `doc-plan approve` 批准后原子同步 Brief 确认指纹并重渲仓外 HTML。 */
+export function confirmBriefForApprove({ mainRoot, workRoot = mainRoot, briefKey = null, file = null, taskId = null, locale = null } = {}) {
+  const seed = resolveDocBriefSeed({ mainRoot, workRoot, file, taskId })
+  const key = sanitizeBriefKey(briefKey || seed.briefKey)
+  return withBriefLockSync(seed.effMain, key, () => {
+    const existing = readBriefSidecar(seed.effMain, key)
+    if (!existing) return null
+    const now = new Date().toISOString()
+    const boundDocsFingerprint = resolveDocsFingerprintForSidecar(seed.effMain, seed.effWork, existing)
+    const next = normalizeSidecar({
+      ...existing,
+      ...(boundDocsFingerprint ? { boundDocsFingerprint } : {}),
+      updatedAt: now,
+    }, key)
+    const fp = computeBriefFingerprint(next, { boundDocsFingerprint })
+    next.confirmedAt = now
+    next.confirmedFingerprint = fp
+    writeBriefSidecar(seed.effMain, key, next, { lockHeld: true })
+    const rendered = renderVisualBrief({ mainRoot: seed.effMain, workRoot: seed.effWork, sidecar: next, locale, lockHeld: true })
+    return buildBriefSummaryObject(seed.effMain, next, rendered)
   })
 }

@@ -413,3 +413,183 @@ export function hasRepoCiWorkflow(repoRoot) {
   }
   return false
 }
+
+function parseYamlInlineOrList(lines, idx, indent, tail, allowJobObj = false) {
+  const val = String(tail ?? '').replace(/\s+#.*$/, '').trim()
+  if (val) {
+    if (val.startsWith('[') && val.endsWith(']')) {
+      return val.slice(1, -1).split(',').map((s) => stripWrapQuotes(s.trim())).filter(Boolean)
+    }
+    const single = stripWrapQuotes(val)
+    return single ? [single] : []
+  }
+  const out = []
+  for (let i = idx + 1; i < lines.length; i += 1) {
+    const raw = lines[i]
+    const trimmed = raw.replace(/\s+#.*$/, '').trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    if (raw.length - raw.trimStart().length <= indent) break
+    const m = (allowJobObj && /^-\s+job\s*:\s*(.+)$/.exec(trimmed)) || /^-\s+([^\s:#][^#]*)$/.exec(trimmed)
+    const clean = m ? stripWrapQuotes(m[1].trim()) : ''
+    if (clean) out.push(clean)
+  }
+  return out
+}
+
+function makeDagCollector(relFile) {
+  const stageMap = new Map()
+  const edges = []
+  const seen = new Set()
+  const ensure = (label, stage = 'pipeline') => {
+    const id = `${relFile}:${label}`
+    if (!stageMap.has(id)) stageMap.set(id, { id, label, stage, kind: 'ci-job', needs: [] })
+    return stageMap.get(id)
+  }
+  const addEdge = (fromLabel, toLabel) => {
+    if (!fromLabel || !toLabel || fromLabel === toLabel) return
+    const from = `${relFile}:${fromLabel}`
+    const to = `${relFile}:${toLabel}`
+    const key = `${from}->${to}`
+    if (seen.has(key)) return
+    seen.add(key)
+    edges.push({ from, to, source: relFile })
+  }
+  return { stageMap, edges, ensure, addEdge }
+}
+
+function extractGithubWorkflowDag(relFile, text) {
+  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n')
+  const nameM = /^name\s*:\s*(.+)$/m.exec(text)
+  const pipeName = nameM ? stripWrapQuotes(nameM[1].replace(/\s+#.*$/, '').trim()) : relFile.split('/').pop()
+  const jobs = splitWorkflowJobs(lines)
+  if (jobs.length === 0) return null
+  const dag = makeDagCollector(relFile)
+  for (const job of jobs) {
+    const st = dag.ensure(job.id, 'jobs')
+    for (let i = 1; i < job.lines.length; i += 1) {
+      const raw = job.lines[i]
+      const trimmed = raw.replace(/\s+#.*$/, '').trim()
+      const nm = /^needs\s*:\s*(.*)$/.exec(trimmed)
+      if (!nm) continue
+      for (const dep of parseYamlInlineOrList(job.lines, i, raw.length - raw.trimStart().length, nm[1])) {
+        if (!dep || dep === job.id) continue
+        dag.ensure(dep, 'jobs')
+        if (!st.needs.includes(dep)) st.needs.push(dep)
+        dag.addEdge(dep, job.id)
+      }
+    }
+  }
+  return { id: relFile, name: pipeName || relFile, source: relFile, stages: [...dag.stageMap.values()], edges: dag.edges }
+}
+
+function extractGitLabPipelineDag(repoRoot, relFile, text) {
+  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n')
+  const declaredStages = []
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = /^stages\s*:\s*(.*)$/.exec(lines[i])
+    if (m) for (const s of parseYamlInlineOrList(lines, i, 0, m[1])) if (!declaredStages.includes(s)) declaredStages.push(s)
+  }
+  const texts = [text, ...extractGitLabIncludePaths(text).map((inc) => readTextSafe(join(repoRoot, inc))).filter(Boolean)]
+  const jobBlocks = []
+  for (const txt of texts) {
+    let cur = null
+    const flush = () => { if (cur && !cur.name.startsWith('.')) jobBlocks.push(cur); cur = null }
+    for (const raw of String(txt).replace(/\r\n/g, '\n').split('\n')) {
+      if (!raw.trim() || /^\s*#/.test(raw)) { if (cur) cur.lines.push(raw); continue }
+      if (raw.length - raw.trimStart().length === 0) {
+        flush()
+        const km = /^([.A-Za-z0-9_/: -]+?)\s*:\s*(?:#.*)?$/.exec(raw)
+        const key = km ? stripWrapQuotes(km[1].trim()) : null
+        if (key && !GITLAB_RESERVED_TOP_KEYS.has(key)) cur = { name: key, lines: [] }
+      } else if (cur) cur.lines.push(raw)
+    }
+    flush()
+  }
+  if (jobBlocks.length === 0) return null
+  const dag = makeDagCollector(relFile)
+  const jobsByStage = new Map()
+  for (const jb of jobBlocks) {
+    let stageName = 'test'
+    const needs = []
+    for (let i = 0; i < jb.lines.length; i += 1) {
+      const raw = jb.lines[i]
+      const trimmed = raw.replace(/\s+#.*$/, '').trim()
+      const sm = /^stage\s*:\s*(.+)$/.exec(trimmed)
+      if (sm) { stageName = stripWrapQuotes(sm[1].trim()) || stageName; continue }
+      const nm = /^(?:needs|dependencies)\s*:\s*(.*)$/.exec(trimmed)
+      if (nm) for (const d of parseYamlInlineOrList(jb.lines, i, raw.length - raw.trimStart().length, nm[1], true)) if (!needs.includes(d)) needs.push(d)
+    }
+    const st = dag.ensure(jb.name, stageName)
+    st.stage = stageName
+    st.needs = needs
+    if (!jobsByStage.has(stageName)) jobsByStage.set(stageName, [])
+    jobsByStage.get(stageName).push(jb.name)
+  }
+  for (const st of dag.stageMap.values()) {
+    for (const dep of st.needs) { dag.ensure(dep, 'upstream'); dag.addEdge(dep, st.label) }
+  }
+  const activeStages = declaredStages.filter((s) => (jobsByStage.get(s)?.length ?? 0) > 0)
+  for (let i = 1; i < activeStages.length; i += 1) {
+    const prevJobs = (jobsByStage.get(activeStages[i - 1]) ?? []).slice(0, 4)
+    for (const curJob of jobsByStage.get(activeStages[i]) ?? []) {
+      if ((dag.stageMap.get(`${relFile}:${curJob}`)?.needs.length ?? 0) > 0) continue
+      for (const prevJob of prevJobs) dag.addEdge(prevJob, curJob)
+    }
+  }
+  return { id: relFile, name: relFile, source: relFile, stages: [...dag.stageMap.values()], edges: dag.edges }
+}
+
+function extractGenericCiDag(relFile, text) {
+  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n')
+  const dag = makeDagCollector(relFile)
+  let curName = null
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i]
+    const trimmed = raw.replace(/\s+#.*$/, '').trim()
+    const nm = /^(?:-\s+)?(?:name|stage|key|job)\s*:\s*(.+)$/.exec(trimmed)
+    if (nm) {
+      const label = stripWrapQuotes(nm[1].trim())
+      if (label && /^[A-Za-z0-9_./ -]{1,64}$/.test(label)) { curName = label; dag.ensure(label, 'pipeline') }
+      continue
+    }
+    const dm = curName && /^(?:depends_on|dependsOn|requires|needs)\s*:\s*(.*)$/.exec(trimmed)
+    if (!dm) continue
+    const st = dag.ensure(curName, 'pipeline')
+    for (const dep of parseYamlInlineOrList(lines, i, raw.length - raw.trimStart().length, dm[1])) {
+      if (!dep || dep === curName) continue
+      dag.ensure(dep, 'pipeline')
+      if (!st.needs.includes(dep)) st.needs.push(dep)
+      dag.addEdge(dep, curName)
+    }
+  }
+  return dag.stageMap.size >= 2 && dag.edges.length > 0
+    ? { id: relFile, name: relFile, source: relFile, stages: [...dag.stageMap.values()], edges: dag.edges }
+    : null
+}
+
+/** 平台中性多阶段 CI 流水线 DAG 提取器：统一扫描受支持 CI 清单并输出中立 `{ pipelines }` 结构。 */
+export function extractCiPipelineDags(repoRoot, repoFiles = null) {
+  const pipelines = []
+  const candidates = new Set()
+  if (Array.isArray(repoFiles) && repoFiles.length > 0) {
+    for (const raw of repoFiles) {
+      const norm = posix.normalize(String(raw ?? '').replace(/\\/g, '/')).replace(/^\.\//, '')
+      if (/^\.github\/workflows\/[^/]+\.ya?ml$/i.test(norm) || EXTRA_CI_MANIFEST_FILES.includes(norm)) candidates.add(norm)
+    }
+  } else {
+    const wfDir = join(repoRoot, '.github', 'workflows')
+    if (existsSync(wfDir)) {
+      try { for (const n of readdirSync(wfDir).sort()) if (/\.ya?ml$/i.test(n)) candidates.add(`.github/workflows/${n}`) } catch { /* ignore */ }
+    }
+    for (const rel of EXTRA_CI_MANIFEST_FILES) if (existsSync(join(repoRoot, rel))) candidates.add(rel)
+  }
+  for (const rel of [...candidates].sort()) {
+    const txt = readTextSafe(join(repoRoot, rel))
+    if (!txt) continue
+    const dag = rel.startsWith('.github/workflows/')
+      ? extractGithubWorkflowDag(rel, txt)
+      : (/^\.gitlab-ci\.ya?ml$/i.test(rel) ? extractGitLabPipelineDag(repoRoot, rel, txt) : extractGenericCiDag(rel, txt))
+    if (dag && dag.stages.length > 0) pipelines.push(dag)
+  }
+  return { pipelines }
+}

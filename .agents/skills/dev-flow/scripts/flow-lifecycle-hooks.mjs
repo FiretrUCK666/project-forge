@@ -21,6 +21,7 @@ import {
 } from '../../lib/overlay.mjs'
 import { readDecisions } from '../../lib/profile.mjs'
 import { isInnerVerifyMode } from '../../lib/sandbox-scope.mjs'
+import { readVisualBriefSummaryLight } from '../../lib/state-paths.mjs'
 import { CODE_EXT_RE, TEST_FILE_RE } from '../../lib/static-gates.mjs'
 import { checkTddSyncParity } from '../../lib/tdd-parity.mjs'
 import { findAffectedFeatures } from '../../lib/feature-map.mjs'
@@ -693,9 +694,13 @@ export function runFlowVerifyPrecheck({
   return precheck
 }
 
-/** 生命周期视觉钩子（视觉渲染仅按需由 doc-plan brief / verify-tools render 触发，热路径零写入）。 */
-export async function runLifecycleVisualBriefHook() {
-  return { visualBrief: null, showUserNotice: null }
+/** 生命周期视觉钩子：纯 JSON 轻读仓外 sidecar 摘要（零 `visual/` 导入、热路径零写入）。 */
+export async function runLifecycleVisualBriefHook({ stage = 'lifecycle', mainRoot = null, taskId = null, ledger = null } = {}) {
+  const visualBrief = readVisualBriefSummaryLight(mainRoot, [ledger?.briefKey, taskId, ledger?.slug, ledger?.specFile, ledger?.prdFile])
+  if (!visualBrief?.htmlUri) return { visualBrief: null, showUserNotice: null }
+  const status = visualBrief.confirmedState || 'draft'
+  const text = `[SHOW USER] Visual Brief（${stage}）· ${visualBrief.title}（${status}）\n  -> ${visualBrief.htmlUri}`
+  return { visualBrief, showUserNotice: { stage, kind: 'visual-brief', uri: visualBrief.htmlUri, status, summary: status, text } }
 }
 
 /** `flow submit` 更新已有 PR/MR 时的 Fail-Soft 幂等正文刷新（薄委托 `collab-sync.mjs` 单入口）。 */

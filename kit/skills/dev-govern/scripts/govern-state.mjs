@@ -743,13 +743,9 @@ export async function recordGovernAuditCheckpoint(mainRoot, gitDir, isGit, entry
 export async function recordGovernRetroCheckpoint(mainRoot, gitDir, isGit, entry = {}) {
   const { statePath, state } = await updateGovernState(mainRoot, gitDir, isGit, (cur) => {
     cur.lastRetro = {
-      at: new Date().toISOString(),
-      taskId: entry.taskId ?? null,
-      auto: Boolean(entry.auto),
-      signalCount: Number(entry.signalCount ?? 0),
-      tier1Count: Number(entry.tier1Count ?? 0),
-      tier2Count: Number(entry.tier2Count ?? 0),
-      tier3Count: Number(entry.tier3Count ?? 0),
+      at: new Date().toISOString(), taskId: entry.taskId ?? null, auto: Boolean(entry.auto),
+      signalCount: Number(entry.signalCount ?? 0), tier1Count: Number(entry.tier1Count ?? 0),
+      tier2Count: Number(entry.tier2Count ?? 0), tier3Count: Number(entry.tier3Count ?? 0),
     }
     if (entry.tier1Escalations && typeof entry.tier1Escalations === 'object') {
       cur.tier1Escalations = { ...cur.tier1Escalations, ...entry.tier1Escalations }

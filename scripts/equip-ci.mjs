@@ -33,7 +33,7 @@ import {
   probeGitHubEnv,
 } from './lib/platform/index.mjs'
 import { survey } from './survey.mjs'
-import { formatEngineCommand, quoteCliArg } from './lib/text.mjs'
+import { formatEngineCommand, isMainModule, quoteCliArg } from './lib/text.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const TEMPLATES = join(HERE, '..', 'templates')
@@ -514,7 +514,6 @@ async function main(argv = process.argv.slice(2)) {
   return 0
 }
 
-const isMain = () => process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
-if (isMain()) process.exitCode = await main()
+if (isMainModule(import.meta.url, process.argv[1])) process.exitCode = await main()
 
 export { hydrateCheckTemplate, hydrateGenericShellTemplate, hydrateGitlabTemplate, hydrateReleaseTemplate, main }

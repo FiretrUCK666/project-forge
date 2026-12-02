@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlock } from '../../lib/cli-envelope.mjs'
 import { buildSliceGraph } from '../../lib/doc-slice-graph.mjs'
 import {
   gitRun, posixPath, readJsonSafe, resolveDefaultBranch, resolveFlowStateRoot, withMergeLock, writeJsonAtomic,
@@ -186,7 +187,15 @@ async function handleBatchPlan(opts, roots) {
   const filesMap = Object.fromEntries(combined.map((it) => [it.taskId, it.files ?? []]))
   const wavePlan = buildMultiTaskWavePlan(combined, filesMap)
   const prefRes = loadUserPreferences()
-  const maxConc = prefRes.ok ? prefRes.preferences.maxConcurrency : null
+  if (!prefRes.ok) {
+    return emitBlock('BLOCKED_PREFERENCES_POLICY_KEY', {
+      opts,
+      reason: prefRes.reason,
+      extra: { rejectedKeys: prefRes.rejectedKeys ?? [] },
+      repoRoot: roots.mainRoot,
+    })
+  }
+  const maxConc = prefRes.preferences.maxConcurrency
   const waves = []
   if (maxConc && maxConc >= 1) {
     let waveIdx = 1

@@ -516,13 +516,23 @@ export async function runEditGate(opts = {}) {
     }
   }
 
-  const seenCycleKeys = new Set()
-  for (const cyc of detectNewCircularImports({ changedFilesMap, baseTextMap, repoRoot: workTreeRoot })) {
-    seenCycleKeys.add(sccCycleKey(cyc.cycleNodes ?? []))
-    blockers.push({ code: 'BLOCKED_CIRCULAR_IMPORT', trigger: (cyc.cycleNodes ?? []).join(' -> '), ...cyc })
-  }
   const adapterForScc = resolveRepoAdapter(workTreeRoot)
   const sccTier = adapterForScc.hasAdapterJson ? adapterForScc.governanceTier : 'ratchet'
+  const seenCycleKeys = new Set()
+  for (const cyc of detectNewCircularImports({ changedFilesMap, baseTextMap, repoRoot: workTreeRoot })) {
+    const key = sccCycleKey(cyc.cycleNodes ?? [])
+    seenCycleKeys.add(key)
+    if (sccTier === 'observe') {
+      warnings.push({
+        ruleId: 'edit.circular-import-observe', severity: 'low',
+        file: cyc.file ?? (cyc.cycleNodes?.[0] ?? ''), line: cyc.line ?? 1, key,
+        cycleNodes: cyc.cycleNodes ?? [],
+        message: `导入图存在循环依赖（observe 仅预警）：${(cyc.cycleNodes ?? []).join(' -> ')}`,
+      })
+    } else {
+      blockers.push({ code: 'BLOCKED_CIRCULAR_IMPORT', trigger: (cyc.cycleNodes ?? []).join(' -> '), ...cyc })
+    }
+  }
   const multiCycles = detectMultiLangImportCycles(workTreeRoot, codeRelList, { fileTexts: changedFilesMap })
   let baseCycles = []
   if (baseTextMap.size > 0) {

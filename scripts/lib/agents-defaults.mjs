@@ -271,7 +271,7 @@ export function customSkillsBlock(facts) {
 }
 
 const THIN_SCRIPT_ROUTE_RE = /\bnode\s+\.agents\/skills\/dev-[a-z-]+\/scripts\/([a-z-]+)\.mjs\b/g
-const SCRIPT_TO_PF_ROUTE = Object.freeze({
+export const SCRIPT_TO_PF_ROUTE = Object.freeze({
   'doc-locate': 'locate',
   'repo-map': 'explore',
   'doc-plan': 'plan',

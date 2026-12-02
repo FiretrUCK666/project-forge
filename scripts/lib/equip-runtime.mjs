@@ -8,9 +8,9 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { normalizedSha256, walkKitFiles } from './equip-bootstrap.mjs'
 import { writeAtomic } from './fs-atomic.mjs'
@@ -62,13 +62,38 @@ export function resolveEquipMode(targetDir, {
   return EQUIP_MODES.THIN_RUNTIME
 }
 
-/** 解析用户级锁版本运行时缓存目录（默认 `~/.project-forge/runtimes/<version>`）。 */
+const SAFE_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+/** 校验锁版本运行时标识合法性（禁止 `.`、`..`、路径分隔符与前缀点穿越）。 */
+export function isValidRuntimeVersion(version) {
+  const s = String(version ?? '').trim()
+  if (!s || s === '.' || s === '..' || s.includes('..') || s.includes('/') || s.includes('\\') || s.includes('\0')) {
+    return false
+  }
+  return SAFE_VERSION_RE.test(s)
+}
+
+/** 解析用户级锁版本运行时缓存目录（默认 `~/.project-forge/runtimes/<version>`，硬拦截路径穿越）。 */
 export function resolveGlobalRuntimeRoot(version, { env = process.env } = {}) {
-  const safeVer = String(version || '0.0.0').trim().replace(/[^A-Za-z0-9._-]/g, '_') || '0.0.0'
+  const cleanVer = String(version ?? '').trim()
+  if (!isValidRuntimeVersion(cleanVer)) {
+    throw Object.assign(
+      new Error(`BLOCKED_RUNTIME_SHA_MISMATCH: 非法 runtimeVersion「${cleanVer}」（禁止路径穿越或分隔符）。`),
+      { code: 'BLOCKED_RUNTIME_SHA_MISMATCH', exitCode: 3 },
+    )
+  }
   const explicitCache = String(env?.PF_RUNTIME_CACHE_DIR ?? '').trim()
-  if (explicitCache) return join(resolve(explicitCache), safeVer)
   const home = String(env?.HOME || env?.USERPROFILE || '').trim() || homedir()
-  return join(resolve(home), '.project-forge', 'runtimes', safeVer)
+  const cacheBase = resolve(explicitCache || join(resolve(home), '.project-forge', 'runtimes'))
+  const candidate = resolve(cacheBase, cleanVer)
+  const rel = relative(cacheBase, candidate)
+  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) {
+    throw Object.assign(
+      new Error(`BLOCKED_RUNTIME_SHA_MISMATCH: runtimeVersion「${cleanVer}」越出锁版本缓存根目录。`),
+      { code: 'BLOCKED_RUNTIME_SHA_MISMATCH', exitCode: 3 },
+    )
+  }
+  return candidate
 }
 
 /** 计算 `kit/skills/**` 确定性目录树 SHA-256（与 `pf-run.mjs` 离线校验算法逐字节一致）。 */
@@ -94,6 +119,16 @@ function walkRuntimeDirFiles(rootDir) {
     for (const e of entries) {
       if (isMacOsMetadata(e.name) || e.name.startsWith('.') || /\.tmp-\d+-\d+-\d+$/.test(e.name)) continue
       const full = join(cur, e.name)
+      let isSym = e.isSymbolicLink()
+      if (!isSym) {
+        try { isSym = lstatSync(full).isSymbolicLink() } catch { isSym = false }
+      }
+      if (isSym) {
+        throw Object.assign(
+          new Error(`BLOCKED_RUNTIME_SHA_MISMATCH: 运行时缓存目录含非法符号链接：${full}`),
+          { code: 'BLOCKED_RUNTIME_SHA_MISMATCH', exitCode: 3 },
+        )
+      }
       if (e.isDirectory()) {
         stack.push(full)
       } else if (e.isFile()) {

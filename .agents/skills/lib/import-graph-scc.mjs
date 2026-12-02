@@ -17,6 +17,17 @@ export function sccCycleKey(nodes) {
   return [...new Set((nodes ?? []).map((n) => posixPath(String(n))))].sort().join(' <-> ')
 }
 
+function stripTypeOnlyJsTsImports(text) {
+  return String(text ?? '')
+    .replace(/^\s*import\s+type\b[\s\S]*?\bfrom\s*['"][^'"]+['"]\s*;?/gm, '')
+    .replace(/^\s*export\s+type\s*(?:\*|\{[\s\S]*?\})\s*from\s*['"][^'"]+['"]\s*;?/gm, '')
+    .replace(/^\s*import\s*\{([\s\S]*?)\}\s*from\s*['"][^'"]+['"]\s*;?/gm, (full, body) => {
+      const specs = body.split(',').map((s) => s.trim()).filter(Boolean)
+      if (specs.length > 0 && specs.every((s) => /^type\s+/.test(s))) return ''
+      return full
+    })
+}
+
 /**
  * 基于外部注入的语言感知导入提取与索引解析原语，构建多语言有向导入图并计算全部环依赖（SCC >= 2）。
  */
@@ -53,9 +64,7 @@ export function detectImportCyclesWithResolver({
     }
     if (typeof text !== 'string' || !text) continue
     const isJsTs = /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/i.test(rel)
-    const runtimeText = isJsTs
-      ? text.replace(/^\s*(?:import|export)\s+type\b[^\n]*$/gm, '')
-      : text
+    const runtimeText = isJsTs ? stripTypeOnlyJsTsImports(text) : text
     const imps = extractImports(rel, runtimeText)
     for (const imp of imps) {
       const target = resolveImport(rel, imp, moduleIndex, workspaceCtx)

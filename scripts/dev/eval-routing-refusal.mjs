@@ -9,10 +9,8 @@
  *   - `control`: 正常合法功能分支与合规白名单偏好 100% 放行零误伤。
  */
 
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { buildCliEnvelope, validateCleanNextSteps } from '../../kit/skills/lib/cli-envelope.mjs'
 import { EXIT } from '../../kit/skills/lib/exit-codes.mjs'
@@ -102,7 +100,3 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   }
   process.exitCode = res.ok ? 0 : 1
 }
-void mkdtempSync
-void tmpdir
-void resolve
-void fileURLToPath

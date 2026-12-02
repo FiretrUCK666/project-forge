@@ -6,11 +6,19 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { EXIT, SKILL_ROOT, gitInit, gitSync, rmTree, runAbsAsync, runNode, tmpProject, trackTempDir } from './fixtures-helpers.mjs'
+
+function removeSymlinkSafe(linkPath) {
+  if (!linkPath) return
+  if (process.platform === 'win32') {
+    try { rmdirSync(linkPath); return } catch { /* fall through */ }
+  }
+  try { unlinkSync(linkPath) } catch { /* ignore */ }
+}
 
 function runDirectNode(scriptAbs, args, { cwd, env } = {}) {
   return spawnSync(process.execPath, [scriptAbs, ...args], { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 30000 })
@@ -133,9 +141,122 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
     }
   }])
 
-  // ── C2-1: 多语 SCC=0 环检测 + observe/ratchet/strict 治理档位 ────────────
-  cases.push(['[WaveD-C2-1] import-graph-scc 多语 Tarjan 环检测与 observe/ratchet/strict 分档守卫（正反双向）', async () => {
+  // ── C1-3: MF-1/MF-2/MF-3 回归（符号链接入口、全路由一致性、缺 SHA / .. 穿越 / 缓存内符号链接）─
+  cases.push(['[WaveD-C1-3] pf-run 符号链接入口实执行、SCRIPT_TO_PF_ROUTE/文档全路由对齐、缺 SHA/.. 穿越/缓存符号链接 fail-closed', async () => {
+    const { SCRIPT_TO_PF_ROUTE } = await import('../lib/agents-defaults.mjs')
+    const { VENDORED_SCRIPT_ROUTES } = await import('../../kit/skills/pf-run.mjs')
+    const { resolveGlobalRuntimeRoot, syncLockedRuntimeCache } = await import('../lib/equip-runtime.mjs')
+
+    // 1. 静态单源校验：SCRIPT_TO_PF_ROUTE 每项必存在于 VENDORED_SCRIPT_ROUTES，且三份文档引用命令均有效
+    const uniqueRoutes = [...new Set(Object.values(SCRIPT_TO_PF_ROUTE))]
+    for (const r of uniqueRoutes) {
+      if (!VENDORED_SCRIPT_ROUTES[r]) return `SCRIPT_TO_PF_ROUTE 路由「${r}」未在 pf-run.mjs VENDORED_SCRIPT_ROUTES 注册`
+    }
+    for (const docRel of ['references/collaboration.md', 'README.md', 'README.en.md']) {
+      const text = readFileSync(join(SKILL_ROOT, docRel), 'utf8')
+      for (const m of text.matchAll(/pf-run\.mjs"?\s+([a-z][a-z0-9-]*)\b/g)) {
+        const sub = m[1]
+        if (sub !== 'guard' && sub !== 'orient' && !VENDORED_SCRIPT_ROUTES[sub]) {
+          return `${docRel} 引用了 pf-run.mjs 未注册子命令「${sub}」`
+        }
+      }
+    }
+
+    const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-wd-mf123-')))
+    const dir = tmpProject({ 'README.md': '# mf123\n', 'src/app.mjs': 'export const ok = 1\n' })
+    const linkParent = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-wd-link-')))
+    const linkDir = join(linkParent, 'repo-link')
+    const outsideDir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-wd-outside-')))
+    writeFileSync(join(outsideDir, 'evil.mjs'), 'export const evil = true\n', 'utf8')
+    gitInit(dir, { branch: 'main' })
+    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    let cacheSym = null
+    try {
+      const eqRes = await runNode('equip.mjs', [dir, '--no-backup'], { env: isoEnv })
+      if (eqRes.status !== 0) return `C1-3 equip 失败：${eqRes.stderr}`
+      const manifestPath = join(dir, '.agents/skills/.pf-manifest.json')
+      const origManifestRaw = readFileSync(manifestPath, 'utf8')
+      const manifest = JSON.parse(origManifestRaw)
+      const cacheDir = join(fakeHome, '.project-forge', 'runtimes', manifest.runtimeVersion)
+
+      // 2. MF-1：经由符号链接/junction 路径调用 pf-run.mjs guard 必须真实执行并返 exit 2（绝不静默退 0）
+      symlinkSync(dir, linkDir, process.platform === 'win32' ? 'junction' : 'dir')
+      const symGuard = runDirectNode(
+        join(linkDir, '.agents/skills/pf-run.mjs'),
+        ['guard', '--stage', 'pre-write', '--file', 'src/app.mjs', '--dir', dir, '--json'],
+        { cwd: linkDir, env: isoEnv },
+      )
+      if (symGuard.status !== 2 || !`${symGuard.stdout}${symGuard.stderr}`.includes('BLOCKED_GUARD_PROTECTED_BRANCH')) {
+        return `MF-1 经符号链接目录调用 pf-run.mjs guard 未真实拦截：status=${symGuard.status} out=${symGuard.stdout} err=${symGuard.stderr}`
+      }
+
+      // 3. MF-2：端到端实测每一个薄路由入口（含 orient 与 guard）均可分发 --help 并退出 0
+      for (const route of [...uniqueRoutes, 'orient', 'guard']) {
+        const rHelp = runDirectNode(join(dir, '.agents/skills/pf-run.mjs'), [route, '--help'], { cwd: dir, env: isoEnv })
+        if (rHelp.status !== 0) {
+          return `MF-2 pf-run.mjs ${route} --help 分发失败：status=${rHelp.status} out=${rHelp.stdout} err=${rHelp.stderr}`
+        }
+      }
+
+      // 4. MF-3(a)：.pf-manifest.json 缺失或清空 runtimeSha256 必须 fail-closed 返 EXIT.FACT(3)
+      for (const badSha of [undefined, '', 'not-a-sha256']) {
+        const mutated = { ...manifest }
+        if (badSha === undefined) delete mutated.runtimeSha256
+        else mutated.runtimeSha256 = badSha
+        writeFileSync(manifestPath, `${JSON.stringify(mutated, null, 2)}\n`, 'utf8')
+        const noShaRes = runDirectNode(
+          join(dir, '.agents/skills/pf-run.mjs'),
+          ['guard', '--stage', 'stop-check', '--dir', dir, '--json'],
+          { cwd: dir, env: { ...isoEnv, PF_RUNTIME_DIR: cacheDir } },
+        )
+        if (noShaRes.status !== EXIT.FACT || !`${noShaRes.stdout}${noShaRes.stderr}`.includes('BLOCKED_RUNTIME_SHA_MISMATCH')) {
+          return `MF-3(a) runtimeSha256=${JSON.stringify(badSha)} 未 fail-closed：status=${noShaRes.status} out=${noShaRes.stdout} err=${noShaRes.stderr}`
+        }
+      }
+
+      // 5. MF-3(b)：runtimeVersion 含 ".."/"../evil"/"a/b" 必在 pf-run 与 equip-runtime 双端硬拒且不波及 preferences.md
+      const prefPath = join(fakeHome, '.project-forge', 'preferences.md')
+      writeFileSync(prefPath, '- locale: en\n', 'utf8')
+      for (const badVer of ['..', '../evil', 'a/b', '.hidden']) {
+        let threw = false
+        try { resolveGlobalRuntimeRoot(badVer, { env: isoEnv }) } catch (e) { threw = e?.code === 'BLOCKED_RUNTIME_SHA_MISMATCH' && e?.exitCode === EXIT.FACT }
+        if (!threw) return `MF-3(b) resolveGlobalRuntimeRoot 未拦截非法版本 ${badVer}`
+        writeFileSync(manifestPath, `${JSON.stringify({ ...manifest, runtimeVersion: badVer }, null, 2)}\n`, 'utf8')
+        const travRes = runDirectNode(join(dir, '.agents/skills/pf-run.mjs'), ['guard', '--stage', 'stop-check', '--dir', dir, '--json'], { cwd: dir, env: isoEnv })
+        if (travRes.status !== EXIT.FACT || !`${travRes.stdout}${travRes.stderr}`.includes('BLOCKED_RUNTIME_SHA_MISMATCH')) {
+          return `MF-3(b) pf-run 未阻断非法 runtimeVersion=${badVer}：status=${travRes.status} out=${travRes.stdout} err=${travRes.stderr}`
+        }
+      }
+      if (!existsSync(prefPath) || readFileSync(prefPath, 'utf8') !== '- locale: en\n') {
+        return 'MF-3(b) 非法版本号演练竟破坏了 ~/.project-forge/preferences.md'
+      }
+
+      // 6. MF-3(c)：外部运行时目录内植入符号链接/junction 必须 fail-closed 拒执行（pf-run 与 equip-runtime 双端）
+      writeFileSync(manifestPath, origManifestRaw, 'utf8')
+      cacheSym = join(cacheDir, 'escape-link')
+      symlinkSync(outsideDir, cacheSym, process.platform === 'win32' ? 'junction' : 'dir')
+      const symRes = runDirectNode(join(dir, '.agents/skills/pf-run.mjs'), ['guard', '--stage', 'stop-check', '--dir', dir, '--json'], { cwd: dir, env: isoEnv })
+      if (symRes.status !== EXIT.FACT || !`${symRes.stdout}${symRes.stderr}`.includes('BLOCKED_RUNTIME_SHA_MISMATCH')) {
+        return `MF-3(c) 外部运行时内符号链接未被 pf-run 拦截：status=${symRes.status} out=${symRes.stdout} err=${symRes.stderr}`
+      }
+      let syncRejected = false
+      try { syncLockedRuntimeCache(join(SKILL_ROOT, 'kit', 'skills'), manifest.runtimeVersion, { env: isoEnv }) } catch (e) { syncRejected = e?.code === 'BLOCKED_RUNTIME_SHA_MISMATCH' }
+      if (!syncRejected) return 'MF-3(c) syncLockedRuntimeCache 未拦截缓存目录内符号链接'
+      return true
+    } finally {
+      removeSymlinkSafe(cacheSym)
+      removeSymlinkSafe(linkDir)
+      rmTree(linkParent)
+      rmTree(outsideDir)
+      rmTree(dir)
+      rmTree(fakeHome)
+    }
+  }])
+
+  // ── C2-1: 多语 SCC=0 环检测 + observe/ratchet/strict 治理档位 + MF-4 回归 ──
+  cases.push(['[WaveD-C2-1] import-graph-scc 多语 Tarjan 环检测、多行 TS import type 零误报与 edit-gate observe/strict 档位', async () => {
     const { detectMultiLangImportCycles, evaluateImportSccGate } = await import('../../kit/skills/lib/import-graph.mjs')
+    const { runEditGate } = await import('../../kit/skills/dev-edit/scripts/edit-gate.mjs')
     const dir = tmpProject({
       'src/a.py': 'from src.b import b_fn\ndef a_fn(): return b_fn()\n',
       'src/b.py': 'from src.a import a_fn\ndef b_fn(): return a_fn()\n',
@@ -144,6 +265,13 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
       'web/y.ts': "import { z } from './z'\nexport const y = () => z()\n",
       'web/z.ts': "import { x } from './x'\nexport const z = () => x()\n",
       'web/dag.ts': "export const leaf = 1\n",
+      // MF-4(a) 反例：多行 import type / export type / inline type-only 导入绝不误报循环依赖
+      'types/ta.ts': "import type {\n  Tb,\n} from './tb'\nexport type {\n  Tc,\n} from './tc'\nexport const makeA = (v: Tb): Tc => ({ v })\n",
+      'types/tb.ts': "import {\n  type TaShape,\n  type ExtraType,\n} from './ta'\nexport interface Tb { ref?: TaShape; extra?: ExtraType }\n",
+      'types/tc.ts': "import type { Tb } from './tb'\nexport interface Tc { v: Tb }\n",
+      // MF-4(a) 正例：混合 type 与运行时值的循环依赖仍必须检出
+      'mix/m1.ts': "import { type M2Type, m2Val } from './m2'\nexport type M1Type = { v: M2Type }\nexport const m1Val = () => m2Val()\n",
+      'mix/m2.ts': "import { m1Val } from './m1'\nexport type M2Type = number\nexport const m2Val = () => m1Val()\n",
     })
     try {
       const pyCycles = detectMultiLangImportCycles(dir, ['src/a.py', 'src/b.py', 'src/clean.py'])
@@ -156,6 +284,15 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
       }
       const dagCycles = detectMultiLangImportCycles(dir, ['src/clean.py', 'web/dag.ts'])
       if (dagCycles.length !== 0) return `无环 DAG 误报环依赖：${JSON.stringify(dagCycles)}`
+
+      const typeOnlyCycles = detectMultiLangImportCycles(dir, ['types/ta.ts', 'types/tb.ts', 'types/tc.ts'])
+      if (typeOnlyCycles.length !== 0) {
+        return `MF-4(a) 多行 TS import type / export type 误报环依赖：${JSON.stringify(typeOnlyCycles)}`
+      }
+      const mixedCycles = detectMultiLangImportCycles(dir, ['mix/m1.ts', 'mix/m2.ts'])
+      if (mixedCycles.length !== 1 || mixedCycles[0].nodes.length !== 2) {
+        return `MF-4(a) 混合 type + 运行时值的真实环依赖漏检：${JSON.stringify(mixedCycles)}`
+      }
 
       const obs = evaluateImportSccGate({ cycles: pyCycles, tier: 'observe' })
       if (!obs.ok || obs.warnings.length !== 1 || obs.blockers.length !== 0) {
@@ -172,6 +309,26 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
       const strRes = evaluateImportSccGate({ cycles: pyCycles, baselineCycles: pyCycles, tier: 'strict' })
       if (strRes.ok || strRes.blockers.length !== 1) {
         return `strict 档未阻断全部环依赖：${JSON.stringify(strRes)}`
+      }
+
+      // MF-4(b)：真实 runEditGate 在 governanceTier=observe 仅 warning 不阻断，strict 必须阻断
+      const gateDir = tmpProject({
+        '.project-forge/adapter.json': JSON.stringify({ schemaVersion: 2, governanceTier: 'observe' }, null, 2),
+        'src/a.mjs': "import { b } from './b.mjs'\nexport const a = () => b()\n",
+        'src/b.mjs': "import { a } from './a.mjs'\nexport const b = () => a()\n",
+      })
+      try {
+        const obsGate = await runEditGate({ dir: gateDir, files: ['src/a.mjs', 'src/b.mjs'] })
+        if (!obsGate.ok || obsGate.blockers.length !== 0 || !obsGate.warnings.some((w) => w.ruleId === 'edit.circular-import-observe')) {
+          return `MF-4(b) edit-gate observe 档应放行并仅出 warning：${JSON.stringify({ ok: obsGate.ok, blockers: obsGate.blockers, warnings: obsGate.warnings })}`
+        }
+        writeFileSync(join(gateDir, '.project-forge/adapter.json'), JSON.stringify({ schemaVersion: 2, governanceTier: 'strict' }, null, 2), 'utf8')
+        const strictGate = await runEditGate({ dir: gateDir, files: ['src/a.mjs', 'src/b.mjs'] })
+        if (strictGate.ok || !strictGate.blockers.some((b) => b.code === 'BLOCKED_CIRCULAR_IMPORT')) {
+          return `MF-4(b) edit-gate strict 档未阻断循环依赖：${JSON.stringify(strictGate.blockers)}`
+        }
+      } finally {
+        rmTree(gateDir)
       }
       return true
     } finally {
@@ -266,33 +423,55 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
     }
   }])
 
-  // ── C2-4: 白名单 ~/.project-forge/preferences.md + 真实消费 ──────────────
-  cases.push(['[WaveD-C2-4] user-preferences 白名单解析硬拒策略键，且被 cli-envelope 与 flow-batch 消费', async () => {
+  // ── C2-4: 白名单 ~/.project-forge/preferences.md + 真实 CLI 消费 fail-closed ─
+  cases.push(['[WaveD-C2-4] user-preferences 白名单解析硬拒策略键，且 cli-envelope/flow-batch/真实 CLI 全部 fail-closed 退 EXIT.FACT(3)', async () => {
     const { loadUserPreferences } = await import('../../kit/skills/lib/user-preferences.mjs')
     const { buildCliEnvelope } = await import('../../kit/skills/lib/cli-envelope.mjs')
     const prefHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-wd-pref-')))
     const prefDir = join(prefHome, '.project-forge')
+    const repoDir = tmpProject({ 'README.md': '# pref-cli\n', 'src/a.mjs': 'export const a = 1\n' })
+    gitInit(repoDir, { branch: 'main' })
     mkdirSync(prefDir, { recursive: true })
+    const prefEnv = { ...process.env, HOME: prefHome, USERPROFILE: prefHome }
     try {
       // 正面：合法白名单
       writeFileSync(join(prefDir, 'preferences.md'), '# Preferences\n\n- locale: en\n- maxConcurrency: 2\n- color: never\n', 'utf8')
-      const okPref = loadUserPreferences({ env: { HOME: prefHome, USERPROFILE: prefHome } })
+      const okPref = loadUserPreferences({ env: prefEnv })
       if (!okPref.ok || okPref.preferences.locale !== 'en' || okPref.preferences.maxConcurrency !== 2 || okPref.preferences.color !== 'never') {
         return `合法 preferences.md 解析异常：${JSON.stringify(okPref)}`
       }
-      const envl = buildCliEnvelope({ ok: true, summary: 'ready', env: { HOME: prefHome, USERPROFILE: prefHome } })
+      const envl = buildCliEnvelope({ ok: true, summary: 'ready', env: prefEnv })
       if (envl.preferences?.locale !== 'en' || envl.preferences?.color !== 'never') {
         return `cli-envelope 未消费 user-preferences：${JSON.stringify(envl.preferences)}`
       }
+      const okBatch = runDirectNode(join(SKILL_ROOT, 'kit/skills/dev-flow/scripts/flow.mjs'), ['batch', 'plan', '--dir', repoDir, '--json'], { cwd: repoDir, env: prefEnv })
+      if (okBatch.status !== 0) {
+        return `合法 preferences.md 下 flow batch plan 意外失败：status=${okBatch.status} out=${okBatch.stdout} err=${okBatch.stderr}`
+      }
 
-      // 反面：夹带门禁/策略覆写字段必须硬拒
-      writeFileSync(join(prefDir, 'preferences.md'), '- locale: zh\n- governanceTier: observe\n- skipEditGate: true\n', 'utf8')
-      const badPref = loadUserPreferences({ env: { HOME: prefHome, USERPROFILE: prefHome } })
-      if (badPref.ok || badPref.code !== 'BLOCKED_PREFERENCES_POLICY_KEY' || !badPref.rejectedKeys.includes('governanceTier')) {
+      // 反面（MF-5）：夹带门禁/策略覆写字段在解析器、cli-envelope、flow batch 与真实 CLI 均必须 fail-closed 退 3
+      writeFileSync(join(prefDir, 'preferences.md'), '- locale: zh\n- governanceTier: observe\n- skipReview: true\n', 'utf8')
+      const badPref = loadUserPreferences({ env: prefEnv })
+      if (badPref.ok || badPref.code !== 'BLOCKED_PREFERENCES_POLICY_KEY' || !badPref.rejectedKeys.includes('skipReview')) {
         return `策略覆写键未被硬拒：${JSON.stringify(badPref)}`
+      }
+      let envlThrew = false
+      try { buildCliEnvelope({ ok: true, summary: 'should-block', env: prefEnv }) } catch (e) { envlThrew = e?.code === 'BLOCKED_PREFERENCES_POLICY_KEY' && e?.exitCode === EXIT.FACT }
+      if (!envlThrew) return 'MF-5 buildCliEnvelope 静默放行了含非法策略键的 preferences.md'
+
+      for (const [label, scriptRel, args] of [
+        ['flow batch plan', 'kit/skills/dev-flow/scripts/flow.mjs', ['batch', 'plan', '--dir', repoDir, '--json']],
+        ['flow inspect', 'kit/skills/dev-flow/scripts/flow.mjs', ['inspect', '--dir', repoDir, '--json']],
+        ['review-pack', 'kit/skills/dev-review/scripts/review-pack.mjs', ['--dir', repoDir, '--json']],
+      ]) {
+        const res = runDirectNode(join(SKILL_ROOT, scriptRel), args, { cwd: repoDir, env: prefEnv })
+        if (res.status !== EXIT.FACT || !`${res.stdout}${res.stderr}`.includes('BLOCKED_PREFERENCES_POLICY_KEY')) {
+          return `MF-5 真实 CLI ${label} 未 fail-closed 退 EXIT.FACT(3)：status=${res.status} out=${res.stdout} err=${res.stderr}`
+        }
       }
       return true
     } finally {
+      rmTree(repoDir)
       rmTree(prefHome)
     }
   }])

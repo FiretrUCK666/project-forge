@@ -106,7 +106,7 @@ export function registerDocContractParityCases(cases) {
       return `BLOCKED_VISUAL_EVIDENCE_PLACEHOLDER 未登记为 EXIT.FACT：actual=${blockedExitOf('BLOCKED_VISUAL_EVIDENCE_PLACEHOLDER')}`
     }
     if ((DARK_BASELINE['审查入口'] ?? []).includes('escalate')) {
-      return 'scripts/dev/cli-parity.mjs DARK_BASELINE[审查入口] 仍保留已公开参数 escalate'
+      return 'scripts/dev/preflight-command-spec.mjs DARK_BASELINE[审查入口] 仍保留已公开参数 escalate'
     }
 
     const helpRes = await runAbsAsync('kit/skills/dev-review/scripts/review-pack.mjs', ['--help'], { cwd: SKILL_ROOT })
@@ -168,7 +168,7 @@ export function registerDocContractParityCases(cases) {
     if (!cov.ok) return `真实仓库 SKILL 子命令覆盖失败：${cov.failures.join('；')}`
     const fullParity = evaluateSubcommandParity(SKILL_ROOT)
     if (!fullParity.ok || fullParity.notes.filter((n) => n.includes('full:')).length !== 6) {
-      return `subcommand-parity notes 契约漂移：${JSON.stringify(fullParity)}`
+      return `preflight-command-spec notes 契约漂移：${JSON.stringify(fullParity)}`
     }
 
     const fm = JSON.parse(readRepoFile('docs/feature-map.json'))

@@ -38,7 +38,7 @@ export function registerW6bKitHygieneCases(cases) {
       return `flow mutatingSubcommandsFor 判定异常：${JSON.stringify(flowMutating)}`
     }
     const parityRes = parityMod.evaluateSubcommandParity(SKILL_ROOT)
-    if (!parityRes.ok) return `subcommand-parity 对拍失败：${parityRes.failures.join('；')}`
+    if (!parityRes.ok) return `preflight-command-spec 子命令对拍失败：${parityRes.failures.join('；')}`
 
     // 反向：doc-verify 拒绝变更型子命令（含新增的 intake / critique-reject / cycle）
     const dir = tmpProject({ 'README.md': '# c7\n\nSubcommand check.\n', 'src/app.mjs': 'export const ok = true\n' })

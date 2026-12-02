@@ -108,6 +108,12 @@ export function buildCliEnvelope({
   env = process.env,
 } = {}) {
   const prefRes = loadUserPreferences({ env })
+  if (!prefRes.ok) {
+    throw Object.assign(
+      new Error(prefRes.reason || 'BLOCKED_PREFERENCES_POLICY_KEY: preferences.md 包含禁止覆写的策略/门禁键'),
+      { code: 'BLOCKED_PREFERENCES_POLICY_KEY', exitCode: EXIT.FACT, rejectedKeys: prefRes.rejectedKeys ?? [] },
+    )
+  }
   const effectivePrefs = { locale: prefRes.preferences.locale, color: prefRes.preferences.color }
   const suppressNext = Boolean(terminal || waiting || unverifiable || exitCode === EXIT.HUMAN)
   const check = validateCleanNextSteps(nextSteps ?? (nextCommand ? [nextCommand] : []))
@@ -226,7 +232,14 @@ export function diagnosePowerShellUnquotedArg(argv = [], err = null, { env = pro
  * 一等载荷读取器：支持 `--input-file <utf8-path>` 与 `--input -`（stdin JSON），
  * 显式命令行参数优先级高于载荷文件；校验无 C0 控制字符与合法 JSON 对象。
  */
-export function hydrateCliInputPayload(opts, { baseRoot = process.cwd(), stdinText = null, allowedKeys = null } = {}) {
+export function hydrateCliInputPayload(opts, { baseRoot = process.cwd(), stdinText = null, allowedKeys = null, env = process.env } = {}) {
+  const prefRes = loadUserPreferences({ env })
+  if (!prefRes.ok) {
+    throw Object.assign(
+      new Error(prefRes.reason || 'BLOCKED_PREFERENCES_POLICY_KEY: preferences.md 包含禁止覆写的策略/门禁键'),
+      { code: 'BLOCKED_PREFERENCES_POLICY_KEY', exitCode: EXIT.FACT, rejectedKeys: prefRes.rejectedKeys ?? [] },
+    )
+  }
   if (!opts || typeof opts !== 'object') return { loaded: false, source: null, keys: [] }
   const rawFile = opts['input-file']
   const rawInput = opts.input

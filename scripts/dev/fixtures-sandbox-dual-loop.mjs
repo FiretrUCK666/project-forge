@@ -215,7 +215,7 @@ export function registerSandboxDualLoopCases(cases) {
 
       // 5. CLI / 子命令对拍校验
       const subPar = evaluateSubcommandParity()
-      if (!subPar.ok) return `subcommand-parity 失败：${subPar.failures.join('；')}`
+      if (!subPar.ok) return `preflight-command-spec 子命令对拍失败：${subPar.failures.join('；')}`
       const helpRes = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', ['--help'], { cwd: dir })
       if (helpRes.status !== 0 || !helpRes.stdout.includes('promote') || !helpRes.stdout.includes('--sandbox') || !helpRes.stdout.includes('--conflicts-tdd')) {
         return `flow.mjs --help 缺少 promote / --sandbox / --conflicts-tdd：\n${helpRes.stdout}`

@@ -244,7 +244,7 @@ export function registerRepoAlignmentCases(cases) {
 
     const kp = runKernelParityChecks({ ROOT: SKILL_ROOT })
     if (!kp.ok) return `kernel-parity 失败：${kp.failures.join('；')}`
-    if (ENTRY_SPECS.length < 12) return `cli-parity ENTRY_SPECS 数量不足 12：当前 ${ENTRY_SPECS.length}`
+    if (ENTRY_SPECS.length < 12) return `preflight-command-spec ENTRY_SPECS 数量不足 12：当前 ${ENTRY_SPECS.length}`
 
     const walk = (dir, pred) => {
       const out = []
@@ -261,7 +261,7 @@ export function registerRepoAlignmentCases(cases) {
     }
     const audits = ENTRY_SPECS.map((s) => auditEntry(s, { ROOT: SKILL_ROOT, walk }))
     const ev = evaluateParity(audits)
-    if (ev.failures.length > 0) return `cli-parity 12 入口失败：${ev.failures.join('；')}`
+    if (ev.failures.length > 0) return `preflight-command-spec 12 入口失败：${ev.failures.join('；')}`
 
     for (const rel of [
       'kit/skills/dev-explore/scripts/doc-locate.mjs',

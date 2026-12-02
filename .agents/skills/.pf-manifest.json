@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "mode": "vendored",
   "runtimeVersion": "7.0.0",
-  "runtimeSha256": "e602c01a178ed18ea1971c2e1e91591667966602cc5dd3e49e9b9db346a2f374",
+  "runtimeSha256": "52d2ed42b80c107860e94d61381a6583ca96df0bf75ad55ff2465474f9be2af2",
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-02T09:48:25.132Z",
+  "installedAt": "2026-12-02T10:36:40.723Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "aff64f39bcbbbbcb3097bd9eb0edc60af20d05a9f5028f77682feaca83cfc088"
@@ -13,7 +13,7 @@
       "sha256": "45d6a9127fa6914476aca49babd5fb6c5387f92c7465f797c96e568573f930d6"
     },
     "dev-edit/scripts/edit-gate.mjs": {
-      "sha256": "7edd2a47750975ef0358b0fab89d3cb9e116a5f3f792f8c5db373d5a51df9342"
+      "sha256": "71c1e9ebb771d620e470b259156aee40c8d5db478509324e61d3b753e89cb19f"
     },
     "dev-explore/SKILL.md": {
       "sha256": "4ebe661f7e12a006ccb52e237099a2410bb9e8cf7f2f8a192b50e2da743037c8"
@@ -34,7 +34,7 @@
       "sha256": "cdf5a4a885d80dc2e13eff5e6066306eab32bed5ddb7e3b4f51007b24ff0cc48"
     },
     "dev-flow/scripts/flow-batch.mjs": {
-      "sha256": "745b91b5bbbc263b7a3e751e4394e5a1490d51f1e507695460116cc6d5eba436"
+      "sha256": "5327626384a681bda37bf5c2c3c366682cfdfa62d827fce562af79104354defa"
     },
     "dev-flow/scripts/flow-cleanup.mjs": {
       "sha256": "7704e3301ba0193ab28664e9680c9419ccb47cb7ab5e12017bad3f85b5cc1438"
@@ -103,7 +103,7 @@
       "sha256": "0c5b0a153576c588e4f7eb2f191023a5d6f31a8f25c7e1cde48441a93625701a"
     },
     "dev-flow/scripts/flow.mjs": {
-      "sha256": "0b7364b66efd039065085328d783c83b951625914029ecea08cc38c40a497979"
+      "sha256": "b117034e4a20e87cb367a834e45fb9ac365ea9b4477ed48351f9065e0a2e3d18"
     },
     "dev-govern/SKILL.md": {
       "sha256": "eefd858b2eb0da6ca4e354f322042d87867c87ffd427def84450655393327ee6"
@@ -127,7 +127,7 @@
       "sha256": "317bd1235fb0163a4646727074612086d60a34048b7dd1b1e5f97427b7d4337c"
     },
     "dev-govern/scripts/govern-state.mjs": {
-      "sha256": "27f0d97229c2f52d63e72a94654002efb728f9b3194043d2837188915671a5e5"
+      "sha256": "e1d287132eee8741df7beee1e9e4a00e1063d8698589f61457a918d6c587cee8"
     },
     "dev-govern/scripts/govern-tests.mjs": {
       "sha256": "071294fae3adbb4de785c387f4dba1dad19815ebf22d60328358ec4b2052ced8"
@@ -199,7 +199,7 @@
       "sha256": "ff00c123448cb507210fca4e279b5b1388977bf761c9eaad99036fe3bd87bfc4"
     },
     "dev-review/scripts/review-pack.mjs": {
-      "sha256": "0a884e1c33d4436c79ac19ddd78adaa4c1e30b91d814da1af72919687e4ed94d"
+      "sha256": "3bee1409222c8b21f9268762f573cc61da7f26591d90912dc684f9751bca8138"
     },
     "dev-review/scripts/review-pr.mjs": {
       "sha256": "1d75a5641514f913923cd41b378c5c785efd1e9da9ef8275f383103a62152e97"
@@ -226,7 +226,7 @@
       "sha256": "2ba81b8ee44b0dff24763c75692aa7195fa9250502bcc578b8be241f11207fc6"
     },
     "lib/cli-envelope.mjs": {
-      "sha256": "a3be8dcba4f2700830ae6e1b1eb399cfec32203a55a91ec63a5c29c9aeace557"
+      "sha256": "623b5e43a76ad5a107bc5a89beb1f5e780276938a9b73b52296c47b102be5be1"
     },
     "lib/cli.mjs": {
       "sha256": "c9c8c32edb998fd8b311b327ccb6f7a6320da3cd9ae98d2854573b3d96bc126f"
@@ -397,7 +397,7 @@
       "sha256": "df2216867a7c500ac18374ae29e36d23c17e4ea1b7bd2f1e2133fd65653e08e9"
     },
     "lib/import-graph-scc.mjs": {
-      "sha256": "c51117fd6dc4d9812ce3280710f56a791523898b9c373f9fdae7c63661f201f3"
+      "sha256": "3cbcc7692c1cbe5753dbd0a9aa01d4be90f998580c9d933ab7847297ac2de175"
     },
     "lib/import-graph-workspace.mjs": {
       "sha256": "d53f40a587e108f66699c3f597a84285dc20c472f7763da4980c346f02b99f00"
@@ -616,7 +616,7 @@
       "sha256": "1d0b6e95e4a4e0ebfeb02211f3d8bf0750a4f91567087e98ba3809b5fce36656"
     },
     "pf-run.mjs": {
-      "sha256": "c3d3679b81fa2d3eff1a88e610828585f5343bf5435caf3b4171f16f675e12fa"
+      "sha256": "3bf6d4cb6c2abefe61c9efdaa58edbb423ac73021fd24df6288e3b012640812b"
     },
     "templates/docs-prd.md": {
       "sha256": "274f32fc3635b38c90ece40530d8f0549a7704f0f4d74f28fd25467b2cdcea36"

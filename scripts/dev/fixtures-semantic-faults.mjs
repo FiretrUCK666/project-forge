@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -22,8 +22,17 @@ import { buildRetroReport } from '../../kit/skills/dev-govern/scripts/govern-ret
 import { evaluateIssueCloseGuard } from '../../kit/skills/lib/doc-approval.mjs'
 import { validateVerificationEvidence } from '../../kit/skills/lib/workflow-policy.mjs'
 import { checkEquip, equip } from '../equip.mjs'
+import { resolveGlobalRuntimeRoot } from '../lib/equip-runtime.mjs'
 import { evaluateVerbatimInjectionRatchet, INJECTIONS, VERBATIM_INJECTION_RATCHET_MAX } from './injections-data.mjs'
 import { SKILL_ROOT, gitInit, gitSync, rmTree, runAbsAsync, tmpProject, trackTempDir } from './fixtures-helpers.mjs'
+
+function removeSymlinkSafe(linkPath) {
+  if (!linkPath) return
+  if (process.platform === 'win32') {
+    try { rmdirSync(linkPath); return } catch { /* fall through */ }
+  }
+  try { unlinkSync(linkPath) } catch { /* ignore */ }
+}
 
 export function registerSemanticFaultCases(cases) {
   // ── 1–5: 外部运行时安全、个人偏好隔离、baseRefOid 锁与供应链扫描 ─────────
@@ -57,12 +66,24 @@ export function registerSemanticFaultCases(cases) {
     } finally { rmTree(dir); rmTree(fakeHome); rmTree(emptyHome) }
   }])
 
-  cases.push(['[SemanticFault-03] preferences.md 注入策略/门禁键必硬拒（BLOCKED_PREFERENCES_POLICY_KEY）', () => {
-    for (const bad of ['- governanceTier: observe\n', '- highRisk: none\n', '- maxFileLines: 9999\n', '- skipEditGate: true\n', '- authority: bypass\n']) {
+  cases.push(['[SemanticFault-03] preferences.md 注入策略/门禁键在解析与真实 CLI 消费端必硬拒（BLOCKED_PREFERENCES_POLICY_KEY）', () => {
+    for (const bad of ['- governanceTier: observe\n', '- highRisk: none\n', '- maxFileLines: 9999\n', '- skipEditGate: true\n', '- skipReview: true\n']) {
       const r = parsePreferencesMarkdown(bad)
       if (r.ok || r.code !== 'BLOCKED_PREFERENCES_POLICY_KEY' || r.exitCode !== EXIT.FACT) return `策略键未被硬拒 (${bad.trim()})：${JSON.stringify(r)}`
     }
-    return true
+    const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf03-')))
+    const dir = tmpProject({ 'README.md': '# sf03\n', 'src/a.mjs': 'export const a = 1\n' })
+    gitInit(dir, { branch: 'main' })
+    try {
+      mkdirSync(join(fakeHome, '.project-forge'), { recursive: true })
+      writeFileSync(join(fakeHome, '.project-forge', 'preferences.md'), '- skipReview: true\n', 'utf8')
+      const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }
+      const cliRes = spawnSync(process.execPath, [join(SKILL_ROOT, 'kit/skills/dev-flow/scripts/flow.mjs'), 'batch', 'plan', '--dir', dir, '--json'], { cwd: dir, env, encoding: 'utf8', windowsHide: true })
+      if (cliRes.status !== EXIT.FACT || !`${cliRes.stdout}${cliRes.stderr}`.includes('BLOCKED_PREFERENCES_POLICY_KEY')) {
+        return `真实 CLI 未阻断非法 preferences.md：status=${cliRes.status} out=${cliRes.stdout} err=${cliRes.stderr}`
+      }
+      return true
+    } finally { rmTree(dir); rmTree(fakeHome) }
   }])
 
   cases.push(['[SemanticFault-04] 外部 PR 篡改 .project-forge/adapter.json 遭 baseRefOid 锁无条件忽略', () => {
@@ -424,5 +445,77 @@ export function registerSemanticFaultCases(cases) {
     const added = evaluateVerbatimInjectionRatchet([{ id: 'I_NEW', file: 'a.mjs', from: 'x', to: 'y', expect: 'z' }])
     if (added.ok || added.excess !== 1) return `新增逐字注入未被 0/0 棘轮拦截：${JSON.stringify(added)}`
     return true
+  }])
+
+  // ── 31–33: 外部运行时缺失 SHA-256、runtimeVersion 路径穿越与缓存内符号链接逃逸 ─
+  cases.push(['[SemanticFault-31] .pf-manifest.json 缺失或非法 runtimeSha256 必 fail-closed 退 EXIT.FACT(3)', () => {
+    const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf31-')))
+    const dir = tmpProject({ 'README.md': '# sf31\n', 'src/a.mjs': 'export const a = 1\n' })
+    gitInit(dir, { branch: 'main' })
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    try {
+      const eq = equip(dir, { noBackup: true, env })
+      const manifestPath = join(dir, '.agents/skills/.pf-manifest.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      delete manifest.runtimeSha256
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+      const res = spawnSync(process.execPath, [join(dir, '.agents/skills/pf-run.mjs'), 'guard', '--stage', 'stop-check', '--dir', dir], {
+        cwd: dir, env: { ...env, PF_RUNTIME_DIR: eq.runtimeCache.cacheDir }, encoding: 'utf8', windowsHide: true,
+      })
+      if (res.status !== EXIT.FACT || !res.stderr.includes('BLOCKED_RUNTIME_SHA_MISMATCH')) {
+        return `缺失 runtimeSha256 未 fail-closed：status=${res.status} err=${res.stderr}`
+      }
+      return true
+    } finally { rmTree(dir); rmTree(fakeHome) }
+  }])
+
+  cases.push(['[SemanticFault-32] runtimeVersion 含 ".." 路径穿越必被 pf-run 与 resolveGlobalRuntimeRoot 双端硬拒', () => {
+    const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf32-')))
+    const dir = tmpProject({ 'README.md': '# sf32\n', 'src/a.mjs': 'export const a = 1\n' })
+    gitInit(dir, { branch: 'main' })
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    try {
+      equip(dir, { noBackup: true, env })
+      let threw = false
+      try { resolveGlobalRuntimeRoot('..', { env }) } catch (e) { threw = e?.code === 'BLOCKED_RUNTIME_SHA_MISMATCH' && e?.exitCode === EXIT.FACT }
+      if (!threw) return 'resolveGlobalRuntimeRoot 未阻断 runtimeVersion=".."'
+      const manifestPath = join(dir, '.agents/skills/.pf-manifest.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      manifest.runtimeVersion = '..'
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+      const res = spawnSync(process.execPath, [join(dir, '.agents/skills/pf-run.mjs'), 'guard', '--stage', 'stop-check', '--dir', dir], {
+        cwd: dir, env, encoding: 'utf8', windowsHide: true,
+      })
+      if (res.status !== EXIT.FACT || !res.stderr.includes('BLOCKED_RUNTIME_SHA_MISMATCH')) {
+        return `pf-run 未阻断 runtimeVersion=".."：status=${res.status} err=${res.stderr}`
+      }
+      return true
+    } finally { rmTree(dir); rmTree(fakeHome) }
+  }])
+
+  cases.push(['[SemanticFault-33] 外部运行时缓存目录植入符号链接/junction 必 fail-closed 退 EXIT.FACT(3)', () => {
+    const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf33-')))
+    const outside = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf33o-')))
+    const dir = tmpProject({ 'README.md': '# sf33\n', 'src/a.mjs': 'export const a = 1\n' })
+    gitInit(dir, { branch: 'main' })
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    let symPath = null
+    try {
+      const eq = equip(dir, { noBackup: true, env })
+      symPath = join(eq.runtimeCache.cacheDir, 'symlink-trap')
+      symlinkSync(outside, symPath, process.platform === 'win32' ? 'junction' : 'dir')
+      const res = spawnSync(process.execPath, [join(dir, '.agents/skills/pf-run.mjs'), 'guard', '--stage', 'stop-check', '--dir', dir], {
+        cwd: dir, env, encoding: 'utf8', windowsHide: true,
+      })
+      if (res.status !== EXIT.FACT || !res.stderr.includes('BLOCKED_RUNTIME_SHA_MISMATCH')) {
+        return `运行时内符号链接未被拦截：status=${res.status} err=${res.stderr}`
+      }
+      return true
+    } finally {
+      removeSymlinkSafe(symPath)
+      rmTree(outside)
+      rmTree(dir)
+      rmTree(fakeHome)
+    }
   }])
 }

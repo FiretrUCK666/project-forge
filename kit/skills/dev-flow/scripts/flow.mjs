@@ -120,6 +120,9 @@ async function main(argv) {
   try {
     hydrateCliInputPayload(opts, { baseRoot: cli.targetDir, allowedKeys: allowedKeysOfCommandSpec(FLOW_COMMAND_SPEC) })
   } catch (err) {
+    if (err?.code === 'BLOCKED_PREFERENCES_POLICY_KEY') {
+      return emitBlock('BLOCKED_PREFERENCES_POLICY_KEY', { opts, reason: err.message, extra: { rejectedKeys: err.rejectedKeys ?? [] } }).exitCode
+    }
     return emitBlock('INVALID_INPUT_PAYLOAD', { opts, reason: err.message }).exitCode
   }
   const crossRepoCheck = await validateCrossRepoTarget({

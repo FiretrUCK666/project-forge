@@ -18,7 +18,6 @@ import { parseAgentsProfile } from '../../kit/skills/lib/profile.mjs'
 import { resolveNativeTestDir } from '../../kit/skills/lib/suite-inventory.mjs'
 import { GenericRemoteBackend } from '../../kit/skills/lib/task-backend-local.mjs'
 import { pruneStaleBriefs, upsertVisualBrief } from '../../kit/skills/lib/visual-brief.mjs'
-import { renderVisualHtml } from '../../kit/skills/lib/visual-render.mjs'
 import { validateDevProfileRegion } from '../lib/agents-sections.mjs'
 import { installGitHooks } from '../lib/equip-bootstrap.mjs'
 import { renderAgentsTemplate } from '../compose-agents.mjs'
@@ -369,22 +368,7 @@ export function registerR8BugfixesCases(cases) {
       return `parseCritiqueStamp 截断了内嵌括号 summary：${JSON.stringify(stamp)}`
     }
 
-    // 5. visual-render 不静默截断 >12 modules
-    const mods = Array.from({ length: 15 }, (_, i) => `src/m${i}.mjs`)
-    const { html } = renderVisualHtml({
-      visualModel: {
-        title: 'Full Modules',
-        tree: {
-          domains: [{ id: 'd1', x: 0, y: 0, w: 300, h: 200, row: 0, col: 0, innerCols: 1, innerRows: 1 }],
-          nodes: [{ id: 'n1', title: 'N1', domain: 'd1', risk: 'medium', x: 10, y: 10, w: 200, h: 100, cx: 110, cy: 60, modules: mods }],
-          edges: [],
-        },
-        flow: { width: 680, height: 320, lanes: [], stages: [], nodes: [], edges: [], flows: [] },
-      },
-    })
-    if (!html.includes('src/m14.mjs')) return 'visual-render 仍截断了第 13+ 个 modules'
-
-    // 6. verify-tools audit 拦截缺失 docAnchors 目标文件，真实存在的 #fragment 通过
+    // 5. verify-tools audit 拦截缺失 docAnchors 目标文件，真实存在的 #fragment 通过
     const vtDir = tmpProject({
       'docs/TDD.md': '# TDD\n',
       'src/a.mjs': 'export const a = 1\n',
@@ -422,102 +406,15 @@ export function registerR8BugfixesCases(cases) {
     return true
   }])
 
-  cases.push(['Slice1 C8/C9：通用 SQL ALTER TABLE FK / SQLAlchemy 2.0 / @Table ERD 核、四图有界截断、扫描线与 cache v2 + Rust mod', async () => {
-    const { extractErdEvidence } = await import('../../kit/skills/lib/static-evidence-erd.mjs')
-    const { layoutTreeDiagram, layoutErdDiagram, layoutClassDiagram, MAX_TREE_NODES, MAX_ERD_NODES, MAX_CLASS_NODES } = await import('../../kit/skills/lib/visual-layout-diagrams.mjs')
-    const { layoutDataflowDiagram, MAX_DATAFLOW_NODES } = await import('../../kit/skills/lib/visual-layout-charts.mjs')
-    const { verifyDiagramGeometry } = await import('../../kit/skills/lib/visual-geometry-check.mjs')
+  cases.push(['Slice1 C9：static-analyzer cache v2+ 精简不含 candidates 且缓存命中保真 Rust mod 边', async () => {
     const { analyzeRepoStatic, ANALYSIS_CACHE_SCHEMA_VERSION, MAX_ANALYSIS_CACHE_BYTES } = await import('../../kit/skills/lib/static-analyzer.mjs')
 
     const dir = tmpProject({
-      'db/schema.sql': [
-        'CREATE TABLE users (id INT PRIMARY KEY, email TEXT);',
-        'CREATE TABLE orders (id INT PRIMARY KEY, user_id INT);',
-        'ALTER TABLE orders ADD CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users (id);',
-      ].join('\n'),
-      'models/account.py': [
-        'class Account(Base):',
-        '    __tablename__ = "accounts"',
-        '    id: Mapped[str] = mapped_column(String, primary_key=True)',
-        '    org_id: Mapped[str] = mapped_column(ForeignKey("orgs.id"))',
-      ].join('\n'),
-      'models/doc.ts': [
-        '@Table({ tableName: "documents" })',
-        'export class DocumentModel extends Model {',
-        '  @Column title: string',
-        '  @BelongsTo(() => Account)',
-        '  account: Account',
-        '}',
-      ].join('\n'),
       'src/lib.rs': 'mod worker;\nuse crate::worker::run;\n',
       'src/worker.rs': 'pub fn run() {}\n',
     })
     const cacheDir = tmpProject({})
     try {
-      // C8: ERD 最小通用核
-      const erd = extractErdEvidence(dir, ['db/schema.sql', 'models/account.py', 'models/doc.ts'])
-      if (!erd.active) return `C8 ERD 未激活：${JSON.stringify(erd)}`
-      if (!erd.data.relations.some((r) => r.from === 'orders' && r.to === 'users')) {
-        return `C8 SQL ALTER TABLE FOREIGN KEY 关系漏检：${JSON.stringify(erd.data.relations)}`
-      }
-      const acct = erd.data.entities.find((e) => e.name === 'Account')
-      if (!acct || !acct.fields.includes('id') || !acct.fields.includes('org_id')) {
-        return `C8 SQLAlchemy 2.0 Mapped/mapped_column 字段漏检：${JSON.stringify(acct)}`
-      }
-      if (!erd.data.entities.some((e) => e.name === 'DocumentModel' && e.fields.includes('title'))) {
-        return `C8 通用 @Table 实体/字段漏检：${JSON.stringify(erd.data.entities)}`
-      }
-
-      // C9: 四类图硬节点上限 + meta.truncated
-      const bigTree = { name: 'root', path: '', children: Array.from({ length: 150 }, (_, i) => ({ name: `f${i}.mjs`, path: `f${i}.mjs`, isFile: true, fileCount: 1 })) }
-      const tLayout = layoutTreeDiagram({ root: bigTree })
-      if (tLayout.nodes.length > MAX_TREE_NODES || !tLayout.meta.truncated || tLayout.meta.totalBeforeTruncate !== 151) {
-        return `C9 tree 未执行 <=${MAX_TREE_NODES} 截断：${JSON.stringify(tLayout.meta)}`
-      }
-      const bigErd = {
-        entities: Array.from({ length: 70 }, (_, i) => ({ name: `E${i}`, fields: ['id:int'] })),
-        relations: Array.from({ length: 69 }, (_, i) => ({ from: `E${i + 1}`, to: `E${i}`, label: 'fk' })),
-      }
-      const eLayout = layoutErdDiagram(bigErd)
-      if (eLayout.nodes.length > MAX_ERD_NODES || !eLayout.meta.truncated) {
-        return `C9 erd 未执行 <=${MAX_ERD_NODES} 截断：${JSON.stringify(eLayout.meta)}`
-      }
-      const bigClass = {
-        classes: Array.from({ length: 80 }, (_, i) => `Cls${i}`),
-        edges: Array.from({ length: 79 }, (_, i) => ({ from: `Cls${i + 1}`, to: `Cls${i}`, kind: 'extends' })),
-      }
-      const cLayout = layoutClassDiagram(bigClass)
-      if (cLayout.nodes.length > MAX_CLASS_NODES || !cLayout.meta.truncated) {
-        return `C9 class 未执行 <=${MAX_CLASS_NODES} 截断：${JSON.stringify(cLayout.meta)}`
-      }
-      const bigDf = {
-        stages: Array.from({ length: 80 }, (_, i) => ({ id: `s${i}`, label: `S${i}` })),
-        edges: Array.from({ length: 79 }, (_, i) => ({ from: `s${i}`, to: `s${i + 1}` })),
-      }
-      const dfLayout = layoutDataflowDiagram(bigDf)
-      if (dfLayout.nodes.length > MAX_DATAFLOW_NODES || !dfLayout.meta.truncated) {
-        return `C9 dataflow 未执行 <=${MAX_DATAFLOW_NODES} 截断：${JSON.stringify(dfLayout.meta)}`
-      }
-
-      // C9: Sweep-Line 大规模无重叠校验 + 重叠/穿盒反例检出
-      const gridNodes = Array.from({ length: 400 }, (_, i) => ({
-        id: `n${i}`, x: (i % 20) * 120 + 20, y: Math.floor(i / 20) * 80 + 20, w: 90, h: 40,
-      }))
-      const geoOk = verifyDiagramGeometry({ id: 'big', width: 2600, height: 1700, nodes: gridNodes, edges: [] })
-      if (!geoOk.ok) return `C9 Sweep-Line 误报无重叠网格：${JSON.stringify(geoOk.violations.slice(0, 3))}`
-      const geoOverlap = verifyDiagramGeometry({
-        id: 'ov', width: 500, height: 300,
-        nodes: [{ id: 'a', x: 20, y: 20, w: 100, h: 50 }, { id: 'b', x: 80, y: 40, w: 100, h: 50 }],
-        edges: [],
-      })
-      if (geoOverlap.ok || geoOverlap.stats.overlaps !== 1) return `C9 Sweep-Line 漏报重叠：${JSON.stringify(geoOverlap)}`
-      const geoCross = verifyDiagramGeometry({
-        id: 'cr', width: 500, height: 300,
-        nodes: [{ id: 'a', x: 10, y: 40, w: 40, h: 40 }, { id: 'mid', x: 100, y: 30, w: 60, h: 60 }, { id: 'b', x: 220, y: 40, w: 40, h: 40 }],
-        edges: [{ id: 'e1', fromId: 'a', toId: 'b', points: [{ x: 50, y: 60 }, { x: 220, y: 60 }] }],
-      })
-      if (geoCross.ok || geoCross.stats.crossings !== 1) return `C9 Sweep-Line 漏报边穿盒：${JSON.stringify(geoCross)}`
-
       // C9: cache v2+ (128 MB 上限) 精简不含 candidates + 缓存命中保真 Rust mod 边
       if (ANALYSIS_CACHE_SCHEMA_VERSION < 2 || MAX_ANALYSIS_CACHE_BYTES !== 128 * 1024 * 1024) {
         return `C9 cache 常量异常：v=${ANALYSIS_CACHE_SCHEMA_VERSION} bytes=${MAX_ANALYSIS_CACHE_BYTES}`

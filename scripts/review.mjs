@@ -51,11 +51,15 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
   const wants = (face) => !scopes || scopes.has(face)
   const bypassRoot = precomputedFacts?.target?.path ?? resolve(targetDir)
   const bypassPromise = wants('docs') ? collectBypassAuditFindingsAsync(bypassRoot) : Promise.resolve(null)
+  const composePromise = wants('agents')
+    ? import('./compose-agents.mjs').catch((error) => ({ _importError: error }))
+    : Promise.resolve(null)
   const facts = precomputedFacts ?? await survey(targetDir)
   const root = facts.target.path
 
   const agentsPath = facts.docs.agents ? join(root, facts.docs.agents.file) : undefined
   const agentsText = agentsPath ? (readTextSafe(agentsPath) ?? '') : undefined
+  const decisionMap = readDecisionMap(agentsText)
   const decisions = readDecisions(agentsText)
 
   const results = []
@@ -302,7 +306,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
       // 缺了本该有的节（建好远端之后没重跑生成）、内容与模板脱节（模板加了规则而
       // 这份还停在旧版）。只查 fill 那一档，这三种会一起报「已就绪」——而它是假绿。
       // 判据直接取 `compose-agents` 的，不在这里重算一遍。
-      const contract = await inspectContract(root, facts)
+      const contract = await inspectContract(root, facts, composePromise)
       if (contract.state === 'unavailable') {
         add(finding('missing', 'agents', 'agents.unavailable',
           `${facts.docs.agents.file} 的结构这一面这次算不出来（${contract.error}）——`
@@ -332,7 +336,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
           || (facts.kit?.installedSkills?.length ?? 0) > 0,
         )
         if (kitInstalled) {
-          const parsedProfile = parseAgentsProfile(root)
+          const parsedProfile = parseAgentsProfile(root, { agentsText })
           if (!parsedProfile.hasDevProfile) {
             const qt = quoteCliArg(root)
             const composeCmd = (facts.docs.agentsMarkers?.regions?.length ?? 0) === 0
@@ -407,7 +411,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
       else if (item.level === 'notice') add(finding('notice', 'agents', item.id, item.detail, ref))
       else add(finding('missing', 'agents', item.id, item.detail, ref))
     }
-    const parsedAgents = parseAgentsProfile(root)
+    const parsedAgents = parseAgentsProfile(root, { agentsText })
     const buildOverlaps = findDoNotEditTrackedBuildOverlap(root, facts, parsedAgents.doNotEdit)
     if (buildOverlaps.length > 0) {
       add(finding('notice', 'agents', 'agents.do-not-edit-tracked-build',
@@ -415,7 +419,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
           ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
         }))
     }
-    const tradeoffIssues = findTradeoffContradictions(root, facts, readDecisionMap(agentsText))
+    const tradeoffIssues = findTradeoffContradictions(root, facts, decisionMap)
     if (tradeoffIssues.length > 0) {
       add(finding('notice', 'agents', 'agents.tradeoff-contradiction',
         `${facts.docs.agents.file}「## 取舍」与磁盘现状矛盾：${tradeoffIssues.join('；')}`, {
@@ -456,7 +460,6 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
 
   const needsTdd = (facts.scale.codeFiles ?? 0) > 0 && !(facts.ecosystem.kinds ?? []).includes('docs-only')
   const staleTddPaths = facts.reentry?.staleTddPaths ?? []
-  const decisionMap = readDecisionMap(agentsText)
   const authTddPath = resolveAuthoritativeTddPath(root, decisionMap)
   const existingArchDocs = facts.docs.existingDesignDocs ?? facts.docs.archDocs ?? facts.docs.designDocs ?? facts.docs.existingArchDocs ?? []
   if (staleTddPaths.length > 0) {
@@ -478,21 +481,6 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         '代码项目缺少 `docs/TDD.md`——将长篇设计决策外置到 TDD.md 可防止 AGENTS.md 超过上下文预算', {
           decision: 'no-tdd',
         }))
-    }
-    if (facts.docs.featureMap && !decisions.has('no-architecture-html')) {
-      if (facts.docs.architectureMap && facts.docs.architectureMapSync && !facts.docs.architectureMapSync.ok) {
-        add(finding('missing', 'docs', 'docs.architecture-map',
-          `\`docs/architecture-map.html\` 与 \`docs/feature-map.json\` 存在漂移（${facts.docs.architectureMapSync.reason || 'drift'}）—— 请运行 \`node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs render\` 刷新`, {
-            decision: 'no-architecture-html',
-          }))
-      } else if (!facts.docs.architectureMap) {
-        add(finding('notice', 'docs', 'docs.architecture-map',
-          '已存在 `docs/feature-map.json`，可运行 `node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs render` 生成离线交互式 `docs/architecture-map.html`（若无需生成可在「取舍」写 `no-architecture-html`）', {
-            decision: 'no-architecture-html',
-          }))
-      } else {
-        add(finding('ok', 'docs', 'docs.architecture-map', '离线架构图 `docs/architecture-map.html` 已与 `docs/feature-map.json` 同步'))
-      }
     }
   }
   if (wants('docs')) {

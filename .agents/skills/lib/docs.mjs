@@ -11,7 +11,7 @@ import {
   DOC_LEGACY_NAME_RE, DOC_STANDARD_NAME_RE, isManagedPlanDoc, parseDocFilename,
   parseDocFrontmatter, serializeDocFrontmatter, stripCritiqueMeta, updateDocFrontmatter,
 } from './doc-frontmatter.mjs'
-import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
+import { evaluateMasterPrdClosureState } from './doc-snapshot.mjs'
 import { collectOwnerHistory, isApprovingStatus, PREVIOUS_OWNERS_KEY } from './doc-approval.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { gitRun, posixPath, readTextSafe, writeAtomic } from './git.mjs'

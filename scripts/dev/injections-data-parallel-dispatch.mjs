@@ -49,7 +49,7 @@ export const INJECTIONS_PARALLEL_DISPATCH = [
   {
     id: 'I355',
     what: 'doc-substantive 删除 DOC_REGRESSION_CORE_EMPTIED 核心节删空防退化守卫',
-    file: 'kit/skills/lib/doc-substantive.mjs',
+    file: 'kit/skills/lib/doc-snapshot.mjs',
     from: "        code: 'DOC_REGRESSION_CORE_EMPTIED',",
     to: "        code: 'DOC_REGRESSION_IGNORED',",
     expect: 'C4：删除 DOC_REGRESSION_ANCHOR_LOST',

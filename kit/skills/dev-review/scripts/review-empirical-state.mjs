@@ -165,7 +165,7 @@ export function resolveReviewObservationInputs(opts = {}) {
 
 async function loadOutboundLinks(reviewRoot) {
   const hereDir = dirname(fileURLToPath(import.meta.url))
-  const depsScript = join(hereDir, '..', '..', 'dev-flow', 'scripts', 'worktree-deps.mjs')
+  const depsScript = join(hereDir, '..', '..', 'lib', 'worktree-deps.mjs')
   if (existsSync(depsScript)) {
     try {
       const mod = await import(pathToFileURL(depsScript).href)

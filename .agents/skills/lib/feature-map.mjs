@@ -31,13 +31,12 @@ import {
   uniqPaths,
   uniqStrings,
   validateFeatureMapTopology,
-  verifyArchitectureMapHeader,
 } from './feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe, writeJsonAtomic } from './git.mjs'
 import { splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
 import { extractModuleDocSummary, isMechanicalPlaceholderDescription } from './module-doc-extract.mjs'
 import { isTestOrFixtureFile } from './ecosystem-registry.mjs'
-import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
+import { FEATURE_MAP_REL, isNonRuntimeArtifactPath } from './tool-owned.mjs'
 import {
   VALID_RISK_LEVELS,
   computeFeatureFingerprint,
@@ -95,7 +94,6 @@ export {
   sliceFeatureMapContext,
   slugifyFeatureId,
   validateFeatureMapTopology,
-  verifyArchitectureMapHeader,
 }
 const NON_SOURCE_ARTIFACT_RE = /^(?:dist|build|coverage|\.github|\.agents|\.worktrees|node_modules)\/|(?:^|\/)__snapshots__\/|\.(?:stories|story)\.[^/]+$|\.(?:mdx|snap|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|map|lock)$/i
 
@@ -107,7 +105,7 @@ export function isNonFeatureArtifactPath(relPath) {
 export function isCommandScopedToFeature(cmd, { modules = [], testRefs = [], packages = [] } = {}) {
   return isCommandScopedToFeatureCore(cmd, { modules, testRefs, packages, matchTestsFn: matchTestsForSourceFile })
 }
-export const FEATURE_MAP_REL = 'docs/feature-map.json'
+export { FEATURE_MAP_REL }
 export const FEATURE_MAP_VERSION = 1
 export const VALID_TOOL_KINDS = Object.freeze(['script', 'command', 'e2e', 'smoke', 'probe'])
 

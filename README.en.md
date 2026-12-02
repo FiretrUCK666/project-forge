@@ -141,7 +141,7 @@ During daily work, `doc-locate.mjs` reads targeted `startLine..endLine` slices b
 | --- | --- | --- |
 | **L1 Entry contract** | `AGENTS.md` | Thin session contract: intent routing, commands, collaboration, and coupled-edit map (`< 24KB` target, `<= 30KB` cap) |
 | **L2 System architecture** | `docs/TDD.md` | Module boundaries, flow diagrams, and invariants checked against real paths |
-| **L3 Machine index & Studio map** | `docs/feature-map.json` + `docs/architecture-map.html` | `v1/v2` domain topology and zero-token evidence-driven 10-diagram pure-SVG Studio map (universal role micro-icons & interactive legend filter, Figma-grade cross-platform canvas gestures & `rAF` damped camera, lazy client rendering, `< 180 KB`, Semantic Passport, and `.svg`/`2x .png` export; `no-architecture-html` opts out) |
+| **L3 Machine index & out-of-repo view** | `docs/feature-map.json` + out-of-repo `VisualViewModel v1` | `v1/v2` domain topology and verification tool registry, projected on demand to an out-of-repo single-file offline HTML view (2+1 real-data views, `< 180 KB`, `file://` ready with i18n, never tracked in Git) |
 | **Planning, brief & archive** | `docs/{prd,specs,todo}/` → `docs/archive/` | Freezes `C1..Cn` criteria, projects an out-of-repo modular Living Visual Brief (single-source lifecycle sync & 5-milestone `[SHOW USER]` notices, dual-channel orthogonal diff states, 3-dot PR diffs, `?from=` parent-child brief navigation, host-neutral prototype add/remove, and Critique auto-refresh), and pairs archived docs before PR submission |
 
 ## Eight Local Development Skills

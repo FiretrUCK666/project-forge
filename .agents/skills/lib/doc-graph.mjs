@@ -218,7 +218,7 @@ function resolveFileCandidate(repoRoot, fromRel, rawTarget, vitePressRoots = [],
 }
 
 /** 校验 `docAnchors` 条目（`path` 与可选 `#heading`），返回文件与锚点命中详情。 */
-export function resolveDocAnchor(repoRoot, rawAnchor, slugCache = new Map()) {
+export function resolveDocAnchor(repoRoot, rawAnchor, slugCache = new Map(), readFn = null) {
   const raw = String(rawAnchor ?? '').trim()
   const hashIdx = raw.indexOf('#')
   const targetRel = normRel(hashIdx >= 0 ? raw.slice(0, hashIdx) : raw)
@@ -235,7 +235,7 @@ export function resolveDocAnchor(repoRoot, rawAnchor, slugCache = new Map()) {
   }
   let slugs = slugCache.get(targetRel)
   if (!slugs) {
-    const text = readTextSafe(abs, MAX_GRAPH_FILE_BYTES) ?? ''
+    const text = (typeof readFn === 'function' ? readFn(targetRel) : undefined) ?? (readTextSafe(abs, MAX_GRAPH_FILE_BYTES) ?? '')
     slugs = extractHeadingSlugs(text)
     slugCache.set(targetRel, slugs)
   }
@@ -244,7 +244,9 @@ export function resolveDocAnchor(repoRoot, rawAnchor, slugCache = new Map()) {
 }
 
 function classifyFrontmatterMeta(text) {
-  const fm = parseDocFrontmatter(text)
+  const s = String(text ?? '')
+  const hasFmStart = s.startsWith('---\n') || s.startsWith('---\r\n')
+  const fm = hasFmStart ? parseDocFrontmatter(s) : null
   const data = fm?.hasFrontmatter ? (fm.data ?? {}) : {}
   const lifecycle = typeof data.lifecycle === 'string' ? data.lifecycle.trim().toLowerCase() : ''
   const isOptOut = data.evergreen === false
@@ -252,7 +254,7 @@ function classifyFrontmatterMeta(text) {
     || data.authority === false
     || lifecycle === 'transient'
     || lifecycle === 'non-governed'
-    || /<!--\s*project-forge:\s*non-governed\s*-->/i.test(String(text ?? ''))
+    || (s.includes('non-governed') && /<!--\s*project-forge:\s*non-governed\s*-->/i.test(s))
   const isOptIn = !isOptOut && (
     data.evergreen === true
     || lifecycle === 'evergreen'
@@ -271,10 +273,20 @@ function extractMarkdownLinksAndRefs(repoRoot, fromRel, text, vitePressRoots, re
   const fmEnd = findFrontmatterEndLine(lines)
   const mdLinks = []
   const backtickRefs = []
+  const headingSlugs = new Set()
+  const slugCounts = new Map()
   let meaningfulLines = 0
   for (let i = fmEnd + 1; i < lines.length; i += 1) {
     const info = lines[i]
     if (info.inFence) continue
+    if (info.heading !== null) {
+      const base = slugifyHeading(info.heading.title)
+      if (base) {
+        const prev = slugCounts.get(base) ?? 0
+        slugCounts.set(base, prev + 1)
+        headingSlugs.add(prev === 0 ? base : `${base}-${prev}`)
+      }
+    }
     const t = info.line.trim()
     if (t && info.heading === null && !t.startsWith('<!--')) meaningfulLines += 1
     const rawLine = info.line
@@ -310,7 +322,7 @@ function extractMarkdownLinksAndRefs(repoRoot, fromRel, text, vitePressRoots, re
       }
     }
   }
-  return { mdLinks, backtickRefs, isThinStub: meaningfulLines > 0 && meaningfulLines <= 6 }
+  return { mdLinks, backtickRefs, headingSlugs, isThinStub: meaningfulLines > 0 && meaningfulLines <= 6 }
 }
 
 export function findSccs(nodes, adj) {
@@ -503,8 +515,9 @@ export function accountActiveDocs(repoRoot, options = {}) {
   const registeredAuthority = [...registeredMap.values()].sort((a, b) => a.path.localeCompare(b.path))
   const transientOrArchived = [...transientSet].sort().map((path) => ({ path, kind: 'transient' }))
   const explicitNonGoverned = [...explicitNonGovSet].sort().map((path) => ({ path, kind: 'non-governed' }))
+  const managedDocScopeRe = /^(?:(?:docs|references)\/|[^/]+$)/i
   const unaccounted = [...fileSet]
-    .filter((rel) => MD_EXT_RE.test(rel) && !entrySet.has(rel) && !transientSet.has(rel) && !explicitNonGovSet.has(rel) && !registeredMap.has(rel))
+    .filter((rel) => MD_EXT_RE.test(rel) && managedDocScopeRe.test(rel) && !entrySet.has(rel) && !transientSet.has(rel) && !explicitNonGovSet.has(rel) && !registeredMap.has(rel))
     .sort()
     .map((path) => ({ path, kind: 'unaccounted-doc', stem: normalizeAuthorityStem(path) }))
 
@@ -552,7 +565,8 @@ export function buildDocGraph(repoRoot, options = {}) {
   const slugCache = new Map()
   const getSlugs = (rel) => {
     if (slugCache.has(rel)) return slugCache.get(rel)
-    const slugs = extractHeadingSlugs(acc.readCached(rel))
+    const parsed = acc.parsedCache.get(rel)
+    const slugs = parsed?.headingSlugs ?? extractHeadingSlugs(acc.readCached(rel))
     slugCache.set(rel, slugs)
     return slugs
   }
@@ -625,7 +639,7 @@ export function buildDocGraph(repoRoot, options = {}) {
       ]
       for (const item of collections) {
         for (const anchor of Array.isArray(item.docAnchors) ? item.docAnchors : []) {
-          const res = resolveDocAnchor(root, anchor, slugCache)
+          const res = resolveDocAnchor(root, anchor, slugCache, acc.readCached)
           if (res.exists && res.fragment && !res.headingFound) {
             anchorWarnings.push({ kind: 'missing-doc-anchor-heading', featureId: item.id, path: anchor, targetRel: res.targetRel, fragment: res.fragment })
           }
@@ -710,6 +724,10 @@ export function buildDocGraph(repoRoot, options = {}) {
     ? [...acc.registeredAuthority, featureMap]
     : [...acc.registeredAuthority]
 
+  if (options.outCache && typeof options.outCache === 'object') {
+    options.outCache.fileSet = acc.fileSet
+    options.outCache.textCache = acc.textCache
+  }
   return {
     accounted: {
       entry: acc.entry, registeredAuthority: acc.registeredAuthority, transientOrArchived: acc.transientOrArchived,

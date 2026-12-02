@@ -7,6 +7,8 @@ import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 
 import { flushAndExit, formatEngineCommand, isMainModule, quoteCliArg, readJsonSafe, readTextSafe, samePath } from './lib/text.mjs'
+import { parseStandardCli } from '../kit/skills/lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../kit/skills/lib/command-spec.mjs'
 import { isInsideDir } from '../kit/skills/lib/git-core.mjs'
 import { scanLines } from '../kit/skills/lib/markdown-scan.mjs'
 import { LOCKFILE_NAMES } from '../kit/skills/lib/static-gates.mjs'
@@ -685,38 +687,44 @@ export function toText(result) {
   return lines.join('\n')
 }
 
-function main(argv) {
-  let target = process.cwd()
-  let asJson = false
-  let verify = false
-  let strictClean = false
+export const HANDOFF_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'handoff',
+  scriptRel: 'scripts/handoff.mjs',
+  allowPositionalWithoutSubcommand: true,
+  positionalDir: 'first',
+  booleanFlags: ['scan', 'verify', 'strict-clean'],
+  usageHint: 'node scripts/handoff.mjs [项目目录] [选项]',
+  helpLines: [
+    '用法：node scripts/handoff.mjs [项目目录] [选项]',
+    '',
+    '  --scan          列出本 skill 留下的痕迹（默认）',
+    `  --verify        判「已经干净」：干净 ${VERIFY_EXIT.clean} / 有痕迹 ${VERIFY_EXIT.dirty}`
+      + ` / 没扫全 ${VERIFY_EXIT.truncated} / 不适用（skill 自己的仓库）${VERIFY_EXIT.notApplicable}`,
+    '  --strict-clean  即使存在有效 .pf-manifest.json 也要求剥离全部受管标记',
+    '  --json          输出机器可读结果',
+    '',
+    `只读：不删任何东西。退出码 ${VERIFY_EXIT.truncated} 是「这一趟没扫完」、`
+      + `${VERIFY_EXIT.notApplicable} 是「这一趟不适用」，都不是干净。`,
+  ],
+})
 
-  for (const arg of argv) {
-    if (arg === '--help' || arg === '-h') {
-      process.stdout.write([
-        '用法：node scripts/handoff.mjs [项目目录] [选项]',
-        '',
-        '  --scan          列出本 skill 留下的痕迹（默认）',
-        `  --verify        判「已经干净」：干净 ${VERIFY_EXIT.clean} / 有痕迹 ${VERIFY_EXIT.dirty}`
-          + ` / 没扫全 ${VERIFY_EXIT.truncated} / 不适用（skill 自己的仓库）${VERIFY_EXIT.notApplicable}`,
-        '  --strict-clean  即使存在有效 .pf-manifest.json 也要求剥离全部受管标记',
-        '  --json          输出机器可读结果',
-        '',
-        `只读：不删任何东西。退出码 ${VERIFY_EXIT.truncated} 是「这一趟没扫完」、`
-          + `${VERIFY_EXIT.notApplicable} 是「这一趟不适用」，都不是干净。`,
-      ].join('\n') + '\n')
-      return 0
-    }
-    if (arg === '--verify') verify = true
-    else if (arg === '--scan') { /* 默认模式，显式写出来是为了让人知道有这个动作 */ }
-    else if (arg === '--strict-clean') strictClean = true
-    else if (arg === '--json') asJson = true
-    else if (!arg.startsWith('-')) target = arg
-    else {
-      process.stderr.write(`未知选项：${arg}（用 --help 看用法）\n`)
-      return 2
-    }
+function printHelp() {
+  process.stdout.write(renderCommandHelp(HANDOFF_COMMAND_SPEC))
+}
+
+function main(argv) {
+  let cli
+  try {
+    cli = parseStandardCli(argv, toParseStandardCliSchema(HANDOFF_COMMAND_SPEC))
+  } catch (err) {
+    process.stderr.write(`未知选项：${err instanceof Error ? err.message : String(err)}（用 --help 看用法）\n`)
+    return 2
   }
+  if (cli.help) { printHelp(); return 0 }
+  const target = cli.opts._?.[0] ?? cli.targetDir ?? process.cwd()
+  const asJson = Boolean(cli.json)
+  const verify = Boolean(cli.opts.verify)
+  const strictClean = Boolean(cli.opts['strict-clean'])
 
   try {
     const result = scan(target, { strictClean })

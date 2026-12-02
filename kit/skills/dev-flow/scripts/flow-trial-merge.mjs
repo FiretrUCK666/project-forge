@@ -12,7 +12,7 @@ import { isAncestorLinearFast, readHeadFast, resolveCommonGitDir, resolveGitDirF
 import { sanitizeTaskId } from '../../lib/ledger.mjs'
 import { applyTargetPlaceholder, isProfileExplicitNone, resolveTierCommand } from '../../lib/profile.mjs'
 import { runLowRiskDocStaticCheck } from '../../lib/workflow-policy.mjs'
-import { mountSharedDeps, unmountSharedDeps } from './worktree-deps.mjs'
+import { mountSharedDeps, unmountSharedDeps } from '../../lib/worktree-deps.mjs'
 
 function pickTrialVerifyCommand({ policy, profile, evidence, ledger }) {
   if (policy?.riskTier === 'low') return null

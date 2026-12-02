@@ -73,20 +73,20 @@ export function registerIterateEvolutionCases(cases) {
         return `重型集成测试目录不应与 quick-test 目录冲突: ${autoPlan.nativeTarget.dirRel}`
       }
 
-      // 定向 --focus 模式：写原生测试并增量挂回 docs/feature-map.json testRefs（保留 owner/verificationTools）
+      // 定向 --focus 模式：已禁用空壳存在性测试落盘，产出定向 blueprint 且保持原 feature-map 完整
       const genRes = await generateIterationTests(dir, { focus: 'billing', tier: 'integration', write: true, limit: 2 })
-      if (!genRes.ok || genRes.writtenPaths.length === 0) {
-        return `定向 --focus 生成失败: ${JSON.stringify(genRes)}`
+      if (!genRes.ok || genRes.hollowGenerationDisabled !== true || genRes.writtenPaths.length !== 0 || (genRes.blueprints?.length ?? 0) === 0) {
+        return `定向 --focus 应返回禁用空壳生成的 blueprint 而非落盘空壳测试: ${JSON.stringify(genRes)}`
       }
-      const writtenRel = genRes.writtenPaths[0]
-      if (writtenRel.startsWith('.agents/') || !existsSync(join(dir, writtenRel))) {
-        return `生成路径不合法或未落盘: ${writtenRel}`
+      const bpFile = genRes.blueprints[0].file
+      if (bpFile.startsWith('.agents/') || bpFile.startsWith('test/unit/')) {
+        return `blueprint 路径不合法或与 quick-test 目录冲突: ${bpFile}`
       }
       const fmAfter = JSON.parse(readFileSync(join(dir, 'docs/feature-map.json'), 'utf8'))
       const billingEntry = fmAfter.features.find((f) => f.id === 'billing')
       const ordersEntry = fmAfter.features.find((f) => f.id === 'orders')
-      if (!billingEntry?.testRefs?.includes(writtenRel) || billingEntry.owner !== 'pay-team' || ordersEntry?.verificationTools?.[0] !== 'smoke-orders') {
-        return `feature-map.json 增量回挂破坏既有字段或漏挂 testRefs: ${JSON.stringify(fmAfter)}`
+      if (billingEntry?.owner !== 'pay-team' || ordersEntry?.verificationTools?.[0] !== 'smoke-orders') {
+        return `feature-map.json 既有字段被破坏: ${JSON.stringify(fmAfter)}`
       }
 
       // 反面质量门禁：拦截 .agents/ 路径、零断言、纯 Mock 自证、>=1s sleep、压制注释、过程编号文件名

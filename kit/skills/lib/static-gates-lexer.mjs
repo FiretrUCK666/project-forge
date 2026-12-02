@@ -10,7 +10,7 @@
 
 export const C_FAMILY_NO_HASH_COMMENT_EXTS = new Set([
   'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'cs', 'java', 'kt', 'kts', 'rs', 'go',
-  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts', 'swift', 'dart', 'php',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts', 'swift', 'dart',
 ])
 export const C_PREPROC_RE = /^#\s*(?:define|include|if|ifdef|ifndef|else|elif|endif|pragma|undef|error|warning|line|region|endregion)\b/
 const PY_TRIPLE_PREFIX_RE = /^(?:[rRuUfFbB]|[fFbB][rR]|[rR][fFbB])?("""|''')/

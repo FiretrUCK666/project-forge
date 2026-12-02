@@ -15,6 +15,7 @@ import { renderAgentsTemplate } from '../compose-agents.mjs'
 import { discoverKitSkillsDetailed } from '../lib/protocol.mjs'
 import { survey } from '../survey.mjs'
 import { EXIT, gitInit, gitCommitFast, rmTree, SKILL_ROOT, tmpProject } from './fixtures-helpers.mjs'
+import { isDeclarativeDataTableExempt } from './preflight-kernel-parity.mjs'
 import { startMockRemoteServer } from './mock-remote-server.mjs'
 
 async function withQuietIo(fn) {
@@ -367,8 +368,10 @@ export function registerAttributionRoutingCases(cases) {
     const oversized = []
     for (const sub of ['scripts', 'kit']) {
       for (const f of collectMjsFiles(join(SKILL_ROOT, sub))) {
-        const lines = countLines(readFileSync(f, 'utf8'))
-        if (lines > 800) oversized.push(`${f} (${lines}L)`)
+        const raw = readFileSync(f, 'utf8')
+        const lines = countLines(raw)
+        const relPath = f.slice(SKILL_ROOT.length + 1).replace(/\\/g, '/')
+        if (lines > 800 && !isDeclarativeDataTableExempt(relPath, raw)) oversized.push(`${f} (${lines}L)`)
       }
     }
     if (oversized.length > 0) return `存在超过 800 行的 .mjs 文件: ${oversized.join(', ')}`

@@ -54,7 +54,7 @@
 | **第 2 档** | **有提交历史仓（`commits > 0`）的 `Case >= 2`**、并行或 `L2`/`L3` | 建 `.worktrees/impl-<taskId>/`（新分支，迁入规划文档）；跨轮复用同一 `impl` / `review` 槽；`submit` / `review-pack` 先解绑旧 Junction 再同步 `review-<taskId>/` 至最新 `HEAD` 并重挂载依赖（支持 `--reset-review-slot` 清理审查位，**故障注入只在审查位做**）；本地合入须先在临时 `.worktrees/.tmp-merge-*` `--detach` 试合复测后推进干净主干 |
 | **第 3 档** | `inbound-external-pr` 外来提案 | 建 `.worktrees/review-pr-<M>/`（detached `FETCH_HEAD`），先过安全扫描 |
 
-**共享依赖、四态判定与防删穿红线**：锁文件按子包独立比对 SHA256 一致时，通过 `.agents/skills/dev-flow/` 内的 `worktree-deps.mjs` 以 Windows Junction / POSIX Symlink 挂载依赖；**若检测到 Workspace 本地包软链或 Python 可编辑 `.venv` 指回主仓，自动拒绝共享并切换为局部隔离**；锁文件变更亦降级独立安装。清理前用 `git cherry` / `git patch-id` 辨识 `merged`、`squash_or_rebase_merged`、`no_own_commits`（先问再清防误删）与 `unmerged` 四态；挂载/卸载均校验 `samePath(main, wt)`，**拆卸 worktree 前必须先仅对链接执行 `unlinkSync` 解绑并问人点头，再 `git worktree remove`**。`.worktrees/` 须已忽略。
+**共享依赖、四态判定与防删穿红线**：锁文件按子包独立比对 SHA256 一致时，通过 `.agents/skills/lib/` 内的 `worktree-deps.mjs` 以 Windows Junction / POSIX Symlink 挂载依赖；**若检测到 Workspace 本地包软链或 Python 可编辑 `.venv` 指回主仓，自动拒绝共享并切换为局部隔离**；锁文件变更亦降级独立安装。清理前用 `git cherry` / `git patch-id` 辨识 `merged`、`squash_or_rebase_merged`、`no_own_commits`（先问再清防误删）与 `unmerged` 四态；挂载/卸载均校验 `samePath(main, wt)`，**拆卸 worktree 前必须先仅对链接执行 `unlinkSync` 解绑并问人点头，再 `git worktree remove`**。`.worktrees/` 须已忽略。
 
 ## 四、认领、PR 前文档同步与双写节点
 
@@ -93,7 +93,7 @@
 止损记录: <仅触发停损时输出，写明触发了哪条>
 ```
 
-- **diff 绑定与双门评估（`review-pack.mjs` 驱动）**：自动将干净 `.worktrees/review-<taskId>/` 推进至待审分支最新 `HEAD`，按 `git diff <基线>...<HEAD> > d.txt` 导出并核对 SHA256（`--json` 默认返摘要与 hunk 索引，`--include-diff` 可选全文）。材料包输出 **`behavioralGate`**（测试 + `smoke-verify` 实证，UI 文件经 `isUiVisualFile` 触发 `visualFilesChanged`/`empiricalVisualCheckRequired` 强核真实渲染交互与浅深色截图——与 `docs/feature-map.json` SHA256 一致的 `docs/architecture-map.html` 豁免；**禁裸 `--visual-checked` 绕过真实核验**）、**`structuralGate`**（词法去噪后的履历注释、死代码块、压制标记、`arch-rules`、Mermaid `16/12` 与 `>800` 行超大文件）及 **`doorAssessment`**。
+- **diff 绑定与双门评估（`review-pack.mjs` 驱动）**：自动将干净 `.worktrees/review-<taskId>/` 推进至待审分支最新 `HEAD`，按 `git diff <基线>...<HEAD> > d.txt` 导出并核对 SHA256（`--json` 默认返摘要与 hunk 索引，`--include-diff` 可选全文）。材料包输出 **`behavioralGate`**（测试 + `smoke-verify` 实证，UI 文件经 `isUiVisualFile` 触发 `visualFilesChanged`/`empiricalVisualCheckRequired` 强核真实渲染交互与浅深色截图；**禁裸 `--visual-checked` 绕过真实核验**）、**`structuralGate`**（词法去噪后的履历注释、死代码块、压制标记、`arch-rules`、Mermaid `16/12` 与 `>800` 行超大文件）及 **`doorAssessment`**。
 - **合并前终审绑定**：`flow.mjs merge` 强校验 `reviewPassed === true && reviewPassedHead === currentHead && lastReview?.headSha === currentHead && !lastReview?.stopLossTriggered` 且 `implRoot` 工作区干净（`verdict: 'changes'` 重置 `reviewPassedHead: null`）。
 - **六锁防死循环与园艺规则下沉**：
   1. **实证优先**：形式静态门禁与运行/渲染/交互实证优先于纯静态读代码挑刺；附可执行命令与高风险故障注入清单；

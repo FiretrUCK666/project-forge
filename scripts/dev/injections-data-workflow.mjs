@@ -331,7 +331,8 @@ export const INJECTIONS_WORKFLOW = [
   {
     id: 'I90',
     what: '冷启动全景不报未批准（新会话又得自己翻目录才知道卡在哪）',
-    file: 'kit/skills/lib/session-orient.mjs',
+    file: 'kit/skills/lib/concurrency-radar.mjs',
+    alsoDropIn: ['.agents/skills/lib/concurrency-radar.mjs'],
     from: "    out.push('未批准（state=draft，需 critique-pass 后 approve）')",
     to: '    // 不报',
     expect: '冷启动全景',
@@ -435,7 +436,7 @@ export const INJECTIONS_WORKFLOW = [
   {
     id: 'I103',
     what: '被 Git 跟踪的链接在删除档又被豁免（git worktree remove 会顺着链接删穿仓外）',
-    file: 'kit/skills/dev-flow/scripts/worktree-deps.mjs',
+    file: 'kit/skills/lib/worktree-deps.mjs',
     from: "        skipped.push({ path: link.path, reason: 'tracked-in-git-but-unlinked' })",
     to: "        skipped.push({ path: link.path, reason: 'tracked-in-git-but-unlinked' })\n        continue",
     expect: '跟踪的链接在删除档不许豁免',

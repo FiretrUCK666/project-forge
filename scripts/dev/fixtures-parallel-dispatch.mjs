@@ -10,7 +10,7 @@ import {
   critiqueTextFingerprint, readPlanCritiqueEntrySync,
 } from '../../kit/skills/lib/critique-rounds.mjs'
 import { buildMultiTaskWavePlan, evaluateSliceGraph, scanUnstartedReadySlices } from '../../kit/skills/lib/doc-slice-graph.mjs'
-import { checkDocRegression, extractDocSnapshot } from '../../kit/skills/lib/doc-substantive.mjs'
+import { checkDocRegression, extractDocSnapshot } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { autoEscalateBlockingFindings } from '../../kit/skills/lib/escalation.mjs'
 import { buildHandoff } from '../../kit/skills/lib/handoff-package.mjs'
 import { readTaskLedger, resolveRepoRoots, updateTaskLedger } from './test-shared.mjs'

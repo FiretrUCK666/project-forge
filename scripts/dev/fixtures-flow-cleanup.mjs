@@ -19,7 +19,7 @@ function makeDeepDir(baseAbs, depthCount) {
 export function registerFlowCleanupCases(cases) {
   // C1 / C6: 任意名字外链、深层外链、悬空链接与部分放行均阻断，且被拦下的目标事后也完好
   cases.push(['cleanup 外链保护：任意名字、悬空链接与部分放行均阻断且主仓哨兵完好', async () => {
-    const { scanOutboundLinks, unmountSharedDeps } = await import('../../kit/skills/dev-flow/scripts/worktree-deps.mjs')
+    const { scanOutboundLinks, unmountSharedDeps } = await import('../../kit/skills/lib/worktree-deps.mjs')
     const { handleCleanup, handleAbort } = await import('../../kit/skills/dev-flow/scripts/flow-cleanup.mjs')
     const { handleStart } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
     const { resolveRepoRoots, readTaskLedger } = await import('./test-shared.mjs')
@@ -278,7 +278,7 @@ export function registerFlowCleanupCases(cases) {
 
   // C3: 内部 junction 先 unlinkSync 再删目录（对照：只 unlink 不删目录会留下 worktree 与分支；older Windows git 不先 unlink 直接删会报 Directory not empty）
   cases.push(['cleanup 内部 junction 先 unlinkSync 再删目录', async () => {
-    const { unmountSharedDeps } = await import('../../kit/skills/dev-flow/scripts/worktree-deps.mjs')
+    const { unmountSharedDeps } = await import('../../kit/skills/lib/worktree-deps.mjs')
     const { handleCleanup } = await import('../../kit/skills/dev-flow/scripts/flow-cleanup.mjs')
     const { handleStart } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
     const { resolveRepoRoots, readTaskLedger } = await import('./test-shared.mjs')
@@ -329,7 +329,7 @@ export function registerFlowCleanupCases(cases) {
 
   // C4: 深度上限边界（第 24 层检出，第 25 层越界必须 fail-closed 阻断，禁止静默放行）
   cases.push(['scanOutboundLinks 深度上限越界 fail-closed（第 24 层检出、第 25 层必阻断）', async () => {
-    const { scanOutboundLinks, unmountSharedDeps } = await import('../../kit/skills/dev-flow/scripts/worktree-deps.mjs')
+    const { scanOutboundLinks, unmountSharedDeps } = await import('../../kit/skills/lib/worktree-deps.mjs')
     const { handleCleanup } = await import('../../kit/skills/dev-flow/scripts/flow-cleanup.mjs')
     const { handleStart } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
     const { resolveRepoRoots, readTaskLedger } = await import('./test-shared.mjs')
@@ -376,7 +376,7 @@ export function registerFlowCleanupCases(cases) {
 
   // C1(tracked) + C5(全调用点 mode:'deps' 与 runTrialMerge 护栏)
   cases.push(['跟踪的链接在删除档不许豁免，解绑档才跳过；runTrialMerge 试合实测与主仓共享依赖完好', async () => {
-    const { unmountSharedDeps } = await import('../../kit/skills/dev-flow/scripts/worktree-deps.mjs')
+    const { unmountSharedDeps } = await import('../../kit/skills/lib/worktree-deps.mjs')
     const { handleStart } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
     const { handleVerify } = await import('../../kit/skills/dev-flow/scripts/flow-lifecycle.mjs')
     const { runTrialMerge } = await import('../../kit/skills/dev-flow/scripts/flow-trial-merge.mjs')

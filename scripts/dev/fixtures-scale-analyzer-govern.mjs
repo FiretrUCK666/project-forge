@@ -14,12 +14,8 @@ import { classifyTestFileTier, detectTestTierMetadata } from '../../kit/skills/l
 import {
   analyzeRepoStatic, readAnalysisCacheOnlySync, resolveAnalysisCachePath,
 } from '../../kit/skills/lib/static-analyzer.mjs'
-import { extractTimelineEvidence } from '../../kit/skills/lib/static-evidence.mjs'
-import { extractErdEvidence } from '../../kit/skills/lib/static-evidence-erd.mjs'
 import * as staticGates from '../../kit/skills/lib/static-gates.mjs'
 import * as staticGatesLexer from '../../kit/skills/lib/static-gates-lexer.mjs'
-import { layoutTimelineDiagram, selectTimelineWindow } from '../../kit/skills/lib/visual-layout-charts.mjs'
-import { buildClientDiagramsScript } from '../../kit/skills/lib/visual-render-client.mjs'
 import { auditFilesStreaming, auditHygiene, walkFiles } from '../../kit/skills/dev-govern/scripts/govern-checks.mjs'
 import { runReconcileVerifyToolsAudit } from '../../kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs'
 import { auditDocs } from '../../kit/skills/dev-govern/scripts/govern-docs.mjs'
@@ -485,97 +481,6 @@ export function registerScaleAnalyzerGovernCases(cases) {
     } finally {
       rmTree(dir)
     }
-  }])
-
-  // C5: ERD 0 关系不激活 + migrations 优先于 deploy + 浅克隆 CHANGELOG.md 时间线降级与 sourceMode 透传
-  cases.push(['scale-analyzer-govern-c5: ERD 零空壳与目录优先级、浅克隆 CHANGELOG 时间线降级与 sourceMode 透传', () => {
-    // 1) ERD 0 关系孤立表不激活
-    const dir = tmpProject({
-      'db/isolated.sql': 'CREATE TABLE users (id INT PRIMARY KEY, name TEXT);\nCREATE TABLE logs (id INT PRIMARY KEY, msg TEXT);\n',
-    })
-    try {
-      const isoErd = extractErdEvidence(dir, ['db/isolated.sql'])
-      if (isoErd.active) throw new Error(`0-relation isolated ERD should be inactive: ${JSON.stringify(isoErd)}`)
-    } finally {
-      rmTree(dir)
-    }
-
-    // 2) migrations/ 优先级高于 deploy/ 且不被旧副本覆写或混入过时字段
-    const prioDir = tmpProject({
-      'deploy/initdb/001_schema.sql': [
-        'CREATE TABLE users (id INT PRIMARY KEY, legacy_col TEXT);',
-        'CREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users(id));',
-      ].join('\n'),
-      'migrations/002_users.sql': [
-        'CREATE TABLE users (id INT PRIMARY KEY, email TEXT);',
-        'CREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users(id));',
-      ].join('\n'),
-    })
-    try {
-      // 刻意把 deploy/ 排在前面验证内部优先级排序
-      const prioErd = extractErdEvidence(prioDir, ['deploy/initdb/001_schema.sql', 'migrations/002_users.sql'])
-      if (!prioErd.active) throw new Error('expected ERD active with FK relation')
-      const users = prioErd.data.entities.find((e) => e.name === 'users')
-      if (!users || users.source !== 'migrations/002_users.sql') {
-        throw new Error(`migrations/ should win over deploy/: ${JSON.stringify(users)}`)
-      }
-      if (users.fields.some((f) => f.toLowerCase().startsWith('legacy_col'))) {
-        throw new Error(`stale deploy/ field polluted migrations/ entity: ${JSON.stringify(users.fields)}`)
-      }
-    } finally {
-      rmTree(prioDir)
-    }
-
-    // 3) 浅克隆 CHANGELOG.md 时间线降级与无 CHANGELOG 保持关闭
-    const clDir = tmpProject({
-      'CHANGELOG.md': [
-        '# Changelog',
-        '',
-        '## [Unreleased]',
-        '- wip change',
-        '',
-        '## [1.2.0] - 2026-05-01',
-        '- Added O(1) module index',
-        '',
-        '## [1.1.0] - 2026-04-01',
-        '- Added ERD reconciliation',
-      ].join('\n'),
-    })
-    try {
-      const shallowAnalysis = {
-        repoRoot: clDir,
-        repoFiles: ['CHANGELOG.md', 'src/index.mjs'],
-        tags: [],
-        merges: [],
-        mainline: { mode: 'first-parent', milestones: [{ sha: 'abc1234', date: '2026-05-01', subject: 'init' }], totalCommits: 1, totalMerges: 0, totalMilestones: 1 },
-      }
-      const tl = extractTimelineEvidence(shallowAnalysis, { repoRoot: clDir })
-      if (!tl.active || tl.data.sourceMode !== 'changelog-fallback' || tl.data.stats.sourceFile !== 'CHANGELOG.md') {
-        throw new Error(`shallow clone CHANGELOG fallback failed: ${JSON.stringify(tl)}`)
-      }
-      if (tl.data.events.some((e) => /unreleased/i.test(e.id))) {
-        throw new Error('CHANGELOG fallback must skip Unreleased section')
-      }
-      const win = selectTimelineWindow(tl.data.events, tl.data.stats, 32, { sourceMode: 'changelog-fallback' })
-      if (!win.windowSummary.includes('CHANGELOG.md') || win.windowSummary.includes('主线共')) {
-        throw new Error(`selectTimelineWindow summary did not reflect changelog-fallback: ${win.windowSummary}`)
-      }
-      const laid = layoutTimelineDiagram(tl.data)
-      if (!laid.meta.windowSummary.includes('CHANGELOG.md') || laid.meta.sourceMode !== 'changelog-fallback') {
-        throw new Error(`layoutTimelineDiagram did not propagate changelog-fallback: ${JSON.stringify(laid.meta)}`)
-      }
-      const clientJs = buildClientDiagramsScript(['timeline'], ['timeline'], false)
-      if (!clientJs.includes('changelog-fallback') || !clientJs.includes('CHANGELOG.md')) {
-        throw new Error('visual-render-client-diagrams.mjs missing changelog-fallback Inspector label')
-      }
-
-      // 反例：无 CHANGELOG.md 的单提交浅克隆仓保持 timeline 不激活
-      const noCl = extractTimelineEvidence({ ...shallowAnalysis, repoFiles: ['src/index.mjs'] }, { repoRoot: clDir })
-      if (noCl.active) throw new Error(`shallow clone without CHANGELOG must stay inactive: ${JSON.stringify(noCl)}`)
-    } finally {
-      rmTree(clDir)
-    }
-    return true
   }])
 
   // C6: kit/ 文本文件零 EOF 尾空行门禁（兼容 LF/CRLF 并跳过二进制）

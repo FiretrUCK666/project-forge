@@ -17,7 +17,7 @@ cases.push(['外部图谱单 Issue 未关闭依赖拦截(I66)、外部 PR 扫前
   const { resolveExternalCollaborationGraph, checkUnresolvedDependencies } = await import('../../kit/skills/lib/task-graph.mjs')
   const { handleStart } = await import('../../kit/skills/dev-flow/scripts/flow-inspect.mjs')
   const { handleVerify, handleSubmit } = await import('../../kit/skills/dev-flow/scripts/flow-lifecycle.mjs')
-  const { mountSharedDeps } = await import('../../kit/skills/dev-flow/scripts/worktree-deps.mjs')
+  const { mountSharedDeps } = await import('../../kit/skills/lib/worktree-deps.mjs')
   const { resolveRepoRoots, writeTaskLedger } = await import('./test-shared.mjs')
 
   const dir = tmpProject({

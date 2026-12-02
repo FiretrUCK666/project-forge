@@ -311,7 +311,7 @@ export function registerR7RootfixCases(cases) {
   }])
 
   cases.push(['[R7-C3] 生命周期归档路径双态解析、元信息分支隔离、行内反引号剥除与风险开放问题识别', async () => {
-    const { isSubstantiveText } = await import('../../kit/skills/lib/doc-substantive.mjs')
+    const { isSubstantiveText } = await import('../../kit/skills/lib/doc-snapshot.mjs')
     const dir = tmpProject({
       'AGENTS.md': '# A\n',
       '.agents/skills/dev-plan/SKILL.md': '---\nname: dev-plan\n---\n',

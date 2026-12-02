@@ -14,7 +14,7 @@ import { canonicalPath, isInsideDir, resolveRepoRoots } from '../../kit/skills/l
 import { parseAgentsProfile, parseDevProfile } from '../../kit/skills/lib/profile.mjs'
 import { determineWorkflowPolicy, isOneWayBoundaryFile, resolveScopedVerificationGate } from '../../kit/skills/lib/workflow-policy.mjs'
 import { handleIntake } from '../../kit/skills/dev-flow/scripts/flow-intake.mjs'
-import { mountSharedDeps, scanOutboundLinks, unmountSharedDeps } from '../../kit/skills/dev-flow/scripts/worktree-deps.mjs'
+import { mountSharedDeps, scanOutboundLinks, unmountSharedDeps } from '../../kit/skills/lib/worktree-deps.mjs'
 import { gitInit, gitSync, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 async function withQuietIo(fn) {

@@ -30,7 +30,7 @@ import { findBlockingTriageDowngrade, markTriageConsumed, readSessionState } fro
 import { createTaskBackend } from '../../lib/task-backend.mjs'
 import { createIssueForStart } from './flow-issue-core.mjs'
 import { validateStartProvenanceAndRole } from './flow-start-provenance.mjs'
-import { mountSharedDeps } from './worktree-deps.mjs'
+import { mountSharedDeps } from '../../lib/worktree-deps.mjs'
 
 export function resolveStartIdentity({ isPlanning = false, state = {}, opts = {} } = {}) {
   if (isPlanning) {

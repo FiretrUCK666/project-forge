@@ -4,21 +4,12 @@
 
 export const INJECTIONS_ISSUE_QUALITY = [
   {
-    id: 'I801',
-    what: 'issue-quality.mjs: 绕过 validateIssueBodyQuality 中 2 段空壳与 5 项结构底线拦截',
-    file: 'kit/skills/lib/issue-quality.mjs',
-    alsoDropIn: ['.agents/skills/lib/issue-quality.mjs'],
-    from: '  const ok = missing.length === 0 && invalidDocRefs.length === 0',
-    to: '  const ok = invalidDocRefs.length === 0',
-    expect: 'C1：validateIssueBodyQuality 拦截 2 段空壳',
-  },
-  {
     id: 'I802',
     what: 'issue-quality.mjs: 绕过 plan-index.mjs / 磁盘核验（将不存在的 docs/specs/fake-spec.md 视为真实文档）',
-    file: 'kit/skills/lib/issue-quality.mjs',
-    alsoDropIn: ['.agents/skills/lib/issue-quality.mjs'],
-    from: '    const found = resolveDocOnDisk(repoRoot, mainRoot, ref)\n    if (found) verifiedDocRefs.push(ref)\n    else invalidDocRefs.push(ref)',
-    to: '    const found = resolveDocOnDisk(repoRoot, mainRoot, ref)\n    if (found || ref) verifiedDocRefs.push(ref)\n    else invalidDocRefs.push(ref)',
+    file: 'kit/skills/lib/doc-snapshot.mjs',
+    alsoDropIn: ['.agents/skills/lib/doc-snapshot.mjs'],
+    from: '    if (indexedSet.has(ref) || resolveDocOnDisk(repoRoot, mainRoot, ref)) verifiedDocRefs.push(ref)\n    else invalidDocRefs.push(ref)',
+    to: '    if (indexedSet.has(ref) || resolveDocOnDisk(repoRoot, mainRoot, ref) || ref) verifiedDocRefs.push(ref)\n    else invalidDocRefs.push(ref)',
     expect: 'C1/C3：validateIssueBodyQuality 与 flow issue create 绑定真实 SPEC/Todo',
   },
   {

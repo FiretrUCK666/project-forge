@@ -463,17 +463,20 @@ function evaluateDuplicateCheck(repoRoot, { title, body, gitDir, closedIssues = 
 
   const highHits = matches.filter((m) => m.score >= 0.55).slice(0, 5)
   const warnHits = matches.filter((m) => m.score >= 0.35 && m.score < 0.55).slice(0, 3)
-  const status = highHits.length > 0 ? 'fail' : (warnHits.length > 0 ? 'warn' : 'ok')
-  const detail = highHits.length > 0
-    ? `命中高相似历史条目：${highHits.map((m) => `${m.ref} (${Math.round(m.score * 100)}%)`).join('、')}`
-    : warnHits.length > 0
-      ? `存在中度相关历史条目（未达自动重复阈值）：${warnHits.map((m) => `${m.ref} (${Math.round(m.score * 100)}%)`).join('、')}`
-      : `已检索 ${candidates.length} 条归档与已关闭记录，未发现高相似重复提案`
+  const isExplicitDup = Boolean(normDupOf)
+  const status = isExplicitDup ? 'fail' : ((highHits.length > 0 || warnHits.length > 0) ? 'warn' : 'ok')
+  const detail = isExplicitDup
+    ? `显式指定重复目标：${highHits.map((m) => `${m.ref} (${Math.round(m.score * 100)}%)`).join('、')}`
+    : highHits.length > 0
+      ? `提示：发现相似历史条目（非阻断，仅作人工核对参考）：${highHits.map((m) => `${m.ref} (${Math.round(m.score * 100)}%)`).join('、')}`
+      : warnHits.length > 0
+        ? `存在中度相关历史条目（仅供参考）：${warnHits.map((m) => `${m.ref} (${Math.round(m.score * 100)}%)`).join('、')}`
+        : `已检索 ${candidates.length} 条归档与已关闭记录，未发现高相似重复提案`
 
   return {
     dimension: { id: 'duplicate-check', name: '历史提案查重', status, detail },
     duplicates: highHits.length > 0 ? highHits : warnHits,
-    isDuplicate: highHits.length > 0,
+    isDuplicate: isExplicitDup,
   }
 }
 

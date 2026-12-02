@@ -574,16 +574,20 @@ export function listTaskLedgers(mainRoot, { includeTerminal = true, includePendi
   const dir = join(mainRoot, '.worktrees', '.state', 'tasks')
   if (!existsSync(dir)) return []
   const effRoot = repoRoot ?? mainRoot
-  const headOid = (!includeTerminal || !includePendingCleanup) && effRoot
-    ? (readHeadFast(resolveGitDirFast(effRoot))?.oid ?? null)
-    : null
+  let headOid
   const out = []
   try {
     for (const name of readdirSync(dir).sort()) {
       if (!name.endsWith('.json')) continue
       const data = readJsonSafe(join(dir, name))
       if (!data || !data.taskId) continue
+      if (!includeTerminal && TERMINAL_TASK_STATUSES.has(String(data.status ?? '').trim().toLowerCase())) continue
       const norm = normalizeLedgerSchema(data)
+      if (headOid === undefined) {
+        headOid = (!includeTerminal || !includePendingCleanup) && effRoot
+          ? (readHeadFast(resolveGitDirFast(effRoot))?.oid ?? null)
+          : null
+      }
       const liveness = classifyTaskLiveness(norm, { repoRoot: effRoot, graph, headOid })
       if (!includeTerminal && liveness === 'terminal') continue
       if (!includePendingCleanup && liveness === 'terminal-pending-cleanup') continue

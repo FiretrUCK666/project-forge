@@ -11,7 +11,6 @@ import { join, resolve } from 'node:path'
 
 import { evaluateReleaseReason } from '../../lib/evidence-substance.mjs'
 import { evaluateStoredVisualEvidence } from '../../lib/empirical-artifacts.mjs'
-import { ARCHITECTURE_MAP_REL, isArchitectureMapOptedOut, verifyArchitectureMapSync } from '../../lib/architecture-map.mjs'
 import { canReuseArchitectureMapReceipt } from '../../lib/gate-receipt.mjs'
 import { execSafe, execShellCommand, gitDiffNameStatusZ, gitStatusPorcelainZ, posixPath, readTextSafe } from '../../lib/git.mjs'
 import { resolveCommonGitDir } from '../../lib/git-fast.mjs'
@@ -30,7 +29,6 @@ import { FEATURE_MAP_REL, readFeatureMapSafe } from '../../lib/suite-inventory.m
 import { evaluateToolStaleness } from '../../lib/verify-state.mjs'
 import { isToolOwnedPath } from '../../lib/tool-owned.mjs'
 import { refreshPrSurface } from '../../lib/collab-sync.mjs'
-import { emitShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
 import * as workflowPolicy from '../../lib/workflow-policy.mjs'
 
 const NON_IMPL_ROLE_RE = /(?:^|[-_.])(?:coordinator|orchestrator|dispatcher|reviewer|critic)(?:$|[-_.])/i
@@ -483,28 +481,8 @@ async function collectVerifyTouchedFiles(root, ledger) {
   ].filter(Boolean))]
 }
 
-export async function checkArchitectureMapSyncOnVerify({ implRoot, mainRoot, gitDir = null, ledger, changedFiles = null } = {}) {
-  const root = implRoot || mainRoot
-  if (!root || !existsSync(join(root, FEATURE_MAP_REL))) return { ok: true, skipped: true, reason: 'feature-map-absent' }
-  if (isArchitectureMapOptedOut(root)) return { ok: true, skipped: true, reason: 'opted-out' }
-  const touched = Array.isArray(changedFiles)
-    ? changedFiles.map((f) => posixPath(f).replace(/^\.\//, ''))
-    : await collectVerifyTouchedFiles(root, ledger)
-  const hasHtml = existsSync(join(root, ARCHITECTURE_MAP_REL))
-  if (!hasHtml && !touched.includes(FEATURE_MAP_REL) && !touched.includes(ARCHITECTURE_MAP_REL)) {
-    return { ok: true, skipped: true, reason: 'architecture-map-not-activated' }
-  }
-  if (await canReuseArchitectureMapReceipt({ workTreeRoot: root, gitCommonDir: gitDir, taskId: ledger?.taskId ?? null, ledger })) {
-    return { ok: true, skipped: true, reason: 'reused-gate-receipt', relPath: ARCHITECTURE_MAP_REL }
-  }
-  const syncRes = verifyArchitectureMapSync(root)
-  if (!syncRes.ok) {
-    return {
-      ok: false, blocked: true, code: 'BLOCKED_ARCHITECTURE_MAP_DRIFT', exitCode: EXIT.FACT, relPath: ARCHITECTURE_MAP_REL,
-      message: `${syncRes.message}. Run \`node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs render\` to regenerate ${ARCHITECTURE_MAP_REL}.`,
-    }
-  }
-  return { ok: true, skipped: false, relPath: ARCHITECTURE_MAP_REL }
+export async function checkArchitectureMapSyncOnVerify() {
+  return { ok: true, skipped: true, reason: 'out-of-repo-visual-only' }
 }
 
 /** 外环 `verify` 高风险过时验证工具阻断检查（`isInner || quick || lastVerifyExitCode !== 0` 短路跳过）。 */
@@ -707,32 +685,9 @@ export function runFlowVerifyPrecheck({
   return precheck
 }
 
-/** 统一生命周期 Living Visual Brief 同步与 `[SHOW USER]` 输出封装（护 `flow-lifecycle.mjs` 净增 <= 6L）。 */
-export async function runLifecycleVisualBriefHook({ stage, mainRoot, implRoot, taskId, ledger, opts = {} } = {}) {
-  try {
-    const file = ledger?.specFile || ledger?.todoFile || ledger?.prdFile || null
-    const caseNum = Number(ledger?.caseType ?? 0)
-    const isStartCase34 = stage === 'start' && caseNum >= 3
-    const startTitle = isStartCase34 ? (ledger?.title || ledger?.slug || taskId || '') : ''
-    const res = await syncVisualBrief({
-      mainRoot,
-      workRoot: implRoot || mainRoot,
-      stage,
-      file,
-      taskId: taskId || ledger?.taskId || null,
-      briefKey: ledger?.briefKey || null,
-      ledger,
-      caseType: caseNum || null,
-      masterPrdRel: ledger?.prdFile || null,
-      createIfMissing: isStartCase34,
-      ...(startTitle ? { title: startTitle, goals: [startTitle] } : {}),
-    })
-    if (!res?.ok || !res.summary) return { visualBrief: null, showUserNotice: null }
-    if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: Boolean(opts.json) })
-    return { visualBrief: res.summary, showUserNotice: res.showUserNotice ?? null }
-  } catch {
-    return { visualBrief: null, showUserNotice: null }
-  }
+/** 生命周期视觉钩子（视觉渲染仅按需由 doc-plan brief / verify-tools render 触发，热路径零写入）。 */
+export async function runLifecycleVisualBriefHook() {
+  return { visualBrief: null, showUserNotice: null }
 }
 
 /** `flow submit` 更新已有 PR/MR 时的 Fail-Soft 幂等正文刷新（薄委托 `collab-sync.mjs` 单入口）。 */

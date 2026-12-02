@@ -16,7 +16,6 @@ import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from './mast
 import { parseAgentsProfile, readAgentsPrincipleLines } from './profile.mjs'
 import { ORIENT_CANONICAL_ROLES, ROLE_BOUNDARY, normalizeOrientRole } from './session-orient.mjs'
 import { readPreInitState, trimHandoffProjectionBlocks } from './session-state.mjs'
-import { getVisualBriefSummary } from './visual-brief.mjs'
 
 export { ORIENT_CANONICAL_ROLES, ROLE_BOUNDARY, normalizeOrientRole }
 
@@ -254,13 +253,12 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
   }
   lines.push('> **CLI 可机械实证边界**：脚本仅证明状态机与命令实证，独立会话隔离与客观结论依赖**协调器调度前提**。', '', '## 回执格式（<= 15 行）', '```text', ...RECEIPT_LINES, '```', '')
 
-  const visualBrief = mainRoot ? getVisualBriefSummary(mainRoot, { briefKey: ledger?.briefKey ?? null, taskId, masterPrdRel: prdRel }) : null
   const fields = {
     taskId, skillPath: boundary.skillPath, requiredSkills: [...(boundary.requiredSkills ?? ['dev-flow'])],
     sourceDoc, criteriaCount: criteria.length, criteria, paths, scopeFiles: fmScopeFiles, nonGoals, design: visibleDesign,
     ...(designPointer ? { designPointer } : {}), contextBrief, concurrencyRadar,
     activeTopic: activeTopic ? { topicId: activeTopic.topicId, decisions: activeTopic.decisions, deadEnds: activeTopic.deadEnds } : null,
-    projectionBytes: trimmedProjection.bytes, visualBrief, explored: ledger?.explored ?? null, reworkFeedback,
+    projectionBytes: trimmedProjection.bytes, visualBrief: null, explored: ledger?.explored ?? null, reworkFeedback,
     receiptTemplate: RECEIPT_LINES.join('\n'), commands, requiredGates: gates,
   }
   for (const [k, v] of [['relatedSlices', contextBrief.relatedSlices], ['evergreenToc', contextBrief.evergreenToc], ['otherEvergreenDocs', contextBrief.otherEvergreenDocs], ['totalEvergreenDocs', contextBrief.totalEvergreenDocs], ['featureMapContext', contextBrief.featureMap]]) {

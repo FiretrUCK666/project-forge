@@ -23,7 +23,6 @@ export const FORBIDDEN_TRACKED_KEYS = Object.freeze([
 
 const FORBIDDEN_KEY_SET = new Set(FORBIDDEN_TRACKED_KEYS)
 const PATH_WITH_SYMBOL_RE = /^([^\s'"`()<>]+(?:\.[A-Za-z0-9]{1,12}|\/))['"`]?(?:\s+.*|\s*\([^)]*\).*)$/
-const ARCH_HEADER_SHA_RE = /^<!--\s*@generated\b[^>]*\bfeature-map-sha256=([0-9a-f]{64})\b[^>]*-->/i
 
 export function normRelPath(p) {
   let s = posixPath(String(p ?? '').trim()).replace(/^['"`]+/, '')
@@ -366,33 +365,6 @@ export function computeFeatureMapFingerprint(map) {
 }
 
 export const computeFeatureMapCanonicalSha256 = computeFeatureMapFingerprint
-
-/** 校验生成态 HTML 首行是否声明与当前 `docs/feature-map.json` 一致的 `feature-map-sha256` 指纹。 */
-export function verifyArchitectureMapHeader(repoRoot, fileRel = 'docs/architecture-map.html', featureMapRel = 'docs/feature-map.json') {
-  if (!repoRoot) return { ok: false, expectedSha: null, actualSha: null, reason: 'missing-repo-root' }
-  const fmRaw = readJsonSafe(join(repoRoot, featureMapRel), 4 * 1024 * 1024)
-  if (!fmRaw || typeof fmRaw !== 'object') {
-    return { ok: false, expectedSha: null, actualSha: null, reason: 'missing-or-invalid-feature-map' }
-  }
-  const expectedSha = computeFeatureMapFingerprint(fmRaw)
-  const htmlAbs = join(repoRoot, fileRel)
-  if (!existsSync(htmlAbs)) {
-    return { ok: false, expectedSha, actualSha: null, reason: 'missing-html-file' }
-  }
-  const headText = readTextSafe(htmlAbs, 4 * 1024 * 1024) ?? ''
-  const firstLine = headText.split('\n')[0]?.trim() ?? ''
-  const match = ARCH_HEADER_SHA_RE.exec(firstLine)
-  if (!match) {
-    return { ok: false, expectedSha, actualSha: null, reason: 'missing-header-fingerprint' }
-  }
-  const actualSha = match[1].toLowerCase()
-  return {
-    ok: actualSha === expectedSha,
-    expectedSha,
-    actualSha,
-    reason: actualSha === expectedSha ? null : 'sha256-mismatch',
-  }
-}
 
 function inferTopDirBucket(relPath) {
   const norm = normRelPath(relPath)

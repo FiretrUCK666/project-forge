@@ -10,9 +10,8 @@ import { fileURLToPath } from 'node:url'
 
 import { findSccs } from '../../kit/skills/lib/doc-graph.mjs'
 import { ECOSYSTEM_DEFS } from '../../kit/skills/lib/ecosystem-registry.mjs'
-import { isInsideDir, isMainModule } from '../../kit/skills/lib/git-core.mjs'
+import { countTextLines, isInsideDir, isMainModule } from '../../kit/skills/lib/git-core.mjs'
 import { scanLines } from '../../kit/skills/lib/markdown-scan.mjs'
-import { countTextLines } from '../../kit/skills/lib/static-gates.mjs'
 import { stripCodeCommentsLines } from '../../kit/skills/lib/static-gates-lexer.mjs'
 import { DOC_MAX_LINE_CHARS, REF_MAX_BYTES, REFS_TOTAL_MAX_BYTES } from '../lib/protocol.mjs'
 
@@ -42,7 +41,7 @@ const SINGLE_SOURCE_DEFS = Object.freeze([
   { name: 'containsHomedirLeak', re: /\bfunction\s+containsHomedirLeak\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'parseSshConfigHostMap', re: /\bfunction\s+parseSshConfigHostMap\s*\(/, canonical: 'kit/skills/lib/platform-probe.mjs' },
   { name: 'lookupSshHost', re: /\bfunction\s+lookupSshHost\s*\(/, canonical: 'kit/skills/lib/platform-probe.mjs' },
-  { name: 'countTextLines', re: /\bfunction\s+countTextLines\s*\(/, canonical: 'kit/skills/lib/static-gates.mjs' },
+  { name: 'countTextLines', re: /\bfunction\s+countTextLines\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'canonicalPath', re: /\bfunction\s+canonicalPath\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'samePath', re: /\bfunction\s+samePath\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'posixPath', re: /\bfunction\s+posixPath\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
@@ -55,7 +54,7 @@ const SINGLE_SOURCE_DEFS = Object.freeze([
   { name: 'parseRemoteUrlHost', re: /\bfunction\s+parseRemoteUrlHost\s*\(/, canonical: 'kit/skills/lib/platform-probe.mjs' },
   { name: 'githubRepoPath', re: /\bfunction\s+githubRepoPath\s*\(/, canonical: 'kit/skills/lib/platform-probe.mjs' },
   { name: 'NON_API_CLIENT_TIERS', re: /\bconst\s+NON_API_CLIENT_TIERS\s*=/, canonical: 'kit/skills/lib/github-client.mjs' },
-  { name: 'PLACEHOLDER_TEXT_RE', re: /\bconst\s+PLACEHOLDER_TEXT_RE\s*=/, canonical: 'kit/skills/lib/doc-substantive.mjs' },
+  { name: 'PLACEHOLDER_TEXT_RE', re: /\bconst\s+PLACEHOLDER_TEXT_RE\s*=/, canonical: 'kit/skills/lib/doc-snapshot.mjs' },
   { name: 'parseArchRuleItem', re: /\bfunction\s+parseArchRuleItem\s*\(/, canonical: 'kit/skills/lib/profile.mjs' },
   { name: 'looksLikeCommentedCode', re: /\bfunction\s+looksLikeCommentedCode\s*\(/, canonical: 'kit/skills/lib/static-gates-lexer.mjs' },
   { name: 'extractCriteria', re: /\bfunction\s+extractCriteria\s*\(/, canonical: 'kit/skills/lib/criteria-lock.mjs' },
@@ -78,7 +77,7 @@ const SINGLE_SOURCE_DEFS = Object.freeze([
   { name: 'splitCsv', re: /\bfunction\s+splitCsv\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
   { name: 'emitOut', re: /\bfunction\s+emitOut\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
   { name: 'readUtf8FileSafe', re: /\bfunction\s+readUtf8FileSafe\s*\(/, canonical: null },
-  { name: 'countLinesFast', re: /\bfunction\s+countLinesFast\s*\(/, canonical: 'kit/skills/lib/static-gates.mjs' },
+  { name: 'countLinesFast', re: /\bfunction\s+countLinesFast\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'balanceInlineBackticks', re: /\bfunction\s+balanceInlineBackticks\s*\(/, canonical: 'kit/skills/lib/markdown-scan.mjs' },
   { name: 'blockOf', re: /\bfunction\s+blockOf\s*\(/, canonical: 'kit/skills/lib/markdown-scan.mjs' },
   { name: 'normalizeStatus', re: /\bfunction\s+normalizeStatus\s*\(/, canonical: 'kit/skills/lib/doc-frontmatter.mjs' },
@@ -105,6 +104,97 @@ const DUPLICATE_EXPORT_ALLOWLIST = Object.freeze({})
 const STATIC_REL_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+(?:[^'"()]*?\s+from\s+)?['"](\.[^'"]+)['"]/g
 const DYNAMIC_REL_IMPORT_RE = /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g
 const EXPORT_DEF_RE = /^\s*export\s+(?:async\s+)?(?:function|const|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm
+
+export const MAX_REL_IMPORT_FANOUT = 34
+export const PSEUDO_SPLIT_ALLOWLIST = Object.freeze(new Set([
+  'kit/skills/dev-explore/scripts/repo-map-helpers.mjs',
+  'kit/skills/dev-flow/scripts/flow-lifecycle-helpers.mjs',
+  'kit/skills/dev-flow/scripts/flow-start-helpers.mjs',
+  'kit/skills/dev-govern/scripts/govern-state.mjs',
+  'kit/skills/dev-plan/scripts/doc-audit-helpers.mjs',
+  'kit/skills/dev-plan/scripts/doc-plan-ops.mjs',
+  'kit/skills/dev-review/scripts/review-empirical-state.mjs',
+  'kit/skills/lib/session-state.mjs',
+  'kit/skills/lib/verify-state.mjs',
+  'kit/skills/lib/workflow-helpers.mjs',
+  'scripts/lib/compose-agents-helpers.mjs',
+  'scripts/lib/review-helpers.mjs',
+  'scripts/lib/update-ops.mjs',
+]))
+
+const DECLARATIVE_TABLE_MARKER_RE = /\b(?:Object\.freeze|defineCommandSpec|ERROR_CATALOG|BLOCK_CODE_TIERS|new\s+(?:Set|Map)\s*\(\s*\[)\b/
+const CONTROL_FLOW_LINE_RE = /^\s*(?:if|else|for|while|switch|try|catch|finally|return|throw|class|async\s+function|function)\b/
+const FUNC_DEF_RE = /\b(?:async\s+)?function\b|=>\s*\{/g
+
+/**
+ * 纯声明数据表（CommandSpec / ERROR_CATALOG / 只读冻结映射）800 行豁免判定（单源共享给 preflight-suite 与 fixtures）。
+ * 普通业务逻辑文件或含大量函数定义/控制流的文件一律返回 false。
+ */
+export function isDeclarativeDataTableExempt(relPath, text) {
+  const codeText = stripCodeCommentsLines(String(text ?? ''), 'mjs').join('\n')
+  if (!DECLARATIVE_TABLE_MARKER_RE.test(codeText)) return false
+  const funcDefs = (codeText.match(FUNC_DEF_RE) ?? []).length
+  if (funcDefs > 12) return false
+  const nonEmpty = codeText.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('import ') && !l.startsWith('export {'))
+  if (nonEmpty.length < 40) return false
+  const controlLines = nonEmpty.filter((l) => CONTROL_FLOW_LINE_RE.test(l)).length
+  return (controlLines / nonEmpty.length) <= 0.12
+}
+
+/** 扫描 Plumbing（kit/skills/lib/）向 Porcelain（kit/skills/dev-<skill>/scripts/）的非法反向导入。 */
+export function scanPlumbingToPorcelain(entries) {
+  const violations = []
+  for (const { rel, codeText } of entries) {
+    if (!String(rel ?? '').startsWith('kit/skills/lib/')) continue
+    const baseDir = dirname(rel)
+    for (const re of [STATIC_REL_IMPORT_RE, DYNAMIC_REL_IMPORT_RE]) {
+      re.lastIndex = 0
+      let m
+      while ((m = re.exec(codeText)) !== null) {
+        const spec = m[1].trim()
+        if (!spec.startsWith('.')) continue
+        const target = relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/')
+        if (/^kit\/skills\/dev-[^/]+\/scripts\//.test(target)) {
+          violations.push({ from: rel, to: target, spec })
+        }
+      }
+    }
+  }
+  return violations
+}
+
+/** 扫描生产模块相对导入扇出上限，阻断巨型中枢文件继续膨胀。 */
+export function scanImportFanout(entries, { maxFanout = MAX_REL_IMPORT_FANOUT } = {}) {
+  const violations = []
+  for (const { rel, codeText } of entries) {
+    const baseDir = dirname(rel)
+    const targets = new Set()
+    for (const re of [STATIC_REL_IMPORT_RE, DYNAMIC_REL_IMPORT_RE]) {
+      re.lastIndex = 0
+      let m
+      while ((m = re.exec(codeText)) !== null) {
+        const spec = m[1].trim()
+        if (!spec.startsWith('.')) continue
+        targets.add(relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/'))
+      }
+    }
+    if (targets.size > maxFanout) {
+      violations.push({ rel, fanout: targets.size, limit: maxFanout })
+    }
+  }
+  return violations
+}
+
+/** 反 `-helpers`/`-ops`/`-state` 伪拆分棘轮：仅允许既有存量白名单，严禁新增伪拆分文件名。 */
+export function scanPseudoSplitRatchet(entries, allowlist = PSEUDO_SPLIT_ALLOWLIST) {
+  const violations = []
+  for (const { rel } of entries) {
+    if (/(?:-helpers|-ops|-state)\.mjs$/.test(rel) && !allowlist.has(rel)) {
+      violations.push({ rel })
+    }
+  }
+  return violations
+}
 
 /** 扫描 `kit/skills/lib/` 与 `scripts/lib/` 零生产调用方死库文件（防止零引用兼容聚合层再次随包发布）。 */
 export function scanDeadProdLibModules(entries) {
@@ -304,7 +394,7 @@ export function runKernelParityChecks({ ROOT = DEFAULT_ROOT, rel, readText, fail
     parsedEntries.push({ rel: fileRel, text, codeText })
 
     const lines = countTextLines(text)
-    if (lines > 800) {
+    if (lines > 800 && !isDeclarativeDataTableExempt(fileRel, text)) {
       failFn(`内核对等：${fileRel} 有 ${lines} 行，超过产品脚本单文件 800 行上限`)
     }
 
@@ -328,6 +418,21 @@ export function runKernelParityChecks({ ROOT = DEFAULT_ROOT, rel, readText, fail
   const sccs = scanCircularImports(parsedEntries)
   for (const scc of sccs) {
     failFn(`内核对等：检测到生产代码循环导入 SCC（${scc.length} 个文件）：${scc.join(' -> ')}`)
+  }
+
+  const p2pViolations = scanPlumbingToPorcelain(parsedEntries)
+  for (const v of p2pViolations) {
+    failFn(`内核对等：Plumbing -> Porcelain 反向导入违例：${v.from} -> ${v.to}`)
+  }
+
+  const fanoutViolations = scanImportFanout(parsedEntries)
+  for (const v of fanoutViolations) {
+    failFn(`内核对等：${v.rel} 相对导入扇出 ${v.fanout} 超过上限 ${v.limit}`)
+  }
+
+  const pseudoSplitViolations = scanPseudoSplitRatchet(parsedEntries)
+  for (const v of pseudoSplitViolations) {
+    failFn(`内核对等：禁止新增伪拆分文件 ${v.rel}（-helpers/-ops/-state 后缀受棘轮冻结）`)
   }
 
   const dupViolations = scanDuplicateExportDefs(parsedEntries)

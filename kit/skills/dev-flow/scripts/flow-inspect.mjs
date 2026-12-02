@@ -9,7 +9,9 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
-import { applyRadarCurrentOverlap, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
+import {
+  analyzeIssueDependencies, applyRadarCurrentOverlap, buildCoordinatorRehydration, projectConcurrencyRadar,
+} from '../../lib/concurrency-radar.mjs'
 import {
   canonicalPath, detectCommitStyle, detectInProgressGitOp, ensureWorktreesIgnored,
   gitRun, gitRunBuffer, gitStatusPorcelainZ, parseWorktreeListPorcelain, posixPath,
@@ -31,7 +33,6 @@ import {
   parseRemoteUrls, probePlatformEnv, resolveRemoteTarget, resolveWorkspaceIdentity,
 } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
-import { analyzeIssueDependencies, buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
 
 export { analyzeIssueDependencies }
 
@@ -220,7 +221,7 @@ export async function handleStart(opts, roots) {
     { buildTargetRepoContext, findMatchingDocStrict, migrateUncommittedPlanDocs, resolveAndHydrateTaskContexts, resolvePreferredRemoteName, resolveStartBaseAndStack, syncTaskDocsSafe },
   ] = await Promise.all([
     import('./flow-start-helpers.mjs'), import('./flow-merge-claim.mjs'), import('./flow-lifecycle-hooks.mjs'),
-    import('../../lib/escalation.mjs'), import('../../lib/master-criteria-sync.mjs'), import('./worktree-deps.mjs'),
+    import('../../lib/escalation.mjs'), import('../../lib/master-criteria-sync.mjs'), import('../../lib/worktree-deps.mjs'),
     import('../../lib/docs.mjs'), import('../../lib/task-graph.mjs'), import('./flow-context.mjs'),
   ])
   const op = await detectInProgressGitOp(roots.mainRoot, { wtGitDir: resolveGitDirFast(roots.mainRoot), statusEntries: [] })

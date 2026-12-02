@@ -64,15 +64,6 @@ export const INJECTIONS_W4_HARNESS = [
     expect: '[C2] plan-exit-gate bound.length===0',
   },
   {
-    id: 'I404',
-    what: 'C2 doc-substantive: 核心节（goal/design/non-goals）在无套话关键词时跳过技术锚点强检',
-    file: 'kit/skills/lib/doc-substantive.mjs',
-    alsoDropIn: ['.agents/skills/lib/doc-substantive.mjs'],
-    from: "    if (!hasAngles && (id === 'goal' || id === 'design' || id === 'non-goals' || VAGUE_FLUFF_RE.test(cleaned))) {",
-    to: "    if (!hasAngles && VAGUE_FLUFF_RE.test(cleaned)) {",
-    expect: '[C2] --skip-critique-reason',
-  },
-  {
     id: 'I405',
     what: 'C3 gate-enforcement: DEFAULT_ENFORCE_GATES 默认开关退化为 false 放行未门禁通过的 pass 记录',
     file: 'kit/skills/lib/gate-enforcement.mjs',

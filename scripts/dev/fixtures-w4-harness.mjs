@@ -385,10 +385,12 @@ export function registerW4HarnessCases(cases) {
       const pd = analyzePendingDecisions(pendingDoc)
       if (!pd.unresolved || pd.unresolved.length === 0) return `多节 PENDING_WORDS 应扫出第二段未决项：${JSON.stringify(pd)}`
 
-      // doc-substantive 无套话但无任何技术锚点应被拦截
-      const { checkCoreSubstantiveness } = await import('../../kit/skills/lib/doc-substantive.mjs')
-      const subBad = checkCoreSubstantiveness('## 目标与背景\n我们需要改善整体的架构可维护性并提升团队研发效能。\n\n## 非目标\n不改变现有用户体验。\n\n## 方案设计\n采用模块化思路进行合理重构。', 'spec')
-      if (!Array.isArray(subBad) || subBad.length === 0) return `纯空话无技术锚点应拦截（即使不含 VAGUE_FLUFF_RE）：${JSON.stringify(subBad)}`
+      // doc-snapshot 已清退反引号/驼峰计数：自然语言章节放行，占位桩（待补齐）仍拦截
+      const { checkCoreSubstantiveness } = await import('../../kit/skills/lib/doc-snapshot.mjs')
+      const subOk = checkCoreSubstantiveness('## 目标与背景\n我们需要改善整体的架构可维护性并提升团队研发效能。\n\n## 非目标\n不改变现有用户体验。\n\n## 方案设计\n采用模块化思路进行合理重构。', 'spec')
+      if (!Array.isArray(subOk) || subOk.length !== 0) return `纯自然语言章节不应再被反引号/驼峰计数误拦：${JSON.stringify(subOk)}`
+      const subStub = checkCoreSubstantiveness('## 目标与背景\n待补齐\n\n## 非目标\n暂无\n', 'spec')
+      if (!Array.isArray(subStub) || subStub.length === 0) return `占位桩章节应被拦截：${JSON.stringify(subStub)}`
 
       // PATH_PREFIX_RE 包含 pkg/ 与 cmd/
       const { extractLinePathCandidates } = await import('../../kit/skills/dev-plan/scripts/doc-audit-helpers.mjs')

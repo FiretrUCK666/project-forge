@@ -10,7 +10,6 @@ import { join, resolve } from 'node:path'
 import { findCommandMissingNodeScripts } from '../../lib/doc-facts.mjs'
 import { resolveDocAnchor } from '../../lib/doc-graph.mjs'
 import { isInsideDir, posixPath } from '../../lib/git.mjs'
-import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import { isMechanicalPlaceholderDescription } from '../../lib/module-doc-extract.mjs'
 
 import {
@@ -268,11 +267,9 @@ export async function handleClean(opts, roots) {
   }
 
   let mapUpdated = false
-  let architectureMap = null
   if (nextMap && (removedZombiePaths.length > 0 || removedZombieTools.length > 0)) {
     writeFeatureMap(workRoot, nextMap)
     mapUpdated = true
-    architectureMap = await renderArchitectureMapAsync(workRoot)
   }
   const destroyedScratch = []
   for (const s of scratchTargets) {
@@ -282,7 +279,7 @@ export async function handleClean(opts, roots) {
     }))
   }
 
-  const payload = { ok: true, dryRun: false, mapUpdated, architectureMap, removedZombiePaths, removedZombieTools, destroyedScratch }
+  const payload = { ok: true, dryRun: false, mapUpdated, removedZombiePaths, removedZombieTools, destroyedScratch }
   emitOut(opts, payload, [
     `[verify-tools clean] 已清理僵尸路径 ${removedZombiePaths.length} 处、僵尸工具 ${removedZombieTools.length} 项、销毁仓外 scratch ${destroyedScratch.filter((d) => d.destroyed).length} 个。`,
   ])

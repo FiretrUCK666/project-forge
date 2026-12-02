@@ -9,8 +9,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { getLangProfile, isExecutableTestSourcePath } from './ecosystem-registry.mjs'
-import { verifyArchitectureMapHeader } from './feature-map-graph.mjs'
-import { CODE_EXT_RE, matchGlob } from './git-core.mjs'
+import { CODE_EXT_RE, countLinesFast, countTextLines, matchGlob } from './git-core.mjs'
 import { gitRun, gitRunBuffer, posixPath, readTextSafe, unescapeGitPath } from './git.mjs'
 import { extractImportsForArch, resolveGoModules, resolveWorkspaceImportContext } from './import-graph.mjs'
 import {
@@ -108,7 +107,6 @@ export function isNonUiVisualAsset(fileRel, { repoRoot = null } = {}) {
   const p = posixPath(String(fileRel ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
   if (!p) return true
   if (NON_UI_TEMPLATE_PATH_RE.test(p)) return true
-  if (p === 'docs/architecture-map.html' && repoRoot && verifyArchitectureMapHeader(repoRoot, p).ok) return true
   if (/\.svg$/i.test(p)) {
     if (/^docs\//i.test(p)) return true
     if (!APP_UI_DIR_PREFIX_RE.test(p)) {
@@ -188,25 +186,7 @@ export const TEST_SKIP_RE = GATE_SKIP_RE
 export const GATE_CI_PERM_WRITE_RE = /\b(?:contents|id-token|packages|security-events|actions|pull-requests|checks|deployments|issues)\s*:\s*write\b/i
 export const GATE_SHELL_BYPASS_RE = /(?:^|[\s;|&"'])\|\|\s*true(?:\s|$|["';&|])/
 
-/**
- * 统计文本行数（单源高效实现，免数组分配）：兼容 LF/CRLF 并剥离末尾换行空行，保证 799/800 行边界口径一致。
- */
-export function countTextLines(text) {
-  const src = String(text ?? '')
-  if (src === '') return 0
-  let count = 1
-  let idx = src.indexOf('\n')
-  while (idx !== -1) {
-    count += 1
-    idx = src.indexOf('\n', idx + 1)
-  }
-  if (src.charCodeAt(src.length - 1) === 10) count -= 1
-  return count
-}
-
-export const countLinesFast = countTextLines
-
-export { extractImportsForArch, parseArchRuleItem, resolveGoModules, resolveWorkspaceImportContext }
+export { countLinesFast, countTextLines, extractImportsForArch, parseArchRuleItem, resolveGoModules, resolveWorkspaceImportContext }
 
 function findGoSelfModule(repoRoot, rel, goModules, ancestorCache) {
   let best = null

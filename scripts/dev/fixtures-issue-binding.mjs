@@ -388,12 +388,12 @@ export function registerIssueBindingCases(cases) {
         return `--no-issue 幂等重入未保留豁免审计：exit=${stNoIssAgain.res.exitCode}`
       }
 
-      // 4. Case 2 传浅正文 --body 时透传 BLOCKED_ISSUE_QUALITY_INCOMPLETE (3) 而非静默放行
+      // 4. Case 2 传伪造文档引用 --body 时透传 BLOCKED_ISSUE_QUALITY_INCOMPLETE (3) 而非静默放行
       const stShallowBody = await withCaptureIo(() => handleStart({
-        task: 'bad-body', slug: 'bad-body', case: '2', body: '修一下 bug', agent: 'impl-a', json: true, _ghClient: gh.client, _ghProbe: gh.ghProbe,
+        task: 'bad-body', slug: 'bad-body', case: '2', body: '依据 `docs/specs/nonexistent-spec.md` 修复', agent: 'impl-a', json: true, _ghClient: gh.client, _ghProbe: gh.ghProbe,
       }, roots))
       if (stShallowBody.res.exitCode !== EXIT.FACT || !`${stShallowBody.out}\n${stShallowBody.err}`.includes('BLOCKED_ISSUE_QUALITY_INCOMPLETE') || gh.created.length !== 0) {
-        return `Case 2 浅正文未透传 BLOCKED_ISSUE_QUALITY_INCOMPLETE：exit=${stShallowBody.res.exitCode}, out=${stShallowBody.out}, err=${stShallowBody.err}`
+        return `Case 2 伪造文档引用未透传 BLOCKED_ISSUE_QUALITY_INCOMPLETE：exit=${stShallowBody.res.exitCode}, out=${stShallowBody.out}, err=${stShallowBody.err}`
       }
 
       // 5. delegated (无直连 API 凭据的 maintainer) 返回 EXIT.HUMAN (4)

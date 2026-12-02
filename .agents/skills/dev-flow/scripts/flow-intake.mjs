@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 
 import { flushAndExit, assertNoAsciiControlChars, parseStandardCli, printNextStep, splitCsv as parseCsvList, withNextSteps } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { isMainModule, resolveRepoRoots, sha256Text, withFileLock } from '../../lib/git.mjs'
 import { stripPfStateTags } from '../../lib/github-client.mjs'
 import {
@@ -497,8 +498,17 @@ export async function handleIntake(opts = {}, rootsArg = null) {
   return { exitCode: delegated ? EXIT.HUMAN : 0, result }
 }
 
-function printHelp() {
-  process.stdout.write([
+export const FLOW_INTAKE_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'flow-intake',
+  scriptRel: 'kit/skills/dev-flow/scripts/flow-intake.mjs',
+  booleanFlags: ['apply', 'dry-run', 'help'],
+  valueFlags: [
+    'pr', 'issue', 'feature-ref', 'decision', 'rationale', 'rationale-file',
+    'duplicate-of', 'context-basis', 'task', 'title', 'body', 'files', 'branch', 'labels', 'agent',
+  ],
+  aliases: { actor: 'agent' },
+  usageHint: 'flow-intake.mjs (--pr <M> | --issue <N>) [--decision <d>] [--rationale "<text>"] [--rationale-file <path>] [--duplicate-of <#N>] [--feature-ref <id>] [--apply] [--dry-run] [--json]',
+  helpLines: [
     '用法：node .agents/skills/dev-flow/scripts/flow-intake.mjs [options] [url...]',
     '',
     'Options:',
@@ -521,20 +531,16 @@ function printHelp() {
     '  --dry-run                 仅预演不写入（默认）',
     '  --json                    输出结构化 JSON',
     '  --help                    显示帮助',
-  ].join('\n') + '\n')
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(FLOW_INTAKE_COMMAND_SPEC))
 }
 
 /** 供 `flow.mjs` 或独立调用方直接以 `(repoRoot, argv)` 形式运行 `flow intake`。 */
 export async function runFlowIntake(repoRoot = process.cwd(), argv = []) {
-  const cli = parseStandardCli(argv, {
-    booleanFlags: ['apply', 'dry-run', 'help'],
-    valueFlags: [
-      'pr', 'issue', 'feature-ref', 'decision', 'rationale', 'rationale-file',
-      'duplicate-of', 'context-basis', 'task', 'title', 'body', 'files', 'branch', 'labels', 'agent',
-    ],
-    aliases: { actor: 'agent' },
-    usageHint: 'flow-intake.mjs (--pr <M> | --issue <N>) [--decision <d>] [--rationale "<text>"] [--rationale-file <path>] [--duplicate-of <#N>] [--feature-ref <id>] [--apply] [--dry-run] [--json]',
-  })
+  const cli = parseStandardCli(argv, toParseStandardCliSchema(FLOW_INTAKE_COMMAND_SPEC))
   if (cli.help) {
     printHelp()
     return { exitCode: 0 }

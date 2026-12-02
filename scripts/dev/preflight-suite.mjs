@@ -26,7 +26,7 @@ import { evaluateExitCodeParity } from './exit-code-parity.mjs'
 import { blockedExitOf } from '../../kit/skills/lib/exit-codes.mjs'
 import { validateDocTocAnchors } from './preflight-contracts.mjs'
 import { collectKitWriteProbeTargets, scanConcurrencyViolations, scanKitWriteProbeViolations } from './write-probe-audit.mjs'
-import { runKernelParityChecks } from './preflight-kernel-parity.mjs'
+import { isDeclarativeDataTableExempt, runKernelParityChecks } from './preflight-kernel-parity.mjs'
 import { findChangelogVoice, findNewChangelogVoice, readChangelogVoiceBaseline } from '../../kit/skills/lib/no-changelog-voice.mjs'
 import { countTextLines } from '../../kit/skills/lib/static-gates.mjs'
 import { buildLexedViews } from '../../kit/skills/lib/static-gates-lexer.mjs'
@@ -567,7 +567,7 @@ export function checkKitSuite({ ROOT, rel, readText, countLines, walk, fail, not
     const name = rel(file)
     const text = readText(file)
     const lines = countLines(text)
-    if (lines > 800) fail(`${name} 有 ${lines} 行，超过内置套件单文件 800 行上限`)
+    if (lines > 800 && !isDeclarativeDataTableExempt(name, text)) fail(`${name} 有 ${lines} 行，超过内置套件单文件 800 行上限`)
     for (const m of text.matchAll(/^\s*(?:import|export)[\s\S]*?from\s+['"]([^'"]+)['"]/gm)) {
       const spec = m[1]
       if (spec.startsWith('node:')) continue

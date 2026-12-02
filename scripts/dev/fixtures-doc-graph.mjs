@@ -245,12 +245,12 @@ export function registerDocGraphCases(cases) {
       equip(dir, { noBackup: true })
       gitCommitFast(dir, 'chore: equip skills')
 
-      // 1. Case 5 triage 生成 visualBrief 且经 withNextSteps 输出含 init --kind tdd 指引
+      // 1. Case 5 triage 阻断且经 withNextSteps 输出含 init --kind tdd 指引（不再自动写 Visual Brief）
       const c5 = await runAbsAsync(DOC_PLAN, ['triage', '--summary', '推翻 TDD 重新设计核心架构', '--conflicts-tdd', '--json'], { cwd: dir })
       if (c5.status !== 0) return `Case 5 triage 失败：${c5.stderr}`
       const j5 = JSON.parse(c5.stdout || '{}')
-      if (j5.caseType !== 5 || !j5.visualBrief?.htmlUri || !existsSync(j5.visualBrief.htmlPath)) {
-        return `Case 5 未生成 Living Visual Brief：${c5.stdout}`
+      if (j5.caseType !== 5 || j5.blocked !== true) {
+        return `Case 5 triage 结果异常：${c5.stdout}`
       }
       if (!Array.isArray(j5.nextSteps) || !j5.nextSteps.some((s) => String(s ?? '').includes('init --kind tdd'))) {
         return `Case 5 nextSteps 缺少 init --kind tdd 指引：${JSON.stringify(j5.nextSteps)}`
@@ -264,10 +264,10 @@ export function registerDocGraphCases(cases) {
         return `局部可逆 Case 3 triage 未路由至 flow.mjs start --sandbox：${JSON.stringify({ recommendedEntry: j3.recommendedEntry, nextSteps: j3.nextSteps })}`
       }
 
-      // 3. init --kind tdd 刷新 visualBrief 且 init 文本输出打印 Living Visual Brief htmlUri
+      // 3. init --kind tdd 正常生成 docs/TDD.md（Visual Brief 改为显式 doc-plan brief 按需生成）
       const initTdd = await runAbsAsync(DOC_PLAN, ['init', '--kind', 'tdd', '--slug', 'tdd', '--title', 'Brief UX Demo', '--force'], { cwd: dir })
-      if (initTdd.status !== 0 || !initTdd.stdout.includes('Living Visual Brief') || !initTdd.stdout.includes('file://')) {
-        return `init --kind tdd 未输出 Living Visual Brief htmlUri：status=${initTdd.status} out=${initTdd.stdout}`
+      if (initTdd.status !== 0 || !existsSync(join(dir, 'docs', 'TDD.md'))) {
+        return `init --kind tdd 未成功生成 docs/TDD.md：status=${initTdd.status} out=${initTdd.stdout}`
       }
 
       // 4. Case 4 approve nextStep 携带 --agent
@@ -314,7 +314,6 @@ export function registerDocGraphCases(cases) {
         '## 取舍',
         '',
         '- `no-tdd`: 最小单域示例',
-        '- `no-architecture-html`: 无离线地图',
         '',
       ].join('\n'),
       'README.md': '# Clean Demo\n\nSee [Guide](docs/guide.md#overview).\n',

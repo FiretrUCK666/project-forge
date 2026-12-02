@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { flushAndExit, parseStandardCli, writeCliOutput } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { CODE_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import {
@@ -45,8 +46,26 @@ const ALL_CATEGORIES = ['security', 'deadcode', 'tests', 'docs', 'hygiene', 'per
 const VALID_CATEGORIES = new Set(ALL_CATEGORIES)
 const SUBCOMMANDS = subcommandNamesFor('govern-audit')
 
-function printHelp() {
-  process.stdout.write([
+export const GOVERN_AUDIT_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'govern-audit',
+  scriptRel: 'kit/skills/dev-govern/scripts/govern-audit.mjs',
+  subcommands: SUBCOMMANDS,
+  allowPositionalWithoutSubcommand: true,
+  positionalDir: 'auto',
+  booleanFlags: [
+    'audit-only', 'plan-only', 'execute', 'reconcile', 'cluster',
+    'signals-only', 'loop', 'issues', 'apply-issues', 'apply-patches', 'write-todo', 'allow-main',
+    'strict', 'quiet', 'auto', 'allow-tier3-fallback', 'skip-govern', 'escalate',
+    'save-baseline', 'changed', 'all', 'all-docs',
+  ],
+  valueFlags: [
+    'scope', 'categories', 'commits', 'from', 'to', 'version', 'max-findings',
+    'category', 'pattern', 'rule', 'module', 'file', 'severity',
+    'source', 'message', 'title', 'note', 'task', 'reason',
+  ],
+  aliases: { rule: 'pattern', title: 'message' },
+  usageHint: `govern-audit.mjs [${SUBCOMMANDS.join('|')}] [dir]`,
+  helpLines: [
     '用法：node govern-audit.mjs [audit|reconcile|plan|issues|record|cluster|sample|retro|release-prep] [targetDir] [options]',
     '',
     'Subcommands & Modes:',
@@ -91,8 +110,11 @@ function printHelp() {
     '',
     'Record Options:',
     '  --pattern <key> --message <text> [--module <dir>] [--file <path>] [--category <cat>] [--severity <sev>] [--source <src>]',
-    '',
-  ].join('\n'))
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(GOVERN_AUDIT_COMMAND_SPEC))
 }
 
 function parseRawAgentsMeta(workRoot) {
@@ -200,24 +222,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
 
   let opts
   try {
-    const cli = parseStandardCli(argv, {
-      subcommands: SUBCOMMANDS,
-      allowPositionalWithoutSubcommand: true,
-      positionalDir: 'auto',
-      booleanFlags: [
-        'audit-only', 'plan-only', 'execute', 'reconcile', 'cluster',
-        'signals-only', 'loop', 'issues', 'apply-issues', 'apply-patches', 'write-todo', 'allow-main',
-        'strict', 'quiet', 'auto', 'allow-tier3-fallback', 'skip-govern', 'escalate',
-        'save-baseline', 'changed', 'all', 'all-docs',
-      ],
-      valueFlags: [
-        'scope', 'categories', 'commits', 'from', 'to', 'version', 'max-findings',
-        'category', 'pattern', 'rule', 'module', 'file', 'severity',
-        'source', 'message', 'title', 'note', 'task', 'reason',
-      ],
-      aliases: { rule: 'pattern', title: 'message' },
-      usageHint: `govern-audit.mjs [${SUBCOMMANDS.join('|')}] [dir]`,
-    })
+    const cli = parseStandardCli(argv, toParseStandardCliSchema(GOVERN_AUDIT_COMMAND_SPEC))
     opts = normalizeParsedArgs(cli)
     if (runtimeOpts && typeof runtimeOpts === 'object') {
       if (runtimeOpts._ghProbe !== undefined) opts._ghProbe = runtimeOpts._ghProbe

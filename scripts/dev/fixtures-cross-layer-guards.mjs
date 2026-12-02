@@ -22,7 +22,7 @@ import {
 } from './preflight-kernel-parity.mjs'
 
 export function registerCrossLayerGuardsCases(cases) {
-  cases.push(['跨层去重、visual-* 12 模块、docs/TDD.md <35KB 与 compose-agents 预警常量校验', async () => {
+  cases.push(['跨层去重、visual-* <=5 模块、docs/TDD.md <35KB 与 compose-agents 预警常量校验', async () => {
     const countL = (rel) => readFileSync(join(SKILL_ROOT, rel), 'utf8').split('\n').length
     const platformL = countL('scripts/lib/platform/index.mjs')
     const wsL = countL('scripts/lib/survey-workspace.mjs')
@@ -37,11 +37,14 @@ export function registerCrossLayerGuardsCases(cases) {
 
     const visualFiles = readdirSync(join(SKILL_ROOT, 'kit', 'skills', 'lib'))
       .filter((f) => f.startsWith('visual-') && f.endsWith('.mjs')).sort()
-    if (visualFiles.length !== 12) return `visual-*.mjs 数量应为 12，实际 ${visualFiles.length}: ${visualFiles.join(', ')}`
+    if (visualFiles.length > 5 || visualFiles.length === 0) return `visual-*.mjs 数量应为 1..5，实际 ${visualFiles.length}: ${visualFiles.join(', ')}`
+    let totalVisualLines = 0
     for (const vf of visualFiles) {
       const vl = countL(`kit/skills/lib/${vf}`)
+      totalVisualLines += vl
       if (vl >= 740) return `${vf} 行数超 740L 预算：${vl}`
     }
+    if (totalVisualLines > 1800) return `visual-*.mjs 总行数超 1800L 预算：${totalVisualLines}`
 
     const tddBytes = Buffer.byteLength(readFileSync(join(SKILL_ROOT, 'docs', 'TDD.md'), 'utf8'), 'utf8')
     if (tddBytes >= 35 * 1024) return `docs/TDD.md 超出 35KB 瘦身目标：${tddBytes}B`
@@ -274,8 +277,8 @@ export function registerCrossLayerGuardsCases(cases) {
     gitInit(dir, { branch: 'main', name: 'Dev', email: 'dev@vt.dev' })
     try {
       const syncRes = await runAbsAsync('kit/skills/dev-verify-tools/scripts/verify-tools.mjs', ['sync'], { cwd: dir })
-      if (syncRes.status !== 0 || !syncRes.stdout.includes('docs/architecture-map.html')) {
-        return `verify-tools sync 文本输出缺少 docs/architecture-map.html 路径：exit=${syncRes.status} out=${syncRes.stdout}`
+      if (syncRes.status !== 0 || !syncRes.stdout.includes('docs/feature-map.json') || syncRes.stdout.includes('docs/architecture-map.html')) {
+        return `verify-tools sync 文本输出应聚焦 feature-map.json 且不含 docs/architecture-map.html：exit=${syncRes.status} out=${syncRes.stdout}`
       }
       // 写入含 blindSpot（无 verificationTools 且无 testRefs）的 feature-map 验证 audit 非零退出
       writeFileSync(join(dir, 'docs', 'feature-map.json'), JSON.stringify({

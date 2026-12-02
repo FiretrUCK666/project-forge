@@ -17,6 +17,8 @@ export const KIT_SKILL_WARN_BYTES = 14 * 1024
 export const KIT_SKILL_MAX_BYTES = 16 * 1024
 /** 受管套件清单相对路径（全仓单源）。 */
 export const PF_MANIFEST_REL = '.agents/skills/.pf-manifest.json'
+/** 唯一机读功能地图相对路径（全仓单源）。 */
+export const FEATURE_MAP_REL = 'docs/feature-map.json'
 
 /** 由项目维护者按事实手填的区间 ID（不计入工具托管预算 `managedBytes`）。 */
 export const USER_FILL_REGION_IDS = Object.freeze(new Set([

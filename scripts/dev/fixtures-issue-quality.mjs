@@ -13,12 +13,12 @@ import { SKILL_ROOT, gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, tmpPr
 
 export function registerIssueQualityCases(cases) {
   cases.push(['C1：validateIssueBodyQuality 拦截 2 段空壳、空洞套话、空白占位与长度无关性（正反双向）', async () => {
-    const { validateIssueBodyQuality, ISSUE_QUALITY_RULES } = await import('../../kit/skills/lib/issue-quality.mjs')
+    const { validateIssueBodyQuality, ISSUE_QUALITY_RULES } = await import('../../kit/skills/lib/doc-snapshot.mjs')
     if (blockedExitOf('BLOCKED_ISSUE_QUALITY_INCOMPLETE') !== EXIT.FACT) {
       return `BLOCKED_ISSUE_QUALITY_INCOMPLETE 退出码档位应为 EXIT.FACT (3)，实为 ${blockedExitOf('BLOCKED_ISSUE_QUALITY_INCOMPLETE')}`
     }
-    if (!ISSUE_QUALITY_RULES || !Array.isArray(ISSUE_QUALITY_RULES.baselineItems) || ISSUE_QUALITY_RULES.baselineItems.length !== 5) {
-      return `ISSUE_QUALITY_RULES 应定义 5 项结构底线：${JSON.stringify(ISSUE_QUALITY_RULES)}`
+    if (!ISSUE_QUALITY_RULES || !Array.isArray(ISSUE_QUALITY_RULES.baselineItems) || ISSUE_QUALITY_RULES.baselineItems.length !== 2) {
+      return `ISSUE_QUALITY_RULES 应定义 2 项客观底线（nonEmpty, validDocRefs）：${JSON.stringify(ISSUE_QUALITY_RULES)}`
     }
 
     const dir = tmpProject({
@@ -29,52 +29,23 @@ export function registerIssueQualityCases(cases) {
       '.github/ISSUE_TEMPLATE/feature_request.md': readFileSync(join(SKILL_ROOT, '.github', 'ISSUE_TEMPLATE', 'feature_request.md'), 'utf8'),
     })
     try {
-      // 反例 1：2 段空壳（仅现状 + 验收）
+      // 正例 0：自然语言 2 段描述不再被官僚 5 段正则误拦
       const twoSec = validateIssueBodyQuality('## 现状\n登录有问题\n\n## 验收\n修复完成', { repoRoot: dir })
-      if (twoSec.ok || twoSec.code !== 'BLOCKED_ISSUE_QUALITY_INCOMPLETE' || twoSec.exitCode !== EXIT.FACT) {
-        return `2 段空壳未被 BLOCKED_ISSUE_QUALITY_INCOMPLETE (3) 拦截：${JSON.stringify(twoSec)}`
-      }
-      for (const req of ['impact', 'criteria', 'outOfScope']) {
-        if (!twoSec.missing.includes(req)) return `2 段空壳 missing 缺少 ${req}：${JSON.stringify(twoSec)}`
+      if (!twoSec.ok) {
+        return `自然语言 Issue 不应再被 5 段模板正则误拦：${JSON.stringify(twoSec)}`
       }
 
-      // 反例 2：长篇空洞套话（>500 字符但无真实技术锚点与结构底线）
-      const fluffBody = [
-        '## 背景与现象',
-        '当前系统需要全面优化、整体提升、改善性能、增强健壮性、优化体验、完善功能、确保稳定并做好测试。'.repeat(6),
-        '## 影响面与严重度',
-        '影响整体使用体验，建议合理规划、按需处理。',
-        '## 期望与方案',
-        '提升质量，保持正常运行。',
-        '## 验收标准',
-        '- [ ] C1: 体验更好，功能正常运行',
-        '## 不在本次范围',
-        '待补充',
-      ].join('\n\n')
-      const fluffRes = validateIssueBodyQuality(fluffBody, { repoRoot: dir })
-      if (fluffRes.ok || fluffRes.code !== 'BLOCKED_ISSUE_QUALITY_INCOMPLETE') {
-        return `长篇空洞套话未被拦截：${JSON.stringify(fluffRes)}`
+      // 反例 1：空白正文与纯占位文本必须拦截
+      const emptyRes = validateIssueBodyQuality('   \n  ', { repoRoot: dir })
+      if (emptyRes.ok || emptyRes.code !== 'BLOCKED_ISSUE_QUALITY_INCOMPLETE' || emptyRes.exitCode !== EXIT.FACT) {
+        return `空白正文未被 BLOCKED_ISSUE_QUALITY_INCOMPLETE (3) 拦截：${JSON.stringify(emptyRes)}`
       }
-
-      // 反例 3：空白占位与模板未填项
-      const stubBody = [
-        '## 实际发生什么',
-        '待补充',
-        '## 影响面与严重度',
-        '- 模块：TBD',
-        '## 怎么复现',
-        '1.\n2.\n3.',
-        '## 验收标准',
-        '- [ ] C1: ',
-        '## 不在本次范围',
-        '无',
-      ].join('\n\n')
-      const stubRes = validateIssueBodyQuality(stubBody, { repoRoot: dir })
+      const stubRes = validateIssueBodyQuality('待补充', { repoRoot: dir })
       if (stubRes.ok || stubRes.code !== 'BLOCKED_ISSUE_QUALITY_INCOMPLETE') {
-        return `空白占位未被拦截：${JSON.stringify(stubRes)}`
+        return `纯占位文本未被拦截：${JSON.stringify(stubRes)}`
       }
 
-      // 正例 1：精简短小但 5 项底线齐全的独立详单（证明无字数/字节死线）
+      // 正例 1：精简短小但信息完整的独立详单（证明无字数/字节死线）
       const conciseValid = [
         '## 背景与现象',
         '`kit/skills/lib/cli.mjs:1` 参数解析遗漏短参数边界校验。',
@@ -116,9 +87,6 @@ export function registerIssueQualityCases(cases) {
       if (/^1\.\s*$/m.test(hydMinimal) || /^- 操作系统与版本：\s*$/m.test(hydMinimal) || /^- \[ \] C1:\s*$/m.test(hydMinimal)) {
         return `hydrateIssueBody 残留空白占位行：\n${hydMinimal}`
       }
-      if (validateIssueBodyQuality(hydMinimal, { repoRoot: dir }).ok) {
-        return `缺影响面/验收标准/Out of Scope 的水合结果不应通过质量门禁：\n${hydMinimal}`
-      }
 
       // 纯 HTML 注释模板保底保留 rawBody
       const commentDir = tmpProject({
@@ -140,7 +108,7 @@ export function registerIssueQualityCases(cases) {
   }])
 
   cases.push(['C1/C3：validateIssueBodyQuality 与 flow issue create 绑定真实 SPEC/Todo 免抄全文并阻断伪造路径（正反双向）', async () => {
-    const { validateIssueBodyQuality } = await import('../../kit/skills/lib/issue-quality.mjs')
+    const { validateIssueBodyQuality } = await import('../../kit/skills/lib/doc-snapshot.mjs')
     const dir = tmpProject({
       '.gitignore': '.worktrees/\n',
       'AGENTS.md': '# demo\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: none\nmerge-gate: exit 0\n```\n',
@@ -261,7 +229,7 @@ export function registerIssueQualityCases(cases) {
   }])
 
   cases.push(['C2/C3：escalation 富证据建单、govern-audit issues 与全托管入口统一拦截（正反双向）', async () => {
-    const { validateIssueBodyQuality } = await import('../../kit/skills/lib/issue-quality.mjs')
+    const { validateIssueBodyQuality } = await import('../../kit/skills/lib/doc-snapshot.mjs')
     const dir = tmpProject({
       '.gitignore': '.worktrees/\n',
       'AGENTS.md': '# demo\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: none\nmerge-gate: exit 0\n```\n',
@@ -336,33 +304,33 @@ export function registerIssueQualityCases(cases) {
         backend: spyBackend,
         repoRoot: dir,
         force: true,
-        item: { title: '空壳升级', body: '## 现状\n坏了\n\n## 验收\n修好' },
+        item: { title: '空壳升级', body: '待补充' },
       })
       if (escBlocked.ok !== false || escBlocked.code !== 'BLOCKED_ISSUE_QUALITY_INCOMPLETE' || escBlocked.exitCode !== EXIT.FACT || createCalls !== 0) {
-        return `escalateToBackend 未阻断低质量工单或仍调用了 createIssue：createCalls=${createCalls}, res=${JSON.stringify(escBlocked)}`
+        return `escalateToBackend 未阻断空壳占位工单或仍调用了 createIssue：createCalls=${createCalls}, res=${JSON.stringify(escBlocked)}`
       }
 
-      // 反例 2：applyIssuesToBackend 拦截低质量工单并返回 BLOCKED_ISSUE_QUALITY_INCOMPLETE + exitCode 3
+      // 反例 2：applyIssuesToBackend 拦截占位工单并返回 BLOCKED_ISSUE_QUALITY_INCOMPLETE + exitCode 3
       const applyBlocked = await applyIssuesToBackend(dir, [{ title: '空壳批量', body: '待补充' }])
       if (applyBlocked.code !== 'BLOCKED_ISSUE_QUALITY_INCOMPLETE' || applyBlocked.exitCode !== EXIT.FACT) {
         return `applyIssuesToBackend 未返回 BLOCKED_ISSUE_QUALITY_INCOMPLETE (3)：${JSON.stringify(applyBlocked)}`
       }
 
-      // 反例 3：flow issue create 拦截低质量正文（exit 3）
+      // 反例 3：flow issue create 拦截伪造文档引用或占位正文（exit 3）
       const flowBadCreate = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [
-        'issue', 'create', '--title', '坏工单', '--body', '## 现状\n坏了\n\n## 验收\n修好', '--json',
+        'issue', 'create', '--title', '坏工单', '--body', '待补充', '--json',
       ], { cwd: dir })
       if (flowBadCreate.status !== EXIT.FACT || !`${flowBadCreate.stdout}\n${flowBadCreate.stderr}`.includes('BLOCKED_ISSUE_QUALITY_INCOMPLETE')) {
-        return `flow issue create 未拦截 2 段空壳：status=${flowBadCreate.status}, out=${flowBadCreate.stdout}, err=${flowBadCreate.stderr}`
+        return `flow issue create 未拦截占位正文：status=${flowBadCreate.status}, out=${flowBadCreate.stdout}, err=${flowBadCreate.stderr}`
       }
 
-      // 反例 4：flow start --create-issue 无设计文档直接裸建单被质量门禁拦截（exit 3）
+      // 反例 4：flow start --create-issue 传空白/伪造文档引用被质量门禁拦截（exit 3）
       const startBadCreate = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [
         'start', '--task', 'bad-iss', '--slug', 'bad-iss', '--case', '3', '--create-issue',
-        '--title', '坏启动单', '--allow-plan-bootstrap', '--json',
+        '--title', '坏启动单', '--body', '详见 docs/specs/nonexistent-spec.md', '--allow-plan-bootstrap', '--json',
       ], { cwd: dir })
       if (startBadCreate.status !== EXIT.FACT || !`${startBadCreate.stdout}\n${startBadCreate.stderr}`.includes('BLOCKED_ISSUE_QUALITY_INCOMPLETE')) {
-        return `flow start --create-issue 未拦截裸建单：status=${startBadCreate.status}, out=${startBadCreate.stdout}, err=${startBadCreate.stderr}`
+        return `flow start --create-issue 未拦截伪造文档引用：status=${startBadCreate.status}, out=${startBadCreate.stdout}, err=${startBadCreate.stderr}`
       }
 
       return true

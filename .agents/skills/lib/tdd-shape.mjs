@@ -177,7 +177,7 @@ export function detectTddShapes(facts = {}) {
   return { enabled, reasons }
 }
 
-import { FORM_INDEPENDENT_CORE } from './doc-requirements.mjs'
+import { FORM_INDEPENDENT_CORE } from './doc-frontmatter.mjs'
 
 /**
  * 把形状开关翻成「模板里该删哪几节」。

@@ -520,6 +520,8 @@ export function validateGeneratedTestQuality(relPath, content) {
 
   if (!hasBehavioralAssertion(codeOnly, { ext })) {
     violations.push({ code: 'ZERO_ASSERTION_TEST', message: `生成的测试缺少真实行为断言（assert/expect）：${rel}` })
+  } else if (isHollowExistenceTest(codeOnly)) {
+    violations.push({ code: 'HOLLOW_EXISTENCE_TEST', message: `测试仅检查文件存在性/非空或导出类型（existsSync/typeof），缺少真实业务行为断言：${rel}` })
   }
   const mockCount = (codeOnly.match(MOCK_SETUP_RE) ?? []).length
   const hasSpyAssert = MOCK_SPY_ASSERT_RE.test(codeOnly)
@@ -549,140 +551,14 @@ export function validateGeneratedTestQuality(relPath, content) {
   return { ok: violations.length === 0, violations }
 }
 
-/** 按目标仓技术栈惯例生成原生集成/回归/E2E/性能测试代码（自带真实行为断言）。 */
-export function renderNativeTestContent(repoRoot, candidate, stack) {
-  const relTest = candidate.plannedTestFile
-  const modRel = candidate.targetModule
-  const testDir = posix.dirname(relTest)
-  const importRel = modRel ? posix.relative(testDir, modRel) : null
-  const normImport = importRel ? (importRel.startsWith('.') ? importRel : `./${importRel}`) : null
-  const label = String(candidate.topic || candidate.featureId || 'regression-flow').replace(/['"`\\]/g, '')
+const HOLLOW_ASSERT_LINE_RE = /^\s*(?:assert(?:\.[a-zA-Z]+)?|expect|self\.assert\w+|assert!?)\s*\(/
+const HOLLOW_ONLY_CUE_RE = /(?:existsSync|readFileSync\([^)]*\)|\.trim\(\)\.length|typeof\s+\w+(?:\[[^\]]+\])?\s*===\s*['"](?:object|function)['"]|typeof\s+\w+|Array\.isArray\s*\(\s*exportedKeys\s*\)|\.exists\(\)|os\.Getwd\(\)|toBeGreaterThan\(\s*0\s*\))/
 
-  if (stack === 'python') {
-    return [
-      'import pathlib',
-      'import unittest',
-      '',
-      'class GeneratedIterationTest(unittest.TestCase):',
-      `    def test_${slugTestToken(label).replace(/-/g, '_')}_contract(self):`,
-      `        root = pathlib.Path(__file__).resolve().parents[${testDir.split('/').filter(Boolean).length}]`,
-      modRel ? `        target = root / "${modRel}"` : '        target = root',
-      '        self.assertTrue(target.exists(), f"missing target: {target}")',
-      modRel ? '        content = target.read_text(encoding="utf-8")' : '        content = str(target)',
-      '        self.assertGreater(len(content.strip()), 0)',
-      '',
-      'if __name__ == "__main__":',
-      '    unittest.main()',
-      '',
-    ].join('\n')
-  }
-  if (stack === 'go') {
-    const pkgName = slugTestToken(posix.basename(testDir)).replace(/-/g, '_') || 'integration'
-    return [
-      `package ${pkgName}`,
-      '',
-      'import (',
-      '\t"os"',
-      '\t"testing"',
-      ')',
-      '',
-      `func Test${slugTestToken(label).replace(/(?:^|-)([a-z0-9])/g, (_, c) => c.toUpperCase())}Contract(t *testing.T) {`,
-      '\twd, err := os.Getwd()',
-      '\tif err != nil || wd == "" { t.Fatalf("expected valid working directory, got err=%v", err) }',
-      '}',
-      '',
-    ].join('\n')
-  }
-  if (stack === 'rust') {
-    return [
-      'use std::path::Path;',
-      '',
-      '#[test]',
-      `fn ${slugTestToken(label).replace(/-/g, '_')}_contract() {`,
-      modRel ? `    let p = Path::new("${modRel}");` : '    let p = Path::new("Cargo.toml");',
-      '    assert!(p.exists(), "expected target path to exist: {:?}", p);',
-      '}',
-      '',
-    ].join('\n')
-  }
-  const canImportModule = Boolean(normImport && /\.(?:mjs|js|cjs)$/.test(modRel) && existsSync(join(repoRoot, modRel)))
-  if (canImportModule) {
-    return [
-      "import assert from 'node:assert/strict'",
-      "import test from 'node:test'",
-      `import * as targetMod from '${normImport}'`,
-      '',
-      `test('${label} (${candidate.tier}): module loads and exposes expected exports', async () => {`,
-      "  assert.equal(typeof targetMod, 'object')",
-      '  const exportedKeys = Object.keys(targetMod)',
-      "  assert.ok(Array.isArray(exportedKeys), 'exported keys should be inspectable')",
-      "  for (const fnName of exportedKeys.filter((k) => typeof targetMod[k] === 'function')) {",
-      "    assert.equal(typeof targetMod[fnName], 'function')",
-      '  }',
-      '})',
-      '',
-    ].join('\n')
-  }
-  const depthUp = testDir.split('/').filter(Boolean).map(() => '..').join('/') || '.'
-  const isTsTarget = /\.(?:ts|tsx|mts|cts)$/i.test(relTest)
-  if (isTsTarget) {
-    const targetRel = modRel ?? 'README.md'
-    const nodeRunner = detectNodeTestRunner(repoRoot)
-    if (nodeRunner === 'vitest' || nodeRunner === 'jest') {
-      const lines = [
-        "import { existsSync, readFileSync } from 'node:fs'",
-        "import { join, resolve } from 'node:path'",
-      ]
-      if (nodeRunner === 'vitest') lines.push("import { expect, test } from 'vitest'")
-      lines.push(
-        '',
-        `const REPO_ROOT: string = existsSync(join(process.cwd(), '${targetRel}'))`,
-        '  ? process.cwd()',
-        `  : resolve(process.cwd(), '${depthUp}')`,
-        '',
-        `test('${label} (${candidate.tier}): target surface exists and stays non-empty', (): void => {`,
-        `  const targetAbs: string = join(REPO_ROOT, '${targetRel}')`,
-        '  expect(existsSync(targetAbs)).toBe(true)',
-        "  const text: string = readFileSync(targetAbs, 'utf8')",
-        '  expect(text.trim().length).toBeGreaterThan(0)',
-        '})',
-        '',
-      )
-      return lines.join('\n')
-    }
-    return [
-      "import * as assert from 'node:assert/strict'",
-      "import { existsSync, readFileSync } from 'node:fs'",
-      "import { dirname, join, resolve } from 'node:path'",
-      "import { test } from 'node:test'",
-      "import { fileURLToPath } from 'node:url'",
-      '',
-      `const REPO_ROOT: string = resolve(dirname(fileURLToPath(import.meta.url)), '${depthUp}')`,
-      '',
-      `test('${label} (${candidate.tier}): target surface exists and stays non-empty', (): void => {`,
-      `  const targetAbs: string = join(REPO_ROOT, '${targetRel}')`,
-      '  assert.equal(existsSync(targetAbs), true, `target file missing: ${targetAbs}`)',
-      "  const text: string = readFileSync(targetAbs, 'utf8')",
-      "  assert.ok(text.trim().length > 0, 'target file must not be empty')",
-      '})',
-      '',
-    ].join('\n')
-  }
-  return [
-    "import assert from 'node:assert/strict'",
-    "import { existsSync, readFileSync } from 'node:fs'",
-    "import { dirname, join, resolve } from 'node:path'",
-    "import test from 'node:test'",
-    "import { fileURLToPath } from 'node:url'",
-    '',
-    `const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '${depthUp}')`,
-    '',
-    `test('${label} (${candidate.tier}): target surface exists and stays non-empty', () => {`,
-    `  const targetAbs = join(REPO_ROOT, '${modRel ?? 'README.md'}')`,
-    '  assert.equal(existsSync(targetAbs), true, `target file missing: ${targetAbs}`)',
-    "  const text = readFileSync(targetAbs, 'utf8')",
-    "  assert.ok(text.trim().length > 0, 'target file must not be empty')",
-    '})',
-    '',
-  ].join('\n')
+function isHollowExistenceTest(codeOnly) {
+  const assertLines = String(codeOnly ?? '').split('\n').filter((l) => HOLLOW_ASSERT_LINE_RE.test(l))
+  if (assertLines.length === 0) return false
+  const hasRealBehaviorCue = /(?:spawnSync|execFileSync|execSafe|fetch\(|createServer|runCli|evaluate|parse|build|resolve|compute|validate|handle|render|upsert|check|audit|plan|verify|merge|submit|finalize)\s*\(/.test(codeOnly)
+  if (hasRealBehaviorCue) return false
+  const hollowCount = assertLines.filter((l) => HOLLOW_ONLY_CUE_RE.test(l)).length
+  return hollowCount === assertLines.length
 }

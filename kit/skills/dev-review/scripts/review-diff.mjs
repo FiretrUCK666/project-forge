@@ -106,7 +106,7 @@ export async function resolveReviewWorktree(mainRoot, worktreeRoot, opts, task) 
 
 async function callReviewDepsHelper(fnName, mainRoot, reviewWtAbs, helperOpts = undefined) {
   const hereDir = dirname(fileURLToPath(import.meta.url))
-  const depsScript = join(hereDir, '..', '..', 'dev-flow', 'scripts', 'worktree-deps.mjs')
+  const depsScript = join(hereDir, '..', '..', 'lib', 'worktree-deps.mjs')
   if (!existsSync(depsScript)) return { mode: 'skipped', reason: 'dev-flow-absent' }
   try {
     const mod = await import(pathToFileURL(depsScript).href)

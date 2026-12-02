@@ -1,24 +1,20 @@
 /**
- * verify-tools-render.mjs —— 从 `verify-tools.mjs` 抽离的 `sync` 与 `render` 子命令处理器。
+ * verify-tools-render.mjs —— `verify-tools.mjs` 的 `sync` 与 `render` 子命令处理器。
  *
- * 接通 Wave 1 增量静态分析与 3 层 10 类图表证据抽取，并支持可选 `--telemetry-spans <path>`
- * 载入真实实测耗时 JSON 以按需激活 Tier 3 `waterfall`。
+ * `sync` 仅维护 `docs/feature-map.json`；`render` 消费单向只读 `VisualViewModel v1`
+ * 按需仓外输出单文件离线 HTML（零仓内 HTML 入库）。
  */
 
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 
-import {
-  ARCHITECTURE_MAP_REL,
-  renderArchitectureMapAsync,
-  verifyArchitectureMapSync,
-} from '../../lib/architecture-map.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import {
   FEATURE_MAP_REL, prefillFeatureMapFromRepoMap, pruneDanglingFeatureDependsOn, writeFeatureMap,
 } from '../../lib/feature-map.mjs'
 import { gitRun, posixPath, readJsonSafe } from '../../lib/git.mjs'
 import { emitShowUserNotice, formatShowUserNotice } from '../../lib/visual-brief-store.mjs'
+import { renderOutOfRepoArchitectureView } from '../../lib/visual-viewmodel.mjs'
 import { generateRepoMap } from '../../dev-explore/scripts/repo-map.mjs'
 import { guardExistingFeatureMapForWrite } from './verify-tools-audit.mjs'
 
@@ -47,14 +43,13 @@ export async function handleSync(opts, roots) {
     const guard = guardExistingFeatureMapForWrite(workRoot, opts)
     if (!guard.ok) return { exitCode: guard.exitCode, ok: false, code: 'BLOCKED_CORRUPT_FEATURE_MAP' }
   }
-  const map = await generateRepoMap(workRoot, { writeFeatureMap: !opts['dry-run'], renderArchitectureMap: false })
+  const map = await generateRepoMap(workRoot, { writeFeatureMap: !opts['dry-run'] })
   const rawRes = map.featureMapSync ?? prefillFeatureMapFromRepoMap(workRoot, map, { write: !opts['dry-run'] })
   const cleanedMap = pruneDanglingFeatureDependsOn(rawRes.featureMap)
   if (!opts['dry-run'] && JSON.stringify(cleanedMap) !== JSON.stringify(rawRes.featureMap)) {
     writeFeatureMap(workRoot, cleanedMap)
   }
   const res = { ...rawRes, featureMap: cleanedMap }
-  const archRes = !opts['dry-run'] ? await renderArchitectureMapAsync(workRoot) : null
   const payload = {
     ok: true,
     action: opts['dry-run'] ? 'sync-dry-run' : 'synced',
@@ -65,85 +60,55 @@ export async function handleSync(opts, roots) {
     addedFeatures: res.addedFeatures,
     updatedFeatures: res.updatedFeatures,
     featureMap: res.featureMap,
-    ...(archRes ? { architectureMap: { relPath: archRes.relPath, written: archRes.written, optedOut: Boolean(archRes.optedOut), bytes: archRes.bytes ?? 0 } } : {}),
   }
-  const outLines = [
+  emitRenderOut(opts, payload, [
     `[verify-tools sync] ${FEATURE_MAP_REL}: features=${payload.featureCount} (added=${res.addedFeatures}, updated=${res.updatedFeatures}, written=${res.written})`,
-  ]
-  if (archRes) {
-    outLines.push(archRes.optedOut
-      ? `[verify-tools sync] ${archRes.relPath || ARCHITECTURE_MAP_REL}: opted-out (no-architecture-html)`
-      : `[verify-tools sync] ${archRes.relPath || ARCHITECTURE_MAP_REL}: written=${Boolean(archRes.written)} (${archRes.bytes ?? 0} bytes)`)
-  }
-  emitRenderOut(opts, payload, outLines)
+  ])
   return { exitCode: EXIT.OK, ...payload }
 }
 
-function loadTelemetrySpans(workRoot, rawPath) {
+function validateOptionalTelemetrySpans(workRoot, rawPath) {
   const p = String(rawPath ?? '').trim()
-  if (!p) return { ok: true, spans: null }
+  if (!p) return { ok: true }
   const abs = isAbsolute(p) ? p : resolve(workRoot, p)
   if (!existsSync(abs)) {
-    return {
-      ok: false,
-      exitCode: EXIT.ACTION,
-      code: 'FILE_NOT_FOUND',
-      message: `找不到 --telemetry-spans 文件：${p}`,
-    }
+    return { ok: false, exitCode: EXIT.ACTION, code: 'FILE_NOT_FOUND', message: `找不到 --telemetry-spans 文件：${p}` }
   }
   const parsed = readJsonSafe(abs, 8 * 1024 * 1024)
-  if (!parsed) {
-    return {
-      ok: false,
-      exitCode: EXIT.USAGE,
-      code: 'INVALID_FACT_FORMAT',
-      message: `--telemetry-spans 不是合法 JSON：${p}`,
-    }
+  if (!parsed || (!Array.isArray(parsed) && !Array.isArray(parsed.spans))) {
+    return { ok: false, exitCode: EXIT.USAGE, code: 'INVALID_FACT_FORMAT', message: `--telemetry-spans 不是合法 JSON span 列表：${p}` }
   }
-  const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.spans) ? parsed.spans : null)
-  if (!list) {
-    return {
-      ok: false,
-      exitCode: EXIT.USAGE,
-      code: 'INVALID_FACT_FORMAT',
-      message: `--telemetry-spans 须为 span 数组或包含 spans 数组的对象：${p}`,
-    }
-  }
-  return { ok: true, spans: list }
+  return { ok: true }
 }
 
 export async function handleRender(opts, roots) {
   const workRoot = roots.workTreeRoot
-  const outRel = typeof opts.out === 'string' && opts.out.trim() ? opts.out.trim() : ARCHITECTURE_MAP_REL
-  if (opts.check) {
-    const checkRes = verifyArchitectureMapSync(workRoot, { outRel })
-    emitRenderOut(opts, checkRes, [
-      checkRes.ok
-        ? `[verify-tools render --check] OK (${checkRes.reason}): ${checkRes.relPath}`
-        : `[verify-tools render --check] DRIFT (${checkRes.code}): ${checkRes.message}`,
-    ])
-    return { exitCode: checkRes.ok ? EXIT.OK : (checkRes.exitCode ?? EXIT.FACT), ...checkRes }
+  const mainRoot = roots.mainRoot ?? workRoot
+  const spansChk = validateOptionalTelemetrySpans(workRoot, opts['telemetry-spans'])
+  if (!spansChk.ok) {
+    emitRenderOut(opts, spansChk, [`[verify-tools render] FAILED (${spansChk.code}): ${spansChk.message}`])
+    process.stderr.write(`${spansChk.code}: ${spansChk.message}\n`)
+    return { exitCode: spansChk.exitCode, ...spansChk }
   }
 
-  const loadedSpans = loadTelemetrySpans(workRoot, opts['telemetry-spans'])
-  if (!loadedSpans.ok) {
-    emitRenderOut(opts, loadedSpans, [`[verify-tools render] FAILED (${loadedSpans.code}): ${loadedSpans.message}`])
-    process.stderr.write(`${loadedSpans.code}: ${loadedSpans.message}\n`)
-    return { exitCode: loadedSpans.exitCode, ...loadedSpans }
-  }
-
-  const res = await renderArchitectureMapAsync(workRoot, {
-    outRel,
-    write: true,
-    telemetrySpans: loadedSpans.spans,
+  const explicitOut = typeof opts.out === 'string' && opts.out.trim() ? opts.out.trim() : null
+  const res = renderOutOfRepoArchitectureView(workRoot, {
+    mainRoot,
+    outPath: explicitOut,
+    write: !opts.check,
   })
-  const showUserNotice = res.ok && !res.optedOut ? formatShowUserNotice({ stage: 'render', archMap: res }) : null
+  if (!res.ok) {
+    emitRenderOut(opts, res, [`[verify-tools render] FAILED: ${res.message}`])
+    return { exitCode: EXIT.FACT, ...res }
+  }
+
+  const showUserNotice = !opts.check ? formatShowUserNotice({ stage: 'render', visual: res }) : null
   const outPayload = showUserNotice ? { ...res, showUserNotice } : res
   emitRenderOut(opts, outPayload, [
-    res.ok
-      ? `[verify-tools render] ${res.optedOut ? 'opted-out (no-architecture-html)' : `${res.relPath} (${res.bytes} bytes, written=${res.written}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',') || 'architecture'})`}`
-      : `[verify-tools render] FAILED: ${res.message}`,
+    opts.check
+      ? `[verify-tools render --check] OK (VisualViewModel v${res.schemaVersion}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',')})`
+      : `[verify-tools render] ${res.outPath} (${res.bytes} bytes, written=${res.written}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',')})`,
   ])
   if (showUserNotice) emitShowUserNotice(showUserNotice, { json: Boolean(opts.json) })
-  return { exitCode: res.ok ? EXIT.OK : (res.exitCode ?? EXIT.FACT), ...outPayload }
+  return { exitCode: EXIT.OK, ...outPayload }
 }

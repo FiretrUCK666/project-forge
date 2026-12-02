@@ -10,10 +10,10 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, posix } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { discoverContextDocs } from '../../lib/doc-locator.mjs'
 import { BROAD_CODE_EXT_RE, DOC_OR_DATA_EXT_RE, SCRIPT_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { FEATURE_MAP_REL, isNonFeatureArtifactPath, prefillFeatureMapFromRepoMap } from '../../lib/feature-map.mjs'
-import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import {
   gitLsFilesTextAndCode, gitRun, isMainModule, posixPath, readJsonSafe, readTextSafe, resolveRepoRoots,
 } from '../../lib/git.mjs'
@@ -22,7 +22,6 @@ import { createExploredEvidence, resolveTaskContext, updateTaskLedger } from '..
 import { discoverWorkspacePackages, parseAgentsProfile } from '../../lib/profile.mjs'
 import { isSensitiveCredentialPath } from '../../lib/path-intent.mjs'
 import { recordTopicAnchors } from '../../lib/session-state.mjs'
-import { refreshVisualBriefForTopic } from '../../lib/visual-brief.mjs'
 import { TEST_FILE_RE, isTestOrFixtureFile } from '../../lib/static-gates.mjs'
 import { extractSymbols, summarizeSymbolCoverage } from '../../lib/symbol-index.mjs'
 import { isNonRuntimeArtifactPath, isToolOwnedPath } from '../../lib/tool-owned.mjs'
@@ -418,13 +417,11 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
     featureClusterQuota: { value: featureClusterQuota, enumerable: false, configurable: true },
   })
   const fmSync = prefillFeatureMapFromRepoMap(root, map, { write: Boolean(writeFeatureMap), topology: featureTopology })
-  const archSync = (writeFeatureMap && renderArchitectureMap) ? await renderArchitectureMapAsync(root) : null
   const result = {
     ...map,
     featureMapPath: FEATURE_MAP_REL,
     featureMapExists: existsSync(join(root, FEATURE_MAP_REL)),
     featureMapWritten: fmSync.written,
-    ...(archSync?.written ? { architectureMapPath: archSync.relPath, architectureMapWritten: true } : {}),
   }
   Object.defineProperties(result, {
     featureMapIndex: {
@@ -456,8 +453,14 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
   return result
 }
 
-function printHelp() {
-  process.stdout.write([
+export const REPO_MAP_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'repo-map',
+  scriptRel: 'kit/skills/dev-explore/scripts/repo-map.mjs',
+  positionalDir: 'first',
+  booleanFlags: ['write-feature-map'],
+  valueFlags: ['focus', 'task', 'tier', 'by', 'topic'],
+  usageHint: 'node .agents/skills/dev-explore/scripts/repo-map.mjs [targetDir] [--focus <subdir>] [--task <id>] [--write-feature-map] [--json]',
+  helpLines: [
     '用法：node .agents/skills/dev-explore/scripts/repo-map.mjs [targetDir] [选项]',
     '',
     '选项：',
@@ -473,18 +476,17 @@ function printHelp() {
     '',
     '无深度限制枚举全仓文本源码与多生态包清单（git ls-files -z + 4KB NUL 探测），',
     '输出入口、Dev Profile 命令、带 working-directory 的 CI 步骤、可复用模块、文档索引与 Feature Map。',
-  ].join('\n') + '\n')
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(REPO_MAP_COMMAND_SPEC))
 }
 
 async function main(argv) {
   let cli
   try {
-    cli = parseStandardCli(argv, {
-      positionalDir: 'first',
-      booleanFlags: ['write-feature-map'],
-      valueFlags: ['focus', 'task', 'tier', 'by', 'topic'],
-      usageHint: 'node .agents/skills/dev-explore/scripts/repo-map.mjs [targetDir] [--focus <subdir>] [--task <id>] [--write-feature-map] [--json]',
-    })
+    cli = parseStandardCli(argv, toParseStandardCliSchema(REPO_MAP_COMMAND_SPEC))
   } catch (err) {
     process.stderr.write(`${err.message}\n`)
     return 2
@@ -520,7 +522,6 @@ async function main(argv) {
       const verifiedAnchors = [...new Set(candidates)].filter((p) => !isSensitiveCredentialPath(p) && existsSync(join(map.root, p))).slice(0, 12)
       if (verifiedAnchors.length > 0) {
         recordTopicAnchors(roots.mainRoot, { topic: cli.opts.topic, anchors: verifiedAnchors })
-        try { refreshVisualBriefForTopic({ mainRoot: roots.mainRoot, workRoot: map.root, topicId: cli.opts.topic, anchors: verifiedAnchors }) } catch { /* non-fatal */ }
       }
     }
     if (cli.json) {

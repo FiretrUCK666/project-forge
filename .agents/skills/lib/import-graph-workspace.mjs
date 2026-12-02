@@ -15,6 +15,7 @@ import { join, posix as pathPosix, relative } from 'node:path'
 
 import { isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 import { readJsoncSafe, shouldSkipSegment } from './profile-sniffer-packages.mjs'
+import { getTomlSectionField, getTomlString, parseTomlSections } from './toml-lite.mjs'
 
 const PKG_ROOT_MANIFESTS = new Set([
   'pom.xml',
@@ -64,34 +65,13 @@ function walkManifestAndTsconfigFiles(repoRoot) {
   return hits
 }
 
-function parseTomlSection(text, sectionHeader) {
-  const norm = String(text ?? '').replace(/\r\n/g, '\n')
-  const escaped = sectionHeader.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(`^\\s*\\[${escaped}\\]\\s*$`, 'm')
-  const m = re.exec(norm)
-  if (!m) return ''
-  const rest = norm.slice(m.index + m[0].length)
-  const next = /^\s*\[/m.exec(rest)
-  return next ? rest.slice(0, next.index) : rest
-}
-
-function parseTomlStringValue(body, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(`^\\s*${escaped}\\s*=\\s*["']([^"']+)["']`, 'm')
-  return re.exec(body)?.[1]?.trim() ?? null
-}
-
-function parseTomlStringArray(body, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(`^\\s*${escaped}\\s*=\\s*\\[([\\s\\S]*?)\\]`, 'm')
-  const m = re.exec(body)
-  if (!m) return []
-  const out = []
-  for (const sm of m[1].matchAll(/["']([^"']+)["']/g)) {
-    const v = posixPath(sm[1].trim()).replace(/^\.\//, '').replace(/\/+$/, '')
-    if (v) out.push(v)
-  }
-  return out
+function readTomlNormalizedStringArray(secs, sectionName, key) {
+  const raw = getTomlSectionField(secs, sectionName, key)
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((v) => typeof v === 'string')
+    .map((v) => posixPath(v.trim()).replace(/^\.\//, '').replace(/\/+$/, ''))
+    .filter(Boolean)
 }
 
 function expandSimpleDirGlob(repoRoot, pattern, knownDirs) {
@@ -128,16 +108,16 @@ function resolveRustCrates(repoRoot, cargoDirs) {
     const wsCargoPath = wsDirRel ? join(repoRoot, wsDirRel, 'Cargo.toml') : join(repoRoot, 'Cargo.toml')
     const wsCargoTxt = readTextSafe(wsCargoPath)
     if (!wsCargoTxt) continue
-    const wsSec = parseTomlSection(wsCargoTxt, 'workspace')
-    if (!wsSec) continue
-    const excludes = parseTomlStringArray(wsSec, 'exclude')
+    const wsSecs = parseTomlSections(wsCargoTxt)
+    if (!wsSecs.workspace) continue
+    const excludes = readTomlNormalizedStringArray(wsSecs, 'workspace', 'exclude')
     for (const exPat of excludes) {
       const joinedEx = joinRel(wsDirRel, exPat)
       for (const expanded of expandSimpleDirGlob(repoRoot, joinedEx, uniqueCargoDirs)) {
         excludedDirs.add(expanded)
       }
     }
-    const members = parseTomlStringArray(wsSec, 'members')
+    const members = readTomlNormalizedStringArray(wsSecs, 'workspace', 'members')
     for (const pat of members) {
       const joinedPat = joinRel(wsDirRel, pat)
       for (const expanded of expandSimpleDirGlob(repoRoot, joinedPat, uniqueCargoDirs)) {
@@ -155,11 +135,10 @@ function resolveRustCrates(repoRoot, cargoDirs) {
     const cargoPath = dirRel ? join(repoRoot, dirRel, 'Cargo.toml') : join(repoRoot, 'Cargo.toml')
     const txt = readTextSafe(cargoPath)
     if (!txt) continue
-    const pkgSec = parseTomlSection(txt, 'package')
-    const pkgName = parseTomlStringValue(pkgSec, 'name')
+    const secs = parseTomlSections(txt)
+    const pkgName = getTomlString(secs, 'package', 'name')
     if (!pkgName) continue
-    const libSec = parseTomlSection(txt, 'lib')
-    const explicitLibPath = parseTomlStringValue(libSec, 'path')
+    const explicitLibPath = getTomlString(secs, 'lib', 'path')
     const libRel = explicitLibPath ? joinRel(dirRel, explicitLibPath) : joinRel(dirRel, 'src/lib.rs')
     const srcDir = explicitLibPath
       ? (pathPosix.dirname(libRel) === '.' ? '' : pathPosix.dirname(libRel))

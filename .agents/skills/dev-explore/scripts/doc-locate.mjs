@@ -9,16 +9,26 @@
  */
 
 import { flushAndExit, parseStandardCli } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import {
   VALID_LOCATE_KINDS, VALID_LOCATE_SCOPES, formatLocateText, listIndexableDocs, locateDocuments,
 } from '../../lib/doc-locator.mjs'
 import { isMainModule, posixPath, resolveRepoRoots } from '../../lib/git.mjs'
 import { isSensitiveCredentialPath } from '../../lib/path-intent.mjs'
 import { recordTopicAnchors } from '../../lib/session-state.mjs'
-import { refreshVisualBriefForTopic } from '../../lib/visual-brief.mjs'
 
-function printHelp() {
-  process.stdout.write([
+export const DOC_LOCATE_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'doc-locate',
+  scriptRel: 'kit/skills/dev-explore/scripts/doc-locate.mjs',
+  positionalDir: 'auto',
+  booleanFlags: ['list'],
+  valueFlags: [
+    'file', 'query', 'symbol', 'section', 'kind', 'scope',
+    'limit', 'max-slices', 'worktree', 'budget-lines', 'topic',
+  ],
+  aliases: { 'max-slices': 'limit' },
+  usageHint: 'node .agents/skills/dev-explore/scripts/doc-locate.mjs --query "<关键词>" [--json]',
+  helpLines: [
     '用法：node .agents/skills/dev-explore/scripts/doc-locate.mjs [targetDir] [选项]',
     '',
     '选项：',
@@ -38,24 +48,17 @@ function printHelp() {
     '  --help                 显示帮助',
     '',
     '承诺：严格只读，全程零文件写入、零原文件修改、零临时索引残留。',
-  ].join('\n') + '\n')
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(DOC_LOCATE_COMMAND_SPEC))
 }
 
 export async function runCli(argv = []) {
   let cli
   try {
-    cli = parseStandardCli(argv, {
-      positionalDir: 'auto',
-      booleanFlags: ['list'],
-      valueFlags: [
-        'file', 'query', 'symbol', 'section', 'kind', 'scope',
-        'limit', 'max-slices', 'worktree', 'budget-lines', 'topic',
-      ],
-      aliases: {
-        'max-slices': 'limit',
-      },
-      usageHint: 'node .agents/skills/dev-explore/scripts/doc-locate.mjs --query "<关键词>" [--json]',
-    })
+    cli = parseStandardCli(argv, toParseStandardCliSchema(DOC_LOCATE_COMMAND_SPEC))
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`)
     return 2
@@ -80,7 +83,6 @@ export async function runCli(argv = []) {
           const anchors = (listRes.files ?? []).slice(0, 12).map((f) => posixPath(f.file)).filter((p) => p && !isSensitiveCredentialPath(p))
           if (anchors.length > 0) {
             recordTopicAnchors(roots.mainRoot, { topic: cli.opts.topic, anchors })
-            refreshVisualBriefForTopic({ mainRoot: roots.mainRoot, workRoot: roots.workTreeRoot ?? repoRoot, topicId: cli.opts.topic, anchors })
           }
         } catch { /* non-fatal on read-only repo */ }
       }
@@ -112,7 +114,6 @@ export async function runCli(argv = []) {
           ...((result.matches ?? []).map((m) => m?.relPath ?? m?.file).filter(Boolean)),
         ].map((p) => posixPath(p)))]
         if (anchors.length > 0) recordTopicAnchors(roots.mainRoot, { topic: cli.opts.topic, anchors })
-        if (anchors.length > 0) refreshVisualBriefForTopic({ mainRoot: roots.mainRoot, workRoot: roots.workTreeRoot ?? repoRoot, topicId: cli.opts.topic, anchors })
       } catch { /* non-fatal on read-only repo */ }
     }
 

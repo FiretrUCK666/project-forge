@@ -2,7 +2,7 @@
  * survey-workspace.mjs —— 版本控制、工作区扫描、文档/工作流/设计体系与套件清单探测。
  */
 
-import { countLinesFast } from '../../kit/skills/lib/static-gates.mjs'
+import { countLinesFast } from '../../kit/skills/lib/git-core.mjs'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFile, realpathSync, stat } from 'node:fs'
 import { homedir } from 'node:os'

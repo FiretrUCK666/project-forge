@@ -10,7 +10,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { EXIT } from '../../kit/skills/lib/exit-codes.mjs'
-import { ARCHITECTURE_MAP_REL, renderArchitectureMapFromRepo } from '../../kit/skills/lib/architecture-map.mjs'
 import { resolveRepoRoots } from '../../kit/skills/lib/git.mjs'
 import { checkAuthorIsNotImplementer } from '../../kit/skills/lib/harness-context.mjs'
 import { collectImplementerHistory, ensureReviewToken, readTaskLedger, updateTaskLedger } from '../../kit/skills/lib/ledger.mjs'
@@ -398,8 +397,8 @@ export function registerSandboxDualLoopCases(cases) {
       if (ghB.createCalls !== 1 || lB.linkedIssues.length !== 1 || lB.caseType !== 3 || !lB.claimedAt || !lB.explored?.at) {
         return `场景 (b) 应自动建 1 单并衔接 Case 3 claimedAt/explored：calls=${ghB.createCalls} ledger=${JSON.stringify({ linkedIssues: lB.linkedIssues, caseType: lB.caseType, claimedAt: lB.claimedAt, explored: lB.explored })}`
       }
-      if (!proB.stdout.includes('doc-plan.mjs') || !proB.stdout.includes('--issue')) {
-        return `Case 3 promote 应输出复用单一 Issue 的非实施者 Todo 下一步指引：\n${proB.stdout}`
+      if (!proB.stdout.includes('finalize --task sb-b')) {
+        return `Case 3 promote 应直接衔接外环 finalize（不再强制事后补 Todo）：\n${proB.stdout}`
       }
       const sepOk = checkAuthorIsNotImplementer('planner-b', 'impl-b', { file: 'docs/todo/261127-sb-b-todo.md' })
       const sepBad = checkAuthorIsNotImplementer('impl-b', 'impl-b', { file: 'docs/todo/261127-sb-b-todo.md' })
@@ -463,7 +462,6 @@ export function registerSandboxDualLoopCases(cases) {
   cases.push(['[Sandbox-C8] flow next 沙箱三态、内环豁免不放宽外环、完整外环闭环与 evergreen 架构图洁净校验', async () => {
     const { handlePromote } = await import('../../kit/skills/dev-flow/scripts/flow-sandbox.mjs')
     const dir = makeSandboxRepo({
-      'node_modules/shared-lib/index.js': 'module.exports = "intact"\n',
       'docs/feature-map.json': JSON.stringify({
         version: 2,
         domains: [{ id: 'ui', name: 'UI', entrypoints: ['src/ui/theme.css'] }],
@@ -486,9 +484,8 @@ export function registerSandboxDualLoopCases(cases) {
         '',
       ].join('\n'),
     })
-    const initArch = renderArchitectureMapFromRepo(dir)
-    if (!initArch.ok) return `初始化架构图失败：${JSON.stringify(initArch)}`
-    gitCommitFast(dir, 'chore: add baseline architecture map')
+    mkdirSync(join(dir, 'node_modules', 'shared-lib'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'shared-lib', 'index.js'), 'module.exports = "intact"\n', 'utf8')
     try {
       const roots = await resolveRepoRoots(dir)
 
@@ -560,16 +557,11 @@ export function registerSandboxDualLoopCases(cases) {
       const afterPro = readTaskLedger(dir, 'sb-e2e')
       if (afterPro.verifiedHead !== null) return `promote 必须清零内环 verifiedHead：${afterPro.verifiedHead}`
 
-      // 外环 finalize + 验证 evergreen architecture-map.html 含 0 个 modified/impacted 节点
+      // 外环 finalize（不写入仓内 docs/architecture-map.html）
       const fin = await captureOutput(() => handleFinalize({ task: 'sb-e2e', json: true }, roots))
       if (fin.result.exitCode !== EXIT.OK) return `E2E finalize 失败：exit=${fin.result.exitCode} err=${fin.stderr}`
-      const archHtml = readFileSync(join(sbDir, ARCHITECTURE_MAP_REL), 'utf8')
-      const dataMatch = /<script id="pf-visual-data" type="application\/json">([\s\S]*?)<\/script>/.exec(archHtml)
-      if (!dataMatch) return 'docs/architecture-map.html 缺少 pf-visual-data 负载'
-      const visualData = JSON.parse(dataMatch[1])
-      const dirtyDiffNodes = (visualData.tree?.nodes ?? []).filter((n) => n.diffState === 'modified' || n.diffState === 'impacted')
-      if (dirtyDiffNodes.length > 0 || archHtml.includes('class="pf-node pf-diff-modified') || archHtml.includes('class="pf-node pf-diff-impacted')) {
-        return `finalize 渲染的常青 docs/architecture-map.html 混入了 PR 局部 modified/impacted 叠层：${JSON.stringify(dirtyDiffNodes.map((n) => ({ id: n.id, diffState: n.diffState })))}`
+      if (existsSync(join(sbDir, 'docs', 'architecture-map.html'))) {
+        return 'finalize 不应在仓库内写入 docs/architecture-map.html'
       }
       gitCommitFast(sbDir, 'docs: finalize sandbox e2e todo')
 

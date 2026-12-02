@@ -108,7 +108,7 @@ function scoreEvergreenPriority(doc, normPaths, kwTokens) {
 export function buildContextBrief(repoRoot, {
   paths = [], keywords = [], excludeFiles = [], limit = 3, budgetLines = 48,
   maxEvergreenDocs = 4, maxHeadings = 10, maxDomains = 6, maxNeighbors = 6,
-  maxFlows = 6, role = 'implementer', profile = null, knownClean = false,
+  maxFlows = 6, role = 'implementer', profile = null, knownClean = false, extraDocFiles = null,
 } = {}) {
   if (!repoRoot) return emptyBrief()
   let root
@@ -125,12 +125,13 @@ export function buildContextBrief(repoRoot, {
 
   const byPath = new Map()
   let docGraphSummary = null
+  const docCache = {}
   const addEvergreen = (rawPath, source, family = '', stem = '') => {
     const p = normRel(rawPath)
     if (p && !normExcludes.has(p) && !byPath.has(p)) byPath.set(p, { path: p, source, family, stem })
   }
   try {
-    const ev = discoverEvergreenDocs(root, profile ? { profile } : {})
+    const ev = discoverEvergreenDocs(root, { ...(profile ? { profile } : {}), outCache: docCache })
     for (const d of ev?.markdownDocs ?? []) addEvergreen(d?.path, d.source ?? 'convention', d.family ?? '', d.stem ?? '')
     for (const u of ev?.docGraph?.unaccountedDocs ?? []) addEvergreen(u?.path, 'unaccounted', u.stem ?? '', u.stem ?? '')
     const dg = ev?.docGraph
@@ -162,10 +163,12 @@ export function buildContextBrief(repoRoot, {
   const maxDocs = Math.max(0, Number(maxEvergreenDocs) || 0)
   const maxHeads = Math.max(0, Number(maxHeadings) || 0)
   const evergreenToc = []
+  const reusedTextCache = docCache.textCache instanceof Map ? docCache.textCache : null
   for (const doc of sortedEvergreen.slice(0, maxDocs)) {
     try {
+      const cached = reusedTextCache?.get(doc.path)
       const abs = join(root, doc.path)
-      const text = existsSync(abs) ? readTextSafe(abs, 512 * 1024) : undefined
+      const text = cached !== undefined ? cached : (existsSync(abs) ? readTextSafe(abs, 512 * 1024) : undefined)
       if (!text) continue
       const allH2 = indexMarkdownSections(text).filter((s) => s.level === 2)
       evergreenToc.push({
@@ -179,9 +182,13 @@ export function buildContextBrief(repoRoot, {
 
   let relatedSlices = []
   try {
+    const preloadedFiles = docCache.fileSet instanceof Set && Array.isArray(extraDocFiles)
+      ? [...docCache.fileSet, ...extraDocFiles]
+      : null
     const rawSlices = locateTopSlicesForPaths(root, {
       paths: normPaths, keywords: cleanKeywords, excludeFiles: [...normExcludes],
       priorityFiles: sortedEvergreen.map((d) => d.path), limit, budgetLines, knownClean,
+      textCache: reusedTextCache, preloadedFiles,
     })
     relatedSlices = (rawSlices ?? []).map(({ absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }) => (
       { absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }

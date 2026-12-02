@@ -7,7 +7,7 @@
  *   - `create`：仓外 `{gitCommonDir}/project-forge-verify/scratch/{taskId}/` 试制，经 `edit-gate` 与实跑通过后沉淀登记地图与基线；
  *   - `run`：按变更文件/功能/工具 ID 反查，执行免手工日期过时校验与低/中/高三级风险分派，透传任务参数实跑并刷新基线；
  *   - `audit` / `clean`：校验 Schema、僵尸脚本/模块、符号漂移、核心盲区、跨 >=2 PR 固化提示及安全销毁过期 `scratch/` 残留；
- *   - `render`：基于 `docs/feature-map.json` 生成或校验（`--check`）离线交互式 `docs/architecture-map.html`。
+ *   - `render`：基于 `docs/feature-map.json` 按需仓外渲染只读 VisualViewModel v1 离线视图。
  *
  * 子命令：
  *   sync | create | run | audit | clean | render
@@ -16,8 +16,8 @@
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import { emitOut, flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import {
   computeFeatureFingerprint, ensureTaskScratchDir, evaluateToolStaleness,
@@ -42,8 +42,22 @@ export { handleAudit, handleClean, handleRender, handleSync }
 export { EXIT }
 const SUBCOMMANDS = subcommandNamesFor('verify-tools')
 
-function printHelp() {
-  process.stdout.write([
+export const VERIFY_TOOLS_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'verify-tools',
+  scriptRel: 'kit/skills/dev-verify-tools/scripts/verify-tools.mjs',
+  subcommands: SUBCOMMANDS,
+  positionalDir: 'auto',
+  booleanFlags: [
+    'dry-run', 'draft-only', 'promote', 'apply', 'skip-run', 'check',
+    'changed', 'all', 'stale', 'refresh-baseline', 'allow-medium-fallback', 'confirm', 'prune-zombies', 'prune-scratch',
+  ],
+  valueFlags: [
+    'feature', 'name', 'tool', 'tool-id', 'kind', 'command', 'script', 'out', 'telemetry-spans',
+    'from-scratch', 'draft-file', 'draft-content', 'task', 'risk', 'entrypoints',
+    'modules', 'flows', 'test-refs', 'hints', 'files', 'base', 'live-e2e-cmd',
+  ],
+  usageHint: `verify-tools.mjs <${SUBCOMMANDS.join('|')}> [dir] [options]`,
+  helpLines: [
     '用法：node verify-tools.mjs <sync|create|run|audit|clean|render> [dir] [options]',
     '',
     'Subcommands:',
@@ -52,7 +66,7 @@ function printHelp() {
     '  run     Reverse-lookup tools for changed files/feature, run date-free stale check, execute & update cache',
     '  audit   Check schema, zombie refs, stale drift, blind spots, >=2 PR scratch hints & orphan scratch dirs',
     '  clean   Preview or (--confirm) remove zombie feature-map refs and closed-task scratch dirs',
-    '  render  Render self-contained docs/architecture-map.html from docs/feature-map.json (--check verifies sync)',
+    '  render  Render out-of-repo offline VisualViewModel v1 HTML from docs/feature-map.json (--check verifies without writing)',
     '',
     'Options:',
     '  --dir <path>                 Repository directory',
@@ -89,15 +103,18 @@ function printHelp() {
     '  --confirm                    Confirm destructive cleanup',
     '  --prune-zombies              Remove zombie feature-map refs during clean',
     '  --prune-scratch              Remove closed-task scratch dirs during clean',
-    '  --check                      Verify docs/architecture-map.html matches docs/feature-map.json without writing',
-    '  --out <path>                 Custom relative output path for render (default docs/architecture-map.html)',
-    '  --telemetry-spans <path>     Optional measured spans JSON path to activate Tier 3 waterfall diagram on render',
+    '  --check                      Validate render projection without writing output',
+    '  --out <path>                 Custom output path for out-of-repo VisualViewModel HTML render',
+    '  --telemetry-spans <path>     Optional measured spans JSON path for render metadata',
     '  --json                       Emit machine-readable JSON',
     '  --help                       Show help',
     '',
     'Exit Codes: 0=ok, 1=error, 2=usage, 3=policy/stale/gate blocked',
-    '',
-  ].join('\n'))
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(VERIFY_TOOLS_COMMAND_SPEC))
 }
 
 async function collectChangedFilesForRun(repoRoot, baseRef = null) {
@@ -362,7 +379,6 @@ export async function handleCreate(opts, roots) {
   }
 
   writeFeatureMap(workRoot, { ...existing, features: nextFeatures })
-  const archRes = await renderArchitectureMapAsync(workRoot)
   const headSha = await resolveCurrentHead(workRoot)
   const fp = await computeFeatureFingerprint(workRoot, feat, { tool: toolDef })
   const slotKey = resolveVerifySlotKey(workRoot, roots.mainRoot)
@@ -386,7 +402,6 @@ export async function handleCreate(opts, roots) {
     editGatePassed: editGateRes ? editGateRes.ok : null,
     runOutcome,
     featureMapPath: FEATURE_MAP_REL,
-    architectureMap: { relPath: archRes.relPath, written: Boolean(archRes.written), optedOut: Boolean(archRes.optedOut) },
     cachePath: cacheRes.path,
     baseline: cacheRes.entry,
   }
@@ -709,20 +724,7 @@ async function main(argv = process.argv.slice(2)) {
   }
   let cli
   try {
-    cli = parseStandardCli(argv, {
-      subcommands: SUBCOMMANDS,
-      positionalDir: 'auto',
-      booleanFlags: [
-        'dry-run', 'draft-only', 'promote', 'apply', 'skip-run', 'check',
-        'changed', 'all', 'stale', 'refresh-baseline', 'allow-medium-fallback', 'confirm', 'prune-zombies', 'prune-scratch',
-      ],
-      valueFlags: [
-        'feature', 'name', 'tool', 'tool-id', 'kind', 'command', 'script', 'out', 'telemetry-spans',
-        'from-scratch', 'draft-file', 'draft-content', 'task', 'risk', 'entrypoints',
-        'modules', 'flows', 'test-refs', 'hints', 'files', 'base', 'live-e2e-cmd',
-      ],
-      usageHint: `verify-tools.mjs <${SUBCOMMANDS.join('|')}> [dir] [options]`,
-    })
+    cli = parseStandardCli(argv, toParseStandardCliSchema(VERIFY_TOOLS_COMMAND_SPEC))
   } catch (err) {
     process.stderr.write(`Error: ${err.message}\n`)
     return EXIT.USAGE

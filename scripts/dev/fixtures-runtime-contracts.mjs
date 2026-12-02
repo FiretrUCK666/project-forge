@@ -61,7 +61,7 @@ export function registerRuntimeContractsCases(cases) {
         return `无 feature-map 裸 run 返回异常：${bareNoMap.stdout}`
       }
 
-      // 2. create --promote 正常调用 renderArchitectureMapFromRepo（不抛 ReferenceError）并生成架构图
+      // 2. create --promote 正常更新 feature-map.json 且不入库 docs/architecture-map.html
       const draftRes = await runAbsAsync(VT_SCRIPT, [
         'create', '--feature', 'math', '--task', 't-vt', '--draft-only', '--draft-file', 'probe-math.mjs',
         '--draft-content', 'import { add } from "../src/math.mjs"\nif (add(1, 2) !== 3) process.exit(1)\nconsole.log("MATH_OK")\n',
@@ -77,8 +77,8 @@ export function registerRuntimeContractsCases(cases) {
       if (promRes.status !== 0 || /ReferenceError/.test(promRes.stderr)) {
         return `create --promote 失败或抛 ReferenceError：exit=${promRes.status} err=${promRes.stderr} out=${promRes.stdout}`
       }
-      if (!existsSync(join(dir, 'docs/architecture-map.html'))) {
-        return 'create --promote 未生成 docs/architecture-map.html'
+      if (!existsSync(join(dir, 'docs/feature-map.json')) || existsSync(join(dir, 'docs/architecture-map.html'))) {
+        return 'create --promote 应写入 docs/feature-map.json 且不应生成仓内 docs/architecture-map.html'
       }
 
       // 3. 改 src/math.mjs 后裸 run（不传 --changed）自动反查匹配工具并按 medium stale 阻断；再测试 --allow-medium-fallback 正反双向

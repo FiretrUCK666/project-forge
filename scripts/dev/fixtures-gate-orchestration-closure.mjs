@@ -22,7 +22,7 @@ import {
 } from '../../kit/skills/lib/platform.mjs'
 import { claimsOf } from '../lib/claims.mjs'
 import { isSensitiveSecretFile, matchSecretContentLine } from '../../kit/skills/lib/credential-scan.mjs'
-import { checkCoreSubstantiveness } from '../../kit/skills/lib/doc-substantive.mjs'
+import { checkCoreSubstantiveness } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { measureAgentsBytes } from '../lib/protocol.mjs'
 import { customSkillsBlock } from '../lib/agents-defaults.mjs'
 import { collectStaleCommandsInfo } from '../lib/review-helpers.mjs'

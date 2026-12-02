@@ -271,7 +271,7 @@ export const INJECTIONS_CORE = [
   {
     id: 'I22',
     what: '跳过 worktree-deps unmountSharedDeps 的 unlinkLinkSafe 解绑',
-    file: 'kit/skills/dev-flow/scripts/worktree-deps.mjs',
+    file: 'kit/skills/lib/worktree-deps.mjs',
     from: `    unlinkLinkSafe(abs)\n    if (lstatSafe(abs) !== null) throw new Error(\`解绑链接失败，路径仍然存在：\${abs}\`)`,
     to: '    // 安全操作被跳过（未执行 unlinkLinkSafe 解绑）',
     expect: 'unmount 后 worktree node_modules 依然存在',
@@ -279,7 +279,7 @@ export const INJECTIONS_CORE = [
   {
     id: 'I22b',
     what: '外链判定退回按目录名白名单筛（判据的形状被改回特例）',
-    file: 'kit/skills/dev-flow/scripts/worktree-deps.mjs',
+    file: 'kit/skills/lib/worktree-deps.mjs',
     from: '  for (const link of scan.outbound) {',
     to: "  for (const link of scan.outbound.filter((one) => ['node_modules', '.venv', 'venv'].includes(one.path))) {",
     expect: 'cleanup 外链保护',

@@ -28,7 +28,7 @@ cases.push(['worktree-deps.mjs：锁文件一致挂载共享依赖、安全解�
     if (addWt.status !== 0) return `创建 worktree 失败：${addWt.stderr}`
 
     // 正面：锁文件一致 -> mount 挂载并可读
-    const m1 = await runAbsAsync('kit/skills/dev-flow/scripts/worktree-deps.mjs', ['mount', '--main', dir, '--worktree', wt, '--json'])
+    const m1 = await runAbsAsync('kit/skills/lib/worktree-deps.mjs', ['mount', '--main', dir, '--worktree', wt, '--json'])
     if (m1.status !== 0) return `mount 失败：${m1.stderr}`
     const wtPkgFile = join(wt, 'node_modules', 'fake-pkg', 'index.js')
     if (!existsSync(wtPkgFile) || !readFileSync(wtPkgFile, 'utf8').includes('ok: true')) {
@@ -36,7 +36,7 @@ cases.push(['worktree-deps.mjs：锁文件一致挂载共享依赖、安全解�
     }
 
     // 正面：unmount 安全解绑后主仓 node_modules 完好无损
-    const u1 = await runAbsAsync('kit/skills/dev-flow/scripts/worktree-deps.mjs', ['unmount', '--main', dir, '--worktree', wt, '--json'])
+    const u1 = await runAbsAsync('kit/skills/lib/worktree-deps.mjs', ['unmount', '--main', dir, '--worktree', wt, '--json'])
     if (u1.status !== 0) return `unmount 失败：${u1.stderr}`
     if (existsSync(join(wt, 'node_modules'))) return 'unmount 后 worktree node_modules 依然存在'
     if (!existsSync(mainPkgFile) || !readFileSync(mainPkgFile, 'utf8').includes('ok: true')) {
@@ -45,7 +45,7 @@ cases.push(['worktree-deps.mjs：锁文件一致挂载共享依赖、安全解�
 
     // 反面：worktree 锁文件变化 -> 拒绝挂载，自动隔离
     writeFileSync(join(wt, 'package-lock.json'), '{"name":"deps-demo","lockfileVersion":3,"changed":true}\n')
-    const m2 = await runAbsAsync('kit/skills/dev-flow/scripts/worktree-deps.mjs', ['mount', '--main', dir, '--worktree', wt, '--json'])
+    const m2 = await runAbsAsync('kit/skills/lib/worktree-deps.mjs', ['mount', '--main', dir, '--worktree', wt, '--json'])
     if (m2.status !== 0) return `锁文件不一致时 mount 应安全跳过而非崩溃：${m2.stderr}`
     const m2Json = JSON.parse(m2.stdout)
     if (m2Json.mode !== 'isolated' || m2Json.reason !== 'lockfile-changed' || (m2Json.mismatches?.length ?? 0) === 0 || m2Json.mounted.length !== 0 || existsSync(join(wt, 'node_modules'))) {
@@ -54,7 +54,7 @@ cases.push(['worktree-deps.mjs：锁文件一致挂载共享依赖、安全解�
 
     return true
   } finally {
-    try { await runAbsAsync('kit/skills/dev-flow/scripts/worktree-deps.mjs', ['unmount', '--main', dir, '--worktree', wt]) } catch {}
+    try { await runAbsAsync('kit/skills/lib/worktree-deps.mjs', ['unmount', '--main', dir, '--worktree', wt]) } catch {}
     gitSync(dir, ['worktree', 'remove', '--force', wt])
     rmTree(dir)
   }

@@ -2,7 +2,7 @@
  * issue-template-hydrate.mjs —— 多平台 Issue 模板水合（含 Markdown 与 YAML 表单）与结构化降级（零模板占位、零空洞套话与零字面量 `\n` 泄漏）。
  *
  * 复用 `markdown-scan.mjs` 的围栏外 HTML 注释剥离与节替换逻辑，模板目录候选单源取自
- * `platform-registry.mjs`，在无模板、local-only 或 generic-git 下安全水合；缺项留给下游 `issue-quality.mjs` 统一拦截。
+ * `platform-registry.mjs`，在无模板、local-only 或 generic-git 下安全水合；缺项留给下游 `doc-snapshot.mjs` 统一拦截。
  */
 
 import { existsSync, readdirSync } from 'node:fs'

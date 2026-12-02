@@ -57,7 +57,7 @@
 
 ## Worktree 共享依赖与防删穿规则
 
-- **按子包独立比对与防毒化隔离**：`dev-flow` 内的 `worktree-deps.mjs` 按子包根目录独立比对锁定文件（`package-lock.json`、`pnpm-lock.yaml`、`yarn.lock`、`poetry.lock`、`uv.lock`、`Cargo.lock`、`go.sum`、`requirements*.txt`、`Pipfile.lock`、`gradle.lockfile` 等）SHA256；当检测到 Monorepo Workspace 本地包软链或 Python 可编辑安装（`.venv` 内 `.pth`/路径指向主仓）时，自动拒绝共享并切换为局部隔离兼给出原因说明，绝不让 worktree 静默跑主仓旧代码。
+- **按子包独立比对与防毒化隔离**：公共库 `.agents/skills/lib/worktree-deps.mjs` 按子包根目录独立比对锁定文件（`package-lock.json`、`pnpm-lock.yaml`、`yarn.lock`、`poetry.lock`、`uv.lock`、`Cargo.lock`、`go.sum`、`requirements*.txt`、`Pipfile.lock`、`gradle.lockfile` 等）SHA256；当检测到 Monorepo Workspace 本地包软链或 Python 可编辑安装（`.venv` 内 `.pth`/路径指向主仓）时，自动拒绝共享并切换为局部隔离兼给出原因说明，绝不让 worktree 静默跑主仓旧代码。
 - **四态归属核验与清理顺序红线**：清理前通过 `git cherry` 与 `git patch-id` 区分 `merged`（正常可清理）、`squash_or_rebase_merged`（压缩/变基合入）、`no_own_commits`（无独立提交，先问人再清防误删）与 `unmerged`（仍阻断）；挂载与卸载前均校验 `samePath(mainAbs, wtAbs)` 防护，拆卸任何 worktree 之前，**必须先对挂载的 junction/symlink 本身执行 `unlinkSync` 解绑**，校验主仓依赖目录完好并请人确认后再执行 `git worktree remove`，严禁未解绑就直接递归强删 `.worktrees/*`。
 
 ## 本地 Git Hooks（.githooks/pre-push）

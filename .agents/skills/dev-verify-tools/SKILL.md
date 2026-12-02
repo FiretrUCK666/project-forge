@@ -21,7 +21,7 @@ metadata:
 
 1. **受跟踪唯一地图 `docs/feature-map.json`（兼容 v1 / v2 分层拓扑）**：
    - 结构：`{ version: 1|2, domains?: [{ id, name, description?, entrypoints?, docAnchors? }], features: [{ id, name, domain?, dependsOn?, actors?, docAnchors?, entrypoints, modules, businessFlows, verificationTools: [{ id, kind, command, scriptPath, riskLevel, triggerHints }], testRefs }], flows?: [{ id, name, actors, features, steps?, branches?, docAnchors? }] }`。
-   - **严禁写入易变局部哈希或手工时间戳**：受跟踪 JSON 只存稳定功能与拓扑映射；由 `repo-map.mjs --write-feature-map` 或 `verify-tools.mjs sync` 增量预填（保留既有手写条目不被覆盖），并自动通过 `verify-tools.mjs render` 确定性派生离线交互式架构全景图 `docs/architecture-map.html`（首行嵌入规范化 `feature-map-sha256` 指纹；`AGENTS.md` 写 `no-architecture-html` 时跳过）。
+   - **严禁写入易变局部哈希或手工时间戳**：受跟踪 JSON 只存稳定功能与拓扑映射；由 `repo-map.mjs --write-feature-map` 或 `verify-tools.mjs sync` 增量预填（保留既有手写条目不被覆盖）。按需运行 `verify-tools.mjs render` 可基于只读 `VisualViewModel v1` 投影到仓外单文件离线 HTML 视图（绝不入库污染仓库工作树）。
 2. **仓外安全命名空间 `{gitCommonDir}/project-forge-verify/`**：
    - `cache.json`：按 `{ slots[slotKey][toolId] }` 分槽隔离保存最近实证通过时的 `{ symbolHash, moduleTreeHash, verifiedSha, passedAtCommit }`，随 `flow cleanup` 自动回收旧槽。
    - `scratch/{taskId}/`：强制托管全部一次性探针与原型脚本，严禁写入仓库树或 `.worktrees/impl-*`；`flow cleanup`/`abort` 校验路径前缀后彻底销毁，并在非空销毁前向 `signals.jsonl` 写入 `verify.scratch-used`。
@@ -55,8 +55,8 @@ node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" create --feature
 # 3. 场景 2（自动复用）：反查变更文件匹配工具、执行免日期过时分派（`--stale` 去重重跑过期/无基线工具并刷新基线；空 feature-map 返回 NOT_APPLICABLE 退出 0）
 node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" run [--changed | --stale] [--base main] [--task <taskId>] [--refresh-baseline] [--allow-medium-fallback --live-e2e-cmd "<cmd>"] [--live-e2e-cmd "<cmd>"] --json
 
-# 4. 场景 3（体检清理与全景架构图渲染）：检查拓扑/僵尸引用/漂移/盲区，确认后清理，或渲染/核验 docs/architecture-map.html
+# 4. 场景 3（体检清理与仓外架构视图渲染）：检查拓扑/僵尸引用/盲区，确认后清理，或按需在仓外渲染离线架构 HTML
 node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" audit [--base main] --json
 node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" clean [--confirm] [--prune-zombies] [--prune-scratch] --json
-node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" render [--check] [--telemetry-spans "<path>"] [--out "<relPath>"] --json
+node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" render [--check] [--telemetry-spans "<path>"] [--out "<path>"] --json
 ```

@@ -8,7 +8,6 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, printNextStep, resolveTextOrFileOption, withNextSteps } from '../../lib/cli.mjs'
-import { ARCHITECTURE_MAP_REL, renderArchitectureMapAsync } from '../../lib/architecture-map.mjs'
 import { FEATURE_MAP_REL } from '../../lib/feature-map.mjs'
 import { checkFrozenCriteria } from '../../lib/criteria-lock.mjs'
 import { parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
@@ -42,7 +41,7 @@ const ARCH_MANIFEST_RE = /(?:^|\/)(?:package\.json|go\.mod|Cargo\.toml|pyproject
 
 function hasArchitectureImpactFile(changed, repoRoot = null) {
   return changed.some((f) => {
-    if (!f || f === ARCHITECTURE_MAP_REL) return false
+    if (!f) return false
     if (f === FEATURE_MAP_REL) return true
     if (/^docs\/(?:prd|specs|todo|archive)\//.test(f) || LOW_RISK_TEXT_EXT_RE.test(f)) return false
     return CODE_EXT_RE.test(f) || isUiVisualFile(f, { repoRoot }) || isOneWayBoundaryFile(f, { repoRoot }) || ARCH_MANIFEST_RE.test(f)
@@ -262,31 +261,8 @@ export async function handleFinalize(opts, roots) {
       archivedGroup.byKind.spec,
       archivedGroup.byKind.todo,
     ].filter(Boolean)
-    if (existsSync(join(implRoot, FEATURE_MAP_REL))) {
-      const statusEntries = roots.isGit ? ((await gitStatusPorcelainZ(implRoot))?.entries ?? []) : []
-      const diffEntries = roots.isGit && ledger?.baseSha ? ((await gitDiffRawEntriesAndText(implRoot, ledger.baseSha))?.entries ?? []) : []
-      const changed = [...statusEntries, ...diffEntries].map((e) => posixPath(e?.file ?? '')).filter(Boolean)
-      const featureMapTouched = changed.includes(FEATURE_MAP_REL)
-      const fmChanged = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasArchitectureImpactFile(changed, implRoot))
-      if (fmChanged) {
-        const archRes = await renderArchitectureMapAsync(implRoot)
-        if (archRes.ok && !archRes.optedOut && !archRes.skipped) pathsToStage.push(ARCHITECTURE_MAP_REL)
-      }
-    }
     if (pathsToStage.length > 0 && roots.isGit) {
       await gitRun(implRoot, ['add', '-A', '--', ...new Set(pathsToStage)])
-    }
-  } else if (!isPlanBootstrapDocs && existsSync(join(implRoot, FEATURE_MAP_REL))) {
-    const statusEntries = roots.isGit ? ((await gitStatusPorcelainZ(implRoot))?.entries ?? []) : []
-    const diffEntries = roots.isGit && ledger?.baseSha ? ((await gitDiffRawEntriesAndText(implRoot, ledger.baseSha))?.entries ?? []) : []
-    const allTouched = [...statusEntries, ...diffEntries].map((e) => posixPath(e?.file ?? '')).filter(Boolean)
-    const featureMapTouched = allTouched.includes(FEATURE_MAP_REL)
-    const shouldRerenderArch = featureMapTouched || (existsSync(join(implRoot, ARCHITECTURE_MAP_REL)) && hasArchitectureImpactFile(allTouched, implRoot))
-    if (shouldRerenderArch) {
-      const archRes = await renderArchitectureMapAsync(implRoot)
-      if (archRes.ok && !archRes.optedOut && !archRes.skipped && roots.isGit) {
-        await gitRun(implRoot, ['add', '-A', '--', ARCHITECTURE_MAP_REL])
-      }
     }
   }
 

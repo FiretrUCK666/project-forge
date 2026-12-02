@@ -94,7 +94,7 @@ export const INJECTIONS_REPO_ALIGNMENT = [
     id: 'I396',
     what: 'references/survey.md: 产物计划表述退回 11 项遗漏 branch-protection 与 git-hooks',
     file: 'references/survey.md',
-    from: '| `artifactPlan` | 由 `computeArtifactPlan` 产出的 15 项治理产物确定性处置列表（含拆分的 `ci-check`/`ci-release`、`branch-protection`/`git-hooks` 及 `feature-map`/`architecture-map`），',
+    from: '| `artifactPlan` | 由 `computeArtifactPlan` 产出的 14 项治理产物确定性处置列表（含拆分的 `ci-check`/`ci-release`、`branch-protection`/`git-hooks` 及 `feature-map`），',
     to: '| `artifactPlan` | 由 `computeArtifactPlan` 产出的 11 项治理产物确定性处置列表（含拆分的 `ci-check` 与 `ci-release`），',
     expect: 'C4/C5：templates 与 references/10 份及 8 技能 SKILL.md 参数与 Tier 正序同构对齐',
   },

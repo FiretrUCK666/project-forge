@@ -15,7 +15,6 @@ import { checkSameHeadRereview } from '../../kit/skills/dev-review/scripts/revie
 import { blockedExitOf, EXIT } from '../../kit/skills/lib/exit-codes.mjs'
 import { classifyTaskLiveness, readTaskLedger } from '../../kit/skills/lib/ledger.mjs'
 import { syncPlanPhaseToBackend } from '../../kit/skills/lib/plan-sync.mjs'
-import { RUST_NOISE_TRAITS } from '../../kit/skills/lib/static-evidence-extractors.mjs'
 import {
   TEST_CASE_RE, buildLexedViews, countEffectiveSourceLines, detectCommentedDeadCodeBlocks,
   evaluateArchRules, evaluateFileHygiene, isExplicitTestFileName, isTestOrFixtureFile,
@@ -619,16 +618,6 @@ export function registerOwnershipConcurrencyRustCases(cases) {
     } finally {
       rmTree(rustDir)
     }
-
-    const expected20 = [
-      'Add', 'AddAssign', 'Sub', 'SubAssign', 'Mul', 'Div',
-      'Borrow', 'BorrowMut', 'Error', 'Iterator', 'IntoIterator', 'FromIterator',
-      'FromStr', 'Index', 'IndexMut', 'Future', 'Read', 'Write', 'ToOwned', 'ToString',
-    ]
-    for (const tr of expected20) {
-      if (!RUST_NOISE_TRAITS.has(tr)) return `RUST_NOISE_TRAITS 缺少 std trait: ${tr}`
-    }
-    if (RUST_NOISE_TRAITS.has('PaymentProcessor')) return 'RUST_NOISE_TRAITS 不应包含领域 trait'
 
     const mask = buildMockHelperLineMask([
       "const mock_user = () => 'u1'",

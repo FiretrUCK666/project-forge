@@ -17,7 +17,7 @@ import {
 import { buildEscalationIssuePayload } from '../../kit/skills/lib/escalation.mjs'
 import { resolveRepoRoots, writeJsonAtomic } from '../../kit/skills/lib/git.mjs'
 import { createGitHubClient } from '../../kit/skills/lib/github-client.mjs'
-import { extractPlanDocContext } from '../../kit/skills/lib/issue-quality.mjs'
+import { extractPlanDocContext } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { hydrateIssueBody, normalizeBulletLines } from '../../kit/skills/lib/issue-template-hydrate.mjs'
 import { createDefaultLedger, createExploredEvidence, ensureReviewToken, issueReviewToken, readTaskLedger, updateTaskLedger } from '../../kit/skills/lib/ledger.mjs'
 import {

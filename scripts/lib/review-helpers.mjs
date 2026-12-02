@@ -20,10 +20,11 @@ export const REVIEW_SCOPES = new Set([
   'git', 'agents', 'docs', 'artifacts', 'kit', 'license', 'secrets', 'ci', 'release', 'collaboration', 'ecosystem',
 ])
 
-export async function inspectContract(root, facts) {
+export async function inspectContract(root, facts, composeModPromise = null) {
   try {
-    const { contractHealth } = await import('../compose-agents.mjs')
-    const health = await contractHealth(root, { facts })
+    const mod = composeModPromise ? await composeModPromise : await import('../compose-agents.mjs')
+    if (mod?._importError) throw mod._importError
+    const health = await mod.contractHealth(root, { facts })
     return { state: 'ok', health, error: null }
   } catch (error) {
     return {
@@ -150,7 +151,7 @@ export function buildReviewHandoffBrief(facts, results = [], { agentsSizeInfo = 
   }
   const conflictIds = new Set([
     'agents.commands-stale', 'agents.tradeoff-contradiction', 'agents.do-not-edit-tracked-build',
-    'agents.drifted', 'agents.broken', 'agents.skipped-by-heading', 'docs.tdd-drift', 'docs.architecture-map-stale',
+    'agents.drifted', 'agents.broken', 'agents.skipped-by-heading', 'docs.tdd-drift',
   ])
   for (const r of results) {
     if (r.level === 'pending') {
@@ -273,7 +274,6 @@ const ARTIFACT_COVERAGE_TOKENS = Object.freeze({
   'ci-release': ['ci-release', 'release.yml', '发布流', '发布工作流', '发版策略', '发布流水线'],
   'branch-protection': ['branch-protection', '分支保护', '--protect-branch'],
   'feature-map': ['feature-map', 'docs/feature-map.json', 'feature-map.json', '功能地图'],
-  'architecture-map': ['architecture-map', 'docs/architecture-map.html', 'architecture-map.html', '架构图'],
 })
 
 function isGovernancePrd(rel, fm, text) {

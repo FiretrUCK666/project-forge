@@ -26,9 +26,6 @@ import {
   buildDegradedHistory, buildEmptyMainline, clampMainlineScanLimit, collectGitHistory, collectGitHistorySync,
   gitExecSyncSafe,
 } from './static-analyzer-git.mjs'
-import {
-  extractFileClassEvidence, extractFileErdEvidence, extractFileLifecycleEvidence,
-} from './static-evidence-extractors.mjs'
 import { isTestOrFixtureFile } from './static-gates-comment-hygiene.mjs'
 import { extractSymbols, isSymbolCandidatePath } from './symbol-index.mjs'
 import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
@@ -476,9 +473,6 @@ function finalizeAnalysisGraph({
         : { specifier: imp.specifier, line: imp.line }
     ))
     const symInfo = extractSymbols(text, ext)
-    const classEdges = extractFileClassEvidence(f.rel, text, ext)
-    const lifecycle = extractFileLifecycleEvidence(f.rel, text, ext)
-    const erd = extractFileErdEvidence(f.rel, text, ext)
     const entry = {
       blobSha,
       mtimeMs,
@@ -493,9 +487,6 @@ function finalizeAnalysisGraph({
         bytes: size,
         ext,
       },
-      ...(classEdges.length > 0 ? { classEdges } : {}),
-      ...(lifecycle ? { lifecycle } : {}),
-      ...(erd ? { erd } : {}),
     }
     nextCacheFiles[f.rel] = entry
     analyzedByRel.set(f.rel, entry)
@@ -527,14 +518,12 @@ function finalizeAnalysisGraph({
     misses += 1
     const measured = measureFileMetricsStreaming(f.full, { maxLexBytes: MAX_ANALYZE_FILE_BYTES })
     if (!measured || measured.isBinary || typeof measured.text !== 'string') continue
-    const erd = extractFileErdEvidence(f.rel, measured.text, 'prisma')
     const entry = {
       blobSha,
       mtimeMs,
       size,
       schemaOnly: true,
       truncatedAnalysis: measured.truncatedAnalysis,
-      ...(erd ? { erd } : {}),
     }
     nextCacheFiles[f.rel] = entry
     evidenceCache[f.rel] = toEvidenceSlice(entry)

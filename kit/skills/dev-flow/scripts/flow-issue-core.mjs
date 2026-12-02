@@ -13,7 +13,7 @@ import { assertNoAsciiControlChars, emitBlockedOutput, splitCsv as parseCsvList 
 export { parseCsvList }
 import { slugify } from '../../lib/docs.mjs'
 import { formatWorkTitle } from '../../lib/escalation.mjs'
-import { extractPlanDocContext, validateIssueBodyQuality } from '../../lib/issue-quality.mjs'
+import { extractPlanDocContext, validateIssueBodyQuality } from '../../lib/doc-snapshot.mjs'
 import { hydrateIssueBody } from '../../lib/issue-template-hydrate.mjs'
 import { parseMilestoneNumber, probeForWrite } from '../../lib/platform.mjs'
 import { createTaskBackend } from '../../lib/task-backend.mjs'

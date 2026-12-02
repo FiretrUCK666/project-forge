@@ -263,19 +263,17 @@ export function registerW5BlindFixesCases(cases) {
       ].join('\n'),
     })
     try {
-      // 1a. TS + vitest 项目生成 .test.ts + vitest import，并调度本地 vitest 执行通过
+      // 1a. TS + vitest 项目探测 .test.ts + vitest 目标（禁用空壳落盘），写入真实测试后调度本地 vitest 执行通过
       const genVitest = await generateIterationTests(tsVitestDir, { tier: 'integration', write: true, limit: 1 })
-      if (!genVitest.ok || genVitest.writtenPaths.length === 0) {
-        return `C4 TS+vitest 生成失败：${JSON.stringify(genVitest)}`
+      if (!genVitest.ok || genVitest.hollowGenerationDisabled !== true || (genVitest.blueprints?.length ?? 0) === 0) {
+        return `C4 TS+vitest blueprint 生成失败：${JSON.stringify(genVitest)}`
       }
-      const vitestFile = genVitest.writtenPaths[0]
-      if (!vitestFile.endsWith('.test.ts') || vitestFile.endsWith('.test.mjs')) {
-        return `C4 TS 仓未生成 .test.ts：${vitestFile}`
+      const vitestFile = genVitest.blueprints[0].file
+      if (!vitestFile.endsWith('.test.ts') || vitestFile.endsWith('.test.mjs') || genVitest.nativeTarget?.testRunner !== 'vitest') {
+        return `C4 TS 仓未识别 .test.ts / vitest：${JSON.stringify({ vitestFile, nativeTarget: genVitest.nativeTarget })}`
       }
-      const vitestCode = readFileSync(join(tsVitestDir, vitestFile), 'utf8')
-      if (!vitestCode.includes("from 'vitest'") || !vitestCode.includes(': string')) {
-        return `C4 TS+vitest 生成断言不符合 TS/Vitest 习惯：\n${vitestCode}`
-      }
+      mkdirSync(join(tsVitestDir, vitestFile, '..'), { recursive: true })
+      writeFileSync(join(tsVitestDir, vitestFile), "import { describe, it, expect } from 'vitest'\ndescribe('core', () => { it('works', () => { const v: string = 'ok'; expect(v).toBe('ok') }) })\n", 'utf8')
       const binDir = join(tsVitestDir, 'node_modules', '.bin')
       mkdirSync(binDir, { recursive: true })
       if (process.platform === 'win32') {
@@ -290,14 +288,17 @@ export function registerW5BlindFixesCases(cases) {
         return `C4 TS+vitest 本地 runner 调度失败：${JSON.stringify(vitestRun)}`
       }
 
-      // 1b. 子包 tsconfig + *.test.ts 项目生成 .test.ts；Node >= 22.6 原生跑绿，Node < 22 给出明确诊断而非误跑 .ts 崩溃
+      // 1b. 子包 tsconfig + *.test.ts 项目识别 .test.ts；写入真实 TS 测试后 Node >= 22.6 原生跑绿，Node < 22 给出明确诊断
       const genNodeTs = await generateIterationTests(tsNodeDir, { tier: 'integration', write: true, limit: 1 })
-      if (!genNodeTs.ok || !genNodeTs.writtenPaths[0]?.endsWith('.test.ts')) {
-        return `C4 子包 TS 仓未生成 .test.ts：${JSON.stringify(genNodeTs)}`
+      const nodeTsFile = genNodeTs.blueprints?.[0]?.file
+      if (!genNodeTs.ok || !nodeTsFile?.endsWith('.test.ts')) {
+        return `C4 子包 TS 仓未识别 .test.ts：${JSON.stringify(genNodeTs)}`
       }
+      mkdirSync(join(tsNodeDir, nodeTsFile, '..'), { recursive: true })
+      writeFileSync(join(tsNodeDir, nodeTsFile), "import test from 'node:test'\nimport assert from 'node:assert/strict'\ntest('ts works', () => { const s: string = 'ok'; assert.equal(s, 'ok') })\n", 'utf8')
       const [nodeMajor, nodeMinor] = process.versions.node.split('.').map((n) => Number(n) || 0)
       const supportsNativeTs = nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 6)
-      const tsRun = await runIterationSuites(tsNodeDir, { targets: genNodeTs.writtenPaths, writeSignals: false })
+      const tsRun = await runIterationSuites(tsNodeDir, { targets: [nodeTsFile], writeSignals: false })
       if (supportsNativeTs) {
         if (!tsRun.ok || tsRun.passed !== 1) {
           return `C4 生成的纯 TS 测试运行失败：${JSON.stringify(tsRun)}`

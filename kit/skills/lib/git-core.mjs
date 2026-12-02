@@ -567,3 +567,21 @@ export function scopePatternPairOverlaps(aIn, bIn) {
   }
   return preA.startsWith(`${preB}/`) || preB.startsWith(`${preA}/`)
 }
+
+/**
+ * 统计文本行数（单源高效实现，免数组分配）：兼容 LF/CRLF 并剥离末尾换行空行，保证 799/800 行边界口径一致。
+ */
+export function countTextLines(text) {
+  const src = String(text ?? '')
+  if (src === '') return 0
+  let count = 1
+  let idx = src.indexOf('\n')
+  while (idx !== -1) {
+    count += 1
+    idx = src.indexOf('\n', idx + 1)
+  }
+  if (src.charCodeAt(src.length - 1) === 10) count -= 1
+  return count
+}
+
+export const countLinesFast = countTextLines

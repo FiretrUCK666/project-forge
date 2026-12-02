@@ -12,7 +12,7 @@ import { scanNeutralCiSteps } from '../../kit/skills/lib/profile-sniffer.mjs'
 import { splitWorkflowJobs } from '../../kit/skills/lib/ci-manifest-parser.mjs'
 import { isManagedPlanDoc } from '../../kit/skills/lib/doc-frontmatter.mjs'
 import { PURE_DOC_EXT_RE as DOC_EXT_RE, PURE_DOC_EXT_SRC, README_DOC_EXT_SRC } from '../../kit/skills/lib/ecosystem-registry.mjs'
-import { FEATURE_MAP_REL } from '../../kit/skills/lib/feature-map.mjs'
+import { FEATURE_MAP_REL } from '../../kit/skills/lib/tool-owned.mjs'
 import { discoverDesignDocs } from '../../kit/skills/lib/profile.mjs'
 
 const { LIKELY_DEFAULT_BRANCHES } = protocol

@@ -7,22 +7,23 @@ import { join } from 'node:path'
 
 import { runBypassAudit } from './bypass-audit.mjs'
 import { degradeSkillCommands, getSkillFallbacks, resolveAvailableSkills } from './cli.mjs'
-import { formatConcurrencyRadarLines, projectConcurrencyRadar } from './concurrency-radar.mjs'
-import { buildContextBrief, formatContextBriefLines } from './context-brief.mjs'
+import {
+  analyzeIssueDependencies, buildCoordinatorRehydration, buildInspectNextSteps,
+  collectCoordinatorRehydration, formatConcurrencyRadarLines,
+} from './concurrency-radar.mjs'
+import { formatContextBriefLines } from './context-brief.mjs'
 import { discoverContextDocs } from './doc-locator.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { readTextSafe } from './git.mjs'
 import { readGitConfigFast, resolveGitDirFast } from './git-fast.mjs'
 import { listTaskLedgers } from './ledger.mjs'
 import { listLocalIssues } from './local-issues.mjs'
-import { detectGitModeMarkers, parseBodyRelations } from './platform.mjs'
-import { APPROVED_STATUS_BY_KIND, listPlanDocsSummary } from './plan-index.mjs'
+import { detectGitModeMarkers } from './platform.mjs'
+import { listPlanDocsSummary } from './plan-index.mjs'
 import { selectPathSlicedOverlays } from './overlay.mjs'
-import { readAgentsPrincipleLines } from './profile.mjs'
 import { resolveRepoAdapter } from './repo-adapter.mjs'
-import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 
-export { runBypassAudit }
+export { analyzeIssueDependencies, buildCoordinatorRehydration, buildInspectNextSteps, runBypassAudit }
 
 const ROLE_ALIASES = Object.freeze({ impl: 'implementer', review: 'reviewer', planner: 'plan', critic: 'critique' })
 export const ORIENT_CANONICAL_ROLES = Object.freeze(['implementer', 'reviewer', 'critique', 'plan', 'explore'])
@@ -50,37 +51,6 @@ export const ROLE_BOUNDARY = Object.freeze(Object.fromEntries([
   scope, mustNot: Object.freeze(mustNot), report,
 })])))
 
-/** 对多个 Issue 依正文提取出的 Depends on / Blocks 关系进行拓扑排序与策略建议。 */
-export function analyzeIssueDependencies(issueItems = []) {
-  const byNum = new Map()
-  for (const it of issueItems) if (Number.isInteger(it?.number)) byNum.set(it.number, it)
-  const nums = [...byNum.keys()]
-  if (nums.length <= 1) return { hasDependencies: false, orderedIssues: nums, edges: [], hasCycle: false, strategy: nums.length === 1 ? 'single-issue' : 'none' }
-  const adj = new Map(nums.map((n) => [n, new Set()]))
-  const indeg = new Map(nums.map((n) => [n, 0]))
-  const edges = []
-  const addEdge = (from, to, kind) => {
-    if (!byNum.has(from) || !byNum.has(to) || from === to || adj.get(from).has(to)) return
-    adj.get(from).add(to); indeg.set(to, (indeg.get(to) ?? 0) + 1); edges.push({ from, to, kind })
-  }
-  for (const item of byNum.values()) {
-    const rel = item.relations ?? parseBodyRelations(item.body ?? '')
-    for (const dep of rel.dependsOn ?? []) addEdge(dep, item.number, 'depends-on')
-    for (const blk of rel.blocks ?? []) addEdge(item.number, blk, 'blocks')
-  }
-  const queue = nums.filter((n) => indeg.get(n) === 0).sort((a, b) => a - b)
-  const ordered = []
-  while (queue.length > 0) {
-    const cur = queue.shift(); ordered.push(cur)
-    for (const next of adj.get(cur)) { indeg.set(next, indeg.get(next) - 1); if (indeg.get(next) === 0) { queue.push(next); queue.sort((a, b) => a - b) } }
-  }
-  const hasCycle = ordered.length < nums.length
-  if (hasCycle) for (const n of nums.sort((a, b) => a - b)) if (!ordered.includes(n)) ordered.push(n)
-  const parents = new Set()
-  for (const it of byNum.values()) for (const p of it.relations?.partOf ?? []) parents.add(p)
-  return { hasDependencies: edges.length > 0, orderedIssues: ordered, edges, hasCycle, strategy: edges.length > 0 ? 'serial-order' : (parents.size === 1 ? 'same-branch-or-parallel' : 'parallel-or-combine') }
-}
-
 /** 单源构造 `flow.mjs start` 指引命令，统一附带 `--agent` 避免缺参撞墙。 */
 export function formatFlowStartCommand({ taskId = '<id>', caseType = null, slug = null, spec = null, todo = null, prd = null, agent = '<implId>', extraFlags = '' } = {}) {
   const parts = ['node ".agents/skills/dev-flow/scripts/flow.mjs" start', `--task ${taskId || '<id>'}`]
@@ -92,26 +62,6 @@ export function formatFlowStartCommand({ taskId = '<id>', caseType = null, slug 
   if (extraFlags && String(extraFlags).trim()) parts.push(String(extraFlags).trim())
   parts.push(`--agent ${agent || '<implId>'}`)
   return parts.join(' ')
-}
-
-/** 构造 `flow.mjs inspect` 结束时的下一步指引（未装配 dev-review 时阻断外部 PR 并提示补齐技能）。 */
-export function buildInspectNextSteps({ role, teamProbeHint, extPrNum, reuseExistingPr, hasDevReview = true } = {}) {
-  if (extPrNum) {
-    if (!hasDevReview) return ['当前项目未装配 dev-review 技能，外部 PR 不可信扫描与审查需先通过 project-forge 的 equip 补齐完整技能集。']
-    return [
-      { skill: 'dev-flow', text: `1. 建立只读隔离审查位（不挂载依赖）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${extPrNum}` },
-      { skill: 'dev-review', text: `2. 先跑不可信供应链静态扫描：node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${extPrNum} --untrusted-scan` },
-    ]
-  }
-  if (reuseExistingPr) {
-    const steps = [{ skill: 'dev-flow', text: `1. 接手/返工该已有 PR（复用原分支，禁止新开第二个 PR）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --pr ${reuseExistingPr.prNumber}` }]
-    if (hasDevReview) steps.push({ skill: 'dev-flow', text: `2. 若仅独立审查该 PR：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${reuseExistingPr.prNumber} 后运行 review-pack.mjs --pr ${reuseExistingPr.prNumber}` })
-    return steps
-  }
-  if (role === 'clone-readonly') {
-    return [teamProbeHint ? '若是组织/团队协作者，可先运行 flow.mjs inspect --probe-auth 验证写权限；若确认为只读克隆，再带 --clone-choice 运行 start' : '只读克隆仓，请先向用户确认 --clone-choice <fork|standalone|local> 再运行 flow.mjs start']
-  }
-  return [{ skill: 'dev-plan', text: '1. 按任务规模运行 doc-plan.mjs triage；2. 执行 flow.mjs start --task <id>' }]
 }
 
 function stripSkillToLogicalName(raw) {
@@ -315,65 +265,6 @@ export function buildTaskOrientation({
     legalNextActions,
     text: `${lines.join('\n')}\n`,
   }
-}
-
-function docBlockersOf(doc, kind) {
-  const out = []
-  const status = String(doc.status ?? '').toLowerCase()
-  if (kind === 'prd' && !APPROVED_STATUS_BY_KIND.prd.has(status) && status !== 'dropped' && status !== 'superseded') {
-    out.push('未批准（state=draft，需 critique-pass 后 approve）')
-  }
-  if (kind === 'spec' && !APPROVED_STATUS_BY_KIND.spec.has(status) && status !== 'superseded' && status !== 'dropped') {
-    out.push('未批准（state=draft，需 critique-pass 后 approve）')
-  }
-  if (kind === 'todo' && ['draft', 'pending'].includes(status)) out.push('未启动（Todo 仍是 draft/pending）')
-  if (Number(doc.totalChecks ?? 0) > 0 && Number(doc.doneChecks ?? 0) < Number(doc.totalChecks ?? 0) && ['implemented', 'done', 'archived'].includes(status)) {
-    out.push(`勾选未完成（${doc.doneChecks}/${doc.totalChecks}）却已标 ${status}`)
-  }
-  return out
-}
-
-function summarize(kind, doc) {
-  const checks = Number(doc.totalChecks ?? 0) > 0 ? `${doc.doneChecks}/${doc.totalChecks} 条已勾` : '无勾选项'
-  return {
-    kind, file: doc.file, title: String(doc.title ?? '').replace(/^[^：:]*[：:]\s*/, ''),
-    status: doc.status ?? null, issue: doc.issue ?? null, checks, blockedBy: docBlockersOf(doc, kind),
-  }
-}
-
-function collectCoordinatorRehydration(mainRoot, { activeTask = null, selectedPaths = [], selectedKeywords = [], retroHint = null, concurrencyRadar = null, listed = null, profile = null } = {}) {
-  const planSummary = listed ?? listPlanDocsSummary(mainRoot, { includeWorktrees: true, includeArchive: false })
-  const activeTopics = readAllActiveTopics(mainRoot)
-  const preInit = activeTopics[0] ?? readPreInitState(mainRoot)
-  const taskPaths = [...(Array.isArray(activeTask?.files) ? activeTask.files : []), ...(Array.isArray(activeTask?.scopeFiles) ? activeTask.scopeFiles : []), activeTask?.specFile, activeTask?.todoFile, activeTask?.prdFile].filter(Boolean)
-  const mergedAnchors = [...new Set([...activeTopics.flatMap((t) => t.anchors ?? []), ...(preInit?.anchors ?? []), ...taskPaths, ...(Array.isArray(selectedPaths) ? selectedPaths.filter(Boolean) : [])])]
-  const mergedKeywords = [...new Set([...activeTopics.map((t) => t.topic).filter(Boolean), ...(preInit?.topic ? [preInit.topic] : []), activeTask?.taskId, activeTask?.slug, ...(Array.isArray(selectedKeywords) ? selectedKeywords.filter(Boolean) : [])].filter(Boolean))]
-  const contextBrief = buildContextBrief(mainRoot, { paths: mergedAnchors, keywords: mergedKeywords, excludeFiles: ['AGENTS.md'], ...(profile ? { profile } : {}) })
-  const principleLines = readAgentsPrincipleLines(mainRoot)
-  const radar = concurrencyRadar ?? projectConcurrencyRadar(mainRoot, {
-    currentTaskId: activeTask?.taskId ?? null,
-    currentWorkRoot: activeTask?.worktreePath ? join(mainRoot, activeTask.worktreePath) : mainRoot,
-    currentFiles: Array.isArray(selectedPaths) ? selectedPaths : [],
-    baseBranch: activeTask?.baseBranch ?? null,
-    baseSha: activeTask?.baseSha ?? null,
-  })
-  const prdSummaries = (planSummary.prds ?? []).map((d) => summarize('prd', d))
-  const specSummaries = (planSummary.specs ?? []).map((d) => summarize('spec', d))
-  const todoSummaries = (planSummary.todos ?? []).map((d) => summarize('todo', d))
-  const stuck = [...prdSummaries, ...specSummaries, ...todoSummaries].flatMap((d) => d.blockedBy.map((why) => ({ file: d.file, why })))
-  const remediationTodos = (planSummary.todos ?? []).filter((d) => {
-    if (typeof d.hasRetroSource === 'boolean') return d.hasRetroSource
-    return /^source:\s*retro\b/mi.test(readTextSafe(join(mainRoot, d.file)) ?? '') || /retro/i.test(d.file)
-  }).map((d) => d.file)
-
-  return {
-    rehydration: { principleLines, activeTopics, preInit, contextBrief, concurrencyRadar: radar, stuck, retroHint: retroHint ?? null, remediationTodos },
-    docSummaries: { tdd: planSummary.tdd ? summarize('tdd', planSummary.tdd) : null, prd: prdSummaries, specs: specSummaries, todos: todoSummaries },
-  }
-}
-
-export function buildCoordinatorRehydration(mainRoot, opts = {}) {
-  return collectCoordinatorRehydration(mainRoot, opts).rehydration
 }
 
 function buildRehydrationLines(rehydration, { includeStuck = true, includeRadar = true } = {}) {

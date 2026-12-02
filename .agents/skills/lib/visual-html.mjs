@@ -18,6 +18,7 @@ const I18N = Object.freeze({
     removed: '移除',
     impacted: '波及',
     context: '上下文',
+    blueprint: '变更模块',
     goals: '目标与范围',
     nonGoals: '本期不做',
     decisions: '已拍板决策',
@@ -45,6 +46,7 @@ const I18N = Object.freeze({
     removed: 'Removed',
     impacted: 'Impacted',
     context: 'Context',
+    blueprint: 'Changed Modules',
     goals: 'Goals & Scope',
     nonGoals: 'Out of Scope',
     decisions: 'Decisions',
@@ -212,6 +214,23 @@ function renderHotspotsPanel(hotspots, t) {
     + `<th>${esc(t.churnColFan)}</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
+const SAFE_RENDER_PROTOCOLS = new Set(['http:', 'https:', 'file:'])
+
+function sanitizeRenderUri(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return null
+  if (/^\.\/[^\\]+$/.test(s) && !s.includes('..')) return s
+  if (s.startsWith('//')) return null
+  const compact = s.replace(/[\u0000-\u0020]+/g, '')
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(compact)) return null
+  try {
+    const parsed = new URL(compact)
+    return SAFE_RENDER_PROTOCOLS.has(parsed.protocol.toLowerCase()) ? s : null
+  } catch {
+    return null
+  }
+}
+
 function renderPrototypesPanel(prototypes, t) {
   if (!Array.isArray(prototypes) || prototypes.length === 0) return ''
   const cards = prototypes.map((p) => {
@@ -220,9 +239,11 @@ function renderPrototypesPanel(prototypes, t) {
     if (p.kind === 'iframe' && p.srcdoc) {
       body = `<iframe class="pf-proto-frame" sandbox="allow-scripts" srcdoc="${esc(p.srcdoc)}" title="${esc(p.title)}"></iframe>`
     } else if (p.kind === 'img' && p.src) {
-      body = `<img class="pf-proto-img" src="${esc(p.src)}" alt="${esc(p.title)}" />`
+      const safeSrc = sanitizeRenderUri(p.src)
+      if (safeSrc) body = `<img class="pf-proto-img" src="${esc(safeSrc)}" alt="${esc(p.title)}" />`
     } else if (p.url) {
-      body = `<a class="pf-link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.url)}</a>`
+      const safeUrl = sanitizeRenderUri(p.url)
+      if (safeUrl) body = `<a class="pf-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(safeUrl)}</a>`
     }
     return `<section class="pf-card"><h3>${esc(p.title)} ${badge}</h3>${p.caption ? `<p class="pf-meta">${esc(p.caption)}</p>` : ''}${body}</section>`
   }).join('')
@@ -285,9 +306,11 @@ export function renderVisualViewModelHtml(viewModel) {
   )).join('')
 
   const navLinks = []
-  if (bp.nav?.parentBriefHref) navLinks.push(`<a class="pf-badge" href="${esc(bp.nav.parentBriefHref)}">Parent</a>`)
+  const safeParentHref = sanitizeRenderUri(bp.nav?.parentBriefHref)
+  if (safeParentHref) navLinks.push(`<a class="pf-badge" href="${esc(safeParentHref)}">Parent</a>`)
   for (const ch of (bp.nav?.childBriefLinks ?? []).slice(0, 8)) {
-    navLinks.push(`<a class="pf-badge" href="${esc(ch.href)}">${esc(ch.key)}</a>`)
+    const safeChildHref = sanitizeRenderUri(ch?.href)
+    if (safeChildHref) navLinks.push(`<a class="pf-badge" href="${esc(safeChildHref)}">${esc(ch.key)}</a>`)
   }
 
   const rawHtml = [

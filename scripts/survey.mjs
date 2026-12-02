@@ -33,7 +33,7 @@ import {
 import { readDecisionMap } from '../kit/skills/lib/profile.mjs'
 import { summarizeCustomSkills } from '../kit/skills/lib/skill-discovery.mjs'
 import { detectOptionalNativeCheckers } from '../kit/skills/lib/profile-sniffer.mjs'
-import { resolveDocRequirements } from '../kit/skills/lib/doc-requirements.mjs'
+import { CUSTOM_DECL_REL } from '../kit/skills/lib/doc-frontmatter.mjs'
 import { detectTddShapes, tddDropSections } from '../kit/skills/lib/tdd-shape.mjs'
 import { CODE_EXT_RE } from '../kit/skills/lib/git-core.mjs'
 import { isSymbolCandidatePath, summarizeSymbolCoverage } from '../kit/skills/lib/symbol-index.mjs'
@@ -624,7 +624,7 @@ export async function survey(targetDir = process.cwd(), opts = {}) {
   facts.navigation = computeNavigation(facts)
   facts.nextStep = computeS3NextStep(facts)
 
-  Object.assign(facts, summarizeTddAndSymbolCoverage(root, rawWs, facts))
+  Object.assign(facts, await summarizeTddAndSymbolCoverage(root, rawWs, facts))
 
   delete gitFacts._sshHostMap
   delete gitFacts._hasGit
@@ -633,7 +633,9 @@ export async function survey(targetDir = process.cwd(), opts = {}) {
   return facts
 }
 
-function summarizeTddAndSymbolCoverage(root, rawWs, facts) {
+const DEFAULT_TDD_REQ_IDS = Object.freeze(['background', 'arch', 'build', 'doc-info', 'flow', 'invariants'])
+
+async function summarizeTddAndSymbolCoverage(root, rawWs, facts) {
   const shapePaths = (rawWs.files ?? []).map((f) => String(f.rel ?? f).replace(/\\/g, '/'))
   const tddShape = detectTddShapes({
     paths: shapePaths,
@@ -641,12 +643,19 @@ function summarizeTddAndSymbolCoverage(root, rawWs, facts) {
     runtimeRequirements: facts.artifacts?.runtimeRequirements ?? [],
     codeFiles: facts.scale?.codeFiles ?? 0,
   })
-  const tddReq = resolveDocRequirements(root, 'tdd')
-  const tddReqIds = new Set(tddReq.sections.map((s) => s.id))
+  const hasCustomTddDecl = (CUSTOM_DECL_REL.tdd ?? []).some((rel) => existsSync(join(root, rel)))
+  let tddOmit = new Set()
+  let tddReqIds = new Set(DEFAULT_TDD_REQ_IDS)
+  if (hasCustomTddDecl) {
+    const { resolveDocRequirements } = await import('../kit/skills/lib/doc-requirements.mjs')
+    const tddReq = resolveDocRequirements(root, 'tdd')
+    tddOmit = tddReq.omit
+    tddReqIds = new Set(tddReq.sections.map((s) => s.id))
+  }
   const tddShapeSummary = {
     enabled: [...tddShape.enabled],
     reasons: tddShape.reasons,
-    dropSections: [...tddDropSections(tddShape, { omit: tddReq.omit, required: tddReqIds })],
+    dropSections: [...tddDropSections(tddShape, { omit: tddOmit, required: tddReqIds })],
     filePaths: shapePaths,
     topLevelDirs: [...new Set((rawWs.dirs ?? []).map((d) => String(d.rel ?? d).replace(/\\/g, '/').split('/')[0]).filter(Boolean))],
   }

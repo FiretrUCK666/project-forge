@@ -10,9 +10,8 @@ import { fileURLToPath } from 'node:url'
 
 import { findSccs } from '../../kit/skills/lib/doc-graph.mjs'
 import { ECOSYSTEM_DEFS } from '../../kit/skills/lib/ecosystem-registry.mjs'
-import { isInsideDir, isMainModule } from '../../kit/skills/lib/git-core.mjs'
+import { countTextLines, isInsideDir, isMainModule } from '../../kit/skills/lib/git-core.mjs'
 import { scanLines } from '../../kit/skills/lib/markdown-scan.mjs'
-import { countTextLines } from '../../kit/skills/lib/static-gates.mjs'
 import { stripCodeCommentsLines } from '../../kit/skills/lib/static-gates-lexer.mjs'
 import { DOC_MAX_LINE_CHARS, REF_MAX_BYTES, REFS_TOTAL_MAX_BYTES } from '../lib/protocol.mjs'
 
@@ -42,7 +41,7 @@ const SINGLE_SOURCE_DEFS = Object.freeze([
   { name: 'containsHomedirLeak', re: /\bfunction\s+containsHomedirLeak\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'parseSshConfigHostMap', re: /\bfunction\s+parseSshConfigHostMap\s*\(/, canonical: 'kit/skills/lib/platform-probe.mjs' },
   { name: 'lookupSshHost', re: /\bfunction\s+lookupSshHost\s*\(/, canonical: 'kit/skills/lib/platform-probe.mjs' },
-  { name: 'countTextLines', re: /\bfunction\s+countTextLines\s*\(/, canonical: 'kit/skills/lib/static-gates.mjs' },
+  { name: 'countTextLines', re: /\bfunction\s+countTextLines\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'canonicalPath', re: /\bfunction\s+canonicalPath\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'samePath', re: /\bfunction\s+samePath\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'posixPath', re: /\bfunction\s+posixPath\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
@@ -78,7 +77,7 @@ const SINGLE_SOURCE_DEFS = Object.freeze([
   { name: 'splitCsv', re: /\bfunction\s+splitCsv\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
   { name: 'emitOut', re: /\bfunction\s+emitOut\s*\(/, canonical: 'kit/skills/lib/cli.mjs' },
   { name: 'readUtf8FileSafe', re: /\bfunction\s+readUtf8FileSafe\s*\(/, canonical: null },
-  { name: 'countLinesFast', re: /\bfunction\s+countLinesFast\s*\(/, canonical: 'kit/skills/lib/static-gates.mjs' },
+  { name: 'countLinesFast', re: /\bfunction\s+countLinesFast\s*\(/, canonical: 'kit/skills/lib/git-core.mjs' },
   { name: 'balanceInlineBackticks', re: /\bfunction\s+balanceInlineBackticks\s*\(/, canonical: 'kit/skills/lib/markdown-scan.mjs' },
   { name: 'blockOf', re: /\bfunction\s+blockOf\s*\(/, canonical: 'kit/skills/lib/markdown-scan.mjs' },
   { name: 'normalizeStatus', re: /\bfunction\s+normalizeStatus\s*\(/, canonical: 'kit/skills/lib/doc-frontmatter.mjs' },

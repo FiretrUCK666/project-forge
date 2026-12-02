@@ -332,8 +332,14 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null)
 }
 
 function buildChurnHotspotsView(analysis = null, featureMap = null) {
-  const filesObj = analysis?.files && typeof analysis.files === 'object' ? analysis.files : {}
-  const cycleFiles = new Set((Array.isArray(analysis?.cycles) ? analysis.cycles : []).flat())
+  const cycleFiles = new Set()
+  for (const cyc of Array.isArray(analysis?.cycles) ? analysis.cycles : []) {
+    const members = Array.isArray(cyc) ? cyc : (Array.isArray(cyc?.nodes) ? cyc.nodes : [])
+    for (const p of members) {
+      const clean = posixPath(String(p ?? '')).replace(/^\.\//, '')
+      if (clean) cycleFiles.add(clean)
+    }
+  }
   const featByFile = new Map()
   for (const f of Array.isArray(featureMap?.features) ? featureMap.features : []) {
     for (const rel of [...(f?.entrypoints ?? []), ...(f?.modules ?? [])]) {
@@ -342,24 +348,63 @@ function buildChurnHotspotsView(analysis = null, featureMap = null) {
     }
   }
 
-  const items = []
-  for (const [rel, meta] of Object.entries(filesObj)) {
-    if (!meta || typeof meta !== 'object') continue
-    const churn = Number(meta.churn ?? meta.commits ?? meta.gitChurn ?? 0) || 0
-    const lineCount = Number(meta.lineCount ?? meta.lines ?? 0) || 0
-    const fanIn = Number(meta.fanIn ?? 0) || 0
-    const fanOut = Number(meta.fanOut ?? 0) || 0
-    const score = churn * 3 + fanIn * 2 + Math.round(lineCount / 100)
+  const churnMap = analysis?.churn && typeof analysis.churn === 'object' ? analysis.churn : {}
+  const couplingMap = analysis?.coupling && typeof analysis.coupling === 'object' ? analysis.coupling : {}
+  const byPath = new Map()
+
+  for (const node of Array.isArray(analysis?.nodes) ? analysis.nodes : []) {
+    const cleanRel = posixPath(String(node?.relPath ?? node?.id ?? '')).replace(/^\.\//, '')
+    if (!cleanRel) continue
+    const coup = couplingMap[cleanRel]
+    const ch = churnMap[cleanRel]
+    const churn = Number(node.churnCommits ?? (typeof ch === 'object' ? ch?.commits : ch) ?? 0) || 0
+    const lineCount = Number(node.lines ?? node.lineCount ?? 0) || 0
+    const fanIn = Number(node.fanIn ?? coup?.fanIn ?? 0) || 0
+    const fanOut = Number(node.fanOut ?? coup?.fanOut ?? 0) || 0
+    const isCycleMember = Boolean(node.inCycle || coup?.inCycle || cycleFiles.has(cleanRel))
+    byPath.set(cleanRel, { churn, lineCount, fanIn, fanOut, isCycleMember })
+  }
+
+  for (const [rel, ch] of Object.entries(churnMap)) {
     const cleanRel = posixPath(rel).replace(/^\.\//, '')
+    if (!cleanRel || byPath.has(cleanRel)) continue
+    const churn = Number(typeof ch === 'object' ? (ch?.commits ?? ch?.churn ?? 0) : ch) || 0
+    const coup = couplingMap[cleanRel]
+    if (churn <= 0 && !coup) continue
+    byPath.set(cleanRel, {
+      churn,
+      lineCount: 0,
+      fanIn: Number(coup?.fanIn ?? 0) || 0,
+      fanOut: Number(coup?.fanOut ?? 0) || 0,
+      isCycleMember: Boolean(coup?.inCycle || cycleFiles.has(cleanRel)),
+    })
+  }
+
+  const filesObj = analysis?.files && typeof analysis.files === 'object' ? analysis.files : {}
+  for (const [rel, meta] of Object.entries(filesObj)) {
+    const cleanRel = posixPath(rel).replace(/^\.\//, '')
+    if (!cleanRel || !meta || typeof meta !== 'object' || byPath.has(cleanRel)) continue
+    byPath.set(cleanRel, {
+      churn: Number(meta.churn ?? meta.commits ?? meta.gitChurn ?? 0) || 0,
+      lineCount: Number(meta.lineCount ?? meta.lines ?? 0) || 0,
+      fanIn: Number(meta.fanIn ?? 0) || 0,
+      fanOut: Number(meta.fanOut ?? 0) || 0,
+      isCycleMember: Boolean(meta.inCycle || cycleFiles.has(cleanRel)),
+    })
+  }
+
+  const items = []
+  for (const [cleanRel, meta] of byPath.entries()) {
+    const score = meta.churn * 3 + meta.fanIn * 2 + Math.round(meta.lineCount / 100)
     items.push({
       path: cleanRel,
       domain: featByFile.get(cleanRel) || cleanRel.split('/')[0] || 'root',
-      churn,
-      lineCount,
-      fanIn,
-      fanOut,
+      churn: meta.churn,
+      lineCount: meta.lineCount,
+      fanIn: meta.fanIn,
+      fanOut: meta.fanOut,
       score,
-      isCycleMember: cycleFiles.has(cleanRel),
+      isCycleMember: meta.isCycleMember,
     })
   }
   items.sort((a, b) => b.churn - a.churn || b.score - a.score || a.path.localeCompare(b.path))

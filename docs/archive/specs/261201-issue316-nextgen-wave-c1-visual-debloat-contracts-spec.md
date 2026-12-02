@@ -6,7 +6,7 @@ tier: L3
 created: 2026-12-01
 updated: 2026-12-02
 issue: 316
-pr: null
+pr: 317
 branch: feat/nextgen-wave-c1-visual-debloat-contracts
 owner: planner-nextgen-e14
 approved: true
@@ -30,7 +30,7 @@ scope_files: [kit/skills/lib/visual-viewmodel.mjs, kit/skills/lib/visual-html.mj
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（Visual 架构翻转、取消入库 HTML、官僚正则清退、`worktree-deps` 迁移、结构防腐与全仓 12+1 CLI 迁移；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-c1-visual-debloat-contracts` / #316 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-c1-visual-debloat-contracts` / #316 / #317 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R1 -> 修订待 R2 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B，认领总控 PRD `C4`） |
 | 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue316-nextgen-wave-c1-visual-debloat-contracts-todo.md` |

@@ -20,10 +20,11 @@ export const REVIEW_SCOPES = new Set([
   'git', 'agents', 'docs', 'artifacts', 'kit', 'license', 'secrets', 'ci', 'release', 'collaboration', 'ecosystem',
 ])
 
-export async function inspectContract(root, facts) {
+export async function inspectContract(root, facts, composeModPromise = null) {
   try {
-    const { contractHealth } = await import('../compose-agents.mjs')
-    const health = await contractHealth(root, { facts })
+    const mod = composeModPromise ? await composeModPromise : await import('../compose-agents.mjs')
+    if (mod?._importError) throw mod._importError
+    const health = await mod.contractHealth(root, { facts })
     return { state: 'ok', health, error: null }
   } catch (error) {
     return {

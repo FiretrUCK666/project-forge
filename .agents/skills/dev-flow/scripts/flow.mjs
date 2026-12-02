@@ -15,7 +15,7 @@ import { allowedKeysOfCommandSpec, defineCommandSpec, renderCommandHelp, toParse
 import { EXIT, blockedExitOf, exitCodeForBlocked } from '../../lib/exit-codes.mjs'
 import { isMainModule, resolveRepoRoots } from '../../lib/git.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
-import { buildInspectNextSteps } from '../../lib/session-orient.mjs'
+import { buildInspectNextSteps } from '../../lib/concurrency-radar.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { analyzeIssueDependencies, inspectWorkspace } from './flow-inspect.mjs'
 

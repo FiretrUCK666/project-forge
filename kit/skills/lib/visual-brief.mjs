@@ -106,13 +106,43 @@ export function projectVisualBriefViewModel({ mainRoot, workRoot = mainRoot, sid
     }
   }
 
-  const childSlices = (sliceGraph.slices ?? []).map((s) => ({
+  const normMasterRel = masterRel ? posixPath(masterRel).replace(/^\.\//, '') : null
+  const masterBase = normMasterRel ? normMasterRel.split('/').pop() : null
+  const filteredRaw = (sliceGraph.slices ?? []).filter((s) => {
+    if (!normMasterRel) return true
+    const mRel = s.masterRel ? posixPath(s.masterRel).replace(/^\.\//, '') : ''
+    if (!mRel) return false
+    return mRel === normMasterRel || (Boolean(masterBase) && mRel.endsWith(`/${masterBase}`))
+  })
+  const dedupedByKey = new Map()
+  for (const s of filteredRaw) {
+    const key = s.key || s.rel
+    const prev = dedupedByKey.get(key)
+    if (!prev || (prev.kind !== 'spec' && s.kind === 'spec')) dedupedByKey.set(key, s)
+  }
+  const uniqueSlices = [...dedupedByKey.values()]
+  const sliceKeySet = new Set(uniqueSlices.map((s) => s.key).filter(Boolean))
+  const waveByKey = new Map()
+  const remaining = new Set(sliceKeySet)
+  let waveNum = 1
+  while (remaining.size > 0) {
+    const ready = [...remaining].filter((k) => {
+      const deps = dedupedByKey.get(k)?.dependsOn ?? []
+      return deps.every((d) => !sliceKeySet.has(d) || waveByKey.has(d))
+    })
+    if (ready.length === 0) break
+    for (const k of ready) { waveByKey.set(k, waveNum); remaining.delete(k) }
+    waveNum += 1
+  }
+  for (const k of remaining) waveByKey.set(k, waveNum)
+
+  const childSlices = uniqueSlices.map((s) => ({
     key: s.key,
     rel: s.rel,
     title: s.title || s.key,
     status: s.status || 'draft',
     done: Boolean(s.archived || ['implemented', 'merged'].includes(String(s.status ?? '').toLowerCase())),
-    wave: 1,
+    wave: waveByKey.get(s.key) ?? 1,
     dependsOn: s.dependsOn ?? [],
   }))
 

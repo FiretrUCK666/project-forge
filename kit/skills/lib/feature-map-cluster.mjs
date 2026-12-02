@@ -17,7 +17,7 @@ import {
   slugifyFeatureId,
 } from './feature-map-graph.mjs'
 import { sha256Text } from './git-core.mjs'
-import { TEST_FILE_RE } from './static-gates-comment-hygiene.mjs'
+import { TEST_FILE_RE } from './ecosystem-registry.mjs'
 
 export {
   MAX_CLUSTER_ENTRYPOINTS,

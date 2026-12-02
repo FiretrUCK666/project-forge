@@ -12,6 +12,14 @@ import { scanLines } from './markdown-scan.mjs'
 export const DOC_STANDARD_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)-(prd|spec|todo)\.md$/
 export const DOC_LEGACY_NAME_RE = /^(\d{6})(?:-issue(\d+))?-([a-z0-9\u4e00-\u9fa5][a-z0-9\u4e00-\u9fa5-]*)\.md$/
 
+/** 无论项目是什么形态，都必须回答的核心主干章节 id 表（只减不增）。 */
+export const FORM_INDEPENDENT_CORE = Object.freeze({
+  prd: Object.freeze(['goal', 'non-goals', 'acceptance']),
+  spec: Object.freeze(['goal', 'non-goals', 'acceptance']),
+  todo: Object.freeze(['goal', 'non-goals', 'acceptance']),
+  tdd: Object.freeze(['background', 'arch', 'build']),
+})
+
 /** 单源状态字面量归一化（去首尾空白并转小写，非字符串返回空串）。 */
 export function normalizeStatus(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : ''

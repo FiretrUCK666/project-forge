@@ -1,27 +1,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { CUSTOM_DECL_REL, parseDocFrontmatter } from './doc-frontmatter.mjs'
+import { CUSTOM_DECL_REL, FORM_INDEPENDENT_CORE, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { collectOwnerHistory } from './doc-approval.mjs'
 import { isStubValue } from './doc-snapshot.mjs'
 import { checkAuthorIsNotImplementer as checkAuthorSeparation } from './harness-context.mjs'
 import { RISK_NON_DECISION_HEADING_RE } from './pending-decisions.mjs'
 import { readTextSafe } from './git.mjs'
 
-export { CUSTOM_DECL_REL }
-
-
-/**
- * 无论项目是什么形态，都必须回答的三件事。
- *
- * 键是文档类型，值是章节 id 数组。**只减不增**：这里出现的，项目声明也去不掉。
- */
-export const FORM_INDEPENDENT_CORE = Object.freeze({
-  prd: Object.freeze(['goal', 'non-goals', 'acceptance']),
-  spec: Object.freeze(['goal', 'non-goals', 'acceptance']),
-  todo: Object.freeze(['goal', 'non-goals', 'acceptance']),
-  tdd: Object.freeze(['background', 'arch', 'build']),
-})
+export { CUSTOM_DECL_REL, FORM_INDEPENDENT_CORE }
 
 /**
  * 章节定义表。

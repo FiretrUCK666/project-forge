@@ -5,7 +5,7 @@ status: done
 created: 2026-12-01
 updated: 2026-12-02
 issue: 316
-pr: null
+pr: 317
 branch: feat/nextgen-wave-c1-visual-debloat-contracts
 owner: planner-nextgen-e14
 approved: false
@@ -85,6 +85,14 @@ plan_mode: autonomous
 
 **在合并之前写完，随这次改动一起提交。**
 
-- **实际验证命令与结果**：`preflight.mjs` 46/46 通过（0 失败，SCC=0，Plumbing->Porcelain=0）；`gap-coverage.mjs` 21/21 通过；`fixtures.mjs` 819/819 通过（0 失败）；`cli-parity.mjs`、`subcommand-parity.mjs`、`exit-code-parity.mjs`（128 在册码 0 遗漏）全绿；`bench.mjs` 6/6 余量充裕（+37.8% 至 +94.5%）；`e2e-zip-harness.mjs` A–L 全通；`equip.mjs . --check`、`compose-agents.mjs . --check`、`sync-toc.mjs --check`、`review.mjs .`（0 缺项）、`govern-audit.mjs audit .`（0 critical/high）与 `verify-injections.mjs --jobs 4`（628/628 全部抓红）全绿。
+- **Round 1 盲审返工闭合（PR #317，4 Must Fix + 2 Should Fix）**：
+  - `MF-1`：`kit/skills/lib/visual-viewmodel.mjs` (`buildChurnHotspotsView`) 改为消费真实 `analyzeRepoStaticSync()` 产物（`nodes`/`churn`/`coupling`/`cycles`，保留 `files` 兜底）；`scripts/dev/fixtures-visual-debloat-contracts.mjs` 去除伪造 `analysis.files` mock，改用真实提交历史 + `analyzeRepoStaticSync()` 与 `verify-tools render` E2E 强断言 `churnHotspots.totalFiles >= 2`、`maxChurn >= 2` 且 `activeTabs` 含 `churn-hotspots`。
+  - `MF-2`：`kit/skills/lib/visual-html.mjs` 补齐 `I18N['zh-CN'].blueprint`（`变更模块`）与 `I18N.en.blueprint`（`Changed Modules`），回归夹具断言中英文渲染零空 `<h3></h3>`。
+  - `MF-3`：`kit/skills/lib/visual-html.mjs` 落地 `sanitizeRenderUri` 协议白名单（仅放行 `http:`/`https:`/`file:` 与安全相对 `./`，显式拦 `javascript:`/`data:`/`vbscript:`/`//`），覆盖 `renderPrototypesPanel` 与导航链接并补正反安全夹具。
+  - `MF-4`：保持 `scripts/dev/bench.mjs` 全部阈值不变，从冷启动公共热路径减负（`platform-http.mjs` 懒加载 `node:http`/`node:https`、拆断 `survey`/`review`/`flow` 11–26 个非必要静态模块、复用 `doc-graph`/`doc-locator`/`context-brief` 缓存与 `review.mjs` 并行导入），同基线 `unitMs=91ms` 下全项提速 28–39ms（`flow inspect` `286->251ms`、`survey(self)` `316->282ms`、`review(self)` `383->355ms`、`survey(300)` `184->147ms`）。
+  - `SF-1`：`kit/skills/lib/visual-brief.mjs` 按 `masterPrdRel` 过滤并去重 `childSlices`，按 `depends_on` 计算真实拓扑波次并补回归夹具。
+  - `SF-2`：如实区分 `verify-tools audit` 本地刷新态与 `--base main` 变更面状态（见下）。
+- **实际验证命令与结果**：`preflight.mjs` 46/46 通过（0 失败，`SCC=0`，`Plumbing->Porcelain=0`，Visual 4 文件共 1,772 行 `<= 1,800`）；`gap-coverage.mjs` 21/21 通过；`fixtures.mjs` 819/819 通过（0 失败）；`cli-parity.mjs`、`subcommand-parity.mjs`、`exit-code-parity.mjs`（128 在册码 0 遗漏）全绿；`bench.mjs` 6/6 全绿（余量 +43.3% 至 +95.4%）；`e2e-zip-harness.mjs` 全通；`equip.mjs . --check`、`compose-agents.mjs . --check`、`sync-toc.mjs --check`、`review.mjs .`（0 缺项）、`govern-audit.mjs audit .`（0 critical/high）、`edit-gate.mjs --changed --final`（0 blocker）与 `verify-injections.mjs --jobs 4`（628/628 全部抓红）全绿。
+- **`verify-tools` 真实状态**：执行 `verify-tools.mjs run --stale`（12/12 通过）刷新本机仓外基线后，默认 `verify-tools.mjs audit` 为 `0 stale` / `0 zombies` / `0 blindSpots`（23/23）；对比主干 `verify-tools.mjs audit --base main`（不消费本机仓外基线）实报 `15 stale`（对应相对 `main` 有模块改动的 15 个特性验证工具，独立新工作树未先跑 `run --stale` 时行为一致）。
 - **文档同步检查**：已运行 `node scripts/equip.mjs .`、`node scripts/compose-agents.mjs .` 与 `node scripts/sync-toc.mjs README.md README.en.md --check`，同步 `docs/TDD.md`、`docs/feature-map.json`、`references/survey.md`、`references/collaboration.md`、`references/version-control.md` 与双语 `README*.md`。
 - **遗留问题**：无

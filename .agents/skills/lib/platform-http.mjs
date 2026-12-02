@@ -9,11 +9,20 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import http from 'node:http'
 import { unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import https from 'node:https'
-import { isIP } from 'node:net'
+
+let cachedHttp = null
+let cachedHttps = null
+
+async function loadHttpTransport(isHttp) {
+  if (isHttp) {
+    if (!cachedHttp) cachedHttp = (await import('node:http')).default
+    return cachedHttp
+  }
+  if (!cachedHttps) cachedHttps = (await import('node:https')).default
+  return cachedHttps
+}
 
 import { resolveScopedTempDir } from './git-index-fast.mjs'
 
@@ -81,7 +90,7 @@ export function isBlockedMetaOrLinkLocalHost(rawHost) {
     return false
   }
 
-  if (isIP(host) === 6) {
+  if (host.includes(':') && /^[0-9a-f:.]+$/i.test(host)) {
     // fe80::/10 链路本地 IPv6（fe80..febf）
     const firstGroup = host.split(':')[0]
     if (/^fe[89ab][0-9a-f]?$/i.test(firstGroup) && firstGroup.length === 4) return true
@@ -268,7 +277,7 @@ function redactResponseHeaders(headers = {}) {
  * - 显式绑定 `AbortSignal.timeout`；
  * - 强制 `redirect: 'manual'` 拒跟 3xx 并对 `Location` 脱敏。
  */
-export function platformHttpRequest({
+export async function platformHttpRequest({
   method = 'GET',
   url,
   headers = {},
@@ -281,7 +290,7 @@ export function platformHttpRequest({
 } = {}) {
   const check = validateRequestUrl(url, { allowInsecureLan })
   if (!check.ok) {
-    return Promise.resolve({
+    return {
       ok: false,
       status: 0,
       blocked: true,
@@ -289,15 +298,15 @@ export function platformHttpRequest({
       headers: {},
       text: '',
       data: { message: redactPlatformTokens(check.message) },
-    })
+    }
   }
 
+  const transport = await loadHttpTransport(check.isHttp)
   return new Promise((done) => {
     let settled = false
     const finish = (res) => { if (!settled) { settled = true; done(res) } }
 
     const parsed = check.url
-    const transport = check.isHttp ? http : https
     const effectiveRedirect = redirect === 'manual' ? 'manual' : 'manual'
 
     let payload = null

@@ -9,7 +9,9 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
-import { applyRadarCurrentOverlap, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
+import {
+  analyzeIssueDependencies, applyRadarCurrentOverlap, buildCoordinatorRehydration, projectConcurrencyRadar,
+} from '../../lib/concurrency-radar.mjs'
 import {
   canonicalPath, detectCommitStyle, detectInProgressGitOp, ensureWorktreesIgnored,
   gitRun, gitRunBuffer, gitStatusPorcelainZ, parseWorktreeListPorcelain, posixPath,
@@ -31,7 +33,6 @@ import {
   parseRemoteUrls, probePlatformEnv, resolveRemoteTarget, resolveWorkspaceIdentity,
 } from '../../lib/platform.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
-import { analyzeIssueDependencies, buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
 
 export { analyzeIssueDependencies }
 

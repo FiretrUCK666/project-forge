@@ -36,7 +36,7 @@ import { posixPath, readJsonSafe, readTextSafe, writeJsonAtomic } from './git.mj
 import { splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
 import { extractModuleDocSummary, isMechanicalPlaceholderDescription } from './module-doc-extract.mjs'
 import { isTestOrFixtureFile } from './ecosystem-registry.mjs'
-import { isNonRuntimeArtifactPath } from './tool-owned.mjs'
+import { FEATURE_MAP_REL, isNonRuntimeArtifactPath } from './tool-owned.mjs'
 import {
   VALID_RISK_LEVELS,
   computeFeatureFingerprint,
@@ -105,7 +105,7 @@ export function isNonFeatureArtifactPath(relPath) {
 export function isCommandScopedToFeature(cmd, { modules = [], testRefs = [], packages = [] } = {}) {
   return isCommandScopedToFeatureCore(cmd, { modules, testRefs, packages, matchTestsFn: matchTestsForSourceFile })
 }
-export const FEATURE_MAP_REL = 'docs/feature-map.json'
+export { FEATURE_MAP_REL }
 export const FEATURE_MAP_VERSION = 1
 export const VALID_TOOL_KINDS = Object.freeze(['script', 'command', 'e2e', 'smoke', 'probe'])
 

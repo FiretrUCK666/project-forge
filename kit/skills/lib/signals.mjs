@@ -14,7 +14,7 @@ import { CODE_EXT_RE } from './git-core.mjs'
 import { canonicalPath, posixPath, readTextSafe, sha256Text, withFileLock } from './git.mjs'
 import { readHeadFast, resolveGitDirFast } from './git-fast.mjs'
 import { resolveTelemetrySignalsPaths } from './state-paths.mjs'
-import { isTestOrFixtureFile } from './static-gates.mjs'
+import { isTestOrFixtureFile } from './ecosystem-registry.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
 
 export const DEFECT_CLASSES = Object.freeze([

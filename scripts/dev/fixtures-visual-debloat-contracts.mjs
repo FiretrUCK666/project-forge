@@ -3,7 +3,7 @@
  * worktree-deps 迁移、结构防腐门禁、git-fast === git-cli 与全仓 CommandSpec/错误码契约双向测试。
  */
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { blockedExitOf, EXIT } from '../../kit/skills/lib/exit-codes.mjs'
@@ -19,6 +19,8 @@ import {
   resolveRefShaFast,
 } from '../../kit/skills/lib/git-fast.mjs'
 import { extractLineCommentInfo } from '../../kit/skills/lib/static-gates-lexer.mjs'
+import { analyzeRepoStaticSync } from '../../kit/skills/lib/static-analyzer.mjs'
+import { projectVisualBriefViewModel } from '../../kit/skills/lib/visual-brief.mjs'
 import { ENTRY_SPECS, HAND_ROLLED_SPECS } from './cli-parity.mjs'
 import { evaluateExitCodeParity, LEGACY_UNREGISTERED_BLOCKED_BASELINE } from './exit-code-parity.mjs'
 import { gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, SKILL_ROOT, tmpProject } from './fixtures-helpers.mjs'
@@ -160,53 +162,97 @@ export function registerVisualDebloatContractsCases(cases) {
       return `locale=en 英文状态输出异常：${JSON.stringify(enVerdict)}`
     }
 
-    const viewModel = buildVisualViewModel({
-      mode: 'visual-brief',
-      locale: 'zh-CN',
-      title: 'Demo <script>alert(1)</script>',
-      repoName: 'demo-repo',
-      featureMap: {
-        version: 2,
-        domains: [{ id: 'core', title: 'Core' }],
-        features: [
-          { id: 'auth', domain: 'core', title: 'Auth', entrypoints: ['src/auth.mjs'], dependsOn: [] },
-          { id: 'api', domain: 'core', title: 'API', entrypoints: ['src/api.mjs'], dependsOn: ['auth'] },
-        ],
-      },
-      analysis: {
-        files: {
-          'src/auth.mjs': { lineCount: 120, churn: 9, fanIn: 2, fanOut: 1 },
-          'src/api.mjs': { lineCount: 240, churn: 15, fanIn: 0, fanOut: 1 },
-        },
-        cycles: [],
-      },
-      diffOverlay: { modified: ['auth'], impacted: ['api'], addedNodes: [{ id: 'audit', domain: 'core', title: 'Audit' }] },
-      brief: { goals: ['验证单向只读视图'], decisions: ['已定：取消入库 HTML'], criteria: [{ id: 'C1', checked: true, text: 'C1: 离线可读' }] },
-      verdict: mergedStale,
-    })
-    if (viewModel.schemaVersion !== 1) return `VisualViewModel schemaVersion 异常：${viewModel.schemaVersion}`
-    if (!viewModel.views?.dependencyGraph || !viewModel.views?.blueprint || !viewModel.views?.churnHotspots) {
-      return `VisualViewModel 缺少 2+1 视图：${Object.keys(viewModel.views ?? {}).join(',')}`
-    }
-    const rendered = renderVisualViewModelHtml(viewModel)
-    if (rendered.bytes > 180 * 1024) return `Visual HTML 超 180KB 预算：${rendered.bytes}`
-    if (rendered.html.includes('<script>alert(1)</script>')) return 'Visual HTML 存在未转义 XSS'
-    if (/<(?:script|link)\b[^>]+https?:\/\//i.test(rendered.html)) return 'Visual HTML 含外部联网脚本/样式依赖'
-    if (!rendered.html.includes('<svg') || !rendered.html.includes('pf-viewmodel')) {
-      return 'Visual HTML 缺少内联 SVG 或 pf-viewmodel JSON 数据块'
-    }
-
-    // verify-tools render 仓外落盘且不写入 docs/architecture-map.html
+    // 真实 git 仓库 + 真实 analyzeRepoStaticSync() + verify-tools render E2E（验证 MF-1/MF-2/MF-3）
     const dir = tmpProject({
-      'src/app.mjs': 'export const ok = 1\n',
+      'src/auth.mjs': 'export const verify = (t) => Boolean(t)\n',
+      'src/api.mjs': "import { verify } from './auth.mjs'\nexport const handle = (t) => verify(t)\n",
       'docs/feature-map.json': JSON.stringify({
         version: 2,
         domains: [{ id: 'core', title: 'Core' }],
-        features: [{ id: 'app', domain: 'core', title: 'App', entrypoints: ['src/app.mjs'], modules: ['src/app.mjs'], dependsOn: [] }],
+        features: [
+          { id: 'auth', domain: 'core', title: 'Auth', entrypoints: ['src/auth.mjs'], modules: ['src/auth.mjs'], dependsOn: [] },
+          { id: 'api', domain: 'core', title: 'API', entrypoints: ['src/api.mjs'], modules: ['src/api.mjs'], dependsOn: ['auth'] },
+        ],
       }, null, 2),
     })
     try {
-      gitInit(dir)
+      gitInit(dir, { branch: 'main', name: 'Tester', email: 'tester@example.com', message: 'feat: init visual repo' })
+      writeFileSync(join(dir, 'src', 'api.mjs'), "import { verify } from './auth.mjs'\nexport const handle = (t) => verify(t) && true\n", 'utf8')
+      gitCommitFast(dir, 'fix: bump api churn', { files: ['src/api.mjs'], name: 'Tester', email: 'tester@example.com' })
+      const realAnalysis = analyzeRepoStaticSync(dir, { useCache: false })
+      const demoFeatureMap = JSON.parse(readFileSync(join(dir, 'docs', 'feature-map.json'), 'utf8'))
+      const unsafeAndSafePrototypes = [
+        { title: 'XSS Link', url: 'javascript:alert(1)' },
+        { title: 'Data Link', url: 'data:text/html,<script>alert(1)</script>' },
+        { title: 'VB Link', url: 'vbscript:msgbox(1)' },
+        { title: 'XSS Img', kind: 'img', src: 'javascript:alert(2)' },
+        { title: 'Valid HTTPS', url: 'https://example.com/mock' },
+        { title: 'Valid Relative', url: './proto.html' },
+      ]
+
+      const viewModel = buildVisualViewModel({
+        repoRoot: dir,
+        mode: 'visual-brief',
+        locale: 'zh-CN',
+        title: 'Demo <script>alert(1)</script>',
+        repoName: 'demo-repo',
+        featureMap: demoFeatureMap,
+        analysis: realAnalysis,
+        diffOverlay: { modified: ['auth'], impacted: ['api'], addedNodes: [{ id: 'audit', domain: 'core', title: 'Audit' }] },
+        brief: {
+          goals: ['验证单向只读视图'],
+          decisions: ['已定：取消入库 HTML'],
+          criteria: [{ id: 'C1', checked: true, text: 'C1: 离线可读' }],
+          prototypes: unsafeAndSafePrototypes,
+        },
+        verdict: mergedStale,
+      })
+      if (viewModel.schemaVersion !== 1) return `VisualViewModel schemaVersion 异常：${viewModel.schemaVersion}`
+      if (!viewModel.views?.dependencyGraph || !viewModel.views?.blueprint || !viewModel.views?.churnHotspots) {
+        return `VisualViewModel 缺少 2+1 视图：${Object.keys(viewModel.views ?? {}).join(',')}`
+      }
+      if (viewModel.views.churnHotspots.totalFiles < 2 || viewModel.views.churnHotspots.maxChurn < 2) {
+        return `MF-1 回归：真实 analyzeRepoStaticSync 产物未映射到 churnHotspots：${JSON.stringify(viewModel.views.churnHotspots)}`
+      }
+      if (!viewModel.activeTabs.some((t) => t.id === 'churn-hotspots')) {
+        return `MF-1 回归：activeTabs 缺少 churn-hotspots：${JSON.stringify(viewModel.activeTabs)}`
+      }
+
+      const rendered = renderVisualViewModelHtml(viewModel)
+      if (rendered.bytes > 180 * 1024) return `Visual HTML 超 180KB 预算：${rendered.bytes}`
+      if (rendered.html.includes('<script>alert(1)</script>')) return 'Visual HTML 存在未转义 XSS'
+      if (/<(?:script|link)\b[^>]+https?:\/\//i.test(rendered.html)) return 'Visual HTML 含外部联网脚本/样式依赖'
+      if (!rendered.html.includes('<svg') || !rendered.html.includes('pf-viewmodel')) {
+        return 'Visual HTML 缺少内联 SVG 或 pf-viewmodel JSON 数据块'
+      }
+      if (/<h3[^>]*>\s*<\/h3>/i.test(rendered.html) || !rendered.html.includes('<h3>变更模块</h3>')) {
+        return 'MF-2 回归：zh-CN 渲染含空 <h3></h3> 或缺少「变更模块」标题'
+      }
+      if (/(?:href|src)="\s*(?:javascript|data|vbscript):/i.test(rendered.html) || /href="javascript:/i.test(rendered.html)) {
+        return 'MF-3 回归：渲染 HTML 放行了非法协议 href/src'
+      }
+      if (!rendered.html.includes('href="https://example.com/mock"') || !rendered.html.includes('href="./proto.html"')) {
+        return 'MF-3 回归：合法 https: 或相对 ./ 原型链接未正常渲染'
+      }
+
+      const viewModelEn = buildVisualViewModel({
+        repoRoot: dir,
+        mode: 'visual-brief',
+        locale: 'en',
+        title: 'Demo EN',
+        repoName: 'demo-repo',
+        featureMap: demoFeatureMap,
+        analysis: realAnalysis,
+        diffOverlay: { modified: ['auth'] },
+        brief: { goals: ['Verify English blueprint title'] },
+        verdict: enVerdict,
+      })
+      const renderedEn = renderVisualViewModelHtml(viewModelEn)
+      if (/<h3[^>]*>\s*<\/h3>/i.test(renderedEn.html) || !renderedEn.html.includes('<h3>Changed Modules</h3>')) {
+        return 'MF-2 回归：en 渲染含空 <h3></h3> 或缺少 Changed Modules 标题'
+      }
+
+      // verify-tools render 仓外落盘、不写入 docs/architecture-map.html，且实测 churnHotspots > 0
       const res = await runAbsAsync('kit/skills/dev-verify-tools/scripts/verify-tools.mjs', ['render', '--dir', dir, '--json'])
       if (res.status !== 0) return `verify-tools render 失败：${res.stderr || res.stdout}`
       if (existsSync(join(dir, 'docs', 'architecture-map.html'))) {
@@ -216,8 +262,51 @@ export function registerVisualDebloatContractsCases(cases) {
       if (!parsed.ok || !parsed.outPath || !existsSync(parsed.outPath)) {
         return `verify-tools render 未落盘仓外 HTML：${res.stdout}`
       }
+      if (!Array.isArray(parsed.activeTabs) || !parsed.activeTabs.some((t) => t.id === 'churn-hotspots')) {
+        return `MF-1 回归：verify-tools render 输出 activeTabs 缺少 churn-hotspots：${res.stdout}`
+      }
+      const outHtml = readFileSync(parsed.outPath, 'utf8')
+      const vmMatch = outHtml.match(/<script[^>]*id="pf-viewmodel"[^>]*>([\s\S]*?)<\/script>/)
+      const embeddedVm = vmMatch ? JSON.parse(vmMatch[1].replace(/\\u003c/g, '<')) : null
+      if (!embeddedVm || (embeddedVm.views?.churnHotspots?.totalFiles ?? 0) < 2 || (embeddedVm.views?.churnHotspots?.maxChurn ?? 0) < 2) {
+        return `MF-1 回归：verify-tools render 落盘 HTML 内嵌 churnHotspots 异常：${JSON.stringify(embeddedVm?.views?.churnHotspots)}`
+      }
     } finally {
       rmTree(dir)
+    }
+
+    // SF-1：projectVisualBriefViewModel 按 masterPrdRel 精准过滤 childSlices 并计算真实拓扑波次
+    const briefDir = tmpProject({
+      'docs/prd/261201-prd-a-prd.md': '---\nkind: prd\ntitle: PRD A\nstatus: active\nmulti_spec: true\n---\n# PRD A\n\n- [ ] C1: Base\n- [ ] C2: Next\n',
+      'docs/prd/261201-prd-b-prd.md': '---\nkind: prd\ntitle: PRD B\nstatus: active\nmulti_spec: true\n---\n# PRD B\n\n- [ ] C1: Other\n',
+      'docs/specs/261201-slice-1-spec.md': '---\nkind: spec\ntitle: Slice 1\nstatus: approved\napproved: true\ntask_id: slice-1\nrelated_prd: ../prd/261201-prd-a-prd.md\ndepends_on: []\n---\n# Slice 1\nC1\n',
+      'docs/todo/261201-slice-1-todo.md': '---\nkind: todo\ntitle: Slice 1 Todo\nstatus: active\ntask_id: slice-1\nrelated_prd: ../prd/261201-prd-a-prd.md\ndepends_on: []\n---\n# Slice 1 Todo\n',
+      'docs/specs/261201-slice-2-spec.md': '---\nkind: spec\ntitle: Slice 2\nstatus: draft\ntask_id: slice-2\nrelated_prd: ../prd/261201-prd-a-prd.md\ndepends_on:\n  - slice-1\n---\n# Slice 2\nC2\n',
+      'docs/specs/261201-slice-other-spec.md': '---\nkind: spec\ntitle: Slice Other\nstatus: draft\ntask_id: slice-other\nrelated_prd: ../prd/261201-prd-b-prd.md\ndepends_on: []\n---\n# Slice Other\nC1\n',
+    })
+    try {
+      gitInit(briefDir, { branch: 'main', name: 'Tester', email: 'tester@example.com', message: 'docs: add slices' })
+      const proj = projectVisualBriefViewModel({
+        mainRoot: briefDir,
+        workRoot: briefDir,
+        sidecar: {
+          briefKey: 'master-prd-a',
+          kind: 'master-prd',
+          title: 'PRD A',
+          masterPrdRel: 'docs/prd/261201-prd-a-prd.md',
+        },
+        analysis: { nodes: [], coupling: {}, churn: {}, cycles: [] },
+      })
+      const slices = proj.liveProjection.childSlices
+      const byKey = Object.fromEntries(slices.map((s) => [s.key, s]))
+      if (slices.length !== 2 || !byKey['slice-1'] || !byKey['slice-2'] || byKey['slice-other']) {
+        return `SF-1 回归：childSlices 未按 masterPrdRel 精准过滤/去重：${JSON.stringify(slices)}`
+      }
+      if (byKey['slice-1'].wave !== 1 || byKey['slice-2'].wave !== 2) {
+        return `SF-1 回归：childSlices 未按 depends_on 计算真实波次：${JSON.stringify(slices)}`
+      }
+    } finally {
+      rmTree(briefDir)
     }
     return true
   }])

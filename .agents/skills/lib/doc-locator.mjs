@@ -141,29 +141,23 @@ function fixturePenaltyOf(rel, kind) {
   return (isTestOrFixtureFile(rel) || NON_RUNTIME_FIXTURE_DIR_RE.test(rel)) ? 0.45 : 1
 }
 
-function mergeUntrackedBounded(absRoot, trackedSet, { maxEntries = 6000, docsAndRootOnly = false, docsOnly = false } = {}) {
-  const queue = [absRoot]
-  let visited = 0
+function mergeUntrackedBounded(absRoot, trackedSet, { maxEntries = 6000, docsAndRootOnly = false, docsOnly = false, includeArchive = false } = {}) {
+  const queue = [absRoot]; let visited = 0
   while (queue.length > 0 && visited < maxEntries) {
-    const dir = queue.shift()
-    let entries = []
+    const dir = queue.shift(); let entries = []
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
     for (const entry of entries) {
       if (entry.isSymbolicLink() || isMacOsJunkPath(entry.name)) continue
-      visited += 1
-      if (visited > maxEntries) break
+      if (++visited > maxEntries) break
       if (entry.isFile() && docsOnly && !DOC_EXT_RE.test(entry.name)) continue
-      const full = join(dir, entry.name)
-      const rel = posixPath(relative(absRoot, full))
+      const full = join(dir, entry.name); const rel = posixPath(relative(absRoot, full))
       if (!rel || isToolOwnedPath(rel)) continue
       if (entry.isDirectory()) {
-        if (COMMON_SKIP_DIRS.has(entry.name)) continue
+        if (COMMON_SKIP_DIRS.has(entry.name) || (!includeArchive && rel.toLowerCase() === 'docs/archive')) continue
         if (docsOnly && (entry.name === 'fixtures' || entry.name === '__mocks__')) continue
         if (docsAndRootOnly && dir === absRoot && entry.name.toLowerCase() !== 'docs') continue
         queue.push(full)
-      } else if (entry.isFile() && !trackedSet.has(rel)) {
-        trackedSet.add(rel)
-      }
+      } else if (entry.isFile() && !trackedSet.has(rel)) trackedSet.add(rel)
     }
   }
 }
@@ -179,8 +173,7 @@ function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFile
     const kind = classifyFileKind(rel)
     if (kind === 'other' || (scope === 'docs' && !isDocKind(kind)) || (scope === 'src' && kind !== 'code')) return
     const item = { rel, abs: join(absRoot, rel), kind, isArchive: /^docs\/archive\//i.test(rel) }
-    if (item.isArchive) { if (includeArchive) archived.push(item) }
-    else active.push(item)
+    if (item.isArchive) { if (includeArchive) archived.push(item) } else active.push(item)
   }
 
   const gitIndexPaths = readGitIndexPathsFast(absRoot)
@@ -188,39 +181,29 @@ function walkRepoFiles(absRoot, { scope = 'all', includeArchive = false, maxFile
     const allPaths = new Set(gitIndexPaths)
     if (!knownClean && !isCleanWorktreeFast(absRoot)?.clean) {
       const largeRepo = allPaths.size > 4000
-      mergeUntrackedBounded(absRoot, allPaths, {
-        maxEntries: largeRepo ? 2000 : 6000, docsAndRootOnly: largeRepo, docsOnly: scope === 'docs',
-      })
+      mergeUntrackedBounded(absRoot, allPaths, { maxEntries: largeRepo ? 2000 : 6000, docsAndRootOnly: largeRepo, docsOnly: scope === 'docs', includeArchive })
     }
     for (const rel of [...allPaths].sort()) pushRel(rel)
     return { active, archived, totalRepoFiles: allPaths.size, indexTruncated: false, skippedSensitiveCount }
   }
 
-  const queue = [absRoot]
-  let totalRepoFiles = 0
-  let indexTruncated = false
-  while (queue.length > 0) {
-    const dir = queue.shift()
-    let entries = []
+  const queue = [absRoot]; let totalRepoFiles = 0; let indexTruncated = false
+  while (queue.length > 0 && !indexTruncated) {
+    const dir = queue.shift(); let entries = []
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
     entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
       if (entry.isSymbolicLink() || isMacOsJunkPath(entry.name)) continue
-      const full = join(dir, entry.name)
-      const rel = posixPath(relative(absRoot, full))
+      const full = join(dir, entry.name); const rel = posixPath(relative(absRoot, full))
       if (!rel || isToolOwnedPath(rel)) continue
       if (entry.isDirectory()) {
-        if (COMMON_SKIP_DIRS.has(entry.name)) continue
-        if (scope === 'docs' && (entry.name === 'fixtures' || entry.name === '__mocks__')) continue
-        queue.push(full)
-        continue
+        if (COMMON_SKIP_DIRS.has(entry.name) || (scope === 'docs' && (entry.name === 'fixtures' || entry.name === '__mocks__'))) continue
+        queue.push(full); continue
       }
       if (!entry.isFile()) continue
       if (totalRepoFiles >= maxFiles) { indexTruncated = true; break }
-      totalRepoFiles += 1
-      pushRel(rel)
+      totalRepoFiles += 1; pushRel(rel)
     }
-    if (indexTruncated) break
   }
   return { active, archived, totalRepoFiles, indexTruncated, skippedSensitiveCount }
 }
@@ -374,18 +357,50 @@ function rankDefaultDocPriority(rel, kind) {
   return low === 'readme.md' ? 76 : 60
 }
 
+function findFirstHeadingSliceFast(lines, start) {
+  let inFence = false; let fCh = ''; let fLen = 0; let first = null
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i]
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (fm) {
+      if (!inFence) { inFence = true; fCh = fm[1][0]; fLen = fm[1].length }
+      else if (fm[1][0] === fCh && fm[1].length >= fLen && /^\s*[`~]+\s*$/.test(line)) inFence = false
+      continue
+    }
+    if (inFence) continue
+    const hm = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
+    if (!hm) continue
+    if (!first) first = { level: hm[1].length, title: hm[2].trim(), startLine: i + 1, endIdx: lines.length - 1 }
+    else if (hm[1].length <= first.level) { first.endIdx = i - 1; break }
+  }
+  if (!first) return null
+  let endIdx = first.endIdx
+  while (endIdx > first.startLine - 1 && !lines[endIdx].trim()) endIdx -= 1
+  return { title: first.title, startLine: first.startLine, endLine: Math.max(first.startLine, endIdx + 1) }
+}
+
 function scoreDocCandidates(fileInfo, text, { section, queryTerms }) {
   const norm = text.replace(/\r\n/g, '\n')
   const rawLines = norm.split('\n')
   const totalLines = rawLines.length > 1 && rawLines[rawLines.length - 1] === '' ? rawLines.length - 1 : rawLines.length
   const trimmedLines = rawLines.slice(0, totalLines)
-  const sections = indexMarkdownSections(norm)
-  const docSummary = extractHeadlessSummary(norm)
   const fmEnd = findFrontmatterEndLine(trimmedLines.slice(0, 80).map((line) => ({ line })))
   const bodyStartIdx = fmEnd >= 0 ? fmEnd + 1 : 0
   const archivePenalty = fileInfo.isArchive ? 0.35 : 1
   const tokens = queryTerms.all
+  if (!section && tokens.length === 0) {
+    const firstSec = findFirstHeadingSliceFast(trimmedLines, bodyStartIdx)
+    const startLine = Math.max(1, firstSec ? firstSec.startLine : Math.min(totalLines, bodyStartIdx + 1))
+    const endLine = Math.max(startLine, firstSec ? firstSec.endLine : Math.min(totalLines, startLine + 24))
+    return [{
+      ...fileInfo, section: firstSec?.title ?? null, symbol: null, startLine, endLine,
+      score: Math.round(rankDefaultDocPriority(fileInfo.rel, fileInfo.kind) * archivePenalty),
+      summary: extractHeadlessSummary(trimmedLines.slice(0, 120).join('\n')), rawLines: trimmedLines,
+    }]
+  }
   const out = []
+  const sections = indexMarkdownSections(norm)
+  const docSummary = extractHeadlessSummary(norm)
 
   if (section) {
     for (const sec of sections) {
@@ -430,15 +445,6 @@ function scoreDocCandidates(fileInfo, text, { section, queryTerms }) {
     }
     return out
   }
-
-  const firstSec = sections[0]
-  const startLine = Math.max(1, firstSec ? firstSec.startLine : Math.min(totalLines, bodyStartIdx + 1))
-  const endLine = Math.max(startLine, firstSec ? firstSec.endLine : Math.min(totalLines, startLine + 24))
-  out.push({
-    ...fileInfo, section: firstSec?.title ?? null, symbol: null, startLine, endLine,
-    score: Math.round(rankDefaultDocPriority(fileInfo.rel, fileInfo.kind) * archivePenalty),
-    summary: docSummary, rawLines: trimmedLines,
-  })
   return out
 }
 
@@ -641,7 +647,7 @@ export function locateDocuments(repoRoot = process.cwd(), options = {}) {
 }
 
 /** 供交棒包复用的 Top-3 定位入口：结合任务影响路径与关键词返回最相关文档切片（零写入）。 */
-export function locateTopSlicesForPaths(repoRoot, { paths = [], keywords = [], excludeFiles = [], priorityFiles = [], limit = 3, budgetLines = 48, knownClean = false } = {}) {
+export function locateTopSlicesForPaths(repoRoot, { paths = [], keywords = [], excludeFiles = [], priorityFiles = [], limit = 3, budgetLines = 48, knownClean = false, textCache = null, preloadedFiles = null } = {}) {
   const root = canonicalPath(repoRoot)
   if (!existsSync(root) || !statSync(root).isDirectory()) return []
   const norm = (list) => (list ?? []).map((p) => posixPath(String(p)).replace(/^\.\//, '')).filter(Boolean)
@@ -654,16 +660,25 @@ export function locateTopSlicesForPaths(repoRoot, { paths = [], keywords = [], e
   }
   for (const kw of keywords ?? []) rawSeeds.push(String(kw))
   const queryTerms = parseQueryTerms(rawSeeds.slice(0, 12).join(' '))
-  const walked = walkRepoFiles(root, { scope: 'docs', includeArchive: false, knownClean })
+  const activeDocs = preloadedFiles
+    ? [...new Set(norm([...preloadedFiles]))].sort().flatMap((rel) => {
+        if (!rel || isMacOsJunkPath(rel) || isToolOwnedPath(rel) || isSensitiveCredentialPath(rel) || /^docs\/archive\//i.test(rel)) return []
+        if (rel.split('/').slice(0, -1).some((s) => COMMON_SKIP_DIRS.has(s) || s === 'fixtures' || s === '__mocks__')) return []
+        const kind = classifyFileKind(rel)
+        return isDocKind(kind) ? [{ rel, abs: join(root, rel), kind, isArchive: false }] : []
+      })
+    : walkRepoFiles(root, { scope: 'docs', includeArchive: false, knownClean }).active
   const isPrio = (rel) => normPriority.has(rel) || /^(?:docs\/TDD\.md|ARCHITECTURE\.md|docs\/ARCHITECTURE\.md|AGENTS\.md)$/i.test(rel)
   const upperOf = (it) => (it.kind === 'doc' ? Math.max(84, rankDefaultDocPriority(it.rel, it.kind)) : rankDefaultDocPriority(it.rel, it.kind)) + (isPrio(it.rel) ? 14 : 0)
   const emptySeeds = queryTerms.all.length === 0 && normPaths.length === 0
-  const items = emptySeeds ? [...walked.active].sort((a, b) => (upperOf(b) - upperOf(a)) || ((rankDefaultDocPriority(b.rel, b.kind) + (isPrio(b.rel) ? 14 : 0)) - (rankDefaultDocPriority(a.rel, a.kind) + (isPrio(a.rel) ? 14 : 0))) || a.rel.localeCompare(b.rel)) : walked.active
+  const items = emptySeeds ? [...activeDocs].sort((a, b) => (upperOf(b) - upperOf(a)) || ((rankDefaultDocPriority(b.rel, b.kind) + (isPrio(b.rel) ? 14 : 0)) - (rankDefaultDocPriority(a.rel, a.kind) + (isPrio(a.rel) ? 14 : 0))) || a.rel.localeCompare(b.rel)) : activeDocs
   const candidates = []
+  let cutoffScore = 0
   for (const item of items) {
     if (normExcludes.has(item.rel)) continue
-    if (emptySeeds && candidates.length >= limit && ([...candidates].sort((a, b) => b.score - a.score)[limit - 1]?.score ?? 0) > upperOf(item)) break
-    const text = readTextFast(item.abs)
+    if (emptySeeds && candidates.length >= limit && cutoffScore > upperOf(item)) break
+    const cachedText = textCache instanceof Map ? textCache.get(item.rel) : undefined
+    const text = cachedText !== undefined ? cachedText : readTextFast(item.abs)
     if (!text) continue
     const refinedKind = item.kind === 'doc' ? classifyFileKind(item.rel, text) : item.kind
     const isSubAgents = /\/AGENTS\.md$/i.test(item.rel)
@@ -671,6 +686,7 @@ export function locateTopSlicesForPaths(repoRoot, { paths = [], keywords = [], e
     const dirHit = isSubAgents && [...pathDirs].some((d) => d === agentsDir || d.startsWith(`${agentsDir}/`))
     let docHits = scoreDocCandidates({ ...item, kind: refinedKind }, text, { section: null, queryTerms })
     if (dirHit && docHits.length === 0) docHits = scoreDocCandidates({ ...item, kind: refinedKind }, text, { section: null, queryTerms: { primary: [], all: [], groups: [] } })
+    const prevLen = candidates.length
     for (const hit of docHits) {
       let boost = dirHit ? 55 : 0
       if (normPaths.length > 0) {
@@ -679,6 +695,9 @@ export function locateTopSlicesForPaths(repoRoot, { paths = [], keywords = [], e
       }
       if (isPrio(item.rel)) boost += 14
       if (hit.score + boost > 0) candidates.push({ ...hit, score: hit.score + boost })
+    }
+    if (emptySeeds && candidates.length >= limit && candidates.length !== prevLen) {
+      cutoffScore = [...candidates].sort((a, b) => b.score - a.score)[limit - 1]?.score ?? 0
     }
   }
   return applyBudgetToCandidates(candidates, { limit, budgetLines, query: queryTerms.primary.slice(0, 4).join(' ') }).slices
@@ -743,39 +762,27 @@ export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 3
 
 /** 将定位结果格式化为紧凑人类可读文本（多切片默认收敛至 ~1.5–2.2 KB 预算内）。 */
 export function formatLocateText(result) {
-  const filters = []
-  if (result.file) filters.push(`file=${result.file}`)
-  if (result.section) filters.push(`section=${result.section}`)
-  if (result.symbol) filters.push(`symbol=${result.symbol}`)
-  if (result.query) filters.push(`query=${result.query}`)
-  if (result.kind) filters.push(`kind=${result.kind}`)
-  filters.push(`scope=${result.scope}`)
-
+  const filters = [
+    result.file ? `file=${result.file}` : null, result.section ? `section=${result.section}` : null,
+    result.symbol ? `symbol=${result.symbol}` : null, result.query ? `query=${result.query}` : null,
+    result.kind ? `kind=${result.kind}` : null, `scope=${result.scope}`,
+  ].filter(Boolean)
   const lines = [
     `# doc-locate (${result.slices.length}/${result.totalMatches}, ${result.durationMs}ms, ${result.usedBudgetLines}/${result.budgetLines}L)`,
     `root: ${result.root} | ${filters.join(' | ')}`,
   ]
-  if (result.slices.length === 0) {
-    lines.push('', '未命中匹配切片。可放宽 `--scope all` 或更换 `--query` / `--section` / `--symbol`。')
-    return `${lines.join('\n')}\n`
-  }
-
-  const single = result.slices.length === 1
-  const maxSum = single ? 140 : 64
-  const includePreview = single || result.slices.length <= 2
-  const maxPrevChars = single ? 1400 : 180
-
+  if (result.slices.length === 0) return `${lines.join('\n')}\n\n未命中匹配切片。可放宽 \`--scope all\` 或更换 \`--query\` / \`--section\` / \`--symbol\`。\n`
+  const single = result.slices.length === 1; const maxSum = single ? 140 : 64
+  const includePreview = single || result.slices.length <= 2; const maxPrevChars = single ? 1400 : 180
   result.slices.forEach((s, idx) => {
     const anchor = s.section ? `§ ${s.section.slice(0, 44)}` : (s.symbol ? `sym:${s.symbol}` : 'head')
-    lines.push('', `${idx + 1}. [${s.kind}] ${s.relPath}:${s.startLine}-${s.endLine} (${anchor}, score=${s.score})`)
-    lines.push(`   abs: ${s.absPath}`)
+    lines.push('', `${idx + 1}. [${s.kind}] ${s.relPath}:${s.startLine}-${s.endLine} (${anchor}, score=${s.score})`, `   abs: ${s.absPath}`)
     if (s.summary) lines.push(`   sum: ${s.summary.length > maxSum ? `${s.summary.slice(0, maxSum - 3)}...` : s.summary}`)
     lines.push(`   cmd: ${s.locateCommand}`)
     if (includePreview && s.snippet) {
       let preview = s.snippet.split('\n').slice(0, single ? 32 : 3).join('\n')
       if (preview.length > maxPrevChars) preview = `${preview.slice(0, maxPrevChars - 3).trimEnd()}...`
-      lines.push('   ---')
-      for (const pl of preview.split('\n')) lines.push(`   ${pl}`)
+      lines.push('   ---', ...preview.split('\n').map((pl) => `   ${pl}`))
     }
   })
   return `${lines.join('\n')}\n`

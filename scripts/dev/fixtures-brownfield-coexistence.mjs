@@ -24,7 +24,7 @@ import { resolvePrTemplatePath } from '../../kit/skills/lib/pr-template-hydrate.
 import { parseAgentsProfile } from '../../kit/skills/lib/profile.mjs'
 import { buildCoordinatorRehydration, formatCoordinatorRehydrationBlock } from '../../kit/skills/lib/session-orient.mjs'
 import { appendGovernSignal } from '../../kit/skills/lib/signals.mjs'
-import { hasSubstantiveBriefContent, legacySanitizeBriefKey, readBriefSidecar, resolveBriefPaths, sanitizeBriefKey } from '../../kit/skills/lib/visual-brief-store.mjs'
+import { hasSubstantiveBriefContent, legacySanitizeBriefKey, readBriefSidecar, resolveBriefPaths, sanitizeBriefKey } from '../../kit/skills/lib/visual/brief-store.mjs'
 import { resolveCoordinatorNextStepCommand } from '../../kit/skills/lib/workflow-policy-next.mjs'
 import { auditFilesStreaming } from '../../kit/skills/dev-govern/scripts/govern-checks.mjs'
 import { inspectManifest } from '../../kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs'

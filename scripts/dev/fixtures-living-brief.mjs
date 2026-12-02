@@ -16,7 +16,7 @@ import {
   resolveBriefPaths,
   resolveBriefsDir,
   upsertVisualBrief,
-} from '../../kit/skills/lib/visual-brief.mjs'
+} from '../../kit/skills/lib/visual/index.mjs'
 import { gitCommitFast, gitInit, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 const DOC_PLAN = 'kit/skills/dev-plan/scripts/doc-plan.mjs'

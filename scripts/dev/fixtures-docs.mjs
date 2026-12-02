@@ -117,6 +117,7 @@ cases.push(['doc-plan.mjs：critiqueTier 分级、audit 防幻觉与占位拦截
     }
     const crit2 = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['critique-pass', '--file', 'docs/specs/good.md', '--reviewer', 'indep-r2', '--round', '2', '--json'], { cwd: dir })
     if (crit2.status !== 0) return `二次 critique-pass（换人）失败：${crit2.stderr}`
+    await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['authorize', '--auth-scope', 'doc', '--file', 'docs/specs/good.md', '--reason', '维护者审阅 Good Spec 方案并批准进入实现'], { cwd: dir })
     const okApprove = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', 'docs/specs/good.md', '--json'], { cwd: dir })
     if (okApprove.status !== 0 || JSON.parse(okApprove.stdout).status !== 'approved') {
       return `复核后 approve 失败：${okApprove.stderr}`
@@ -157,6 +158,8 @@ cases.push(['四层统一模板、中文 slug 成对归档、approve 不写非�
     'src/app.mjs': 'export const a = 1\n',
   })
   gitInit(dir, { branch: 'main', name: 't', email: 't@t.t' })
+  const { recordAuthGrant: grantDocV6 } = await import('../../kit/skills/lib/doc-approval.mjs')
+  grantDocV6(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予中文特性四层模板测试仓级常规审批权限' })
   try {
     const initRes = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
       'init', '--kind', 'all', '--slug', '中文特性', '--title', '中文特性方案', '--owner', 'alice', '--in-place', '--json',
@@ -651,6 +654,8 @@ cases.push(['--include-master-prd：默认仍保护 1:N 共享 PRD，显式传�
 
   try {
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
+    const { recordAuthGrant: grantMaster } = await import('../../kit/skills/lib/doc-approval.mjs')
+    grantMaster(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 include-master-prd 测试仓级常规审批权限' })
     const roots = await resolveRepoRoots(dir)
     await handleStart({
       task: 'm2', case: '4', slug: 'm2', issue: '11',

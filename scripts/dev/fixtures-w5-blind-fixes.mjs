@@ -332,6 +332,8 @@ export function registerW5BlindFixesCases(cases) {
       }
       const cpRes = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['critique-pass', '--file', 'docs/specs/261122-issue1-handoff-spec.md', '--reviewer', 'critic-x', '--round', '1'], { cwd: planDir })
       if (cpRes.status !== 0) return `C4 critique-pass 失败：${cpRes.stderr}`
+      const authRes = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['authorize', '--file', 'docs/specs/261122-issue1-handoff-spec.md', '--auth-scope', 'doc', '--reason', '用户已阅读方案并确认按此审批推进'], { cwd: planDir })
+      if (authRes.status !== 0) return `C4 authorize 失败：${authRes.stderr}`
       const appRes = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', 'docs/specs/261122-issue1-handoff-spec.md'], { cwd: planDir })
       if (appRes.status !== 0 || !appRes.stdout.includes('flow.mjs" start') || !/独立.*子代理|严禁/.test(appRes.stdout)) {
         return `C4 doc-plan approve 缺少角色交接硬提示：${appRes.stdout}`

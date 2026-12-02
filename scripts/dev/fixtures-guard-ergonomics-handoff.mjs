@@ -495,6 +495,8 @@ export function registerGuardErgonomicsHandoffCases(cases) {
     })
     try {
       gitInit(dir, { branch: 'main' })
+      const { recordAuthGrant: grantGeh } = await import('../../kit/skills/lib/doc-approval.mjs')
+      grantGeh(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 plan-only 与统一认领前门测试仓级常规审批权限' })
       const baseSha = gitSync(dir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
       // 1. flow start --delivery plan-only 消除 planning: true 死锁 + 100% 净度正反检验
       const poStart = await runAbsAsync('kit/skills/dev-flow/scripts/flow.mjs', [

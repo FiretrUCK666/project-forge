@@ -495,6 +495,8 @@ export function registerKernelDedupCases(cases) {
     })
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@example.com' })
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const roots = await resolveRepoRoots(dir)
       const st = await handleStart({ task: 'p-fin', slug: 'p-fin', case: '4', planning: true, implementer: 'plan-x', json: true }, roots)
       if (st.exitCode !== 0) return `start --planning 失败：${st.exitCode}`

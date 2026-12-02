@@ -60,6 +60,8 @@ export function registerConvS1Cases(cases) {
       'docs/TDD.md': '# TDD\n\n- `src/app.mjs`\n',
     })
     gitInit(dir, { branch: 'main', name: 'dev', email: 'dev@conv.test' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 ConvS1-C1 测试仓级常规方案审批权限' })
     try {
       const roots = await resolveRepoRoots(dir)
       const initRes = await initDoc({
@@ -392,6 +394,8 @@ export function registerConvS1Cases(cases) {
       'docs/specs/261124-s1-rev-spec.md': revSpecTemplate.replace('sha=12345678', `sha=${revSpecSha}`),
     })
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@rev.test' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 ConvS1-C34 测试仓级常规方案审批权限' })
     try {
       const roots = await resolveRepoRoots(dir)
 
@@ -543,6 +547,8 @@ export function registerConvS1Cases(cases) {
     const comments = []
     let nextIssueNo = 174
     gitInit(dir, { branch: 'main', name: 'alice', email: 'alice@826.test', origin: 'https://github.com/acme/demo-826.git' })
+    const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+    recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 ConvS1-826 测试仓级常规方案审批权限' })
     const ghCli = {
       tier: 'gh-cli', login: 'alice',
       createIssue: async ({ title, body }) => {

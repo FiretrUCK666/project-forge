@@ -476,6 +476,8 @@ export function registerW6cHarnessGatesCases(cases) {
     gitInit(masterDir, { branch: 'main', name: 'dev', email: 'dev@m.test' })
     gitSync(masterDir, ['remote', 'add', 'origin', 'https://github.com/acme/m143.git'])
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(masterDir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const mRoots = await resolveRepoRoots(masterDir)
       const closedIssues = []
       const postedComments = []

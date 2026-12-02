@@ -20,7 +20,7 @@ import {
 } from '../../kit/skills/lib/git-fast.mjs'
 import { extractLineCommentInfo } from '../../kit/skills/lib/static-gates-lexer.mjs'
 import { analyzeRepoStaticSync } from '../../kit/skills/lib/static-analyzer.mjs'
-import { projectVisualBriefViewModel } from '../../kit/skills/lib/visual-brief.mjs'
+import { projectVisualBriefViewModel } from '../../kit/skills/lib/visual/index.mjs'
 import { ENTRY_SPECS, HAND_ROLLED_SPECS } from './preflight-command-spec.mjs'
 import { evaluateExitCodeParity, LEGACY_UNREGISTERED_BLOCKED_BASELINE } from './exit-code-parity.mjs'
 import { gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, SKILL_ROOT, tmpProject } from './fixtures-helpers.mjs'
@@ -43,17 +43,22 @@ function walkMjsFiles(dir, out = []) {
 }
 
 export function registerVisualDebloatContractsCases(cases) {
-  cases.push(['[VisualDebloat-C1] Visual 层压至 <=5 文件 / <=1800 行、取消入库 architecture-map.html 且核心路径零视觉导入', async () => {
+  cases.push(['[VisualDebloat-C1] Visual 独立目录 kit/skills/lib/visual/ 5 项结构性隔离不变量（零平铺/零核心耦合/零静态入口导入/零入库 HTML/<=800L）', async () => {
     const libDir = join(SKILL_ROOT, 'kit', 'skills', 'lib')
-    const visualFiles = readdirSync(libDir)
+    const flatVisualFiles = readdirSync(libDir)
       .filter((n) => /^(?:visual-|static-evidence|architecture-map)/.test(n) && n.endsWith('.mjs'))
       .sort()
-    let totalLines = 0
-    for (const name of visualFiles) {
-      totalLines += readFileSync(join(libDir, name), 'utf8').replace(/\r\n/g, '\n').split('\n').length
+    if (flatVisualFiles.length > 0) {
+      return `kit/skills/lib/ 仍残留旧平铺视觉文件：${flatVisualFiles.join(', ')}`
     }
-    if (visualFiles.length > 5) return `Visual 层文件数超限：${visualFiles.length} > 5 (${visualFiles.join(', ')})`
-    if (totalLines > 1800) return `Visual 层总行数超限：${totalLines} > 1800 (${visualFiles.join(', ')})`
+    const visualDir = join(libDir, 'visual')
+    if (!existsSync(visualDir)) return '缺少独立视觉目录 kit/skills/lib/visual/'
+    const visualFiles = walkMjsFiles(visualDir).sort()
+    if (visualFiles.length === 0) return 'kit/skills/lib/visual/ 为空'
+    for (const abs of visualFiles) {
+      const lines = readFileSync(abs, 'utf8').replace(/\r\n/g, '\n').split('\n').length
+      if (lines > 800) return `视觉模块超 800 行硬上限：${abs} (${lines}L)`
+    }
 
     if (existsSync(join(SKILL_ROOT, 'docs', 'architecture-map.html'))) {
       return 'docs/architecture-map.html 仍存在仓库跟踪区，未彻底取消入库'
@@ -66,40 +71,29 @@ export function registerVisualDebloatContractsCases(cases) {
       if (txt.includes('architecture-map.html')) return `${rel} 仍残留 architecture-map.html 引用`
     }
 
-    const coreNoVisualImportFiles = [
-      'kit/skills/dev-edit/scripts/edit-gate.mjs',
-      'kit/skills/dev-explore/scripts/doc-locate.mjs',
-      'kit/skills/dev-explore/scripts/repo-map.mjs',
-      'kit/skills/dev-flow/scripts/flow-cleanup.mjs',
-      'kit/skills/dev-flow/scripts/flow-lifecycle-finalize.mjs',
-      'kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs',
-      'kit/skills/dev-flow/scripts/flow-next.mjs',
-      'kit/skills/dev-govern/scripts/govern-checks-hygiene.mjs',
-      'kit/skills/dev-plan/scripts/doc-plan-ops.mjs',
-      'kit/skills/dev-plan/scripts/doc-plan.mjs',
-      'kit/skills/lib/doc-plan-clarify.mjs',
-      'kit/skills/lib/plan-next.mjs',
-      'kit/skills/lib/handoff-package.mjs',
-      'kit/skills/lib/gate-receipt.mjs',
-      'kit/skills/lib/workflow-helpers.mjs',
-      'kit/skills/lib/static-analyzer.mjs',
-      'kit/skills/lib/static-gates.mjs',
-      'kit/skills/lib/feature-map-graph.mjs',
-      'kit/skills/dev-verify-tools/scripts/verify-tools.mjs',
-      'kit/skills/dev-verify-tools/scripts/verify-tools-audit.mjs',
-      'scripts/lib/survey-docs.mjs',
-    ]
-    const visualImportRe = /from\s+['"][^'"]*(?:visual-|static-evidence|architecture-map)/
-    for (const rel of coreNoVisualImportFiles) {
-      const txt = readFileSync(join(SKILL_ROOT, rel), 'utf8')
-      if (visualImportRe.test(txt)) return `核心热路径文件仍导入 Visual/architecture-map：${rel}`
+    const staticVisualImportRe = /^\s*import\b[^;\n]*from\s+['"][^'"]*(?:\/visual\/|visual-|static-evidence|architecture-map)/m
+    const dynamicVisualRe = /import\(\s*['"][^'"]*\/visual\//
+    const allowedLazyCallers = new Set([
+      'kit/skills/dev-plan/scripts/doc-plan-brief.mjs',
+      'kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs',
+    ])
+    for (const abs of walkMjsFiles(join(SKILL_ROOT, 'kit', 'skills'))) {
+      const rel = abs.slice(SKILL_ROOT.length + 1).replace(/\\/g, '/')
+      if (rel.startsWith('kit/skills/lib/visual/')) continue
+      const txt = readFileSync(abs, 'utf8')
+      if (staticVisualImportRe.test(txt)) {
+        return `核心/入口路径存在静态视觉导入（破坏懒加载边界）：${rel}`
+      }
+      if (!allowedLazyCallers.has(rel) && dynamicVisualRe.test(txt)) {
+        return `未登记的非渲染热路径动态导入了 visual/：${rel}`
+      }
     }
     return true
   }])
 
   cases.push(['[VisualDebloat-C1b] VisualViewModel v1 2+1 视图、严格单调状态优先级（根治 P1-5）与离线 file:// 仓外渲染', async () => {
-    const vmMod = await import('../../kit/skills/lib/visual-viewmodel.mjs')
-    const htmlMod = await import('../../kit/skills/lib/visual-html.mjs')
+    const vmMod = await import('../../kit/skills/lib/visual/viewmodel.mjs')
+    const htmlMod = await import('../../kit/skills/lib/visual/render.mjs')
     const { resolveBriefVerdictMeta, buildVisualViewModel } = vmMod
     const { renderVisualViewModelHtml } = htmlMod
 

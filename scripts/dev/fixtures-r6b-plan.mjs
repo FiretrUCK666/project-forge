@@ -252,6 +252,8 @@ export function registerR6bPlanCases(cases) {
     })
     gitInit(dir, { branch: 'main', name: 'dev', email: 'dev@r6b-c6.test' })
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       // 1. A1: 非平凡 Case 3 Todo 审核通过后直通 dev-flow start，提示 Critique 仅建议不强制
       const todoAud = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
         'audit', '--file', 'docs/todo/261120-unrelated-todo.md',

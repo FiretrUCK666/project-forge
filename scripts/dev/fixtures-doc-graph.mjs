@@ -283,6 +283,8 @@ export function registerDocGraphCases(cases) {
       if (audRes.status !== 0) return `spec audit 失败：${audRes.stdout} ${audRes.stderr}`
       const passRes = await runAbsAsync(DOC_PLAN, ['critique-pass', '--file', specFile, '--reviewer', 'critic-1', '--round', '1', '--summary', 'ok', '--json'], { cwd: dir })
       if (passRes.status !== 0) return `critique-pass 失败：${passRes.stderr || passRes.stdout}`
+      const authRes = await runAbsAsync(DOC_PLAN, ['authorize', '--auth-scope', 'doc', '--file', specFile, '--reason', '维护者已审阅 UX Case 4 规格书并批准实施'], { cwd: dir })
+      if (authRes.status !== 0) return `authorize 失败：${authRes.stderr || authRes.stdout}`
       const appRes = await runAbsAsync(DOC_PLAN, ['approve', '--file', specFile, '--json'], { cwd: dir })
       if (appRes.status !== 0) return `approve 失败：${appRes.stderr || appRes.stdout}`
       const jApp = JSON.parse(appRes.stdout || '{}')

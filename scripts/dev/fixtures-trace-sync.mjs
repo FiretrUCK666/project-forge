@@ -259,6 +259,9 @@ export function registerTraceSyncCases(cases) {
         'critique-pass', '--file', specRel, '--reviewer', 'crit-1', '--round', '1', '--summary', 'looks good', '--json',
       ], { cwd: dir })
       if (cpRes.status !== 0) return `late-link critique-pass 失败：${cpRes.stderr}\n${cpRes.stdout}`
+      await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
+        'authorize', '--file', specRel, '--auth-scope', 'doc', '--reason', '用户已阅读规划并同意按此审批推进', '--json',
+      ], { cwd: dir })
       const apRes = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
         'approve', '--file', specRel, '--task', 'late-link', '--json',
       ], { cwd: dir })
@@ -304,6 +307,9 @@ export function registerTraceSyncCases(cases) {
         'critique-pass', '--file', lateSpecRel, '--reviewer', 'crit-2', '--round', '1', '--summary', 'ok', '--json',
       ], { cwd: dir })
       if (cpLate.status !== 0) return `late-start critique-pass 失败：${cpLate.stderr}\n${cpLate.stdout}`
+      await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
+        'authorize', '--file', lateSpecRel, '--auth-scope', 'doc', '--reason', '用户已阅读规划并同意按此审批推进', '--json',
+      ], { cwd: dir })
       const apLate = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
         'approve', '--file', lateSpecRel, '--task', 'late-start', '--json',
       ], { cwd: dir })

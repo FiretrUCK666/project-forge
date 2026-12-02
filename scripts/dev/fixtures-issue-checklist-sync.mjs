@@ -224,6 +224,8 @@ export function registerIssueChecklistSyncCases(cases) {
       writeFileSync(join(dir, todoRel), buildTodoDoc({ taskId: 'ics-c4', issue: 10, specRel: '../specs/261125-issue10-ics-spec.md' }))
       gitCommitFast(dir, 'docs: add c4 plan', { files: [specRel, todoRel], name: 'alice', email: 'alice@ics.test' })
       gitSync(dir, ['push', 'origin', 'main'])
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
 
       const issuesMap = new Map([[10, {
         number: 10, title: 'C4 Issue', state: 'OPEN',
@@ -270,6 +272,7 @@ export function registerIssueChecklistSyncCases(cases) {
       writeFileSync(join(lDir, lSpec), buildSpecDoc({ taskId: 'loc-c4', issue: locIss.number }))
       writeFileSync(join(lDir, lTodo), buildTodoDoc({ taskId: 'loc-c4', issue: locIss.number, specRel: `../specs/261125-issue${locIss.number}-loc-spec.md` }))
       gitCommitFast(lDir, 'docs: local c4 plan', { files: [lSpec, lTodo], name: 'alice', email: 'alice@ics.test' })
+      recordAuthGrant(lDir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
 
       await withQuietIo(() => handleStart({ task: 'loc-c4', slug: 'loc-c4', case: '4', issue: String(locIss.number), spec: lSpec, todo: lTodo, implementer: 'impl-a', json: true }, lRoots))
       await withQuietIo(() => handleClaim({ task: 'loc-c4', agent: 'impl-a', json: true }, lRoots))
@@ -354,6 +357,8 @@ export function registerIssueChecklistSyncCases(cases) {
       writeFileSync(join(dir, t1Rel), buildTodoDoc({ taskId: 's1', issue: 170, specRel: '../specs/261125-issue170-s1-spec.md', criteriaLines: ['- [ ] C1: 切片一完成'] }))
       gitCommitFast(dir, 'docs: 1:N plans', { files: [prdRel, s1Rel, s2Rel, t1Rel], name: 'alice', email: 'alice@ics.test' })
       gitSync(dir, ['push', 'origin', 'main'])
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
 
       const issuesMap = new Map([
         [170, { number: 170, title: 'S1', state: 'OPEN', body: '- [ ] C1: 切片一完成' }],
@@ -487,6 +492,8 @@ export function registerIssueChecklistSyncCases(cases) {
       writeFileSync(join(dir, todoRel), buildTodoDoc({ taskId: 'mq-t', issue: 70, specRel: '../specs/261125-issue70-mq-spec.md' }))
       gitCommitFast(dir, 'docs: mq plan', { files: [specRel, todoRel], name: 'alice', email: 'alice@ics.test' })
       gitSync(dir, ['push', 'origin', 'main'])
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
 
       const labelsMap = new Map([
         [70, new Set(['planning', 'in-review', 'keep-label'])],

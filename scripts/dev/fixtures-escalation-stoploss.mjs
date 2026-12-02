@@ -414,6 +414,7 @@ export function registerStageBLoopB4bCases(cases) {
 
       const ovRes = await withQuietIo(() => runDocPlanCli(['critique-override', '--file', specFile, '--human-approved', '--reason', '人工拍板放行', '--dir', dir, '--json']))
       if (ovRes.res !== 0) return `critique-override 失败：${ovRes.err}`
+      await withQuietIo(() => runDocPlanCli(['authorize', '--auth-scope', 'doc', '--file', specFile, '--reason', '维护者审阅停损裁决并批准执行该方案', '--dir', dir, '--json']))
       const appOk = await withQuietIo(() => runDocPlanCli(['approve', '--file', specFile, '--dir', dir]))
       if (appOk.res !== 0) return `override 后 approve 仍失败：${appOk.err}`
       return true
@@ -478,6 +479,8 @@ export function registerStageBLoopB4bCases(cases) {
       writeFileSync(join(dir, specB), makeSpec(32, 'C2'))
       writeFileSync(join(dir, todoB), makeTodo(32, 'C2', 'slice-b'))
       gitCommitFast(dir, 'docs: reset c19 slices')
+      const { recordAuthGrant: grantC19 } = await import('../../kit/skills/lib/doc-approval.mjs')
+      grantC19(dir, { scope: 'repo-autonomous', userQuote: '维护者显式授予 C19 总控 PRD 四态闭环测试仓级常规审批权限' })
 
       const roots = await resolveRepoRoots(dir)
       const stA = await withQuietIo(() => handleStart({ task: 'slice-a', case: '4', slug: 'a', issue: '31', spec: specA, todo: todoA, implementer: 'alice' }, roots))

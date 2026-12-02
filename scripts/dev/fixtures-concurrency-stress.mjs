@@ -100,7 +100,7 @@ export function registerConcurrencyStressCases(cases) {
   cases.push(['S5-C3 并发压测 3：5 独立子进程同 briefKey 并发 upsertVisualBrief（0 损坏 0 丢失原型）', async () => {
     const dir = tmpProject({ 'README.md': '# conc-brief\n' })
     gitInit(dir, { branch: 'main' })
-    const briefUrl = u('kit/skills/lib/visual-brief.mjs')
+    const briefUrl = u('kit/skills/lib/visual/index.mjs')
     try {
       const workers = Array.from({ length: 5 }, (_, i) => spawnInlineWorker(
         `import { upsertVisualBrief } from ${JSON.stringify(briefUrl)};

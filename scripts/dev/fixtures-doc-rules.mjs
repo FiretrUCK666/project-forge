@@ -629,19 +629,24 @@ cases.push(['1:N 切片 SPEC 从 C4+ 起始允许 audit 与 approve，缺少 C<N
   ].join('\n')
   const { critiqueTextFingerprint: fpS1 } = await import('../../kit/skills/lib/critique-rounds.mjs')
   const s1RealSha = fpS1(s1Bare)
+  const prdBare = [
+    '---', 'kind: prd', 'title: Master', 'status: active', 'created: 2026-11-18',
+    'updated: 2026-11-18', 'issue: 10', 'owner: planner', 'multi_spec: true', 'plan_critique: passed (reviewer=critic-m, round=1)', '---', '',
+    '# PRD: Master', '', '## 要解决的问题', '- 拆成多个独立切片交付，统一更新 `src/app.mjs`。', '',
+    '## 本期不做', '- 不改外部公共接口或 `node src/app.mjs` 入口参数。', '', '## 验收标准', '',
+    '- [ ] C1: `node src/app.mjs` slice 1a',
+    '- [ ] C2: `node src/app.mjs` slice 1b',
+    '- [ ] C3: `node src/app.mjs` slice 1c',
+    '- [ ] C4: `node src/app.mjs` slice 2a',
+    '- [ ] C5: `node src/app.mjs` slice 2b', '',
+  ].join('\n')
+  const prdRealSha = fpS1(prdBare)
   const dir = tmpProject({
     'src/app.mjs': 'export const ok = 1\n',
-    'docs/prd/261118-issue10-master-prd.md': [
-      '---', 'kind: prd', 'title: Master', 'status: active', 'created: 2026-11-18',
-      'updated: 2026-11-18', 'issue: 10', 'owner: planner', 'multi_spec: true', 'plan_critique: passed', '---', '',
-      '# PRD: Master', '', '## 要解决的问题', '- 拆成多个独立切片交付，统一更新 `src/app.mjs`。', '',
-      '## 本期不做', '- 不改外部公共接口或 `node src/app.mjs` 入口参数。', '', '## 验收标准', '',
-      '- [ ] C1: `node src/app.mjs` slice 1a',
-      '- [ ] C2: `node src/app.mjs` slice 1b',
-      '- [ ] C3: `node src/app.mjs` slice 1c',
-      '- [ ] C4: `node src/app.mjs` slice 2a',
-      '- [ ] C5: `node src/app.mjs` slice 2b', '',
-    ].join('\n'),
+    'docs/prd/261118-issue10-master-prd.md': prdBare.replace(
+      'plan_critique: passed (reviewer=critic-m, round=1)',
+      `plan_critique: passed (reviewer=critic-m, round=1, sha=${prdRealSha})`,
+    ),
     'docs/specs/261118-issue11-s1-spec.md': s1Bare.replace(
       'plan_critique: passed (reviewer=critic-a, round=1)',
       `plan_critique: passed (reviewer=critic-a, round=1, sha=${s1RealSha})`,
@@ -666,6 +671,9 @@ cases.push(['1:N 切片 SPEC 从 C4+ 起始允许 audit 与 approve，缺少 C<N
       'critique-pass', '--file', s2, '--reviewer', 'indep-critic', '--round', '1', '--json',
     ], { cwd: dir })
     if (crit.status !== 0) return `从 C4 起始切片 critique-pass 失败：${crit.stderr}`
+    await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', [
+      'authorize', '--auth-scope', 'doc', '--file', s2, '--reason', '维护者审阅 1:N 从 C4 起始切片规格书并批准实施',
+    ], { cwd: dir })
     const app = await runAbsAsync('kit/skills/dev-plan/scripts/doc-plan.mjs', ['approve', '--file', s2, '--json'], { cwd: dir })
     if (app.status !== 0) return `从 C4 起始切片 approve 被拒：${app.stderr}`
     const appJson = JSON.parse(app.stdout)

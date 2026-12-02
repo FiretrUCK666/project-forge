@@ -173,9 +173,9 @@ export function registerDocContractParityCases(cases) {
 
     const fm = JSON.parse(readRepoFile('docs/feature-map.json'))
     const vtFeature = fm.features.find((f) => f.id === 'dev-verify-tools')
-    if (!vtFeature?.modules?.includes('kit/skills/lib/visual-viewmodel.mjs')
+    if (!vtFeature?.modules?.includes('kit/skills/lib/visual/viewmodel.mjs')
       || !vtFeature?.modules?.includes('kit/skills/lib/static-analyzer-git.mjs')) {
-      return 'docs/feature-map.json dev-verify-tools 缺少 visual-viewmodel.mjs 或 static-analyzer-git.mjs'
+      return 'docs/feature-map.json dev-verify-tools 缺少 visual/viewmodel.mjs 或 static-analyzer-git.mjs'
     }
     const exitFeature = fm.features.find((f) => f.id === 'flow-truth-exit')
     if (/\b136\b/.test(exitFeature?.description ?? '')) {
@@ -205,7 +205,7 @@ export function registerDocContractParityCases(cases) {
     // 反面 1：仅含 review-pack.mjs（缺独立 pack）和 doc-slice-graph.mjs（缺独立 slice）必须被非连字符词边界拦截
     const fakeRoot = tmpProject({
       'kit/skills/dev-flow/SKILL.md': 'inspect next explore intake start promote issue close milestone claim release finalize verify submit rework sync merge cleanup status abort batch\n',
-      'kit/skills/dev-plan/SKILL.md': 'next note brief triage init clarify link audit critique-scope critique-pass critique-reject critique-continue critique-override approve archive supersede list doc-slice-graph.mjs\n',
+      'kit/skills/dev-plan/SKILL.md': 'next note brief triage init clarify link audit critique-scope critique-pass critique-reject critique-continue critique-override approve authorize archive supersede list doc-slice-graph.mjs\n',
       'kit/skills/dev-govern/SKILL.md': 'audit reconcile plan issues record cluster sample retro release-prep\n',
       'kit/skills/dev-review/SKILL.md': 'review-pack.mjs record override check-empirical check-fault\n',
       'kit/skills/dev-verify-tools/SKILL.md': 'sync create run audit clean render\n',

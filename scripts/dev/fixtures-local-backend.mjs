@@ -554,7 +554,17 @@ export function registerStageBLoopCases(cases) {
             async closeIssue({ number }) { seqCalls.push(`close:${number}`); return { ok: true, state: 'CLOSED', alreadyClosed: false } },
           },
         })
-        await handleStart({ task: 'm2', slug: 'm2', issue: '15', case: '3', implementer: 'alice', 'allow-plan-bootstrap': true, json: true, _ghClient: idemClient, _ghProbe: makeProbe('pass', false) }, lRoots)
+        const m2TodoRel = 'docs/todo/261120-issue15-m2-todo.md'
+        mkdirSync(join(ledgerDir, 'docs/todo'), { recursive: true })
+        writeFileSync(join(ledgerDir, m2TodoRel), [
+          '---', 'kind: todo', 'title: "M2 Todo"', 'status: active', 'tier: L2', 'issue: 15',
+          'created: 2026-11-20', 'updated: 2026-11-20', 'owner: planner', 'task_id: m2', '---', '',
+          '# Todo: M2', '', '## 验收标准', '- [x] C1: `src/app.mjs` 更新', '',
+          '## 完成后的记录', '- 已在回归测试中完成验证。', '',
+        ].join('\n'), 'utf8')
+        gitSync(ledgerDir, ['add', m2TodoRel])
+        gitSync(ledgerDir, ['commit', '-qm', 'docs: add m2 todo'])
+        await handleStart({ task: 'm2', slug: 'm2', issue: '15', case: '3', todo: m2TodoRel, implementer: 'alice', json: true, _ghClient: idemClient, _ghProbe: makeProbe('pass', false) }, lRoots)
         await handleClaim({ task: 'm2', agent: 'alice', _ghClient: idemClient, _ghProbe: makeProbe('pass', false) }, lRoots)
         await seedExploredFor(ledgerDir, 'm2')
         const wtM2 = join(ledgerDir, '.worktrees/impl-m2')
@@ -562,6 +572,8 @@ export function registerStageBLoopCases(cases) {
         gitSync(wtM2, ['add', 'src/app.mjs'])
         gitSync(wtM2, ['commit', '-qm', 'feat: m2'])
         await handleFinalize({ task: 'm2', 'no-tdd': true, json: true }, await resolveRepoRoots(wtM2))
+        gitSync(wtM2, ['add', '-A'])
+        gitSync(wtM2, ['commit', '-qm', 'docs: finalize m2'])
         await handleVerify({ task: 'm2', mode: 'smoke', cmd: 'node -e "process.exit(0)"', 'e2e-evidence': 'smoke cli exit=0', json: true }, await resolveRepoRoots(wtM2))
         const m2 = readTaskLedger(ledgerDir, 'm2')
         m2.prNumber = 77
@@ -610,7 +622,18 @@ export function registerStageBLoopCases(cases) {
       try {
         const cr = await createLocalIssue({ mainRoot: workDir, title: '通用裸仓工单' })
         if (!cr.ok || cr.number !== 1) return `创建本地工单失败：${JSON.stringify(cr)}`
-        const st = await handleStart({ task: 'bare-merge', issue: '1', slug: 'bare-merge', case: '3', implementer: 'alice', 'allow-plan-bootstrap': true, json: true }, roots)
+        const bareTodoRel = 'docs/todo/261120-issue1-bare-merge-todo.md'
+        mkdirSync(join(workDir, 'docs/todo'), { recursive: true })
+        writeFileSync(join(workDir, bareTodoRel), [
+          '---', 'kind: todo', 'title: "Bare Merge Todo"', 'status: active', 'tier: L2', 'issue: 1',
+          'created: 2026-11-20', 'updated: 2026-11-20', 'owner: planner', 'task_id: bare-merge', '---', '',
+          '# Todo: Bare Merge', '', '## 验收标准', '- [x] C1: `src/app.mjs` 更新', '',
+          '## 完成后的记录', '- 已在回归测试中完成验证。', '',
+        ].join('\n'), 'utf8')
+        gitSync(workDir, ['add', bareTodoRel])
+        gitSync(workDir, ['commit', '-qm', 'docs: add bare-merge todo'])
+        gitSync(workDir, ['push', '-q', 'origin', 'main'])
+        const st = await handleStart({ task: 'bare-merge', issue: '1', slug: 'bare-merge', case: '3', todo: bareTodoRel, implementer: 'alice', json: true }, roots)
         if (st.exitCode !== 0) return `generic-git bare start 失败：${st.exitCode}`
         await handleClaim({ task: 'bare-merge', agent: 'alice', json: true }, roots)
         const lg0 = readTaskLedger(workDir, 'bare-merge')
@@ -621,6 +644,8 @@ export function registerStageBLoopCases(cases) {
         gitSync(wtAbs, ['add', 'src/app.mjs'])
         gitSync(wtAbs, ['commit', '-qm', 'feat: bare work'])
         await handleFinalize({ task: 'bare-merge', 'no-tdd': true, json: true }, await resolveRepoRoots(wtAbs))
+        gitSync(wtAbs, ['add', '-A'])
+        gitSync(wtAbs, ['commit', '-qm', 'docs: finalize bare-merge'])
         await handleVerify({ task: 'bare-merge', mode: 'smoke', cmd: 'node -e "process.exit(0)"', 'e2e-evidence': 'smoke cli exit=0', json: true }, await resolveRepoRoots(wtAbs))
         await handleSubmit({ task: 'bare-merge', agent: 'alice', json: true }, await resolveRepoRoots(wtAbs))
         const revTok = await issueTokenFor(workDir, 'bare-merge', 1)

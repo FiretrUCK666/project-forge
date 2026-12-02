@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Script } from 'node:vm'
 
-import { projectVisualBriefViewModel, resolveBriefVerdictMeta } from '../../kit/skills/lib/visual-brief.mjs'
+import { projectVisualBriefViewModel, resolveBriefVerdictMeta } from '../../kit/skills/lib/visual/index.mjs'
 import { gitInit, rmTree, tmpProject } from './fixtures-helpers.mjs'
 
 export function registerVisualBriefTruthCases(cases) {

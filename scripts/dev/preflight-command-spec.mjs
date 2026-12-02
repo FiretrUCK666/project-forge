@@ -390,6 +390,7 @@ const REQUIRED_SUBCOMMAND_FLAGS = Object.freeze({
       return missing
     },
     approve: ({ flags }) => (flags.has('file') ? [] : ['--file']),
+    authorize: ({ flags }) => (flags.has('auth-scope') ? [] : ['--auth-scope']),
     'critique-pass': ({ flags }) => ['file', 'reviewer'].filter((f) => !flags.has(f)).map((f) => `--${f}`),
     'critique-reject': ({ flags }) => ['file', 'reviewer'].filter((f) => !flags.has(f)).map((f) => `--${f}`),
     'critique-override': ({ flags }) => ['file', 'human-approved', 'reason'].filter((f) => !flags.has(f)).map((f) => `--${f}`),

@@ -17,7 +17,7 @@ import { detectNonNodePackageCommands } from '../../kit/skills/lib/profile-sniff
 import { parseAgentsProfile } from '../../kit/skills/lib/profile.mjs'
 import { resolveNativeTestDir } from '../../kit/skills/lib/suite-inventory.mjs'
 import { GenericRemoteBackend } from '../../kit/skills/lib/task-backend-local.mjs'
-import { pruneStaleBriefs, upsertVisualBrief } from '../../kit/skills/lib/visual-brief.mjs'
+import { pruneStaleBriefs, upsertVisualBrief } from '../../kit/skills/lib/visual/index.mjs'
 import { validateDevProfileRegion } from '../lib/agents-sections.mjs'
 import { installGitHooks } from '../lib/equip-bootstrap.mjs'
 import { renderAgentsTemplate } from '../compose-agents.mjs'

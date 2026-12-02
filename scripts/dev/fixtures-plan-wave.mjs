@@ -83,6 +83,8 @@ export function registerPlanWaveCases(cases) {
       ],
     })
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const readySpec = 'docs/specs/261120-issue1-a-spec.md'
 
       // 正向 1：过审 SPEC 绑定后放行
@@ -155,6 +157,8 @@ export function registerPlanWaveCases(cases) {
     })
     gitCommitFast(dir, 'init plan docs')
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       const roots = await resolveRepoRoots(dir)
       const origOut = process.stdout.write.bind(process.stdout)
       const origErr = process.stderr.write.bind(process.stderr)
@@ -232,6 +236,8 @@ export function registerPlanWaveCases(cases) {
     })
     gitCommitFast(dir, 'init stop-loss docs')
     try {
+      const { recordAuthGrant } = await import('../../kit/skills/lib/doc-approval.mjs')
+      recordAuthGrant(dir, { scope: 'repo-autonomous', userQuote: '回归测试显式授权全权自主推进' })
       // 正面：签字有效 -> 放行
       const fresh = evaluatePlanExitGate(dir, { caseType: 4, taskId: 'slice-stop', docs: { spec: 'docs/specs/261120-issue2-signed-spec.md' } })
       if (!fresh.ok) {

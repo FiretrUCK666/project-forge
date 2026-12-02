@@ -247,9 +247,9 @@ cases.push(['review-pack.mjs + govern-audit.mjs：外部 PR 投毒拦截与正�
       return `拦截载荷缺少 BLOCKED_UNTRUSTED_HAZARD：${hazardScan.stdout}`
     }
 
-    // 3. review-pack record：自审拒绝（exit 2）与 2 次重复 / 第 3 轮停损熔断（exit 4）
+    // 3. review-pack record：自审拒绝（exit 3）、2 轮重复停滞熔断（exit 3 -> 单次重置 -> 第 3 轮转 exit 4）与第 3 轮硬停损（exit 4）
     const { resolveRepoRoots: resRevRoots } = await import('./test-shared.mjs')
-    const { handleRecord } = await import('../../kit/skills/dev-review/scripts/review-ledger.mjs')
+    const { handleOverride, handleRecord } = await import('../../kit/skills/dev-review/scripts/review-ledger.mjs')
     const revRoots = await resRevRoots(dir)
     const ledgerDir = join(dir, '.worktrees', '.state', 'tasks')
     mkdirSync(ledgerDir, { recursive: true })
@@ -269,8 +269,16 @@ cases.push(['review-pack.mjs + govern-audit.mjs：外部 PR 投毒拦截与正�
     writeFileSync(join(dir, 'src/app.mjs'), 'export const ok = 3\n')
     gitCommitFast(dir, 'attempt fix', { updateOnly: true })
     const r2Repeat = await handleRecord({ task: 't-rev', round: '2', verdict: 'changes', 'evidence': '夹具实测：命令已跑，输出符合预期', 'reviewer-id': 'rev-c', 'review-token': await issueTokenFor(dir, 't-rev', 2), 'must-fix': ['C1: 缺少边界空值检查'] }, revRoots)
-    if (r2Repeat !== 4) {
-      return `连续两轮同一 must-fix 未触发停损（应 exit 4）：exit=${r2Repeat}`
+    if (r2Repeat !== EXIT.FACT) {
+      return `连续两轮同一 must-fix 未触发 2 轮停滞熔断（应 exit 3）：exit=${r2Repeat}`
+    }
+    const r2Reset = await handleOverride({ task: 't-rev', 'reset-stagnation': true, hypothesis: 'Switch boundary guard strategy in app.mjs' }, revRoots)
+    if (r2Reset !== 0) return `停滞熔断单次新假设重置失败：exit=${r2Reset}`
+    writeFileSync(join(dir, 'src/app.mjs'), 'export const ok = 31\n')
+    gitCommitFast(dir, 'attempt fix after reset', { updateOnly: true })
+    const r3AfterReset = await handleRecord({ task: 't-rev', round: '3', verdict: 'changes', 'evidence': '夹具实测：命令已跑，输出符合预期', 'reviewer-id': 'rev-d', 'review-token': await issueTokenFor(dir, 't-rev', 3), 'must-fix': ['C1: 缺少边界空值检查'] }, revRoots)
+    if (r3AfterReset !== 4) {
+      return `重置后第 3 轮仍未收敛未转 waiting_human（应 exit 4）：exit=${r3AfterReset}`
     }
 
     // 第 3 轮上限测试（推进 HEAD + 增量域问题，第 3 轮仍 verdict=changes 必须 exit 4）

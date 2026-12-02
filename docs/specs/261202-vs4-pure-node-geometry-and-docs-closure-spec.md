@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: VS-4 纯 Node 确定性几何门禁、多生态压测与全量文档套件收口
-status: draft
+status: approved
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
@@ -11,15 +11,15 @@ branch: feat/vs4-pure-node-geometry-and-docs-closure
 owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=50b389a08f4f, summary=R4复审通过：纯Node7项几何门禁、多生态/500节点压测、文档套件收口与C8盲测解耦边界完整，0 Must Fix)"
 related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
 related_todo: ../todo/261202-vs4-pure-node-geometry-and-docs-closure-todo.md
+high_risk_paths: [kit/, AGENTS.md, SKILL.md, scripts/dev/preflight.mjs]
 task_id: vs4-pure-node-geometry-and-docs-closure
 scope_files: [kit/skills/lib/visual/geometry.mjs, kit/skills/lib/visual/index.mjs, kit/skills/dev-verify-tools/scripts/verify-tools.mjs, kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs, kit/skills/dev-verify-tools/SKILL.md, scripts/dev/fixtures-visual-geometry-scale.mjs, scripts/dev/fixtures.mjs, docs/feature-map.json, docs/TDD.md, AGENTS.md, SKILL.md, README.md, README.en.md]
 depends_on: [vs1-human-confirm-gate-and-lazy-boundary, vs2-ten-diagram-extractors-and-viewmodel, vs3-spatial-studio-layout-and-ui]
-high_risk_paths: [kit/, AGENTS.md, SKILL.md, scripts/dev/preflight.mjs]
 ---
 
 # VS-4 纯 Node 确定性几何门禁、多生态压测与全量文档套件收口 — 功能设计规范（SPEC）
@@ -28,13 +28,13 @@ high_risk_paths: [kit/, AGENTS.md, SKILL.md, scripts/dev/preflight.mjs]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（纯 Node 7 项几何门禁、`--verify-geometry` CLI 契约、多语言/零清单/500 节点大仓压测与全仓文档/套件/真包 E2E 收口；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / Issue / PR | `feat/vs4-pure-node-geometry-and-docs-closure` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-vs-e15 / `pending` |
+| 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（前置依赖 VS-1、VS-2、VS-3，认领总控 PRD `C7` 与 `C8` 支线 E2E 前置验真） |
-| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/todo/261202-vs4-pure-node-geometry-and-docs-closure-todo.md` |
+| 关联 PRD / Todo | `../prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `../todo/261202-vs4-pure-node-geometry-and-docs-closure-todo.md` |
 
 - **变更一句话**：落地零 Chrome CDP 的纯 Node 7 项确定性几何门禁 `kit/skills/lib/visual/geometry.mjs (new)` 并暴露 `verify-tools.mjs render --verify-geometry`，补齐跨语言、无 `feature-map` 小仓与 500 节点大仓双向压测，全量对齐 `docs/feature-map.json`、`AGENTS.md`、双语 `README`、`SKILL.md`、套件镜像、`0ms` 冷启动基准与分支 `git archive` 真包 E2E。
 

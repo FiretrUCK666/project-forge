@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: VS-1 强制人类确认防绕过硬门禁与 Visual 懒加载插件边界
-status: draft
+status: active
 created: 2026-12-03
 updated: 2026-12-03
 issue: null
@@ -23,7 +23,7 @@ related_spec: ../specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / 基线 | `feat/vs1-human-confirm-gate-and-lazy-boundary` @ `4849602` |
 | 任务编号 | `vs1-human-confirm-gate-and-lazy-boundary` |
@@ -70,7 +70,7 @@ related_spec: ../specs/261202-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`规划草案 (draft)`
+- **当前状态**：`进行中`
 - **待拍板事项**：无
 - **下一步第一件事**：等待独立 Plan Critic 复审通过并批准后，由实现子代理按步骤 1–5 执行。
 

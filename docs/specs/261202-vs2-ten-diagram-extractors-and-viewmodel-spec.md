@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: VS-2 十镜头跨语言证据提取器与 VisualViewModel v2 机器真相层
-status: draft
+status: approved
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
@@ -11,15 +11,15 @@ branch: feat/vs2-ten-diagram-extractors-and-viewmodel
 owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=f911055ddade, summary=R4复审通过：Layer1十镜头/ci-manifest-parser/state-paths与Layer2机器真相Diff/异步Brief桥边界清晰且守checkPlatformLock与800L预算，0 Must Fix)"
 related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
 related_todo: ../todo/261202-vs2-ten-diagram-extractors-and-viewmodel-todo.md
+high_risk_paths: [kit/]
 task_id: vs2-ten-diagram-extractors-and-viewmodel
 scope_files: [kit/skills/lib/ci-manifest-parser.mjs, kit/skills/lib/state-paths.mjs, kit/skills/lib/visual/index.mjs, kit/skills/lib/visual/evidence-code.mjs, kit/skills/lib/visual/evidence-erd.mjs, kit/skills/lib/visual/evidence.mjs, kit/skills/lib/visual/semantics.mjs, kit/skills/lib/visual/brief-store.mjs, kit/skills/lib/visual/brief-extract.mjs, kit/skills/lib/visual/viewmodel.mjs, kit/skills/lib/visual/brief-controller.mjs, kit/skills/lib/plan-next.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-plan/scripts/doc-plan-brief.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs, scripts/dev/fixtures-visual-ten-diagrams.mjs, scripts/dev/fixtures-visual-debloat-contracts.mjs, scripts/dev/fixtures-living-brief.mjs, scripts/dev/fixtures-visual-brief-truth.mjs, scripts/dev/fixtures.mjs]
 depends_on: [vs1-human-confirm-gate-and-lazy-boundary]
-high_risk_paths: [kit/]
 ---
 
 # VS-2 十镜头跨语言证据提取器与 VisualViewModel v2 机器真相层 — 功能设计规范（SPEC）
@@ -28,13 +28,13 @@ high_risk_paths: [kit/]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（Layer 1 十镜头三层证据门控提取器 + Layer 2 机器真相 Diff、`VisualViewModel v2` 与异步 CLI Brief 联动防死锁；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / Issue / PR | `feat/vs2-ten-diagram-extractors-and-viewmodel` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-vs-e15 / `pending` |
+| 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（前置依赖 `vs1-human-confirm-gate-and-lazy-boundary`，认领总控 PRD `C4`、`C5`） |
-| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/todo/261202-vs2-ten-diagram-extractors-and-viewmodel-todo.md` |
+| 关联 PRD / Todo | `../prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `../todo/261202-vs2-ten-diagram-extractors-and-viewmodel-todo.md` |
 
 - **变更一句话**：在 `kit/skills/lib/ci-manifest-parser.mjs` 与 `kit/skills/lib/state-paths.mjs` 补齐平台中性 CI DAG 解析与单源仓外视觉缓存路径，在 `kit/skills/lib/visual/ (new)` 内落地 Layer 1 完整 10 种跨语言三层证据门控提取器与 Layer 2 机器真相 Diff / 围栏免疫文档提取 / `VisualViewModel v2`（修复当前主干全部 12 项缺陷并保留 Git Churn 热点），并在 `async` 入口 `doc-plan.mjs` 接通异步 Brief 自动补渲与确认闭环而不破坏同步 `approveSpec`。
 

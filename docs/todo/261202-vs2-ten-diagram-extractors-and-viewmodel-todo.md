@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: VS-2 十镜头跨语言证据提取器与 VisualViewModel v2 机器真相层
-status: draft
+status: active
 created: 2026-12-03
 updated: 2026-12-03
 issue: null
@@ -23,7 +23,7 @@ related_spec: ../specs/261202-vs2-ten-diagram-extractors-and-viewmodel-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / 基线 | `feat/vs2-ten-diagram-extractors-and-viewmodel` @ `4849602` |
 | 任务编号 | `vs2-ten-diagram-extractors-and-viewmodel` |
@@ -71,7 +71,7 @@ related_spec: ../specs/261202-vs2-ten-diagram-extractors-and-viewmodel-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`规划草案 (draft)`
+- **当前状态**：`进行中`
 - **待拍板事项**：无
 - **下一步第一件事**：等待独立 Plan Critic 复审通过并批准且 VS-1 合入主干后，按步骤 1–5 实施。
 

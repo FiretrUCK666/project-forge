@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: VS-3 正交路由、十图纯布局与完整双语 Spatial Studio 渲染器
-status: draft
+status: approved
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
@@ -11,15 +11,15 @@ branch: feat/vs3-spatial-studio-layout-and-ui
 owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=9eb2ae97a86d, summary=R4复审通过：Layer3正交路由与模块化双语Spatial Studio边界、安全与分层体积预算完整自洽，0 Must Fix)"
 related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
 related_todo: ../todo/261202-vs3-spatial-studio-layout-and-ui-todo.md
+high_risk_paths: [kit/]
 task_id: vs3-spatial-studio-layout-and-ui
 scope_files: [kit/skills/lib/visual/index.mjs, kit/skills/lib/visual/router.mjs, kit/skills/lib/visual/layout-diagrams.mjs, kit/skills/lib/visual/layout-charts.mjs, kit/skills/lib/visual/layout.mjs, kit/skills/lib/visual/render-svg.mjs, kit/skills/lib/visual/render-styles.mjs, kit/skills/lib/visual/render-client-canvas.mjs, kit/skills/lib/visual/render-client-studio.mjs, kit/skills/lib/visual/render.mjs, scripts/dev/fixtures-visual-studio-ui.mjs, scripts/dev/fixtures-visual-debloat-contracts.mjs, scripts/dev/fixtures-living-brief.mjs, scripts/dev/fixtures.mjs]
 depends_on: [vs1-human-confirm-gate-and-lazy-boundary, vs2-ten-diagram-extractors-and-viewmodel]
-high_risk_paths: [kit/]
 ---
 
 # VS-3 正交路由、十图纯布局与完整双语 Spatial Studio 渲染器 — 功能设计规范（SPEC）
@@ -28,13 +28,13 @@ high_risk_paths: [kit/]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（Layer 3 正交路由器、10 图纯函数布局与 100% 还原 `f183941d` Spatial Studio 模块化双语前端；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / Issue / PR | `feat/vs3-spatial-studio-layout-and-ui` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-vs-e15 / `pending` |
+| 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（前置依赖 VS-1、VS-2，认领总控 PRD `C6`） |
-| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/todo/261202-vs3-spatial-studio-layout-and-ui-todo.md` |
+| 关联 PRD / Todo | `../prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `../todo/261202-vs3-spatial-studio-layout-and-ui-todo.md` |
 
 - **变更一句话**：在 `kit/skills/lib/visual/ (new)` 内落地 Layer 3 正交避障路由器、10 种镜头 + Churn 热点纯函数布局引擎与模块化双语离线 Spatial Studio 渲染器，100% 还原旧版 `f183941d` 全部界面与交互且严守零宿主路径、零 XSS 与分层体积预算。
 

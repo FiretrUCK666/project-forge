@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: VS-4 纯 Node 确定性几何门禁、多生态压测与全量文档套件收口
-status: draft
+status: active
 created: 2026-12-03
 updated: 2026-12-03
 issue: null
@@ -23,7 +23,7 @@ related_spec: ../specs/261202-vs4-pure-node-geometry-and-docs-closure-spec.md
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / 基线 | `feat/vs4-pure-node-geometry-and-docs-closure` @ `4849602` |
 | 任务编号 | `vs4-pure-node-geometry-and-docs-closure` |
@@ -69,7 +69,7 @@ related_spec: ../specs/261202-vs4-pure-node-geometry-and-docs-closure-spec.md
 
 ## 断点与遗留决策
 
-- **当前状态**：`规划草案 (draft)`
+- **当前状态**：`进行中`
 - **待拍板事项**：无
 - **下一步第一件事**：等待独立 Plan Critic 复审通过并批准且 VS-1..VS-3 顺序合入主干后，按步骤 1–4 实施。
 

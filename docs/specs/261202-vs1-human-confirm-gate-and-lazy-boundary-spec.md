@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: VS-1 强制人类确认防绕过硬门禁与 Visual 懒加载插件边界
-status: draft
+status: approved
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
@@ -11,15 +11,15 @@ branch: feat/vs1-human-confirm-gate-and-lazy-boundary
 owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
-approved: false
+approved: true
 implemented: false
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=2e3a5012ef19, summary=R4复审通过：R3-MF-2已闭合，scope_files与正文47夹具+2E2E精确1:1对齐（含cross-layer-guards与gate-orchestration-closure），0 Must Fix)"
 related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
 related_todo: ../todo/261202-vs1-human-confirm-gate-and-lazy-boundary-todo.md
+high_risk_paths: [kit/, scripts/dev/preflight.mjs]
 task_id: vs1-human-confirm-gate-and-lazy-boundary
 scope_files: [kit/skills/lib/pending-decisions.mjs, kit/skills/lib/cli-envelope.mjs, kit/skills/lib/doc-frontmatter.mjs, kit/skills/lib/critique-rounds.mjs, kit/skills/lib/doc-approval.mjs, kit/skills/lib/doc-templates.mjs, kit/skills/lib/plan-exit-gate.mjs, kit/skills/lib/plan-next.mjs, kit/skills/lib/doc-plan-clarify.mjs, kit/skills/lib/docs.mjs, kit/skills/lib/collab-render.mjs, kit/skills/lib/exit-codes.mjs, kit/skills/lib/subcommand-meta.mjs, kit/skills/lib/guard-check.mjs, kit/skills/lib/workflow-policy-next.mjs, kit/skills/lib/visual-viewmodel.mjs, kit/skills/lib/visual-html.mjs, kit/skills/lib/visual-brief.mjs, kit/skills/lib/visual-brief-store.mjs, kit/skills/lib/visual/index.mjs, kit/skills/lib/visual/viewmodel.mjs, kit/skills/lib/visual/render.mjs, kit/skills/lib/visual/brief-controller.mjs, kit/skills/lib/visual/brief-store.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-plan/scripts/doc-plan-ops.mjs, kit/skills/dev-plan/scripts/doc-plan-brief.mjs, kit/skills/dev-plan/SKILL.md, kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs, kit/skills/dev-flow/scripts/flow-cleanup.mjs, kit/skills/dev-flow/scripts/flow-merge.mjs, kit/skills/dev-flow/scripts/flow-sandbox.mjs, kit/skills/dev-flow/scripts/flow-inspect.mjs, kit/skills/dev-flow/scripts/flow-start-helpers.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-finalize.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-helpers.mjs, kit/skills/dev-review/scripts/review-ledger.mjs, docs/feature-map.json, scripts/dev/preflight-command-spec.mjs, scripts/dev/e2e-zip-harness.mjs, scripts/dev/e2e-scenarios-lifecycle.mjs, scripts/dev/fixtures-human-confirm-gate.mjs, scripts/dev/fixtures.mjs, scripts/dev/fixtures-visual-debloat-contracts.mjs, scripts/dev/fixtures-cross-layer-guards.mjs, scripts/dev/fixtures-adapter-aci-core.mjs, scripts/dev/fixtures-brownfield-coexistence.mjs, scripts/dev/fixtures-collab-invariants.mjs, scripts/dev/fixtures-concurrency-stress.mjs, scripts/dev/fixtures-conv-s1-merge.mjs, scripts/dev/fixtures-conv-s1.mjs, scripts/dev/fixtures-conv-s2.mjs, scripts/dev/fixtures-doc-contract-parity.mjs, scripts/dev/fixtures-doc-depth.mjs, scripts/dev/fixtures-doc-graph.mjs, scripts/dev/fixtures-doc-rules.mjs, scripts/dev/fixtures-docs.mjs, scripts/dev/fixtures-ergonomics-guard-hardening.mjs, scripts/dev/fixtures-escalation-stoploss.mjs, scripts/dev/fixtures-flow-cleanup.mjs, scripts/dev/fixtures-flow-docs.mjs, scripts/dev/fixtures-flow-state.mjs, scripts/dev/fixtures-flow.mjs, scripts/dev/fixtures-gate-orchestration-closure.mjs, scripts/dev/fixtures-gates-retro-routing.mjs, scripts/dev/fixtures-guard-ergonomics-handoff.mjs, scripts/dev/fixtures-health-sweep.mjs, scripts/dev/fixtures-heterogeneous-dual-loop.mjs, scripts/dev/fixtures-issue-binding.mjs, scripts/dev/fixtures-issue-checklist-sync.mjs, scripts/dev/fixtures-kernel-dedup.mjs, scripts/dev/fixtures-lifecycle.mjs, scripts/dev/fixtures-living-brief.mjs, scripts/dev/fixtures-local-backend.mjs, scripts/dev/fixtures-onboarding.mjs, scripts/dev/fixtures-parallel-dispatch.mjs, scripts/dev/fixtures-plan-wave.mjs, scripts/dev/fixtures-r5-plan-flow.mjs, scripts/dev/fixtures-r6a-state.mjs, scripts/dev/fixtures-r6b-plan.mjs, scripts/dev/fixtures-r6c-gates.mjs, scripts/dev/fixtures-r7-rootfix.mjs, scripts/dev/fixtures-r8-bugfixes.mjs, scripts/dev/fixtures-runtime-contracts.mjs, scripts/dev/fixtures-trace-sync.mjs, scripts/dev/fixtures-ux-collab-deentropy.mjs, scripts/dev/fixtures-visual-brief-truth.mjs, scripts/dev/fixtures-w4-harness.mjs, scripts/dev/fixtures-w5-blind-fixes.mjs, scripts/dev/fixtures-w6c-harness-gates.mjs]
 depends_on: []
-high_risk_paths: [kit/, scripts/dev/preflight.mjs]
 ---
 
 # VS-1 强制人类确认防绕过硬门禁与 Visual 懒加载插件边界 — 功能设计规范（SPEC）
@@ -28,13 +28,13 @@ high_risk_paths: [kit/, scripts/dev/preflight.mjs]
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（审批状态机契约升级、12 处绕过后门封堵、跨平台可点击 URI 单源收敛与 `kit/skills/lib/visual/ (new)` 动态懒加载隔离建立；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / Issue / PR | `feat/vs1-human-confirm-gate-and-lazy-boundary` / 未关联 / 未关联 |
-| 负责人 / 内审状态 | planner-vs-e15 / `pending` |
+| 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（认领总控 PRD `C1`、`C2`、`C3`，前置依赖：无） |
-| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/todo/261202-vs1-human-confirm-gate-and-lazy-boundary-todo.md` |
+| 关联 PRD / Todo | `../prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `../todo/261202-vs1-human-confirm-gate-and-lazy-boundary-todo.md` |
 
 - **变更一句话**：建立单源规划态推导、`authGrant` v2 与两段式 `pendingReviews` 唯一真理审批机（保持 `approveSpec` 纯同步）、跨平台可点击 `file:///` 人工呈递包并封堵全部 12 处实盘绕过后门与 5 处路径坑；同时将现有 4 份视觉模块迁入独立单向动态懒加载插件目录 `kit/skills/lib/visual/ (new)` 并升级结构隔离门禁与 `--telemetry-spans` 透传。
 

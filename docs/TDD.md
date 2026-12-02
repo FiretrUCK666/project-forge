@@ -1,5 +1,7 @@
 # project-forge 技术设计与架构说明
 
+- Plan Critique: passed (reviewer=critic-vs-e15-r4, round=1, sha=ffe6c7772558, summary=R4复审通过：R3-MF-1已闭合，docs/TDD.md精简至34520B(<35KB)，全量保留原锚点与核心契约，preflight与cross-layer-guards全绿)
+
 本文档说明 `project-forge` 仓库当前的技术设计、模块边界、核心流程与约束规则，供维护者和 AI 会话阅读。全文只陈述当前真实结构，不记录版本流水；逐文件映射与验证工具清单以机读单源 `docs/feature-map.json` 为准。
 
 ## 文档信息

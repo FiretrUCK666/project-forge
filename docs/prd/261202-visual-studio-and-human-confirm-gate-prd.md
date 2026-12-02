@@ -1,17 +1,17 @@
 ---
 kind: prd
 title: Visual Studio 十镜头还原与强制人类确认防绕过硬门禁
-status: draft
+status: active
 created: 2026-12-03
 updated: 2026-12-03
 issue: null
 pr: null
 owner: planner-vs-e15
 owner_account: null
-multi_spec: true
-plan_critique: pending
+plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=37786c5ea6d6, summary=R4复审通过：R3-MF-1与R3-MF-2已闭合，47份存量夹具+2份E2E口径与切片图全一致，0 Must Fix)"
 related_spec: null
 related_todo: null
+multi_spec: true
 archive_policy: manual
 ---
 
@@ -21,7 +21,7 @@ archive_policy: manual
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `draft`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
+| 当前状态 | `active`（枚举：`draft \| active \| in_review \| done \| superseded \| dropped`） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
 | 关联 Issue / PR | 未关联 / 未关联 |
 | 提出方 / 负责人 | planner-vs-e15 |

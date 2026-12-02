@@ -75,7 +75,7 @@ related_spec: ../specs/261202-vs4-pure-node-geometry-and-docs-closure-spec.md
 
 ## 澄清与补充记录
 
-- 已确认：纯 Node 7 项几何门禁与合入后总控 `C8` 盲测解耦方案已定案。
+- 已确认（Plan Critic R1 闭环修订）：纯 Node 7 项几何门禁、`C8` 合入后总控三仓盲测解耦及全量产物层文档严守 `checkPlatformLock` 平台中性均已定案。
 
 ## 完成后的记录
 

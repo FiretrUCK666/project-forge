@@ -87,7 +87,7 @@ flowchart LR
 | 决策 | kind | 结论 | 依据 |
 | --- | --- | --- | --- |
 | 拆分 113KB 单文件客户端为 2 个模块化运行时 | technical | 拆为 `render-client-canvas.mjs (new)` 与 `render-client-studio.mjs (new)`（各 `<= 620L`），纯 ESM 拼接并过 `new Function` 语法验真 | 彻底消除旧版手工压缩单文件不可维护与硬编码中文问题；见 `visual-studio-10-diagram-forensic-blueprint.md` |
-| 分层离线 HTML 体积预算 | business | 无图简报保持 `< 180 KB`，全 10 镜头 Spatial Studio 设为 `< 320 KB` | 满足离线秒开且容纳全部 10 镜头 SVG 与完整交互，绝不依赖外网 CDN |
+| 分层离线 HTML 体积预算 | technical | 无图简报保持 `< 180 KB`，全 10 镜头 Spatial Studio 设为 `< 320 KB` | 落实总控 PRD `D1` 与离线秒开工程约束，绝不依赖外网 CDN |
 
 ### 数据与状态变更
 

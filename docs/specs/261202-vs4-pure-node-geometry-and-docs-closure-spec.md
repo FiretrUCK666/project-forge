@@ -81,12 +81,12 @@ flowchart LR
    - `kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs` 仅在传入 `--verify-geometry` 时调用懒加载门面 `verifyVisualLayoutGeometry`，发现违例时返回结构化 JSON 与非零退出码（`EXIT.FACT`）。
 3. **跨语言、零清单与 500 节点大仓双向压测（`scripts/dev/fixtures-visual-geometry-scale.mjs (new)`）**：
    - 7 项几何不变量正反断言（正常 10 图全过；逐项构造重叠节点、越界框、穿模边、空活跃图、标签压盖、文本溢出、异常截断 7 类负样本必抓红）；
-   - 跨 8 种生态真实语法样本夹具（Node ESM、Python、Rust、Go GORM/struct、Java、SQL DDL、Prisma、Monorepo + GitHub Actions + `.gitlab-ci.yml` + 多阶段 `Dockerfile` + 实测 `telemetrySpans`），验证 10 镜头按证据全激活且 7 项几何 0 违例；
+   - 跨 8 种生态真实语法样本夹具（Node ESM、Python、Rust、Go GORM/struct、Java、SQL DDL、Prisma、Monorepo + 多平台 CI 流水线清单 + 多阶段 `Dockerfile` + 实测 `telemetrySpans`），验证 10 镜头按证据全激活且 7 项几何 0 违例；
    - 无 `docs/feature-map.json` 小仓（验证首屏非空、自动合成模块图与 `blueprint` 优先）；
    - 500 节点合成大仓压测（验证有界裁剪生效、渲染耗时稳定、HTML 体积 `< 320 KB` 且 7 项几何 0 违例）。
 4. **全仓文档、功能地图与分发一致性收口**：
    - 更新 `docs/feature-map.json` 完整映射全部 19 个 `kit/skills/lib/visual/*.mjs` 模块与验证工具（`verify-tools.mjs audit .` 0 zombies / 0 blindSpots / 0 stale）；
-   - 同步 `docs/TDD.md`（去除过渡态 `(new)` 标记与旧平铺模块过渡说明，使 TDD 100% 反映现行已落地基线）、`AGENTS.md`（`compose-agents.mjs . --check`）、`SKILL.md`、双语 `README.md` / `README.en.md`（`sync-toc.mjs README.md README.en.md --check`）、`.agents/skills/`（`equip.mjs . --check`）；
+   - 同步 `docs/TDD.md`（去除过渡态 `(new)` 标记与旧平铺模块过渡说明，使 TDD 100% 反映现行已落地基线）、`AGENTS.md`（`compose-agents.mjs . --check`）、`SKILL.md`、双语 `README.md` / `README.en.md`（`sync-toc.mjs README.md README.en.md --check`，**全部产物层文档严格采用平台中性措辞，严禁出现任何 `FORBIDDEN_PLATFORM_RE` 命中词以 100% 通过 `checkPlatformLock`**）、`.agents/skills/`（`equip.mjs . --check`）；
    - 实跑 `bench.mjs` 验证核心 CLI 冷启动 `0ms` 回归，实跑 `e2e-zip-harness.mjs` 与 `git archive` 导出包 `preflight --package` 完成 `C8` 分支前置真包实证。
 
 ### 贴顶生产文件（`>= 750L`）防爆 800 行预算表（`main @ 4849602` 实测）
@@ -100,7 +100,7 @@ flowchart LR
 | 决策 | kind | 结论 | 依据 |
 | --- | --- | --- | --- |
 | 纯 Node 7 项确定性几何门禁零 Chrome 依赖 | technical | 仅基于 `layout.mjs (new)` 确定性几何数据与 `displayWidth` 校验，不启动任何浏览器进程 | 彻底根治旧版宿主机 Chrome CDP 抖动与环境不可用问题；见 `visual-studio-10-diagram-forensic-blueprint.md` |
-| 分支真包 E2E 前置与合入后总控 `C8` 解耦 | business | VS-4 合入前验真分支 `git archive` 真包 E2E；Round 5 三仓盲测待 VS-1..VS-4 全合入主干后在总控层执行并勾选 `C8` | 消除合入前勾选死锁，沿用 Wave D 经 Critic 验证的成熟模式 |
+| 分支真包 E2E 前置与合入后总控 `C8` 解耦 | technical | VS-4 合入前验真分支 `git archive` 真包 E2E；Round 5 三仓盲测待 VS-1..VS-4 全合入主干后在总控层执行并勾选 `C8` | 落实总控 PRD 已决 `C8` 验收流，消除合入前勾选死锁，沿用 Wave D 经 Critic 验证的成熟模式 |
 
 ### 数据与状态变更
 
@@ -152,7 +152,7 @@ flowchart LR
 
 ## 澄清与补充记录
 
-- 已确认：纯 Node 7 项几何不变量与 `C8` 合入后三仓盲测解耦口径均已拍板，无未决事项。
+- 已确认（Plan Critic R1 闭环修订）：纯 Node 7 项几何不变量、`C8` 合入后三仓盲测解耦及产物层文档（`README*.md`/`SKILL.md`）严守 `checkPlatformLock` 平台中性均已拍板，无未决事项。
 
 ## 实现说明
 

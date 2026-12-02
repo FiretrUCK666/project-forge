@@ -1,7 +1,7 @@
 ---
 kind: spec
 title: VS-1 强制人类确认防绕过硬门禁与 Visual 懒加载插件边界
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
@@ -12,9 +12,9 @@ owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=2e3a5012ef19, summary=R4复审通过：R3-MF-2已闭合，scope_files与正文47夹具+2E2E精确1:1对齐（含cross-layer-guards与gate-orchestration-closure），0 Must Fix)"
-related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
+related_prd: ../../prd/261202-visual-studio-and-human-confirm-gate-prd.md
 related_todo: ../todo/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-todo.md
 high_risk_paths: [kit/, scripts/dev/preflight.mjs]
 task_id: vs1-human-confirm-gate-and-lazy-boundary
@@ -28,13 +28,13 @@ depends_on: []
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（审批状态机契约升级、12 处绕过后门封堵、跨平台可点击 URI 单源收敛与 `kit/skills/lib/visual/ (new)` 动态懒加载隔离建立；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / Issue / PR | `feat/vs1-human-confirm-gate-and-lazy-boundary` / #323 / 未关联 |
 | 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（认领总控 PRD `C1`、`C2`、`C3`，前置依赖：无） |
-| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/todo/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/archive/todo/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-todo.md` |
 
 - **变更一句话**：建立单源规划态推导、`authGrant` v2 与两段式 `pendingReviews` 唯一真理审批机（保持 `approveSpec` 纯同步）、跨平台可点击 `file:///` 人工呈递包并封堵全部 12 处实盘绕过后门与 5 处路径坑；同时将现有 4 份视觉模块迁入独立单向动态懒加载插件目录 `kit/skills/lib/visual/ (new)` 并升级结构隔离门禁与 `--telemetry-spans` 透传。
 

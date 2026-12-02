@@ -1,7 +1,7 @@
 ---
 kind: todo
 title: VS-1 强制人类确认防绕过硬门禁与 Visual 懒加载插件边界
-status: active
+status: done
 created: 2026-12-03
 updated: 2026-12-03
 issue: 323
@@ -10,10 +10,10 @@ branch: feat/vs1-human-confirm-gate-and-lazy-boundary
 owner: planner-vs-e15
 owner_account: null
 approved: false
-done_at: null
+done_at: 2026-12-03
 task_id: vs1-human-confirm-gate-and-lazy-boundary
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
-related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
+related_prd: ../../prd/261202-visual-studio-and-human-confirm-gate-prd.md
 related_spec: ../specs/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-spec.md
 ---
 
@@ -23,13 +23,13 @@ related_spec: ../specs/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `active`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
+| 当前状态 | `done`（枚举：`draft \| active \| pending \| in_review \| done \| archived \| dropped`） |
 | 建单 / 更新 | `2026-12-03` / `2026-12-03` |
 | 分支 / 基线 | `feat/vs1-human-confirm-gate-and-lazy-boundary` @ `4849602` |
 | 任务编号 | `vs1-human-confirm-gate-and-lazy-boundary` |
 | 负责人 / 审批 | planner-vs-e15 / `false` |
 | 规划态 | `plan_mode: autonomous`（前置依赖：无，认领总控 PRD `C1`、`C2`、`C3`） |
-| 关联 PRD / SPEC | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/specs/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-spec.md` |
+| 关联 PRD / SPEC | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/archive/specs/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-spec.md` |
 
 - **断点恢复**：接手人先核对 Frontmatter `status`/`branch`/`planned_at` 与关联 SPEC 审批态。
 
@@ -70,7 +70,7 @@ related_spec: ../specs/261202-issue323-vs1-human-confirm-gate-and-lazy-boundary-
 
 ## 断点与遗留决策
 
-- **当前状态**：`已完成实现与本地验证，待提审独立审查`
+- **当前状态**：`已完成 (done)`
 - **待拍板事项**：无
 - **下一步第一件事**：完成 `flow.mjs finalize`、`verify --mode gate/smoke`、`edit-gate --final` 与 `flow.mjs submit` 后交由独立审查子代理复核并故障注入。
 

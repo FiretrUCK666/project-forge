@@ -500,7 +500,7 @@ async function main(argv) {
         file: cpFile, reviewer: opts.reviewer, round: opts.round ?? null,
         summary: opts.summary ?? '', findings: findingArg,
         shouldFix: opts['should-fix'] ?? [], resolved: opts.resolved ?? [], rebutAccepted: opts['rebut-accepted'] ?? [],
-        auditDoc, docType: null, taskId: opts.task ?? null,
+        auditDoc, docType: null, taskId: opts.task ?? null, topic: opts.topic ?? null,
       })
       res.planSync = await syncPlanPhaseToBackend({
         repoRoot: cpRoot, mainRoot, gitDir: roots.gitDir,

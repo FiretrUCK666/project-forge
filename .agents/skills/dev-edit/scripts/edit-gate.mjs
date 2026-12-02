@@ -241,6 +241,14 @@ export async function runEditGate(opts = {}) {
     return hints.find((h) => h.dir === (d === '.' ? '.' : d))?.siblings ?? []
   }
 
+  const adapterForCap = resolveRepoAdapter(workTreeRoot, { changedFiles: checkedFiles })
+  const maxLinesPolicy = resolveEffectiveMaxFileLines(
+    adapterForCap?.hasAdapterJson ? adapterForCap : devProfile,
+  )
+  const lineCapDisabled = maxLinesPolicy.disabled
+  const lineCap = maxLinesPolicy.lineCap ?? 800
+  const nearCap = Math.min(NEAR_LIMIT_LINES, Math.max(1, lineCap - 70))
+
   if (mode === 'pre-edit') {
     const reuseHints = collectSiblingReuseHints(workTreeRoot, checkedFiles)
     const splitGuidance = []
@@ -259,8 +267,8 @@ export async function runEditGate(opts = {}) {
         })
       }
       const ext = rel.split('.').pop()?.toLowerCase() ?? ''
-      if (lineCount > 800) {
-        const cls = classifyOversizedFile({ fileRel: rel, fullText: measured.truncatedAnalysis ? '' : txt, ext, fullLineCount: lineCount, warnLines: 800, gitAttributesText })
+      if (!lineCapDisabled && lineCount > lineCap) {
+        const cls = classifyOversizedFile({ fileRel: rel, fullText: measured.truncatedAnalysis ? '' : txt, ext, fullLineCount: lineCount, warnLines: lineCap, gitAttributesText })
         const exempt = resolveOversizedExemption({ fileRel: rel, agentsText, forgeHooksConfig })
         if (cls?.downgrade) {
           warnings.push({ ruleId: 'edit.oversized-downgraded', severity: 'low', file: rel, lines: lineCount, category: cls.category, message: `超限文件自动降级放行（${cls.category}，${lineCount} 行）：${rel}` })
@@ -269,13 +277,13 @@ export async function runEditGate(opts = {}) {
         } else {
           const g = buildSplitReuseGuidance({ fileRel: rel, fullText: txt, ext, siblingReuse: findSiblingsFor(reuseHints, rel) })
           splitGuidance.push(g)
-          warnings.push({ ruleId: 'edit.existing-oversized', severity: 'medium', file: rel, lines: lineCount, ...(measured.truncatedAnalysis ? { truncatedAnalysis: true } : {}), message: `目标文件当前已有 ${lineCount} 行（> 800 行上限），请先拆分模块再继续扩展：${rel}`, fixHint: g.fixHint })
+          warnings.push({ ruleId: 'edit.existing-oversized', severity: 'medium', file: rel, lines: lineCount, limit: lineCap, ...(measured.truncatedAnalysis ? { truncatedAnalysis: true } : {}), message: `目标文件当前已有 ${lineCount} 行（> ${lineCap} 行上限），请先拆分模块再继续扩展：${rel}`, fixHint: g.fixHint })
         }
-      } else if (lineCount >= NEAR_LIMIT_LINES) {
+      } else if (!lineCapDisabled && lineCount >= nearCap) {
         const g = buildSplitReuseGuidance({ fileRel: rel, fullText: txt, ext, siblingReuse: findSiblingsFor(reuseHints, rel) })
         splitGuidance.push(g)
-        nearLimitFiles.push({ file: rel, lines: lineCount, limit: 800 })
-        warnings.push({ ruleId: 'edit.file-near-limit', severity: 'low', file: rel, lines: lineCount, message: `目标文件处于紧文件区（${lineCount}/800 行），新增逻辑建议抽离独立模块：${rel}`, fixHint: g.fixHint })
+        nearLimitFiles.push({ file: rel, lines: lineCount, limit: lineCap })
+        warnings.push({ ruleId: 'edit.file-near-limit', severity: 'low', file: rel, lines: lineCount, limit: lineCap, message: `目标文件处于紧文件区（${lineCount}/${lineCap} 行），新增逻辑建议抽离独立模块：${rel}`, fixHint: g.fixHint })
       }
     }
     const preExtra = buildPreEditEnrichment({ workTreeRoot, mainRoot, checkedFiles, taskId, taskLedger, isWorktree: roots.isWorktree })
@@ -311,14 +319,6 @@ export async function runEditGate(opts = {}) {
   if (diffRes?.ok) {
     diffChunks = splitDiffByFile(diffRes.stdout.toString('utf8').replace(/\r\n/g, '\n'))
   }
-
-  const adapterForCap = resolveRepoAdapter(workTreeRoot, { changedFiles: checkedFiles })
-  const maxLinesPolicy = resolveEffectiveMaxFileLines(
-    adapterForCap?.hasAdapterJson ? adapterForCap : devProfile,
-  )
-  const lineCapDisabled = maxLinesPolicy.disabled
-  const lineCap = maxLinesPolicy.lineCap ?? 800
-  const nearCap = Math.min(NEAR_LIMIT_LINES, Math.max(1, lineCap - 70))
 
   for (const entry of dedupEntries) {
     const rel = entry.file

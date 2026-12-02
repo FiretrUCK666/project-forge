@@ -165,14 +165,75 @@ function buildDefaultShipCommitMessage(ledger, opts = {}) {
 }
 
 async function runShipSubstep(opts, fn) {
-  if (!opts?.json) return fn()
-  const origWrite = process.stdout.write
-  process.stdout.write = () => true
-  try {
-    return await fn()
-  } finally {
-    process.stdout.write = origWrite
+  if (!opts?.json) {
+    const res = await fn()
+    return { res, capturedStdout: '', capturedStderr: '' }
   }
+  const origOut = process.stdout.write
+  const origErr = process.stderr.write
+  let capturedStdout = ''
+  let capturedStderr = ''
+  process.stdout.write = (chunk) => {
+    capturedStdout += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+    return true
+  }
+  process.stderr.write = (chunk) => {
+    capturedStderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+    return true
+  }
+  try {
+    const res = await fn()
+    return { res, capturedStdout, capturedStderr }
+  } finally {
+    process.stdout.write = origOut
+    process.stderr.write = origErr
+  }
+}
+
+function parseShipSubstepJson(raw) {
+  const txt = String(raw ?? '').trim()
+  if (!txt) return null
+  try {
+    const parsed = JSON.parse(txt)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    const start = txt.indexOf('{')
+    const end = txt.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      try {
+        const parsed = JSON.parse(txt.slice(start, end + 1))
+        return parsed && typeof parsed === 'object' ? parsed : null
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+}
+
+function emitShipSubstepFailure({ opts, taskId, failedStage, sub, stepsExecuted }) {
+  const exitCode = sub?.res?.exitCode ?? EXIT.FACT
+  if (!opts?.json) return { exitCode }
+  const parsed = parseShipSubstepJson(sub?.capturedStdout)
+  const errLine = String(sub?.capturedStderr ?? '').trim().split(/\r?\n/).filter(Boolean).at(-1) ?? ''
+  const code = String(parsed?.code || sub?.res?.code || 'BLOCKED_SHIP_SUBSTEP_FAILED').trim()
+  const reason = String(
+    parsed?.reason || parsed?.error || parsed?.message || sub?.res?.reason || errLine
+    || `flow ship 子步骤 ${failedStage} 失败（exitCode=${exitCode}）`,
+  ).trim()
+  return emitBlockedOutput({
+    opts,
+    code,
+    reason,
+    exitCode,
+    extra: {
+      taskId,
+      failedStage,
+      exitCode,
+      stepsExecuted,
+      ...(parsed ? { substep: parsed } : {}),
+    },
+  })
 }
 
 export async function handleShip(opts, roots) {
@@ -222,11 +283,12 @@ export async function handleShip(opts, roots) {
     !dirtyBefore && headBefore && ledger.verifiedHead === headBefore && ledger.lastVerifyExitCode === 0,
   )
   const verifyMode = String(opts.mode || (ledger.caseType <= 2 ? 'full' : 'gate')).trim().toLowerCase()
+  const subJson = Boolean(opts.json)
   const capturedPreGates = {}
   if (!alreadyVerifiedClean) {
-    const verifyRes = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: verifyMode, json: false }, roots))
-    if (verifyRes.exitCode !== 0) {
-      return { exitCode: verifyRes.exitCode }
+    const verifySub = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: verifyMode, json: subJson }, roots))
+    if (verifySub.res.exitCode !== 0) {
+      return emitShipSubstepFailure({ opts, taskId, failedStage: `verify:${verifyMode}`, sub: verifySub, stepsExecuted })
     }
     Object.assign(capturedPreGates, (roots.gitDir ? readVerificationEvidence(roots.gitDir, taskId)?.gates : null) ?? {})
     stepsExecuted.push(`verify:${verifyMode}`)
@@ -235,9 +297,9 @@ export async function handleShip(opts, roots) {
       && !isProfileExplicitNone(profile, 'smoke-verify')
       && !profile.smokeVerify.includes('{target}')
     if (needsSeparateSmoke) {
-      const smokeRes = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: 'smoke', json: false }, roots))
-      if (smokeRes.exitCode !== 0) {
-        return { exitCode: smokeRes.exitCode }
+      const smokeSub = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: 'smoke', json: subJson }, roots))
+      if (smokeSub.res.exitCode !== 0) {
+        return emitShipSubstepFailure({ opts, taskId, failedStage: 'verify:smoke', sub: smokeSub, stepsExecuted })
       }
       Object.assign(capturedPreGates, (roots.gitDir ? readVerificationEvidence(roots.gitDir, taskId)?.gates : null) ?? {})
       stepsExecuted.push('verify:smoke')
@@ -247,15 +309,23 @@ export async function handleShip(opts, roots) {
   }
   ledger = (await resolveTaskContext(roots, { task: taskId })).ledger
 
-  // Step 3: 幂等归档（需要 finalize 且尚未 finalized）+ 原子 commit
+  // Step 3: 幂等归档/净度校验（含 deliveryKind=plan-only）+ 原子 commit + 同步 finalizedHead
   const needsFinalize = Boolean(
-    ledger.deliveryKind !== 'plan-only'
-    && (ledger.caseType === 3 || ledger.caseType === 4 || ledger.todoFile || ledger.specFile),
+    ledger.deliveryKind === 'plan-only'
+    || ledger.caseType === 3
+    || ledger.caseType === 4
+    || ledger.todoFile
+    || ledger.specFile,
   )
-  if (needsFinalize && !ledger.finalized) {
-    const finRes = await runShipSubstep(opts, () => handleFinalize({ ...shipOpts, json: false }, roots))
-    if (finRes.exitCode !== 0) {
-      return { exitCode: finRes.exitCode }
+  const finalizeStale = Boolean(
+    !ledger.finalized
+    || (ledger.deliveryKind === 'plan-only' && dirtyBefore)
+    || (ledger.finalizedHead && headBefore && ledger.finalizedHead !== headBefore),
+  )
+  if (needsFinalize && finalizeStale) {
+    const finSub = await runShipSubstep(opts, () => handleFinalize({ ...shipOpts, json: subJson }, roots))
+    if (finSub.res.exitCode !== 0) {
+      return emitShipSubstepFailure({ opts, taskId, failedStage: 'finalize', sub: finSub, stepsExecuted })
     }
     stepsExecuted.push('finalize')
     ledger = (await resolveTaskContext(roots, { task: taskId })).ledger
@@ -275,6 +345,13 @@ export async function handleShip(opts, roots) {
   }
   const headAfterRes = await gitRun(implRoot, ['rev-parse', 'HEAD'])
   commitSha = headAfterRes.ok ? headAfterRes.stdout.trim() : commitSha
+  if (committed && commitSha && ledger.finalized && ledger.finalizedHead !== commitSha) {
+    await updateTaskLedger(roots.mainRoot, taskId, (cur) => ({
+      ...cur,
+      finalizedHead: commitSha,
+    }), { createIfMissing: true, defaults: ledger })
+    ledger = (await resolveTaskContext(roots, { task: taskId })).ledger
+  }
 
   // Step 4: 同源码树 6 维干净 HEAD 回执核验（无源码漂移直接签发，有漂移则复验）
   const postSourceFp = await computeSourceTreeFingerprint(implRoot, baseSha)
@@ -288,16 +365,20 @@ export async function handleShip(opts, roots) {
     if (sameTreeReceipt.promoted) {
       stepsExecuted.push('receipt:promoted-6d')
     } else {
-      const reVerifyRes = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: verifyMode, json: false }, roots))
-      if (reVerifyRes.exitCode !== 0) return { exitCode: reVerifyRes.exitCode }
+      const reVerifySub = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: verifyMode, json: subJson }, roots))
+      if (reVerifySub.res.exitCode !== 0) {
+        return emitShipSubstepFailure({ opts, taskId, failedStage: `verify:post-commit:${verifyMode}`, sub: reVerifySub, stepsExecuted })
+      }
       stepsExecuted.push(`verify:post-commit:${verifyMode}`)
       const needsPostSmoke = verifyMode === 'full'
         && Boolean(profile.smokeVerify)
         && !isProfileExplicitNone(profile, 'smoke-verify')
         && !profile.smokeVerify.includes('{target}')
       if (needsPostSmoke) {
-        const postSmokeRes = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: 'smoke', json: false }, roots))
-        if (postSmokeRes.exitCode !== 0) return { exitCode: postSmokeRes.exitCode }
+        const postSmokeSub = await runShipSubstep(opts, () => handleVerify({ ...shipOpts, mode: 'smoke', json: subJson }, roots))
+        if (postSmokeSub.res.exitCode !== 0) {
+          return emitShipSubstepFailure({ opts, taskId, failedStage: 'verify:post-commit:smoke', sub: postSmokeSub, stepsExecuted })
+        }
         stepsExecuted.push('verify:post-commit:smoke')
       }
     }
@@ -314,8 +395,11 @@ export async function handleShip(opts, roots) {
     submitRes = { exitCode: EXIT.OK, idempotentSkipped: true }
     stepsExecuted.push('submit:idempotent-skip')
   } else {
-    submitRes = await runShipSubstep(opts, () => handleSubmit({ ...shipOpts, json: false }, roots))
-    if (submitRes.exitCode !== 0) return { exitCode: submitRes.exitCode }
+    const submitSub = await runShipSubstep(opts, () => handleSubmit({ ...shipOpts, json: subJson }, roots))
+    if (submitSub.res.exitCode !== 0) {
+      return emitShipSubstepFailure({ opts, taskId, failedStage: 'submit', sub: submitSub, stepsExecuted })
+    }
+    submitRes = submitSub.res
     stepsExecuted.push('submit')
   }
   ledger = (await resolveTaskContext(roots, { task: taskId })).ledger

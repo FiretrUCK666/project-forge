@@ -113,7 +113,9 @@ export async function handleFinalize(opts, roots) {
   if (ledger.deliveryKind === 'plan-only' && ledger.planOnlyDelivery === true && ledger.planning !== true && ledger.status !== 'planning') {
     const { evaluatePlanOnlyDeliveryDiff } = await import('./flow-start-ergonomics.mjs')
     const baseShaPlan = await resolveEffectiveBaseSha(implRoot, ledger, { gitCommonDir: roots.gitDir })
-    const purity = await evaluatePlanOnlyDeliveryDiff({ repoRoot: implRoot, baseSha: baseShaPlan, headSha: currentHead || 'HEAD' })
+    const purity = await evaluatePlanOnlyDeliveryDiff({
+      repoRoot: implRoot, mainRoot: roots.mainRoot, gitDir: roots.gitDir, taskId, baseSha: baseShaPlan, headSha: currentHead || 'HEAD',
+    })
     if (purity.blocked) {
       return emitBlockedOutput({ opts, code: purity.code, reason: purity.reason, exitCode: purity.exitCode ?? EXIT.FACT, extra: purity })
     }

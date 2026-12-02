@@ -8,9 +8,12 @@
 import { existsSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
-import { printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { emitBlockedOutput, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { readPlanCritiqueEntrySync } from '../../lib/critique-rounds.mjs'
+import { isApprovingStatus } from '../../lib/doc-approval.mjs'
 import { parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
 import { evaluateSliceGraph, sliceKeyOf } from '../../lib/doc-slice-graph.mjs'
+import { auditDoc } from '../../dev-plan/scripts/doc-audit.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import {
   canonicalPath, gitDiffNameStatusZ, gitRun, gitStatusPorcelainZ, normRel,
@@ -26,7 +29,8 @@ import { isOneWayBoundaryFile } from '../../lib/workflow-policy.mjs'
 import { probeOpenPlanClaimRefs } from './flow-merge-claim.mjs'
 import { buildOrientEnvelope } from './flow-next.mjs'
 import {
-  ackInboundExternalPr, applyLocalAutoClaim, backfillCriteriaFingerprint, inheritExploredCredentials, markStartTriageConsumed,
+  ackInboundExternalPr, applyLocalAutoClaim, backfillCriteriaFingerprint, emitBlockedStart,
+  inheritExploredCredentials, markStartTriageConsumed, rollbackStartingLedger,
 } from './flow-start-helpers.mjs'
 import {
   buildTargetRepoContext, resolveAndHydrateTaskContexts, resolvePreferredRemoteName,
@@ -118,7 +122,7 @@ export async function handleUseCurrentWorkspaceStart({
   const currentBranch = state.branch && state.branch !== '(detached)' ? state.branch : null
   let effectiveBranch = currentBranch || branch
 
-  if (!isHostWt && (!currentBranch || currentBranch === baseBranch)) {
+  if (!currentBranch || currentBranch === baseBranch) {
     const swExist = await gitRun(roots.workTreeRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
     const swRes = await gitRun(roots.workTreeRoot, swExist.ok ? ['switch', branch] : ['switch', '-c', branch])
     if (!swRes.ok) throw new Error(`--use-current-workspace 切换特性分支 ${branch} 失败：${swRes.stderr}`)
@@ -278,9 +282,10 @@ export async function prepareUnifiedIssueClaimFrontDoor({
  *   - 逐份核验新增/修改的规划文档均已 `approved` 且过 Critique SHA，且切片依赖图无环/无重叠。
  */
 export async function evaluatePlanOnlyDeliveryDiff({
-  repoRoot, baseSha = null, headSha = 'HEAD', adapter = null,
+  repoRoot, mainRoot = null, gitDir = null, taskId = null, baseSha = null, headSha = 'HEAD', adapter = null,
 } = {}) {
   const root = resolve(String(repoRoot || process.cwd()))
+  const effMainRoot = mainRoot ? resolve(String(mainRoot)) : root
   const effAdapter = adapter ?? resolveRepoAdapter(root)
   const prdDir = normRel(effAdapter.docs?.prdDir ?? 'docs/prd').replace(/\/+$/, '')
   const specsDir = normRel(effAdapter.docs?.specsDir ?? 'docs/specs').replace(/\/+$/, '')
@@ -292,6 +297,19 @@ export async function evaluatePlanOnlyDeliveryDiff({
     baseSha ? gitDiffNameStatusZ(root, [`${baseSha}..${headSha}`]) : Promise.resolve({ ok: true, entries: [] }),
     gitStatusPorcelainZ(root),
   ])
+  if (!diffRes?.ok || !stRes?.ok) {
+    const errDetail = !diffRes?.ok
+      ? (diffRes?.stderr || `git diff ${baseSha}..${headSha} 失败`)
+      : (stRes?.stderr || 'git status 失败')
+    return {
+      ok: false,
+      blocked: true,
+      code: 'BLOCKED_PLAN_ONLY_DIFF_FAILED',
+      exitCode: EXIT.FACT,
+      changedFiles: [],
+      reason: `BLOCKED_PLAN_ONLY_DIFF_FAILED: 无法可靠读取 plan-only 变更范围（${String(errDetail).trim()}）。`,
+    }
+  }
   const allFiles = new Set()
   for (const e of diffRes?.entries ?? []) {
     if (e?.file) allFiles.add(normRel(e.file))
@@ -301,6 +319,16 @@ export async function evaluatePlanOnlyDeliveryDiff({
     if (e?.file) allFiles.add(normRel(e.file))
   }
   const changedFiles = [...allFiles].filter(Boolean).sort()
+  if (changedFiles.length === 0) {
+    return {
+      ok: false,
+      blocked: true,
+      code: 'BLOCKED_PLAN_ONLY_EMPTY_DIFF',
+      exitCode: EXIT.FACT,
+      changedFiles: [],
+      reason: 'BLOCKED_PLAN_ONLY_EMPTY_DIFF: delivery=plan-only 未检测到任何受管规划文档变更，禁止空交付。',
+    }
+  }
 
   const contaminated = changedFiles.filter((f) => {
     if (archiveDir && (f === archiveDir || f.startsWith(`${archiveDir}/`))) return true
@@ -329,16 +357,49 @@ export async function evaluatePlanOnlyDeliveryDiff({
       unreadyDocs.push({ file: rel, reason: '缺少有效 YAML Frontmatter' })
       continue
     }
-    const kind = String(fm.data?.kind ?? '').toLowerCase()
-    if (kind === 'spec' || kind === 'prd') {
-      const basis = resolveApprovalBasis({ rel, kind, data: fm.data, text })
-      const approved = fm.data?.approved === true || String(fm.data?.status ?? '').toLowerCase() === 'approved'
+    const dirKind = rel.startsWith(`${specsDir}/`)
+      ? 'spec'
+      : (rel.startsWith(`${prdDir}/`) ? 'prd' : (rel.startsWith(`${todoDir}/`) ? 'todo' : ''))
+    const fmKind = String(fm.data?.kind ?? '').trim().toLowerCase()
+    if (!fmKind || (dirKind && fmKind !== dirKind)) {
+      unreadyDocs.push({ file: rel, reason: `Frontmatter kind (${fmKind || '缺失'}) 与目录类型 (${dirKind || '未知'}) 不一致` })
+      continue
+    }
+    const docType = dirKind || fmKind
+    const auditRes = auditDoc({ repoRoot: root, file: rel })
+    if (!auditRes.ok) {
+      const topErrs = (auditRes.errors ?? []).slice(0, 3).map((e) => `[${e.code}] ${e.message}`).join('；')
+      unreadyDocs.push({ file: rel, reason: `doc-plan audit 未通过（${topErrs || '存在结构或语义错误'}）` })
+      continue
+    }
+    if (docType === 'spec' || docType === 'prd') {
+      const { entry: planCritiqueEntry } = readPlanCritiqueEntrySync({
+        repoRoot: root,
+        mainRoot: effMainRoot,
+        gitDir,
+        taskId: taskId ?? fm.data?.task_id ?? null,
+        fmData: fm.data,
+        relDoc: rel,
+      })
+      const basis = resolveApprovalBasis({
+        rel,
+        docType,
+        kind: docType,
+        data: fm.data,
+        text,
+        repoRoot: root,
+        planCritiqueEntry,
+      })
+      const statusLow = String(fm.data?.status ?? '').trim().toLowerCase()
+      const approved = docType === 'prd'
+        ? (fm.data?.approved === true || isApprovingStatus('prd', statusLow) || statusLow === 'approved' || statusLow === 'done')
+        : (fm.data?.approved === true || isApprovingStatus('spec', statusLow))
       if (!approved) {
         unreadyDocs.push({ file: rel, reason: '尚未通过 doc-plan approve（status/approved 未就绪）' })
         continue
       }
       if (!basis?.hasBasis) {
-        unreadyDocs.push({ file: rel, reason: basis?.evidence || basis?.basis || '缺少有效 plan_critique SHA 凭证' })
+        unreadyDocs.push({ file: rel, reason: basis?.evidence || basis?.basis || '缺少有效 plan_critique SHA 或授权留痕凭证' })
       }
     }
   }
@@ -414,4 +475,99 @@ export async function handleExternalPrReviewStart({
     printNextStep(extNextSteps, { repoRoot: roots.mainRoot })
   }
   return { exitCode: EXIT.OK }
+}
+
+/**
+ * Tier 2 工作树事务化制备：统一 CAS 租约抢占（跨人协作全角色 + 切片键）、`worktree add`、共享依赖挂载、
+ * `--adopt-dirty` 原子迁入及任一步骤失败时的全资源精准回滚（占位账本、CAS 租约、依赖解绑、新建空 worktree/分支）。
+ */
+export async function provisionTier2StartWorktree({
+  opts, roots, state, taskId, branch, baseSha, implAbs, isPlanning, isBootstrap, explicitPlanOnly,
+  frontDoor, linkedIssues, implementerId, role, admit, checkBranchRef, adoptPrecheck, mountSharedDeps,
+}) {
+  let step5ClaimRollback = null
+  let claimLeaseWarning = null
+  if (!isPlanning && !isBootstrap && !explicitPlanOnly) {
+    const claimMod = await import('./flow-merge-claim.mjs')
+    const claimLeaseKey = frontDoor.sliceKey ?? taskId
+    const planLock = claimMod.probeOpenPlanClaimRefs(roots.mainRoot, {
+      sliceKey: claimLeaseKey, issueNumber: linkedIssues[0] ?? null, gitDir: roots.gitDir,
+    })
+    if (planLock.blocked) {
+      if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+      const res = emitBlockedOutput({ opts, code: 'BLOCKED_OPEN_PLAN_PR', reason: planLock.reason, exitCode: EXIT.FACT, extra: { lease: planLock.lease } })
+      return { blocked: true, exitCode: res.exitCode }
+    }
+    const validClaimActor = Boolean(implementerId && implementerId !== 'local-agent')
+    if (validClaimActor) {
+      const leaseRes = await claimMod.acquireGitClaimLease(roots.mainRoot, claimLeaseKey, {
+        taskId, sliceKey: claimLeaseKey, actor: implementerId, branch, claimedAt: new Date().toISOString(),
+      }, { remoteUrls: state.remoteUrls ?? {}, role, opts })
+      if (leaseRes?.blocked) {
+        if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+        const res = emitBlockedOutput({
+          opts, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED',
+          reason: `任务 ${claimLeaseKey} 的 Git 租约已被 ${leaseRes.lease?.actor ?? '他人'} 持有。`,
+          exitCode: EXIT.FACT, extra: { lease: leaseRes.lease },
+        })
+        return { blocked: true, exitCode: res.exitCode }
+      }
+      if (leaseRes?.warning) claimLeaseWarning = leaseRes.warning
+      if (leaseRes?.oid) {
+        step5ClaimRollback = {
+          leaseKey: claimLeaseKey, previousOid: leaseRes.previousOid ?? '', newOid: leaseRes.oid,
+          remoteUrls: state.remoteUrls ?? {}, role, opts,
+        }
+      }
+    }
+  }
+
+  let depMount = { mode: 'deferred-planning', mounted: [], mountedPaths: [] }
+  let createdWorktree = false
+  let createdBranch = false
+  const rollbackAll = async () => {
+    const [{ rollbackFailedStartWorktree }, { rollbackGitClaimLeaseCas }] = await Promise.all([
+      import('./flow-adopt-dirty.mjs'),
+      import('./flow-merge-claim.mjs'),
+    ])
+    await rollbackFailedStartWorktree({
+      mainRoot: roots.mainRoot, targetRoot: implAbs, branch, createdWorktree, createdBranch,
+      depMount, placeholderCreated: admit.placeholderCreated, taskId, gitDir: roots.gitDir,
+      step5ClaimRollback, rollbackStartingLedger, rollbackGitClaimLeaseCas,
+    })
+  }
+  try {
+    if (!existsSync(implAbs)) {
+      const hasBranch = await checkBranchRef()
+      const wtRes = await gitRun(roots.mainRoot, hasBranch.ok ? ['worktree', 'add', implAbs, branch] : ['worktree', 'add', '-b', branch, implAbs, baseSha])
+      if (!wtRes.ok) throw new Error(`创建实施 worktree 失败：${wtRes.stderr}`)
+      createdWorktree = true
+      createdBranch = !hasBranch.ok
+    }
+    depMount = isPlanning ? depMount : mountSharedDeps(roots.mainRoot, implAbs)
+  } catch (err) {
+    await rollbackAll()
+    throw err
+  }
+
+  let adoptResult = null
+  if (opts['adopt-dirty']) {
+    const { adoptDirtyChangesIntoWorktree } = await import('./flow-adopt-dirty.mjs')
+    try {
+      adoptResult = await adoptDirtyChangesIntoWorktree({
+        mainRoot: roots.mainRoot, targetRoot: implAbs, gitDir: roots.gitDir,
+        entries: adoptPrecheck?.entries ?? null, label: `adopt-${taskId}`,
+        onBeforeVerify: opts._onBeforeAdoptVerify ?? null,
+      })
+    } catch (err) {
+      await rollbackAll()
+      throw err
+    }
+    if (adoptResult.blocked) {
+      await rollbackAll()
+      const res = emitBlockedStart(opts, adoptResult)
+      return { blocked: true, exitCode: res.exitCode }
+    }
+  }
+  return { blocked: false, depMount, adoptResult, claimLeaseWarning }
 }

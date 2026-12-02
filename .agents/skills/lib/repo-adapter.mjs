@@ -24,6 +24,7 @@ import {
   parseArchRuleItem,
   readDecisionMap,
   resolveAuthoritativeTddPath,
+  resolveEffectiveMaxFileLines,
 } from './profile.mjs'
 
 export const ADAPTER_SCHEMA_VERSION = 1
@@ -229,6 +230,11 @@ function normalizeArchRulesList(rawList) {
   return out
 }
 
+function pickRawMaxFileLines(obj) {
+  if (!obj || typeof obj !== 'object') return undefined
+  return obj.maxFileLines !== undefined ? obj.maxFileLines : obj['max-file-lines']
+}
+
 function normalizeMaxFileLines(raw, fallback = 800) {
   if (raw === undefined) return fallback
   if (raw === null || String(raw).trim().toLowerCase() === 'none') return null
@@ -264,7 +270,7 @@ function normalizeScopeEntry(raw) {
       mergeGate: normalizeCommandVal(cmds.mergeGate ?? cmds['merge-gate'] ?? raw.mergeGate),
     },
     nativeCheckers: uniqStrings(Array.isArray(raw.nativeCheckers) ? raw.nativeCheckers : []),
-    maxFileLines: normalizeMaxFileLines(raw.maxFileLines ?? raw['max-file-lines'], undefined),
+    maxFileLines: normalizeMaxFileLines(pickRawMaxFileLines(raw), undefined),
     archRules: normalizeArchRulesList(raw.archRules ?? raw['arch-rules'] ?? []),
     worktreeEnv: wtEnv,
   }
@@ -306,7 +312,7 @@ export function checkSubdirPrivilegeRelaxation(rootAdapter, subRaw, subRel = '')
   }
 
   if (subRaw.maxFileLines !== undefined || subRaw['max-file-lines'] !== undefined) {
-    const subLimit = normalizeMaxFileLines(subRaw.maxFileLines ?? subRaw['max-file-lines'], undefined)
+    const subLimit = normalizeMaxFileLines(pickRawMaxFileLines(subRaw), undefined)
     const rootLimit = rootAdapter?.maxFileLines ?? 800
     if (rootLimit !== null && (subLimit === null || subLimit > rootLimit)) {
       violations.push(`${tag}: maxFileLines 试图从 ${rootLimit} 放宽为 ${subLimit === null ? 'none' : subLimit}`)
@@ -625,7 +631,7 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
     highRisk,
     doNotEdit,
     archRules,
-    maxFileLines: normalizeMaxFileLines(rootRaw?.maxFileLines ?? rootRaw?.['max-file-lines'], profile.maxFileLines),
+    maxFileLines: normalizeMaxFileLines(pickRawMaxFileLines(rootRaw), profile.maxFileLines),
     worktreeSharedReadonly: uniqStrings([
       ...(profile.worktreeSharedReadonly ?? []),
       ...(Array.isArray(rootRaw?.worktreeSharedReadonly) ? rootRaw.worktreeSharedReadonly : []),
@@ -685,7 +691,7 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
         if (subRaw.authority.allowSingleSession === false) adapter.authority.allowSingleSession = false
       }
       if (subRaw.maxFileLines !== undefined || subRaw['max-file-lines'] !== undefined) {
-        const subLimit = normalizeMaxFileLines(subRaw.maxFileLines ?? subRaw['max-file-lines'], adapter.maxFileLines)
+        const subLimit = normalizeMaxFileLines(pickRawMaxFileLines(subRaw), adapter.maxFileLines)
         if (subLimit !== null && (adapter.maxFileLines === null || subLimit < adapter.maxFileLines)) {
           adapter.maxFileLines = subLimit
         }
@@ -717,4 +723,19 @@ export function resolveRepoAdapter(repoRoot = process.cwd(), {
 /** 结合 `isProfileExplicitNone` 判断适配层指定验证命令是否显式禁用。 */
 export function isAdapterCommandDisabled(adapter, dashKey) {
   return isProfileExplicitNone(adapter, dashKey)
+}
+
+/** 单源结合 `adapter.json`（含 `scopes[].maxFileLines`）与 `devProfile` 解析生效文件行数上限。 */
+export function resolveAdapterMaxFileLinesPolicy(repoRoot, { changedFiles = [], devProfile = null, fallback = 800 } = {}) {
+  const adapter = resolveRepoAdapter(repoRoot, { changedFiles })
+  const hasExplicitProfileCap = Boolean(
+    devProfile && Object.prototype.hasOwnProperty.call(devProfile, 'max-file-lines') && devProfile['max-file-lines'] !== undefined,
+  )
+  const useAdapter = Boolean(
+    adapter?.hasAdapterJson
+    && ((adapter.activeScope?.maxFileLines !== undefined && adapter.activeScope?.maxFileLines !== null)
+      || adapter.maxFileLines !== adapter.profile?.maxFileLines
+      || !hasExplicitProfileCap),
+  )
+  return resolveEffectiveMaxFileLines(useAdapter ? adapter : (devProfile ?? adapter), fallback)
 }

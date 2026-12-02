@@ -59,15 +59,15 @@ else
     fi
   done
   if [ "$on_protected" = "1" ]; then
-    non_doc=""
-    for p in $(git diff --cached --name-only 2>/dev/null || true); do
+    non_doc=$(git diff --cached --name-only 2>/dev/null | while IFS= read -r p; do
+      [ -z "$p" ] && continue
       case "$p" in
         docs/release-notes/*) continue ;;
-        AGENTS.md|SKILL.md|CLAUDE.md|.github/*|.project-forge/*|.agents/*|docs/archive/*) non_doc="$p"; break ;;
+        AGENTS.md|SKILL.md|CLAUDE.md|.github/*|.project-forge/*|.agents/*|docs/archive/*) printf '%s\n' "$p"; break ;;
         *.md|*.txt|*.rst) continue ;;
-        *) non_doc="$p"; break ;;
+        *) printf '%s\n' "$p"; break ;;
       esac
-    done
+    done || true)
     if [ -n "$non_doc" ]; then
       printf 'BLOCKED_GUARD_PROTECTED_BRANCH: 受保护分支 %s 禁止直接提交非放行文件（%s）。\n' "$cur_branch" "$non_doc" >&2
       printf 'Next: node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <taskId> --adopt-dirty\n' >&2

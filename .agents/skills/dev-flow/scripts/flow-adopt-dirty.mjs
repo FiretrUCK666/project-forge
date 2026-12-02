@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path'
 import { EXIT } from '../../lib/exit-codes.mjs'
 import { gitRun, gitStatusPorcelainZ, normRel } from '../../lib/git.mjs'
 import { createDirtyFilesSnapshot } from '../../lib/snapshot-zip.mjs'
+import { unmountSharedDeps } from '../../lib/worktree-deps.mjs'
 
 function sha256BufferFile(absPath) {
   return createHash('sha256').update(readFileSync(absPath)).digest('hex')
@@ -34,6 +35,71 @@ function filterAdoptableEntries(entries = []) {
       if (e.file === '.git' || e.file.startsWith('.git/')) return false
       return true
     })
+}
+
+/** 在占位建账本/抢租约/建工作树前预检主仓是否存在可迁入脏改动，无改动直接阻断零资源泄漏。 */
+export async function precheckAdoptDirtyChanges(mainRoot) {
+  const mainAbs = resolve(String(mainRoot || process.cwd()))
+  const st = await gitStatusPorcelainZ(mainAbs)
+  if (!st.ok) throw new Error(`读取主仓脏状态失败：${st.stderr}`)
+  const adoptable = filterAdoptableEntries(st.entries ?? [])
+  if (adoptable.length === 0) {
+    return {
+      ok: false,
+      blocked: true,
+      code: 'BLOCKED_ADOPT_DIRTY_NO_CHANGES',
+      exitCode: EXIT.FACT,
+      mainReset: false,
+      reason: 'BLOCKED_ADOPT_DIRTY_NO_CHANGES: 主仓当前没有可迁入的脏改动或未跟踪文件，无需使用 --adopt-dirty。',
+    }
+  }
+  return { ok: true, blocked: false, entries: adoptable }
+}
+
+/** 回滚本次启动新建的占位账本、CAS 租约、共享依赖与空工作树/分支（绝不复位主仓且保留仓外快照）。 */
+export async function rollbackFailedStartWorktree({
+  mainRoot,
+  targetRoot = null,
+  branch = null,
+  createdWorktree = false,
+  createdBranch = false,
+  depMount = null,
+  placeholderCreated = false,
+  taskId = null,
+  gitDir = null,
+  step5ClaimRollback = null,
+  rollbackStartingLedger = null,
+  rollbackGitClaimLeaseCas = null,
+} = {}) {
+  const mainAbs = resolve(String(mainRoot || process.cwd()))
+  const targetAbs = targetRoot ? resolve(String(targetRoot)) : null
+  if (targetAbs && existsSync(targetAbs)) {
+    try {
+      unmountSharedDeps(mainAbs, targetAbs, {
+        mode: 'deps',
+        ...(Array.isArray(depMount?.mountedPaths) && depMount.mountedPaths.length > 0 ? { mountedPaths: depMount.mountedPaths } : {}),
+      })
+    } catch { /* best-effort unmount before worktree removal */ }
+  }
+  if (createdWorktree && targetAbs) {
+    await gitRun(mainAbs, ['worktree', 'remove', '--force', targetAbs]).catch(() => null)
+    if (existsSync(targetAbs)) {
+      try {
+        unmountSharedDeps(mainAbs, targetAbs, { mode: 'deps' })
+        rmSync(targetAbs, { recursive: true, force: true })
+      } catch { /* ignore */ }
+    }
+    await gitRun(mainAbs, ['worktree', 'prune']).catch(() => null)
+  }
+  if (createdBranch && branch) {
+    await gitRun(mainAbs, ['branch', '-D', branch]).catch(() => null)
+  }
+  if (placeholderCreated && taskId && typeof rollbackStartingLedger === 'function') {
+    rollbackStartingLedger(mainAbs, taskId, gitDir)
+  }
+  if (step5ClaimRollback && typeof rollbackGitClaimLeaseCas === 'function') {
+    await rollbackGitClaimLeaseCas(mainAbs, step5ClaimRollback.leaseKey ?? taskId, step5ClaimRollback).catch(() => null)
+  }
 }
 
 /** 逐文件核验目标工作树中的迁入文件与快照清单 SHA-256 完全一致。 */

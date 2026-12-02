@@ -148,7 +148,7 @@ function readStagedEntriesSync(repoRoot) {
 }
 
 function readPorcelainEntriesSync(repoRoot) {
-  const res = spawnSync('git', ['status', '--porcelain', '-z', '--untracked-files=normal'], {
+  const res = spawnSync('git', ['status', '--porcelain', '-z', '-u'], {
     cwd: repoRoot, encoding: 'utf8', windowsHide: true,
   })
   if (res.status !== 0 || !res.stdout) return []
@@ -177,7 +177,7 @@ function isExistingDoNotEditMutation(entry, adapter) {
     if (oldFile && isGuardDoNotEditPath(oldFile, adapter)) return true
     return false
   }
-  if (st === 'A' || st === '??') return false
+  if (st.startsWith('A') || st === '??') return false
   if (file && isGuardDoNotEditPath(file, adapter)) return true
   return false
 }
@@ -207,7 +207,7 @@ function isAllowedProtectedBranchEntry(entry, adapter) {
   const file = normRel(entry?.file ?? '')
   if (!file) return true
   if (isCase1PureDocPath(file, adapter)) return true
-  if ((st === 'A' || st === '??') && isReleaseNotePath(file, adapter)) return true
+  if ((st.startsWith('A') || st === '??') && isReleaseNotePath(file, adapter)) return true
   return false
 }
 
@@ -386,7 +386,7 @@ export function evaluateGuardCheck({
   }
   const doNotEditDirty = dirtyEntries.filter((e) => isExistingDoNotEditMutation(e, adapter))
   if (doNotEditDirty.length > 0) {
-    const hitList = doNotEditDirty.map((e) => e.file)
+    const hitList = doNotEditDirty.map((e) => (e.oldFile && isGuardDoNotEditPath(e.oldFile, adapter) ? e.oldFile : e.file))
     return buildBlocked({
       stage: cleanStage,
       code: 'BLOCKED_GUARD_DO_NOT_EDIT',

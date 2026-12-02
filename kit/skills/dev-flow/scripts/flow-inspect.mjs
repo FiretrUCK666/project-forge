@@ -346,7 +346,7 @@ export async function handleStart(opts, roots) {
 
   const {
     attachStartOrientEnvelope, evaluateLowRiskBranchPassThrough, handleExternalPrReviewStart,
-    handleUseCurrentWorkspaceStart, prepareUnifiedIssueClaimFrontDoor, resolveDeliveryKindFlag,
+    handleUseCurrentWorkspaceStart, prepareUnifiedIssueClaimFrontDoor, provisionTier2StartWorktree, resolveDeliveryKindFlag,
   } = await import('./flow-start-ergonomics.mjs')
   const delivRes = resolveDeliveryKindFlag(opts)
   if (!delivRes.ok) return emitBlockedStart(opts, delivRes)
@@ -551,6 +551,12 @@ export async function handleStart(opts, roots) {
     ? { ok: true }
     : await checkStartMainCleanAndSlot(roots.mainRoot, { caseType, commits: state.commits, creatingIsolatedWorktree: state.commits > 0 && caseType >= 2 })
   if (!slotChk.ok) return emitBlockedStart(opts, slotChk)
+  let adoptPrecheck = null
+  if (opts['adopt-dirty']) {
+    const { precheckAdoptDirtyChanges } = await import('./flow-adopt-dirty.mjs')
+    adoptPrecheck = await precheckAdoptDirtyChanges(roots.mainRoot)
+    if (adoptPrecheck.blocked) return emitBlockedStart(opts, adoptPrecheck)
+  }
 
   const bindRes = await resolveOrBindStartIssue({
     roots, docRoot: roots.mainRoot, state, role, providerId, prelimTaskId: taskId,
@@ -598,7 +604,7 @@ export async function handleStart(opts, roots) {
     const ledger = createDefaultLedger({
       taskId, slug, caseType, tier: 1, isolation: inPlaceOnExisting ? 'in-place' : 'branch',
       lowRiskBranchPassThrough: lowRiskBranch.eligible === true,
-      workspaceTopology: lowRiskBranch.eligible ? 'isolated-clone' : null,
+      workspaceTopology: null,
       plannedAt: frontDoor.plannedAt ?? null,
       role, providerId,
       branch: inPlaceOnExisting ? (state.branch && state.branch !== '(detached)' ? state.branch : branch) : branch,
@@ -667,51 +673,15 @@ export async function handleStart(opts, roots) {
     process.stderr.write(`${msg}\n`)
     return { exitCode: EXIT.FACT }
   }
-  let step5ClaimRollback = null
-  if (!isPlanning && !isBootstrap) {
-    const claimMod = await import('./flow-merge-claim.mjs')
-    const planLock = claimMod.probeOpenPlanClaimRefs(roots.mainRoot, { sliceKey: taskId, issueNumber: linkedIssues[0] ?? null, gitDir: roots.gitDir })
-    if (planLock.blocked) {
-      if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
-      return emitBlockedOutput({ opts, code: 'BLOCKED_OPEN_PLAN_PR', reason: planLock.reason, exitCode: EXIT.FACT, extra: { lease: planLock.lease } })
-    }
-    const validLocalActor = role === 'local-only' && implementerId && implementerId !== 'local-agent'
-    if (validLocalActor) {
-      const leaseRes = await claimMod.acquireGitClaimLease(roots.mainRoot, taskId, {
-        taskId, actor: implementerId, branch, claimedAt: new Date().toISOString(),
-      }, { role: 'local-only', opts })
-      if (leaseRes?.blocked) {
-        if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
-        return emitBlockedOutput({ opts, code: 'BLOCKED_ISSUE_ALREADY_CLAIMED', reason: `任务 ${taskId} 的 Git 租约已被 ${leaseRes.lease?.actor ?? '他人'} 持有。`, exitCode: EXIT.FACT, extra: { lease: leaseRes.lease } })
-      }
-      if (leaseRes?.oid) step5ClaimRollback = { previousOid: leaseRes.previousOid ?? '', newOid: leaseRes.oid, role: 'local-only' }
-    }
-  }
-  let depMount = { mode: 'deferred-planning', mounted: [], mountedPaths: [] }
-  try {
-    if (!existsSync(implAbs)) {
-      const hasBranch = await checkBranchRef()
-      const wtRes = await gitRun(roots.mainRoot, hasBranch.ok ? ['worktree', 'add', implAbs, branch] : ['worktree', 'add', '-b', branch, implAbs, baseSha])
-      if (!wtRes.ok) throw new Error(`创建实施 worktree 失败：${wtRes.stderr}`)
-    }
-    depMount = isPlanning ? depMount : mountSharedDeps(roots.mainRoot, implAbs)
-  } catch (err) {
-    if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
-    if (step5ClaimRollback) {
-      const { rollbackGitClaimLeaseCas } = await import('./flow-merge-claim.mjs')
-      await rollbackGitClaimLeaseCas(roots.mainRoot, taskId, step5ClaimRollback).catch(() => null)
-    }
-    throw err
-  }
+  const prov = await provisionTier2StartWorktree({
+    opts, roots, state, taskId, branch, baseSha, implAbs, isPlanning, isBootstrap, explicitPlanOnly,
+    frontDoor, linkedIssues, implementerId, role, admit, checkBranchRef, adoptPrecheck, mountSharedDeps,
+  })
+  if (prov.blocked) return { exitCode: prov.exitCode }
+  const { depMount, adoptResult, claimLeaseWarning } = prov
   Object.assign(ledger, { depsMode: depMount.mode, status: finalStatus })
   applyLocalAutoClaim(ledger, { role, isPlanning, implementerId, opts })
   recordMountedDepsInLedger(ledger, implRel, depMount)
-  let adoptResult = null
-  if (opts['adopt-dirty']) {
-    const { adoptDirtyChangesIntoWorktree } = await import('./flow-adopt-dirty.mjs')
-    adoptResult = await adoptDirtyChangesIntoWorktree({ mainRoot: roots.mainRoot, targetRoot: implAbs, gitDir: roots.gitDir, label: `adopt-${taskId}` })
-    if (adoptResult.blocked) return emitBlockedStart(opts, adoptResult)
-  }
   const migratedDocs = opts['adopt-dirty'] ? [] : await migrateUncommittedPlanDocs(roots.mainRoot, implAbs, ledger, state.dirty)
   const wtExtraDocs = autoPlanAttach && !ledger.prdFile ? filterBootstrapAutoAttachDocs(((await gitStatusPorcelainZ(implAbs)).entries ?? []).map((e) => posixPath(e.file ?? '')), { isBootstrap: autoPlanAttach, explicitSpec: opts.spec, explicitTodo: opts.todo }) : []
   const wtResolved = resolveBootstrapStartDocs({
@@ -728,7 +698,7 @@ export async function handleStart(opts, roots) {
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
   markStartTriageConsumed(roots.mainRoot, { taskId: ledger.taskId, slug: ledger.slug })
   await runLifecycleVisualBriefHook({ stage: 'start', mainRoot: roots.mainRoot, implRoot: implAbs, taskId, ledger, opts })
-  const startWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(frontDoor.driftWarnings ?? []), ...(admit.radar.warnings ?? [])]
+  const startWarnings = [...(slotChk.dirtyMainWarning ? [slotChk.dirtyMainWarning] : []), ...(claimLeaseWarning ? [claimLeaseWarning] : []), ...(frontDoor.driftWarnings ?? []), ...(admit.radar.warnings ?? [])]
   const orientAttach = opts['with-orient'] ? (await attachStartOrientEnvelope({ opts, roots, taskId, payload: {} })).orient : null
   const outLedger = { ...ledger, ...(adoptResult ? { adoptedDirty: adoptResult } : {}), ...(orientAttach ? { orient: orientAttach } : {}) }
   return emitTier2StartOutput({ opts, roots, ledger: outLedger, taskId, isPlanning, implRel, reviewRel, branch, depMount, migratedDocs, role, baseBranch, baseSha, startRadar: admit.radar, startWarnings, state, createdIssue })

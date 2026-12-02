@@ -518,7 +518,9 @@ export async function handleSubmit(opts, roots) {
   })
   if (ledger.deliveryKind === 'plan-only' && ledger.planOnlyDelivery === true && ledger.planning !== true && ledger.status !== 'planning') {
     const { evaluatePlanOnlyDeliveryDiff } = await import('./flow-start-ergonomics.mjs')
-    const purity = await evaluatePlanOnlyDeliveryDiff({ repoRoot: implRoot, baseSha: effectiveBase, headSha: currentHead || 'HEAD' })
+    const purity = await evaluatePlanOnlyDeliveryDiff({
+      repoRoot: implRoot, mainRoot: roots.mainRoot, gitDir: roots.gitDir, taskId, baseSha: effectiveBase, headSha: currentHead || 'HEAD',
+    })
     if (purity.blocked) {
       return emitBlockedOutput({ opts, code: purity.code, reason: purity.reason, exitCode: purity.exitCode ?? EXIT.FACT, extra: purity })
     }

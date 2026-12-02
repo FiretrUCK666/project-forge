@@ -16,7 +16,7 @@ import {
 } from './critique-diff.mjs'
 import {
   persistPlanCritiqueEntry, persistPlanCritiqueEntrySync,
-  readPlanCritiqueEntry, readPlanCritiqueEntrySync,
+  readPlanCritiqueEntry, readPlanCritiqueEntrySync, resolveBusinessDecisionContext,
 } from './critique-store.mjs'
 import {
   collectOwnerHistory, DOC_FRONTMATTER_KEY_ORDER, docIsoDate, parseDocFrontmatter,
@@ -396,7 +396,7 @@ export async function critiquePassDoc({
   repoRoot, mainRoot = repoRoot, gitDir = null, isGit = false,
   file, reviewer, round = null, summary = '', findings = [], shouldFix = [],
   resolved = [], rebutAccepted = [], auditDoc = null, docType = null, taskId = null,
-  issueBody = '', preInitOpenQuestions = [], authGrant = null,
+  topic = null, issueBody = '', preInitOpenQuestions = [], authGrant = null,
 }) {
   const abs = resolve(repoRoot, file)
   if (!existsSync(abs)) throw makePlanError('FILE_NOT_FOUND', EXIT.ACTION, `找不到文档：${file}`)
@@ -427,7 +427,8 @@ export async function critiquePassDoc({
   }
 
   const text = readTextSafe(abs) ?? rawPre
-  const bizCheck = verifyBusinessDecisionsAgainstContext({ docText: text, issueBody, preInitOpenQuestions, authGrant })
+  const bizCtx = await resolveBusinessDecisionContext({ repoRoot, mainRoot, gitDir, taskId: taskId ?? fmPre.data?.task_id ?? null, topic, fmData: fmPre.data, relDoc, issueBody, preInitOpenQuestions, authGrant })
+  const bizCheck = verifyBusinessDecisionsAgainstContext({ docText: text, ...bizCtx })
   if (bizCheck.blocked) {
     throw makePlanError(bizCheck.code, bizCheck.exitCode, bizCheck.reason, { file: relDoc, unverified: bizCheck.unverified })
   }

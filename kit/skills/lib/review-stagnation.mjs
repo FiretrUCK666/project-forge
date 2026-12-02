@@ -71,7 +71,12 @@ export function evaluateStagnationState(prevState = null, sample = {}, {
     primaryFile: sample.primaryFile,
     errorSig: sample.errorSig,
   })
-  const errorCount = Number.isFinite(Number(sample.errorCount)) ? Math.max(0, Number(sample.errorCount)) : null
+  const rawErrCount = sample.errorCount
+  const hasValidErrCount = rawErrCount !== null && rawErrCount !== undefined
+    && typeof rawErrCount !== 'boolean'
+    && !(typeof rawErrCount === 'string' && rawErrCount.trim() === '')
+  const parsedErrCount = hasValidErrCount ? Number(rawErrCount) : Number.NaN
+  const errorCount = Number.isFinite(parsedErrCount) ? Math.max(0, parsedErrCount) : null
   const diffSha = sample.diffSha ? String(sample.diffSha).trim() : null
   const round = Number.isInteger(Number(sample.round)) ? Number(sample.round) : (history.length + 1)
 
@@ -210,6 +215,89 @@ export function applyStagnationReset(prevState = null, {
     updatedAt: now,
   }
   return { ok: true, blocked: false, resetCount: state.resetCount, remainingResets: Math.max(0, maxResets - state.resetCount), state }
+}
+
+/**
+ * 统一协调 2 轮精细停滞熔断（exit 3 + `--reset-stagnation`）与 3 轮硬停损（exit 4 `waiting_human`）。
+ */
+export function coordinateReviewStopLossAndStagnation({
+  sl = {},
+  stagnationResult = null,
+  humanApproved = false,
+  prevResetCount = 0,
+  maxResets = DEFAULT_MAX_STAGNATION_RESETS,
+} = {}) {
+  const repeatedWithoutProgress = Boolean(sl.repeatedTrigger && !stagnationResult?.errorCountDecreased)
+  const hitEscalation = !humanApproved && Boolean(
+    sl.maxRoundsExceeded
+    || stagnationResult?.escalated
+    || (repeatedWithoutProgress && prevResetCount >= maxResets),
+  )
+  const hitMeltdown = !humanApproved && !hitEscalation && Boolean(
+    stagnationResult?.stagnated
+    || (repeatedWithoutProgress && prevResetCount < maxResets),
+  )
+  const waitingHuman = hitEscalation && Boolean(stagnationResult?.escalated || (repeatedWithoutProgress && prevResetCount >= maxResets))
+  const reasons = [...(Array.isArray(sl.reasons) ? sl.reasons : [])]
+  if (stagnationResult?.escalated && stagnationResult.reason && !reasons.includes(stagnationResult.reason)) {
+    reasons.push(stagnationResult.reason)
+  }
+  const meltdownReason = hitMeltdown
+    ? (stagnationResult?.reason
+      || `BLOCKED_STAGNATION_MELTDOWN: 连续 2 轮出现相同阻塞项且未见收敛；请换新根因假设后执行 --reset-stagnation --hypothesis "<新假设>"（每任务限 ${maxResets} 次）或交人类拍板。`)
+    : null
+  let nextState = stagnationResult?.state ?? null
+  if (hitMeltdown && nextState && nextState.status !== 'stagnated') {
+    nextState = {
+      ...nextState,
+      status: 'stagnated',
+      consecutiveStagnant: Math.max(DEFAULT_MAX_STAGNANT_ROUNDS, Number(nextState.consecutiveStagnant) || 0),
+    }
+  } else if (waitingHuman && nextState && nextState.status !== 'waiting_human') {
+    nextState = { ...nextState, status: 'waiting_human' }
+  }
+  return {
+    effectiveStopLoss: hitEscalation,
+    effectiveStopReasons: hitEscalation ? reasons : [],
+    stagnationMeltdown: hitMeltdown,
+    meltdownReason,
+    waitingHuman,
+    nextStagnationState: nextState,
+  }
+}
+
+/** 构造 2 轮停滞熔断（exit 3）的结构化 JSON 载荷与可读文本行。 */
+export function buildStagnationMeltdownOutput({
+  taskId, round, headSha, reviewerId, reason, stagnationState, mustFixList = [], excludedReviewers = [], ledgerPath, githubSync,
+} = {}) {
+  const resetCmd = `node ".agents/skills/dev-review/scripts/review-pack.mjs" override --task ${taskId} --reset-stagnation --hypothesis "<新根因假设>"`
+  const payload = {
+    ok: false,
+    blocked: true,
+    status: 'BLOCKED_STAGNATION_MELTDOWN',
+    code: 'BLOCKED_STAGNATION_MELTDOWN',
+    exitCode: EXIT.FACT,
+    taskId,
+    round,
+    headSha,
+    reviewerId,
+    reason,
+    stagnation: stagnationState ?? null,
+    mustFixCount: mustFixList.length,
+    unresolvedMustFix: mustFixList,
+    excludedReviewers,
+    ledgerPath,
+    githubSync,
+    nextStep: resetCmd,
+  }
+  const lines = [
+    'BLOCKED_STAGNATION_MELTDOWN',
+    `Task     : ${taskId} | Round ${round} | HEAD ${headSha}`,
+    `Exit Code: ${EXIT.FACT} (stagnation meltdown: 1 reset allowed with new hypothesis)`,
+    `Reason   : ${reason}`,
+    ...(mustFixList.length > 0 ? ['Open Must-Fix:', ...mustFixList.map((m) => `  - [${m.id}] (fp:${m.fingerprint}) ${m.summary}`)] : []),
+  ]
+  return { resetCmd, payload, lines }
 }
 
 /**

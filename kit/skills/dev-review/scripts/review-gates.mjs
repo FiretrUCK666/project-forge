@@ -17,7 +17,8 @@ import { posixPath, readTextSafe } from '../../lib/git.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from '../../lib/master-criteria-sync.mjs'
 import { appendFallbackCriteriaFromTask, extractCriteriaFromBodyText } from '../../lib/plan-sync.mjs'
-import { hasHumanMergeAuthority as checkHumanMergeAuthority, resolveAuthoritativeTddPath, resolveEffectiveMaxFileLines } from '../../lib/profile.mjs'
+import { hasHumanMergeAuthority as checkHumanMergeAuthority, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
+import { resolveAdapterMaxFileLinesPolicy } from '../../lib/repo-adapter.mjs'
 import {
   CODE_EXT_RE, GATE_WORKFLOW_FILE_RE, LOCKFILE_NAMES, TEST_FILE_RE,
   classifyDoorType, countEffectiveSourceLines, detectGateWeakeningInEntry, evaluateArchRules, evaluateFileHygiene,
@@ -412,7 +413,7 @@ export function assessStructuralGate({ reviewRoot, mainRoot = reviewRoot, diff, 
     const mv = parity?.mermaidViolations ?? []
     return { status: mv.length > 0 ? 'warn' : 'clean', tombstoneComments, excuseSuppressions, archViolations: [], godFiles, mermaidViolations: mv, reusedGateReceipt: true }
   }
-  const maxLinesPolicy = resolveEffectiveMaxFileLines(devProfile)
+  const maxLinesPolicy = resolveAdapterMaxFileLinesPolicy(reviewRoot, { changedFiles: allEntries.map((e) => e.file).filter(Boolean), devProfile })
   const lineCap = maxLinesPolicy.lineCap ?? 800
   const highCap = maxLinesPolicy.highCap ?? 1500
   for (const entry of allEntries) {

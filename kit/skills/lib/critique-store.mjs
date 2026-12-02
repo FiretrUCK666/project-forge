@@ -8,12 +8,15 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path, { resolve } from 'node:path'
 
+import { readAuthGrantStore } from './doc-approval.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { resolveCommonGitDir, resolveGitDirFast } from './git-fast.mjs'
 import {
   posixPath, readJsonSafe, readTextSafe, sha256Text, withFileLock, withFileLockSync, writeJsonAtomic,
 } from './git.mjs'
-import { readTaskLedger, sanitizeTaskId, updateTaskLedger, updateTaskLedgerSync } from './ledger.mjs'
+import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger, updateTaskLedgerSync } from './ledger.mjs'
+import { getLocalIssue } from './local-issues.mjs'
+import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 
 function makeStoreError(code, exitCode, message) {
   return Object.assign(new Error(message), { code, exitCode })
@@ -182,4 +185,113 @@ export async function persistPlanCritiqueEntry({ repoRoot, mainRoot = repoRoot, 
     }
     return { storedIn: 'sidecar', entry: readBack[relDoc] }
   })
+}
+
+/** 自动装配 `critique-pass` 反核业务决策所需的原 Issue 正文、已消解 preInit 与仓外 authGrant 上下文。 */
+export async function resolveBusinessDecisionContext({
+  repoRoot,
+  mainRoot = repoRoot,
+  gitDir = null,
+  taskId = null,
+  topic = null,
+  fmData = {},
+  relDoc = '',
+  issueBody = '',
+  preInitOpenQuestions = [],
+  authGrant = null,
+} = {}) {
+  const { effMainRoot, effGitDir } = resolveEffectiveRoots(repoRoot, mainRoot, gitDir)
+  const normRelDoc = relDoc ? posixPath(String(relDoc)).replace(/^\.\//, '') : ''
+  const rawTaskId = taskId ?? fmData?.task_id ?? null
+  const effTaskId = rawTaskId ? sanitizeTaskId(rawTaskId) : null
+  const fmIssueNum = Number(fmData?.issue)
+
+  let ledger = (effMainRoot && effTaskId) ? readTaskLedger(effMainRoot, effTaskId) : null
+  if (!ledger && effMainRoot) {
+    const allLedgers = listTaskLedgers(effMainRoot, { includeTerminal: true, repoRoot: effMainRoot })
+    ledger = allLedgers.find((l) => {
+      if (!l) return false
+      if (normRelDoc && [l.specFile, l.prdFile, l.todoFile, l.archivedSpecFile, l.archivedPrdFile, l.archivedTodoFile]
+        .some((p) => p && posixPath(String(p)).replace(/^\.\//, '') === normRelDoc)) {
+        return true
+      }
+      return Number.isInteger(fmIssueNum) && fmIssueNum > 0
+        && Array.isArray(l.linkedIssues) && l.linkedIssues.map(Number).includes(fmIssueNum)
+    }) ?? null
+  }
+
+  const issueParts = []
+  if (typeof issueBody === 'string' && issueBody.trim()) issueParts.push(issueBody.trim())
+  for (const ic of Array.isArray(ledger?.issueContext) ? ledger.issueContext : []) {
+    if (!ic || typeof ic !== 'object') continue
+    if (ic.title) issueParts.push(String(ic.title))
+    if (ic.body) issueParts.push(String(ic.body))
+    for (const c of Array.isArray(ic.comments) ? ic.comments : []) {
+      if (c?.body) issueParts.push(String(c.body))
+    }
+  }
+  const issueNums = [...new Set([
+    ...(Number.isInteger(fmIssueNum) && fmIssueNum > 0 ? [fmIssueNum] : []),
+    ...((Array.isArray(ledger?.linkedIssues) ? ledger.linkedIssues : []).map(Number).filter((n) => Number.isInteger(n) && n > 0)),
+  ])]
+  for (const num of issueNums) {
+    const loc = await Promise.resolve(getLocalIssue({ mainRoot: effMainRoot, gitDir: effGitDir, number: num })).catch(() => null)
+    const locItem = loc?.issue ?? loc
+    if (loc?.ok && locItem) {
+      if (locItem.title) issueParts.push(String(locItem.title))
+      if (locItem.body) issueParts.push(String(locItem.body))
+      for (const c of Array.isArray(locItem.comments) ? locItem.comments : []) {
+        if (c?.body) issueParts.push(String(c.body))
+      }
+    }
+  }
+
+  const preInitItems = [...(Array.isArray(preInitOpenQuestions) ? preInitOpenQuestions : [])]
+  const slugHint = ledger?.slug ?? fmData?.slug ?? null
+  let preInit = effMainRoot
+    ? readPreInitState(effMainRoot, {
+        topic: topic ?? null,
+        taskId: effTaskId ?? ledger?.taskId ?? null,
+        slug: slugHint,
+        branch: ledger?.branch ?? fmData?.branch ?? null,
+        worktreePath: ledger?.worktreePath ?? null,
+      })
+    : null
+  if (!preInit && effMainRoot && !topic) {
+    const activeTopics = readAllActiveTopics(effMainRoot)
+    if (activeTopics.length === 1) preInit = activeTopics[0]
+  }
+  if (preInit) {
+    for (const o of Array.isArray(preInit.open) ? preInit.open : []) {
+      if (o?.status === 'resolved' && o.text) {
+        preInitItems.push({ question: o.text, status: 'resolved', answer: o.text })
+      }
+    }
+    for (const d of Array.isArray(preInit.decisions) ? preInit.decisions : []) {
+      const clean = String(d ?? '').trim()
+      if (clean) preInitItems.push({ question: clean, status: 'resolved', answer: clean })
+    }
+  }
+
+  const grants = [...(Array.isArray(authGrant) ? authGrant : [authGrant]).filter((g) => g && typeof g === 'object')]
+  if (ledger?.authGrant && typeof ledger.authGrant === 'object') grants.push(ledger.authGrant)
+  if (effMainRoot) {
+    const stored = readAuthGrantStore(effMainRoot)?.grants ?? []
+    const ledgerTid = ledger?.taskId ? sanitizeTaskId(ledger.taskId) : null
+    for (const g of stored) {
+      if (!g || typeof g !== 'object') continue
+      const gDoc = g.docRel ? posixPath(String(g.docRel)).replace(/^\.\//, '') : ''
+      const gTid = g.taskId ? sanitizeTaskId(g.taskId) : null
+      const matched = (normRelDoc && gDoc === normRelDoc)
+        || (effTaskId && gTid === effTaskId)
+        || (ledgerTid && gTid === ledgerTid)
+      if (matched) grants.push(g)
+    }
+  }
+
+  return {
+    issueBody: issueParts.filter(Boolean).join('\n'),
+    preInitOpenQuestions: preInitItems,
+    authGrant: grants,
+  }
 }

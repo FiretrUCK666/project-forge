@@ -200,6 +200,12 @@ export async function handleSandboxStart({
       reason: '仓库尚无初始提交，无法创建隔离沙箱工作树（请先提交初始 commit）。',
     })
   }
+  let adoptPrecheck = null
+  if (opts['adopt-dirty']) {
+    const { precheckAdoptDirtyChanges } = await import('./flow-adopt-dirty.mjs')
+    adoptPrecheck = await precheckAdoptDirtyChanges(roots.mainRoot)
+    if (adoptPrecheck.blocked) return emitBlockedStart(opts, adoptPrecheck)
+  }
 
   const probeReg = isPendingClaim
     ? { ok: true, actor: null, writeScope, implementers: [] }
@@ -296,6 +302,16 @@ export async function handleSandboxStart({
   }
 
   let depMount
+  let createdWorktree = false
+  let createdBranch = false
+  const rollbackSandboxStart = async () => {
+    const { rollbackFailedStartWorktree } = await import('./flow-adopt-dirty.mjs')
+    await rollbackFailedStartWorktree({
+      mainRoot: roots.mainRoot, targetRoot: sandboxAbs, branch, createdWorktree, createdBranch,
+      depMount, placeholderCreated: admit.placeholderCreated, taskId, gitDir: roots.gitDir,
+      rollbackStartingLedger,
+    })
+  }
   try {
     if (!existsSync(sandboxAbs)) {
       const hasBranch = Boolean(resolveRefShaFast(roots.gitDir, `refs/heads/${branch}`))
@@ -303,10 +319,12 @@ export async function handleSandboxStart({
       const addArgs = hasBranch ? ['worktree', 'add', sandboxAbs, branch] : ['worktree', 'add', '-b', branch, sandboxAbs, baseSha]
       const wtRes = await gitRun(roots.mainRoot, addArgs)
       if (!wtRes.ok) throw new Error(`创建隔离沙箱 worktree 失败：${wtRes.stderr}`)
+      createdWorktree = true
+      createdBranch = !hasBranch
     }
     depMount = mountSharedDeps(roots.mainRoot, sandboxAbs)
   } catch (err) {
-    if (admit.placeholderCreated) rollbackStartingLedger(roots.mainRoot, taskId, roots.gitDir)
+    await rollbackSandboxStart()
     throw err
   }
   ledger.depsMode = depMount.mode
@@ -315,10 +333,20 @@ export async function handleSandboxStart({
   let adoptResult = null
   if (opts['adopt-dirty']) {
     const { adoptDirtyChangesIntoWorktree } = await import('./flow-adopt-dirty.mjs')
-    adoptResult = await adoptDirtyChangesIntoWorktree({
-      mainRoot: roots.mainRoot, targetRoot: sandboxAbs, gitDir: roots.gitDir, label: `adopt-sandbox-${taskId}`,
-    })
-    if (adoptResult.blocked) return emitBlockedStart(opts, adoptResult)
+    try {
+      adoptResult = await adoptDirtyChangesIntoWorktree({
+        mainRoot: roots.mainRoot, targetRoot: sandboxAbs, gitDir: roots.gitDir,
+        entries: adoptPrecheck?.entries ?? null, label: `adopt-sandbox-${taskId}`,
+        onBeforeVerify: opts._onBeforeAdoptVerify ?? null,
+      })
+    } catch (err) {
+      await rollbackSandboxStart()
+      throw err
+    }
+    if (adoptResult.blocked) {
+      await rollbackSandboxStart()
+      return emitBlockedStart(opts, adoptResult)
+    }
   }
   await updateTaskLedger(roots.mainRoot, ledger.taskId, ledger, { createIfMissing: true })
 

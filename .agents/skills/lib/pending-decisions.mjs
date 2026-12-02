@@ -249,7 +249,6 @@ const KIND_COL_RE = /^(?:kind|类型|性质|分类|决策类型|decision\s*kind)
 const TOPIC_COL_RE = /^(?:决策|决定|事项|问题|议题|取舍|decision|item|topic|question)$/i
 const CONCLUSION_COL_RE = /^(?:结论|方案|选择|结果|answer|conclusion|resolution|choice|decision)$/i
 const SOURCE_COL_RE = /^(?:依据|来源|拍板人|出处|source|basis|evidence|origin|owner)$/i
-const HUMAN_BASIS_RE = /(?:(?:#\d+)|(?:issue\s*#?\d+)|(?:人类|用户已定|用户确认|维护者已定|产品已定|人工拍板|preinit|authgrant|human[- ]?approved|confirmed\s+by\s+(?:user|human)))/i
 
 function splitMdTableRow(line) {
   const trimmed = String(line ?? '').trim()
@@ -337,36 +336,39 @@ export function verifyBusinessDecisionsAgainstContext({
 
   const issueNorm = String(issueBody ?? '').toLowerCase()
   const resolvedPreInitTexts = (Array.isArray(preInitOpenQuestions) ? preInitOpenQuestions : [])
-    .filter((q) => {
-      if (!q || typeof q !== 'object') return false
+    .map((q) => {
+      if (typeof q === 'string') return q.trim().toLowerCase()
+      if (!q || typeof q !== 'object') return ''
       const st = String(q.status ?? '').toLowerCase()
-      return st === 'resolved' || st === 'decided' || Boolean(String(q.answer ?? q.resolution ?? q.decision ?? '').trim())
+      const hasResolved = st === 'resolved' || st === 'decided'
+        || Boolean(String(q.answer ?? q.resolution ?? q.decision ?? '').trim())
+      if (!hasResolved) return ''
+      return `${q.question ?? q.topic ?? q.text ?? ''} ${q.answer ?? q.resolution ?? q.decision ?? ''}`.trim().toLowerCase()
     })
-    .map((q) => `${q.question ?? q.topic ?? ''} ${q.answer ?? q.resolution ?? q.decision ?? ''}`.toLowerCase())
-  const authText = authGrant && typeof authGrant === 'object'
-    ? `${authGrant.userQuote ?? ''} ${authGrant.scope ?? ''} ${authGrant.oobRef ?? ''}`.toLowerCase()
-    : ''
-  const contextCorpus = [issueNorm, ...resolvedPreInitTexts, authText].filter(Boolean).join('\n')
+    .filter(Boolean)
+  const grantList = (Array.isArray(authGrant) ? authGrant : [authGrant]).filter((g) => g && typeof g === 'object')
+  const authTexts = grantList
+    .map((g) => `${g.userQuote ?? ''} ${g.scope ?? ''} ${g.oobRef ?? ''}`.trim().toLowerCase())
+    .filter(Boolean)
+  const oobRefs = grantList
+    .map((g) => String(g.oobRef ?? '').trim().toLowerCase())
+    .filter(Boolean)
+  const contextCorpus = [issueNorm, ...resolvedPreInitTexts, ...authTexts].filter(Boolean).join('\n')
 
   const unverified = []
   for (const row of rows) {
     if (row.kind === 'technical') continue
-    const explicitHumanRef = HUMAN_BASIS_RE.test(`${row.source} ${row.conclusion}`)
-    if (explicitHumanRef) {
-      // 若标注来源为 Issue/preInit 且传入了原文，则进一步反核原文中确实提及该业务主题或结论
-      const tokens = extractMatchTokens(`${row.topic} ${row.conclusion}`)
-      const hasContextCheck = Boolean(issueNorm || resolvedPreInitTexts.length > 0)
-      if (!hasContextCheck || tokens.some((tok) => contextCorpus.includes(tok))) continue
-    }
     const tokens = extractMatchTokens(`${row.topic} ${row.conclusion}`)
     const matchedInContext = Boolean(contextCorpus) && tokens.some((tok) => contextCorpus.includes(tok))
-    if (matchedInContext) continue
+    const rowEvidenceLow = `${row.source} ${row.conclusion}`.toLowerCase()
+    const matchedOobGrant = oobRefs.length > 0 && oobRefs.some((ref) => rowEvidenceLow.includes(ref))
+    if (matchedInContext || matchedOobGrant) continue
     unverified.push({
       line: row.line,
       topic: row.topic,
       kind: row.kind,
       source: row.source || '(空)',
-      reason: `L${row.line}「${row.topic}」为 business 决策，但原 Issue 正文与已消解 preInit.openQuestions 均无对应人类拍板依据`,
+      reason: `L${row.line}「${row.topic}」为 business 决策，但原 Issue 正文、已消解 preInit 与 authGrant 均无对应人类拍板依据`,
     })
   }
 

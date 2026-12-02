@@ -94,7 +94,7 @@ flowchart LR
 | `kit/skills/lib/` 与 `kit/skills/templates/` | 产品层 | 八套技能共享的零依赖运行内核、顶层薄路由 `kit/skills/pf-run.mjs` 与四层规划文档模板单源 |
 | `kit/skills/dev-*/` | 产品层 | 八个内置研发技能（`dev-explore`、`dev-plan`、`dev-edit`、`dev-flow`、`dev-verify-tools`、`dev-review`、`dev-govern`、`dev-iterate`） |
 | `assets/readme/` | 产品层 | 双语 README 浅深色自适应 SVG 图解 |
-| `scripts/dev/` | 自用层 | 全仓结构门禁（含 `Plumbing -> Porcelain = 0`、扇出与反伪拆分棘轮）、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs`、`scripts/dev/fixtures-visual-debloat-contracts.mjs`、`scripts/dev/fixtures-wave-a-stability.mjs`、`scripts/dev/fixtures-adapter-aci-core.mjs`、`scripts/dev/fixtures-guard-ergonomics-handoff.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
+| `scripts/dev/` | 自用层 | 全仓结构门禁（含 `Plumbing -> Porcelain = 0`、扇出与反伪拆分棘轮）、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs`、`scripts/dev/fixtures-visual-debloat-contracts.mjs`、`scripts/dev/fixtures-wave-a-stability.mjs`、`scripts/dev/fixtures-adapter-aci-core.mjs`、`scripts/dev/fixtures-guard-ergonomics-handoff.mjs`、`scripts/dev/fixtures-ergonomics-guard-hardening.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
 | `.worktrees/.state/` 与 `<gitCommonDir>/project-forge/{state,telemetry}/`、`<gitCommonDir>/project-forge-{cache,conflicts,backups}/` | 仓外运行时 | 任务账本、人工授权凭证 `authGrant`、治理基线、会话状态、遥测信号、视觉简报、分析缓存、三方合并基线与写前快照（兼容读取旧四域目录），严禁污染 Git 工作区 |
 
 ### 模块分层与禁引规则

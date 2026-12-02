@@ -18,7 +18,7 @@ import {
   formatDocPathList, projectCriteriaLifecycleState, renderCriteriaProgressChecklist,
 } from '../../kit/skills/lib/collab-render.mjs'
 import { syncCollaborationSurfaces } from '../../kit/skills/lib/collab-sync.mjs'
-import { extractPlanDocContext } from '../../kit/skills/lib/issue-quality.mjs'
+import { extractPlanDocContext } from '../../kit/skills/lib/doc-snapshot.mjs'
 import {
   findHostAbsolutePathLeaks, redactHostAbsolutePaths, stripHtmlCommentsOutsideFences,
 } from '../../kit/skills/lib/markdown-scan.mjs'

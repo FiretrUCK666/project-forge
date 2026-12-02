@@ -18,7 +18,7 @@ import { readVerificationEvidence } from '../../kit/skills/lib/workflow-policy.m
 import { readVerifyCache } from '../../kit/skills/lib/verify-state.mjs'
 import { extractCriteriaFromBodyText } from '../../kit/skills/lib/plan-sync.mjs'
 import { analyzePendingDecisions } from '../../kit/skills/lib/pending-decisions.mjs'
-import { checkCoreSubstantiveness } from '../../kit/skills/lib/doc-substantive.mjs'
+import { checkCoreSubstantiveness } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { buildModuleNeighbors } from '../../kit/skills/dev-review/scripts/review-context.mjs'
 import { handleStart } from '../../kit/skills/dev-flow/scripts/flow-inspect.mjs'
 import { handleVerify } from '../../kit/skills/dev-flow/scripts/flow-lifecycle.mjs'

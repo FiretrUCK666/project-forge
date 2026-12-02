@@ -217,14 +217,14 @@ async function runScenarioL(pkgRoot, sandbox, env, h) {
   const genRes = h.runNodeScript(iterScript, ['generate', wtL, '--focus', 'billing', '--tier', 'integration', '--write', '--json'], wtL, env)
   h.assertOk(genRes, 'Scenario L dev-iterate generate')
   const genJson = JSON.parse(genRes.stdout)
-  if (!genJson.writtenPaths.length || genJson.writtenPaths.some((p) => p.startsWith('.agents/'))) {
-    throw new Error(`Scenario L invalid generated paths: ${JSON.stringify(genJson)}`)
+  const bpFile = genJson.blueprints?.[0]?.file
+  if (!genJson.hollowGenerationDisabled || !bpFile || bpFile.startsWith('.agents/') || genJson.writtenPaths.length !== 0) {
+    throw new Error(`Scenario L expected blueprint without hollow existence test generation: ${JSON.stringify(genJson)}`)
   }
-  const fmAfter = JSON.parse(readFileSync(join(wtL, 'docs/feature-map.json'), 'utf8'))
-  if (!fmAfter.features[0].testRefs.includes(genJson.writtenPaths[0])) {
-    throw new Error(`Scenario L did not attach testRef back to feature-map.json: ${JSON.stringify(fmAfter)}`)
-  }
-  const runPass = h.runNodeScript(iterScript, ['run', wtL, '--targets', genJson.writtenPaths.join(','), '--concurrency', '2', '--json'], wtL, env)
+  const passTestAbs = join(wtL, bpFile)
+  mkdirSync(dirname(passTestAbs), { recursive: true })
+  writeFileSync(passTestAbs, "import assert from 'node:assert/strict'\nimport test from 'node:test'\nimport { charge } from '../../src/billing.mjs'\ntest('charge multiplies cents', () => { assert.equal(charge(3), 300) })\n", 'utf8')
+  const runPass = h.runNodeScript(iterScript, ['run', wtL, '--targets', bpFile, '--concurrency', '2', '--json'], wtL, env)
   h.assertOk(runPass, 'Scenario L dev-iterate run pass')
 
   // Intentional failing regression test -> escalation + signals.jsonl without modifying business source

@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
 import { flushAndExit, parseStandardCli } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { buildPreEditEnrichment } from '../../lib/concurrency-radar.mjs'
 import { summarizeTargetEntropy } from '../../lib/entropy-signals.mjs'
 import {
@@ -38,7 +39,6 @@ import {
   detectNewCircularImports, resolveOversizedExemption, scanBrokenCommentPaths,
 } from '../../lib/static-gates-comment-hygiene.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
-import { ARCHITECTURE_MAP_REL, isArchitectureMapOptedOut, verifyArchitectureMapSync } from '../../lib/architecture-map.mjs'
 import { FEATURE_MAP_REL } from '../../lib/feature-map.mjs'
 import { collectGateReceiptKey, writeGateReceipt } from '../../lib/gate-receipt.mjs'
 import {
@@ -54,8 +54,15 @@ export { EXIT }
 const VALID_MODES = new Set(['verify', 'pre-edit', 'standalone'])
 const BROWNFIELD_GROWTH_LIMIT = 80
 
-function printHelp() {
-  process.stdout.write([
+export const EDIT_GATE_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'edit-gate',
+  scriptRel: 'kit/skills/dev-edit/scripts/edit-gate.mjs',
+  allowPositionalWithoutSubcommand: true,
+  positionalDir: 'auto',
+  booleanFlags: ['changed', 'with-native', 'skip-edit-gate', 'final', 'emit-signals', 'pre-edit'],
+  valueFlags: ['mode', 'files', 'task', 'reason', 'base'],
+  usageHint: 'edit-gate.mjs [--mode verify|pre-edit|standalone] [--pre-edit] [--files a,b] [--changed] [--base <ref>] [--with-native] [--json]',
+  helpLines: [
     '用法：node edit-gate.mjs [--mode verify|pre-edit|standalone] [--pre-edit] [--files a,b] [--changed] [--base <ref>] [--with-native] [--dir <path>] [--task <id>] [--final] [--skip-edit-gate --reason <why>] [--json]',
     '',
     'Options:',
@@ -72,8 +79,11 @@ function printHelp() {
     '  --reason <text>     Reason recorded when --skip-edit-gate is passed',
     '  --emit-signals      Append violation signals to <gitCommonDir>/project-forge-govern/signals.jsonl',
     '  --json              Emit machine-readable JSON output',
-    '',
-  ].join('\n'))
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(EDIT_GATE_COMMAND_SPEC))
 }
 
 /** 执行 `dev-edit` 改码门禁（可被 CLI 或 `flow-lifecycle-hooks.mjs` 直接调用）。 */
@@ -516,28 +526,6 @@ export async function runEditGate(opts = {}) {
     })
   }
 
-  let archMapSyncPassed = false
-  if (opts.final && mode !== 'pre-edit' && existsSync(join(workTreeRoot, FEATURE_MAP_REL)) && !isArchitectureMapOptedOut(workTreeRoot)) {
-    const touchedFiles = new Set([...checkedFiles, ...deletedFiles])
-    const archActive = existsSync(join(workTreeRoot, ARCHITECTURE_MAP_REL))
-      || touchedFiles.has(FEATURE_MAP_REL)
-      || touchedFiles.has(ARCHITECTURE_MAP_REL)
-    if (archActive) {
-      const syncRes = verifyArchitectureMapSync(workTreeRoot)
-      if (!syncRes.ok) {
-        blockers.push({
-          ruleId: 'BLOCKED_ARCHITECTURE_MAP_DRIFT', code: 'BLOCKED_ARCHITECTURE_MAP_DRIFT', trigger: ARCHITECTURE_MAP_REL,
-          defectClass: 'doc-code-drift', severity: 'high', file: ARCHITECTURE_MAP_REL, line: 1,
-          message: syncRes.message,
-          fixHint: `Run \`node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs render\` to regenerate ${ARCHITECTURE_MAP_REL}.`,
-          fixCmd: 'node .agents/skills/dev-verify-tools/scripts/verify-tools.mjs render',
-        })
-      } else {
-        archMapSyncPassed = true
-      }
-    }
-  }
-
   let nativeRun = null
   if (opts.withNative) {
     nativeRun = await runOptionalNativeChecks(workTreeRoot, nativeCheckers)
@@ -575,7 +563,6 @@ export async function runEditGate(opts = {}) {
         checks: {
           structuralHygiene: { ok: true, checkedFiles: checkedFiles.length },
           archRules: { ok: true, violations: 0 },
-          ...(archMapSyncPassed ? { architectureMapSync: { ok: true } } : {}),
         },
       })
     }
@@ -592,12 +579,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   if (argv.includes('--help') || argv.includes('-h')) { printHelp(); return EXIT.OK }
   let parsed
   try {
-    parsed = parseStandardCli(argv, {
-      allowPositionalWithoutSubcommand: true, positionalDir: 'auto',
-      booleanFlags: ['changed', 'with-native', 'skip-edit-gate', 'final', 'emit-signals', 'pre-edit'],
-      valueFlags: ['mode', 'files', 'task', 'reason', 'base'],
-      usageHint: 'edit-gate.mjs [--mode verify|pre-edit|standalone] [--pre-edit] [--files a,b] [--changed] [--base <ref>] [--with-native] [--json]',
-    })
+    parsed = parseStandardCli(argv, toParseStandardCliSchema(EDIT_GATE_COMMAND_SPEC))
   } catch (err) {
     process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
     return EXIT.USAGE

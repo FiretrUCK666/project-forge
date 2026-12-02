@@ -40,7 +40,7 @@ import {
   admitStartTaskLocked, checkStartMainCleanAndSlot, emitBlockedStart, evaluateIssueBindingExemption,
   inheritExploredCredentials, resolveOrBindStartIssue, resolveStartIdentity, rollbackStartingLedger,
 } from './flow-start-helpers.mjs'
-import { mountSharedDeps } from './worktree-deps.mjs'
+import { mountSharedDeps } from '../../lib/worktree-deps.mjs'
 
 const DOMAIN_CONTAINER_DIRS = new Set([
   'src', 'lib', 'packages', 'apps', 'services', 'backend', 'frontend', 'modules', 'cmd', 'internal',
@@ -372,53 +372,6 @@ function pickPrimaryImplementer(ledger, opts = {}) {
   return (ledger?.implementerId && isValidActorName(ledger.implementerId)) ? String(ledger.implementerId).trim() : 'sandbox-implementer'
 }
 
-/** 基于真实 `git diff <baseRef>...HEAD` 合成满足 `validateIssueBodyQuality` 五项结构底线的合规 Issue 正文。 */
-export async function synthesizeIssueBodyFromDiff({
-  workRoot, effectiveBase, currentHead, changedFiles = [], policy, resolvedCase, taskId, slug, baseBranch = 'main',
-}) {
-  const logRes = effectiveBase
-    ? await gitRun(workRoot, ['log', '--format=%s', `${effectiveBase}..HEAD`])
-    : { ok: false, stdout: '' }
-  const subjects = (logRes.ok ? logRes.stdout : '').split('\n').map((s) => s.trim()).filter(Boolean)
-  const primaryTitle = subjects[0] || slug || taskId
-  const filesPreview = changedFiles.slice(0, 10).map((f) => `\`${f}\``).join('、')
-  const riskLabel = policy?.riskTier ?? 'medium'
-  const shortBase = String(effectiveBase ?? '').slice(0, 7) || baseBranch
-  const shortHead = String(currentHead ?? '').slice(0, 7) || 'HEAD'
-
-  const criteriaLines = [
-    `- [ ] C1: 确认沙箱改动（${changedFiles.slice(0, 5).map((f) => `\`${f}\``).join('、')}）在目标基线 \`${baseBranch}\` 通过外环 \`flow.mjs verify\` 实证与独立审查。`,
-  ]
-  if (policy?.visualCheckRequired && (policy.visualFilesChanged?.length ?? 0) > 0) {
-    criteriaLines.push(`- [ ] C2: 视觉/UI 文件（${policy.visualFilesChanged.slice(0, 4).map((f) => `\`${f}\``).join('、')}）完成真实渲染与交互状态核验。`)
-  }
-
-  const body = [
-    '## 背景与现象',
-    '',
-    `任务 \`${taskId}\`（Case ${resolvedCase}）在隔离沙箱完成迭代并提交（\`${shortBase}..${shortHead}\`），核心提交：${subjects.slice(0, 5).join('；') || primaryTitle}。`,
-    '',
-    '## 影响面与严重度',
-    '',
-    `- 影响路径：${filesPreview}`,
-    `- severity=${riskLabel}；visualCheckRequired=${Boolean(policy?.visualCheckRequired)}；smokeRequired=${Boolean(policy?.smokeRequired)}；仅限上述局部改动，不涉及鉴权、数据迁移或破坏性公共契约变更。`,
-    '',
-    '## 期望与方案',
-    '',
-    `基于真实 diff（\`git diff ${shortBase}...${shortHead}\`）将沙箱改动原位晋升至外环实施态，随后在 \`${baseBranch}\` 基线上完成外环验证、独立审查与合入。`,
-    '',
-    '## 验收标准',
-    '',
-    ...criteriaLines,
-    '',
-    '## 不在本次范围',
-    '',
-    `- 不修改本次沙箱提交 diff（${changedFiles.slice(0, 5).map((f) => `\`${f}\``).join('、')}）之外的无关模块，不引入第三方依赖或跨模块重构。`,
-  ].join('\n')
-
-  return { title: primaryTitle, body }
-}
-
 /** 处理 `flow.mjs promote --task <id>`：基于真实 `git diff <baseRef>...HEAD` 的确定性晋升分类器。 */
 export async function handlePromote(opts, roots) {
   const ctx = await resolveTaskContext(roots, opts)
@@ -647,21 +600,17 @@ export async function handlePromote(opts, roots) {
 
   let effectiveBindOpts = { ...opts, sandbox: false }
   if (preservedIssues.length === 0 && !promoteExemption.exempt && !promoteExemption.blocked && !hasExplicitBody && !hasTodoOnDisk) {
-    const synth = await synthesizeIssueBodyFromDiff({
-      workRoot,
-      effectiveBase,
-      currentHead,
-      changedFiles,
-      policy,
-      resolvedCase,
-      taskId,
-      slug: ledger.slug,
-      baseBranch: ledger.baseBranch ?? 'main',
-    })
+    const logRes = effectiveBase
+      ? await gitRun(workRoot, ['log', '--format=%s', `${effectiveBase}..HEAD`])
+      : { ok: false, stdout: '' }
+    const subjects = (logRes.ok ? logRes.stdout : '').split('\n').map((s) => s.trim()).filter(Boolean)
+    const primaryTitle = subjects[0] || ledger.slug || taskId
+    const shortBase = String(effectiveBase ?? '').slice(0, 7) || (ledger.baseBranch ?? 'main')
+    const shortHead = String(currentHead ?? '').slice(0, 7) || 'HEAD'
     effectiveBindOpts = {
       ...effectiveBindOpts,
-      title: opts.title ?? synth.title,
-      body: synth.body,
+      title: opts.title ?? primaryTitle,
+      body: `沙箱任务 \`${taskId}\`（Case ${resolvedCase}, \`${shortBase}..${shortHead}\`）晋升外环：${subjects.slice(0, 3).join('；') || primaryTitle}。变更文件：${changedFiles.slice(0, 8).map((f) => `\`${f}\``).join('、')}。`,
     }
   }
 
@@ -744,18 +693,9 @@ export async function handlePromote(opts, roots) {
     ...(ledger.explored ? { explored: ledger.explored } : {}),
   }), { createIfMissing: true, defaults: ledger })
 
-  const boundIssFlag = ledger.linkedIssues?.[0] ? ` --issue ${ledger.linkedIssues[0]}` : ''
-  const nextSteps = resolvedCase === 3 && !ledger.todoFile
-    ? [
-        {
-          skill: 'dev-plan',
-          text: `由非实施者角色（不得为 ${ledger.implementers.map((x) => x.actor).join('/') || primaryImplementer}）落盘 Case 3 Todo 复用单一工单：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind todo --slug ${ledger.slug ?? taskId} --title "${ledger.slug ?? taskId}" --task ${taskId}${boundIssFlag} --in-place --agent <nonImplOwner>`,
-        },
-        { skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" finalize --task ${taskId}` },
-      ]
-    : (resolvedCase >= 3
-        ? [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" finalize --task ${taskId}` }]
-        : [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${policy.requiredGates?.[0] ?? 'full'}` }])
+  const nextSteps = resolvedCase >= 3
+    ? [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" finalize --task ${taskId}` }]
+    : [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${policy.requiredGates?.[0] ?? 'full'}` }]
 
   const payload = {
     ok: true,

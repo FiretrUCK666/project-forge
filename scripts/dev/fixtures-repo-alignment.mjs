@@ -311,8 +311,8 @@ export function registerRepoAlignmentCases(cases) {
       return 'references/collaboration.md 阻塞退出码仍写为 2'
     }
     const surveyRef = readFileSync(join(SKILL_ROOT, 'references', 'survey.md'), 'utf8')
-    if (!surveyRef.includes('15 项') || !surveyRef.includes('docs/feature-map.json')) {
-      return 'references/survey.md 未同步 15 项产物与 docs/feature-map.json'
+    if (!surveyRef.includes('14 项') || !surveyRef.includes('docs/feature-map.json')) {
+      return 'references/survey.md 未同步 14 项产物与 docs/feature-map.json'
     }
     const govSkill = readFileSync(join(SKILL_ROOT, 'kit', 'skills', 'dev-govern', 'SKILL.md'), 'utf8')
     const iterSkill = readFileSync(join(SKILL_ROOT, 'kit', 'skills', 'dev-iterate', 'SKILL.md'), 'utf8')

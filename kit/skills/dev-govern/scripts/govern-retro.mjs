@@ -13,6 +13,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { buildDocFilename, docIsoDate, serializeDocFrontmatter, slugify } from '../../lib/docs.mjs'
 import { buildEscalationIssuePayload, escalateToBackend } from '../../lib/escalation.mjs'
 import { isMainModule, posixPath, readTextSafe, resolveRepoRoots, writeAtomic } from '../../lib/git.mjs'
@@ -642,8 +643,15 @@ export async function handleRetro(workRoot, mainRoot, gitDir, isGit, opts) {
   return 0
 }
 
-function printHelp() {
-  process.stdout.write([
+export const GOVERN_RETRO_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'govern-retro',
+  scriptRel: 'kit/skills/dev-govern/scripts/govern-retro.mjs',
+  subcommands: ['summary', 'retro'],
+  allowPositionalWithoutSubcommand: true,
+  booleanFlags: ['auto', 'apply-patches', 'allow-tier3-fallback', 'skip-govern', 'escalate'],
+  valueFlags: ['task', 'reason'],
+  usageHint: 'govern-retro.mjs [summary|retro] [dir] [options]',
+  helpLines: [
     '用法：node govern-retro.mjs [summary|retro] [dir] [options]',
     '',
     'Options:',
@@ -657,16 +665,15 @@ function printHelp() {
     '  --reason <text>              Audit rationale for --skip-govern or --allow-tier3-fallback',
     '  --json                       Emit machine-readable JSON',
     '  --help                       Show help',
-  ].join('\n') + '\n')
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(GOVERN_RETRO_COMMAND_SPEC))
 }
 
 export async function runRetroCli(argv = process.argv.slice(2)) {
-  const { sub, opts } = parseStandardCli(argv, {
-    subcommands: ['summary', 'retro'],
-    allowPositionalWithoutSubcommand: true,
-    booleanFlags: ['auto', 'apply-patches', 'allow-tier3-fallback', 'skip-govern', 'escalate'],
-    valueFlags: ['task', 'reason'],
-  })
+  const { sub, opts } = parseStandardCli(argv, toParseStandardCliSchema(GOVERN_RETRO_COMMAND_SPEC))
   if (opts.help) {
     printHelp()
     return 0

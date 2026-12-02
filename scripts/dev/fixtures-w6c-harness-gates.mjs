@@ -416,7 +416,7 @@ export function registerW6cHarnessGatesCases(cases) {
       gitSync(pnpmDir, ['worktree', 'add', '-b', 'feat/w-pnpm', wtAbs, 'HEAD'])
       await writeTaskLedger(pnpmDir, { taskId: 'w-pnpm', slug: 'w-pnpm', worktreePath: wtRel, branch: 'feat/w-pnpm', baseBranch: 'main' })
 
-      const mRes = await runAbsAsync('kit/skills/dev-flow/scripts/worktree-deps.mjs', ['mount', '--main', pnpmDir, '--worktree', wtAbs, '--json'], { cwd: pnpmDir })
+      const mRes = await runAbsAsync('kit/skills/lib/worktree-deps.mjs', ['mount', '--main', pnpmDir, '--worktree', wtAbs, '--json'], { cwd: pnpmDir })
       if (mRes.status !== 0) return `worktree-deps mount 失败：${mRes.stderr || mRes.stdout}`
       const mj = JSON.parse(mRes.stdout)
       if (mj.mode !== 'class-r-global-store'
@@ -444,7 +444,7 @@ export function registerW6cHarnessGatesCases(cases) {
         const npmWtAbs = join(npmDir, npmWtRel)
         gitSync(npmDir, ['worktree', 'add', '-b', 'feat/w-npm', npmWtAbs, 'HEAD'])
         await writeTaskLedger(npmDir, { taskId: 'w-npm', slug: 'w-npm', worktreePath: npmWtRel, branch: 'feat/w-npm', baseBranch: 'main' })
-        const npmRes = await runAbsAsync('kit/skills/dev-flow/scripts/worktree-deps.mjs', ['mount', '--main', npmDir, '--worktree', npmWtAbs, '--json'], { cwd: npmDir })
+        const npmRes = await runAbsAsync('kit/skills/lib/worktree-deps.mjs', ['mount', '--main', npmDir, '--worktree', npmWtAbs, '--json'], { cwd: npmDir })
         if (npmRes.status !== 0) return `npm Class S mount 失败：${npmRes.stderr || npmRes.stdout}`
         const npmLedger = readTaskLedger(npmDir, 'w-npm')
         if (!npmLedger?.mountedDepsByWorktree?.[npmWtRel]?.includes('node_modules')) {

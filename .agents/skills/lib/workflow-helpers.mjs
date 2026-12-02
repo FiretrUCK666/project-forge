@@ -8,7 +8,6 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import { verifyArchitectureMapFast } from './architecture-map-verify.mjs'
 import { buildMultiTaskWavePlan, scanUnstartedReadySlices } from './doc-slice-graph.mjs'
 import { gitRun, posixPath, readTextSafe, resolveDefaultBranch } from './git.mjs'
 import { resolveRefShaFast } from './git-fast.mjs'
@@ -345,15 +344,6 @@ export function detectMilestoneGovernOpportunity({ mainRoot, gitDir = null, isGi
     }
     if (brokenLinks.length > 0) {
       signals.push({ kind: 'doc-graph-broken', count: brokenLinks.length, items: brokenLinks.slice(0, 4), summary: `活跃文档存在 ${brokenLinks.length} 处断链（${brokenLinks.slice(0, 2).join('、')}）` })
-    }
-  } catch { /* ignore */ }
-
-  try {
-    if (existsSync(join(mainRoot, 'docs/feature-map.json'))) {
-      const archChk = verifyArchitectureMapFast(mainRoot)
-      if (archChk && archChk.ok === false) {
-        signals.push({ kind: 'architecture-map-drift', reason: archChk.reason ?? 'drift', summary: 'docs/architecture-map.html 缺失或与 docs/feature-map.json 漂移' })
-      }
     }
   } catch { /* ignore */ }
 

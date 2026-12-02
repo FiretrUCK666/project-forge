@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { evaluateMutability } from '../../kit/skills/lib/mutability.mjs'
-import { checkDocRegression, extractDocSnapshot } from '../../kit/skills/lib/doc-substantive.mjs'
+import { checkDocRegression, extractDocSnapshot } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { checkMasterCriteriaCoverage, evaluateSliceGraph } from '../../kit/skills/lib/doc-slice-graph.mjs'
 import { consumeReviewToken, ensureReviewToken, readTaskLedger, writeTaskLedger } from '../../kit/skills/lib/ledger.mjs'
 import { evaluatePlanNextState } from '../../kit/skills/lib/plan-next.mjs'

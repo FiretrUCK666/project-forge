@@ -12,6 +12,7 @@ import { gitRun, gitRunBuffer, posixPath, readTextSafe } from '../../lib/git.mjs
 import { hasAnyTagFast, readGitBlobTextFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { discoverWorkspacePackages } from '../../lib/profile.mjs'
 import { splitDiffByFile } from '../../lib/static-gates.mjs'
+import { getTomlString } from '../../lib/toml-lite.mjs'
 
 export const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 export const BREAKING_SUBJECT_RE = /^[a-z]+(?:\([^)]*\))?!:\s*/i
@@ -158,22 +159,6 @@ function parseSkillMdVersion(text) {
   return null
 }
 
-function parseTomlSectionVersion(text, sections) {
-  if (!text) return null
-  let cur = ''
-  for (const line of text.split('\n')) {
-    const clean = line.replace(/\s+#.*$/, '').trim()
-    if (!clean) continue
-    const sec = /^\[([^\]]+)\]$/.exec(clean)
-    if (sec) { cur = sec[1].trim(); continue }
-    if (sections.includes(cur)) {
-      const m = /^version\s*=\s*["']([^"']+)["']/.exec(clean)
-      if (m) return m[1].trim()
-    }
-  }
-  return null
-}
-
 function parsePomVersion(text) {
   if (!text) return null
   const stripped = text.replace(/<parent>[\s\S]*?<\/parent>/gi, '').replace(/<dependencies>[\s\S]*?<\/dependencies>/gi, '')
@@ -218,10 +203,10 @@ async function detectPackageManifestVersions(repoRoot, rev, dirRel, manifests, t
     if (pkg.version) out.push({ file: `${prefix}package.json`, field: 'version', version: String(pkg.version), package: pkg.name || dirRel || 'root', dirRel })
   }
 
-  const pyVer = parseTomlSectionVersion(pyTxt, ['project', 'tool.poetry'])
+  const pyVer = getTomlString(pyTxt, ['project', 'tool.poetry'], 'version') ?? null
   if (pyVer) out.push({ file: `${prefix}pyproject.toml`, field: 'version', version: pyVer, package: dirRel || 'root', dirRel })
 
-  const cargoVer = parseTomlSectionVersion(cargoTxt, ['package'])
+  const cargoVer = getTomlString(cargoTxt, ['package', 'workspace.package'], 'version') ?? null
   if (cargoVer) out.push({ file: `${prefix}Cargo.toml`, field: 'package.version', version: cargoVer, package: dirRel || 'root', dirRel })
 
   const man = parseJsonStr(manTxt)

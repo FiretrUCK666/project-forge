@@ -9,7 +9,7 @@
 import { EXIT } from './exit-codes.mjs'
 import { sanitizePublicPathText } from './empirical-artifacts.mjs'
 import { gitRun, posixPath, sha256Text } from './git.mjs'
-import { validateIssueBodyQuality } from './issue-quality.mjs'
+import { validateIssueBodyQuality } from './doc-snapshot.mjs'
 import { hydrateIssueBody } from './issue-template-hydrate.mjs'
 import { readGitConfigFast, resolveGitDirFast } from './git-fast.mjs'
 import { readTaskLedger, resolveLedgerRoot, updateTaskLedger } from './ledger.mjs'

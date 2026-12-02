@@ -74,8 +74,8 @@ export function registerDocContractParityCases(cases) {
     }
 
     const surveyRef = readRepoFile('references/survey.md')
-    if (!surveyRef.includes('15 项') || surveyRef.includes('13 项') || surveyRef.includes('2–4 个')) {
-      return 'references/survey.md 未将产物数与并行分片数校准为 15 项与 2–5 个'
+    if (!surveyRef.includes('14 项') || surveyRef.includes('13 项') || surveyRef.includes('2–4 个')) {
+      return 'references/survey.md 未将产物数与并行分片数校准为 14 项与 2–5 个'
     }
 
     const contrib = readRepoFile('CONTRIBUTING.md')
@@ -174,9 +174,9 @@ export function registerDocContractParityCases(cases) {
 
     const fm = JSON.parse(readRepoFile('docs/feature-map.json'))
     const vtFeature = fm.features.find((f) => f.id === 'dev-verify-tools')
-    if (!vtFeature?.modules?.includes('kit/skills/lib/architecture-map-verify.mjs')
+    if (!vtFeature?.modules?.includes('kit/skills/lib/visual-viewmodel.mjs')
       || !vtFeature?.modules?.includes('kit/skills/lib/static-analyzer-git.mjs')) {
-      return 'docs/feature-map.json dev-verify-tools 缺少 architecture-map-verify.mjs 或 static-analyzer-git.mjs'
+      return 'docs/feature-map.json dev-verify-tools 缺少 visual-viewmodel.mjs 或 static-analyzer-git.mjs'
     }
     const exitFeature = fm.features.find((f) => f.id === 'flow-truth-exit')
     if (/\b136\b/.test(exitFeature?.description ?? '')) {

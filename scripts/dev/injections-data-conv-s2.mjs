@@ -39,7 +39,7 @@ export const INJECTIONS_CONV_S2 = [
   {
     id: 'I925',
     what: 'doc-substantive checkDocRegression 跳过静默删减 C* 条目检测',
-    file: 'kit/skills/lib/doc-substantive.mjs',
+    file: 'kit/skills/lib/doc-snapshot.mjs',
     from: '  if (baseCriteria > 0 && (curCriteria + newlyDroppedCount) < baseCriteria) {',
     to: '  if (false && baseCriteria > 0 && (curCriteria + newlyDroppedCount) < baseCriteria) {',
     expect: 'Conv-S2 C6',

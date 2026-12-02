@@ -9,7 +9,6 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { getLangProfile, isExecutableTestSourcePath } from './ecosystem-registry.mjs'
-import { verifyArchitectureMapHeader } from './feature-map-graph.mjs'
 import { CODE_EXT_RE, matchGlob } from './git-core.mjs'
 import { gitRun, gitRunBuffer, posixPath, readTextSafe, unescapeGitPath } from './git.mjs'
 import { extractImportsForArch, resolveGoModules, resolveWorkspaceImportContext } from './import-graph.mjs'
@@ -108,7 +107,6 @@ export function isNonUiVisualAsset(fileRel, { repoRoot = null } = {}) {
   const p = posixPath(String(fileRel ?? '')).trim().replace(/^\.\//, '').replace(/^\/+/, '')
   if (!p) return true
   if (NON_UI_TEMPLATE_PATH_RE.test(p)) return true
-  if (p === 'docs/architecture-map.html' && repoRoot && verifyArchitectureMapHeader(repoRoot, p).ok) return true
   if (/\.svg$/i.test(p)) {
     if (/^docs\//i.test(p)) return true
     if (!APP_UI_DIR_PREFIX_RE.test(p)) {

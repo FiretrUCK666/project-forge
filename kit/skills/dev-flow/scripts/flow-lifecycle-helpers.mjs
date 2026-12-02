@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync } from 'no
 import { basename, join, resolve } from 'node:path'
 
 import { emitBlockedOutput, hasSkillSupport, printNextStep, withNextSteps } from '../../lib/cli.mjs'
-import { evaluateMasterPrdClosureState } from '../../lib/doc-substantive.mjs'
+import { evaluateMasterPrdClosureState } from '../../lib/doc-snapshot.mjs'
 import { evaluateCoupledSync, isSharedMasterPrd, parseCoupledSyncRules, parseDocFilename, parseDocFrontmatter } from '../../lib/docs.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
 import { mergeArtifactRecords } from '../../lib/empirical-artifacts.mjs'
@@ -46,7 +46,7 @@ import { detectGateWeakening, gitDiffRawEntriesAndText, isUiVisualFile, matchGlo
 import { getChangedFiles } from './flow-context.mjs'
 import { runVerifyPrecheck } from './flow-lifecycle-hooks.mjs'
 import { reconcileWorktreeDeps } from '../../lib/worktree-dep-pool.mjs'
-import { mountSharedDeps, unmountSharedDeps } from './worktree-deps.mjs'
+import { mountSharedDeps, unmountSharedDeps } from '../../lib/worktree-deps.mjs'
 
 export function computeFlowCoupledSync(implRoot, mainRoot, changedFiles) {
   const agentsRoot = existsSync(join(implRoot, 'AGENTS.md')) ? implRoot : mainRoot

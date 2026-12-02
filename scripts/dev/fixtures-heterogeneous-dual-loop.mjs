@@ -215,14 +215,14 @@ export function registerHeterogeneousDualLoopCases(cases) {
         return `fileCount>=12 prdNeed 判据丢失或三出口字段异常：${JSON.stringify({ caseType: r12.caseType, prdRequired: r12.prdRequired, recommendedEntry: r12.recommendedEntry, sandboxPocAllowed: r12.sandboxPocAllowed, briefRecommended: r12.briefRecommended })}`
       }
 
-      // 5. Case 4 (touchesContract) CLI -> recommendedEntry='plan-first', sandboxPocAllowed=true, briefRecommended=true, 单一 NEXT STEP
+      // 5. Case 4 (touchesContract) CLI -> recommendedEntry='plan-first', sandboxPocAllowed=true, briefRecommended=true, 单一 NEXT STEP（Visual Brief 改为显式按需命令）
       const cli4 = await runAbsAsync(DOC_PLAN, [
         'triage', '--summary', '跨模块导出协议重构', '--touches-contract', '--topic', 'proto-c4', '--json',
       ], { cwd: dir })
       if (cli4.status !== 0) return `Case 4 CLI triage 失败：${cli4.stderr}`
       const j4 = JSON.parse(cli4.stdout)
-      if (j4.caseType !== 4 || j4.recommendedEntry !== 'plan-first' || j4.sandboxPocAllowed !== true || j4.briefRecommended !== true || !j4.visualBrief) {
-        return `Case 4 出口/Brief 异常：${JSON.stringify({ caseType: j4.caseType, recommendedEntry: j4.recommendedEntry, sandboxPocAllowed: j4.sandboxPocAllowed, briefRecommended: j4.briefRecommended, hasBrief: Boolean(j4.visualBrief) })}`
+      if (j4.caseType !== 4 || j4.recommendedEntry !== 'plan-first' || j4.sandboxPocAllowed !== true || j4.briefRecommended !== true) {
+        return `Case 4 出口/Brief 推荐异常：${JSON.stringify({ caseType: j4.caseType, recommendedEntry: j4.recommendedEntry, sandboxPocAllowed: j4.sandboxPocAllowed, briefRecommended: j4.briefRecommended })}`
       }
       if (j4.nextSteps?.length !== 1 || !j4.nextSteps[0].includes('init --kind pair') || !j4.nextSteps[0].includes('--agent')) {
         return `Case 4 单一 NEXT STEP 异常：${JSON.stringify(j4.nextSteps)}`
@@ -253,13 +253,14 @@ export function registerHeterogeneousDualLoopCases(cases) {
         }
         const note2 = await runAbsAsync(DOC_PLAN, ['note', '--topic', 'local-c3', '--open', '确认列宽?', '--json'], { cwd: dirBrief })
         if (note2.status !== 0) return `Case 3 多轮 note 失败：${note2.stderr}`
-        if (!JSON.parse(note2.stdout).visualBrief) {
-          return `多轮讨论 note 应自动触发 Living Visual Brief：${note2.stdout}`
+        const jNote2 = JSON.parse(note2.stdout)
+        if (!jNote2.topicState?.openQuestions?.includes('确认列宽?')) {
+          return `多轮讨论 note 未记录开放问题：${note2.stdout}`
         }
         const protoTri = await runAbsAsync(DOC_PLAN, ['triage', '--summary', '卡片布局多方向原型对比', '--files', '2', '--json'], { cwd: dirBrief })
         const jProto = JSON.parse(protoTri.stdout)
-        if (jProto.briefRecommended !== true || !jProto.visualBrief) {
-          return `含原型关键词的 Case 3 未按需触发 Brief：${protoTri.stdout}`
+        if (jProto.briefRecommended !== true) {
+          return `含原型关键词的 Case 3 未推荐按需 Brief：${protoTri.stdout}`
         }
       } finally { rmTree(dirBrief) }
 

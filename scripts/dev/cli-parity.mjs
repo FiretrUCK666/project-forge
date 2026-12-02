@@ -44,7 +44,7 @@ export const ENTRY_SPECS = Object.freeze([
   { label: '定位入口', file: 'kit/skills/dev-explore/scripts/doc-locate.mjs', scope: 'kit/skills/dev-explore/scripts' },
   { label: '地图入口', file: 'kit/skills/dev-explore/scripts/repo-map.mjs', scope: 'kit/skills/dev-explore/scripts' },
   { label: '分诊入口', file: 'kit/skills/dev-flow/scripts/flow-intake.mjs', scope: 'kit/skills/dev-flow/scripts' },
-  { label: '依赖入口', file: 'kit/skills/dev-flow/scripts/worktree-deps.mjs', scope: 'kit/skills/dev-flow/scripts' },
+  { label: '依赖入口', file: 'kit/skills/lib/worktree-deps.mjs', scope: 'kit/skills/lib' },
   { label: '复盘入口', file: 'kit/skills/dev-govern/scripts/govern-retro.mjs', scope: 'kit/skills/dev-govern/scripts' },
   { label: '迭代入口', file: 'kit/skills/dev-iterate/scripts/iterate.mjs', scope: 'kit/skills/dev-iterate/scripts' },
   { label: '工具入口', file: 'kit/skills/dev-verify-tools/scripts/verify-tools.mjs', scope: 'kit/skills/dev-verify-tools/scripts' },

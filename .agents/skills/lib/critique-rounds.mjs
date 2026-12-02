@@ -23,7 +23,7 @@ import {
   serializeDocFrontmatter, stripCritiqueMeta, syncPlanDocBodyMeta, updateDocFrontmatter,
 } from './docs.mjs'
 import { isValidActorName } from './harness-context.mjs'
-import { extractDocSnapshot } from './doc-substantive.mjs'
+import { extractDocSnapshot } from './doc-snapshot.mjs'
 import { posixPath, readTextSafe, sha256Text, writeAtomic } from './git.mjs'
 import { appendGovernSignal } from './signals.mjs'
 

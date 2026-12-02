@@ -72,7 +72,7 @@ export const INJECTIONS_CONV_S1 = [
   {
     id: 'I909',
     what: 'extractPlanDocContext 改回按整行字符串去重导致 SPEC 与 Todo 的 C1..C4 重复入单',
-    file: 'kit/skills/lib/issue-quality.mjs',
+    file: 'kit/skills/lib/doc-snapshot.mjs',
     from: '        const cid = `C${Number(cm[1])}`\n        if (!seenCriteriaIds.has(cid)) {',
     to: '        const cid = info.line.trim()\n        if (!seenCriteriaIds.has(cid)) {',
     expect: 'Conv-S1 #826',

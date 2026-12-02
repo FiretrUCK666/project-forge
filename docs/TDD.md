@@ -82,7 +82,7 @@ flowchart LR
 
 1. **L1 基础原语层**：生态注册表 `kit/skills/lib/ecosystem-registry.mjs`（全仓唯一生态清单、扩展名正则与测试文件判定）、路径意图内核 `kit/skills/lib/path-intent.mjs`、2 域仓外状态路径 `kit/skills/lib/state-paths.mjs`（`<gitCommonDir>/project-forge/{state,telemetry}/`）、Git/并发/工作树原语（`git-core.mjs`、`git-fast.mjs`、`git-status-fast.mjs`、`exec.mjs`、`proc-budget.mjs`、`worktree-dep-pool.mjs`）、词法与 CLI 原语（`markdown-scan.mjs`、`command-lex.mjs`、`kit/skills/lib/toml-lite.mjs`、`cli.mjs`、`kit/skills/lib/command-spec.mjs`、`kit/skills/lib/cli-envelope.mjs`、`subcommand-meta.mjs`、`credential-scan.mjs`）及仓外归档引擎（`scripts/zip.mjs`、`scripts/backup.mjs`）。
 2. **L2 环境、文档与拓扑抽象层**：平台注册表与多方言客户端（`platform-registry.mjs`、`platform-providers.mjs`、`platform-http.mjs`、`github-client.mjs`、`task-backend.mjs`、`task-backend-local.mjs`）、企业适配与 CI 嗅探（`kit/skills/lib/repo-adapter.mjs` 统一归一化目标仓可选企业适配清单 `adapter.json` 与 `profile.mjs`、`kit/skills/lib/ci-manifest-parser.mjs` 单源解析 GitHub reusable workflow 与 GitLab `include`/`extends`、`profile-sniffer.mjs`、`tool-owned.mjs` 含 `AGENTS_MANAGED_WARN_BYTES` / `KIT_SKILL_WARN_BYTES` 与单调 `assessAgentsBudget`、`suite-inventory.mjs`、`suite-runner.mjs`）、文档与模板水合（`doc-frontmatter.mjs`、`doc-facts.mjs`、`collab-render.mjs`、`pr-selfcheck.mjs`、`pr-template-hydrate.mjs`、`issue-template-hydrate.mjs`、`tdd-facts.mjs`）。
-3. **L3 策略、状态机、可视化与门禁层**：规划与审批流（`plan-index.mjs`、`plan-next.mjs`、`plan-exit-gate.mjs`、`doc-slice-graph.mjs`、`critique-rounds.mjs`、`collab-sync.mjs`）、研发流转与实证（`workflow-policy.mjs`、`ledger.mjs`、`gate-receipt.mjs`、`gate-truth.mjs`、`evidence-substance.mjs`、`empirical-artifacts.mjs`、`exit-codes.mjs`、`escalation.mjs`）、静态分析与离线可视化 Studio（`feature-map.mjs`、`import-graph.mjs`、`static-analyzer.mjs`、`entropy-signals.mjs`、`architecture-map.mjs` 及 12 个整合后的 `visual-*.mjs`）、词法静态门禁与会话护栏（`static-gates.mjs`、`static-gates-lexer.mjs`、`static-gates-comment-hygiene.mjs`、`session-state.mjs`、`concurrency-radar.mjs`、`gate-enforcement.mjs`）。
+3. **L3 策略、状态机、可视化与门禁层**：规划与审批流（`plan-index.mjs`、`plan-next.mjs`、`plan-exit-gate.mjs`、`doc-slice-graph.mjs`、`doc-snapshot.mjs`、`critique-rounds.mjs`、`collab-sync.mjs`）、研发流转与实证（`workflow-policy.mjs`、`ledger.mjs`、`gate-receipt.mjs`、`gate-truth.mjs`、`evidence-substance.mjs`、`empirical-artifacts.mjs`、`exit-codes.mjs`、`escalation.mjs`、`worktree-deps.mjs`）、静态分析与单向只读视图插件（`feature-map.mjs`、`import-graph.mjs`、`static-analyzer.mjs`、`entropy-signals.mjs` 及 4 个只读视图模块 `visual-viewmodel.mjs`、`visual-html.mjs`、`visual-brief.mjs`、`visual-brief-store.mjs`）、词法静态门禁与会话护栏（`static-gates.mjs`、`static-gates-lexer.mjs`、`static-gates-comment-hygiene.mjs`、`session-state.mjs`、`concurrency-radar.mjs`、`gate-enforcement.mjs`）。
 4. **L4 CLI 入口与安装器层**：顶层 `scripts/*.mjs`（配合 `scripts/lib/` 安装期库）与 8 套内置技能 `kit/skills/dev-*/scripts/*.mjs`；`.agents/skills/` 经 `equip.mjs` 复制后保持 100% 自包含可运行。
 
 ### 模块与目录职责
@@ -94,7 +94,7 @@ flowchart LR
 | `kit/skills/lib/` 与 `kit/skills/templates/` | 产品层 | 八套技能共享的零依赖运行内核与四层规划文档模板单源 |
 | `kit/skills/dev-*/` | 产品层 | 八个内置研发技能（`dev-explore`、`dev-plan`、`dev-edit`、`dev-flow`、`dev-verify-tools`、`dev-review`、`dev-govern`、`dev-iterate`） |
 | `assets/readme/` | 产品层 | 双语 README 浅深色自适应 SVG 图解 |
-| `scripts/dev/` | 自用层 | 全仓结构门禁、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs`、`scripts/dev/fixtures-visual-brief-truth.mjs`、`scripts/dev/fixtures-wave-a-stability.mjs`、`scripts/dev/fixtures-adapter-aci-core.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
+| `scripts/dev/` | 自用层 | 全仓结构门禁（含 `Plumbing -> Porcelain = 0`、扇出与反伪拆分棘轮）、正反双向夹具（含 `fixtures-conv-s3.mjs`、`scripts/dev/fixtures-cross-layer-guards.mjs`、`scripts/dev/fixtures-visual-debloat-contracts.mjs`、`scripts/dev/fixtures-wave-a-stability.mjs`、`scripts/dev/fixtures-adapter-aci-core.mjs` 等全功能域夹具）、故障注入矩阵、性能基准、真包 E2E 与盲测台 |
 | `.worktrees/.state/` 与 `<gitCommonDir>/project-forge/{state,telemetry}/`、`<gitCommonDir>/project-forge-{cache,conflicts,backups}/` | 仓外运行时 | 任务账本、人工授权凭证 `authGrant`、治理基线、会话状态、遥测信号、视觉简报、分析缓存、三方合并基线与写前快照（兼容读取旧四域目录），严禁污染 Git 工作区 |
 
 ### 模块分层与禁引规则
@@ -304,8 +304,8 @@ flowchart LR
 
 ### 支柱二：工具无关结构化实证与界面防敷衍
 
-- **通用附件与宿主实证桥接**：`empirical-artifacts.mjs` 校验 `--artifact`（真实常规非空文件 `<= 50 MB`）并暂存至仓外 `artifacts/<taskId>/`；支持 `PF_ARTIFACT=` 输出协议、无 shell `smoke-verify` 时的 `host-artifact-verified` 闭环及平台原生上传或 5 列实证表。UI 变更经 `isUiVisualFile` 精确豁免非 UI SVG 与架构图后，禁止裸 `--visual-checked` 自证。
-- **零 Token 视觉 Studio 与活需求简报**：`static-analyzer.mjs`（`schemaVersion = 4` 增量缓存）与 12 个 `visual-*.mjs` 生成 `< 180 KB` 离线单文件 HTML（仅渲染非空模块域、首屏适配为左上角 HUD 预留安全上内边距、主流程以真实业务流优先排布并收敛跨泳道静态库连线、10 类图表按需激活、非首屏懒渲染、避障正交路由与几何自检、浅/深色主题与零 `homedir()` 泄露）。常青 `docs/architecture-map.html` 由 `verify-tools.mjs` 维护；仓外 Living Visual Brief 由 `visual-brief.mjs` + `visual-brief-store.mjs`（含 `isTemplatePlaceholderText` 清洗模板尖括号占位与多切片总控 PRD 进度聚合真值）实时投影并支持 1:N 父子/兄弟简报互链与原型暂存。
+- **通用附件与宿主实证桥接**：`empirical-artifacts.mjs` 校验 `--artifact`（真实常规非空文件 `<= 50 MB`）并暂存至仓外 `artifacts/<taskId>/`；支持 `PF_ARTIFACT=` 输出协议、无 shell `smoke-verify` 时的 `host-artifact-verified` 闭环及平台原生上传或 5 列实证表。UI 变更经 `isUiVisualFile` 精确识别，禁止裸 `--visual-checked` 自证。
+- **单向只读 `VisualViewModel v1` 仓外视图**：`kit/skills/lib/visual-viewmodel.mjs`、`kit/skills/lib/visual-html.mjs`、`kit/skills/lib/visual-brief.mjs` 与 `kit/skills/lib/visual-brief-store.mjs`（4 文件 / `< 1,800` 行）构成严格单向只读投影插件，按需生成 `< 180 KB` 离线 `file://` 单文件 HTML（仅 2+1 真实数据视图：域-模块 4 态依赖图、变更蓝图决策卡、Git Churn 热点树；支持 `locale` i18n、浅/深色切换与零 `homedir()` 泄露，严格单调状态优先级确保终态永不被未审/草稿态覆盖），**所有可视化 HTML 严格落盘仓外，不向 Git 跟踪区写入派生 HTML**。
 
 ### 支柱三：先最小运行复现（`PoC-first`）与整类根治（Tier 1 / Tier 2）
 
@@ -344,13 +344,13 @@ flowchart TD
 | 系统架构层 | `docs/TDD.md`（母版 `kit/skills/templates/docs-tdd.md`） | 阐述架构边界、核心流程与不变量；`tdd-structure.mjs` 与 `tdd-parity.mjs` 校验结构与路径同步 |
 | 机读索引层 | `docs/feature-map.json` | 唯一机读功能、模块、业务流与验证工具映射；由 `verify-tools.mjs` 凭符号与树哈希免日期判旧 |
 
-具体需求落盘 `docs/{prd,specs,todo}/`，完结后由 `flow.mjs finalize` 核对全勾 `[x]` 与 `docs/TDD.md` 同步并成对 `git mv` 归档至 `docs/archive/`；1:N 总控 PRD 经 `evaluateMasterPrdClosureState` 在全部子切片完成后收口。活跃文档 Mermaid 图受 `checkMermaidLabelWidth` 约束（矩形 `<= 16`、菱形/边 `<= 12` 宽度单位，禁 HTML 标签）。
+具体需求落盘 `docs/{prd,specs,todo}/`，由 `kit/skills/lib/doc-snapshot.mjs` 提供无损文档快照与最小结构底线校验；完结后由 `flow.mjs finalize` 核对全勾 `[x]` 与 `docs/TDD.md` 同步并成对 `git mv` 归档至 `docs/archive/`；1:N 总控 PRD 经 `evaluateMasterPrdClosureState` 在全部子切片完成后收口。活跃文档 Mermaid 图受 `checkMermaidLabelWidth` 约束（矩形 `<= 16`、菱形/边 `<= 12` 宽度单位，禁 HTML 标签）。
 
 ### Worktree 隔离、Per-Slot 状态隔离与七步收尾
 
 - **全量隔离与槽复用**：`commits > 0` 且 `Case >= 2` 强制隔离于 `.worktrees/impl-<taskId>/` 与 `.worktrees/review-<taskId>/`，拦截脏主仓与主槽直改；跨轮返工复用同槽位。
 - **Per-Slot 缓存与仓外状态**：`verify-state.mjs` 按 `slots[slotKey]` 隔离验证基线，合入时晋升 `slots.main`，清理时回收；会话状态、账本、治理基线与信号流均独立于 Git 跟踪区。
-- **防毒化共享与安全删分支**：`worktree-deps.mjs` 按锁文件哈希共享依赖并拦截指回主仓的本地包/可编辑环境；合入后先解绑共享链接、列出清单并经 `--confirm --preview-hash` 确认，核实分支确已合流后按固定七步完成清理。
+- **防毒化共享与安全删分支**：`kit/skills/lib/worktree-deps.mjs` 按锁文件哈希共享依赖并拦截指回主仓的本地包/可编辑环境；合入后先解绑共享链接、列出清单并经 `--confirm --preview-hash` 确认，核实分支确已合流后按固定七步完成清理。
 
 ## 8. 核心不变量、安全红线与门禁体系
 

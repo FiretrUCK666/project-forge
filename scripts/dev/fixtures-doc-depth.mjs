@@ -275,7 +275,7 @@ export function registerDocDepthCases(cases) {
       writeFileSync(join(dir, 'docs/specs/261118-stub-spec.md'), stubSpec)
       const stubAud = auditDoc({ repoRoot: dir, file: 'docs/specs/261118-stub-spec.md' })
       const stubCodes = new Set(stubAud.errors.map((e) => e.code))
-      for (const expected of ['DOC_STUB_PLACEHOLDER', 'DOC_VAGUE_CORE_SECTION', 'MISSING_SECTION_NON_GOALS']) {
+      for (const expected of ['DOC_STUB_PLACEHOLDER', 'MISSING_SECTION_NON_GOALS']) {
         if (!stubCodes.has(expected)) {
           return `核心实质性与跨轮退化拦截：未报 ${expected}，实得 ${JSON.stringify(stubAud.errors)}`
         }
@@ -388,7 +388,7 @@ export function registerDocDepthCases(cases) {
       }
 
       // 5. PRD `## 二、范围与非目标` + `### 本次要做` / `### 明确不做（Non-Goals）` 双向检查与跨轮退化拦截
-      const { extractDocSnapshot } = await import('../../kit/skills/lib/doc-substantive.mjs')
+      const { extractDocSnapshot } = await import('../../kit/skills/lib/doc-snapshot.mjs')
       mkdirSync(join(dir, 'docs/prd'), { recursive: true })
       const prdBase = [
         '---', 'kind: prd', 'title: PrdScope', 'status: draft',
@@ -412,11 +412,6 @@ export function registerDocDepthCases(cases) {
       const prdStubAud = auditDoc({ repoRoot: dir, file: prdRel })
       if (!prdStubAud.errors.some((e) => e.code === 'DOC_STUB_PLACEHOLDER' && e.section === 'non-goals')) {
         return `PRD Non-Goals 占位桩未被拦截：${JSON.stringify(prdStubAud.errors)}`
-      }
-      writeFileSync(join(dir, prdRel), prdBase.replace('- 不修改 `scripts/survey.mjs`', '- 提升体验、优化功能、确保稳定'))
-      const prdFluffAud = auditDoc({ repoRoot: dir, file: prdRel })
-      if (!prdFluffAud.errors.some((e) => e.code === 'DOC_VAGUE_CORE_SECTION' && e.section === 'non-goals')) {
-        return `PRD Non-Goals 套话未被拦截（疑似标题被误算为排除锚点）：${JSON.stringify(prdFluffAud.errors)}`
       }
       writeFileSync(join(dir, prdRel), prdBase.replace('- 改造 `src/app.mjs`', '- 暂无'))
       const prdInScopeStubAud = auditDoc({ repoRoot: dir, file: prdRel })
@@ -580,7 +575,7 @@ export function registerDocDepthCases(cases) {
       if (covFull.length !== 0) return `checkMasterPrdCoverage 全覆盖后仍误报：${JSON.stringify(covFull)}`
 
       // 本仓真实总控 PRD 覆盖率（含已归档切片）必须 0 漏项；分波次多切片且尚处 hold-staged 的总控 PRD 除外
-      const { evaluateMasterPrdClosureState } = await import('../../kit/skills/lib/doc-substantive.mjs')
+      const { evaluateMasterPrdClosureState } = await import('../../kit/skills/lib/doc-snapshot.mjs')
       const selfCov = checkMasterPrdCoverage(SKILL_ROOT).filter((item) => {
         const closure = evaluateMasterPrdClosureState(SKILL_ROOT, item.file)
         return !(closure.isMasterPrd && (closure.state === 'hold-staged' || closure.state === 'hold-manual-or-active'))

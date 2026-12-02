@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { CUSTOM_DECL_REL, parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { collectOwnerHistory } from './doc-approval.mjs'
-import { isStubValue } from './doc-substantive.mjs'
+import { isStubValue } from './doc-snapshot.mjs'
 import { checkAuthorIsNotImplementer as checkAuthorSeparation } from './harness-context.mjs'
 import { RISK_NON_DECISION_HEADING_RE } from './pending-decisions.mjs'
 import { readTextSafe } from './git.mjs'

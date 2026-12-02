@@ -8,7 +8,6 @@
 import { existsSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 
-import { ARCHITECTURE_MAP_REL } from './architecture-map.mjs'
 import { FEATURE_MAP_REL } from './feature-map.mjs'
 import { deriveMergeGate, GATE_VERDICT } from './gate-truth.mjs'
 import {
@@ -26,7 +25,7 @@ import { buildLexedViews } from './static-gates-lexer.mjs'
 import { resolveEffectiveBaseSha } from './workflow-helpers.mjs'
 
 const SHA_HEX_RE = /^[0-9a-f]{40,64}$/i
-const ALLOWED_CHECKS = new Set(['structuralHygiene', 'archRules', 'architectureMapSync', 'gateWeakening'])
+const ALLOWED_CHECKS = new Set(['structuralHygiene', 'archRules', 'gateWeakening'])
 
 function resolveCommonDirSync(workTreeRoot, gitCommonDir = null) {
   if (gitCommonDir) return canonicalPath(gitCommonDir)
@@ -62,7 +61,7 @@ export function gateReceiptPath({ gitCommonDir, taskId = null, workTreeRoot = nu
   return join(gitCommonDir, 'project-forge-flow', 'cache', `gate-receipt-${rootHash}.json`)
 }
 
-/** 计算配置与架构产物哈希（覆盖 arch-rules / high-risk / do-not-edit / feature-map / architecture-map / AGENTS.md / .gitattributes）。 */
+/** 计算配置与架构产物哈希（覆盖 arch-rules / high-risk / do-not-edit / feature-map / AGENTS.md / .gitattributes）。 */
 export function computeProfileReceiptHash({ workTreeRoot, profile = null, extraHashes = null } = {}) {
   const repoRoot = canonicalPath(workTreeRoot)
   const disk = parseDevProfile(repoRoot)
@@ -72,7 +71,6 @@ export function computeProfileReceiptHash({ workTreeRoot, profile = null, extraH
     highRisk: normalizeRuleList(src.highRisk ?? src['high-risk'] ?? disk['high-risk']),
     doNotEdit: normalizeRuleList(src.doNotEdit ?? src['do-not-edit'] ?? disk['do-not-edit']),
     featureMapSha: fileShaOrAbsent(join(repoRoot, FEATURE_MAP_REL)),
-    architectureMapSha: fileShaOrAbsent(join(repoRoot, ARCHITECTURE_MAP_REL)),
     agentsSha: fileShaOrAbsent(join(repoRoot, 'AGENTS.md')),
     gitAttributesSha: fileShaOrAbsent(join(repoRoot, '.gitattributes')),
     ...(extraHashes ? { extraHashes } : {}),

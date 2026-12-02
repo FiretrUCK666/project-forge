@@ -385,7 +385,7 @@ export const IN_PROCESS_CLI_SCRIPTS = new Set([
   'kit/skills/dev-explore/scripts/doc-locate.mjs',
   'kit/skills/dev-edit/scripts/edit-gate.mjs',
   'kit/skills/dev-flow/scripts/flow.mjs',
-  'kit/skills/dev-flow/scripts/worktree-deps.mjs',
+  'kit/skills/lib/worktree-deps.mjs',
   'kit/skills/dev-plan/scripts/doc-plan.mjs',
   'kit/skills/dev-review/scripts/review-pack.mjs',
   'kit/skills/dev-govern/scripts/govern-audit.mjs',

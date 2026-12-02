@@ -132,10 +132,10 @@ export const INJECTIONS_ADAPTIVE = [
   {
     id: 'I173',
     what: 'evaluateMasterPrdClosureState 最后一片未勾选总控 PRD 时漏拦截 BLOCKED_LAST_SLICE_MASTER_PRD_UNCLOSED',
-    file: 'kit/skills/lib/doc-substantive.mjs',
-    alsoDropIn: ['.agents/skills/lib/doc-substantive.mjs'],
-    from: "  if (uncheckedCriteria.length > 0) {\n    return {\n      ...base,\n      state: 'blocked-unclosed',",
-    to: "  if (false && uncheckedCriteria.length > 0) {\n    return {\n      ...base,\n      state: 'blocked-unclosed',",
+    file: 'kit/skills/lib/master-criteria-sync.mjs',
+    alsoDropIn: ['.agents/skills/lib/master-criteria-sync.mjs'],
+    from: "  if (uncheckedCriteria.length > 0) {\n    return { ...base, state: 'blocked-unclosed',",
+    to: "  if (false && uncheckedCriteria.length > 0) {\n    return { ...base, state: 'blocked-unclosed',",
     expect: 'C19：总控 PRD 四态闭环（手动/活跃、未覆盖保持 active、最后一片全勾自动归档及并行重跑幂等、未闭环拦截）',
   },
   {

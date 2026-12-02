@@ -6,14 +6,16 @@
  * 以守住单文件 <= 800 行边界。
  */
 
-import { existsSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { existsSync, readdirSync } from 'node:fs'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { renderLosslessCriteriaTable } from './collab-render.mjs'
 import { extractCriteria } from './criteria-lock.mjs'
+import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { buildSliceGraph, extractClaimedCriteria } from './doc-slice-graph.mjs'
 import { posixPath, readTextSafe } from './git.mjs'
 import { TERMINAL_DOC_STATUSES } from './ledger.mjs'
+import { scanLines } from './markdown-scan.mjs'
 
 const PLAN_DOC_PATH_RE = /^docs\/(?:prd|specs|todo)\/.*\.md$/
 
@@ -242,4 +244,122 @@ export function renderCriteriaProgressTable(critList = [], opts = {}) {
     mode: 'progress',
     ...(opts && typeof opts === 'object' ? opts : {}),
   })
+}
+
+function listMdRecursive(dirAbs, rootAbs) {
+  const out = []
+  if (!existsSync(dirAbs)) return out
+  for (const entry of readdirSync(dirAbs, { withFileTypes: true })) {
+    const full = join(dirAbs, entry.name)
+    if (entry.isDirectory()) out.push(...listMdRecursive(full, rootAbs))
+    else if (entry.isFile() && entry.name.endsWith('.md')) out.push({ rel: posixPath(relative(rootAbs, full)), abs: full })
+  }
+  return out
+}
+
+function resolveRelDocTarget(repoRoot, fromAbs, rawTarget) {
+  if (!rawTarget || typeof rawTarget !== 'string') return null
+  const s = rawTarget.trim()
+  if (!s || /^(?:无|none|null)$/i.test(s)) return null
+  return posixPath(relative(repoRoot, resolve(dirname(fromAbs), s)))
+}
+
+function collectSpecEntries(repoRoot, subParts) {
+  return listMdRecursive(join(repoRoot, ...subParts), repoRoot).map((item) => {
+    const text = readTextSafe(item.abs) ?? ''
+    const fm = parseDocFrontmatter(text)
+    const status = String(fm.data?.status ?? '').toLowerCase()
+    return { ...item, text, fm, status }
+  })
+}
+
+/** 收集与总控 PRD 绑定的全部生效 SPEC 与已归档实施 SPEC 正文（剔除 superseded/dropped）。 */
+export function collectMasterPrdSpecTexts(repoRoot, prdRel, prdData = null) {
+  const normPrdRel = posixPath(prdRel)
+  const prdAbs = join(repoRoot, normPrdRel)
+  const prdLinkedSpec = resolveRelDocTarget(repoRoot, prdAbs, prdData?.related_spec)
+  const ignoredStatuses = new Set(['superseded', 'dropped'])
+  const texts = []
+  for (const [subParts, allowUnlinked] of [[['docs', 'specs'], true], [['docs', 'archive', 'specs'], false]]) {
+    for (const item of collectSpecEntries(repoRoot, subParts)) {
+      if (ignoredStatuses.has(item.status)) continue
+      const specPrd = resolveRelDocTarget(repoRoot, item.abs, item.fm.data?.related_prd)
+      if ((allowUnlinked && !specPrd) || specPrd === normPrdRel || (prdLinkedSpec && prdLinkedSpec === item.rel)) {
+        texts.push(item.text)
+      }
+    }
+  }
+  return texts
+}
+
+/** 1:N 总控 PRD 四态确定性闭环评估。 */
+export function evaluateMasterPrdClosureState(repoRoot, prdRel, { currentSpecRel = null, currentTodoRel = null, includeMasterPrd = false } = {}) {
+  const empty = {
+    applies: false, state: 'not-found', prdRel: prdRel ?? null, isMasterPrd: false,
+    archivePrd: false, shouldHold: false, blocked: false,
+    otherActiveSlices: [], uncoveredCriteria: [], uncheckedCriteria: [],
+  }
+  if (!prdRel) return empty
+  const normPrdRel = posixPath(prdRel).replace(/^\.\//, '')
+  const prdAbs = join(repoRoot, normPrdRel)
+  if (normPrdRel.startsWith('docs/archive/prd/') && existsSync(prdAbs)) {
+    return { ...empty, applies: true, state: 'already-archived', prdRel: normPrdRel, archivedPrdRel: normPrdRel, isMasterPrd: true, alreadyArchived: true }
+  }
+  if (!existsSync(prdAbs)) {
+    const archivedCandidate = `docs/archive/prd/${basename(normPrdRel)}`
+    if (existsSync(join(repoRoot, archivedCandidate))) {
+      return { ...empty, applies: true, state: 'already-archived', prdRel: normPrdRel, archivedPrdRel: archivedCandidate, isMasterPrd: true, alreadyArchived: true }
+    }
+    return { ...empty, prdRel: normPrdRel }
+  }
+
+  const normCurSpec = currentSpecRel ? posixPath(currentSpecRel).replace(/^\.\//, '') : null
+  const normCurTodo = currentTodoRel ? posixPath(currentTodoRel).replace(/^\.\//, '') : null
+  const prdRaw = readTextSafe(prdAbs) ?? ''
+  const fm = parseDocFrontmatter(prdRaw)
+  const archivePolicy = String(fm.data?.archive_policy ?? '').trim().toLowerCase()
+  const prdLinkedSpec = resolveRelDocTarget(repoRoot, prdAbs, fm.data?.related_spec)
+
+  const otherActiveSlices = []
+  for (const item of collectSpecEntries(repoRoot, ['docs', 'specs'])) {
+    if ((normCurSpec && item.rel === normCurSpec) || item.status === 'superseded' || item.status === 'dropped') continue
+    const linkedPrd = resolveRelDocTarget(repoRoot, item.abs, item.fm.data?.related_prd)
+    if (linkedPrd === normPrdRel || (prdLinkedSpec && prdLinkedSpec === item.rel)) otherActiveSlices.push(item.rel)
+  }
+  for (const item of collectSpecEntries(repoRoot, ['docs', 'todo'])) {
+    if ((normCurTodo && item.rel === normCurTodo) || ['done', 'archived', 'dropped'].includes(item.status)) continue
+    const linkedSpec = resolveRelDocTarget(repoRoot, item.abs, item.fm.data?.related_spec)
+    if (normCurSpec && linkedSpec === normCurSpec) continue
+    if (resolveRelDocTarget(repoRoot, item.abs, item.fm.data?.related_prd) === normPrdRel) otherActiveSlices.push(item.rel)
+  }
+  const archivedSiblings = collectSpecEntries(repoRoot, ['docs', 'archive', 'specs']).filter((item) => {
+    if (normCurSpec && item.rel === normCurSpec) return false
+    const linkedPrd = resolveRelDocTarget(repoRoot, item.abs, item.fm.data?.related_prd)
+    return linkedPrd === normPrdRel || Boolean(prdLinkedSpec && prdLinkedSpec === item.rel)
+  }).length
+
+  const prdCriteria = []
+  for (const info of scanLines(prdRaw.replace(/\r\n/g, '\n'))) {
+    if (info.inFence) continue
+    const m = /^- \[([ xX])\]\s+(C\d+)\b([^\n]*)/.exec(info.line)
+    if (m) prdCriteria.push({ id: m[2], checked: m[1].toLowerCase() === 'x', text: info.line.trim() })
+  }
+  const prdIds = [...new Set(prdCriteria.map((c) => c.id))]
+  const uncheckedCriteria = prdCriteria.filter((c) => !c.checked).map((c) => c.text)
+  const specTexts = collectMasterPrdSpecTexts(repoRoot, normPrdRel, fm.data)
+  const uncoveredCriteria = prdIds.filter((id) => !specTexts.some((txt) => new RegExp(`\\b${id}(?![0-9])`).test(txt)))
+  const isMasterPrd = fm.data?.multi_spec === true || archivePolicy === 'manual' || otherActiveSlices.length > 0
+    || archivedSiblings > 0 || ((fm.data?.related_spec == null) && prdIds.length > 0)
+
+  const base = { applies: true, prdRel: normPrdRel, isMasterPrd, archivePolicy: archivePolicy || null, otherActiveSlices, uncoveredCriteria, uncheckedCriteria }
+  if (!includeMasterPrd && (archivePolicy === 'manual' || otherActiveSlices.length > 0)) {
+    return { ...base, state: 'hold-manual-or-active', archivePrd: false, shouldHold: true, blocked: false }
+  }
+  if (!includeMasterPrd && uncoveredCriteria.length > 0) {
+    return { ...base, state: 'hold-staged', archivePrd: false, shouldHold: true, blocked: false }
+  }
+  if (uncheckedCriteria.length > 0) {
+    return { ...base, state: 'blocked-unclosed', code: 'BLOCKED_LAST_SLICE_MASTER_PRD_UNCLOSED', archivePrd: false, shouldHold: false, blocked: true }
+  }
+  return { ...base, state: 'ready-auto-close', archivePrd: true, shouldHold: false, blocked: false }
 }

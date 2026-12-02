@@ -56,7 +56,7 @@ node .agents/skills/dev-govern/scripts/govern-audit.mjs release-prep [--from <ta
 - **契约体积与无损归属**：`AGENTS.md` 仅受管区设 `24576` B 硬上限，手写超 `30720` B 无损保留并报 `info`（整理大文档禁删减业务条款，仅允许经人确认后无损外置指针）；同步校验反引号路径、默认分支与 `Dev Profile`。
 - **文档温差、死链与 Frontmatter**：查 80 次提交滞后（`docs.stale-vs-churn`）、活跃目录死链（`docs.dead-link`）、Mermaid `16/12`、`docs/TDD.md` 漂移及活跃规划 YAML Frontmatter 与互链。
 - **结构腐化与跨层边界**：拦截墓碑注释、压制标记、连续注释死代码、`>800`/`>1500` 行大文件与 `arch-rules:` 跨层违规。
-- **测试、CI 与功能地图对齐**：聚合多生态脚本与 CI 产出 `testInventory`（拦孤儿测试 `tests.orphan-suite`）；只读校验 `docs/feature-map.json` 拓扑无环与 `docs/architecture-map.html` SHA256 指纹漂移。
+- **测试、CI 与功能地图对齐**：聚合多生态脚本与 CI 产出 `testInventory`（拦孤儿测试 `tests.orphan-suite`）；只读校验 `docs/feature-map.json` 拓扑无环与引用有效性。
 - **Worktree 四态与清单卫生**：以 `<mainRoot>/.worktrees/` 为基准判 `merged`/`squash_or_rebase_merged`/`no_own_commits`/`unmerged` 四态；校验 `.pf-manifest.json`、明文凭据、`>1MB` 大文件与 macOS 杂项。
 
 ## 测试分层、控频与质量治理

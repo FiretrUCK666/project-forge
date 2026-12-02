@@ -17,8 +17,8 @@ export const INJECTIONS_COLLAB_LIFECYCLE = [
   {
     id: 'I_E1_2',
     what: 'issue-quality.mjs: 恢复 criteria.slice(0, 8) 静默截断第 9 条起验收标准',
-    file: 'kit/skills/lib/issue-quality.mjs',
-    alsoDropIn: ['.agents/skills/lib/issue-quality.mjs'],
+    file: 'kit/skills/lib/doc-snapshot.mjs',
+    alsoDropIn: ['.agents/skills/lib/doc-snapshot.mjs'],
     from: '    criteria: [...criteria],',
     to: '    criteria: criteria.slice(0, 8),',
     expect: '[E1-C2]',

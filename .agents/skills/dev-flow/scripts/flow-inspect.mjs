@@ -220,7 +220,7 @@ export async function handleStart(opts, roots) {
     { buildTargetRepoContext, findMatchingDocStrict, migrateUncommittedPlanDocs, resolveAndHydrateTaskContexts, resolvePreferredRemoteName, resolveStartBaseAndStack, syncTaskDocsSafe },
   ] = await Promise.all([
     import('./flow-start-helpers.mjs'), import('./flow-merge-claim.mjs'), import('./flow-lifecycle-hooks.mjs'),
-    import('../../lib/escalation.mjs'), import('../../lib/master-criteria-sync.mjs'), import('./worktree-deps.mjs'),
+    import('../../lib/escalation.mjs'), import('../../lib/master-criteria-sync.mjs'), import('../../lib/worktree-deps.mjs'),
     import('../../lib/docs.mjs'), import('../../lib/task-graph.mjs'), import('./flow-context.mjs'),
   ])
   const op = await detectInProgressGitOp(roots.mainRoot, { wtGitDir: resolveGitDirFast(roots.mainRoot), statusEntries: [] })

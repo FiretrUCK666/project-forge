@@ -27,6 +27,7 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep, withNextSteps } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { buildPlanHandoff, buildPlanReanchor, evaluatePlanNextState, isSandboxPlanContext } from '../../lib/plan-next.mjs'
@@ -59,7 +60,6 @@ import { approveSpec, clarifyDoc, initDoc, runCritiqueScopeSubcommand, runWithCl
 import {
   isValidPlanMode, normalizePlanMode, PLAN_MODES,
 } from '../../lib/pending-decisions.mjs'
-import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
 
 export { auditDoc, auditRepoDocs, listDocs, stripCritiqueMeta, triageTask }
 
@@ -125,8 +125,19 @@ function resolveCliPlanMode(raw) {
   throw err
 }
 
-function printHelp() {
-  process.stdout.write([
+const SUBCOMMANDS = subcommandNamesFor('doc-plan')
+
+export const DOC_PLAN_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'doc-plan',
+  scriptRel: 'kit/skills/dev-plan/scripts/doc-plan.mjs',
+  subcommands: SUBCOMMANDS,
+  booleanFlags: ['touches-contract', 'conflicts-tdd', 'doc-only', 'bugfix', 'force', 'approve', 'implemented', 'include-master-prd', 'no-prune', 'human-approved', 'worktree', 'in-place', 'multi-spec', 'handoff', 'plan-only', 'run-commands', 'reset', 'allow-open-draft', 'confirm', 'open-browser'],
+  valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'oob-ref', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
+  multiFlags: ['findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'remove-prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
+  aliases: { type: 'kind', owner: 'agent' },
+  flagPresets: { 'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true } },
+  usageHint: `doc-plan.mjs <${SUBCOMMANDS.join('|')}>`,
+  helpLines: [
     '用法：node .agents/skills/dev-plan/scripts/doc-plan.mjs <子命令> [选项]',
     '',
     '子命令：',
@@ -151,10 +162,12 @@ function printHelp() {
     '',
     '全局选项：',
     '  --out <file>       将标准输出以 UTF-8 无 BOM 原子写入文件（替代 stdout）',
-  ].join('\n') + '\n')
-}
+  ],
+})
 
-const SUBCOMMANDS = subcommandNamesFor('doc-plan')
+function printHelp() {
+  process.stdout.write(renderCommandHelp(DOC_PLAN_COMMAND_SPEC))
+}
 
 async function main(argv) {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') { printHelp(); return 0 }
@@ -174,15 +187,7 @@ async function main(argv) {
     const normalizedArgv = firstSub === 'archive'
       ? argv.map((a) => (a === '--drop' ? '--drop=true' : a))
       : argv
-    cli = parseStandardCli(normalizedArgv, {
-      subcommands: SUBCOMMANDS,
-      booleanFlags: ['touches-contract', 'conflicts-tdd', 'doc-only', 'bugfix', 'force', 'approve', 'implemented', 'include-master-prd', 'no-prune', 'human-approved', 'worktree', 'in-place', 'multi-spec', 'handoff', 'plan-only', 'run-commands', 'reset', 'allow-open-draft', 'confirm', 'open-browser'],
-      valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'oob-ref', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
-      multiFlags: ['findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'remove-prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
-      aliases: { type: 'kind', owner: 'agent' },
-      flagPresets: { 'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true } },
-      usageHint: `doc-plan.mjs <${SUBCOMMANDS.join('|')}>`,
-    })
+    cli = parseStandardCli(normalizedArgv, toParseStandardCliSchema(DOC_PLAN_COMMAND_SPEC))
   } catch (err) {
     process.stderr.write(`doc-plan 错误：${err.message}\n`)
     return 2
@@ -276,15 +281,10 @@ async function main(argv) {
       res.concurrencyRadar = projectConcurrencyRadar(mainRoot, {
         currentTaskId: res.taskId ?? opts.task ?? null, currentWorkRoot: res.writeRoot ?? repoRoot, currentFiles: opts.scope ?? [],
       })
-      if (sub === 'slice' && res.showUserNotice && res.visualBrief?.htmlUri) {
-        res.showUserNotice = formatShowUserNotice({ stage: 'slice', brief: res.visualBrief, title: opts.title })
-      }
       const initNextSteps = [{ skill: 'dev-plan', text: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${res.file}"` }]
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, initNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`已生成 ${res.kind.toUpperCase()}：${res.files.join(', ')}（Planned at: ${res.plannedAt}${res.worktreePath ? `, worktree=${res.worktreePath}` : ''}）\n`)
-        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
-        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         const radarLines = formatConcurrencyRadarLines(res.concurrencyRadar)
         if (radarLines.length > 0) process.stdout.write(`${radarLines.join('\n')}\n`)
         const briefLines = formatContextBriefLines(res.contextBrief)
@@ -312,11 +312,9 @@ async function main(argv) {
         taskId: resolveDocTaskId(clRoot, res.file, opts.task ?? null),
         issueNumber: resolveDocIssueNumber(clRoot, res.file, opts.issue ?? null),
       })
-      if (res.visualBrief?.htmlUri) res.showUserNotice = formatShowUserNotice({ stage: 'clarify', brief: res.visualBrief })
       if (cli.json) process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
       else {
         process.stdout.write(`已写入澄清记录到 ${res.file}：${res.entry}${res.addedCriterion ? `（新增 ${res.addedCriterion.id}）` : ''}\n`)
-        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
       }
       return 0
     }
@@ -414,7 +412,6 @@ async function main(argv) {
       const { root: auditRoot, file: auditTarget } = resolveDocWorkRoot(repoRoot, mainRoot, target)
       const res = auditDoc({ repoRoot: auditRoot, file: auditTarget })
       let auditNextSteps = []
-      let auditBrief = null
       if (res.ok) {
         const docText = readTextSafe(resolve(auditRoot, res.file)) ?? ''
         const fm = parseDocFrontmatter(docText)
@@ -423,10 +420,6 @@ async function main(argv) {
         const statusLow = String(fm.data?.status ?? '').toLowerCase()
         const isTerminalDoc = ['done', 'archived', 'superseded', 'dropped', 'implemented'].includes(statusLow)
           || posixPath(res.file).startsWith('docs/archive/')
-        if (!isTerminalDoc) {
-          const vb = await syncVisualBrief({ mainRoot, workRoot: auditRoot, stage: 'audit', file: res.file, taskId: opts.task ?? fm.data?.task_id ?? null })
-          if (vb?.ok && vb.summary) auditBrief = vb.summary
-        }
         const docAbs = resolve(auditRoot, res.file)
         const { entry: auditCritiqueEntry } = readPlanCritiqueEntrySync({
           repoRoot: auditRoot, mainRoot, gitDir: roots.gitDir, taskId: opts.task ?? fm.data?.task_id ?? null, fmData: fm.data, relDoc: res.file,
@@ -480,8 +473,7 @@ async function main(argv) {
           ]
         }
       }
-      const auditPayload = auditBrief ? { ...res, visualBrief: auditBrief } : res
-      if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(auditPayload, auditNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
+      if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, auditNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`文档审计（${res.file}，type=${res.docType}）：${res.ok ? '通过' : `失败（${res.errors.length} 项错误）`}\n`)
         for (const e of res.errors) process.stdout.write(`- [${e.code}] L${e.line}: ${e.message}\n  修法: ${e.fixHint}\n`)
@@ -516,15 +508,10 @@ async function main(argv) {
         actor: res.reviewer, summary: res.summary ?? '', taskId: opts.task ?? null,
         issueNumber: resolveDocIssueNumber(cpRoot, res.file, opts.issue ?? null),
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
-      const cpSync = await syncVisualBrief({ mainRoot, workRoot: cpRoot, stage: 'critique-pass', file: res.file, taskId: opts.task ?? null })
-      if (cpSync?.summary) res.visualBrief = cpSync.summary
-      if (cpSync?.showUserNotice) res.showUserNotice = cpSync.showUserNotice
       const passNext = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "${res.file}"`
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: passNext }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`Critique 通过记录已写入 ${res.file}（reviewer=${res.reviewer}, round=${res.round}, sha=${res.sha}）\n`)
-        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
-        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         printNextStep([{ skill: 'dev-plan', text: passNext }], { repoRoot: mainRoot })
       }
       return 0
@@ -548,14 +535,9 @@ async function main(argv) {
         summary: res.summary || res.findings?.[0] || '', taskId: opts.task ?? null,
         issueNumber: resolveDocIssueNumber(crRoot, res.file, opts.issue ?? null),
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
-      const crSync = await syncVisualBrief({ mainRoot, workRoot: crRoot, stage: 'critique-reject', file: res.file, taskId: opts.task ?? null })
-      if (crSync?.summary) res.visualBrief = crSync.summary
-      if (crSync?.showUserNotice) res.showUserNotice = crSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`${res.status}: ${res.file}（reviewer=${res.reviewer}, round=${res.round}, sha=${res.sha}）\n`)
-        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
-        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         if (res.stopLossTriggered) process.stderr.write(`STOP_LOSS_ESCALATE: ${res.stopLossPacket?.reasons?.join('; ') || '3-round plan stop-loss triggered'} (exit 4)\n`)
         printNextStep([{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot })
       }
@@ -580,13 +562,9 @@ async function main(argv) {
         taskId: resolveDocTaskId(ccRoot, res.file, opts.task ?? null),
         issueNumber: resolveDocIssueNumber(ccRoot, res.file, opts.issue ?? null),
       })
-      const ccSync = await syncVisualBrief({ mainRoot, workRoot: ccRoot, stage: 'critique-continue', file: res.file, taskId: opts.task ?? null })
-      if (ccSync?.summary) res.visualBrief = ccSync.summary
-      if (ccSync?.showUserNotice) res.showUserNotice = ccSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`${res.status}: ${res.file}（sha=${res.sha}, reason=${res.continued.reason}, unlockApprove=false）\n`)
-        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
         printNextStep([{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot })
       }
       return 0
@@ -609,13 +587,9 @@ async function main(argv) {
         taskId: resolveDocTaskId(coRoot, res.file, opts.task ?? null),
         issueNumber: resolveDocIssueNumber(coRoot, res.file, opts.issue ?? null),
       })
-      const coSync = await syncVisualBrief({ mainRoot, workRoot: coRoot, stage: 'critique-override', file: res.file, taskId: opts.task ?? null })
-      if (coSync?.summary) res.visualBrief = coSync.summary
-      if (coSync?.showUserNotice) res.showUserNotice = coSync.showUserNotice
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`${res.status}: ${res.file}（sha=${res.sha}, reason=${res.override.reason}）\n`)
-        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
         printNextStep([{ skill: 'dev-plan', text: res.nextStep }], { repoRoot: mainRoot })
       }
       return 0
@@ -667,23 +641,10 @@ async function main(argv) {
               : `规划已批准，移交 dev-flow 启动隔离工作区【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：${startHint}`,
           }]
         : []
-      const isCase3Or4Approve = docKindLow !== 'tdd' && (docKindLow === 'spec' || docKindLow === 'prd' || docKindLow === 'todo' || isSpecDoc)
-      const approveSync = await syncVisualBrief({
-        mainRoot,
-        workRoot: appRoot,
-        stage: 'approve',
-        file: res.file,
-        taskId: taskKey ?? null,
-        createIfMissing: isCase3Or4Approve,
-      })
-      if (approveSync?.summary) res.visualBrief = approveSync.summary
-      res.showUserNotice = approveSync?.showUserNotice ?? null
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, approveNext, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`文档已切换为 ${res.status}：${res.file}（原状态：${res.previousStatus}）\n`)
         if (res.activatedTodos?.length > 0) process.stdout.write(`已联动激活配套 Todo：${res.activatedTodos.join(', ')}\n`)
-        if (res.showUserNotice) emitShowUserNotice(res.showUserNotice, { json: false })
-        else if (res.visualBrief?.htmlUri) process.stdout.write(`- Living Visual Brief (${res.visualBrief.confirmedState}): ${res.visualBrief.htmlUri}\n`)
         if (res.warning) process.stdout.write(`提示：${res.warning}\n`)
         if (approveNext.length > 0) printNextStep(approveNext, { repoRoot: mainRoot })
       }

@@ -15,7 +15,7 @@ import { assertSubmitOwnership, checkLifecyclePreconditions, runPreVerifyEditGat
 import { handleClaim } from '../../kit/skills/dev-flow/scripts/flow-merge.mjs'
 import { handleNext } from '../../kit/skills/dev-flow/scripts/flow-next.mjs'
 import { handleSync } from '../../kit/skills/dev-flow/scripts/flow-sync.mjs'
-import { unmountSharedDeps } from '../../kit/skills/dev-flow/scripts/worktree-deps.mjs'
+import { unmountSharedDeps } from '../../kit/skills/lib/worktree-deps.mjs'
 import { auditRepoDocs } from '../../kit/skills/dev-plan/scripts/doc-audit.mjs'
 import { runCli as runReviewPackCli } from '../../kit/skills/dev-review/scripts/review-pack.mjs'
 import { buildIntakeDecisionComments, buildMergeComments } from '../../kit/skills/lib/doc-comments.mjs'

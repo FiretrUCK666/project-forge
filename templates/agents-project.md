@@ -56,7 +56,7 @@ do-not-edit: {{PROFILE_DO_NOT_EDIT}}
 ## 上下文阅读护栏
 
 - **按序定位**：`AGENTS.md` -> `docs/TDD.md`（若存在）-> {{SUBDIR_AGENTS_POINTER}} -> `doc-locate.mjs`/`repo-map.mjs` -> `flow.mjs inspect`。
-- **演进跳读**：`docs/TDD.md`（若存在）按节跳读；`docs/feature-map.json`（若存在）按切片查并派生 `docs/architecture-map.html`（`no-architecture-html` 可豁免）。
+- **演进跳读**：`docs/TDD.md`（若存在）按节跳读；`docs/feature-map.json`（若存在）按切片查。
 - **默认不读**：`docs/archive/`、`node_modules/`、`dist/`、`build/`、`.worktrees/`、锁文件与构建缓存（`do-not-edit` 仅禁手改归档）。
 <!-- project-forge: end 上下文阅读护栏 -->
 <!-- project-forge: if has-exploration-strategy -->

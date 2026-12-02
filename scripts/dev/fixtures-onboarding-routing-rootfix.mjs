@@ -375,7 +375,7 @@ export function registerOnboardingRoutingRootfixCases(cases) {
     }
   }])
 
-  cases.push(['[E10B-C7] finalize 架构图零误污：纯文档不重渲，源码或 feature-map 变更正常重渲', async () => {
+  cases.push(['[E10B-C7] finalize 架构图零误污：文档与源码变更均不改写仓内 architecture-map.html', async () => {
     const sentinelHtml = '<!-- sentinel-arch-map --><html><body>UNCHANGED</body></html>\n'
     const featureMap = JSON.stringify({
       schemaVersion: 2,
@@ -406,13 +406,13 @@ export function registerOnboardingRoutingRootfixCases(cases) {
         return '仅改 README.md 时 finalize 误重渲了 docs/architecture-map.html'
       }
 
-      // 反面：修改 src/app.mjs 后 finalize 必须重渲更新 docs/architecture-map.html
+      // 修改 src/app.mjs 后 finalize 同样不应写回仓内 docs/architecture-map.html（改为仓外按需渲染）
       writeFileSync(join(wt1, 'src/app.mjs'), 'export const app = 2\n', 'utf8')
       gitCommitFast(wt1, 'feat: update app')
-      const f2 = await runAbsAsync(FLOW_SCRIPT, ['finalize', '--task', 'c7-doc', '--skip-govern', '--reason', '测试聚焦 finalize 源码变更重渲架构图，跳过全仓治理巡检', '--no-tdd', '--json'], { cwd: wt1 })
+      const f2 = await runAbsAsync(FLOW_SCRIPT, ['finalize', '--task', 'c7-doc', '--skip-govern', '--reason', '测试聚焦 finalize 源码变更不写回仓内架构图，跳过全仓治理巡检', '--no-tdd', '--json'], { cwd: wt1 })
       if (f2.status !== 0) return `c7-doc 源码改动 finalize 失败：${f2.stderr}`
-      if (readFileSync(join(wt1, 'docs/architecture-map.html'), 'utf8').replace(/\r\n/g, '\n') === beforeHtml) {
-        return '修改 src/app.mjs 后 finalize 未重渲 docs/architecture-map.html'
+      if (readFileSync(join(wt1, 'docs/architecture-map.html'), 'utf8').replace(/\r\n/g, '\n') !== beforeHtml) {
+        return '修改 src/app.mjs 后 finalize 不应改写仓内 docs/architecture-map.html'
       }
       return true
     } finally {

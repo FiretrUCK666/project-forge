@@ -17,7 +17,7 @@ import {
 } from '../../kit/skills/lib/doc-comments.mjs'
 import { EXIT, blockedExitOf } from '../../kit/skills/lib/exit-codes.mjs'
 import { parseBodyRelations } from '../../kit/skills/lib/github-parse.mjs'
-import { extractPlanDocContext, validateIssueBodyQuality } from '../../kit/skills/lib/issue-quality.mjs'
+import { extractPlanDocContext, validateIssueBodyQuality } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { hydrateIssueBody } from '../../kit/skills/lib/issue-template-hydrate.mjs'
 import { assertWellFormedMarkdownBody } from '../../kit/skills/lib/markdown-scan.mjs'
 import {
@@ -447,7 +447,7 @@ export function registerCollabProseUnfurlCases(cases) {
       }, { noTemplate: true })
       if (/Case\s+2\s*\|/i.test(rawIss)) return `hydrateIssueBody 仍输出 Case N | 键值串：\n${rawIss}`
       const q = validateIssueBodyQuality(rawIss, { repoRoot: dir })
-      if (!q.checks.impact) return `hydrateIssueBody 省略首行后影响面丢失严重度承载：\n${rawIss}`
+      if (!q.ok || !rawIss.includes('严重度：high')) return `hydrateIssueBody 省略首行后影响面丢失严重度承载：\n${rawIss}`
       return true
     } finally {
       rmTree(dir)
@@ -564,7 +564,7 @@ export function registerCollabProseUnfurlCases(cases) {
       'kit/skills/lib/pr-template-hydrate.mjs',
       'kit/skills/lib/collab-sync.mjs',
       'kit/skills/lib/issue-template-hydrate.mjs',
-      'kit/skills/lib/issue-quality.mjs',
+      'kit/skills/lib/doc-snapshot.mjs',
       'kit/skills/lib/doc-comments.mjs',
       'kit/skills/lib/review-comment-render.mjs',
       'kit/skills/dev-flow/scripts/flow.mjs',

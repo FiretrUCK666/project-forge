@@ -503,8 +503,9 @@ export function accountActiveDocs(repoRoot, options = {}) {
   const registeredAuthority = [...registeredMap.values()].sort((a, b) => a.path.localeCompare(b.path))
   const transientOrArchived = [...transientSet].sort().map((path) => ({ path, kind: 'transient' }))
   const explicitNonGoverned = [...explicitNonGovSet].sort().map((path) => ({ path, kind: 'non-governed' }))
+  const managedDocScopeRe = /^(?:(?:docs|references)\/|[^/]+$)/i
   const unaccounted = [...fileSet]
-    .filter((rel) => MD_EXT_RE.test(rel) && !entrySet.has(rel) && !transientSet.has(rel) && !explicitNonGovSet.has(rel) && !registeredMap.has(rel))
+    .filter((rel) => MD_EXT_RE.test(rel) && managedDocScopeRe.test(rel) && !entrySet.has(rel) && !transientSet.has(rel) && !explicitNonGovSet.has(rel) && !registeredMap.has(rel))
     .sort()
     .map((path) => ({ path, kind: 'unaccounted-doc', stem: normalizeAuthorityStem(path) }))
 

@@ -14,11 +14,12 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, symlinkSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 
-import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
-import { packageRequiresNodeModules } from '../../lib/evidence-substance.mjs'
-import { canonicalPath, isInsideDir, isMainModule, posixPath, readJsonSafe, samePath, sha256Text } from '../../lib/git.mjs'
-import { isPathInGitIndexFast } from '../../lib/git-fast.mjs'
-import { listTaskLedgers, readTaskLedger, recordMountedDepsInLedger, sanitizeTaskId, updateTaskLedgerSync } from '../../lib/ledger.mjs'
+import { flushAndExit, parseStandardCli, printNextStep } from './cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from './command-spec.mjs'
+import { packageRequiresNodeModules } from './evidence-substance.mjs'
+import { canonicalPath, isInsideDir, isMainModule, posixPath, readJsonSafe, samePath, sha256Text } from './git.mjs'
+import { isPathInGitIndexFast } from './git-fast.mjs'
+import { listTaskLedgers, readTaskLedger, recordMountedDepsInLedger, sanitizeTaskId, updateTaskLedgerSync } from './ledger.mjs'
 import {
   buildWorktreeMountHints,
   CLASS_S_EXTRA_SPECS,
@@ -43,7 +44,7 @@ import {
   statSafe,
   unlinkLinkSafe,
   unregisterWorktreeFromPoolRefs,
-} from '../../lib/worktree-dep-pool.mjs'
+} from './worktree-dep-pool.mjs'
 
 export { buildWorktreeMountHints, detachWorktreeUnit, gcUnusedDepPools, reconcileWorktreeDeps }
 
@@ -443,9 +444,16 @@ export function unmountSharedDeps(mainRoot, wtRoot, opts = {}) {
   return { ok: blocked.length === 0, unmounted, unmountedInternal, skipped, blocked, truncated: Boolean(scan.truncated), scanned: { outbound: scan.outbound.length, internal: scan.internal.length, broken: scan.broken.length } }
 }
 
-function printHelp() {
-  process.stdout.write([
-    '用法：node .agents/skills/dev-flow/scripts/worktree-deps.mjs <mount|unmount|scan|status|detach|reconcile> --main <主仓> --worktree <工作树> [选项]',
+export const WORKTREE_DEPS_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'worktree-deps',
+  scriptRel: 'kit/skills/lib/worktree-deps.mjs',
+  subcommands: ['mount', 'unmount', 'scan', 'status', 'detach', 'reconcile'],
+  valueFlags: ['main', 'worktree', 'task', 'unit'],
+  multiFlags: ['allow-outbound'],
+  booleanFlags: ['strict'],
+  usageHint: 'worktree-deps.mjs <mount|unmount|scan|status|detach|reconcile> --main <dir> --worktree <dir>',
+  helpLines: [
+    '用法：node .agents/skills/lib/worktree-deps.mjs <mount|unmount|scan|status|detach|reconcile> --main <主仓> --worktree <工作树> [选项]',
     '',
     '  mount      按 Class R/S/I 三类策略安全挂载依赖（Class S 落仓外只读 dep-pool）',
     '  unmount    全深度扫出外链并逐个解绑（清场重挂默认档；删 worktree 请加 --strict）',
@@ -462,20 +470,18 @@ function printHelp() {
     '  --allow-outbound <path>   显式放行待解绑外链（可重复）',
     '  --strict                  删 worktree 前的严格外链校验档',
     '  --json                    输出结构化 JSON',
-  ].join('\n') + '\n')
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(WORKTREE_DEPS_COMMAND_SPEC))
 }
 
 function main(argv) {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') { printHelp(); return 0 }
   let cli
   try {
-    cli = parseStandardCli(argv, {
-      subcommands: ['mount', 'unmount', 'scan', 'status', 'detach', 'reconcile'],
-      valueFlags: ['main', 'worktree', 'task', 'unit'],
-      multiFlags: ['allow-outbound'],
-      booleanFlags: ['strict'],
-      usageHint: 'worktree-deps.mjs <mount|unmount|scan|status|detach|reconcile> --main <dir> --worktree <dir>',
-    })
+    cli = parseStandardCli(argv, toParseStandardCliSchema(WORKTREE_DEPS_COMMAND_SPEC))
   } catch (err) {
     process.stderr.write(`${err.message}\n`)
     return 2

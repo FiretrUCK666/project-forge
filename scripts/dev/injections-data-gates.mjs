@@ -301,7 +301,7 @@ export const INJECTIONS_GATES = [
   {
     id: 'I140',
     what: 'doc-substantive 放行核心节占位桩且绕过裸占位拦截',
-    file: 'kit/skills/lib/doc-substantive.mjs',
+    file: 'kit/skills/lib/doc-snapshot.mjs',
     from: '  if (EXACT_STUB_RE.test(stripped)) return true',
     to: '  if (false) return true',
     expect: '核心实质性与跨轮退化拦截',
@@ -317,9 +317,10 @@ export const INJECTIONS_GATES = [
   {
     id: 'I142',
     what: 'collectMasterPrdSpecTexts 停止扫描 docs/archive/specs/（已归档切片不再覆盖总控 PRD 条目）',
-    file: 'kit/skills/lib/doc-substantive.mjs',
-    from: "  for (const item of listMdRecursive(join(repoRoot, 'docs', 'archive', 'specs'), repoRoot)) {",
-    to: '  for (const item of []) {',
+    file: 'kit/skills/lib/master-criteria-sync.mjs',
+    alsoDropIn: ['.agents/skills/lib/master-criteria-sync.mjs'],
+    from: "  for (const [subParts, allowUnlinked] of [[['docs', 'specs'], true], [['docs', 'archive', 'specs'], false]]) {",
+    to: "  for (const [subParts, allowUnlinked] of [[['docs', 'specs'], true]]) {",
     expect: 'checkMasterPrdCoverage 扫描已归档关联 SPEC',
   },
   {
@@ -333,7 +334,7 @@ export const INJECTIONS_GATES = [
   {
     id: 'I144',
     what: 'scanOutboundLinks 深度上限越界时静默 return（超出即当没看见、继续删穿深层外链）',
-    file: 'kit/skills/dev-flow/scripts/worktree-deps.mjs',
+    file: 'kit/skills/lib/worktree-deps.mjs',
     from: [
       '    if (depth > MAX_SCAN_DEPTH) {',
       '      truncated = true',

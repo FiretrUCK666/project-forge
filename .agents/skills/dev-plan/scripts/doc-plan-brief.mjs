@@ -22,10 +22,7 @@ import {
   sanitizeBriefKey,
   upsertVisualBrief,
 } from '../../lib/visual-brief.mjs'
-import { hasSubstantiveBriefContent } from '../../lib/visual-brief-store.mjs'
-import { emitShowUserNotice, formatShowUserNotice, syncVisualBrief } from '../../lib/visual-brief.mjs'
 import { triageTask } from './doc-audit.mjs'
-import { shouldAutoTriggerBrief } from './triage-rules.mjs'
 
 function openInBrowser(uri) {
   try {
@@ -58,19 +55,6 @@ export async function handleNoteSubcommand({ opts, cli, repoRoot, mainRoot }) {
     else process.stdout.write(`${out.message}\n`)
     return 0
   }
-  const candTopicId = normalizeTopicId(opts.topic || topicMatch.matchedKey || 'default')
-  const prevTopic = prevSess?.topics?.[candTopicId] ?? null
-  const hasPriorNoteContent = Boolean(
-    prevTopic && !prevTopic.consumedByTaskId && (
-      Object.keys(prevTopic.facts ?? {}).length > 0
-      || (prevTopic.decisions?.length ?? 0) > 0
-      || (prevTopic.deadEnds?.length ?? 0) > 0
-      || (prevTopic.nonGoals?.length ?? 0) > 0
-      || (prevTopic.anchors?.length ?? 0) > 0
-      || (prevTopic.open?.length ?? 0) > 0
-    ),
-  )
-  const hadPriorTurn = Boolean(prevTopic && !prevTopic.consumedByTaskId && prevTopic.updatedAt && (hasPriorNoteContent || !prevTopic.triage))
 
   const noteRes = appendPreInitNote(mainRoot, {
     topic: opts.topic ?? (topicMatch.matchedKey ?? null),
@@ -85,43 +69,11 @@ export async function handleNoteSubcommand({ opts, cli, repoRoot, mainRoot }) {
     openQuestions: opts.open ?? [],
   })
 
-  // 统一经 shouldAutoTriggerBrief 判定：Case 4/one-way/原型/已有关联或多轮讨论自动触发，局部可逆单轮零开销
-  const topicTriage = noteRes.topicState?.triage
-  const exactTopicCase = (topicTriage && topicTriage.topic === noteRes.topicId) ? Number(topicTriage.caseType ?? 0) : 0
-  const shouldTriggerBrief = shouldAutoTriggerBrief({
-    caseType: exactTopicCase || Number(topicTriage?.caseType ?? 0),
-    doorType: topicTriage?.doorType ?? 'two-way',
-    prdRequired: Boolean(topicTriage?.prdRequired),
-    summary: [opts.topic, opts.decision, ...(opts.open ?? [])].filter(Boolean).join(' '),
-    hasPrototype: false,
-    isMultiTurnNote: hadPriorTurn,
-    hasExistingBrief: Boolean(noteRes.topicState?.briefKey),
-    exactTopicCase,
-  })
-  let visualBrief = null
-  if (shouldTriggerBrief) {
-    const briefRes = await syncVisualBrief({
-      mainRoot,
-      workRoot: repoRoot,
-      stage: 'note',
-      briefKey: noteRes.topicState?.briefKey ?? noteRes.topicId,
-      kind: 'topic',
-      topicId: noteRes.topicId,
-      title: noteRes.preInit?.topic ?? noteRes.topicId,
-      nonGoals: noteRes.preInit?.nonGoals ?? [],
-      decisions: noteRes.preInit?.decisions ?? [],
-      openQuestions: noteRes.preInit?.openQuestions ?? [],
-      createIfMissing: true,
-    })
-    if (briefRes?.ok && briefRes.summary) visualBrief = briefRes.summary
-  }
-
-  const out = visualBrief ? { ok: true, ...noteRes, visualBrief } : { ok: true, ...noteRes }
+  const out = { ok: true, ...noteRes }
   if (cli.json) {
     process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
   } else {
     process.stdout.write(`已写入 Working Brief（topic=${noteRes.topicId}, ${noteRes.byteSize} B）：facts=${Object.keys(noteRes.preInit.facts ?? {}).length}, decisions=${noteRes.preInit.decisions.length}, deadEnds=${(noteRes.preInit.deadEnds ?? []).length}, nonGoals=${noteRes.preInit.nonGoals.length}, anchors=${noteRes.preInit.anchors.length}, open=${(noteRes.preInit.unresolvedOpen ?? noteRes.preInit.openQuestions).length}\n`)
-    if (visualBrief) process.stdout.write(`Living Visual Brief (${visualBrief.confirmedState}): ${visualBrief.htmlUri}\n`)
   }
   return 0
 }
@@ -200,48 +152,6 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
     })
   } catch { /* non-fatal on non-writable root */ }
 
-  // 统一经 shouldAutoTriggerBrief 按需触发仓外 Living Visual Brief；局部可逆默认零 Brief 开销
-  if (shouldAutoTriggerBrief({
-    caseType: result.caseType,
-    doorType: result.doorType,
-    prdRequired: result.prdRequired,
-    summary,
-    hasExistingBrief: Boolean(noteRes?.topicState?.briefKey),
-  })) {
-    try {
-      const briefTopic = opts.topic ? normalizeTopicId(opts.topic) : (noteRes?.topicId ?? null)
-      const briefKey = briefTopic || sanitizeBriefKey(summary.slice(0, 48))
-      const matchedFeatIds = (result.contextBrief?.featureMap?.matchedFeatures ?? []).map((f) => f.id).filter(Boolean)
-      const derivedDomains = [...new Set(triagePaths.map((p) => {
-        const clean = String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
-        const parts = clean.split('/').filter(Boolean)
-        if (parts.length === 0) return null
-        if (parts.length >= 2 && /^(?:packages|apps|services|crates|modules|libs)$/.test(parts[0])) return `${parts[0]}/${parts[1]}`
-        if (parts.length >= 3 && parts[0] === 'kit' && parts[1] === 'skills') return `kit/skills/${parts[2]}`
-        return parts[0]
-      }).filter(Boolean))]
-      const goals = summary ? [summary.slice(0, 240)] : []
-      const briefRes = upsertVisualBrief(mainRoot, {
-        workRoot: repoRoot,
-        briefKey,
-        kind: 'topic',
-        topicId: briefTopic,
-        title: summary.slice(0, 120),
-        verdict: `Case ${result.caseType} (${result.doorType}, ${result.planMode})`,
-        goals,
-        affectedDomains: derivedDomains,
-        affectedFeatures: matchedFeatIds,
-        nonGoals: noteRes?.preInit?.nonGoals ?? [],
-        decisions: noteRes?.preInit?.decisions ?? [],
-        openQuestions: noteRes?.preInit?.openQuestions ?? [],
-      })
-      result.visualBrief = briefRes.summary
-      if (hasSubstantiveBriefContent(briefRes.sidecar)) {
-        result.showUserNotice = formatShowUserNotice({ stage: 'triage', brief: briefRes.summary, title: summary.slice(0, 120) })
-      }
-    } catch { /* non-fatal on non-writable root */ }
-  }
-
   const steps = result.caseType === 5
     ? [{ skill: 'dev-plan', text: '已阻断直接拆解！先更新 docs/TDD.md 并经独立确认后再拆解：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind tdd --slug tdd --title "<项目名>"' }]
     : result.recommendedEntry === 'plan-first'
@@ -272,11 +182,6 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
     process.stdout.write(`- Red-Green 回归测试: ${result.redGreenRequired ? '强制' : '不需要'} | 独立审查: ${result.needsReview ? '需要' : '低风险免除'}\n`)
     for (const w of result.coupledSyncWarnings ?? []) {
       process.stdout.write(`  * 联动提醒: 触及 ${w.touchedTriggers.join(', ')} -> 检查同步 ${w.expectedCompanions.join(', ')}\n`)
-    }
-    if (result.showUserNotice) {
-      emitShowUserNotice(result.showUserNotice, { json: false })
-    } else if (result.visualBrief) {
-      process.stdout.write(`- Living Visual Brief (${result.visualBrief.confirmedState}): ${result.visualBrief.htmlUri}\n`)
     }
     const radarLines = formatConcurrencyRadarLines(result.concurrencyRadar)
     if (radarLines.length > 0) process.stdout.write(`${radarLines.join('\n')}\n`)
@@ -312,10 +217,11 @@ function parseBriefFeatureSpecs(rawAffected, rawAdded, rawRemoved) {
       featureChanges[id] = { state: 'modified', note: body }
     }
   }
+  const validFeatureId = (id) => /^[a-z0-9][a-z0-9._-]{0,79}$/i.test(id) && !id.includes('..')
   const addedFeatures = []
   for (const raw of rawAdded) {
     const parts = String(raw ?? '').split('|').map((x) => x.trim())
-    if (parts.length < 4 || !parts[0] || !parts[1] || !parts[2]) {
+    if (parts.length < 4 || !parts[0] || !parts[1] || !parts[2] || !validFeatureId(parts[0])) {
       throw Object.assign(new Error(`INVALID_FEATURE_CHANGE: --add-feature 须为 "id|domain|title|summary[|dependsOnCsv]"，收到："${raw}"`), { code: 'INVALID_FEATURE_CHANGE', exitCode: EXIT.USAGE })
     }
     addedFeatures.push({
@@ -326,7 +232,7 @@ function parseBriefFeatureSpecs(rawAffected, rawAdded, rawRemoved) {
   const removedFeatures = []
   for (const raw of rawRemoved) {
     const parts = String(raw ?? '').split('|').map((x) => x.trim())
-    if (parts.length < 2 || !parts[0] || !parts[1]) {
+    if (parts.length < 2 || !parts[0] || !parts[1] || !validFeatureId(parts[0])) {
       throw Object.assign(new Error(`INVALID_FEATURE_CHANGE: --remove-feature 须为 "id|reason[|replacementId]"，收到："${raw}"`), { code: 'INVALID_FEATURE_CHANGE', exitCode: EXIT.USAGE })
     }
     removedFeatures.push({ id: parts[0], reason: parts[1], ...(parts[2] ? { replacementId: parts[2] } : {}) })

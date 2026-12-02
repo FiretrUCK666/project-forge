@@ -20,7 +20,7 @@ import { auditDoc, auditRepoDocs, runCli as runDocPlanCli } from '../../kit/skil
 import { parseAcceptanceCriteria } from '../../kit/skills/dev-review/scripts/review-gates.mjs'
 import { handleRecord as handleReviewRecord } from '../../kit/skills/dev-review/scripts/review-ledger.mjs'
 import { runCli as runReviewPackCli } from '../../kit/skills/dev-review/scripts/review-pack.mjs'
-import { evaluateMasterPrdClosureState } from '../../kit/skills/lib/doc-substantive.mjs'
+import { evaluateMasterPrdClosureState } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { parseDocFrontmatter, syncDocsLifecycle } from '../../kit/skills/lib/docs.mjs'
 import {
   buildEscalationIssuePayload, classifyEscalationTier, escalateToBackend, formatWorkTitle, workTypePrefix,

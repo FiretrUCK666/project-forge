@@ -21,7 +21,7 @@ export function registerWaveAStabilityCases(cases) {
       packageRequiresNodeModules,
     } = await import('../../kit/skills/lib/evidence-substance.mjs')
     const { runCommandList } = await import('../../kit/skills/dev-review/scripts/review-empirical-state.mjs')
-    const { compareLockfiles, mountSharedDeps } = await import('../../kit/skills/dev-flow/scripts/worktree-deps.mjs')
+    const { compareLockfiles, mountSharedDeps } = await import('../../kit/skills/lib/worktree-deps.mjs')
 
     const zeroDir = tmpProject({
       'package.json': JSON.stringify({ name: 'zero-dep-pkg', version: '1.0.0', scripts: { test: 'node --test' }, dependencies: {}, devDependencies: {} }),
@@ -724,22 +724,22 @@ export function registerWaveAStabilityCases(cases) {
     const { INJECTIONS } = await import('./injections-data.mjs')
     const { evaluateKitSkillBudget } = await import('./preflight.mjs')
 
-    if (VERBATIM_INJECTION_RATCHET_MAX !== 671) {
-      return `VERBATIM_INJECTION_RATCHET_MAX 应锁定实盘 671，实为 ${VERBATIM_INJECTION_RATCHET_MAX}`
+    if (VERBATIM_INJECTION_RATCHET_MAX !== 628 || VERBATIM_INJECTION_RATCHET_MAX > 671) {
+      return `VERBATIM_INJECTION_RATCHET_MAX 应锁定实盘 628（<= 671），实为 ${VERBATIM_INJECTION_RATCHET_MAX}`
     }
     if (typeof evaluateVerbatimInjectionRatchet !== 'function') {
       return 'verify-injections.mjs 缺少 evaluateVerbatimInjectionRatchet 导出'
     }
     const baseRes = evaluateVerbatimInjectionRatchet(INJECTIONS)
-    if (!baseRes.ok || baseRes.verbatimCount !== 671) {
-      return `实盘 671 条基线棘轮校验失败：${JSON.stringify(baseRes)}`
+    if (!baseRes.ok || baseRes.verbatimCount !== 628) {
+      return `实盘 628 条基线棘轮校验失败：${JSON.stringify(baseRes)}`
     }
     const overRes = evaluateVerbatimInjectionRatchet([...INJECTIONS, { id: 'I_SYNTHETIC', file: 'x.mjs', from: 'a', to: 'b', expect: 'x' }])
     if (overRes.ok || overRes.excess !== 1) {
-      return `新增第 672 条逐字注入未被棘轮硬阻断：${JSON.stringify(overRes)}`
+      return `新增第 629 条逐字注入未被棘轮硬阻断：${JSON.stringify(overRes)}`
     }
-    const lowerRes = evaluateVerbatimInjectionRatchet(INJECTIONS.slice(0, 670))
-    if (!lowerRes.ok || lowerRes.verbatimCount !== 670) {
+    const lowerRes = evaluateVerbatimInjectionRatchet(INJECTIONS.slice(0, 627))
+    if (!lowerRes.ok || lowerRes.verbatimCount !== 627) {
       return `注销旧逐字注入条目（下降）应允许通过：${JSON.stringify(lowerRes)}`
     }
 

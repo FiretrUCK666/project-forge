@@ -200,13 +200,12 @@ export {
   checkDocRegression,
   evaluateMasterPrdClosureState,
   extractDocSnapshot,
-  extractTechAnchors,
   isStubValue,
   parseCritiqueAnchors,
   readGitHeadFileSync,
   resolveBaselineSnapshotSync,
   VAGUE_FLUFF_RE,
-} from '../../kit/skills/lib/doc-substantive.mjs'
+} from '../../kit/skills/lib/doc-snapshot.mjs'
 
 export {
   buildInspectNextSteps,
@@ -439,7 +438,7 @@ export {
   extractPlanDocContext,
   extractPlanDocRefsFromText,
   validateIssueBodyQuality,
-} from '../../kit/skills/lib/issue-quality.mjs'
+} from '../../kit/skills/lib/doc-snapshot.mjs'
 
 export {
   MUTABILITY,

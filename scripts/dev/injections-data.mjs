@@ -40,11 +40,11 @@ for (const file of dataFiles) {
 export const INJECTIONS = collected
 
 /**
- * 逐字源码替换注入（`from -> to`）数量只降不增棘轮上限（锁定实盘基线 671）。
+ * 逐字源码替换注入（`from -> to`）数量只降不增棘轮上限（锁定实盘基线 628）。
  * 换轨注销规则：禁止新增任何 `from -> to` 逐字替换注入；当后续波次删除或合源旧实现并补齐等价契约测试时，
  * 须在同 PR 同步注销对应旧 `injections-data-*.mjs` 条目并同步下调本上限。
  */
-export const VERBATIM_INJECTION_RATCHET_MAX = 671
+export const VERBATIM_INJECTION_RATCHET_MAX = 628
 
 /** 校验逐字 `from -> to` 源码替换注入条目数不超过只降不增棘轮上限。 */
 export function evaluateVerbatimInjectionRatchet(injections = INJECTIONS, maxAllowed = VERBATIM_INJECTION_RATCHET_MAX) {

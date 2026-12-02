@@ -17,7 +17,7 @@ import {
 } from '../../kit/skills/lib/doc-comments.mjs'
 import { formatArtifactEvidenceLines } from '../../kit/skills/lib/empirical-artifacts.mjs'
 import { createGitHubClient } from '../../kit/skills/lib/github-client.mjs'
-import { extractPlanDocContext } from '../../kit/skills/lib/issue-quality.mjs'
+import { extractPlanDocContext } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { hydrateIssueBody, normalizeEscapedNewlines } from '../../kit/skills/lib/issue-template-hydrate.mjs'
 import { createDefaultLedger, createExploredEvidence, readTaskLedger, updateTaskLedger } from '../../kit/skills/lib/ledger.mjs'
 import { claimLocalIssue, createLocalIssue, getLocalIssue, releaseLocalIssue } from '../../kit/skills/lib/local-issues.mjs'

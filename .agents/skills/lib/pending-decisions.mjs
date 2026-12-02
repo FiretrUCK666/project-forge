@@ -186,18 +186,6 @@ export function analyzePendingDecisions(text) {
     }
   }
 
-  for (let i = 0; i < scanned.length; i += 1) {
-    if (scanned[i].inFence || coveredLines.has(i)) continue
-    const trimmed = lines[i].trim()
-    if (!trimmed || /^\s*(?:>|<!--)/.test(trimmed) || /^---+$/.test(trimmed)) continue
-    if (DECIDED_RE.test(trimmed) && !INLINE_UNRESOLVED_RE.test(trimmed)) continue
-    if (INLINE_UNRESOLVED_RE.test(trimmed)) {
-      found = true
-      total += 1
-      unresolved.push({ line: i + 1, text: trimmed.slice(0, 120) })
-    }
-  }
-
   return { found, total, unresolved }
 }
 

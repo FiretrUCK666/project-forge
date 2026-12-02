@@ -10,14 +10,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { EXIT } from '../../kit/skills/lib/exit-codes.mjs'
-import { ARCHITECTURE_MAP_REL, renderArchitectureMapFromRepo } from '../../kit/skills/lib/architecture-map.mjs'
 import { resolveRepoRoots } from '../../kit/skills/lib/git.mjs'
 import { readSignalsJsonl, resolveGovernStateDir } from '../../kit/skills/lib/signals.mjs'
 import {
   determineWorkflowPolicy, readVerificationEvidence, validateVerificationEvidence,
 } from '../../kit/skills/lib/workflow-policy.mjs'
 import { runEditGate } from '../../kit/skills/dev-edit/scripts/edit-gate.mjs'
-import { checkArchitectureMapSyncOnVerify } from '../../kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs'
 import {
   collectTaskRuntimeSnapshot, handleVerifyE2eFailure, recordVerifyEvidenceForFlow,
 } from '../../kit/skills/dev-flow/scripts/flow-lifecycle-helpers.mjs'
@@ -269,8 +267,6 @@ export function registerPolicyAxesCases(cases) {
       'src/a/mod.mjs': 'export const mod = () => 1\n',
       'src/b/secret.mjs': 'export const secret = () => 2\n',
     })
-    const genRes = renderArchitectureMapFromRepo(dir)
-    if (!genRes.ok) return `初始化架构图失败：${JSON.stringify(genRes)}`
     gitInit(dir, { branch: 'main' })
     try {
       const roots = await resolveRepoRoots(dir)
@@ -287,27 +283,21 @@ export function registerPolicyAxesCases(cases) {
       const refuseWrite = gr.writeGateReceipt({ gitCommonDir: roots.gitDir, taskId: 't-c3', key: dirtyKey, producer: 'edit-gate', checks: { archRules: { ok: true } } })
       if (refuseWrite !== null) return '脏树键竟允许写入回执'
 
-      // 2. edit-gate --final 干净 HEAD 写入回执（仅 structuralHygiene/archRules/architectureMapSync，不伪造 gateWeakening）
+      // 2. edit-gate --final 干净 HEAD 写入回执（仅 structuralHygiene/archRules，不伪造 gateWeakening）
       const eg = await runEditGate({ dir, task: 't-c3', mode: 'verify', final: true })
       if (!eg.ok) return `edit-gate --final 应通过：${JSON.stringify(eg.blockers)}`
       const taskRcptPath = gr.gateReceiptPath({ gitCommonDir: roots.gitDir, taskId: 't-c3', workTreeRoot: dir })
       if (!existsSync(taskRcptPath)) return `edit-gate --final 未写出任务回执：${taskRcptPath}`
       const savedTaskRcpt = JSON.parse(readFileSync(taskRcptPath, 'utf8'))
-      if (!savedTaskRcpt.checks?.structuralHygiene?.ok || !savedTaskRcpt.checks?.archRules?.ok || !savedTaskRcpt.checks?.architectureMapSync?.ok) {
+      if (!savedTaskRcpt.checks?.structuralHygiene?.ok || !savedTaskRcpt.checks?.archRules?.ok) {
         return `任务回执缺少预期通过项：${JSON.stringify(savedTaskRcpt)}`
       }
       if (savedTaskRcpt.checks?.gateWeakening) {
         return `edit-gate 不得伪造 gateWeakening 回执：${JSON.stringify(savedTaskRcpt.checks)}`
       }
 
-      // 3. checkArchitectureMapSyncOnVerify 在干净同 HEAD 下命中回执（跳过重复 verifyArchitectureMapSync）
+      // 3. collectTaskRuntimeSnapshot 在干净 HEAD 产出 gateWeakening 回执；evaluatePassBlockers 可复用
       const ledger = { taskId: 't-c3', baseSha, baseBranch: 'main', caseType: 2, verifiedHead: headSha }
-      const hookReuse = await checkArchitectureMapSyncOnVerify({ implRoot: dir, mainRoot: dir, gitDir: roots.gitDir, ledger })
-      if (!hookReuse.ok || hookReuse.reason !== 'reused-gate-receipt') {
-        return `同 HEAD verify 钩子未复用 architectureMapSync 回执：${JSON.stringify(hookReuse)}`
-      }
-
-      // 4. collectTaskRuntimeSnapshot 在干净 HEAD 产出 gateWeakening 回执；evaluatePassBlockers 可复用
       const snap = await collectTaskRuntimeSnapshot({ mainRoot: dir, gitDir: roots.gitDir, ledger, evaluateNext: false })
       if (snap.gateHits.length !== 0) return `干净任务误报 gateHits：${JSON.stringify(snap.gateHits)}`
       const savedAfterSnap = JSON.parse(readFileSync(taskRcptPath, 'utf8'))
@@ -319,7 +309,7 @@ export function registerPolicyAxesCases(cases) {
       })
       if (passEval.blocked) return `干净合法任务 evaluatePassBlockers 误拦：${JSON.stringify(passEval)}`
 
-      // 5. Headless 无 taskId 场景：cache/gate-receipt-<hash>.json 落盘与 govern-checks --changed 复用，全仓不复用
+      // 4. Headless 无 taskId 场景：cache/gate-receipt-<hash>.json 落盘与 govern-checks --changed 复用，全仓不复用
       const headlessPath = gr.gateReceiptPath({ gitCommonDir: roots.gitDir, taskId: null, workTreeRoot: dir })
       const egHeadless = await runEditGate({ dir, mode: 'standalone', changed: true, final: true })
       if (!egHeadless.ok || !existsSync(headlessPath)) {
@@ -336,21 +326,14 @@ export function registerPolicyAxesCases(cases) {
         return `全仓 audit 不得复用局部回执跳过全扫：${JSON.stringify(hygFull.reusedGateReceipt)}`
       }
 
-      // 6. 工作树变脏或架构图漂移立即失效重扫并捕获 BLOCKED_ARCHITECTURE_MAP_DRIFT
-      const origHtml = readFileSync(join(dir, ARCHITECTURE_MAP_REL), 'utf8')
-      writeFileSync(join(dir, ARCHITECTURE_MAP_REL), origHtml.replace(/[0-9a-f]{64}/i, '0'.repeat(64)), 'utf8')
-      const driftCheck = await checkArchitectureMapSyncOnVerify({ implRoot: dir, mainRoot: dir, gitDir: roots.gitDir, ledger })
-      if (driftCheck.ok || driftCheck.code !== 'BLOCKED_ARCHITECTURE_MAP_DRIFT') {
-        return `架构图漂移后回执未失效或未拦截 BLOCKED_ARCHITECTURE_MAP_DRIFT：${JSON.stringify(driftCheck)}`
-      }
-      writeFileSync(join(dir, ARCHITECTURE_MAP_REL), origHtml, 'utf8')
-
-      // 7. AGENTS.md 配置变化后 profileHash 改变，回执立即失效
+      // 5. AGENTS.md 配置变化后 profileHash 改变，回执立即失效
       writeFileSync(join(dir, 'AGENTS.md'), readFileSync(join(dir, 'AGENTS.md'), 'utf8') + '\n<!-- rule-change -->\n', 'utf8')
       gitCommitFast(dir, 'chore: change agents')
-      const afterCfgChange = await checkArchitectureMapSyncOnVerify({ implRoot: dir, mainRoot: dir, gitDir: roots.gitDir, ledger })
-      if (afterCfgChange.reason === 'reused-gate-receipt') {
-        return `AGENTS.md 与 HEAD 变化后仍错误复用了旧回执：${JSON.stringify(afterCfgChange)}`
+      const newHeadSha = gitSync(dir, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+      const newKey = gr.computeGateReceiptKey({ workTreeRoot: dir, dirty: false, headSha: newHeadSha, baseSha, changedFiles: ['src/a/mod.mjs', 'AGENTS.md'], diffText: '' })
+      const staleRead = gr.readGateReceipt({ gitCommonDir: roots.gitDir, taskId: 't-c3', workTreeRoot: dir, expectedKey: newKey })
+      if (staleRead) {
+        return `AGENTS.md 与 HEAD 变化后仍错误复用了旧回执：${JSON.stringify(staleRead)}`
       }
       return true
     } finally { rmTree(dir) }

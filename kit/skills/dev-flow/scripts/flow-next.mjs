@@ -24,7 +24,6 @@ import {
   formatDriftRecoveryError, formatP2pHandoffCard, reconstructOrientationFromGit,
 } from '../../lib/session-orient.mjs'
 import { matchTopicForContext, readSessionState } from '../../lib/session-state.mjs'
-import { getVisualBriefSummary } from '../../lib/visual-brief.mjs'
 import { collectTaskLivenessBuckets, ensureReviewToken, nextReviewRound, rememberPreviousImplementer, resolveTaskContext, updateTaskLedger } from '../../lib/ledger.mjs'
 import { detectDeclaredRepo, detectGitModeMarkers, isVerifiedTier, parsePfStateTags, parseRemotesTopology, parseRemoteUrls, probeForWrite, resolveProviderHint } from '../../lib/platform.mjs'
 import { collectAllImplementerActors, collectTaskDeclaredScope } from '../../lib/sandbox-scope.mjs'
@@ -483,12 +482,7 @@ export async function handleNext(opts, roots) {
     retroHint,
     concurrencyRadar,
   })
-  const visualBrief = out.planState?.visualBrief ?? getVisualBriefSummary(roots.mainRoot, {
-    briefKey: selectedTask?.briefKey ?? matchedTopic?.briefKey ?? null,
-    taskId: selectedTask?.taskId ?? null,
-    topicId: matchedTopic?.topicId ?? null,
-    masterPrdRel: selectedTask?.prdFile ?? null,
-  })
+  const visualBrief = out.planState?.visualBrief ?? null
   const reanchor = buildMainAgentReanchor({
     phase: out.phase,
     ownerRole: out.ownerRole,

@@ -27,12 +27,8 @@ import {
   ANALYSIS_CACHE_SCHEMA_VERSION, analyzeRepoStatic, analyzeRepoStaticSync,
   isStaticAnalysisExcludedPath, resolveAnalysisCachePath,
 } from '../../kit/skills/lib/static-analyzer.mjs'
-import { extractMultiDiagramEvidence, extractMultiDiagramEvidenceSync, isTestFixturePath } from '../../kit/skills/lib/static-evidence.mjs'
-import { MAX_ERD_ENTITY_FIELDS, extractErdEvidence } from '../../kit/skills/lib/static-evidence-erd.mjs'
 import { evaluateArchRules } from '../../kit/skills/lib/static-gates.mjs'
 import { isNonRuntimeArtifactPath } from '../../kit/skills/lib/tool-owned.mjs'
-import { layoutErdDiagram } from '../../kit/skills/lib/visual-layout-diagrams.mjs'
-import { buildIndexedVisualPayload } from '../../kit/skills/lib/visual-render-svg.mjs'
 import { generateRepoMap, parseCargoTomlEntrypoints } from '../../kit/skills/dev-explore/scripts/repo-map.mjs'
 import { buildBusinessFlows } from '../../kit/skills/dev-explore/scripts/repo-map-helpers.mjs'
 import { gitCommitFast, gitInit, rmTree, tmpProject } from './fixtures-helpers.mjs'
@@ -341,10 +337,6 @@ export function registerMultistackScaleCases(cases) {
     if (isStaticAnalysisExcludedPath('.github/workflows/ci.yml')) throw new Error('workflows must stay in static analysis')
     if (isStaticAnalysisExcludedPath('.agents/skills/my-custom/index.mjs')) throw new Error('custom skill must be preserved')
     if (isStaticAnalysisExcludedPath('.agents/forge-overlays/extra.mjs')) throw new Error('user extension slot must be preserved')
-    if (!isTestFixturePath('src/Button.stories.tsx') || !isTestFixturePath('src/Card.story.jsx')) {
-      throw new Error('isTestFixturePath must exclude *.stories.* / *.story.*')
-    }
-    if (isTestFixturePath('src/Button.tsx')) throw new Error('isTestFixturePath must not exclude src/Button.tsx')
     if (ANALYSIS_CACHE_SCHEMA_VERSION !== 4) throw new Error(`expected v4 cache schema, got ${ANALYSIS_CACHE_SCHEMA_VERSION}`)
 
     const dir = tmpProject({
@@ -376,9 +368,6 @@ export function registerMultistackScaleCases(cases) {
       if (cold.nodes.some((n) => n.id.endsWith('.prisma'))) {
         throw new Error('.prisma must NOT pollute analysis.nodes')
       }
-      if (!cold.evidenceCache?.['prisma/schema.prisma']?.erd) {
-        throw new Error('.prisma ERD summary missing from analysis.evidenceCache')
-      }
       if (cold.repoFiles.some((f) => f.startsWith('testdata/'))) {
         throw new Error('testdata/ leaked into repoFiles')
       }
@@ -386,120 +375,10 @@ export function registerMultistackScaleCases(cases) {
         throw new Error('.github/workflows/ci.yml should remain in repoFiles for dataflow')
       }
 
-      // 二次热渲染：misses === 0 且使用无效目录根传入 evidenceCache 证明零业务源码重读
+      // 二次热渲染：misses === 0 证明零业务源码重读
       const hot = analyzeRepoStaticSync(dir, { useCache: true })
-      if (hot.cacheStats.misses !== 0 || hot.cacheStats.hits < 3) {
+      if (hot.cacheStats.misses !== 0 || hot.cacheStats.hits < 2) {
         throw new Error(`hot render expected misses=0, got ${JSON.stringify(hot.cacheStats)}`)
-      }
-      const evHot = extractMultiDiagramEvidenceSync(join(dir, '__nonexistent_root_guard__'), {
-        analysis: hot,
-        featureMap: { version: 2, features: [] },
-      })
-      if (!evHot.diagrams.class || !evHot.diagrams.lifecycle || !evHot.diagrams.erd) {
-        throw new Error(`hot zero-read evidence missing diagrams: ${Object.keys(evHot.diagrams).join(', ')}`)
-      }
-      // 保留 2 参 extractErdEvidence 向后兼容，并校验 0 关系孤立表不激活 ERD
-      const erd2Arg = extractErdEvidence(dir, hot.repoFiles)
-      if (!erd2Arg.active || !erd2Arg.data.entities.some((e) => e.name === 'Account')) {
-        throw new Error(`2-arg extractErdEvidence failed: ${JSON.stringify(erd2Arg)}`)
-      }
-      const soloDir = tmpProject({ 'prisma/solo.prisma': 'model Solo {\n  id Int @id\n}\n' })
-      try {
-        const soloErd = extractErdEvidence(soloDir, ['prisma/solo.prisma'])
-        if (soloErd.active) throw new Error(`0-relation solo ERD must stay inactive: ${JSON.stringify(soloErd)}`)
-      } finally {
-        rmTree(soloDir)
-      }
-      return true
-    } finally {
-      rmTree(dir)
-    }
-  }])
-
-  // C4: 时序入口优先、Rust 噪音过滤、括号配对 SQL、列去重与 totalFieldCount/aflds 全链路对齐
-  cases.push(['multistack-scale-c4: 时序优先入口、Rust 噪音过滤、SQL 括号配对与 ERD 48 列透传对齐', async () => {
-    const wideCols = Array.from({ length: 60 }, (_, i) => `  col_${i} VARCHAR(64)`).join(',\n')
-    const dir = tmpProject({
-      '.github/scripts/a.mjs': "import { b } from './b.mjs'\nexport const a = b\n",
-      '.github/scripts/b.mjs': "import { c } from './c.mjs'\nexport const b = c\n",
-      '.github/scripts/c.mjs': "import { d } from './d.mjs'\nexport const c = d\n",
-      '.github/scripts/d.mjs': 'export const d = 1\n',
-      'src/z-entry.mjs': "import { s1 } from './step1.mjs'\nexport const start = s1\n",
-      'src/step1.mjs': "import { s2 } from './step2.mjs'\nexport const s1 = s2\n",
-      'src/step2.mjs': "import { s3 } from './step3.mjs'\nexport const s2 = s3\n",
-      'src/step3.mjs': 'export const s3 = 1\n',
-      'src/domain.rs': [
-        'impl Debug for Order {}',
-        'impl Clone for Order {}',
-        'impl Serialize for Order {}',
-        'impl Deserialize for Order {}',
-        'impl Display for Order {}',
-        'impl PaymentGateway for StripeGateway {}',
-        'impl LedgerStore for SqlLedger {}',
-        'impl EventBus for KafkaBus {}',
-      ].join('\n'),
-      'db/schema.sql': [
-        'CREATE TABLE IF NOT EXISTS public.orders (',
-        '  id BIGINT PRIMARY KEY,',
-        '  ID BIGINT,',
-        '  amount NUMERIC(10, 2) NOT NULL DEFAULT COALESCE(0, 1),',
-        "  status VARCHAR(32) CHECK (status IN ('open', 'closed,archived')),",
-        '  user_id BIGINT REFERENCES users(id)',
-        ');',
-        'CREATE TABLE items (',
-        '  item_id INT PRIMARY KEY,',
-        '  order_id BIGINT REFERENCES orders(id)',
-        ');',
-        `CREATE TABLE wide_metrics (\n${wideCols}\n);`,
-      ].join('\n'),
-      'testdata/bad.sql': 'CREATE TABLE leaked_fixture (id INT);\n',
-      'docs/sample.sql': 'CREATE TABLE leaked_doc (id INT);\n',
-    })
-    try {
-      const ev = await extractMultiDiagramEvidence(dir, {
-        useCache: false,
-        featureMap: {
-          version: 2,
-          features: [{ id: 'orders', name: 'Orders', entrypoints: ['src/z-entry.mjs'], modules: ['src/z-entry.mjs'], verificationTools: [] }],
-        },
-      })
-      const seqParts = ev.diagrams.sequence?.participants ?? []
-      if (seqParts[0] !== 'src/z-entry.mjs' || seqParts.some((p) => p.startsWith('.github/'))) {
-        throw new Error(`sequence should prioritize feature-map entrypoint and exclude .github/: ${JSON.stringify(seqParts)}`)
-      }
-      const clsEdges = ev.diagrams.class?.edges ?? []
-      if (clsEdges.some((e) => ['Debug', 'Clone', 'Serialize', 'Deserialize', 'Display'].includes(e.to))) {
-        throw new Error(`Rust stdlib/serde noise trait leaked: ${JSON.stringify(clsEdges)}`)
-      }
-      if (clsEdges.length !== 3 || !clsEdges.some((e) => e.to === 'PaymentGateway')) {
-        throw new Error(`Rust domain traits missing: ${JSON.stringify(clsEdges)}`)
-      }
-
-      const erdEnts = ev.diagrams.erd?.entities ?? []
-      if (erdEnts.some((e) => e.name === 'leaked_fixture' || e.name === 'leaked_doc')) {
-        throw new Error(`ERD leaked non-runtime fixture/doc table: ${JSON.stringify(erdEnts.map((e) => e.name))}`)
-      }
-      const ordersEnt = erdEnts.find((e) => e.name === 'orders')
-      const itemsEnt = erdEnts.find((e) => e.name === 'items')
-      if (!ordersEnt || !itemsEnt || ordersEnt.fields.some((f) => f.startsWith('item_id')) || ordersEnt.fields.filter((f) => /^id:/i.test(f)).length !== 1) {
-        throw new Error(`SQL nested paren split or case-insensitive dedup failed: orders=${JSON.stringify(ordersEnt)}, items=${JSON.stringify(itemsEnt)}`)
-      }
-      const wideEnt = erdEnts.find((e) => e.name === 'wide_metrics')
-      if (!wideEnt || wideEnt.fields.length !== MAX_ERD_ENTITY_FIELDS || wideEnt.totalFieldCount !== 60) {
-        throw new Error(`wide_metrics cap/totalFieldCount mismatch: len=${wideEnt?.fields?.length}, total=${wideEnt?.totalFieldCount}`)
-      }
-      const layout = layoutErdDiagram(ev.diagrams.erd)
-      const wideNode = layout.nodes.find((n) => n.id === 'wide_metrics')
-      if (!wideNode || wideNode.extraFieldCount !== 48) {
-        throw new Error(`layoutErdDiagram extraFieldCount expected 48 (60-12), got ${wideNode?.extraFieldCount}`)
-      }
-      const payload = buildIndexedVisualPayload({
-        activeTabs: [{ id: 'architecture', tier: 1, title: '架构' }, { id: 'erd', tier: 2, title: 'ERD' }],
-        diagrams: { erd: layout },
-      })
-      const pWide = payload.diagrams.erd.nodes.find((n) => n.id === 'wide_metrics')
-      if (!pWide || pWide.aflds?.length !== 48 || pWide.ex !== 48) {
-        throw new Error(`visual-render-svg aflds/ex mismatch: aflds=${pWide?.aflds?.length}, ex=${pWide?.ex}`)
       }
       return true
     } finally {

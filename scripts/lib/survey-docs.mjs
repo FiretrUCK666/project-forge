@@ -12,11 +12,7 @@ import { scanNeutralCiSteps } from '../../kit/skills/lib/profile-sniffer.mjs'
 import { splitWorkflowJobs } from '../../kit/skills/lib/ci-manifest-parser.mjs'
 import { isManagedPlanDoc } from '../../kit/skills/lib/doc-frontmatter.mjs'
 import { PURE_DOC_EXT_RE as DOC_EXT_RE, PURE_DOC_EXT_SRC, README_DOC_EXT_SRC } from '../../kit/skills/lib/ecosystem-registry.mjs'
-import {
-  ARCHITECTURE_MAP_REL,
-  DEFAULT_FEATURE_MAP_REL as FEATURE_MAP_REL,
-  verifyArchitectureMapFast as verifyArchitectureMapSync,
-} from '../../kit/skills/lib/architecture-map-verify.mjs'
+import { FEATURE_MAP_REL } from '../../kit/skills/lib/feature-map.mjs'
 import { discoverDesignDocs } from '../../kit/skills/lib/profile.mjs'
 
 const { LIKELY_DEFAULT_BRANCHES } = protocol
@@ -484,8 +480,6 @@ function partitionPlanDir(root, dirRel) {
     }
   }
   const featureMap = existsSync(join(root, FEATURE_MAP_REL)) ? FEATURE_MAP_REL : undefined
-  const architectureMap = existsSync(join(root, ARCHITECTURE_MAP_REL)) ? ARCHITECTURE_MAP_REL : undefined
-  const architectureMapSync = featureMap ? verifyArchitectureMapSync(root) : { ok: true, skipped: true, reason: 'feature-map-absent', relPath: ARCHITECTURE_MAP_REL }
 
   return {
     readmes, readme: readmes[0], readmePair: readmes.length > 1, nonMdReadmes: nonStandard.nonMdReadmes,
@@ -493,7 +487,7 @@ function partitionPlanDir(root, dirRel) {
     agentsMarkers: parseAgentMarkers(root, agents, textByRel), contributing, contributingFiles, localizedDocs,
     securityDocs: nonStandard.securityDocs, runbooks: nonStandard.runbooks, apiContracts: nonStandard.apiContracts,
     nonStandardDirs: nonStandard.nonStandardDirs, nonStandardDocs: nonStandard.nonStandardDocs,
-    releasing, changelog, license, tdd, featureMap, architectureMap, architectureMapSync, existingDesignDocs,
+    releasing, changelog, license, tdd, featureMap, existingDesignDocs,
     specsDir, todoDir, prdDir, specsDirContent, todoDirContent, prdDirContent, preservedForeignPlanDocs,
     otherAiConventions, subdirAgentsFiles: aiConv.subdirAgentsFiles, aiSubdirConventions: aiConv.aiSubdirConventions,
     workflows, neutralCiConfigs, workflowFacts,

@@ -24,16 +24,6 @@ export const INJECTIONS_SCALE_ANALYZER_GOVERN = [
     domain: 'scale-analyzer-govern',
   },
   {
-    id: 'I1303',
-    what: '破坏 static-evidence-erd.mjs 关系边 >=1 门控导致 0 关系孤立表激活空壳 ERD',
-    file: 'kit/skills/lib/static-evidence-erd.mjs',
-    alsoDropIn: ['.agents/skills/lib/static-evidence-erd.mjs'],
-    from: '  const active = list.length >= 1 && finalRelations.length >= 1',
-    to: '  const active = list.length >= 1 && (totalFields > 0 || finalRelations.length > 0)',
-    expect: '0-relation isolated ERD should be inactive',
-    domain: 'scale-analyzer-govern',
-  },
-  {
     id: 'I1304',
     what: '破坏 doc-facts.mjs findCommandMissingNodeScripts 的 seg.cwd 工作目录拼接导致 cd <subdir> && node 误报缺失',
     file: 'kit/skills/lib/doc-facts.mjs',

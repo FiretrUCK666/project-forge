@@ -26,7 +26,7 @@ import { checkFeatureMapSyncOnFinalize } from '../../kit/skills/dev-flow/scripts
 import { handleMerge } from '../../kit/skills/dev-flow/scripts/flow-merge.mjs'
 import { evaluateMasterIssueCloseGuard, handleClaim } from '../../kit/skills/dev-flow/scripts/flow-merge-claim.mjs'
 import { handleSync } from '../../kit/skills/dev-flow/scripts/flow-sync.mjs'
-import { extractPlanDocContext } from '../../kit/skills/lib/issue-quality.mjs'
+import { extractPlanDocContext } from '../../kit/skills/lib/doc-snapshot.mjs'
 import { syncPlanPhaseToBackend } from '../../kit/skills/lib/plan-sync.mjs'
 import { resolveReviewTargetSha } from '../../kit/skills/dev-review/scripts/review-diff.mjs'
 import { evaluateIncludeDiffGate } from '../../kit/skills/dev-review/scripts/review-empirical.mjs'

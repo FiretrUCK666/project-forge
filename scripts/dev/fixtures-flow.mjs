@@ -266,7 +266,7 @@ cases.push(['Trust Gateway：createIssue/listComments、start --create-issue 联
 }])
 
 cases.push(['Tier 2 review 槽同步防空 Diff、changes 清零 reviewPassedHead、STOP_LOSS 人工解锁与子包/Workspace 防毒化', async () => {
-  const { mountSharedDeps, unmountSharedDeps } = await import('../../kit/skills/dev-flow/scripts/worktree-deps.mjs')
+  const { mountSharedDeps, unmountSharedDeps } = await import('../../kit/skills/lib/worktree-deps.mjs')
   const dir = tmpProject({
     '.gitignore': 'node_modules/\nfrontend/node_modules/\nbackend/node_modules/\n.worktrees/\n',
     'package.json': '{"name":"mono","version":"1.0.0","workspaces":["frontend","backend"]}\n',

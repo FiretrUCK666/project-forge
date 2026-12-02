@@ -35,7 +35,6 @@ import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { buildDuplicatePlanDocError, findDuplicatePlanDocs, indexPlanDocs, resolveExplicitDoc } from '../../lib/plan-index.mjs'
 import { deriveEffectivePlanRemoteRole } from '../../lib/plan-sync.mjs'
 import { consumePreInitNotes, readPreInitState, resolveInheritedTriagePlanMode } from '../../lib/session-state.mjs'
-import { formatShowUserNotice, migrateVisualBriefOnInit, refreshVisualBriefForDoc, sanitizeBriefKey, syncVisualBrief, upsertVisualBrief } from '../../lib/visual-brief.mjs'
 import { probeWorkspaceDocShape } from '../../lib/doc-shape.mjs'
 import { collectTddFacts } from '../../lib/tdd-facts.mjs'
 import { buildPreFilledTdd } from '../../lib/tdd-scaffold.mjs'
@@ -276,16 +275,11 @@ export function approveSpec({
   const criteria = extractCriteria(workingText)
   const fingerprint = criteria.length > 0 ? criteriaFingerprint(criteria) : null
   const approvedRel = posixPath(relative(repoRoot, abs))
-  let visualBrief = null
-  try {
-    visualBrief = refreshVisualBriefForDoc({ mainRoot, workRoot: repoRoot, file: approvedRel, taskId: taskId ?? fm.data?.task_id ?? null })?.summary ?? null
-  } catch { /* non-fatal */ }
   return {
     file: approvedRel, previousStatus: curStatus, status: nextStatus, critiqueSkipped,
     activatedTodos,
     criteriaCount: criteria.length,
     criteriaFingerprint: fingerprint,
-    ...(visualBrief ? { visualBrief } : {}),
     warning: hasPlaceholder ? '检测到仍有占位描述 <...>，动手实现前请替换成真实可判定条件' : null,
   }
 }
@@ -564,61 +558,6 @@ export async function initDoc({
 
   const KIND_PRIO = { prd: 0, spec: 1, todo: 2 }
   const primary = [...planned].sort((a, b) => (KIND_PRIO[a.kind] ?? 9) - (KIND_PRIO[b.kind] ?? 9))[0]
-  let briefMigration = null
-  let briefSyncRes = null
-  let tddVisualBrief = null
-  if (effectiveKind !== 'tdd' && mainRoot) {
-    try {
-      const prdItem = planned.find((p) => p.kind === 'prd')
-      const resolvedRelPrd = inheritedPrdAbs ? posixPath(relative(writeRoot, inheritedPrdAbs)) : (relatedPrd ? posixPath(relatedPrd) : null)
-      briefMigration = migrateVisualBriefOnInit({
-        mainRoot,
-        workRoot: writeRoot,
-        topicId: topic ?? pendingPreInit?.topicId ?? absorbedPreInit?.topicId ?? null,
-        existingBriefKey: absorbedPreInit?.briefKey ?? pendingPreInit?.briefKey ?? null,
-        taskId: effTaskId,
-        slug: safeSlug,
-        kind: effectiveKind,
-        multiSpec: Boolean(multiSpec && effectiveKind === 'prd'),
-        prdRel: prdItem?.file ?? null,
-        relatedPrdRel: resolvedRelPrd,
-        title,
-      })
-      const isCase3Or4Init = Number(caseType) >= 3
-        || ['pair', 'all', 'spec', 'prd'].includes(effectiveKind)
-        || (effectiveKind === 'todo' && (Boolean(relatedSpec) || Number(caseType) >= 3 || caseType === null))
-      if (!briefMigration && isCase3Or4Init) {
-        briefSyncRes = await syncVisualBrief({
-          mainRoot,
-          workRoot: writeRoot,
-          stage: 'init',
-          file: primary?.file ?? null,
-          taskId: effTaskId,
-          title,
-          goals: title ? [title] : [],
-          createIfMissing: true,
-        })
-      }
-    } catch { /* non-fatal */ }
-  } else if (effectiveKind === 'tdd' && mainRoot) {
-    try {
-      const tddFile = planned[0]?.file ?? 'docs/TDD.md'
-      const refreshed = refreshVisualBriefForDoc({ mainRoot, workRoot: writeRoot, file: tddFile, taskId: effTaskId })
-      if (refreshed?.summary) {
-        tddVisualBrief = refreshed.summary
-      } else {
-        const tddTopic = topic ?? (effTaskId || safeSlug || 'tdd')
-        tddVisualBrief = upsertVisualBrief(mainRoot, {
-          workRoot: writeRoot,
-          briefKey: sanitizeBriefKey(tddTopic),
-          kind: 'topic',
-          topicId: tddTopic,
-          title: title || 'Architecture TDD',
-          verdict: `TDD refreshed (${tddFile})`,
-        }).summary
-      }
-    } catch { /* non-fatal */ }
-  }
 
   let ledgerUpdated = false
   if (milestone) {
@@ -632,7 +571,6 @@ export async function initDoc({
     const resolvedCaseType = Number.isInteger(caseType)
       ? caseType
       : (['all', 'pair', 'spec'].includes(effectiveKind) || Boolean(relatedSpec) ? 4 : null)
-    const syncedBriefKey = briefMigration?.briefKey || (briefSyncRes?.summary ? briefSyncRes.briefKey : null)
     await updateTaskLedger(mainRoot, effTaskId, (cur) => {
       const next = { ...cur }
       if ((!String(cur?.role ?? '').trim() || String(cur.role).trim().toLowerCase() === 'local-only') && derivedRemote.role !== 'local-only') next.role = derivedRemote.role
@@ -645,7 +583,6 @@ export async function initDoc({
       }
       if (issueNum && Array.isArray(next.linkedIssues) && !next.linkedIssues.includes(issueNum)) next.linkedIssues = [...next.linkedIssues, issueNum]
       if (milestone) next.milestone = milestone
-      if (syncedBriefKey) next.briefKey = syncedBriefKey
       if (effWorktree) {
         Object.assign(next, { isolation: 'worktree', worktreePath: planningWorktreeRel, branch: planningBranch })
         if (!cur.status || cur.status === 'planned' || cur.status === 'planning') Object.assign(next, { status: 'planning', planning: true })
@@ -656,7 +593,6 @@ export async function initDoc({
       defaults: {
         taskId: effTaskId, slug: safeSlug, role: derivedRemote.role, providerId: derivedRemote.providerId,
         ...(resolvedCaseType !== null ? { caseType: resolvedCaseType } : {}),
-        ...(syncedBriefKey ? { briefKey: syncedBriefKey } : {}),
         isolation: effWorktree ? 'worktree' : null, worktreePath: effWorktree ? planningWorktreeRel : null,
         branch: effWorktree ? planningBranch : null, planning: effWorktree, status: effWorktree ? 'planning' : 'planned',
       },
@@ -671,9 +607,6 @@ export async function initDoc({
       taskId: effTaskId && (effWorktree || !(effectiveKind === 'prd' && multiSpec)) ? effTaskId : null,
     })
   }
-  const resolvedVisualBrief = briefMigration?.summary ?? briefSyncRes?.summary ?? tddVisualBrief ?? null
-  const resolvedNotice = briefSyncRes?.showUserNotice
-    ?? (briefMigration?.summary?.htmlUri ? formatShowUserNotice({ stage: 'init', brief: briefMigration.summary, title }) : null)
   return {
     type: effectiveKind, kind: effectiveKind, writeRoot, file: primary.file, absFile: primary.absFile,
     files: planned.map((p) => p.file), created: planned.map((p) => ({ kind: p.kind, file: p.file })),
@@ -682,9 +615,6 @@ export async function initDoc({
     planMode: planMode ?? null,
     ...(reusedTodoDoc ? { reusedTodo: reusedTodoDoc.rel } : {}),
     absorbedPreInit,
-    ...(briefMigration ? { briefMigration } : {}),
-    ...(resolvedVisualBrief ? { visualBrief: resolvedVisualBrief } : {}),
-    ...(resolvedNotice ? { showUserNotice: resolvedNotice } : {}),
   }
 }
 

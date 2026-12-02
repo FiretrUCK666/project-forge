@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } fro
 import { dirname, join } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
+import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { escalateToBackend } from '../../lib/escalation.mjs'
 import { execShellCommand } from '../../lib/exec.mjs'
@@ -26,10 +27,10 @@ import { readHeadFast, resolveGitDirFast, resolveScopedTempDir } from '../../lib
 import { parseDevProfile } from '../../lib/profile.mjs'
 import { applyLowPriority, resolveWorkerConcurrency } from '../../lib/proc-budget.mjs'
 import { scanNeutralCiSteps } from '../../lib/profile-sniffer.mjs'
-import { appendGovernSignal } from '../../lib/signals.mjs'
+import { appendGovernSignal, computeDefectKey } from '../../lib/signals.mjs'
 import { TEST_FILE_RE } from '../../lib/static-gates.mjs'
 import {
-  collectConfiguredVerificationCommands, renderNativeTestContent,
+  collectConfiguredVerificationCommands,
   resolveNativeTestDir, resolveTestRunner, updateFeatureMapTestRefs, validateGeneratedTestQuality,
 } from '../../lib/suite-inventory.mjs'
 import {
@@ -42,14 +43,23 @@ export { buildIterationPlan, validateGeneratedTestQuality }
 
 const SUBCOMMANDS = subcommandNamesFor('iterate')
 
-function printHelp() {
-  process.stdout.write([
+export const ITERATE_COMMAND_SPEC = defineCommandSpec({
+  toolKey: 'iterate',
+  scriptRel: 'kit/skills/dev-iterate/scripts/iterate.mjs',
+  subcommands: SUBCOMMANDS,
+  allowPositionalWithoutSubcommand: true,
+  positionalDir: 'auto',
+  booleanFlags: ['write', 'escalate', 'no-escalate', 'no-signals', 'reset'],
+  valueFlags: ['focus', 'tier', 'limit', 'targets', 'concurrency', 'jobs', 'timeout-ms', 'perf-budget-ms', 'goal', 'max-rounds', 'progress-history', 'pending-gates'],
+  aliases: { jobs: 'concurrency' },
+  usageHint: `iterate.mjs [${SUBCOMMANDS.join('|')}] [dir]`,
+  helpLines: [
     '用法：node iterate.mjs [plan|generate|run|cycle] [targetDir] [options]',
     '',
     'Subcommands:',
     '  plan        交叉比对 feature-map / signals.jsonl / 近期变更（或 --focus 主题）输出补测候选计划',
-    '  generate    按原生目录与栈惯例生成测试（默认预演；传 --write 过反作弊校验后落盘并回挂 testRefs）',
-    '  run         分片并发实跑原生测试；失败/超时/性能越阈自动写信号并按需经 escalation 建单',
+    '  generate    按原生目录与栈惯例输出行为测试蓝图（不再生成空壳存在性测试）',
+    '  run         分片并发实跑原生测试；自动同步 cycle 进度并按 defectKey 去重升级',
     '  cycle       有界只读优化循环：Observe -> PoC/Escalate -> Fix/Verify -> Reflect，内置三条硬停损',
     '',
     'Options:',
@@ -72,39 +82,62 @@ function printHelp() {
     '  --reset                  重置已持久化的 cycle 状态重新开始',
     '  --no-signals             不写入 signals.jsonl（测试预演用）',
     '  --json                   输出结构化 JSON',
-    '',
-  ].join('\n'))
+  ],
+})
+
+function printHelp() {
+  process.stdout.write(renderCommandHelp(ITERATE_COMMAND_SPEC))
 }
 
-/** 生成并校验原生测试文件；`write=true` 时落盘并增量更新 `docs/feature-map.json` `testRefs`。 */
+/**
+ * 输出真实行为测试规划蓝图，仅对调用方提供的具名行为测试内容（`contentByFile`）执行反作弊校验并落盘。
+ * 绝不自动生成 `existsSync`/`typeof` 空壳存在性测试文件。
+ */
 export async function generateIterationTests(repoRoot, {
   focus = '',
   tier = 'integration',
   limit = 5,
   write = false,
+  contentByFile = null,
   isGit = true,
   gitDir = null,
 } = {}) {
   const plan = await buildIterationPlan(repoRoot, { focus, tier, limit, isGit, gitDir })
   const generated = []
+  const blueprints = []
   const rejected = []
   const writtenPaths = []
   const matchedFeatureIds = []
   const matchedModulePaths = []
+  const providedMap = contentByFile && typeof contentByFile === 'object' ? contentByFile : {}
 
   for (const cand of plan.candidates) {
-    const content = renderNativeTestContent(repoRoot, cand, plan.nativeTarget.stack)
-    const quality = validateGeneratedTestQuality(cand.plannedTestFile, content)
+    const absDest = join(repoRoot, cand.plannedTestFile)
+    const alreadyExists = existsSync(absDest)
+    const supplied = typeof providedMap[cand.plannedTestFile] === 'string' ? providedMap[cand.plannedTestFile] : null
+    if (!supplied) {
+      blueprints.push({
+        file: cand.plannedTestFile,
+        source: cand.source,
+        featureId: cand.featureId,
+        targetModule: cand.targetModule,
+        avoidsQuickTest: cand.avoidsQuickTest,
+        alreadyExists,
+        written: false,
+        skippedHollowGeneration: true,
+        guidance: `需针对 ${cand.targetModule ?? '目标业务流'} 编写带真实正反断言的 ${plan.tier} 测试（已禁用空壳存在性模板生成）。`,
+      })
+      continue
+    }
+    const quality = validateGeneratedTestQuality(cand.plannedTestFile, supplied)
     if (!quality.ok) {
       rejected.push({ plannedTestFile: cand.plannedTestFile, violations: quality.violations })
       continue
     }
-    const absDest = join(repoRoot, cand.plannedTestFile)
-    const alreadyExists = existsSync(absDest)
     let didWrite = false
     if (write && !alreadyExists) {
       mkdirSync(dirname(absDest), { recursive: true })
-      writeAtomic(absDest, content)
+      writeAtomic(absDest, supplied)
       didWrite = true
       writtenPaths.push(cand.plannedTestFile)
     }
@@ -134,10 +167,12 @@ export async function generateIterationTests(repoRoot, {
   return {
     ok: rejected.length === 0,
     write: Boolean(write),
+    hollowGenerationDisabled: true,
     mode: plan.mode,
     tier: plan.tier,
     nativeTarget: plan.nativeTarget,
     generated,
+    blueprints,
     rejected,
     writtenPaths,
     featureMapUpdate,
@@ -331,10 +366,20 @@ export async function runIterationSuites(repoRoot, {
   const failed = results.filter((r) => r && !r.ok)
   const signalResults = []
   const escalations = []
+  const seenDefectKeys = new Set()
 
   for (const item of failed) {
     const defectClass = item.failureKind === 'timeout' ? 'race-condition' : 'missing-runtime-proof'
     const isMissingRunner = item.failureKind === 'missing-runner' || item.failureKind === 'unsupported-ts-runtime'
+    const ruleId = `dev-iterate.${item.failureKind || 'fail'}`
+    const pattern = `iterate.${item.failureKind || 'fail'}`
+    const defectKey = computeDefectKey({
+      ruleId,
+      pattern,
+      category: 'tests',
+      defectClass,
+      file: item.file,
+    })
     if (writeSignals) {
       const sig = await appendGovernSignal({
         mainRoot: repoRoot,
@@ -342,8 +387,8 @@ export async function runIterationSuites(repoRoot, {
         isGit,
         category: 'tests',
         file: item.file,
-        pattern: `iterate.${item.failureKind || 'fail'}`,
-        ruleId: `dev-iterate.${item.failureKind || 'fail'}`,
+        pattern,
+        ruleId,
         defectClass,
         severity: isMissingRunner ? 'medium' : 'high',
         source: 'dev-iterate',
@@ -352,6 +397,11 @@ export async function runIterationSuites(repoRoot, {
       signalResults.push(sig)
     }
     if (escalate) {
+      if (seenDefectKeys.has(defectKey)) {
+        escalations.push({ file: item.file, defectKey, deduplicated: true, skipped: true })
+        continue
+      }
+      seenDefectKeys.add(defectKey)
       const esc = await escalateToBackend({
         backend: _backend,
         repoRoot,
@@ -359,6 +409,10 @@ export async function runIterationSuites(repoRoot, {
         _ghClient,
         item: {
           source: 'dev-iterate',
+          category: 'tests',
+          pattern,
+          fingerprint: `pf-sig:${defectKey}`,
+          defectKey,
           severity: isMissingRunner ? 'medium' : 'high',
           singleFile: true,
           e2eBlocking: tier === 'e2e' && !isMissingRunner,
@@ -370,8 +424,46 @@ export async function runIterationSuites(repoRoot, {
           nextStep: 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --summary "Fix failure detected by dev-iterate"',
         },
       })
-      escalations.push({ file: item.file, ...esc })
+      escalations.push({ file: item.file, defectKey, ...esc })
     }
+  }
+
+  let cycle = null
+  if (results.length > 0) {
+    try {
+      const prevCycle = loadCycleState(repoRoot)
+      const roundEntry = {
+        observed: results.length,
+        passed: results.length - failed.length,
+        verified: failed.length === 0 ? results.length : 0,
+        summary: `run:${results.length - failed.length}/${results.length} passed (${failed.length} failed)`,
+      }
+      const mergedHist = mergeCycleHistory(prevCycle?.progressHistory ?? [], [roundEntry])
+      const cyclePlan = buildCyclePlan({
+        goal: prevCycle?.goal || `iterate run (${tier})`,
+        maxRounds: prevCycle?.maxRounds,
+        progressHistory: mergedHist.rawForPlan,
+        pendingGates: prevCycle?.pendingGates ?? [],
+      })
+      saveCycleState(repoRoot, {
+        goal: cyclePlan.goal,
+        maxRounds: cyclePlan.maxRounds,
+        round: cyclePlan.nextRound ?? cyclePlan.roundsCompleted,
+        progressHistory: cyclePlan.history,
+        pendingGates: cyclePlan.pendingGates,
+        stopped: cyclePlan.stopped,
+        stopReason: cyclePlan.stopReason ?? null,
+        escalated: prevCycle?.escalated ?? null,
+      })
+      cycle = {
+        synced: true,
+        roundsCompleted: cyclePlan.roundsCompleted,
+        nextRound: cyclePlan.nextRound,
+        stalled: cyclePlan.stalled,
+        stopped: cyclePlan.stopped,
+        stopReason: cyclePlan.stopReason ?? null,
+      }
+    } catch { /* non-fatal on read-only repo */ }
   }
 
   return {
@@ -384,6 +476,7 @@ export async function runIterationSuites(repoRoot, {
     results,
     signalsWritten: signalResults.filter((s) => s?.ok).length,
     escalations,
+    cycle,
   }
 }
 
@@ -394,15 +487,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
   }
   let cli
   try {
-    cli = parseStandardCli(argv, {
-      subcommands: SUBCOMMANDS,
-      allowPositionalWithoutSubcommand: true,
-      positionalDir: 'auto',
-      booleanFlags: ['write', 'escalate', 'no-escalate', 'no-signals', 'reset'],
-      valueFlags: ['focus', 'tier', 'limit', 'targets', 'concurrency', 'jobs', 'timeout-ms', 'perf-budget-ms', 'goal', 'max-rounds', 'progress-history', 'pending-gates'],
-      aliases: { jobs: 'concurrency' },
-      usageHint: `iterate.mjs [${SUBCOMMANDS.join('|')}] [dir]`,
-    })
+    cli = parseStandardCli(argv, toParseStandardCliSchema(ITERATE_COMMAND_SPEC))
   } catch (err) {
     process.stderr.write(`iterate 错误：${err instanceof Error ? err.message : String(err)}\n`)
     return 2

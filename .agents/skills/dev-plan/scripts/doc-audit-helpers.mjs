@@ -9,7 +9,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 
 import { extractFrontmatterIssueInt, parseDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
 export { extractFrontmatterIssueInt }
-import { PLACEHOLDER_TEXT_RE } from '../../lib/doc-substantive.mjs'
+import { PLACEHOLDER_TEXT_RE } from '../../lib/doc-snapshot.mjs'
 import { isInsideDir, posixPath, readTextSafe } from '../../lib/git.mjs'
 import { TERMINAL_DOC_STATUSES } from '../../lib/ledger.mjs'
 import { stripMarkdownCodeSpans } from '../../lib/markdown-scan.mjs'

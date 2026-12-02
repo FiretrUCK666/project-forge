@@ -19,7 +19,7 @@ import { checkStackedParentMerged } from '../../lib/task-graph.mjs'
 import { resolveEffectiveBaseSha } from '../../lib/workflow-policy.mjs'
 import { buildTargetRepoContext } from './flow-context.mjs'
 import { reconcileWorktreeDeps } from '../../lib/worktree-dep-pool.mjs'
-import { mountSharedDeps, unmountSharedDeps } from './worktree-deps.mjs'
+import { mountSharedDeps, unmountSharedDeps } from '../../lib/worktree-deps.mjs'
 
 export async function handleSync(opts = {}, roots) {
   const ctx = await resolveTaskContext(roots, opts)

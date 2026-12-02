@@ -16,7 +16,7 @@ import { validateSkippedSections } from '../../lib/doc-shape.mjs'
 import {
   checkCoreSubstantiveness, checkDocRegression, collectMasterPrdSpecTexts,
   extractDocSnapshot, resolveBaselineSnapshotSync, VAGUE_FLUFF_RE,
-} from '../../lib/doc-substantive.mjs'
+} from '../../lib/doc-snapshot.mjs'
 import { buildContextBrief } from '../../lib/context-brief.mjs'
 import { stripNegatedClauses } from '../../lib/path-intent.mjs'
 import { discoverWorkspacePackages, parseAgentsProfile, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'

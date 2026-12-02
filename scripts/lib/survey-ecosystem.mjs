@@ -25,7 +25,7 @@ export { isInteractiveWatchTestScript, resolveNodeTestCommand }
 import { BROAD_CODE_EXT_RE, SCRIPT_EXT_SRC, TEXT_EXT_RE } from '../../kit/skills/lib/ecosystem-registry.mjs'
 import { COMMON_OUTPUT_DIRS, matchGlobList } from '../../kit/skills/lib/git-core.mjs'
 import { summarizeSkillDescription } from '../../kit/skills/lib/skill-discovery.mjs'
-import { parseCargoTomlMeta, parseRustToolchainChannel } from '../../kit/skills/lib/toml-lite.mjs'
+import { getTomlString, parseCargoTomlMeta, parseRustToolchainChannel, parseTomlSections } from '../../kit/skills/lib/toml-lite.mjs'
 import { COMMON_SKIP_DIRS } from './protocol.mjs'
 import { isMacMetadataName, isMacMetadataPath, readJsonSafe, readTextSafe } from './text.mjs'
 import { normalizeDeclaredRepo } from '../../kit/skills/lib/platform.mjs'
@@ -47,7 +47,6 @@ export const TEXT_EXT = TEXT_EXT_RE
 
 export const DOC_EXT = /\.(?:md|mdx|txt|rst)$/i
 
-function tomlString(text, key) { return new RegExp(`^\\s*${key}\\s*=\\s*["']([^"']+)["']`, 'm').exec(text)?.[1] }
 function cleanReaddir(dir) { try { return readdirSync(dir).filter((n) => !isMacMetadataName(n)) } catch { return [] } }
 export function hasSuffix(root, suffix) { return cleanReaddir(root).some((n) => n.endsWith(suffix)) }
 export function findSuffix(root, suffix) { return cleanReaddir(root).sort().find((n) => n.endsWith(suffix)) }
@@ -135,17 +134,20 @@ const ECOSYSTEM_SPECS = [
       const pyproject = join(root, 'pyproject.toml')
       if (existsSync(pyproject)) {
         const text = readTextSafe(pyproject) ?? ''
-        const name = tomlString(text, 'name')
-        const version = tomlString(text, 'version')
+        const pySecs = parseTomlSections(text)
+        const name = getTomlString(pySecs, ['project', 'tool.poetry', ''], 'name')
+        const version = getTomlString(pySecs, ['project', 'tool.poetry', ''], 'version')
         if (name) s.projectName = name
         if (version && !s.declaredVersion) s.declaredVersion = version
-        if (/\[build-system\]/.test(text) && name) s.publishable = true
-        const requires = tomlString(text, 'requires-python')
+        if (Object.prototype.hasOwnProperty.call(pySecs, 'build-system') && name) s.publishable = true
+        const requires = getTomlString(pySecs, ['project', 'tool.poetry', ''], 'requires-python')
         if (requires) s.runtimeRequirements.push(`Python ${requires}`)
-        const urls = /\[project\.urls\]([\s\S]*?)(?:\n\[|$)/.exec(text)?.[1] ?? ''
-        if (!s.declaredRepo) {
+        const urlSec = pySecs['project.urls'] ?? pySecs['tool.poetry.urls'] ?? {}
+        if (!s.declaredRepo && urlSec && typeof urlSec === 'object') {
+          const urlEntries = Object.entries(urlSec)
           for (const key of ['Repository', 'Source', 'Homepage', 'Home']) {
-            const repo = normalizeDeclaredRepo(new RegExp(`^\\s*${key}\\s*=\\s*["']([^"']+)["']`, 'mi').exec(urls)?.[1])
+            const hit = urlEntries.find(([k]) => k.toLowerCase() === key.toLowerCase())
+            const repo = normalizeDeclaredRepo(typeof hit?.[1] === 'string' ? hit[1] : undefined)
             if (repo) { s.declaredRepo = repo; break }
           }
         }

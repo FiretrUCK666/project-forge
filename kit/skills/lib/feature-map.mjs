@@ -31,7 +31,6 @@ import {
   uniqPaths,
   uniqStrings,
   validateFeatureMapTopology,
-  verifyArchitectureMapHeader,
 } from './feature-map-graph.mjs'
 import { posixPath, readJsonSafe, readTextSafe, writeJsonAtomic } from './git.mjs'
 import { splitCommandSegments, validateExecutableCommandShape } from './command-lex.mjs'
@@ -95,7 +94,6 @@ export {
   sliceFeatureMapContext,
   slugifyFeatureId,
   validateFeatureMapTopology,
-  verifyArchitectureMapHeader,
 }
 const NON_SOURCE_ARTIFACT_RE = /^(?:dist|build|coverage|\.github|\.agents|\.worktrees|node_modules)\/|(?:^|\/)__snapshots__\/|\.(?:stories|story)\.[^/]+$|\.(?:mdx|snap|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|map|lock)$/i
 

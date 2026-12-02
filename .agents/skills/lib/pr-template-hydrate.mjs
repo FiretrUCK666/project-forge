@@ -12,7 +12,7 @@ import { formatDocPathList, projectCriteriaLifecycleState, renderCriteriaProgres
 import { extractCriteria } from './criteria-lock.mjs'
 import { evaluateIssueCloseGuard } from './doc-approval.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
-import { evaluateMasterPrdClosureState } from './doc-substantive.mjs'
+import { evaluateMasterPrdClosureState } from './doc-snapshot.mjs'
 import { evaluateObservationSubstance, formatArtifactEvidenceLines } from './empirical-artifacts.mjs'
 import { formatWorkTitle } from './escalation.mjs'
 import { posixPath, readTextSafe } from './git.mjs'

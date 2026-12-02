@@ -18,6 +18,7 @@ import {
   persistPlanCritiqueEntry, persistPlanCritiqueEntrySync,
   readPlanCritiqueEntry, readPlanCritiqueEntrySync, resolveBusinessDecisionContext,
 } from './critique-store.mjs'
+import { critiqueTextFingerprint } from './doc-frontmatter.mjs'
 import {
   collectOwnerHistory, DOC_FRONTMATTER_KEY_ORDER, docIsoDate, parseDocFrontmatter,
   serializeDocFrontmatter, stripCritiqueMeta, syncPlanDocBodyMeta, updateDocFrontmatter,
@@ -28,7 +29,7 @@ import { posixPath, readTextSafe, sha256Text, writeAtomic } from './git.mjs'
 import { verifyBusinessDecisionsAgainstContext } from './pending-decisions.mjs'
 import { appendGovernSignal } from './signals.mjs'
 
-export { parseCritiqueOverride, parseCritiqueStamp, parseFindings, serializeFindings }
+export { critiqueTextFingerprint, parseCritiqueOverride, parseCritiqueStamp, parseFindings, serializeFindings }
 export { persistPlanCritiqueEntrySync, readPlanCritiqueEntry, readPlanCritiqueEntrySync }
 
 export const CRITIQUE_FINDINGS_KEY = 'critique_findings'
@@ -178,17 +179,6 @@ export function parseCritiqueRounds(fmData, rawText = '', ledgerEntry = null) {
     }]
   }
   return []
-}
-
-/**
- * 正文指纹：剥掉易变生命周期元字段后取前 12 位。
- *
- * 这套口径是 `critique-override` 签字、`critique-pass` 记录与 `approve` 复核三方共用的
- * **同一个**指纹。三处各写一份，迟早算出三个不同的值，然后「签名有效」与「签名过期」
- * 同时成立。所以只在这里定义，另两处引用。
- */
-export function critiqueTextFingerprint(rawText) {
-  return sha256Text(stripCritiqueMeta(rawText)).slice(0, 12)
 }
 
 /**

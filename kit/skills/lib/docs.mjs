@@ -12,7 +12,7 @@ import {
   parseDocFrontmatter, serializeDocFrontmatter, stripCritiqueMeta, updateDocFrontmatter,
 } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-snapshot.mjs'
-import { collectOwnerHistory, isApprovingStatus, PREVIOUS_OWNERS_KEY } from './doc-approval.mjs'
+import { collectOwnerHistory, isApprovingStatus, isApprovingStatusValue, PREVIOUS_OWNERS_KEY } from './doc-approval.mjs'
 import { EXIT } from './exit-codes.mjs'
 import { gitRun, posixPath, readTextSafe, writeAtomic } from './git.mjs'
 import { hasDotGitInAncestors, isPathInGitIndexFast } from './git-fast.mjs'
@@ -409,6 +409,12 @@ export async function syncDocsLifecycle(repoRoot, {
   slugOrPath, issue, pr, branch, owner, ownerReason, status, approved, implemented, doneAt, planCritique,
   preserveTerminalStatus = false, ledgerRoot = null,
 } = {}) {
+  if (approved === true || planCritique !== undefined || (status !== undefined && isApprovingStatusValue(status))) {
+    throw Object.assign(
+      new Error('BLOCKED_APPROVAL_HAS_SINGLE_ENTRY: 禁止经 syncDocsLifecycle 写入审批态（approved/plan_critique/approving status），请统一走 doc-plan.mjs approve。'),
+      { code: 'BLOCKED_APPROVAL_HAS_SINGLE_ENTRY', exitCode: EXIT.USAGE },
+    )
+  }
   const preIssue = issue !== undefined && issue !== null && String(issue).trim() !== ''
     ? Number(String(issue).replace(/^#/, '').trim())
     : null
@@ -498,11 +504,7 @@ export async function syncDocsLifecycle(repoRoot, {
     if (pr !== undefined) patch.pr = pr === null ? null : Number(pr)
     if (branch !== undefined) patch.branch = branch
 
-    // 负责人变更要留痕：原负责人进历史集合，理由进文档。
-    //
-    // 自审锁判的是「这个人在这个文档上有没有话语权」，而只看当前字段的话，
-    // 改一行 Frontmatter 就能让原负责人以复核人身份重新登场——他写的稿子还在这里。
-    // 所以变更必须带理由，并把原负责人留在历史里，三处自审判定按「历史 ∪ 当前」比对。
+    // 负责人变更须带理由并记入历史集合，防自审锁被覆盖绕过。
     if (owner !== undefined) {
       const prevOwner = String(fm.data?.owner ?? '').trim()
       const nextOwner = String(owner ?? '').trim()
@@ -531,8 +533,7 @@ export async function syncDocsLifecycle(repoRoot, {
       const isTerminal = ['done', 'implemented', 'superseded', 'archived'].includes(curSt)
       if (!preserveTerminalStatus || !isTerminal) {
         patch.status = status
-        // 回退必须同批清标记：状态与批准标记是同一件事的两面，
-        // 只改一面就会留下「已回退到草稿、批准仍为真」的文档——而分诊豁免只看那个标记。
+        // 非批准状态回退时同批清除批准标记。
         if (!isApprovingStatus(sib.kind, status)) {
           patch.approved = false
           patch.implemented = false

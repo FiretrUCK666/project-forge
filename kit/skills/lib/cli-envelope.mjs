@@ -6,11 +6,115 @@
  */
 
 import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { assertNoAsciiControlChars, emitBlockedOutput, findAsciiControlChar } from './cli.mjs'
 import { EXIT, blockedExitOf } from './exit-codes.mjs'
+import { canonicalPath, isInsideDir, posixPath, samePath } from './git-core.mjs'
 import { loadUserPreferences } from './user-preferences.mjs'
+
+/**
+ * 唯一单源跨平台可点击 `file:///` URI 格式化器：
+ * 经 `canonicalPath` + `pathToFileURL` 规范 Windows 盘符/中文/空格，并将 `(` `)` 编码为 `%28`/`%29`
+ * 防止 Markdown 链接截断；本地 `[SHOW USER]` 与 `reviewArtifacts[].fileUri` 严禁经 `stripHomedirLeaks`。
+ */
+export function formatClickableFileUri(absPath) {
+  const raw = String(absPath ?? '').trim()
+  if (!raw) return ''
+  return pathToFileURL(canonicalPath(raw)).href
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+}
+
+/** 构造单源人类审阅呈递包（自动按 absPath -> workRoot -> mainRoot 定位并标注 location）。 */
+export function buildHumanReviewPacket({
+  title = '需要人类审阅确认',
+  reason = '',
+  artifacts = [],
+  workRoot = null,
+  mainRoot = null,
+  promptLines = [],
+} = {}) {
+  const effWork = workRoot ? canonicalPath(workRoot) : null
+  const effMain = mainRoot ? canonicalPath(mainRoot) : null
+  const seen = new Set()
+  const reviewArtifacts = []
+  for (const rawItem of Array.isArray(artifacts) ? artifacts : []) {
+    if (!rawItem) continue
+    const item = typeof rawItem === 'string' ? { path: rawItem } : rawItem
+    const explicitAbs = item.absPath ? String(item.absPath).trim() : ''
+    const rawRel = item.path ? String(item.path).trim() : ''
+    let resolvedAbs = ''
+    if (explicitAbs && isAbsolute(explicitAbs)) {
+      resolvedAbs = canonicalPath(explicitAbs)
+    } else if (rawRel && isAbsolute(rawRel)) {
+      resolvedAbs = canonicalPath(rawRel)
+    } else if (rawRel) {
+      const candWork = effWork ? resolve(effWork, rawRel) : null
+      const candMain = effMain ? resolve(effMain, rawRel) : null
+      if (candWork && existsSync(candWork)) resolvedAbs = canonicalPath(candWork)
+      else if (candMain && existsSync(candMain)) resolvedAbs = canonicalPath(candMain)
+      else resolvedAbs = canonicalPath(candWork || candMain || resolve(rawRel))
+    }
+    if (!resolvedAbs) continue
+    const dedupKey = resolvedAbs.toLowerCase()
+    if (seen.has(dedupKey)) continue
+    seen.add(dedupKey)
+
+    let location = item.location || 'state-out-of-repo'
+    if (!item.location) {
+      if (effWork && effMain && !samePath(effWork, effMain) && isInsideDir(resolvedAbs, effWork)) {
+        location = 'worktree'
+      } else if (effMain && isInsideDir(resolvedAbs, effMain)) {
+        location = 'main'
+      } else if (effWork && isInsideDir(resolvedAbs, effWork)) {
+        location = 'worktree'
+      } else {
+        location = 'state-out-of-repo'
+      }
+    }
+    const displayPath = (effWork && isInsideDir(resolvedAbs, effWork))
+      ? posixPath(relative(effWork, resolvedAbs))
+      : ((effMain && isInsideDir(resolvedAbs, effMain)) ? posixPath(relative(effMain, resolvedAbs)) : posixPath(resolvedAbs))
+    reviewArtifacts.push({
+      label: String(item.label || basename(resolvedAbs)).trim(),
+      path: displayPath || posixPath(resolvedAbs),
+      absPath: resolvedAbs,
+      fileUri: formatClickableFileUri(resolvedAbs),
+      location,
+      exists: existsSync(resolvedAbs),
+      ...(item.kind ? { kind: item.kind } : {}),
+    })
+  }
+  const cleanPrompts = (Array.isArray(promptLines) ? promptLines : [promptLines])
+    .map((l) => String(l ?? '').trim())
+    .filter(Boolean)
+  return {
+    title: String(title || '需要人类审阅确认').trim(),
+    reason: String(reason || '').trim(),
+    reviewArtifacts,
+    promptLines: cleanPrompts,
+  }
+}
+
+/** 将人工呈递包渲染为 `[SHOW USER]` 终端可读清单（零 `stripHomedirLeaks`、零绕过命令）。 */
+export function formatHumanReviewChecklist(packet) {
+  const p = packet && Array.isArray(packet.reviewArtifacts) ? packet : buildHumanReviewPacket(packet ?? {})
+  const lines = [`[SHOW USER] ${p.title}`]
+  if (p.reason) lines.push(`原因：${p.reason}`)
+  if (p.reviewArtifacts.length > 0) {
+    lines.push('待审阅文件（可点击打开）：')
+    for (const art of p.reviewArtifacts) {
+      lines.push(`  - [${art.label}] (${art.location}) ${art.fileUri}`)
+    }
+  }
+  if (p.promptLines.length > 0) {
+    lines.push('等待人类确认：')
+    for (const line of p.promptLines) lines.push(`  - ${line}`)
+  }
+  return lines.join('\n')
+}
 
 /** 结构化 `nextSteps` 严禁出现的 5 个占位示例名（防弱模型照抄示例身份或路径）。 */
 export const FORBIDDEN_EXAMPLE_NAMES = Object.freeze(['alice', 'bob', 'foo', 'bar', 'example'])
@@ -161,6 +265,7 @@ export function emitBlock(code, {
   terminal = false,
   waiting = false,
   unverifiable = false,
+  reviewPacket = null,
   shell = detectRuntimeShell(),
   repoRoot = null,
 } = {}) {
@@ -169,14 +274,31 @@ export function emitBlock(code, {
   if (registeredTier === null) {
     throw new Error(`UNREGISTERED_BLOCK_CODE: 阻断码「${cleanCode}」未在 exit-codes.mjs 登记，闭集 emitBlock 拒绝静默降级`)
   }
-  const suppressNext = Boolean(terminal || waiting || unverifiable || registeredTier === EXIT.HUMAN)
+  const isHuman = registeredTier === EXIT.HUMAN
+  const suppressNext = Boolean(terminal || waiting || unverifiable || isHuman || reviewPacket)
   const candidateSteps = suppressNext ? [] : (nextCommand ? [formatShellNextCommand(nextCommand, { shell })] : nextSteps)
   const cleanCheck = validateCleanNextSteps(candidateSteps)
   if (!cleanCheck.ok) {
     throw new Error(`INVALID_INPUT_PAYLOAD: emitBlock(${cleanCode}) nextSteps 含禁列示例名：${cleanCheck.offending.map((x) => x.token).join(', ')}`)
   }
   const { header } = buildEnvelopeHeaderFields(counts, ids)
-  return emitBlockedOutput({
+  const packet = reviewPacket
+    ? (Array.isArray(reviewPacket.reviewArtifacts) ? reviewPacket : buildHumanReviewPacket(reviewPacket))
+    : null
+  const checklistText = packet ? formatHumanReviewChecklist(packet) : null
+  const reviewExtra = packet
+    ? {
+        waiting: true,
+        reviewArtifacts: packet.reviewArtifacts,
+        humanReview: {
+          title: packet.title,
+          reason: packet.reason,
+          promptLines: packet.promptLines,
+          checklist: checklistText,
+        },
+      }
+    : (isHuman || waiting ? { waiting: true } : {})
+  const out = emitBlockedOutput({
     opts,
     code: cleanCode,
     reason: reason || cleanCode,
@@ -184,12 +306,17 @@ export function emitBlock(code, {
     exitCode: registeredTier,
     extra: {
       ...header,
+      ...reviewExtra,
       ...extra,
       ...(suppressNext ? {} : (candidateSteps[0] ? { next: candidateSteps[0] } : {})),
     },
     nextSteps: candidateSteps,
     repoRoot,
   })
+  if (!opts?.json && checklistText) {
+    process.stdout.write(`${checklistText}\n`)
+  }
+  return out
 }
 
 /**

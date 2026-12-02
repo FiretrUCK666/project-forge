@@ -17,7 +17,7 @@ plan_critique: pending
 related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
 related_todo: ../todo/261202-vs2-ten-diagram-extractors-and-viewmodel-todo.md
 task_id: vs2-ten-diagram-extractors-and-viewmodel
-scope_files: [kit/skills/lib/ci-manifest-parser.mjs, kit/skills/lib/state-paths.mjs, kit/skills/lib/visual/index.mjs, kit/skills/lib/visual/evidence-code.mjs, kit/skills/lib/visual/evidence-erd.mjs, kit/skills/lib/visual/evidence.mjs, kit/skills/lib/visual/semantics.mjs, kit/skills/lib/visual/brief-store.mjs, kit/skills/lib/visual/brief-extract.mjs, kit/skills/lib/visual/viewmodel.mjs, kit/skills/lib/visual/brief-controller.mjs, kit/skills/lib/plan-next.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-plan/scripts/doc-plan-ops.mjs, kit/skills/dev-plan/scripts/doc-plan-brief.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs, scripts/dev/fixtures-visual-ten-diagrams.mjs, scripts/dev/fixtures-visual-debloat-contracts.mjs, scripts/dev/fixtures-living-brief.mjs, scripts/dev/fixtures-visual-brief-truth.mjs, scripts/dev/fixtures.mjs]
+scope_files: [kit/skills/lib/ci-manifest-parser.mjs, kit/skills/lib/state-paths.mjs, kit/skills/lib/visual/index.mjs, kit/skills/lib/visual/evidence-code.mjs, kit/skills/lib/visual/evidence-erd.mjs, kit/skills/lib/visual/evidence.mjs, kit/skills/lib/visual/semantics.mjs, kit/skills/lib/visual/brief-store.mjs, kit/skills/lib/visual/brief-extract.mjs, kit/skills/lib/visual/viewmodel.mjs, kit/skills/lib/visual/brief-controller.mjs, kit/skills/lib/plan-next.mjs, kit/skills/dev-plan/scripts/doc-plan.mjs, kit/skills/dev-plan/scripts/doc-plan-brief.mjs, kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs, scripts/dev/fixtures-visual-ten-diagrams.mjs, scripts/dev/fixtures-visual-debloat-contracts.mjs, scripts/dev/fixtures-living-brief.mjs, scripts/dev/fixtures-visual-brief-truth.mjs, scripts/dev/fixtures.mjs]
 depends_on: [vs1-human-confirm-gate-and-lazy-boundary]
 high_risk_paths: [kit/]
 ---
@@ -53,7 +53,7 @@ flowchart LR
 | `kit/skills/lib/ci-manifest-parser.mjs`、`kit/skills/lib/state-paths.mjs` | 修改 | 新增平台中性 `extractCiPipelineDags(repoRoot)` 统一提取多平台 CI 清单 `jobs`/`stages`/`stage`/`needs` DAG 边（隔离于平台白名单内核）；新增单源 `resolveVisualCacheDir(mainRoot, opts)` 含非 Git `.worktrees/.state/` 降级 |
 | `kit/skills/lib/visual/evidence-code.mjs (new)`、`kit/skills/lib/visual/evidence-erd.mjs (new)`、`kit/skills/lib/visual/evidence.mjs (new)` | 新增 | Layer 1 十镜头跨语言三层证据提取器（严守 `checkPlatformLock` 零禁词），消费平台中性 `extractCiPipelineDags` 与单源 `resolveVisualCacheDir` |
 | `kit/skills/lib/visual/semantics.mjs (new)`、`kit/skills/lib/visual/brief-extract.mjs (new)`、`kit/skills/lib/visual/brief-store.mjs (new)`、`kit/skills/lib/visual/viewmodel.mjs (new)`、`kit/skills/lib/visual/brief-controller.mjs (new)`、`kit/skills/lib/visual/index.mjs (new)` | 新增 / 演进 | Layer 2 角色分类、`H0->H1->H2` 传播链、Git 机器真相 Diff、`scanLines` 围栏免疫、`computeBriefFingerprint` 绑定 `critiqueTextFingerprint`、`VisualViewModel v2`（保留 Churn 热点）与修复主干 12 项缺陷 |
-| `kit/skills/dev-plan/scripts/{doc-plan,doc-plan-ops,doc-plan-brief}.mjs`、`kit/skills/lib/plan-next.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs` | 修改 | 在 `async` 入口 `doc-plan.mjs` 前置/后置异步 `ensureBriefForApprove`/`confirmBriefForApprove` 再同步传 `briefState` 入 `approveSpec`；`plan-next` 与 `flow-lifecycle-hooks` 纯 JSON 轻读 sidecar，严格保持 `core -> visual = 0` 与 `static-entry-import = 0` |
+| `kit/skills/dev-plan/scripts/{doc-plan,doc-plan-brief}.mjs`、`kit/skills/lib/plan-next.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs` | 修改 | 在 `async` 入口 `doc-plan.mjs` 前置/后置异步 `ensureBriefForApprove`/`confirmBriefForApprove` 再同步传 `briefState` 入 `approveSpec`（无需改 `doc-plan-ops.mjs`）；`plan-next` 与 `flow-lifecycle-hooks` 纯 JSON 轻读 sidecar，严格保持 `core -> visual = 0` 与 `static-entry-import = 0` |
 | `scripts/dev/fixtures-visual-ten-diagrams.mjs (new)`、`fixtures-visual-debloat-contracts.mjs`、`fixtures-living-brief.mjs`、`fixtures-visual-brief-truth.mjs`、`scripts/dev/fixtures.mjs` | 新增 / 修改 | 全 10 种镜头正反双向提取、机器真相 Diff、无 `feature-map` 降级、Brief 防死锁指纹回归，以及同步更新 `fixtures-visual-debloat-contracts.mjs:210` `schemaVersion` 断言至 `2` |
 
 ## 一、背景与边界声明
@@ -99,7 +99,7 @@ flowchart LR
 | 触达的贴顶文件 | 真实当前行数 | 防爆策略 | 目标行数 |
 | --- | --- | --- | --- |
 | `kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs` | 757L | `runLifecycleVisualBriefHook` 仅做 8 行纯 JSON sidecar 轻读与摘要回传（零 visual 导入） | `<= 765L` |
-| `kit/skills/dev-plan/scripts/doc-plan.mjs` | 749L | `approve` 异步入口前后调用 `doc-plan-brief.mjs` 两个 1 行桥接函数（净增 `<= 6L`） | `<= 782L` |
+| `kit/skills/dev-plan/scripts/doc-plan.mjs` | 749L（`4849602`）/ VS-1 后基线 `<= 775L` | 基于 VS-1 后基线（`<= 775L`）在 `approve` 异步入口前后调用 `doc-plan-brief.mjs` 两个 1 行桥接函数，叠加净增 `<= 6L` | `<= 781L`（`<= 782L`） |
 | `kit/skills/lib/static-analyzer.mjs` | 752L | 保持纯只读消费，本切片零修改（`+0L`） | `752L` |
 
 ### 关键技术决策表（零未决）
@@ -143,7 +143,7 @@ flowchart LR
 | `kit/skills/lib/ci-manifest-parser.mjs`、`kit/skills/lib/state-paths.mjs` | 修改 | 新增平台中性 `extractCiPipelineDags(repoRoot)` 与单源 `resolveVisualCacheDir` | CI DAG 抽取与仓外视觉缓存路径 |
 | `kit/skills/lib/visual/{evidence-code,evidence-erd,evidence}.mjs (new)` | 新增 | 10 种跨语言三层证据门控提取器、大仓预算与仓外增量缓存（零禁词） | `verify-tools render`、`doc-plan brief` |
 | `kit/skills/lib/visual/{semantics,brief-extract,brief-store,viewmodel,brief-controller,index}.mjs (new)` | 新增 / 演进 | Git 机器真相 Diff、`scanLines` 围栏免疫、`critiqueTextFingerprint` 绑定、`VisualViewModel v2`（含 Churn 热点）、修复主干 12 项缺陷 | Visual 视图数据模型与 Brief 生命周期 |
-| `kit/skills/dev-plan/scripts/{doc-plan,doc-plan-ops,doc-plan-brief}.mjs`、`kit/skills/lib/plan-next.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs` | 修改 | `doc-plan.mjs` 异步 Brief 编排（保 `approveSpec` 纯同步）+ 5 处无耦合 Brief 联动 | `dev-plan` 与 `dev-flow` 视觉提示 |
+| `kit/skills/dev-plan/scripts/{doc-plan,doc-plan-brief}.mjs`、`kit/skills/lib/plan-next.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs` | 修改 | `doc-plan.mjs` 异步 Brief 编排（复用 VS-1 已预留的同步 `approveSpec` `{ briefState = null }` 槽位，不改 `doc-plan-ops.mjs`）+ 5 处无耦合 Brief 联动 | `dev-plan` 与 `dev-flow` 视觉提示 |
 | `scripts/dev/fixtures-visual-ten-diagrams.mjs (new)`、`fixtures-visual-debloat-contracts.mjs`、`fixtures-living-brief.mjs`、`fixtures-visual-brief-truth.mjs`、`scripts/dev/fixtures.mjs` | 新增 / 修改 | 10 镜头跨语言、机器真相 Diff、Brief 联动正反回归夹具及 `schemaVersion: 2` 断言同步 | 全仓回归测试矩阵 |
 
 - **对外可见的变化**：`verify-tools.mjs render --json` 与 `doc-plan.mjs brief --json` 输出升级为 `VisualViewModel v2`（含 10 镜头证据激活态、Git 机器真相 Diff 与 Churn 热点）；无 `docs/feature-map.json` 仓库不再渲染空画布；`doc-plan approve` CLI 交互拦截自动附带最新 Brief。
@@ -165,7 +165,7 @@ flowchart LR
 
 ## 澄清与补充记录
 
-- 已确认（Plan Critic R1 退回闭环修订）：将 `ci-manifest-parser.mjs`（新增平台中性 `extractCiPipelineDags`）、`state-paths.mjs`（新增 `resolveVisualCacheDir` 含非 Git 降级）与 `fixtures-visual-debloat-contracts.mjs`（同步 `schemaVersion: 2`）纳入本切片范围；保持 `approveSpec` 纯同步而将异步 Brief 编排置 `doc-plan.mjs` `async` 入口；全面采用平台中性措辞严守 `checkPlatformLock`。
+- 已确认（Plan Critic R1/R2 退回闭环修订）：将 `ci-manifest-parser.mjs`（新增平台中性 `extractCiPipelineDags`）、`state-paths.mjs`（新增 `resolveVisualCacheDir` 含非 Git 降级）与 `fixtures-visual-debloat-contracts.mjs`（同步 `schemaVersion: 2`）纳入本切片范围；保持 `approveSpec` 纯同步并将异步 Brief 编排置 `doc-plan.mjs` `async` 入口（从本切片移除 `doc-plan-ops.mjs`，并明确 `doc-plan.mjs` 基于 VS-1 后 `<= 775L` 基线叠加 `<= 6L` 至 `<= 781L`）；全面采用平台中性措辞严守 `checkPlatformLock`。
 
 ## 实现说明
 

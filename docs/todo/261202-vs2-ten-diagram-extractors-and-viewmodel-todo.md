@@ -35,7 +35,7 @@ related_spec: ../specs/261202-vs2-ten-diagram-extractors-and-viewmodel-spec.md
 
 ## 任务范围与验证基准
 
-- **影响路径**：`kit/skills/lib/ci-manifest-parser.mjs`、`kit/skills/lib/state-paths.mjs`、`kit/skills/lib/visual/index.mjs (new)`、`kit/skills/lib/visual/evidence-code.mjs (new)`、`kit/skills/lib/visual/evidence-erd.mjs (new)`、`kit/skills/lib/visual/evidence.mjs (new)`、`kit/skills/lib/visual/semantics.mjs (new)`、`kit/skills/lib/visual/brief-store.mjs (new)`、`kit/skills/lib/visual/brief-extract.mjs (new)`、`kit/skills/lib/visual/viewmodel.mjs (new)`、`kit/skills/lib/visual/brief-controller.mjs (new)`、`kit/skills/lib/plan-next.mjs`、`kit/skills/dev-plan/scripts/{doc-plan,doc-plan-ops,doc-plan-brief}.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs`、`scripts/dev/fixtures-visual-ten-diagrams.mjs (new)`、`scripts/dev/fixtures-visual-debloat-contracts.mjs`、`scripts/dev/fixtures-living-brief.mjs`、`scripts/dev/fixtures-visual-brief-truth.mjs`、`scripts/dev/fixtures.mjs`
+- **影响路径**：`kit/skills/lib/ci-manifest-parser.mjs`、`kit/skills/lib/state-paths.mjs`、`kit/skills/lib/visual/index.mjs (new)`、`kit/skills/lib/visual/evidence-code.mjs (new)`、`kit/skills/lib/visual/evidence-erd.mjs (new)`、`kit/skills/lib/visual/evidence.mjs (new)`、`kit/skills/lib/visual/semantics.mjs (new)`、`kit/skills/lib/visual/brief-store.mjs (new)`、`kit/skills/lib/visual/brief-extract.mjs (new)`、`kit/skills/lib/visual/viewmodel.mjs (new)`、`kit/skills/lib/visual/brief-controller.mjs (new)`、`kit/skills/lib/plan-next.mjs`、`kit/skills/dev-plan/scripts/{doc-plan,doc-plan-brief}.mjs`、`kit/skills/dev-flow/scripts/flow-lifecycle-hooks.mjs`、`scripts/dev/fixtures-visual-ten-diagrams.mjs (new)`、`scripts/dev/fixtures-visual-debloat-contracts.mjs`、`scripts/dev/fixtures-living-brief.mjs`、`scripts/dev/fixtures-visual-brief-truth.mjs`、`scripts/dev/fixtures.mjs`
 - **复用既有模块**：`kit/skills/lib/doc-frontmatter.mjs`（`critiqueTextFingerprint`）、`kit/skills/lib/markdown-scan.mjs`（`scanLines`）、`kit/skills/lib/ci-manifest-parser.mjs`、`kit/skills/lib/state-paths.mjs`、`kit/skills/lib/ecosystem-registry.mjs`、`kit/skills/lib/symbol-index.mjs`、`kit/skills/lib/static-analyzer.mjs`、`kit/skills/lib/import-graph.mjs`
 - **本期不做**：不实现 Spatial Studio 正交布局、SVG 与交互前端（VS-3）；不新增纯 Node 几何校验器（VS-4）
 - **门型与回滚路径**：`two-way`；出问题时 `git revert <merge-sha>` 并重跑 `node scripts/equip.mjs .`
@@ -73,11 +73,11 @@ related_spec: ../specs/261202-vs2-ten-diagram-extractors-and-viewmodel-spec.md
 
 - **当前状态**：`规划草案 (draft)`
 - **待拍板事项**：无
-- **下一步第一件事**：等待独立 Plan Critic R2 复审与 VS-1 合入主干后，按步骤 1–5 实施。
+- **下一步第一件事**：等待独立 Plan Critic 复审通过并批准且 VS-1 合入主干后，按步骤 1–5 实施。
 
 ## 澄清与补充记录
 
-- 已确认（Critic R1 修订闭环）：补入 `ci-manifest-parser.mjs`、`state-paths.mjs` 与 `fixtures-visual-debloat-contracts.mjs`，明确 `approveSpec` 纯同步而异步 Brief 编排归 `doc-plan.mjs`，全面平台中性守 `checkPlatformLock`。
+- 已确认（Critic R1/R2 修订闭环）：补入 `ci-manifest-parser.mjs`、`state-paths.mjs` 与 `fixtures-visual-debloat-contracts.mjs`，移除 `doc-plan-ops.mjs` 并对齐 `doc-plan.mjs` 跨切片 800L 预算（VS-1 后 `<= 775L` 叠加 `<= 6L` 至 `<= 781L`），全面平台中性守 `checkPlatformLock`。
 
 ## 完成后的记录
 

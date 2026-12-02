@@ -71,7 +71,7 @@ related_spec: ../specs/261202-vs3-spatial-studio-layout-and-ui-spec.md
 
 - **当前状态**：`规划草案 (draft)`
 - **待拍板事项**：无
-- **下一步第一件事**：等待独立 Plan Critic 评审与 VS-1、VS-2 合入后，按步骤 1–4 实施。
+- **下一步第一件事**：等待独立 Plan Critic 复审通过并批准且 VS-1、VS-2 合入主干后，按步骤 1–4 实施。
 
 ## 澄清与补充记录
 

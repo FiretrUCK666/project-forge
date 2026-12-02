@@ -8,10 +8,11 @@
 import { posix as pathPosix } from 'node:path'
 
 import { posixPath } from './git.mjs'
+import { detectImportCyclesWithResolver, evaluateImportSccGate, sccCycleKey } from './import-graph-scc.mjs'
 import { resolveGoModulesFromFiles, resolveWorkspaceImportContext } from './import-graph-workspace.mjs'
 import { stripCodeCommentsLines } from './static-gates-lexer.mjs'
 
-export { resolveWorkspaceImportContext }
+export { evaluateImportSccGate, resolveWorkspaceImportContext, sccCycleKey }
 
 const JS_TS_EXTS = new Set(['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts'])
 const FALLBACK_CODE_EXTS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.mts', '.cts', '.py', '.rs', '.go', '.java', '.kt', '.kts']
@@ -790,3 +791,4 @@ export function resolveImportWithIndex(relFile, imp, moduleIndex, workspaceCtx =
 
   return resolveFileInSet(spec, fileSet, (d) => goDirEntry.get(d) ?? null)
 }
+export const detectMultiLangImportCycles = (repoRoot, files, opts = {}) => detectImportCyclesWithResolver({ repoRoot, files, ...opts, extractImports: extractImportsForArch, buildIndex: buildModuleResolutionIndex, resolveImport: resolveImportWithIndex, workspaceCtx: opts.workspaceCtx ?? resolveWorkspaceImportContext(repoRoot, files) })

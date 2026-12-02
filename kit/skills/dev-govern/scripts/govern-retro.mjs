@@ -26,7 +26,7 @@ import {
 } from '../../lib/signals.mjs'
 import { PF_MANIFEST_REL } from '../../lib/tool-owned.mjs'
 import { AGENTS_MAX_BYTES } from './govern-checks.mjs'
-import { loadGovernState, recordGovernRetroCheckpoint, recordGovernSkip } from './govern-state.mjs'
+import { loadGovernState, loadRejectedFindings, recordGovernRetroCheckpoint, recordGovernSkip } from './govern-state.mjs'
 
 const RETRO_START = '<!-- govern-retro: begin -->'
 const RETRO_END = '<!-- govern-retro: end -->'
@@ -238,9 +238,81 @@ function pruneStaleTier3FromAgents(agentsText, staleEntries) {
   return { changed: nextText !== agentsText, nextText }
 }
 
+/** 确定性压缩遥测信号与账本中的 Churn / PingPong / ToolRepeats 模式。 */
+export function compressTelemetrySignals(signals = [], ledgers = []) {
+  const churnMap = new Map()
+  const pingPongMap = new Map()
+  const toolRepeatMap = new Map()
+  for (const ev of signals ?? []) {
+    const file = posixPath(ev?.file ?? '').trim()
+    const pat = String(ev?.pattern ?? ev?.ruleId ?? 'signal')
+    if (file && !isGeneratedSkillMirrorPath(file)) {
+      const rec = churnMap.get(file) ?? { file, count: 0, patterns: new Set() }
+      rec.count += 1
+      rec.patterns.add(pat)
+      churnMap.set(file, rec)
+    }
+    if (String(ev?.verdict ?? '').toLowerCase() === 'rework' || /rework|ping-?pong|reject/i.test(pat)) {
+      const key = `${ev?.taskId || 'repo'}::${file || pat}`
+      const rec = pingPongMap.get(key) ?? { key, taskId: ev?.taskId ?? null, file: file || null, rounds: 0 }
+      rec.rounds += 1
+      pingPongMap.set(key, rec)
+    }
+    const toolName = String(ev?.meta?.tool ?? (pat === 'tool.repeat' ? pat : '')).trim()
+    if (toolName || pat === 'tool.repeat') {
+      const tKey = `${toolName || pat}::${ev?.taskId || 'repo'}`
+      const rec = toolRepeatMap.get(tKey) ?? { tool: toolName || pat, taskId: ev?.taskId ?? null, count: 0 }
+      rec.count += Math.max(1, Number(ev?.meta?.count ?? 1))
+      toolRepeatMap.set(tKey, rec)
+    }
+  }
+  for (const l of ledgers ?? []) {
+    const rounds = Array.isArray(l?.rounds) ? l.rounds.length : 0
+    if (rounds >= 2 && !pingPongMap.has(`${l.taskId}::ledger`)) {
+      pingPongMap.set(`${l.taskId}::ledger`, { key: `${l.taskId}::ledger`, taskId: l.taskId, file: null, rounds })
+    }
+  }
+  return {
+    churn: [...churnMap.values()].filter((x) => x.count >= 2).map((x) => ({ file: x.file, count: x.count, patterns: [...x.patterns].sort() })).sort((a, b) => (b.count - a.count) || a.file.localeCompare(b.file)),
+    pingPong: [...pingPongMap.values()].filter((x) => x.rounds >= 2).sort((a, b) => (b.rounds - a.rounds) || a.key.localeCompare(b.key)),
+    toolRepeats: [...toolRepeatMap.values()].filter((x) => x.count >= 2).sort((a, b) => (b.count - a.count) || a.tool.localeCompare(b.tool)),
+  }
+}
+
+function buildSurgicalDiffProposals({ repeatedFailures, telemetrySummary }) {
+  const proposals = []
+  const seen = new Set()
+  for (const rf of repeatedFailures ?? []) {
+    const kind = rf.defectClass === 'arch-boundary' || rf.defectClass === 'suppression-bypass' ? 'adapter' : (rf.defectClass === 'mock-only-test' ? 'test' : 'refactor')
+    const targetFile = kind === 'adapter' ? '.project-forge/adapter.json' : (rf.files?.[0] || 'tests/')
+    const id = `${kind}:${targetFile}:${rf.fingerprint}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    proposals.push({
+      kind, fingerprint: rf.fingerprint, targetFile, commitRequired: true, localMutationForbidden: true,
+      rationale: `${rf.defectClass} (${rf.pattern}) repeated ${rf.count}x in ${rf.module}`,
+      unifiedDiffPreview: kind === 'adapter'
+        ? '--- a/.project-forge/adapter.json\n+++ b/.project-forge/adapter.json\n@@\n+  "governanceTier": "strict"\n'
+        : `--- a/${targetFile}\n+++ b/${targetFile}\n@@\n+  // Add deterministic regression test / boundary split for fp:${rf.fingerprint}\n`,
+    })
+  }
+  if (proposals.length === 0 && (telemetrySummary?.churn?.length ?? 0) > 0) {
+    const top = telemetrySummary.churn[0]
+    proposals.push({
+      kind: 'refactor', fingerprint: null, targetFile: top.file, commitRequired: true, localMutationForbidden: true,
+      rationale: `High churn file ${top.file} touched ${top.count}x across telemetry signals`,
+      unifiedDiffPreview: `--- a/${top.file}\n+++ b/${top.file}\n@@\n+  // Split cohesive responsibilities and commit regression tests\n`,
+    })
+  }
+  return proposals
+}
+
 export function buildRetroReport({
   workTreeRoot, mainRoot, gitDir, isGit, taskFilter = null, signals, allSignals = null, ledgers, opts = {},
 }) {
+  const rejected = loadRejectedFindings(mainRoot, gitDir, isGit)
+  const rejectedFpSet = new Set((rejected.items ?? []).map((x) => x.fingerprint).filter(Boolean))
+  let rejectedSuppressedCount = 0
   const repeatedMap = new Map()
   const fileHotspotCounts = new Map()
   const scopeFingerprints = new Set()
@@ -305,10 +377,16 @@ export function buildRetroReport({
     }
   }
 
-  const repeatedFailures = [...repeatedMap.values()]
+  const allRepeated = [...repeatedMap.values()]
     .filter((x) => x.count >= 2)
     .sort((a, b) => (b.count - a.count) || a.fingerprint.localeCompare(b.fingerprint))
     .map((x) => ({ ...x, files: [...x.files].sort(), tasks: [...x.tasks].sort() }))
+  const repeatedFailures = allRepeated.filter((x) => {
+    if (rejectedFpSet.has(x.fingerprint)) { rejectedSuppressedCount += 1; return false }
+    return true
+  })
+  const telemetrySummary = compressTelemetrySignals(corpus, ledgers)
+  const diffProposals = buildSurgicalDiffProposals({ repeatedFailures, telemetrySummary })
 
   const hotspots = [...fileHotspotCounts.entries()]
     .filter(([, count]) => count >= 2)
@@ -450,6 +528,10 @@ export function buildRetroReport({
     tier3Fallbacks,
     staleTier3Entries,
     retiredObsoleteProposals,
+    telemetrySummary,
+    diffProposals,
+    rejectedSuppressedCount,
+    rejectedFindingsPath: rejected.path,
     patches,
   }
 }

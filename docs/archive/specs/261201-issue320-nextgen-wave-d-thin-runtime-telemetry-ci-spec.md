@@ -1,21 +1,21 @@
 ---
 kind: spec
 title: Wave D 外部运行时解耦、遥测提案、删警察与语义故障矩阵收口
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-01
 updated: 2026-12-02
-issue: null
+issue: 320
 pr: null
 branch: feat/nextgen-wave-d-thin-runtime-telemetry-ci
 owner: planner-nextgen-e14
-plan_mode: autonomous
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-nextgen-e14-r3, round=3, sha=c5314248cf3d, summary=R3 复核通过：F5（pf-run.mjs 统一为 kit/skills/pf-run.mjs，preflight-suite.mjs:415-433 精准扩展 MULTI_FORGE_CORE_RE 放行多平台 CI 模板/脚本/参考文档并在 references/publish.md 与 remote-github.md 字面引用两模板过 checkLinks）、F6（user-preferences.mjs 接入 cli-envelope.mjs 与 flow-batch.mjs 保 inDegree >= 2 过 scanDeadProdLibModules 与 checkOrphanScripts）与 F7（保留 verify-injections.mjs 语义故障矩阵入口并同步 fixtures-gate-runtime/fixtures-perf-budget/RELEASING.md，无多余 .gitattributes 条目）均已实盘闭合。)"
-related_prd: ../prd/261201-nextgen-control-plane-prd.md
-related_todo: ../todo/261201-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md
+related_prd: ../../prd/261201-nextgen-control-plane-prd.md
+related_todo: ../todo/261201-issue320-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md
 high_risk_paths: [kit/, scripts/lib/, templates/, SKILL.md, AGENTS.md, .gitattributes, .github/workflows/, scripts/dev/preflight.mjs]
+plan_mode: autonomous
 task_id: nextgen-wave-d-thin-runtime-telemetry-ci
 depends_on: [nextgen-wave-a-stability-fixes, nextgen-wave-b-adapter-aci-core, nextgen-wave-c1-visual-debloat-contracts, nextgen-wave-c2-ergonomics-guard-handoff]
 scope_files: [scripts/lib/equip-runtime.mjs, kit/skills/pf-run.mjs, templates/ci-gitlab.yml, templates/ci-generic.sh, kit/skills/lib/import-graph-scc.mjs, kit/skills/lib/user-preferences.mjs, kit/skills/lib/cli-envelope.mjs, kit/skills/dev-flow/scripts/flow-batch.mjs, scripts/dev/preflight-command-spec.mjs, scripts/dev/eval-routing-refusal.mjs, scripts/dev/fixtures-schema-compat.mjs, scripts/dev/fixtures-cross-layer-contract.mjs, scripts/dev/fixtures-semantic-faults.mjs, scripts/dev/fixtures-wave-d-runtime-telemetry.mjs, scripts/dev/cli-parity.mjs, scripts/dev/subcommand-parity.mjs, scripts/dev/verify-injections.mjs, scripts/dev/injections-data.mjs, scripts/dev/preflight-suite.mjs, scripts/dev/preflight.mjs, scripts/dev/preflight-kernel-parity.mjs, scripts/dev/merge-gate.mjs, scripts/dev/e2e-zip-harness.mjs, scripts/dev/fixtures.mjs, scripts/dev/fixtures-conv-s3.mjs, scripts/dev/fixtures-doc-contract-parity.mjs, scripts/dev/fixtures-flow-truth.mjs, scripts/dev/fixtures-gate-runtime.mjs, scripts/dev/fixtures-perf-budget.mjs, scripts/dev/fixtures-r6d-contracts.mjs, scripts/dev/fixtures-repo-alignment.mjs, scripts/dev/fixtures-sandbox-dual-loop.mjs, scripts/dev/fixtures-w6b-kit-hygiene.mjs, scripts/dev/fixtures-w6c-harness-gates.mjs, scripts/dev/fixtures-worktree-policy-v2.mjs, scripts/equip.mjs, scripts/equip-ci.mjs, scripts/lib/equip-bootstrap.mjs, scripts/lib/equip-upgrade.mjs, scripts/lib/equip-integrity.mjs, scripts/lib/protocol.mjs, scripts/review.mjs, scripts/lib/review-helpers.mjs, scripts/handoff.mjs, scripts/update.mjs, templates/githooks-pre-push.sh, .gitattributes, .github/workflows/check.yml, kit/skills/lib/import-graph.mjs, kit/skills/dev-edit/scripts/edit-gate.mjs, kit/skills/dev-govern/scripts/govern-checks.mjs, kit/skills/dev-govern/scripts/govern-retro.mjs, kit/skills/dev-govern/scripts/govern-state.mjs, kit/skills/dev-govern/scripts/release-prep-collect.mjs, kit/skills/dev-govern/scripts/release-prep-lib.mjs, references/collaboration.md, references/publish.md, references/remote-github.md, CONTRIBUTING.md, RELEASING.md, docs/TDD.md, AGENTS.md, README.md, README.en.md, docs/feature-map.json, SKILL.md]
@@ -27,13 +27,13 @@ scope_files: [scripts/lib/equip-runtime.mjs, kit/skills/pf-run.mjs, templates/ci
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（升级外部锁版本运行时与自举分轨、多语 `SCC=0`、遥测提案、迁自检后删除警察与 671 条逐字注入收敛、零宿主名文档配方与全仓文档对齐；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-d-thin-runtime-telemetry-ci` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-d-thin-runtime-telemetry-ci` / #320 / 未关联 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R2 -> 修订待 R3 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B、Wave C1、Wave C2 全部合入，认领总控 PRD `C6`、`C7` 并为合入后 `C8` 做好分支真包验真） |
-| 关联 PRD / Todo | `../prd/261201-nextgen-control-plane-prd.md` / `../todo/261201-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue320-nextgen-wave-d-thin-runtime-telemetry-ci-todo.md` |
 
 - **变更一句话**：升级 Wave C2 落盘的 `kit/skills/pf-run.mjs (new)` 叠加 3 级外部锁版本运行时定位（外部目标仓默认 `thin-runtime` ~150–300L 侵入、本仓自举锁定 `vendored` 镜像保 `equip.mjs . --check` 全绿、保留 `--vendor` 兜底）；反哺多语 `import-graph` `SCC=0` 守卫；落地 `govern-retro` 手术级 `adapter.json` Diff 提案与 `rejected-findings.json`、多平台 CI（在 `preflight-suite.mjs:415-433` 精准扩展 `MULTI_FORGE_CORE_RE` 并在 `references/publish.md`/`references/remote-github.md` 字面引用过 `checkLinks`）、白名单 `preferences.md`（真实接入 `cli-envelope.mjs` 与 `flow-batch.mjs` 保 `inDegree >= 2`）、`release-prep` 适配、入可达链的维护者离线 Eval；先迁 `auditSkillDocsAndNextSteps` 入 `preflight-command-spec.mjs (new)` 再整删 `cli-parity.mjs`/`subcommand-parity.mjs`（同步 `preflight-suite.mjs` 与全部 9 份导入夹具）；保留 `scripts/dev/verify-injections.mjs` 为语义级故障矩阵入口（对齐 `fixtures-gate-runtime.mjs:28`/`fixtures-perf-budget.mjs:70`/`RELEASING.md:84`）并将实盘 **671** 条逐字注入收敛为三大契约/语义矩阵（同步 `check.yml:125-175`/`preflight-suite.mjs:301-303`/`AGENTS.md`/`CONTRIBUTING.md:127`）；并在面向人协作文档零厂商宿主名补充原生多代理与个人 `pf-run.mjs guard` 协同配方。
 
@@ -153,11 +153,11 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: 外部运行时解耦与自举分轨落地（对应总控 PRD `C6`）：升级 Wave C2 `kit/skills/pf-run.mjs (new)` 支持 `vendored -> PF_RUNTIME_DIR -> 全局锁版本缓存` + SHA-256（缺省或校验失败绝不联网且返回 `EXIT.FACT (3)`）；外部目标仓默认 `thin-runtime`（目标仓侵入 `~150–300L`，保留 `--vendor` 兜底且 `kit/skills/` 内核净减至 `~87K–88K` 行）；本仓自举（含 `kit/skills/`）锁定 `vendored` 镜像，保 `node scripts/equip.mjs . --check` 与 `preflight-suite.mjs:582` 100% 绿灯；`equip-ci`、`.githooks/pre-commit`、`.githooks/pre-push`、`.gitattributes` 全对齐。
-- [ ] C2: 多语 `SCC=0` 守卫、确定性遥测提案、多 CI（过 `checkPlatformLock`/`checkLinks`）、白名单个人偏好真实消费与 `release-prep` 落地（对应总控 PRD `C7`）：`import-graph-scc.mjs (new)` 检出多语言循环导入且 `import-graph.mjs <= 795L`；`govern-retro.mjs` 确定性压缩 `Churn`/`PingPong`/`ToolRepeats` 仅产出建议入库的 `adapter.json`/测试 Diff 提案与 `rejected-findings.json`；`equip-ci.mjs` 生成 `templates/ci-gitlab.yml (new)` 与 `templates/ci-generic.sh (new)`，在 `preflight-suite.mjs:415-433` 精准扩展 `MULTI_FORGE_CORE_RE` 仅白名单放行两模板/脚本及参考文档且在 `references/publish.md`/`references/remote-github.md` 字面路径引用通过 `checkLinks`；`user-preferences.mjs (new)` 白名单隔离硬拒策略覆写字段并接入真实生产消费者 `cli-envelope.mjs`（`locale`/`color`）与 `flow-batch.mjs`（`maxConcurrency`）（`inDegree >= 2` 过 `scanDeadProdLibModules` 与 `checkOrphanScripts`）；`release-prep` 适配 `docs.releaseNotes`（含 `CHANGELOG.md`）。
-- [ ] C3: 先迁自检后删事后警察、保留 `verify-injections.mjs` 收敛 671 逐字注入与 Eval 入可达链落地（对应总控 PRD `C7`）：`preflight-command-spec.mjs (new)` 完整承接基于 `CommandSpec` 的 12+1 入口与 `auditSkillDocsAndNextSteps`（`SKILL.md`/`printNextStep` 零幽灵参数），同步 `preflight-suite.mjs`（`<= 792L`）与全部 9 份导入夹具后整文件删除 `scripts/dev/cli-parity.mjs`（661L）与 `scripts/dev/subcommand-parity.mjs`（244L）；保留 `scripts/dev/verify-injections.mjs` 作为语义级故障矩阵执行入口（复用 `proc-budget.mjs` 并核验 `fixtures-gate-runtime.mjs:28`/`fixtures-perf-budget.mjs:70`/`RELEASING.md:84` 一致），`fixtures-schema-compat.mjs (new)`、`fixtures-cross-layer-contract.mjs (new)`、`fixtures-semantic-faults.mjs (new)`（~25–40 条核心语义级故障测试）全通过并归档淘汰 671 条逐字 `injections-data-*.mjs`（同步 `.github/workflows/check.yml:125-175`、`preflight-suite.mjs:301-303`、`merge-gate.mjs`、`AGENTS.md`、`CONTRIBUTING.md:127`，`scripts/dev/` 维护税降 `>= 60%`）；`scripts/dev/eval-routing-refusal.mjs (new)` 登记入 `AGENTS.md` 与 `merge-gate.mjs` 通过 `bad/guard/control` 回归、借 `scripts/dev/` 整目录排除通过 `preflight.mjs --package` 且通过 `preflight-suite.mjs:270-320` 零孤儿脚本校验。
-- [ ] C4: 零厂商宿主名面向人协同配方与全仓文档/门禁对齐（对应总控 PRD `C7`）：`references/collaboration.md`、`README.md`、`README.en.md` 补充「原生多代理编排（Swarm / Agent Teams）与个人 `pf-run.mjs guard` 协同配方」且全仓文档与内核零特定厂商 AI 宿主名称硬绑定；`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`（`sync-toc.mjs --check` 绿）、`docs/feature-map.json`、`SKILL.md` 全对齐；全套仓库门禁（`preflight.mjs`、`preflight.mjs --package`、`gap-coverage.mjs`、`fixtures.mjs`、`exit-code-parity.mjs`、`bench.mjs`、`e2e-zip-harness.mjs`、`compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .`、`merge-gate.mjs`）全绿。
-- [ ] C5: 分支真包 E2E 实证通过并为总控 PRD `C8` 合入后收口就绪：基于 Wave D 分支清洁 `git archive` 真包在隔离沙盒实测通过 `thin-runtime`（侵入 `~150–300L`）与 `--vendor` 双模式接入、低风险 Case 1–2 往返 `<= 3` 步、`flow next <= 300ms`、外部 PR 篡改 `.project-forge/adapter.json (new)` 100% 由 `baseRefOid` 锁拦截、单/多切片 Plan-Only PR 零误关单；总控 PRD `C8`（全切片合入后的 Round 5 三仓端到端盲测）留归全切片合入主干后在总控收口阶段执行验证。
+- [x] C1: 外部运行时解耦与自举分轨落地（对应总控 PRD `C6`）：升级 Wave C2 `kit/skills/pf-run.mjs (new)` 支持 `vendored -> PF_RUNTIME_DIR -> 全局锁版本缓存` + SHA-256（缺省或校验失败绝不联网且返回 `EXIT.FACT (3)`）；外部目标仓默认 `thin-runtime`（目标仓侵入 `~150–300L`，保留 `--vendor` 兜底且 `kit/skills/` 内核净减至 `~87K–88K` 行）；本仓自举（含 `kit/skills/`）锁定 `vendored` 镜像，保 `node scripts/equip.mjs . --check` 与 `preflight-suite.mjs:582` 100% 绿灯；`equip-ci`、`.githooks/pre-commit`、`.githooks/pre-push`、`.gitattributes` 全对齐。
+- [x] C2: 多语 `SCC=0` 守卫、确定性遥测提案、多 CI（过 `checkPlatformLock`/`checkLinks`）、白名单个人偏好真实消费与 `release-prep` 落地（对应总控 PRD `C7`）：`import-graph-scc.mjs (new)` 检出多语言循环导入且 `import-graph.mjs <= 795L`；`govern-retro.mjs` 确定性压缩 `Churn`/`PingPong`/`ToolRepeats` 仅产出建议入库的 `adapter.json`/测试 Diff 提案与 `rejected-findings.json`；`equip-ci.mjs` 生成 `templates/ci-gitlab.yml (new)` 与 `templates/ci-generic.sh (new)`，在 `preflight-suite.mjs:415-433` 精准扩展 `MULTI_FORGE_CORE_RE` 仅白名单放行两模板/脚本及参考文档且在 `references/publish.md`/`references/remote-github.md` 字面路径引用通过 `checkLinks`；`user-preferences.mjs (new)` 白名单隔离硬拒策略覆写字段并接入真实生产消费者 `cli-envelope.mjs`（`locale`/`color`）与 `flow-batch.mjs`（`maxConcurrency`）（`inDegree >= 2` 过 `scanDeadProdLibModules` 与 `checkOrphanScripts`）；`release-prep` 适配 `docs.releaseNotes`（含 `CHANGELOG.md`）。
+- [x] C3: 先迁自检后删事后警察、保留 `verify-injections.mjs` 收敛 671 逐字注入与 Eval 入可达链落地（对应总控 PRD `C7`）：`preflight-command-spec.mjs (new)` 完整承接基于 `CommandSpec` 的 12+1 入口与 `auditSkillDocsAndNextSteps`（`SKILL.md`/`printNextStep` 零幽灵参数），同步 `preflight-suite.mjs`（`<= 792L`）与全部 9 份导入夹具后整文件删除 `scripts/dev/cli-parity.mjs`（661L）与 `scripts/dev/subcommand-parity.mjs`（244L）；保留 `scripts/dev/verify-injections.mjs` 作为语义级故障矩阵执行入口（复用 `proc-budget.mjs` 并核验 `fixtures-gate-runtime.mjs:28`/`fixtures-perf-budget.mjs:70`/`RELEASING.md:84` 一致），`fixtures-schema-compat.mjs (new)`、`fixtures-cross-layer-contract.mjs (new)`、`fixtures-semantic-faults.mjs (new)`（~25–40 条核心语义级故障测试）全通过并归档淘汰 671 条逐字 `injections-data-*.mjs`（同步 `.github/workflows/check.yml:125-175`、`preflight-suite.mjs:301-303`、`merge-gate.mjs`、`AGENTS.md`、`CONTRIBUTING.md:127`，`scripts/dev/` 维护税降 `>= 60%`）；`scripts/dev/eval-routing-refusal.mjs (new)` 登记入 `AGENTS.md` 与 `merge-gate.mjs` 通过 `bad/guard/control` 回归、借 `scripts/dev/` 整目录排除通过 `preflight.mjs --package` 且通过 `preflight-suite.mjs:270-320` 零孤儿脚本校验。
+- [x] C4: 零厂商宿主名面向人协同配方与全仓文档/门禁对齐（对应总控 PRD `C7`）：`references/collaboration.md`、`README.md`、`README.en.md` 补充「原生多代理编排（Swarm / Agent Teams）与个人 `pf-run.mjs guard` 协同配方」且全仓文档与内核零特定厂商 AI 宿主名称硬绑定；`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`（`sync-toc.mjs --check` 绿）、`docs/feature-map.json`、`SKILL.md` 全对齐；全套仓库门禁（`preflight.mjs`、`preflight.mjs --package`、`gap-coverage.mjs`、`fixtures.mjs`、`exit-code-parity.mjs`、`bench.mjs`、`e2e-zip-harness.mjs`、`compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`govern-audit.mjs audit .`、`merge-gate.mjs`）全绿。
+- [x] C5: 分支真包 E2E 实证通过并为总控 PRD `C8` 合入后收口就绪：基于 Wave D 分支清洁 `git archive` 真包在隔离沙盒实测通过 `thin-runtime`（侵入 `~150–300L`）与 `--vendor` 双模式接入、低风险 Case 1–2 往返 `<= 3` 步、`flow next <= 300ms`、外部 PR 篡改 `.project-forge/adapter.json (new)` 100% 由 `baseRefOid` 锁拦截、单/多切片 Plan-Only PR 零误关单；总控 PRD `C8`（全切片合入后的 Round 5 三仓端到端盲测）留归全切片合入主干后在总控收口阶段执行验证。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -175,6 +175,6 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
 
-- **实际落地摘要**：待实现阶段补齐
-- **与草案的差异**：待实现阶段补齐
-- **关联同步文件**：待实现阶段补齐
+- **实际落地摘要**：完成 C1 外部锁版本 3 级运行时（`scripts/lib/equip-runtime.mjs` + `kit/skills/pf-run.mjs` 离线 SHA-256 强校 `EXIT.FACT`、外部仓默认 `thin-runtime` 与本仓自举 `vendored` 分轨、`AGENTS.md` 意图路由按模式对齐 `pf-run.mjs`）；完成 C2 多语 `SCC=0`（`kit/skills/lib/import-graph-scc.mjs` 剥离 TS `import type` 并服从 `observe|ratchet|strict`）、`govern-retro.mjs` 确定性信号压缩与手术级 Diff 提案及 `rejected-findings.json`、`templates/ci-gitlab.yml` 与 POSIX `templates/ci-generic.sh`（窄化 `MULTI_FORGE_CORE_RE` 放行与参考字面路径引用）、零内部导入叶模块 `kit/skills/lib/user-preferences.mjs`（接入 `cli-envelope.mjs` 与 `flow-batch.mjs`）及 `release-prep` `docs.releaseNotes` 适配；完成 C3 `scripts/dev/preflight-command-spec.mjs` 承接 12+1 入口与 `auditSkillDocsAndNextSteps` 后整文件删除 `cli-parity.mjs`/`subcommand-parity.mjs` 与全量 58 份逐字 `injections-data-*.mjs`（棘轮锁 `0/0`），保留 `verify-injections.mjs` 并发驱动三大矩阵（`fixtures-semantic-faults.mjs` 30 条、`fixtures-schema-compat.mjs` 3 条、`fixtures-cross-layer-contract.mjs` 3 条），落盘离线 `scripts/dev/eval-routing-refusal.mjs`（10/10）并补齐 `review-pack.mjs` 统一消费 `resolveEffectiveDevProfile`（外部 PR `baseRefOid` 锁）；完成 C4 零厂商宿主名协同配方与常青文档全对齐；完成 C5 `e2e-zip-harness.mjs` Scenario `evo-m` 真包双模式与安全闭环实证。
+- **与草案的差异**：跨层契约矩阵发现 `review-pack.mjs` 原直调 `parseDevProfile` 漏读 `.project-forge/adapter.json` 与 `baseRefOid` 锁，同波次在 `kit/skills/lib/repo-adapter.mjs` 新增 `resolveEffectiveDevProfile` 并在 `review-pack.mjs` 切换单源消费；同时针对自定义 `--kit-dir` 保持 `vendored` 模式避免污染全局运行时缓存，且 `agents-defaults.mjs` 对 `thin-runtime` 目标仓自动渲染 `pf-run.mjs` 路由避免 `review.mjs` 断链。
+- **关联同步文件**：`references/collaboration.md`、`references/publish.md`、`references/remote-github.md`、`CONTRIBUTING.md`、`RELEASING.md`、`docs/TDD.md`、`AGENTS.md`、`README.md`、`README.en.md`、`docs/feature-map.json`、`SKILL.md`、`.github/workflows/check.yml` 及本仓 `.agents/skills/` 字节镜像。

@@ -23,7 +23,8 @@ import { readBlobBatch } from '../../lib/git-fast-objects.mjs'
 import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } from '../../lib/ledger.mjs'
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import { parseDevProfile } from '../../lib/profile.mjs'
-import { resolveAdapterMaxFileLinesPolicy } from '../../lib/repo-adapter.mjs'
+import { resolveAdapterMaxFileLinesPolicy, resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
+import { detectMultiLangImportCycles, evaluateImportSccGate, sccCycleKey } from '../../lib/import-graph.mjs'
 import {
   classifyTestFileTier, detectOptionalNativeCheckers, detectTestTierMetadata,
 } from '../../lib/profile-sniffer.mjs'
@@ -515,8 +516,26 @@ export async function runEditGate(opts = {}) {
     }
   }
 
+  const seenCycleKeys = new Set()
   for (const cyc of detectNewCircularImports({ changedFilesMap, baseTextMap, repoRoot: workTreeRoot })) {
+    seenCycleKeys.add(sccCycleKey(cyc.cycleNodes ?? []))
     blockers.push({ code: 'BLOCKED_CIRCULAR_IMPORT', trigger: (cyc.cycleNodes ?? []).join(' -> '), ...cyc })
+  }
+  const adapterForScc = resolveRepoAdapter(workTreeRoot)
+  const sccTier = adapterForScc.hasAdapterJson ? adapterForScc.governanceTier : 'ratchet'
+  const multiCycles = detectMultiLangImportCycles(workTreeRoot, codeRelList, { fileTexts: changedFilesMap })
+  let baseCycles = []
+  if (baseTextMap.size > 0) {
+    const baseGraphTexts = new Map(changedFilesMap)
+    for (const [k, v] of baseTextMap.entries()) baseGraphTexts.set(k, v)
+    baseCycles = detectMultiLangImportCycles(workTreeRoot, codeRelList, { fileTexts: baseGraphTexts })
+  }
+  const sccGate = evaluateImportSccGate({ cycles: multiCycles, baselineCycles: baseCycles, tier: sccTier })
+  for (const b of sccGate.blockers) {
+    if (!seenCycleKeys.has(b.key)) blockers.push(b)
+  }
+  for (const w of sccGate.warnings) {
+    if (!seenCycleKeys.has(w.key)) warnings.push(w)
   }
 
   const archRes = evaluateArchRules(workTreeRoot, codeRelList, archRules)

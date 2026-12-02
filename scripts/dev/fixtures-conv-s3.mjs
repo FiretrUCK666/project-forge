@@ -126,10 +126,10 @@ export function registerConvS3Cases(cases) {
         return `flow start 复用规划工作树未引导完成审批：${stPlan2.stdout}`
       }
 
-      // 全仓 CLI 参数对拍必须 0 失败
-      const parityRes = await runAbsAsync('scripts/dev/cli-parity.mjs', [], { cwd: SKILL_ROOT })
+      // 全仓 CommandSpec 12+1 入口自检必须 0 失败
+      const parityRes = await runAbsAsync('scripts/dev/preflight-command-spec.mjs', [], { cwd: SKILL_ROOT })
       if (parityRes.status !== 0) {
-        return `cli-parity 存在漂移：${parityRes.stderr} ${parityRes.stdout}`
+        return `preflight-command-spec 存在漂移：${parityRes.stderr} ${parityRes.stdout}`
       }
       return true
     } finally { rmTree(dir) }

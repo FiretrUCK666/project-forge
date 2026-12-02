@@ -123,9 +123,9 @@ export function registerR6dContractsCases(cases) {
     }
   }])
 
-  cases.push(['R6D-C13: cli-parity 扫描 SKILL.md 与 printNextStep 拦截幽灵/缺参且不误伤外部 CLI（正反双向）', async () => {
-    const cliParity = await import('./cli-parity.mjs')
-    assert.equal(typeof cliParity.auditSkillDocsAndNextSteps, 'function', 'cli-parity.mjs 缺少 auditSkillDocsAndNextSteps 导出')
+  cases.push(['R6D-C13: preflight-command-spec 扫描 SKILL.md 与 printNextStep 拦截幽灵/缺参且不误伤外部 CLI（正反双向）', async () => {
+    const cliParity = await import('./preflight-command-spec.mjs')
+    assert.equal(typeof cliParity.auditSkillDocsAndNextSteps, 'function', 'preflight-command-spec.mjs 缺少 auditSkillDocsAndNextSteps 导出')
 
     const realRes = cliParity.auditSkillDocsAndNextSteps({ ROOT: SKILL_ROOT })
     if (!realRes.ok || realRes.failures.length > 0) {

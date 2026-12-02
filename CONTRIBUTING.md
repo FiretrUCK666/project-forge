@@ -124,7 +124,8 @@ git archive --format=tar HEAD | tar -t > package-list.txt && node scripts/dev/pr
 **动了判定逻辑时，还要再跑一次故障注入复验**：
 
 ```sh
-node scripts/dev/verify-injections.mjs --jobs 4             # 逐条拆掉判据，确认对应断言真的变红，再还原确认变绿
+node scripts/dev/eval-routing-refusal.mjs                   # 离线路由与拒答回归 Eval（bad/guard/control）
+node scripts/dev/verify-injections.mjs --jobs 4             # 语义级故障、跨代兼容与跨层契约矩阵复验（逐字注入 0/0 锁零）
 ```
 
 它和前面几条不是一回事。前面几条回答「现在是不是绿的」，这一条回答**「绿是不是真的」**——

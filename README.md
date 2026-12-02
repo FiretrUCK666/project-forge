@@ -129,6 +129,11 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 
 自动循环触及轮次上限（`ROUND_LIMIT_REACHED`，默认 3 / 硬上限 10）、连续 2 轮无进展（`NO_PROGRESS_STALL`）或不可逆操作（`ONE_WAY_GATE_HIT`）时以退出码 `4` 停机交人裁决。
 
+### 原生多代理编排（Swarm / Agent Teams）与个人 `pf-run.mjs guard` 协同配方
+
+- **原生多代理并跑**：在支持多代理编排（Swarm / Agent Teams）的宿主体中，先按 `flow.mjs batch plan --json` 划分无写域冲突的并发波次，每个 worker 首步执行 `node ".agents/skills/pf-run.mjs" orient --task <id> --role <role> --json` 拉取隔离槽位与边界约束；写文件或推送前调用 `pf-run.mjs guard --stage pre-write|pre-commit|pre-push|stop-check` 守住禁改区与受保护主干。
+- **薄运行时锁版本与个人白名单偏好**：外部仓库默认以 `thin-runtime` 装配（仅落盘 8 份薄 `SKILL.md` 发现桩、`pf-run.mjs` 与带 `runtimeVersion`/`runtimeSha256` 的 `.pf-manifest.json`，离线强校完整性；空气隔离仓可传 `--vendor` 整包随仓）。个人体验偏好写入本机 `~/.project-forge/preferences.md`（仅白名单允许 `locale`、`maxConcurrency`、`color`，门禁键一律拒绝），遥测复盘只产出建议提交入库的手术级 Diff 提案。
+
 ### 三层长青文档与按需切片
 
 <p align="center">
@@ -190,9 +195,9 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 | `node scripts/survey.mjs <目录>` | 只读盘点结构、文档、远端拓扑与鉴权状态 |
 | `node scripts/backup.mjs create <目录>` | 在仓外创建增量 `.zip` 快照（支持 `list` / `restore`） |
 | `scripts/zip.mjs` | 纯内置 `node:zlib` zip 读写库，由 `backup.mjs` 与 `update.mjs` 共用 |
-| `node scripts/equip.mjs <目录>` | 统一装配或无损刷新 `.agents/skills/`（支持 `--check`、`--adopt-custom`、`--restore`、`--bootstrap-empty`） |
+| `node scripts/equip.mjs <目录>` | 统一装配或无损刷新 `.agents/skills/`（外部仓默认 `thin-runtime` 薄桩，支持 `--vendor`、`--check`、`--adopt-custom`、`--restore`、`--bootstrap-empty`） |
 | `node scripts/compose-agents.mjs <目录>` | 生成或无损刷新 `AGENTS.md`（建议 `< 24KB`，上限 `<= 30KB`） |
-| `node scripts/equip-ci.mjs <目录>` | 按勘察事实生成 CI 工作流或配置分支保护 |
+| `node scripts/equip-ci.mjs <目录>` | 按勘察事实生成多托管 CI / 通用 Shell（`--kind check\|release\|generic`）工作流或配置分支保护 |
 | `node scripts/review.mjs <目录>` | 交付体检：规范齐备度与声明真实性回查 |
 | `node scripts/handoff.mjs <目录>` | 扫描引导标记与临时残留，辅助交棒清理 |
 | `node scripts/sync-toc.mjs README.md README.en.md` | 同步双语 README 的目录锚点 |

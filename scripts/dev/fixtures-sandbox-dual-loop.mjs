@@ -22,7 +22,7 @@ import { checkLifecyclePreconditions } from '../../kit/skills/dev-flow/scripts/f
 import { handleMerge } from '../../kit/skills/dev-flow/scripts/flow-merge.mjs'
 import { resolveOrBindStartIssue } from '../../kit/skills/dev-flow/scripts/flow-start-helpers.mjs'
 import { handleRecord } from '../../kit/skills/dev-review/scripts/review-ledger.mjs'
-import { evaluateSubcommandParity } from './subcommand-parity.mjs'
+import { evaluateSubcommandParity } from './preflight-command-spec.mjs'
 import { gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 function makeMockGh() {

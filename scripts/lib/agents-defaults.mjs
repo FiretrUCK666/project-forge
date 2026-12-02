@@ -270,8 +270,30 @@ export function customSkillsBlock(facts) {
     .join('\n')
 }
 
-function formatScriptCell(script, skillPath) {
+const THIN_SCRIPT_ROUTE_RE = /\bnode\s+\.agents\/skills\/dev-[a-z-]+\/scripts\/([a-z-]+)\.mjs\b/g
+const SCRIPT_TO_PF_ROUTE = Object.freeze({
+  'doc-locate': 'locate',
+  'repo-map': 'explore',
+  'doc-plan': 'plan',
+  flow: 'flow',
+  'edit-gate': 'edit',
+  'review-pack': 'review',
+  'verify-tools': 'verify-tools',
+  'govern-audit': 'govern',
+  iterate: 'iterate',
+})
+
+function rewriteScriptForMode(script, kitMode) {
   const s = String(script ?? '').trim()
+  if (!s || kitMode !== 'thin-runtime') return s
+  return s.replace(THIN_SCRIPT_ROUTE_RE, (full, base) => {
+    const route = SCRIPT_TO_PF_ROUTE[base]
+    return route ? `node .agents/skills/pf-run.mjs ${route}` : full
+  })
+}
+
+function formatScriptCell(script, skillPath, kitMode = null) {
+  const s = rewriteScriptForMode(script, kitMode)
   if (!s) return `按 \`${skillPath}\` 指引执行`
   return s.includes('`') ? s : `\`${s}\``
 }
@@ -282,6 +304,7 @@ function formatScriptCell(script, skillPath) {
 export function renderKitRoutingRows({
   discoveredSkills,
   hasRemote = true,
+  kitMode = null,
 } = {}) {
   const skills = Array.isArray(discoveredSkills) ? discoveredSkills : protocol.discoverKitSkills()
   const entries = []
@@ -296,7 +319,7 @@ export function renderKitRoutingRows({
       seq: seq++,
       intent: String(intentText).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|'),
       target: `\`${skillPath}\``,
-      script: formatScriptCell(skill.script, skillPath),
+      script: formatScriptCell(skill.script, skillPath, kitMode),
     })
     for (const extra of skill.extraRoutes ?? []) {
       const erIntent = hasRemote === false ? (extra.intentLocal ?? extra.intent) : extra.intent
@@ -306,7 +329,7 @@ export function renderKitRoutingRows({
         seq: seq++,
         intent: String(erIntent).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|'),
         target: `\`${skillPath}\``,
-        script: formatScriptCell(extra.script, skillPath),
+        script: formatScriptCell(extra.script, skillPath, kitMode),
       })
     }
   }
@@ -480,6 +503,8 @@ export function buildVars(facts, root, { kitDir } = {}) {
   const hasRemote = Boolean(facts?.git?.remote) && facts?.git?.isRepoRoot !== false && !facts?.git?.localMode
   const discoveredSkills = protocol.discoverKitSkills(kitDir)
 
+  const effectiveKitMode = facts?.kit?.mode
+    ?? (targetRoot && existsSync(join(targetRoot, 'kit', 'skills')) ? 'vendored' : 'thin-runtime')
   return {
     PROJECT_NAME: facts.target?.name ?? '这个项目',
     COMMANDS: commandPlan.block,
@@ -496,7 +521,7 @@ export function buildVars(facts, root, { kitDir } = {}) {
     README_LIST: readmes.length > 0 ? readmes.map((r) => `\`${r}\``).join('、') : '`README.md`',
     SUBDIR_AGENTS_POINTER: subdirAgents.length > 0 ? subdirAgents.map((f) => `\`${f}\``).join('、') : '`<subdir>/AGENTS.md`',
     WORKSPACE_PACKAGES: formatWorkspacePackages(packages),
-    KIT_ROUTING_ROWS: renderKitRoutingRows({ discoveredSkills, hasRemote }),
+    KIT_ROUTING_ROWS: renderKitRoutingRows({ discoveredSkills, hasRemote, kitMode: effectiveKitMode }),
     CUSTOM_SKILLS_BLOCK: customSkillsBlock(facts),
     ...buildDevProfileVars(facts, targetRoot),
   }

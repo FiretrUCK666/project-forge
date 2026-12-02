@@ -10,6 +10,7 @@ import { dirname, isAbsolute, resolve } from 'node:path'
 
 import { assertNoAsciiControlChars, emitBlockedOutput, findAsciiControlChar } from './cli.mjs'
 import { EXIT, blockedExitOf } from './exit-codes.mjs'
+import { loadUserPreferences } from './user-preferences.mjs'
 
 /** 结构化 `nextSteps` 严禁出现的 5 个占位示例名（防弱模型照抄示例身份或路径）。 */
 export const FORBIDDEN_EXAMPLE_NAMES = Object.freeze(['alice', 'bob', 'foo', 'bar', 'example'])
@@ -104,7 +105,10 @@ export function buildCliEnvelope({
   waiting = false,
   unverifiable = false,
   shell = detectRuntimeShell(),
+  env = process.env,
 } = {}) {
+  const prefRes = loadUserPreferences({ env })
+  const effectivePrefs = { locale: prefRes.preferences.locale, color: prefRes.preferences.color }
   const suppressNext = Boolean(terminal || waiting || unverifiable || exitCode === EXIT.HUMAN)
   const check = validateCleanNextSteps(nextSteps ?? (nextCommand ? [nextCommand] : []))
   if (!check.ok) {
@@ -130,7 +134,7 @@ export function buildCliEnvelope({
     `${status}${code && code !== status ? ` (${code})` : ''}${summary ? `: ${summary}` : ''}`,
   ]
   if (resolvedNext) textLines.push(`Next: ${resolvedNext}`)
-  return { payload, text: `${textLines.join('\n')}\n`, next: resolvedNext, exitCode }
+  return { payload, text: `${textLines.join('\n')}\n`, next: resolvedNext, exitCode, preferences: effectivePrefs }
 }
 
 /**

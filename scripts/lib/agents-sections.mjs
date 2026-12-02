@@ -540,6 +540,8 @@ export function inspectKitManifestForReview(root, kit) {
     missingFiles,
     modifiedFiles,
     versionMismatch: Boolean(kit.versionMismatch),
+    mode: rawManifest?.mode ?? kit.mode ?? 'vendored',
+    ...(rawManifest?.runtimeVersion ? { runtimeVersion: rawManifest.runtimeVersion } : {}),
     tier: rawManifest?.tier ?? kit.tier,
     forgeVersion: rawManifest?.forgeVersion ?? kit.forgeVersion,
     customCount: Object.keys(customMap).length,

@@ -163,7 +163,7 @@ export async function getSeedEquippedDir() {
     const { equip } = await loadEquipSync()
     const seed = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-eqseed-')))
     writeFileSync(join(seed, 'README.md'), '# seed\n', 'utf8')
-    equip(seed, { noBackup: true })
+    equip(seed, { noBackup: true, vendor: true })
     seedEquippedDir = seed
   }
   return seedEquippedDir
@@ -215,7 +215,7 @@ export async function createSharedFixtureSeeds(seedRoot, { includeEquip = true }
   const equipSeedDir = join(seedRoot, 'equip-seed')
   mkdirSync(equipSeedDir, { recursive: true })
   writeFileSync(join(equipSeedDir, 'README.md'), '# seed\n', 'utf8')
-  equip(equipSeedDir, { noBackup: true })
+  equip(equipSeedDir, { noBackup: true, vendor: true })
 
   const equipGitSeedDir = join(seedRoot, 'equip-git-seed')
   mkdirSync(equipGitSeedDir, { recursive: true })

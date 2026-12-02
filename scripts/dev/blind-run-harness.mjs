@@ -125,7 +125,7 @@ async function runNodeOwnSkillsDay2AndUpgrade(tracker, envExtra) {
       JSON.stringify(s1?.kit?.customSkills),
     )
 
-    const eq1 = runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [dir, '--no-backup'], dir, envExtra)
+    const eq1 = runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [dir, '--vendor', '--no-backup'], dir, envExtra)
     const ca1 = runNode(join(SKILL_ROOT, 'scripts', 'compose-agents.mjs'), [dir, '--no-backup'], dir, envExtra)
     replaceProfilePlaceholders(join(dir, 'AGENTS.md'), {
       quick: 'node test/unit.mjs',
@@ -298,7 +298,7 @@ async function runZeroHintAndWeakModelGuard(tracker, sandbox, envExtra) {
   gitSync(dir, ['remote', 'add', 'origin', 'https://github.com/acme/blind-demo.git'])
   gitSync(dir, ['config', `url.${bareDir.replace(/\\/g, '/')}.pushInsteadOf`, 'https://github.com/acme/blind-demo.git'])
   try {
-    runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [dir, '--no-backup'], dir, envExtra)
+    runNode(join(SKILL_ROOT, 'scripts', 'equip.mjs'), [dir, '--vendor', '--no-backup'], dir, envExtra)
     runNode(join(SKILL_ROOT, 'scripts', 'compose-agents.mjs'), [dir, '--no-backup'], dir, envExtra)
     replaceProfilePlaceholders(join(dir, 'AGENTS.md'), { smoke: 'node test/smoke.mjs' })
     gitCommitFast(dir, 'chore: zh init')

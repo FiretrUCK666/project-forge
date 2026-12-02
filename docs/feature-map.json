@@ -265,12 +265,9 @@
         "scripts/dev/fixtures-platform.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
         "scripts/dev/fixtures-concurrency-stress.mjs",
-        "scripts/dev/injections-data-s5-concurrency.mjs",
         "scripts/dev/fixtures-brownfield-coexistence.mjs",
         "scripts/dev/fixtures-brownfield-onboarding.mjs",
         "scripts/dev/fixtures-onboarding-routing-rootfix.mjs",
@@ -330,7 +327,8 @@
         "scripts/review.mjs",
         "scripts/survey.mjs",
         "scripts/sync-toc.mjs",
-        "scripts/update.mjs"
+        "scripts/update.mjs",
+        "scripts/lib/equip-runtime.mjs"
       ],
       "businessFlows": [
         "将 8 套 kit/skills 幂等装配到 .agents/skills 并校验字节一致与扩展槽豁免",
@@ -361,7 +359,8 @@
         "scripts/dev/fixtures-skills-hooks.mjs",
         "scripts/dev/fixtures-core.mjs",
         "scripts/dev/e2e-zip-harness.mjs",
-        "scripts/dev/fixtures-iterate-hotspots.mjs"
+        "scripts/dev/fixtures-iterate-hotspots.mjs",
+        "scripts/dev/fixtures-wave-d-runtime-telemetry.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#v3-账本三方融合abi-回滚与跨代自更新"
@@ -487,14 +486,10 @@
         "scripts/dev/fixtures-engine-hardening.mjs",
         "scripts/dev/fixtures-review-contracts.mjs",
         "scripts/dev/fixtures-repo-alignment.mjs",
-        "scripts/dev/injections-data-repo-alignment.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
-        "scripts/dev/fixtures-concurrency-stress.mjs",
-        "scripts/dev/injections-data-s5-concurrency.mjs"
+        "scripts/dev/fixtures-concurrency-stress.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#模块与目录职责",
@@ -558,13 +553,9 @@
         "scripts/dev/fixtures-locate-intake.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-issue-binding.mjs",
-        "scripts/dev/injections-data-issue-binding.mjs",
-        "scripts/dev/fixtures-conv-s2.mjs",
-        "scripts/dev/injections-data-conv-s2.mjs"
+        "scripts/dev/fixtures-conv-s2.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#5-八个内置技能与日常研发流转",
@@ -676,29 +667,19 @@
         "scripts/dev/fixtures-doc-shapes.mjs",
         "scripts/dev/fixtures-docs.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
-        "scripts/dev/injections-data-w4-harness.mjs",
         "scripts/dev/fixtures-trace-sync.mjs",
         "scripts/dev/fixtures-gates-retro-routing.mjs",
-        "scripts/dev/injections-data-trace-sync.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-r6b-plan.mjs",
-        "scripts/dev/injections-data-r6b.mjs",
         "scripts/dev/fixtures-conv-s2.mjs",
-        "scripts/dev/injections-data-conv-s2.mjs",
         "scripts/dev/fixtures-conv-s3.mjs",
-        "scripts/dev/injections-data-conv-s3.mjs",
         "scripts/dev/fixtures-health-sweep.mjs",
-        "scripts/dev/injections-data-health-sweep.mjs",
         "scripts/dev/fixtures-living-brief.mjs",
         "scripts/dev/fixtures-heterogeneous-dual-loop.mjs",
-        "scripts/dev/injections-data-triage-parity.mjs",
         "scripts/dev/fixtures-multi-platform.mjs",
-        "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
         "scripts/dev/fixtures-core-primitives.mjs",
         "scripts/dev/fixtures-deentropy-visual-freshness.mjs",
-        "scripts/dev/injections-data-deentropy-visual-freshness.mjs",
         "scripts/dev/fixtures-doc-graph.mjs",
         "scripts/dev/fixtures-plan-wave-helpers.mjs",
         "scripts/dev/fixtures-visual-debloat-contracts.mjs"
@@ -738,7 +719,8 @@
         "kit/skills/lib/static-gates-comment-hygiene.mjs",
         "kit/skills/lib/static-gates-lexer.mjs",
         "kit/skills/lib/git-core.mjs",
-        "kit/skills/dev-edit/SKILL.md"
+        "kit/skills/dev-edit/SKILL.md",
+        "kit/skills/lib/import-graph-scc.mjs"
       ],
       "businessFlows": [
         "改前核对 do-not-edit、紧文件预警与相邻复用符号",
@@ -763,15 +745,12 @@
         "scripts/dev/fixtures-edit-pyramid.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
         "scripts/dev/fixtures-s2-harness-multisession.mjs",
         "scripts/dev/fixtures-collab-sync.mjs",
-        "scripts/dev/injections-data-collab-sync.mjs",
         "scripts/dev/fixtures-streaming-gate.mjs",
-        "scripts/dev/injections-data-streaming-gate.mjs"
+        "scripts/dev/fixtures-wave-d-runtime-telemetry.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#八个技能分工与确定性阻断点"
@@ -864,7 +843,8 @@
         "kit/skills/lib/snapshot-zip.mjs",
         "kit/skills/dev-flow/scripts/flow-adopt-dirty.mjs",
         "kit/skills/dev-flow/scripts/flow-ship.mjs",
-        "kit/skills/dev-flow/scripts/flow-start-ergonomics.mjs"
+        "kit/skills/dev-flow/scripts/flow-start-ergonomics.mjs",
+        "kit/skills/lib/user-preferences.mjs"
       ],
       "businessFlows": [
         "双轴身份探测、全局 intake 分诊、高频隔离沙箱（start --sandbox + promote 真实差分路由）与 Worktree 隔离启动",
@@ -903,43 +883,27 @@
         "scripts/dev/fixtures-flow-parallel.mjs",
         "scripts/dev/fixtures-flow-docs.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
-        "scripts/dev/injections-data-w4-harness.mjs",
         "scripts/dev/fixtures-trace-sync.mjs",
         "scripts/dev/fixtures-gates-retro-routing.mjs",
-        "scripts/dev/injections-data-trace-sync.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-w6c-context-brief.mjs",
         "scripts/dev/fixtures-r6a-state.mjs",
-        "scripts/dev/injections-data-r6a.mjs",
         "scripts/dev/fixtures-r6d-contracts.mjs",
-        "scripts/dev/injections-data-r6d.mjs",
         "scripts/dev/fixtures-r7-rootfix.mjs",
-        "scripts/dev/injections-data-r7.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-issue-binding.mjs",
-        "scripts/dev/injections-data-issue-binding.mjs",
         "scripts/dev/fixtures-conv-s2.mjs",
-        "scripts/dev/injections-data-conv-s2.mjs",
         "scripts/dev/fixtures-conv-s3.mjs",
-        "scripts/dev/injections-data-conv-s3.mjs",
         "scripts/dev/fixtures-health-sweep.mjs",
-        "scripts/dev/injections-data-health-sweep.mjs",
         "scripts/dev/fixtures-r8-bugfixes.mjs",
         "scripts/dev/fixtures-policy-axes.mjs",
-        "scripts/dev/injections-data-policy-axes.mjs",
         "scripts/dev/fixtures-sandbox-dual-loop.mjs",
-        "scripts/dev/injections-data-sandbox-flow.mjs",
         "scripts/dev/fixtures-heterogeneous-dual-loop.mjs",
-        "scripts/dev/injections-data-triage-parity.mjs",
         "scripts/dev/fixtures-multi-platform.mjs",
-        "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
         "scripts/dev/fixtures-s2-harness-multisession.mjs",
         "scripts/dev/fixtures-collab-sync.mjs",
-        "scripts/dev/injections-data-collab-sync.mjs",
         "scripts/dev/fixtures-collab-invariants.mjs",
         "scripts/dev/fixtures-collab-lifecycle.mjs",
         "scripts/dev/fixtures-collab-prose-unfurl.mjs",
@@ -955,7 +919,8 @@
         "scripts/dev/fixtures-worktree-policy-v2.mjs",
         "scripts/dev/fixtures-adapter-aci-core.mjs",
         "scripts/dev/fixtures-visual-debloat-contracts.mjs",
-        "scripts/dev/fixtures-guard-ergonomics-handoff.mjs"
+        "scripts/dev/fixtures-guard-ergonomics-handoff.mjs",
+        "scripts/dev/fixtures-wave-d-runtime-telemetry.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#5-八个内置技能与日常研发流转",
@@ -1029,19 +994,13 @@
       "testRefs": [
         "scripts/dev/fixtures-verify-tools.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
-        "scripts/dev/injections-data-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-health-sweep.mjs",
-        "scripts/dev/injections-data-health-sweep.mjs",
         "scripts/dev/fixtures-feature-map-v2.mjs",
         "scripts/dev/fixtures-static-analyzer.mjs",
-        "scripts/dev/injections-data-static-analyzer.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
         "scripts/dev/fixtures-deentropy-visual-freshness.mjs",
-        "scripts/dev/injections-data-deentropy-visual-freshness.mjs",
         "scripts/dev/fixtures-diagram-deentropy.mjs",
         "scripts/dev/fixtures-multistack-scale.mjs",
         "scripts/dev/fixtures-timeline-mainline.mjs",
@@ -1124,28 +1083,17 @@
         "scripts/dev/fixtures-review-contracts.mjs",
         "scripts/dev/fixtures-review-govern.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
-        "scripts/dev/injections-data-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-issue-binding.mjs",
-        "scripts/dev/injections-data-issue-binding.mjs",
         "scripts/dev/fixtures-conv-s2.mjs",
-        "scripts/dev/injections-data-conv-s2.mjs",
         "scripts/dev/fixtures-conv-s3.mjs",
-        "scripts/dev/injections-data-conv-s3.mjs",
         "scripts/dev/fixtures-health-sweep.mjs",
-        "scripts/dev/injections-data-health-sweep.mjs",
         "scripts/dev/fixtures-r8-bugfixes.mjs",
         "scripts/dev/fixtures-policy-axes.mjs",
-        "scripts/dev/injections-data-policy-axes.mjs",
         "scripts/dev/fixtures-sandbox-dual-loop.mjs",
-        "scripts/dev/injections-data-sandbox-flow.mjs",
         "scripts/dev/fixtures-heterogeneous-dual-loop.mjs",
-        "scripts/dev/injections-data-triage-parity.mjs",
         "scripts/dev/fixtures-multi-platform.mjs",
-        "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
         "scripts/dev/fixtures-review-token.mjs",
         "scripts/dev/fixtures-guard-ergonomics-handoff.mjs"
@@ -1197,7 +1145,8 @@
         "kit/skills/lib/issue-template-hydrate.mjs",
         "kit/skills/lib/signals.mjs",
         "kit/skills/dev-govern/SKILL.md",
-        "kit/skills/lib/credential-scan.mjs"
+        "kit/skills/lib/credential-scan.mjs",
+        "kit/skills/lib/import-graph-scc.mjs"
       ],
       "businessFlows": [
         "增量审计全仓卫生、测试分层元数据与文档同步",
@@ -1226,17 +1175,14 @@
         "scripts/dev/fixtures-escalation-stoploss.mjs",
         "scripts/dev/fixtures-kernel-dedup.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
-        "scripts/dev/injections-data-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs",
         "scripts/dev/fixtures-concurrency-stress.mjs",
-        "scripts/dev/injections-data-s5-concurrency.mjs",
         "scripts/dev/fixtures-r5-static-gates.mjs",
         "scripts/dev/fixtures-scale-analyzer-govern.mjs",
-        "scripts/dev/fixtures-w6b-kit-hygiene.mjs"
+        "scripts/dev/fixtures-w6b-kit-hygiene.mjs",
+        "scripts/dev/fixtures-wave-d-runtime-telemetry.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#支柱三先最小运行复现poc-first与整类根治tier-1--tier-2",
@@ -1298,14 +1244,10 @@
         "scripts/dev/fixtures-empirical-cycle.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-r6c-gates.mjs",
-        "scripts/dev/injections-data-r6c.mjs",
         "scripts/dev/fixtures-health-sweep.mjs",
-        "scripts/dev/injections-data-health-sweep.mjs",
         "scripts/dev/fixtures-feature-map-v2.mjs",
         "scripts/dev/fixtures-static-analyzer.mjs",
-        "scripts/dev/injections-data-static-analyzer.mjs",
         "scripts/dev/fixtures-iterate-hardening.mjs",
         "scripts/dev/fixtures-iterate-hotspots.mjs"
       ],
@@ -1339,10 +1281,11 @@
         "scripts/dev/preflight-contracts.mjs",
         "scripts/dev/preflight-contract-rules.mjs",
         "scripts/dev/preflight-e2e.mjs",
-        "scripts/dev/cli-parity.mjs",
+        "scripts/dev/preflight-command-spec.mjs",
         "scripts/dev/evidence.mjs",
         "scripts/dev/bench.mjs",
-        "scripts/dev/write-probe-audit.mjs"
+        "scripts/dev/write-probe-audit.mjs",
+        "scripts/dev/eval-routing-refusal.mjs"
       ],
       "businessFlows": [
         "校验语法、零第三方依赖、架构边界、孤儿脚本与套件一致性",
@@ -1367,30 +1310,18 @@
         "scripts/dev/fixtures.mjs",
         "scripts/dev/verify-injections.mjs",
         "scripts/dev/fixtures-w4-harness.mjs",
-        "scripts/dev/injections-data-w4-harness.mjs",
         "scripts/dev/fixtures-w5-blind-fixes.mjs",
-        "scripts/dev/injections-data-w5-blind-fixes.mjs",
         "scripts/dev/fixtures-r6d-contracts.mjs",
-        "scripts/dev/injections-data-r6d.mjs",
         "scripts/dev/fixtures-r7-rootfix.mjs",
-        "scripts/dev/injections-data-r7.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-issue-binding.mjs",
-        "scripts/dev/injections-data-issue-binding.mjs",
         "scripts/dev/fixtures-conv-s3.mjs",
-        "scripts/dev/injections-data-conv-s3.mjs",
         "scripts/dev/fixtures-health-sweep.mjs",
-        "scripts/dev/injections-data-health-sweep.mjs",
         "scripts/dev/fixtures-r8-bugfixes.mjs",
         "scripts/dev/fixtures-policy-axes.mjs",
-        "scripts/dev/injections-data-policy-axes.mjs",
         "scripts/dev/fixtures-sandbox-dual-loop.mjs",
-        "scripts/dev/injections-data-sandbox-flow.mjs",
         "scripts/dev/fixtures-heterogeneous-dual-loop.mjs",
-        "scripts/dev/injections-data-triage-parity.mjs",
         "scripts/dev/fixtures-multi-platform.mjs",
-        "scripts/dev/injections-data-multi-platform.mjs",
         "scripts/dev/live-forge-e2e.mjs",
         "scripts/dev/fixtures-doc-contract-parity.mjs",
         "scripts/dev/fixtures-gate-orchestration-closure.mjs",
@@ -1399,7 +1330,11 @@
         "scripts/dev/fixtures-preflight-perf.mjs",
         "scripts/dev/fixtures-runtime-contracts.mjs",
         "scripts/dev/fixtures-w6c-harness-gates.mjs",
-        "scripts/dev/fixtures-write-probe-runtime.mjs"
+        "scripts/dev/fixtures-write-probe-runtime.mjs",
+        "scripts/dev/fixtures-semantic-faults.mjs",
+        "scripts/dev/fixtures-schema-compat.mjs",
+        "scripts/dev/fixtures-cross-layer-contract.mjs",
+        "scripts/dev/fixtures-wave-d-runtime-telemetry.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#全链路自证与门禁矩阵"
@@ -1493,8 +1428,7 @@
       ],
       "testRefs": [
         "scripts/dev/fixtures-flow-truth.mjs",
-        "scripts/dev/fixtures-issue-binding.mjs",
-        "scripts/dev/injections-data-issue-binding.mjs"
+        "scripts/dev/fixtures-issue-binding.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#关键不变量"
@@ -1537,8 +1471,7 @@
         }
       ],
       "testRefs": [
-        "scripts/dev/fixtures-flow-truth.mjs",
-        "scripts/dev/injections-data-flow-truth.mjs"
+        "scripts/dev/fixtures-flow-truth.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#关键不变量",
@@ -1559,14 +1492,14 @@
       "id": "flow-truth-cli-parity",
       "name": "参数注册表、帮助声明与读取点三重对拍",
       "entrypoints": [
-        "scripts/dev/cli-parity.mjs",
+        "scripts/dev/preflight-command-spec.mjs",
         "scripts/dev/mock-remote-server.mjs",
         "scripts/dev/bench.mjs",
         "scripts/dev/blind-run-harness.mjs",
         "scripts/dev/blind-run-matrix.mjs"
       ],
       "modules": [
-        "scripts/dev/cli-parity.mjs",
+        "scripts/dev/preflight-command-spec.mjs",
         "kit/skills/lib/subcommand-meta.mjs",
         "scripts/dev/mock-remote-server.mjs",
         "scripts/dev/bench.mjs",
@@ -1585,7 +1518,8 @@
         "scripts/dev/preflight-e2e.mjs",
         "scripts/dev/preflight-kernel-parity.mjs",
         "scripts/dev/preflight-suite-checks.mjs",
-        "scripts/dev/preflight-suite.mjs"
+        "scripts/dev/preflight-suite.mjs",
+        "scripts/dev/eval-routing-refusal.mjs"
       ],
       "businessFlows": [
         "帮助里声明的必须注册得上、注册了的必须有人读",
@@ -1609,27 +1543,21 @@
       "testRefs": [
         "scripts/dev/fixtures-flow-truth.mjs",
         "scripts/dev/fixtures-r6d-contracts.mjs",
-        "scripts/dev/injections-data-r6d.mjs",
         "scripts/dev/fixtures-r7-rootfix.mjs",
-        "scripts/dev/injections-data-r7.mjs",
         "scripts/dev/fixtures-issue-quality.mjs",
-        "scripts/dev/injections-data-issue-quality.mjs",
         "scripts/dev/fixtures-issue-binding.mjs",
-        "scripts/dev/injections-data-issue-binding.mjs",
         "scripts/dev/fixtures-conv-s3.mjs",
-        "scripts/dev/injections-data-conv-s3.mjs",
         "scripts/dev/fixtures-health-sweep.mjs",
-        "scripts/dev/injections-data-health-sweep.mjs",
         "scripts/dev/fixtures-r8-bugfixes.mjs",
         "scripts/dev/fixtures-policy-axes.mjs",
-        "scripts/dev/injections-data-policy-axes.mjs",
         "scripts/dev/fixtures-sandbox-dual-loop.mjs",
-        "scripts/dev/injections-data-sandbox-flow.mjs",
         "scripts/dev/fixtures-heterogeneous-dual-loop.mjs",
-        "scripts/dev/injections-data-triage-parity.mjs",
         "scripts/dev/fixtures-multi-platform.mjs",
-        "scripts/dev/injections-data-multi-platform.mjs",
-        "scripts/dev/live-forge-e2e.mjs"
+        "scripts/dev/live-forge-e2e.mjs",
+        "scripts/dev/fixtures-semantic-faults.mjs",
+        "scripts/dev/fixtures-schema-compat.mjs",
+        "scripts/dev/fixtures-cross-layer-contract.mjs",
+        "scripts/dev/fixtures-wave-d-runtime-telemetry.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#全链路自证与门禁矩阵"
@@ -1774,7 +1702,6 @@
       "testRefs": [
         "scripts/dev/fixtures-core.mjs",
         "scripts/dev/fixtures-conv-s3.mjs",
-        "scripts/dev/injections-data-conv-s3.mjs",
         "scripts/dev/fixtures-adapter-aci-core.mjs"
       ],
       "docAnchors": [

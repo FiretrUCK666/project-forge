@@ -16,32 +16,21 @@ import { clearStaleTemps, writeAtomic } from './lib/fs-atomic.mjs'
 import { detectIgnoredGovernancePaths, GOVERNANCE_CHECK_PATHS } from './lib/survey-workspace.mjs'
 import { cleanStaleLocalModeMarker } from '../kit/skills/lib/platform.mjs'
 import {
-  createFirstCommit,
-  generateInitialBootstrappedAgents,
-  installGitHooks,
-  normalizeCustomizedFiles,
-  normalizedSha256,
-  normalizePendingConflicts,
-  normalizePrevFiles,
-  normalizeRemovedFiles,
-  normalizeStringArray,
-  pruneEmptyParents,
-  readExistingManifest,
-  selectDocsGitkeepPaths,
-  sortObjectKeys,
-  walkKitFiles,
+  bootstrapEmpty, createFirstCommit, generateInitialBootstrappedAgents, installGitHooks,
+  normalizeCustomizedFiles, normalizedSha256, normalizePendingConflicts, normalizePrevFiles,
+  normalizeRemovedFiles, normalizeStringArray, pruneEmptyParents, readExistingManifest,
+  selectDocsGitkeepPaths, sortObjectKeys, starterTemplates, walkKitFiles,
 } from './lib/equip-bootstrap.mjs'
 import { captureMemoryRollbackSnapshot, verifyEquippedIntegrityOrRollback } from './lib/equip-integrity.mjs'
 import {
-  buildPendingConflictDetails,
-  cacheBaselineBuffer,
-  collectManagedDirExtras,
-  createBaselineResolver,
-  inspectInstalledIntegrity,
-  resolveConflictDir,
+  buildEquipFilterMatcher, buildThinRuntimeKitFiles, computeRuntimeTreeSha256, ensureInitialRepoAdapter,
+  EQUIP_MODES, formatIgnoredGovWarnings, normalizeSkillFilterArg, resolveEquipMode, syncLockedRuntimeCache,
+} from './lib/equip-runtime.mjs'
+import {
+  buildPendingConflictDetails, cacheBaselineBuffer, collectManagedDirExtras,
+  createBaselineResolver, inspectInstalledIntegrity, resolveConflictDir,
 } from './lib/equip-upgrade.mjs'
 import { computeFileStates, EQUIP_FILE_STATES, formatEquipCheckReport, isCodeLikePath, judgeManagedFile, resolveThreeWayEquipFile } from './lib/merge3.mjs'
-import { bootstrapEmpty, starterTemplates } from './lib/equip-bootstrap.mjs'
 import { DEFAULT_KIT_SKILLS_DIR } from '../kit/skills/lib/skill-discovery.mjs'
 import { recordStepStateSafe } from '../kit/skills/lib/session-state.mjs'
 import {
@@ -54,29 +43,10 @@ import { flushAndExit, isMainModule, posixPath, readTextSafe, skillVersion } fro
 const SKILL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DOCS_GITKEEP_PATHS = ['docs/prd/.gitkeep', 'docs/specs/.gitkeep', 'docs/todo/.gitkeep']
 
-function normalizeSkillFilterArg(raw) {
-  return posixPath(String(raw ?? ''))
-    .trim()
-    .replace(/^\.\//, '')
-    .replace(/^\.agents\/skills\//, '')
-    .replace(/^\/+|\/+$/g, '')
-}
-
-function buildFilterMatcher(option) {
-  if (!option) return null
-  if (option === true) return () => true
-  const list = (Array.isArray(option) ? option : [option]).map(normalizeSkillFilterArg).filter(Boolean)
-  if (list.length === 0 || list.includes('*')) return () => true
-  return (relOrSkill) => {
-    const norm = normalizeSkillFilterArg(relOrSkill)
-    return list.some((pat) => norm === pat || norm.startsWith(`${pat}/`))
-  }
-}
-
 /**
  * 字节级与结构一致性只读校验 `<targetDir>/.agents/skills/`（含核心技能、跨目录导入断链与 YAML frontmatter 校验）。
  */
-export function checkEquip(targetDir, { kitDir = DEFAULT_KIT_SKILLS_DIR, env = process.env } = {}) {
+export function checkEquip(targetDir, { kitDir = DEFAULT_KIT_SKILLS_DIR, env = process.env, forgeVersion = skillVersion(readTextSafe(join(SKILL_ROOT, 'SKILL.md'))) || '0.0.0' } = {}) {
   const root = resolve(targetDir)
   const skillsDir = join(root, '.agents', 'skills')
   const manifestPath = join(root, PF_MANIFEST_REL)
@@ -89,7 +59,12 @@ export function checkEquip(targetDir, { kitDir = DEFAULT_KIT_SKILLS_DIR, env = p
 
   const existing = readExistingManifest(manifestPath)
   const kitSkills = getKitSkills(kitDir)
-  const kitFiles = walkKitFiles(kitDir)
+  const fullKitFiles = walkKitFiles(kitDir)
+  const mode = resolveEquipMode(root, { existingManifest: existing.valid ? existing.data : null, kitDir, defaultKitDir: DEFAULT_KIT_SKILLS_DIR })
+  const runtimeSha256 = computeRuntimeTreeSha256(fullKitFiles)
+  const kitFiles = mode === EQUIP_MODES.THIN_RUNTIME
+    ? buildThinRuntimeKitFiles(kitDir, fullKitFiles, { forgeVersion: existing.data?.runtimeVersion || forgeVersion })
+    : fullKitFiles
   const prevFiles = normalizePrevFiles(existing.data?.files)
   const disabledSet = new Set(existing.valid ? normalizeStringArray(existing.data?.disabledSkills) : [])
   const removedMap = existing.valid ? normalizeRemovedFiles(existing.data?.removedFiles) : {}
@@ -106,6 +81,9 @@ export function checkEquip(targetDir, { kitDir = DEFAULT_KIT_SKILLS_DIR, env = p
 
   if (!existing.exists) missing.push(PF_MANIFEST_REL)
   else if (!existing.valid) drifted.push(PF_MANIFEST_REL)
+  else if (mode === EQUIP_MODES.THIN_RUNTIME && existing.data?.runtimeSha256 && existing.data.runtimeSha256 !== runtimeSha256) {
+    drifted.push(PF_MANIFEST_REL)
+  }
 
   const inspectManagedEntry = (rel, src) => {
     const dest = join(skillsDir, rel)
@@ -164,7 +142,7 @@ export function checkEquip(targetDir, { kitDir = DEFAULT_KIT_SKILLS_DIR, env = p
     && integrity.invalidFrontmatters.length === 0
 
   return {
-    ok, target: root, schemaVersion: existing.data?.schemaVersion,
+    ok, target: root, mode, schemaVersion: existing.data?.schemaVersion,
     manifestPath: PF_MANIFEST_REL, missing, drifted, unregistered, extraManaged, customized,
     pendingConflicts,
     ...(pendingConflictDetails.length > 0 ? { conflictDir, pendingConflictDetails } : {}),
@@ -186,6 +164,8 @@ export function equip(targetDir, {
   noBackup = false,
   restore = false,
   adoptCustom = false,
+  vendor = false,
+  thinRuntime = false,
   skipIntegrityCheck = false,
   env = process.env,
   forgeVersion = skillVersion(readTextSafe(join(SKILL_ROOT, 'SKILL.md'))) || '0.0.0',
@@ -199,7 +179,12 @@ export function equip(targetDir, {
   const manifestPath = join(root, PF_MANIFEST_REL)
   const existing = readExistingManifest(manifestPath)
   const kitSkills = getKitSkills(kitDir)
-  const kitFiles = walkKitFiles(kitDir)
+  const fullKitFiles = walkKitFiles(kitDir)
+  const mode = resolveEquipMode(root, { vendor, thinRuntime, existingManifest: existing.valid ? existing.data : null, kitDir, defaultKitDir: DEFAULT_KIT_SKILLS_DIR })
+  const runtimeSha256 = computeRuntimeTreeSha256(fullKitFiles)
+  const kitFiles = mode === EQUIP_MODES.THIN_RUNTIME
+    ? buildThinRuntimeKitFiles(kitDir, fullKitFiles, { forgeVersion })
+    : fullKitFiles
   const dynamicGovPaths = [...new Set([
     ...GOVERNANCE_CHECK_PATHS,
     PF_MANIFEST_REL,
@@ -215,8 +200,8 @@ export function equip(targetDir, {
   const nextCustomized = existing.valid ? normalizeCustomizedFiles(existing.data?.customizedFiles) : {}
   const nextPendingConflicts = existing.valid ? normalizePendingConflicts(existing.data?.pendingConflicts) : {}
 
-  const restoreMatcher = buildFilterMatcher(restore)
-  const adoptMatcher = buildFilterMatcher(adoptCustom)
+  const restoreMatcher = buildEquipFilterMatcher(restore)
+  const adoptMatcher = buildEquipFilterMatcher(adoptCustom)
 
   const untrackedCustomSkills = new Set()
   for (const skill of kitSkills) {
@@ -473,6 +458,9 @@ export function equip(targetDir, {
 
   const nextManifest = {
     schemaVersion: PF_MANIFEST_SCHEMA_VERSION,
+    mode,
+    runtimeVersion: forgeVersion,
+    runtimeSha256,
     forgeVersion,
     installedAt: existing.data?.installedAt || now,
     files: sortObjectKeys(Object.fromEntries(Object.entries(nextFiles).map(([k, v]) => [k, v]))),
@@ -485,8 +473,10 @@ export function equip(targetDir, {
   }
 
   const prevNormalizedRaw = existing.valid ? JSON.stringify({
-    schemaVersion: existing.data.schemaVersion, forgeVersion: existing.data.forgeVersion,
-    installedAt: existing.data.installedAt, files: sortObjectKeys(existing.data.files),
+    schemaVersion: existing.data.schemaVersion, mode: existing.data.mode,
+    runtimeVersion: existing.data.runtimeVersion, runtimeSha256: existing.data.runtimeSha256,
+    forgeVersion: existing.data.forgeVersion, installedAt: existing.data.installedAt,
+    files: sortObjectKeys(existing.data.files),
     disabledSkills: normalizeStringArray(existing.data.disabledSkills),
     removedFiles: normalizeRemovedFiles(existing.data.removedFiles),
     customizedFiles: normalizeCustomizedFiles(existing.data.customizedFiles),
@@ -511,6 +501,12 @@ export function equip(targetDir, {
 
   let cleanedStaleLocalMode = []
   let integrityCheck = null
+  let runtimeCache = null
+  let adapterInit = null
+  if (mode === EQUIP_MODES.THIN_RUNTIME) {
+    runtimeCache = syncLockedRuntimeCache(kitDir, forgeVersion, { env, dryRun, kitFiles: fullKitFiles })
+    adapterInit = ensureInitialRepoAdapter(root, { dryRun })
+  }
   if (!dryRun) {
     const memorySnapshot = captureMemoryRollbackSnapshot([
       ...pendingWrites.map((item) => item.dest),
@@ -557,22 +553,19 @@ export function equip(targetDir, {
 
   const pendingConflictDetails = buildPendingConflictDetails(nextManifest.pendingConflicts, skillsDir, conflictDir)
   return {
-    target: root, schemaVersion: PF_MANIFEST_SCHEMA_VERSION, dryRun, backup,
+    target: root, mode, runtimeVersion: forgeVersion, runtimeSha256,
+    ...(runtimeCache ? { runtimeCache } : {}), ...(adapterInit ? { adapter: adapterInit } : {}),
+    schemaVersion: PF_MANIFEST_SCHEMA_VERSION, dryRun, backup,
     manifestPath: PF_MANIFEST_REL, manifestUpdated: manifestChanged,
+    written: [...added, ...restored, ...upgraded, ...merged, ...(adapterInit?.created ? [adapterInit.path] : [])],
     added, restored, upgraded, merged, unchanged, conflicts, retired,
     orphanedModified, adopted, customized,
     tombstonedNew: tombstonedNew.sort(),
     ...(tombstonedNew.length > 0 ? { tombstoneNotice: '已登记 v3 用户删除墓碑，未经人点头严禁 --restore' } : {}),
     pendingConflicts: nextManifest.pendingConflicts,
     ...(pendingConflictDetails.length > 0 ? { conflictDir, pendingConflictDetails } : {}),
-    // 写完之后再判一次：动作能解决的都解决了，剩下什么才是结论。
-    // 校验路径拿同一个判定算，两条路径对同一份工作区因此给出同一个状态序列。
     endingStates: (() => {
-      const diskHashes = new Map()
-      for (const rel of kitFiles.keys()) {
-        const dest = join(skillsDir, rel)
-        diskHashes.set(rel, existsSync(dest) ? normalizedSha256(readFileSync(dest)) : null)
-      }
+      const diskHashes = new Map([...kitFiles.keys()].map((rel) => [rel, existsSync(join(skillsDir, rel)) ? normalizedSha256(readFileSync(join(skillsDir, rel))) : null]))
       const files = new Map([...kitFiles].map(([rel, src]) => [rel, { sha256: src.sha256 }]))
       return computeFileStates({
         files, diskHashes,
@@ -584,20 +577,7 @@ export function equip(targetDir, {
     disabledSkills: nextManifest.disabledSkills, removedFiles: Object.keys(nextManifest.removedFiles), ensuredGitkeeps,
     ...(ignoredGovernancePaths.length > 0 ? {
       ignoredGovernancePaths,
-      warnings: (() => {
-        const grouped = new Map()
-        for (const x of ignoredGovernancePaths) {
-          const key = `${x.source}::${x.pattern}`
-          if (!grouped.has(key)) grouped.set(key, [])
-          grouped.get(key).push(x)
-        }
-        return [...grouped.values()].map((items) => {
-          const first = items[0]
-          if (items.length === 1) return `关键治理路径被 ${first.source} (${first.pattern}) 遮蔽：${first.path}——${first.advice}`
-          const sample = items.slice(0, 2).map((i) => i.path).join('、')
-          return `关键治理路径被 ${first.source} (${first.pattern}) 遮蔽（共 ${items.length} 项，如 ${sample} 等）——${first.advice}`
-        })
-      })(),
+      warnings: formatIgnoredGovWarnings(ignoredGovernancePaths),
     } : {}),
     ...(cleanedStaleLocalMode.length > 0 ? { cleanedStaleLocalMode } : {}),
   }
@@ -627,6 +607,8 @@ async function main(argv) {
   let noBackup = false
   let doBootstrap = false
   let withHooks = false
+  let vendor = false
+  let thinRuntime = false
   let stack
   let lang
   let name
@@ -646,7 +628,9 @@ async function main(argv) {
       process.stdout.write([
         '用法：node scripts/equip.mjs [目标目录] [选项]',
         '',
-        `  （默认）                   统一完整装配全部已落盘研发技能（当前 ${skillCount} 套）并写入 .pf-manifest.json`,
+        `  （默认）                   外部仓默认 thin-runtime（薄桩 + pf-run.mjs + 全局锁版本缓存，${skillCount} 套）；本仓自举锁 vendored`,
+        '  --vendor                   外部仓显式强制完整 vendored 镜像装配（空气隔离仓兜底）',
+        '  --thin-runtime             外部仓显式切换 thin-runtime 外部运行时薄桩模式',
         '  --check                    只读校验，不一致退出码 3（已豁免定制文件退出 0）',
         '  --adopt-custom [path]      将手工修改或二次编辑的托管技能登记为定制豁免',
         '  --restore [pathOrSkill]    显式恢复此前删除记入墓碑的技能或文件',
@@ -666,6 +650,8 @@ async function main(argv) {
     else if (arg === '--no-backup') noBackup = true
     else if (arg === '--bootstrap-empty') doBootstrap = true
     else if (arg === '--with-hooks') withHooks = true
+    else if (arg === '--vendor') vendor = true
+    else if (arg === '--thin-runtime') thinRuntime = true
     else if (arg === '--stack') stack = argv[++i]
     else if (arg.startsWith('--stack=')) stack = arg.slice('--stack='.length)
     else if (arg === '--lang') lang = argv[++i]
@@ -733,7 +719,7 @@ async function main(argv) {
       if (argv[k] === '--base-dir' && argv[k + 1]) baseDir = resolve(argv[k + 1])
       else if (argv[k].startsWith('--base-dir=')) baseDir = resolve(argv[k].slice('--base-dir='.length))
     }
-    const equipResult = equip(target, { kitDir, baseDir, dryRun, noBackup, restore, adoptCustom })
+    const equipResult = equip(target, { kitDir, baseDir, dryRun, noBackup, restore, adoptCustom, vendor, thinRuntime })
     if ((equipResult.warnings?.length ?? 0) > 0) {
       for (const w of equipResult.warnings) process.stderr.write(`[WARN] ${w}\n`)
     }

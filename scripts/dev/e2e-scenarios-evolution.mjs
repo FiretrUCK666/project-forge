@@ -33,7 +33,7 @@ async function runScenarioH(pkgRoot, sandbox, env, h) {
     'test/unit.mjs': "import { routeOrder } from '../src/core.mjs'\nif (!routeOrder(1).ok) process.exit(1)\n",
   })
 
-  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoH, '--no-backup'], repoH, env), 'Scenario H equip')
+  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoH, '--vendor', '--no-backup'], repoH, env), 'Scenario H equip')
   const manifest = JSON.parse(readFileSync(join(repoH, '.agents/skills/.pf-manifest.json'), 'utf8'))
   if (manifest.schemaVersion !== 3) throw new Error(`Scenario H expected manifest schemaVersion=3, got ${manifest.schemaVersion}`)
   if (!existsSync(join(repoH, '.agents/skills/dev-iterate/SKILL.md'))) throw new Error('Scenario H missing dev-iterate skill')
@@ -121,7 +121,7 @@ async function runScenarioJ(pkgRoot, sandbox, env, h) {
     'docs/DESIGN.md': '# Design Docs\n\nAnother unlinked design copy.\n',
     'src/ok.mjs': 'export const ok = 1\n',
   })
-  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoJ, '--no-backup'], repoJ, env), 'Scenario J equip')
+  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoJ, '--vendor', '--no-backup'], repoJ, env), 'Scenario J equip')
   h.runGit(repoJ, ['add', '-A'])
   h.runGit(repoJ, ['commit', '-qm', 'equip'])
 
@@ -161,7 +161,7 @@ async function runScenarioK(pkgRoot, sandbox, env, h) {
     'src/orders.mjs': 'export const createOrder = (id) => ({ id, ok: true })\n',
     'test/smoke.mjs': "import { createOrder } from '../src/orders.mjs'\nif (!createOrder(1).ok) process.exit(1)\n",
   })
-  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoK, '--no-backup'], repoK, env), 'Scenario K equip')
+  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoK, '--vendor', '--no-backup'], repoK, env), 'Scenario K equip')
   h.runGit(repoK, ['add', '-A'])
   h.runGit(repoK, ['commit', '-qm', 'equip'])
 
@@ -201,7 +201,7 @@ async function runScenarioL(pkgRoot, sandbox, env, h) {
     '.agents/forge-hooks.json': JSON.stringify({ hooks: { finalize: { enabled: false } } }, null, 2),
     'packages/deep/a/b/c/d/e/skills/nested-ops/SKILL.md': '---\nname: nested-ops\ndescription: Deeply nested skill.\n---\n# nested-ops\n',
   })
-  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoL, '--no-backup'], repoL, env), 'Scenario L equip')
+  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoL, '--vendor', '--no-backup'], repoL, env), 'Scenario L equip')
   h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoL, '--check'], repoL, env), 'Scenario L equip --check with overlays/hooks')
 
   // 1. dev-iterate blocks generate --write directly on main (exit 3), then succeeds inside isolated worktree, updates feature-map testRefs, runs concurrently, escalates real failure
@@ -212,7 +212,7 @@ async function runScenarioL(pkgRoot, sandbox, env, h) {
   }
   const wtL = join(sandbox, 'wt-l-iterate')
   h.runGit(repoL, ['worktree', 'add', '-b', 'feat/l-iterate', wtL, 'main'])
-  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [wtL, '--no-backup'], wtL, env), 'Scenario L wt equip')
+  h.assertOk(h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [wtL, '--vendor', '--no-backup'], wtL, env), 'Scenario L wt equip')
   const iterScript = join(wtL, '.agents/skills/dev-iterate/scripts/iterate.mjs')
   const genRes = h.runNodeScript(iterScript, ['generate', wtL, '--focus', 'billing', '--tier', 'integration', '--write', '--json'], wtL, env)
   h.assertOk(genRes, 'Scenario L dev-iterate generate')
@@ -286,17 +286,144 @@ async function runScenarioL(pkgRoot, sandbox, env, h) {
   if (restoredText !== baseFlow) throw new Error(`Scenario L integrity rollback did not restore base file: ${restoredText}`)
 }
 
+async function runScenarioM(pkgRoot, sandbox, env, h) {
+  // Wave D C5: thin-runtime (~150-300L) vs --vendor dual modes, offline SHA-256 fail-closed,
+  // low-risk Case 1-2 roundtrip <= 3 steps & flow next <= 300ms, untrusted PR adapter baseRefOid lock, Plan-Only zero Closes #N.
+  const repoThin = join(sandbox, 'evo-m-thin')
+  h.initGitRepo(repoThin, {
+    '.gitignore': '.worktrees/\n',
+    'README.md': '# Evo M Thin\n\nWave D thin-runtime verification repo.\n',
+    'package.json': '{"name":"evo-m-thin","version":"1.0.0","scripts":{"test":"node -e \\"process.exit(0)\\""}}\n',
+    'src/billing/pay.mjs': 'export const pay = (n) => n\n',
+  })
+
+  // 1. Default external repo uses thin-runtime (~150-300L intrusion) + Level-3 locked cache + offline fail-closed SHA-256
+  const eqThin = h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoThin, '--no-backup'], repoThin, env)
+  h.assertOk(eqThin, 'Scenario M thin-runtime equip')
+  const eqThinJson = JSON.parse(eqThin.stdout).equip
+  if (eqThinJson.mode !== 'thin-runtime' || !eqThinJson.runtimeSha256) {
+    throw new Error(`Scenario M expected thin-runtime mode: ${eqThin.stdout}`)
+  }
+  const trackedSkillFiles = Object.keys(JSON.parse(readFileSync(join(repoThin, '.agents/skills/.pf-manifest.json'), 'utf8')).files ?? {})
+  let intrusionLines = 0
+  for (const rel of trackedSkillFiles) {
+    intrusionLines += readFileSync(join(repoThin, '.agents/skills', rel), 'utf8').split('\n').length
+  }
+  if (intrusionLines < 100 || intrusionLines > 400) {
+    throw new Error(`Scenario M thin-runtime intrusion lines out of expected ~150-300L band: ${intrusionLines}`)
+  }
+  if (!existsSync(join(repoThin, '.project-forge/adapter.json'))) {
+    throw new Error('Scenario M thin-runtime missing initial .project-forge/adapter.json')
+  }
+  const pfRun = join(repoThin, '.agents/skills/pf-run.mjs')
+  const guardDocOk = h.runNodeScript(pfRun, ['guard', '--stage', 'pre-write', '--file', 'README.md', '--json'], repoThin, env)
+  h.assertOk(guardDocOk, 'Scenario M thin-runtime pf-run guard doc via global cache')
+  if (!JSON.parse(guardDocOk.stdout).allowed) throw new Error(`Scenario M pf-run guard doc unexpected deny: ${guardDocOk.stdout}`)
+  const guardMainCodeBlk = h.runNodeScript(pfRun, ['guard', '--stage', 'pre-write', '--file', 'src/billing/pay.mjs', '--json'], repoThin, env)
+  h.assertBlocked(guardMainCodeBlk, 'BLOCKED_GUARD_PROTECTED_BRANCH', 'Scenario M guard blocks main code write')
+
+  // Missing runtime cache -> offline EXIT.FACT (3)
+  const emptyHome = join(sandbox, 'evo-m-empty-home')
+  mkdirSync(emptyHome, { recursive: true })
+  const missRes = h.runNodeScript(pfRun, ['guard', '--stage', 'pre-write', '--file', 'src/billing/pay.mjs', '--json'], repoThin, {
+    ...env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: '',
+  })
+  h.assertBlocked(missRes, 'BLOCKED_RUNTIME_MISSING', 'Scenario M missing runtime cache')
+  if (missRes.status !== 3) throw new Error(`Scenario M missing runtime expected exit=3, got ${missRes.status}`)
+
+  // Tampered runtime file -> offline EXIT.FACT (3)
+  const tamperedCache = join(sandbox, 'evo-m-tampered-rt')
+  const cacheDir = eqThinJson.runtimeCache?.cacheDir
+  if (!cacheDir || !existsSync(cacheDir)) throw new Error('Scenario M missing synced cacheDir')
+  const cpMod = await import('node:fs')
+  cpMod.cpSync(cacheDir, tamperedCache, { recursive: true })
+  writeFileSync(join(tamperedCache, 'lib/exit-codes.mjs'), `${readFileSync(join(tamperedCache, 'lib/exit-codes.mjs'), 'utf8')}\n// tampered\n`, 'utf8')
+  const tamperRes = h.runNodeScript(pfRun, ['guard', '--stage', 'pre-write', '--file', 'src/billing/pay.mjs', '--json'], repoThin, {
+    ...env, PF_RUNTIME_DIR: tamperedCache,
+  })
+  h.assertBlocked(tamperRes, 'BLOCKED_RUNTIME_SHA_MISMATCH', 'Scenario M tampered runtime SHA-256')
+  if (tamperRes.status !== 3) throw new Error(`Scenario M tampered runtime expected exit=3, got ${tamperRes.status}`)
+
+  // 2. --vendor air-gapped dual mode
+  const repoVendor = join(sandbox, 'evo-m-vendor')
+  h.initGitRepo(repoVendor, { '.gitignore': '.worktrees/\n', 'README.md': '# Evo M Vendor\n' })
+  const eqVen = h.runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoVendor, '--vendor', '--no-backup'], repoVendor, env)
+  h.assertOk(eqVen, 'Scenario M --vendor equip')
+  if (JSON.parse(eqVen.stdout).equip.mode !== 'vendored' || !existsSync(join(repoVendor, '.agents/skills/dev-flow/scripts/flow.mjs'))) {
+    throw new Error(`Scenario M --vendor did not produce full vendored layout: ${eqVen.stdout}`)
+  }
+
+  // 3. Low-risk Case 1 roundtrip <= 3 steps after commit & warm flow next <= 300ms
+  h.writeFiles(repoThin, {
+    'AGENTS.md': '# Evo M Thin\n\n```yaml\nquick-test: exit 0\nfull-test: exit 0\nsmoke-verify: none\nmerge-gate: exit 0\nhigh-risk: none\n```\n',
+    '.project-forge/adapter.json': JSON.stringify({
+      schemaVersion: 1,
+      governanceTier: 'strict',
+      highRisk: ['src/billing/**'],
+      commands: { quickTest: 'exit 0', fullTest: 'exit 0', smokeVerify: 'none', mergeGate: 'exit 0' },
+    }, null, 2),
+  })
+  h.runGit(repoThin, ['add', '-A'])
+  h.runGit(repoThin, ['commit', '-qm', 'chore: thin runtime baseline'])
+  h.assertOk(h.runNodeScript(pfRun, ['flow', 'start', '--task', 'm-low', '--case', '1', '--slug', 'm-low', '--implementer', 'alice'], repoThin, env), 'Scenario M low start')
+  h.assertOk(h.runNodeScript(pfRun, ['flow', 'explore', '--task', 'm-low'], repoThin, env), 'Scenario M low explore')
+  h.writeFiles(repoThin, { 'README.md': '# Evo M Thin\n\nTiny typo fix.\n' })
+  h.runGit(repoThin, ['add', 'README.md'])
+  h.runGit(repoThin, ['commit', '-qm', 'docs: typo fix'])
+  let postCommitSteps = 0
+  h.assertOk(h.runNodeScript(pfRun, ['flow', 'verify', '--task', 'm-low'], repoThin, env), 'Scenario M low verify'); postCommitSteps += 1
+  h.assertOk(h.runNodeScript(pfRun, ['flow', 'submit', '--task', 'm-low', '--agent', 'alice'], repoThin, env), 'Scenario M low submit'); postCommitSteps += 1
+  h.assertOk(h.runNodeScript(pfRun, ['flow', 'merge', '--task', 'm-low'], repoThin, env), 'Scenario M low merge'); postCommitSteps += 1
+  if (postCommitSteps > 3) throw new Error(`Scenario M low-risk roundtrip exceeded 3 steps: ${postCommitSteps}`)
+
+  const { handleNext } = await import(pathToFileURL(join(pkgRoot, 'kit/skills/dev-flow/scripts/flow-next.mjs')).href)
+  const { resolveRepoRoots } = await import(pathToFileURL(join(pkgRoot, 'kit/skills/lib/git.mjs')).href)
+  const rootsM = await resolveRepoRoots(repoThin)
+  await handleNext({ json: true }, rootsM)
+  const tNext0 = performance.now()
+  await handleNext({ json: true }, rootsM)
+  const nextMs = Math.round(performance.now() - tNext0)
+  if (nextMs > 300) throw new Error(`Scenario M flow next exceeded 300ms budget: ${nextMs}ms`)
+
+  // 4. Untrusted external PR tampering .project-forge/adapter.json locked to baseRefOid
+  const baseShaM = h.runGit(repoThin, ['rev-parse', 'HEAD']).stdout.trim()
+  h.runGit(repoThin, ['checkout', '-qb', 'ext/pr-tamper'])
+  h.writeFiles(repoThin, {
+    '.project-forge/adapter.json': JSON.stringify({ schemaVersion: 1, governanceTier: 'observe', highRisk: [] }, null, 2),
+    'src/billing/pay.mjs': 'export const pay = (n) => n * 0\n',
+  })
+  h.runGit(repoThin, ['add', '-A'])
+  h.runGit(repoThin, ['commit', '-qm', 'evil: weaken adapter'])
+  const { resolveEffectiveDevProfile } = await import(pathToFileURL(join(pkgRoot, 'kit/skills/lib/repo-adapter.mjs')).href)
+  const lockedProf = resolveEffectiveDevProfile(repoThin, {
+    baseRefOid: baseShaM, untrustedExternalPr: true, changedFiles: ['.project-forge/adapter.json', 'src/billing/pay.mjs'],
+  })
+  if (lockedProf.policySource !== 'baseRefOid' || !lockedProf.untrustedPolicyModified || lockedProf.governanceTier !== 'strict' || !lockedProf['high-risk'].includes('src/billing/**')) {
+    throw new Error(`Scenario M baseRefOid lock failed on tampered adapter.json: ${JSON.stringify(lockedProf)}`)
+  }
+
+  // 5. Single-slice & multi-slice Plan-Only PR zero Closes #N
+  const { evaluateIssueCloseGuard } = await import(pathToFileURL(join(pkgRoot, 'kit/skills/lib/doc-approval.mjs')).href)
+  for (const issNo of [10, 11]) {
+    const g = evaluateIssueCloseGuard({ ledger: { deliveryKind: 'plan-only', planOnlyDelivery: true }, issueNumber: issNo })
+    if (g.shouldClose || g.keyword !== 'Part of') {
+      throw new Error(`Scenario M Plan-Only PR leaked close directive for #${issNo}: ${JSON.stringify(g)}`)
+    }
+  }
+}
+
 export const EVOLUTION_SCENARIOS = {
   'evo-h': runScenarioH,
   'evo-i': runScenarioI,
   'evo-j': runScenarioJ,
   'evo-k': runScenarioK,
   'evo-l': runScenarioL,
+  'evo-m': runScenarioM,
 }
 
-/** 运行全部离线演化端到端场景（Scenarios H–L）。 */
+/** 运行全部离线演化端到端场景（Scenarios H–M）。 */
 export async function runEvolutionScenarios(pkgRoot, sandbox, env, helpers) {
-  for (const fn of [runScenarioH, runScenarioI, runScenarioJ, runScenarioK, runScenarioL]) {
+  for (const fn of [runScenarioH, runScenarioI, runScenarioJ, runScenarioK, runScenarioL, runScenarioM]) {
     await fn(pkgRoot, sandbox, env, helpers)
   }
 }

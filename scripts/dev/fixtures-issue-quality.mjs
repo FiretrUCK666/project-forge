@@ -346,7 +346,7 @@ export function registerIssueQualityCases(cases) {
       'src/app.mjs': 'export const ok = 1\n',
     })
     gitInit(dir, { branch: 'main', name: 'Tester', email: 't@example.com' })
-    equip(dir, { tier: 'full', noBackup: true })
+    equip(dir, { tier: 'full', vendor: true, noBackup: true })
     mkdirSync(join(dir, 'docs'), { recursive: true })
     // 故意把 verify-tools-self-audit 放在 features[0]，把 verify-app 放在 features[1]
     writeFileSync(join(dir, 'docs/feature-map.json'), JSON.stringify({

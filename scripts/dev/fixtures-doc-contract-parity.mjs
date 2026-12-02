@@ -6,11 +6,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { blockedExitOf, EXIT } from '../../kit/skills/lib/exit-codes.mjs'
-import { DARK_BASELINE } from './cli-parity.mjs'
+import { DARK_BASELINE, evaluateSkillSubcommandCoverage, evaluateSubcommandParity } from './preflight-command-spec.mjs'
 import { evaluateExitCodeParity } from './exit-code-parity.mjs'
 import { rmTree, runAbsAsync, SKILL_ROOT, tmpProject } from './fixtures-helpers.mjs'
 import { evergreenFreshnessErrors } from './preflight-suite-checks.mjs'
-import { evaluateSkillSubcommandCoverage, evaluateSubcommandParity } from './subcommand-parity.mjs'
 
 const THREE_POWERS_DOCS = [
   'SKILL.md',

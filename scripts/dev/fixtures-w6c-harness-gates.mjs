@@ -28,7 +28,7 @@ import { handleRecord } from '../../kit/skills/dev-review/scripts/review-ledger.
 import { collectDevProfileEmpiricalCmds, computeEmpiricalRequirements } from '../../kit/skills/dev-review/scripts/review-empirical.mjs'
 import { resolveRepoRoots } from '../../kit/skills/lib/git.mjs'
 import { gitCommitFast, gitInit, gitSync, issueTokenFor, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
-import { evaluateSubcommandParity } from './subcommand-parity.mjs'
+import { evaluateSubcommandParity } from './preflight-command-spec.mjs'
 import { registerW6cContextBriefCases } from './fixtures-w6c-context-brief.mjs'
 
 async function withQuietIo(fn) {

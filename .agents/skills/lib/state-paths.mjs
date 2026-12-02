@@ -90,3 +90,8 @@ export function resolveGovernArtifactPath(mainRoot, filename, opts = {}) {
   }
   return legacyWt
 }
+
+/** 仓外状态域 rejected-findings.json 路径（不污染仓库工作树）。 */
+export function resolveRejectedFindingsPath(mainRoot, opts = {}) {
+  return join(resolveStateDomainDir(mainRoot, 'state', opts), 'rejected-findings.json')
+}

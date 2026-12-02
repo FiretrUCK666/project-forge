@@ -129,6 +129,11 @@ For test gaps, review suspicions, and audit warnings, one rule applies everywher
 
 Automated loops stop with exit code `4` for human judgment on round cap (`ROUND_LIMIT_REACHED`, default 3 / hard cap 10), `2` rounds without progress (`NO_PROGRESS_STALL`), or irreversible actions (`ONE_WAY_GATE_HIT`).
 
+### Native Multi-Agent Orchestration (Swarm / Agent Teams) & Personal `pf-run.mjs guard` Recipe
+
+- **Native multi-agent coordination**: In hosts with native multi-agent orchestration (Swarm / Agent Teams), partition disjoint write scopes with `flow.mjs batch plan --json`, have each worker run `node ".agents/skills/pf-run.mjs" orient --task <id> --role <role> --json` first to claim its isolated slot, and enforce `pf-run.mjs guard --stage pre-write|pre-commit|pre-push|stop-check` before writes or pushes.
+- **Locked thin runtime and whitelisted personal preferences**: External repositories default to `thin-runtime` mode (8 thin `SKILL.md` discovery stubs, `pf-run.mjs`, and `.pf-manifest.json` pinned by `runtimeVersion`/`runtimeSha256` with offline fail-closed verification; pass `--vendor` for air-gapped repos). Personal preferences live in `~/.project-forge/preferences.md` (strictly allowlisted to `locale`, `maxConcurrency`, and `color`; policy keys are rejected), and telemetry retros emit surgical in-repo Diff proposals only.
+
 ### Three-Layer Evergreen Docs and On-Demand Slicing
 
 <p align="center">
@@ -190,9 +195,9 @@ Daily workflows route through `AGENTS.md`, so you do not need to memorize comman
 | `node scripts/survey.mjs <dir>` | Read-only inventory of layout, docs, remote topology, and auth state |
 | `node scripts/backup.mjs create <dir>` | Create an incremental `.zip` snapshot outside the repository (`list` / `restore`) |
 | `scripts/zip.mjs` | Zero-dependency `node:zlib` zip reader/writer shared by `backup.mjs` and `update.mjs` |
-| `node scripts/equip.mjs <dir>` | Install or losslessly refresh `.agents/skills/` (`--check`, `--adopt-custom`, `--restore`, `--bootstrap-empty`) |
+| `node scripts/equip.mjs <dir>` | Install or losslessly refresh `.agents/skills/` (defaults to `thin-runtime` for external repos; supports `--vendor`, `--check`, `--adopt-custom`, `--restore`, `--bootstrap-empty`) |
 | `node scripts/compose-agents.mjs <dir>` | Generate or refresh `AGENTS.md` (`< 24KB` target, `<= 30KB` cap) |
-| `node scripts/equip-ci.mjs <dir>` | Write CI workflows from survey facts or configure branch protection |
+| `node scripts/equip-ci.mjs <dir>` | Write multi-forge CI or generic shell (`--kind check\|release\|generic`) workflows from survey facts, or configure branch protection |
 | `node scripts/review.mjs <dir>` | Delivery check for contract completeness and claim verification |
 | `node scripts/handoff.mjs <dir>` | Scan scaffold markers and temporary leftovers before handoff |
 | `node scripts/sync-toc.mjs README.md README.en.md` | Keep bilingual README tables of contents in sync |

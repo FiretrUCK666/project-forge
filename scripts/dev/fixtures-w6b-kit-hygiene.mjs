@@ -21,9 +21,9 @@ import { assessStructuralGate } from '../../kit/skills/dev-review/scripts/review
 import { SKILL_ROOT, gitCommitFast, gitInit, rmTree, runAbsAsync, tmpProject } from './fixtures-helpers.mjs'
 
 export function registerW6bKitHygieneCases(cases) {
-  cases.push(['W6B C7：SUBCOMMAND_META 单源、subcommand-parity 对拍与 doc-verify/triage-rules 消费（正反双向）', async () => {
+  cases.push(['W6B C7：SUBCOMMAND_META 单源、preflight-command-spec 对拍与 doc-verify/triage-rules 消费（正反双向）', async () => {
     const metaMod = await import('../../kit/skills/lib/subcommand-meta.mjs')
-    const parityMod = await import('./subcommand-parity.mjs')
+    const parityMod = await import('./preflight-command-spec.mjs')
 
     if (!metaMod.SUBCOMMAND_META || typeof metaMod.subcommandNamesFor !== 'function'
       || typeof metaMod.mutatingSubcommandsFor !== 'function' || typeof metaMod.allSubcommandNames !== 'function') {

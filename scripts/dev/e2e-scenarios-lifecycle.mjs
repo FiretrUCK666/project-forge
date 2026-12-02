@@ -375,7 +375,7 @@ async function runScenarioH(pkgRoot, sandbox, baseEnv, helpers) {
     'src/app.mjs': 'export const val = () => 1\n',
     'test/smoke.mjs': "import { val } from '../src/app.mjs'\nif (val() < 1) process.exit(2)\nconsole.log('H_SMOKE_OK')\n",
   })
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoH, '--no-backup'], repoH, baseEnv), 'Scenario H equip')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoH, '--vendor', '--no-backup'], repoH, baseEnv), 'Scenario H equip')
   assertOk(runNodeScript(join(pkgRoot, 'scripts', 'compose-agents.mjs'), [repoH, '--no-backup'], repoH, baseEnv), 'Scenario H compose-agents')
   writeFiles(repoH, {
     'AGENTS.md': readFileSync(join(repoH, 'AGENTS.md'), 'utf8')
@@ -489,7 +489,7 @@ async function runScenarioI(pkgRoot, sandbox, env, helpers) {
     'docs/specs/261118-issue2-s2-spec.md': '---\nkind: spec\ntitle: "S2"\nstatus: approved\ntier: L3\ncreated: 2026-11-18\nupdated: 2026-11-18\nissue: 2\nowner: planner-i\napproved: true\nimplemented: false\nplan_critique: passed\nrelated_prd: ../prd/261118-master-i-prd.md\nrelated_todo: ../todo/261118-issue2-s2-todo.md\nscope_files: [src/b.mjs]\ndepends_on: []\n---\n\n# SPEC: S2\n\n## 要解决的问题\n- 修改 `src/b.mjs` 出口值\n\n## 本期不做\n- 不修改 `src/a.mjs`\n\n## 门型与回滚路径\n- two-way\n\n## 验收标准\n- [x] C2: `src/b.mjs` ok\n\n## 实现说明\n- done\n',
     'docs/todo/261118-issue2-s2-todo.md': '---\nkind: todo\ntitle: "S2"\nstatus: active\ncreated: 2026-11-18\nupdated: 2026-11-18\nissue: 2\nowner: planner-i\napproved: true\ntask_id: s2\nrelated_prd: ../prd/261118-master-i-prd.md\nrelated_spec: ../specs/261118-issue2-s2-spec.md\n---\n\n# Todo: S2\n\n## 验收标准\n- [x] C2: `src/b.mjs` ok\n\n## 完成后的记录\n**在合并之前写完，随这次改动一起提交。**\n',
   })
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoI, '--no-backup'], repoI, env), 'Scenario I equip')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoI, '--vendor', '--no-backup'], repoI, env), 'Scenario I equip')
   runGit(repoI, ['add', '-A'])
   runGit(repoI, ['commit', '-qm', 'init repoI'])
 
@@ -613,8 +613,8 @@ async function runScenarioJ(pkgRoot, sandbox, env, helpers) {
   runGit(repoJ, ['remote', 'add', 'origin', bareJ])
   runGit(repoJ, ['push', '-u', 'origin', 'main'])
 
-  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoJ, '--no-backup'], repoJ, env), 'Scenario J equip base')
-  assertOk(runNodeScript(join(pkgRootJ, 'scripts', 'equip.mjs'), [repoJ, '--with-hooks', '--no-backup'], repoJ, env), 'Scenario J equip upgraded + hooks')
+  assertOk(runNodeScript(join(pkgRoot, 'scripts', 'equip.mjs'), [repoJ, '--vendor', '--no-backup'], repoJ, env), 'Scenario J equip base')
+  assertOk(runNodeScript(join(pkgRootJ, 'scripts', 'equip.mjs'), [repoJ, '--vendor', '--with-hooks', '--no-backup'], repoJ, env), 'Scenario J equip upgraded + hooks')
   assertOk(runNodeScript(join(pkgRootJ, 'scripts', 'compose-agents.mjs'), [repoJ, '--no-backup'], repoJ, env), 'Scenario J compose-agents')
 
   if (!existsSync(join(repoJ, '.agents/skills/dev-demo/SKILL.md'))) throw new Error('Scenario J missing dynamic 6th skill dev-demo')

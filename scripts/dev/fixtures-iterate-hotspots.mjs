@@ -67,8 +67,9 @@ export function registerIterateHotspotsCases(cases) {
         return `S3 equip --check 失败或缺少 manifest: exit=${eqCheck.status} out=${eqCheck.stdout} err=${eqCheck.stderr}`
       }
       const manifest = JSON.parse(readFileSync(join(dir, '.agents/skills/.pf-manifest.json'), 'utf8'))
-      if (manifest.schemaVersion !== 3 || Object.keys(manifest.files ?? {}).length < 20) {
-        return `S3 manifest schemaVersion 或文件条目异常: schema=${manifest.schemaVersion}`
+      const minFiles = manifest.mode === 'thin-runtime' ? 9 : 20
+      if (manifest.schemaVersion !== 3 || Object.keys(manifest.files ?? {}).length < minFiles) {
+        return `S3 manifest schemaVersion 或文件条目异常: schema=${manifest.schemaVersion} mode=${manifest.mode} files=${Object.keys(manifest.files ?? {}).length}`
       }
 
       // S3b: compose-agents 渲染 AGENTS.md，填入项目事实后通过预算、零占位与零残留校验

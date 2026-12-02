@@ -285,7 +285,7 @@ export function registerGateRuntimeCases(cases) {
     return true
   }])
 
-  cases.push(['[GateRuntime-C4] check.yml 三 Job 并行拓扑、deriveMergeGate 精确 12 步与多 needs 防假绿校验', async () => {
+  cases.push(['[GateRuntime-C4] check.yml 三 Job 并行拓扑、deriveMergeGate 精确 13 步与多 needs 防假绿校验', async () => {
     const realWf = readFileSync(join(SKILL_ROOT, '.github/workflows/check.yml'), 'utf8')
     const realAgg = checkWorkflowAggregatorContract(realWf)
     if (!realAgg.ok) return `真实 check.yml 未通过多 Job 防假绿校验：${JSON.stringify(realAgg.failures)}`
@@ -296,8 +296,8 @@ export function registerGateRuntimeCases(cases) {
     }
 
     const derived = deriveMergeGate(SKILL_ROOT)
-    if (derived.verdict !== GATE_VERDICT.UNVERIFIED || derived.steps.length !== 12) {
-      return `check.yml 拆分后 deriveMergeGate 应精确派生 12 步且 verdict=unverified，实际：verdict=${derived.verdict} steps=${derived.steps.length}`
+    if (derived.verdict !== GATE_VERDICT.UNVERIFIED || derived.steps.length !== 13) {
+      return `check.yml 拆分后 deriveMergeGate 应精确派生 13 步且 verdict=unverified，实际：verdict=${derived.verdict} steps=${derived.steps.length}`
     }
 
     // 正向：标量 needs / 行内数组 / 多行 YAML 列表均通过

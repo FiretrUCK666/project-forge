@@ -11,6 +11,7 @@ import { join, posix } from 'node:path'
 import { gitRun, gitRunBuffer, posixPath, readTextSafe } from '../../lib/git.mjs'
 import { hasAnyTagFast, readGitBlobTextFast, readHeadFast, resolveGitDirFast, resolveRefShaFast } from '../../lib/git-fast.mjs'
 import { discoverWorkspacePackages } from '../../lib/profile.mjs'
+import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
 import { splitDiffByFile } from '../../lib/static-gates.mjs'
 import { getTomlString } from '../../lib/toml-lite.mjs'
 
@@ -269,12 +270,30 @@ export async function detectVersionSources(repoRoot, rev, gitDir = null) {
 }
 
 export function detectNotesMode(repoRoot, targetTag) {
+  const adapter = resolveRepoAdapter(repoRoot)
+  const configuredNotes = adapter.hasAdapterJson && adapter.docs?.releaseNotes
+    ? posixPath(adapter.docs.releaseNotes).replace(/^\.\//, '').replace(/\/+$/, '')
+    : null
   const notesDirSegments = ['docs', 'release-notes']
   const notesDirRel = notesDirSegments.join('/')
   const hasNotesDir = existsSync(join(repoRoot, ...notesDirSegments))
   const hasReleasing = existsSync(join(repoRoot, 'RELEASING.md'))
   const hasChangelog = existsSync(join(repoRoot, 'CHANGELOG.md'))
   const tagName = targetTag || '<tag>'
+
+  if (configuredNotes) {
+    if (/\.md$/i.test(configuredNotes)) {
+      const chg = readTextSafe(join(repoRoot, configuredNotes)) || ''
+      const bare = tagName.replace(/^v/i, '')
+      const existingNotePresent = Boolean(
+        targetTag && new RegExp(`^##\\s+\\[?v?${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]?`, 'mi').test(chg),
+      )
+      return { mode: 'changelog', targetFile: configuredNotes, existingNotePresent, hasReleasingDoc: hasReleasing, hasChangelog: existsSync(join(repoRoot, configuredNotes)), source: 'adapter' }
+    }
+    const targetFile = `${configuredNotes}/${tagName}.md`
+    const existingNotePresent = Boolean(targetTag && existsSync(join(repoRoot, configuredNotes, `${targetTag}.md`)))
+    return { mode: 'directory', targetFile, existingNotePresent, hasReleasingDoc: hasReleasing, hasChangelog, source: 'adapter' }
+  }
 
   if (hasNotesDir || hasReleasing) {
     const targetFile = `${notesDirRel}/${tagName}.md`

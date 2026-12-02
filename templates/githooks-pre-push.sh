@@ -97,6 +97,9 @@ while IFS=' ' read -r local_ref local_sha remote_ref remote_sha || [ -n "${local
     if [ -f ".agents/skills/dev-flow/scripts/flow.mjs" ]; then
       printf '  1. node .agents/skills/dev-flow/scripts/flow.mjs start --task <任务ID> --slug <短标识> --case <1|2|3|4|5>\n' >&2
       printf '  2. 完成后依次执行：finalize -> verify -> submit（node .agents/skills/dev-flow/scripts/flow.mjs submit --task <任务ID>）\n' >&2
+    elif [ -f ".agents/skills/pf-run.mjs" ]; then
+      printf '  1. node .agents/skills/pf-run.mjs flow start --task <任务ID> --slug <短标识> --case <1|2|3|4|5>\n' >&2
+      printf '  2. 完成后依次执行：finalize -> verify -> submit（node .agents/skills/pf-run.mjs flow submit --task <任务ID>）\n' >&2
     else
       printf '  1. 切换新分支：git switch -c feat/<短标识>（或 fix/<短标识>）\n' >&2
       printf '  2. 本地跑通全部门禁后再推送新分支并提交评审合流\n' >&2

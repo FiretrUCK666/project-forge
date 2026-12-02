@@ -458,7 +458,7 @@ function refreshEquippedWorkspace(targetDir, { explicit = false, quiet = false }
     if (res.orphanedModified.length > 0) summary.push(`保留退役魔改 ${res.orphanedModified.length}`)
     if (summary.length > 0 || explicit) {
       report([
-        `  已刷新 ${root} 的 .agents/skills/：${summary.length > 0 ? summary.join('、') : '已是最新（幂等跳过）'}。`,
+        `  已刷新 ${root} 的 .agents/skills/${res.mode ? ` (${res.mode})` : ''}：${summary.length > 0 ? summary.join('、') : '已是最新（幂等跳过）'}。`,
       ], { quiet, always: summary.length > 0 })
     }
     return { skipped: false, result: res }

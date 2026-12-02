@@ -236,9 +236,9 @@ export function registerRepoAlignmentCases(cases) {
     return true
   }])
 
-  cases.push(['C3：preflight-kernel-parity 单源原语与 cli-parity 12 入口及 printHelp 覆盖（正反双向）', async () => {
+  cases.push(['C3：preflight-kernel-parity 单源原语与 preflight-command-spec 12 入口及 printHelp 覆盖（正反双向）', async () => {
     const { runKernelParityChecks } = await import('./preflight-kernel-parity.mjs')
-    const { ENTRY_SPECS, auditEntry, evaluateParity } = await import('./cli-parity.mjs')
+    const { ENTRY_SPECS, auditEntry, evaluateParity } = await import('./preflight-command-spec.mjs')
     const { readdirSync } = await import('node:fs')
     const { join: pJoin } = await import('node:path')
 

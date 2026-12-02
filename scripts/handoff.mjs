@@ -18,6 +18,7 @@ import {
   COMMON_SKIP_DIRS, LEGACY_MARKERS, LEGACY_PATH_SPECS, PF_MANIFEST_REL,
   getKitSkills, isMacOsMetadata, isToolOwnedPath, markerSyntaxFor, normalizePfManifest, parseMarkers,
 } from './lib/protocol.mjs'
+import { formatRuntimeModeSummary } from './lib/equip-runtime.mjs'
 
 export { VERIFY_EXIT }
 
@@ -497,6 +498,8 @@ export function scan(targetDir, { strictClean = false, streamScanMaxBytes = STRE
       path: PF_MANIFEST_REL,
       valid: normManifest.valid,
       schemaVersion: manifest?.schemaVersion,
+      mode: manifest?.mode ?? 'vendored',
+      ...(manifest?.runtimeVersion ? { runtimeVersion: manifest.runtimeVersion } : {}),
       tier: manifest?.tier,
       forgeVersion: manifest?.forgeVersion,
       managedFiles,
@@ -553,12 +556,9 @@ export function toText(result) {
   // 自扫：下面那些清单不是「待清理」，而是这套 skill 自己的语法与讲解。
   // 不把这句话说在前面，看的人会照着清单去删自己的模板。
   if (result.selfScan) {
-    lines.push('**这一趟不适用**：目标就是这套 skill 自己的源码仓库。')
-    lines.push('')
-    lines.push('交棒是「把一个项目从这套流程里摘出来」，而它就是这套流程——')
-    lines.push('`templates/` 与 `references/` 里的标记是语法与讲解，删掉会把工具弄坏。')
-    lines.push('下面这份清单只作为「它自己身上有哪些标记」的说明，**不要拿它当清理待办**。')
-    lines.push('')
+    lines.push('**这一趟不适用**：目标就是这套 skill 自己的源码仓库。', '')
+    lines.push('交棒是「把一个项目从这套流程里摘出来」，而它就是这套流程——`templates/` 与 `references/` 里的标记是语法与讲解，删掉会把工具弄坏。')
+    lines.push('下面这份清单只作为「它自己身上有哪些标记」的说明，**不要拿它当清理待办**。', '')
   }
 
   if (result.clean) {
@@ -581,14 +581,12 @@ export function toText(result) {
     }
     if (result.kitManifest) {
       const km = result.kitManifest
-      lines.push('')
-      lines.push(`已保留 \`.agents/skills/\` 本地研发套件（清单 \`${km.path}\` v${km.schemaVersion ?? 1}，不计入残留痕迹）。`)
+      const modeDesc = formatRuntimeModeSummary(km)
+      lines.push('', `已保留 \`.agents/skills/\` 本地研发套件（清单 \`${km.path}\` v${km.schemaVersion ?? 1}${modeDesc ? `，${modeDesc}` : ''}，不计入残留痕迹）。`)
       if ((result.managedMarkers?.length ?? 0) > 0) {
         lines.push(`已保留持续 \`--upgrade\` 受管态 \`AGENTS.md\` 区间标记（${result.managedMarkers.length} 处；如需彻底剥离请传 \`--strict-clean\`）。`)
       }
-      if (km.customSkills.length > 0) {
-        lines.push(`检测到项目自定义技能（已完整保留）：${km.customSkills.join('、')}`)
-      }
+      if (km.customSkills.length > 0) lines.push(`检测到项目自定义技能（已完整保留）：${km.customSkills.join('、')}`)
     }
     return lines.join('\n')
   }
@@ -667,9 +665,7 @@ export function toText(result) {
     lines.push('')
   }
 
-  lines.push('## 须知')
-  lines.push('')
-  lines.push('- 上面每一处都是**读出来的事实**，不是猜的：标记就写在文件里。')
+  lines.push('## 须知', '', '- 上面每一处都是**读出来的事实**，不是猜的：标记就写在文件里。')
   lines.push('- 这个脚本**不会替你删**。删除不可逆，判据与顺序见 `references/handoff.md`。')
   lines.push('- 项目里的 `skills/` 之类的目录是**项目自己的**，不是痕迹——它们是内容，盘点时不要碰。')
   if ((result.scanCoverage?.skippedVendoredLarge ?? 0) > 0) {

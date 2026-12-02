@@ -1,0 +1,16 @@
+# project-forge: generated from templates/ci-gitlab.yml
+# GitLab CI 检查流水线骨架：按项目勘察命令水合运行，避免与本地门禁脱节。
+
+stages:
+  - check
+
+check:
+  stage: check
+  image: node:20-alpine
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - <安装命令>
+    - <构建命令>
+    - <测试命令>

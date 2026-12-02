@@ -718,29 +718,29 @@ export function registerWaveAStabilityCases(cases) {
     }
   }])
 
-  // ── C4c: 671 条逐字注入只降不增棘轮 + SKILL.md 红线与预算核验 ───────────
-  cases.push(['[WaveA-C4c] 671 条逐字注入只降不增棘轮（正反双向）与 dev-explore/dev-review SKILL.md 红线预算', async () => {
+  // ── C4c: 逐字注入只降不增棘轮（Wave D 归零锁 0/0）+ SKILL.md 红线与预算核验 ─
+  cases.push(['[WaveA-C4c] 逐字注入只降不增棘轮（0/0 锁零正反双向）与 dev-explore/dev-review SKILL.md 红线预算', async () => {
     const { evaluateVerbatimInjectionRatchet, VERBATIM_INJECTION_RATCHET_MAX } = await import('./verify-injections.mjs')
     const { INJECTIONS } = await import('./injections-data.mjs')
     const { evaluateKitSkillBudget } = await import('./preflight.mjs')
 
-    if (VERBATIM_INJECTION_RATCHET_MAX !== 628 || VERBATIM_INJECTION_RATCHET_MAX > 671) {
-      return `VERBATIM_INJECTION_RATCHET_MAX 应锁定实盘 628（<= 671），实为 ${VERBATIM_INJECTION_RATCHET_MAX}`
+    if (VERBATIM_INJECTION_RATCHET_MAX !== 0) {
+      return `VERBATIM_INJECTION_RATCHET_MAX 应已收敛锁零 0，实为 ${VERBATIM_INJECTION_RATCHET_MAX}`
     }
     if (typeof evaluateVerbatimInjectionRatchet !== 'function') {
       return 'verify-injections.mjs 缺少 evaluateVerbatimInjectionRatchet 导出'
     }
     const baseRes = evaluateVerbatimInjectionRatchet(INJECTIONS)
-    if (!baseRes.ok || baseRes.verbatimCount !== 628) {
-      return `实盘 628 条基线棘轮校验失败：${JSON.stringify(baseRes)}`
+    if (!baseRes.ok || baseRes.verbatimCount !== 0) {
+      return `0/0 基线棘轮校验失败：${JSON.stringify(baseRes)}`
     }
     const overRes = evaluateVerbatimInjectionRatchet([...INJECTIONS, { id: 'I_SYNTHETIC', file: 'x.mjs', from: 'a', to: 'b', expect: 'x' }])
     if (overRes.ok || overRes.excess !== 1) {
-      return `新增第 629 条逐字注入未被棘轮硬阻断：${JSON.stringify(overRes)}`
+      return `新增逐字注入未被 0/0 棘轮硬阻断：${JSON.stringify(overRes)}`
     }
-    const lowerRes = evaluateVerbatimInjectionRatchet(INJECTIONS.slice(0, 627))
-    if (!lowerRes.ok || lowerRes.verbatimCount !== 627) {
-      return `注销旧逐字注入条目（下降）应允许通过：${JSON.stringify(lowerRes)}`
+    const lowerRes = evaluateVerbatimInjectionRatchet([], 1)
+    if (!lowerRes.ok || lowerRes.verbatimCount !== 0) {
+      return `低水位逐字注入校验应允许通过：${JSON.stringify(lowerRes)}`
     }
 
     const root = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..')

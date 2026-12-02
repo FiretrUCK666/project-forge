@@ -506,6 +506,11 @@ async function runScenarioI(pkgRoot, sandbox, env, helpers) {
   const critStop = runNodeScript(planI, ['critique-reject', '--file', 'docs/specs/261118-issue1-s1-spec.md', '--reviewer', 'crit-3', '--findings', 'C1: stop loss'], repoI, env)
   if (critStop.status !== 4) throw new Error(`Scenario I critique stop-loss expected 4 got ${critStop.status}: ${critStop.stderr}`)
   assertOk(runNodeScript(planI, ['critique-override', '--file', 'docs/specs/261118-issue1-s1-spec.md', '--human-approved', '--reason', 'approved after stop-loss'], repoI, env), 'Scenario I critique override')
+  const unauthApproveI = runNodeScript(planI, ['approve', '--file', 'docs/specs/261118-issue1-s1-spec.md'], repoI, env)
+  if (unauthApproveI.status !== 4 || !`${unauthApproveI.stdout}\n${unauthApproveI.stderr}`.includes('BLOCKED_HUMAN_APPROVAL_REQUIRED')) {
+    throw new Error(`Scenario I unauth approve expected EXIT.HUMAN(4) BLOCKED_HUMAN_APPROVAL_REQUIRED, got ${unauthApproveI.status}:\n${unauthApproveI.stdout}\n${unauthApproveI.stderr}`)
+  }
+  assertOk(runNodeScript(planI, ['authorize', '--auth-scope', 'repo-autonomous', '--reason', '人类审阅总控 PRD 与切片方案并显式授权全权推进'], repoI, env), 'Scenario I authorize')
   assertOk(runNodeScript(planI, ['approve', '--file', 'docs/specs/261118-issue1-s1-spec.md'], repoI, env), 'Scenario I approve s1')
   runGit(repoI, ['add', '-A'])
   runGit(repoI, ['commit', '-qm', 'docs: approve s1'])

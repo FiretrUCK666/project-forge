@@ -80,22 +80,22 @@ flowchart LR
 
 共享底层原语统一收敛在 `kit/skills/lib/` 作为唯一真源，`scripts/lib/` 仅在安装期复用或做薄适配，严禁反向被 `kit/` 导入（全仓 `SCC = 0`）：
 
-1. **L1 基础原语层**：生态注册表 `kit/skills/lib/ecosystem-registry.mjs`（全仓唯一生态清单、扩展名正则与测试文件判定）、路径意图内核 `kit/skills/lib/path-intent.mjs`、2 域仓外状态路径 `kit/skills/lib/state-paths.mjs`（`<gitCommonDir>/project-forge/{state,telemetry}/` 及单源仓外视觉缓存解析 `resolveVisualCacheDir` 含非 Git `.worktrees/.state/` 降级）、Git/并发/工作树与拓扑原语（`git-core.mjs`、`git-fast.mjs`、`git-status-fast.mjs`、`git-worktree-env.mjs` 含 `resolveWorkspaceTopology`、`exec.mjs`、`proc-budget.mjs`、`worktree-dep-pool.mjs` 含 `scopes[].worktreeEnv`）、词法与 CLI 原语（`markdown-scan.mjs`、`command-lex.mjs`、`kit/skills/lib/toml-lite.mjs`、`cli.mjs`、`kit/skills/lib/command-spec.mjs`、`kit/skills/lib/cli-envelope.mjs` 含单源 `formatClickableFileUri` 与 `buildHumanReviewPacket`/`formatHumanReviewChecklist`、`kit/skills/lib/user-preferences.mjs` 白名单个人偏好、`subcommand-meta.mjs`、`credential-scan.mjs`）、零宿主三级锁版本路由与守卫（`kit/skills/pf-run.mjs` 离线 SHA-256 校验、`kit/skills/lib/guard-check.mjs`）及自包含仓外快照原语（`kit/skills/lib/snapshot-zip.mjs`，`scripts/zip.mjs` 保持薄重导出代理供 `scripts/backup.mjs` 与发布链路复用）。
-2. **L2 环境、文档与拓扑抽象层**：平台注册表与多方言客户端（`platform-registry.mjs`、`platform-providers.mjs`、`platform-http.mjs`、`github-client.mjs`、`task-backend.mjs`、`task-backend-local.mjs`）、企业适配与 CI 嗅探（`kit/skills/lib/repo-adapter.mjs` 统一归一化 `adapter.json` 的 `nativeCheckers`/`surfaces`/`docs.releaseNotes` 及 `resolveEffectiveDevProfile` 外部 PR `baseRefOid` 锁定、`profile.mjs` 统一 `resolveEffectiveMaxFileLines`、`kit/skills/lib/ci-manifest-parser.mjs` 单源解析多平台 CI 流水线清单含 reusable workflow、`include`/`extends` 与平台中性 `extractCiPipelineDags`、`profile-sniffer.mjs`、`tool-owned.mjs` 含 `AGENTS_MANAGED_WARN_BYTES` / `KIT_SKILL_WARN_BYTES` 与单调 `assessAgentsBudget`、`suite-inventory.mjs`、`suite-runner.mjs`）、文档与模板水合（`doc-frontmatter.mjs` 承载 `stripCritiqueMeta` 与单源正文指纹 `critiqueTextFingerprint` 保障零环依赖、`doc-facts.mjs`、`collab-render.mjs` 含 PR 顶部不可抑制授权审计块、`pr-selfcheck.mjs`、`pr-template-hydrate.mjs`、`issue-template-hydrate.mjs`、`tdd-facts.mjs`）。
-3. **L3 策略、状态机、可视化与门禁层**：规划与审批流（`plan-index.mjs`、`plan-next.mjs`、`plan-exit-gate.mjs`、`pending-decisions.mjs` 含单源 `resolveEffectivePlanMode` 与决策表 `kind: business | technical` 反核、`doc-approval.mjs` 含 `authGrant` v2、两段式 `pendingReviews` 呈递回执与唯一真理 `verifyPlanApprovalState`、`doc-slice-graph.mjs`、`doc-snapshot.mjs`、`critique-rounds.mjs`、`collab-sync.mjs`）、研发流转与实证（`workflow-policy.mjs`、`ledger.mjs`、`gate-receipt.mjs`、`gate-truth.mjs`、`evidence-substance.mjs`、`empirical-artifacts.mjs`、`kit/skills/lib/review-stagnation.mjs` 精细指纹停滞熔断、条件双镜头与 `waiting_human`、`exit-codes.mjs`、`escalation.mjs`、`worktree-deps.mjs`）、静态分析与单向只读懒加载视图插件（`feature-map.mjs`、`import-graph.mjs`、`kit/skills/lib/import-graph-scc.mjs` 多语 `SCC=0` 环检测、`static-analyzer.mjs`、`entropy-signals.mjs` 及独立单向动态懒加载插件目录 `kit/skills/lib/visual/ (new)`，当前过渡模块 `visual-viewmodel.mjs`/`visual-html.mjs`/`visual-brief.mjs`/`visual-brief-store.mjs` 随切片整体迁入该目录）、词法静态门禁与会话护栏（`static-gates.mjs`、`static-gates-lexer.mjs`、`static-gates-comment-hygiene.mjs`、`session-state.mjs`、`concurrency-radar.mjs`、`gate-enforcement.mjs`）。
-4. **L4 CLI 入口与安装器层**：顶层 `scripts/*.mjs`（配合 `scripts/lib/` 安装期库与 `scripts/lib/equip-runtime.mjs` 外部仓 `thin-runtime` / 自举 `vendored` 双轨装配）与 8 套内置技能 `kit/skills/dev-*/scripts/*.mjs`（含按需懒加载模块 `kit/skills/dev-flow/scripts/flow-adopt-dirty.mjs`、`kit/skills/dev-flow/scripts/flow-ship.mjs`、`kit/skills/dev-flow/scripts/flow-start-ergonomics.mjs`）；外部仓默认落盘薄发现桩与 `pf-run.mjs`（`--vendor` 支持整包随仓），本仓自举锁定 `vendored` 字节镜像。
+1. **L1 基础原语层**：生态单源 `ecosystem-registry.mjs`、路径意图 `path-intent.mjs`、2 域仓外路径 `state-paths.mjs`（含单源 `resolveVisualCacheDir` 及非 Git `.worktrees/.state/` 降级）、Git/并发/工作树原语（`git-core.mjs`、`git-fast.mjs`、`git-status-fast.mjs`、`git-worktree-env.mjs`、`exec.mjs`、`proc-budget.mjs`、`worktree-dep-pool.mjs`）、词法与 CLI 原语（`markdown-scan.mjs`、`command-lex.mjs`、`toml-lite.mjs`、`cli.mjs`、`command-spec.mjs`、`cli-envelope.mjs` 含单源 `formatClickableFileUri` 与 `buildHumanReviewPacket`/`formatHumanReviewChecklist`、`user-preferences.mjs`、`subcommand-meta.mjs`、`credential-scan.mjs`）、三级锁版本路由守卫（`kit/skills/pf-run.mjs`、`guard-check.mjs`）及自包含快照 `snapshot-zip.mjs`（`scripts/zip.mjs` 薄代理）。
+2. **L2 环境、文档与拓扑抽象层**：多方言平台与任务后端（`platform-registry.mjs`、`platform-providers.mjs`、`platform-http.mjs`、`github-client.mjs`、`task-backend.mjs`、`task-backend-local.mjs`）、企业适配与 CI 解析（`repo-adapter.mjs` 含外部 PR `baseRefOid` 锁、`profile.mjs`、`ci-manifest-parser.mjs` 含平台中性 `extractCiPipelineDags`、`profile-sniffer.mjs`、`tool-owned.mjs` 含 `AGENTS_MANAGED_WARN_BYTES`/`KIT_SKILL_WARN_BYTES`、`suite-inventory.mjs`、`suite-runner.mjs`）、文档与模板水合（`doc-frontmatter.mjs` 承载 `stripCritiqueMeta` 与单源 `critiqueTextFingerprint` 保零环、`doc-facts.mjs`、`collab-render.mjs` 含不可抑制 PR 授权审计块、`pr-selfcheck.mjs`、`pr-template-hydrate.mjs`、`issue-template-hydrate.mjs`、`tdd-facts.mjs`）。
+3. **L3 策略、状态机、可视化与门禁层**：规划与审批（`plan-index.mjs`、`plan-next.mjs`、`plan-exit-gate.mjs`、`pending-decisions.mjs` 含 `resolveEffectivePlanMode` 与 `kind: business | technical` 反核、`doc-approval.mjs` 含 `authGrant` v2、`pendingReviews` 与唯一真理 `verifyPlanApprovalState`、`doc-slice-graph.mjs`、`doc-snapshot.mjs`、`critique-rounds.mjs`、`collab-sync.mjs`）、流转实证与门禁（`workflow-policy.mjs`、`ledger.mjs`、`gate-receipt.mjs`、`gate-truth.mjs`、`evidence-substance.mjs`、`empirical-artifacts.mjs`、`review-stagnation.mjs`、`exit-codes.mjs`、`escalation.mjs`、`worktree-deps.mjs`）、静态分析与懒加载视图插件（`feature-map.mjs`、`import-graph.mjs`、`import-graph-scc.mjs`、`static-analyzer.mjs`、`entropy-signals.mjs` 及独立单向动态懒加载目录 `kit/skills/lib/visual/ (new)`，原过渡 4 文件随切片整迁）、词法门禁与护栏（`static-gates*.mjs`、`session-state.mjs`、`concurrency-radar.mjs`、`gate-enforcement.mjs`）。
+4. **L4 CLI 入口与安装器层**：顶层 `scripts/*.mjs`（配 `scripts/lib/` 与 `equip-runtime.mjs` 外部 `thin-runtime`/自举 `vendored` 双轨）与 8 套内置技能 `kit/skills/dev-*/scripts/*.mjs`（含按需懒加载 `flow-adopt-dirty.mjs`、`flow-ship.mjs`、`flow-start-ergonomics.mjs`）。
 
 ### 模块与目录职责
 
 | 模块或目录 | 所属平面 | 核心职责与主要入口 |
 | --- | --- | --- |
-| `SKILL.md`、`references/`、`templates/` | 产品层 | 调度与红线入口、分域权威判据、渲染母版与 `templates/githooks-pre-push.sh`、`templates/githooks-pre-commit.sh`、`templates/ci-gitlab.yml`、`templates/ci-generic.sh` |
-| `scripts/` 与 `scripts/lib/` | 产品层 | `survey`、`equip`、`scripts/equip-ci.mjs`、`backup`、`compose-agents`、`review`、`handoff`、`update`、`sync-toc` 及安装期共享库（`protocol.mjs` 单口 `normalizePfManifest`、`scripts/lib/equip-runtime.mjs` 外部锁版本运行时、`template.mjs`、`render.mjs`、`claims.mjs`、`merge3.mjs`、`scripts/lib/survey-workspace-git.mjs`、`scripts/lib/platform/index.mjs`） |
-| `kit/skills/lib/` 与 `kit/skills/templates/` | 产品层 | 八套技能共享的零依赖运行内核、顶层三级路由 `kit/skills/pf-run.mjs` 与四层规划文档模板单源 |
+| `SKILL.md`、`references/`、`templates/` | 产品层 | 调度与红线入口、分域判据与母版（含 `githooks-pre-{commit,push}.sh`、多平台 CI 模板） |
+| `scripts/` 与 `scripts/lib/` | 产品层 | `survey`/`equip`/`equip-ci`/`backup`/`compose-agents`/`review`/`handoff`/`update`/`sync-toc` 及安装期库（`protocol.mjs`、`equip-runtime.mjs`、`template.mjs`、`render.mjs`、`claims.mjs`、`merge3.mjs`、`scripts/lib/platform/index.mjs`） |
+| `kit/skills/lib/` 与 `kit/skills/templates/` | 产品层 | 八套技能零依赖运行内核、顶层路由 `kit/skills/pf-run.mjs` 与四层文档模板单源 |
 | `kit/skills/dev-*/` | 产品层 | 八个内置研发技能（`dev-explore`、`dev-plan`、`dev-edit`、`dev-flow`、`dev-verify-tools`、`dev-review`、`dev-govern`、`dev-iterate`） |
 | `assets/readme/` | 产品层 | 双语 README 浅深色自适应 SVG 图解 |
-| `scripts/dev/` | 自用层 | 全仓结构门禁（含 `Plumbing -> Porcelain = 0`、`scripts/dev/preflight-command-spec.mjs` 声明式契约全检、扇出与反伪拆分棘轮）、正反双向夹具（含 `scripts/dev/fixtures-wave-d-runtime-telemetry.mjs` 等全功能域夹具）、语义故障/兼容金丝雀/跨层契约三大矩阵（`scripts/dev/verify-injections.mjs`、`scripts/dev/fixtures-semantic-faults.mjs`、`scripts/dev/fixtures-schema-compat.mjs`、`scripts/dev/fixtures-cross-layer-contract.mjs`）、维护者离线路由 Eval（`scripts/dev/eval-routing-refusal.mjs`）、性能基准、真包 E2E 与盲测台 |
-| `.worktrees/.state/` 与 `<gitCommonDir>/project-forge/{state,telemetry}/`、`<gitCommonDir>/project-forge-{cache,conflicts,backups}/` | 仓外运行时 | 任务账本、人工授权凭证 `authGrant`、治理基线、会话状态、遥测信号、视觉简报、分析缓存、三方合并基线与写前快照（兼容读取旧四域目录），严禁污染 Git 工作区 |
+| `scripts/dev/` | 自用层 | 全仓结构门禁（`Plumbing -> Porcelain = 0`、`preflight-command-spec.mjs`、扇出与伪拆分棘轮）、全功能域双向夹具、语义故障/兼容金丝雀/跨层契约三大矩阵（`verify-injections.mjs`）、离线路由 Eval、性能基准、真包 E2E 与盲测台 |
+| `.worktrees/.state/` 与 `<gitCommonDir>/project-forge/{state,telemetry}/`、`<gitCommonDir>/project-forge-{cache,conflicts,backups}/` | 仓外运行时 | 账本、`authGrant`、治理基线、会话状态、遥测、视觉简报与缓存、合并基线与写前快照（兼容旧四域），严禁污染 Git 工作区 |
 
 ### 模块分层与禁引规则
 
@@ -279,14 +279,10 @@ flowchart TB
 
 ### 支柱一：三生命周期分离、单源适配与波次并行调度
 
-系统将文档客观成熟态（Git Frontmatter 仅存 `planned_at`、`owner`、`owner_account` 与审批状态，不写执行授权或 `plan-only`，**绝不信任 Frontmatter 中残留的 `plan_mode: autonomous` 作为免人审依据**）、单次 PR 交付意图（任务账本 `deliveryKind: impl | plan-only` 与 `evaluateIssueCloseGuard`）以及人类执行授权（仓外 `<state>/auth-grants.json` v2 与企业适配清单 `authority` 策略）严格解耦，并通过强制人工确认防绕过硬门禁兜底交互与全自动双轨执行；`hostMode: single-session` 须经显式人类确认且受企业适配层约束。
+系统将文档成熟态（Frontmatter 仅存 `planned_at`/`owner`/`owner_account`/审批态，**永不信任残留 `plan_mode: autonomous`**）、单次 PR 交付意图（账本 `deliveryKind` 与 `evaluateIssueCloseGuard`）与人类执行授权（仓外 `<state>/auth-grants.json` v2 + `adapter.json: authority`）严格解耦：
 
-#### 单源规划态与强制人类确认状态机
-
-- `pending-decisions.mjs` 提供唯一 `resolveEffectivePlanMode` 四档推导（Case 1–2 不入审批门禁；独立 `two-way` L2 Todo 默认 `autonomous`；Case 4 / L3 SPEC / PRD（含总控 `multi_spec`）/ `one-way` / Case 5 (`docs/TDD.md`) 默认 `interactive`）。
-- `doc-approval.mjs` 实现 `authGrant` v2 三种授权域：`scope: 'doc'`（绑定 `{ docRel, docSha, briefKey, briefFingerprint }`）、`scope: 'master-prd'`（`slicePolicy: 'inherit-children'`，子切片继承时强制校验 5 项防漂移条件：父总控正文未变更、父 Brief 保持 `confirmed` 且非 `stale`、子切片未升为 `one-way`、零未决 `kind: business` 决策、认领 `C*` 与 `high_risk_paths` 未超出总控）、`scope: 'repo-autonomous' | 'topic-autonomous'`（仅由 `doc-plan.mjs authorize --auth-scope <...>` 落盘，受 `baseRefOid` 锁约束且 PR 顶部必挂不可抑制授权审计块，仍硬守 3 轮停损、门禁弱化、删分支/工作树与未消解 `kind: business` 四红线）。
-- **两段式 `pendingReviews` 呈递回执与唯一真理 `verifyPlanApprovalState`**：`<state>/auth-grants.json` 记录 `pendingReviews[docRel] = { presentationSha, docSha, briefFingerprint, briefHtmlPath }`，未写入匹配当前 `presentationSha` 的有效 `authGrant` 前，任意会话重入或子代理换班均以 `EXIT.HUMAN (4)` 拦停；`verifyPlanApprovalState`（由调用方按需注入 `briefState`，保持 `approveSpec` 纯同步与热路径零 Visual 耦合，异步 Brief 自动补渲/刷新编排位于 `doc-plan.mjs` CLI 入口）统一服务 `doc-plan approve`、`plan-exit-gate.mjs`、`flow start/promote/finalize`、`pf-run.mjs guard` 与 `workflow-policy-next.mjs`。
-- **单源人工呈递包与可点击 `file:///` 定位**：`cli-envelope.mjs` 的 `formatClickableFileUri`（经 `canonicalPath` + `pathToFileURL` 并将 `(` `)` 转义为 `%28`/`%29`，且本地 `[SHOW USER]` 与 `--json` `reviewArtifacts[].fileUri` **严禁经过 `stripHomedirLeaks`**）配合 `buildHumanReviewPacket` / `formatHumanReviewChecklist` 接入 `emitBlock(code, { waiting: true, reviewPacket })`，强制 `EXIT.HUMAN (4)` 且零绕过 `Next:`；`flow cleanup` 与 `flow abort` 缺 `--confirm` 均归入 `EXIT.HUMAN (4)`，`--allow-plan-bootstrap` 锁定 `plan-only` 禁止静默转正 `impl`，`--pr-ref` 仅限 `inbound-external-pr`，`docs.mjs` `syncDocsLifecycle` 禁止外部直写审批态。
+- **单源规划态与强制人审**：`pending-decisions.mjs:resolveEffectivePlanMode` 统一四档推导（Case 4/5/总控 PRD/`one-way` 默认 `interactive`）；`doc-approval.mjs` 实现 `authGrant` v2（`doc`、`master-prd` 5 项防漂移继承、`repo-autonomous`|`topic-autonomous` 经 `doc-plan.mjs authorize --auth-scope` 落盘且受 `baseRefOid` 与四红线约束）、两段式 `pendingReviews` 呈递回执与唯一真理 `verifyPlanApprovalState`（`approveSpec` 保持纯同步，异步 Brief 编排置 `doc-plan.mjs`）。
+- **单源呈递与零绕过边界**：`cli-envelope.mjs` 的 `formatClickableFileUri`（`canonicalPath` + `%28`/`%29` 转义，本地 `[SHOW USER]`/`fileUri` 严禁经 `stripHomedirLeaks`）与 `buildHumanReviewPacket` 统一经 `emitBlock(..., { waiting: true })` 返回 `EXIT.HUMAN (4)` 且零绕过 `Next:`；`flow cleanup`/`abort` 缺 `--confirm` 归 `EXIT.HUMAN (4)`，`--allow-plan-bootstrap` 锁 `plan-only`，`--pr-ref` 限 `inbound-external-pr`，`syncDocsLifecycle` 禁外写审批态。
 
 ```mermaid
 flowchart LR
@@ -311,13 +307,13 @@ flowchart LR
 
 ### 支柱二：工具无关结构化实证与界面防敷衍
 
-- **通用附件与宿主实证桥接**：`empirical-artifacts.mjs` 校验 `--artifact`（真实常规非空文件 `<= 50 MB`）并暂存至仓外 `artifacts/<taskId>/`；支持 `PF_ARTIFACT=` 输出协议、无 shell `smoke-verify` 时的 `host-artifact-verified` 闭环及平台原生上传或 5 列实证表。UI 变更经 `isUiVisualFile` 精确识别，禁止裸 `--visual-checked` 自证。
-- **单向只读、动态懒加载仓外可视化插件（`kit/skills/lib/visual/ (new)`）**：由 19 个单职责模块构成严格单向只读投影插件（单文件 `<= 800` 行、`SCC = 0`、零第三方依赖、零 `*-helpers`/`*-ops`/`*-state` 伪拆分命名），以五项结构不变量替代粗粒度行数上限：
-  1. **单向懒加载隔离（`core -> visual = 0`、`static-entry-import = 0`）**：全仓核心模块零导入 `kit/skills/lib/visual/`；仅 `doc-plan-brief.mjs` 与 `verify-tools-render.mjs` 在触发视觉命令时动态 `await import('../../lib/visual/index.mjs')`，核心 CLI 冷启动 `0ms` 回归；
-  2. **永久仓外零入库（`tracked HTML = 0`）**：旧路径 `docs/architecture-map.html` 保持永久移除，不向仓库跟踪区写入派生 HTML，永不恢复 `BLOCKED_ARCHITECTURE_MAP_DRIFT`，外部目标仓借 `thin-runtime` 做到零源码拷入；
-  3. **10 种三层证据门控自适应镜头 + Git Churn 热点 + 完整 Spatial Studio**：Tier 1 常驻（`architecture` 融合 `dependsOn` 与聚合导入边并按重要度裁剪、`workflow` 多根真实调用流 DAG 含显式虚线回边、`tree` 单层 BFS 权重裁剪）、Tier 2 证据激活（`erd` 补齐 Go GORM/Rust Diesel 与块扫描、`class` 覆盖 11 语言与多行 Rust `impl`、`sequence` 多入口+`symbol-index` 符号标注、`lifecycle` 两遍跨文件状态机分组、`dataflow` 单源复用 `ci-manifest-parser.mjs:extractCiPipelineDags` 消费平台中性多平台 CI 流水线清单与多阶段 Dockerfile 分泳道、`timeline` 有界主线查询+经 `state-paths.mjs` 单源解析的仓外增量缓存含非 Git `.worktrees/.state/` 降级）、Tier 3 实测激活（`waterfall` 透传 `--telemetry-spans`），严格遵循平台锁定（视觉层零非允许平台字面量）并完整保留 **Git Churn 热点与环成员视图**；离线 `file://` 单文件双语（`zh-CN`/`en`）Spatial Studio 支持顶栏、变更蓝图（Git 机器真相 Diff + `scanLines` 围栏免疫 + `1:N` 波次卡 + `D1..Dn` 决策卡 + `H0->H1->H2` 传播链 + 分域工作区）、60fps GPU 缩放平移与节点拖拽正交重路由、10 镜头 HUD、`R` 路径探测、6 段 Inspector、`Cmd/Ctrl+K` 搜索、Walkthrough、划词提问（含剪贴板回退）、离线 SVG/2x PNG 导出与 `iframe[sandbox]` 方案原型对比（严守零宿主绝对路径、零 XSS 与分层体积预算：无图简报 `< 180 KB`、全 10 镜头 Studio `< 320 KB`）；
-  4. **纯 Node 7 项确定性几何门禁（零 Chrome CDP）**：`geometry.mjs` 在纯 Node 校验 `NODE_OVERLAP`、`OUT_OF_BOUNDS`、`EDGE_CROSSES_BOX`、`EMPTY_ACTIVE_DIAGRAM`、`LABEL_OVERLAP_BOX`、`TEXT_OVERFLOW_BOX`、`TEXT_TRUNCATED`，覆盖全 10 镜头，仅在 `fixtures` 与 `verify-tools render --verify-geometry` 执行，不拖慢生产渲染；
-  5. **Brief 确认联动防死锁**：`computeBriefFingerprint` 纳入经 `critiqueTextFingerprint` 计算的绑定文档正文哈希，仅改生命周期元数据不假 `stale`、改方案正文必触发 `stale`；`interactive` 审批时自动补渲/刷新 Brief 并经 `EXIT.HUMAN (4)` 一次呈递，人工确认后原子写入 `authGrant` 与 `brief.confirmedFingerprint`。
+- **通用附件与宿主实证桥接**：`empirical-artifacts.mjs` 校验 `--artifact`（常规非空 `<= 50 MB`）暂存仓外 `artifacts/<taskId>/`，支持 `PF_ARTIFACT=` 与 `host-artifact-verified`；UI 变更经 `isUiVisualFile` 识别，禁裸 `--visual-checked` 自证。
+- **单向只读懒加载仓外可视化插件（`kit/skills/lib/visual/ (new)`）**：19 个单职责模块（`<= 800L/file`、`SCC = 0`、零第三方依赖与伪拆分名），以五项结构不变量替代行数硬限：
+  1. **单向懒加载（`core -> visual = 0`、`static-entry-import = 0`）**：仅 `doc-plan-brief.mjs` 与 `verify-tools-render.mjs` 触发时动态 `await import('../../lib/visual/index.mjs')`，核心 CLI 冷启动 `0ms` 回归；
+  2. **永久仓外（`tracked HTML = 0`）**：旧路径 `docs/architecture-map.html` 永久移除且永不恢复 `BLOCKED_ARCHITECTURE_MAP_DRIFT`，外仓借 `thin-runtime` 零源码拷入；
+  3. **10 镜头自适应图 + Churn 热点 + 双语 Spatial Studio**：Tier 1（`architecture`/`workflow`/`tree`）、Tier 2（`erd`/`class`/`sequence`/`lifecycle`/`dataflow` 复用平台中性 `ci-manifest-parser.mjs:extractCiPipelineDags`/`timeline` 走 `state-paths.mjs:resolveVisualCacheDir` 仓外缓存）、Tier 3（`waterfall` 消费 `--telemetry-spans`）+ Git Churn 热点，守 `checkPlatformLock` 零禁词；离线单文件双语 Studio（Git 机器真相 Diff、`scanLines` 围栏免疫、全交互与 `iframe[sandbox]` 对比；无图简报 `< 180 KB`、全 10 镜头 `< 320 KB`，零宿主路径与 XSS）；
+  4. **纯 Node 7 项确定性几何门禁（零 Chrome CDP）**：`geometry.mjs` 校验 `NODE_OVERLAP`/`OUT_OF_BOUNDS`/`EDGE_CROSSES_BOX`/`EMPTY_ACTIVE_DIAGRAM`/`LABEL_OVERLAP_BOX`/`TEXT_OVERFLOW_BOX`/`TEXT_TRUNCATED`，仅于 `fixtures` 与 `--verify-geometry` 执行；
+  5. **Brief 防死锁联动**：`computeBriefFingerprint` 绑定 `critiqueTextFingerprint`（改元数据不假 `stale`，改正文必 `stale`），`interactive` 审批一次呈递、确认后原子写 `authGrant` 与 `brief.confirmedFingerprint`。
 
 ### 支柱三：先最小运行复现（`PoC-first`）与整类根治（Tier 1 / Tier 2）
 
@@ -381,13 +377,13 @@ flowchart TD
 
 | 验证脚本 | 检查覆盖面 | 触发时机与标准 |
 | --- | --- | --- |
-| `scripts/dev/preflight.mjs` | 入口与文档字节/单行预算、引用可达性、模板零残留、单源原语与多生态正则守卫、`arch-rules`、`KIT_SKILL_WARN_BYTES`（`14KB`/`16KB`）、写路径探针与并发安全、`check.yml` 防假绿、Mermaid `16/12` 与端到端冒烟 | 每次提交前；退出码 `0` |
-| `scripts/dev/gap-coverage.mjs` | `survey` 全部缺口规则与 `review.mjs` / 参考文档配对覆盖 | 改动勘察或体检规则后；`0` 遗漏 |
-| `scripts/dev/fixtures.mjs` | 全功能域正反双向行为断言（共享只读种子复刻，覆盖多平台、协同双写、并发压测、门禁运行时、`fixtures-conv-s3.mjs` 等全量域；支持 `--fixture-files` 精准路由） | 每次改动判定或流转后；`0` 失败 |
-| `scripts/dev/verify-injections.mjs` | 语义级安全/门禁不变量故障（`fixtures-semantic-faults.mjs`）、`v0/v1/v2` 兼容金丝雀（`fixtures-schema-compat.mjs`）与跨层契约（`fixtures-cross-layer-contract.mjs`）三大矩阵并发复验（逐字注入棘轮锁零 `0/0`） | 高风险改动与发版前；全量通过 |
-| `scripts/dev/merge-gate.mjs` | 从 `.github/workflows/check.yml` 派生全链路 13 步并按三阶段 CPU 预算 DAG 实跑 | 合入前实跑；四档互斥全过 |
-| `scripts/dev/bench.mjs` | 同轮校准单位负载与 `--strict-budget` `1x` 绝对上限 | 改动扫描/流转/备份后；零超时 |
-| `scripts/dev/e2e-zip-harness.mjs` & `scripts/dev/blind-run-harness.mjs` | 真包 `git archive` 解压隔离 E2E（含 `thin-runtime`/`--vendor` 双模式、低风险往返、`baseRefOid` 锁与 Plan-Only 零误关单）与多生态零提示盲测 | CI 矩阵与发版前；退出码 `0` |
-| `scripts/dev/preflight-command-spec.mjs`、`scripts/dev/eval-routing-refusal.mjs`、`exit-code-parity.mjs`、`scripts/dev/evidence.mjs` | `CommandSpec` 12+1 入口与 `SKILL.md`/`nextStep` 全检、离线路由/拒答 Eval、阻断码对拍与导出包清单哈希清点 | 参数/路由/发版前；零不一致 |
-| `compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`sync-toc.mjs --check` | 契约体积与模板一致、套件字节一致、交付零「缺」、双语 README 目录同步 | 每次提交前；全绿 |
-| `doc-plan.mjs audit .`、`govern-audit.mjs audit . --strict`、`verify-tools.mjs audit .` | 活跃文档结构、静态安全与死代码、`docs/feature-map.json` 零僵尸与零盲区 | 收尾与巡检时；全绿 |
+| `scripts/dev/preflight.mjs` | 预算、引用可达性、模板零残留、单源与多生态正则守卫、`arch-rules`、`KIT_SKILL_WARN_BYTES`（`14KB`/`16KB`）、并发安全、Mermaid `16/12` 与冒烟 | 提交前；退出码 `0` |
+| `scripts/dev/gap-coverage.mjs` | `survey` 缺口规则与 `review.mjs` / 参考文档配对覆盖 | 改勘察/体检后；`0` 遗漏 |
+| `scripts/dev/fixtures.mjs` | 全功能域双向断言（含多平台、并发压测、门禁运行时、`fixtures-conv-s3.mjs` 等；支持 `--fixture-files`） | 改判定/流转后；`0` 失败 |
+| `scripts/dev/verify-injections.mjs` | 语义故障、历史兼容金丝雀与跨层契约三大矩阵并发复验（逐字注入棘轮 `0/0`） | 高风险与发版前；全绿 |
+| `scripts/dev/merge-gate.mjs` | 从 `.github/workflows/check.yml` 派生 13 步三阶段 DAG 实跑 | 合入前；四档互斥全过 |
+| `scripts/dev/bench.mjs` | 单位负载校准与 `--strict-budget` `1x` 上限 | 改扫描/流转后；零超时 |
+| `scripts/dev/e2e-zip-harness.mjs` & `scripts/dev/blind-run-harness.mjs` | `git archive` 真包隔离 E2E（`thin-runtime`/`--vendor`）与多生态盲测 | CI 与发版前；退出码 `0` |
+| `scripts/dev/preflight-command-spec.mjs`、`scripts/dev/eval-routing-refusal.mjs`、`exit-code-parity.mjs`、`scripts/dev/evidence.mjs` | `CommandSpec` 12+1 入口、离线路由 Eval、阻断码对拍与导出包清单哈希 | 改参数/发版前；零偏差 |
+| `compose-agents.mjs . --check`、`equip.mjs . --check`、`review.mjs .`、`sync-toc.mjs --check` | 契约体积、套件字节一致、交付零「缺」、双语 README 目录同步 | 提交前；全绿 |
+| `doc-plan.mjs audit .`、`govern-audit.mjs audit . --strict`、`verify-tools.mjs audit .` | 文档结构、静态安全与死代码、`docs/feature-map.json` 零僵尸零盲区 | 收尾与巡检；全绿 |

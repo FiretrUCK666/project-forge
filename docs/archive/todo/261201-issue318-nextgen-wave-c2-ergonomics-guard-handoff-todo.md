@@ -5,7 +5,7 @@ status: done
 created: 2026-12-01
 updated: 2026-12-02
 issue: 318
-pr: null
+pr: 319
 branch: feat/nextgen-wave-c2-ergonomics-guard-handoff
 owner: planner-nextgen-e14
 approved: false

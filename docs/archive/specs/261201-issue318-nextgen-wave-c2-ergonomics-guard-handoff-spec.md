@@ -6,7 +6,7 @@ tier: L3
 created: 2026-12-01
 updated: 2026-12-02
 issue: 318
-pr: null
+pr: 319
 branch: feat/nextgen-wave-c2-ergonomics-guard-handoff
 owner: planner-nextgen-e14
 approved: true
@@ -30,7 +30,7 @@ scope_files: [kit/skills/pf-run.mjs, templates/githooks-pre-commit.sh, kit/skill
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（薄路由 `pf-run.mjs`+零宿主 `guard`、`.githooks/pre-commit`、自包含快照、`flow ship`/双态领养/Plan-Only 统一前门与自适应门禁；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-01` / `2026-12-02` |
-| 分支 / Issue / PR | `feat/nextgen-wave-c2-ergonomics-guard-handoff` / #318 / 未关联 |
+| 分支 / Issue / PR | `feat/nextgen-wave-c2-ergonomics-guard-handoff` / #318 / #319 |
 | 负责人 / 内审状态 | planner-nextgen-e14 / `rejected (R1 -> 修订待 R2 复审)` |
 | 规划态 | `autonomous`（前置依赖 Wave A、Wave B、Wave C1，认领总控 PRD `C5`） |
 | 关联 PRD / Todo | `docs/prd/261201-nextgen-control-plane-prd.md` / `docs/archive/todo/261201-issue318-nextgen-wave-c2-ergonomics-guard-handoff-todo.md` |

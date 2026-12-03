@@ -3,19 +3,14 @@
  *
  * 覆盖：
  * - 10 种镜头 + Churn 热点客户端即时纯矢量 SVG 构建器（含 Sequence 入口链切换与 Lifecycle 状态机筛选）；
- * - 60fps GPU `translate3d + scale` 缩放平移与防抖 `viewBox` 提交、触控板/滚轮自适应、Space/中键拖拽；
- * - 节点实时拖拽 + 正交边/边标签实时重路由 + 重置布局；
- * - 追踪波及 BFS、`R` 路径探测最短路、`L` 角色图例筛选、连线模式、只看改动与纯离线 SVG / 2x PNG 导出。
+ * - 全程单层 GPU `translate3d + scale` 合成变换相机（首次挂载锁定 `<svg viewBox>` 零重光栅化闪屏）、触控板/滚轮自适应、Space/中键拖拽；
+ * - 节点实时拖拽 + 正交边/常驻与按需胶囊实时重路由 + 重置布局；
+ * - rAF 合批悬停（1 跳预览 / 点击多跳波及）、`R` 路径探测、`L` 角色图例、连线模式、只看改动与克隆副本 SVG / 2x PNG 导出。
  */
 
 import { buildClientSvgBuildersScript } from './render-svg.mjs'
 
-export function buildClientCanvasScript({
-  lazyTabIds = null,
-  hasDiff = true,
-  hasWaterfall = true,
-  hasChurn = false,
-} = {}) {
+export function buildClientCanvasScript({ lazyTabIds = null, hasDiff = true, hasWaterfall = true, hasChurn = false } = {}) {
   const svgBuildersScript = buildClientSvgBuildersScript({ lazyTabIds, hasWaterfall, hasChurn })
   return `
 const D = document, DE = D.documentElement, W = window, M = Math, FN = Number.isFinite;
@@ -42,9 +37,13 @@ const I18N = DM.i18n || {};
 const tree = DM.tree || { width: 680, height: 400, domains: [], nodes: [], edges: [] };
 const nodes = tree.nodes || [];
 const edges = tree.edges || [];
-const nodeById = new Map(), outgoing = new Map(), incoming = new Map();
+const nodeById = new Map(), outgoing = new Map(), incoming = new Map(), archEdgeMap = new Map();
 FE(nodes, (n) => { nodeById.set(n.id, n); outgoing.set(n.id, []); incoming.set(n.id, []); });
-FE(edges, (e) => { if (outgoing.has(e.fromId)) outgoing.get(e.fromId).push(e.toId); if (incoming.has(e.toId)) incoming.get(e.toId).push(e.fromId); });
+FE(edges, (e) => {
+  archEdgeMap.set(e.fromId + '->' + e.toId, e);
+  if (outgoing.has(e.fromId)) outgoing.get(e.fromId).push(e.toId);
+  if (incoming.has(e.toId)) incoming.get(e.toId).push(e.fromId);
+});
 
 const AR = 'architecture', SN = '.svg-node[data-node-id]', SE2 = '.svg-edge[data-from-id]', EL2 = '.svg-edge[data-from-id],.svg-edge-lbl[data-from-id]';
 const DRAG_TABS = new Set([AR, 'workflow', 'tree', 'erd', 'class', 'lifecycle', 'dataflow']);
@@ -52,18 +51,18 @@ const EDGE_TABS = new Set([AR, 'workflow', 'tree', 'erd', 'class', 'lifecycle', 
 const S = {
   v: DM.defaultTab === 'brief' && G('panel-brief') ? 'brief' : 'canvas',
   d: AR, sel: { tab: '', id: '' }, hov: { tab: '', id: '' }, selEdge: null, hovEdge: '',
-  rf: '', io: 0, re: 1, ef: 0, od: 0, rm: 0, rs: '', rn: '', rp: [],
+  rf: '', io: 0, re: 1, ef: edges.length > 25 ? 1 : 0, od: 0, rm: 0, rs: '', rn: '', rp: [],
   df: 'all', ff: '', bq: '', ie: false, ai: 'boundary',
   seqIdx: 0, lcMid: '', wo: 0, wi: -1, wk: [], wkKey: '', nh: [], cm: {},
 };
-const dragOffsetsByTab = new Map(), edgesByTabNode = new Map(), bRects = new Map();
+const dragOffsetsByTab = new Map(), edgesByTabNode = new Map(), bRects = new Map(), domByTab = new Map(), hoverLblKeys = new Set();
 const tDg = (t) => dragOffsetsByTab.get(t) || dragOffsetsByTab.set(t, new Map()).get(t);
 const dOf = (t) => (DM.diagrams && DM.diagrams[t]) || null;
 const cS = () => (S.sel.tab === S.d ? S.sel.id : '');
 const cH = () => (S.hov.tab === S.d ? S.hov.id : '');
 const actSvg = () => G('svg-' + S.d);
 const STG = () => G('pf-canvas-stage');
-let noClick = 0, wheelMode = 'auto', spDn = 0, ltTp = 0, rcCache = null;
+let noClick = 0, wheelMode = 'auto', spDn = 0, ltTp = 0, rcCache = null, mountedTab = '', hlRaf = 0, lastHoverLblKey = '';
 
 ${svgBuildersScript}
 
@@ -92,57 +91,49 @@ function padVbForHud(b, s) {
   const ty = b.y < 0 ? 0 : b.y, cH = M.max(1, b.y + b.h - ty), aH = rh - topInset, sc = M.min(rw / M.max(1, b.w), aH / cH);
   return { x: b.x, y: ty - (topInset + M.max(0, (aH - cH * sc) / 2)) / sc, w: b.w, h: rh / sc };
 }
+function fmtVb(v) { return [v.x, v.y, v.w, v.h].map((n) => Number(n || 0).toFixed(1)).join(' '); }
 function getCam(id) {
   const s = G('svg-' + id);
   if (!s) return null;
   const r0 = getRc(s), ho = Boolean(r0 && r0.width > 40 && r0.height > 80);
   if (!S.cm[id] || (!S.cm[id].ho && ho)) {
     const rb = parseVb(A(s, 'data-base-vb') || A(s, 'viewBox')), b = padVbForHud(rb, s);
-    S.cm[id] = { rb: { ...rb }, base: { ...b }, vb: { ...b }, cvb: { ...b }, tgt: { ...b }, ho, raf: 0, pRaf: 0, cTm: 0, iTm: 0 };
+    SA(s, 'viewBox', fmtVb(b));
+    S.cm[id] = { rb: { ...rb }, svgVb: { ...b }, base: { ...b }, vb: { ...b }, tgt: { ...b }, ho, raf: 0, pRaf: 0, iTm: 0 };
   }
   return S.cm[id];
 }
 function setZoomReadout(id, c) { const z = G('zoom-readout'); if (z && id === S.d) z.textContent = M.round((c.base.w / M.max(1, c.vb.w)) * 100) + '%'; }
-function commitViewBox(id) {
-  const tab = id || S.d, s = G('svg-' + tab), c = getCam(tab);
-  if (!s || !c) return;
-  clearTimeout(c.cTm); c.cTm = 0; clearTimeout(c.iTm); c.iTm = 0;
-  if (c.pRaf) { W.cancelAnimationFrame(c.pRaf); c.pRaf = 0; }
-  const v = c.vb, h = s.parentElement;
-  SA(s, 'viewBox', [v.x, v.y, v.w, v.h].map((n) => n.toFixed(1)).join(' '));
-  if (h) h.style.transform = h.style.transformOrigin = '';
-  c.cvb = { ...v }; setZoomReadout(tab, c); T(STG(), 'is-interacting', 0);
-}
-function applyPreview(id) {
+function applyCameraTransform(id) {
   const tab = id || S.d, s = G('svg-' + tab), c = getCam(tab);
   if (!s || !c) return;
   const r = getRc(s), h = s.parentElement;
-  if (!r || r.width < 10 || !h) return commitViewBox(tab);
-  const m0 = stageMetric(r, c.cvb), m1 = stageMetric(r, c.vb), k = m1.sc / M.max(1e-6, m0.sc);
-  const tx = (m1.ox - m0.ox * k) + (c.cvb.x - c.vb.x) * m1.sc;
-  const ty = (m1.oy - m0.oy * k) + (c.cvb.y - c.vb.y) * m1.sc;
-  h.style.transformOrigin = '0 0';
-  h.style.transform = 'translate3d(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px,0) scale(' + k.toFixed(5) + ')';
+  if (r && r.width >= 10 && h) {
+    const m0 = stageMetric(r, c.svgVb), m1 = stageMetric(r, c.vb), k = m1.sc / M.max(1e-6, m0.sc);
+    const tx = (m1.ox - m0.ox * k) + (c.svgVb.x - c.vb.x) * m1.sc;
+    const ty = (m1.oy - m0.oy * k) + (c.svgVb.y - c.vb.y) * m1.sc;
+    h.style.transformOrigin = '0 0';
+    h.style.transform = 'translate3d(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px,0) scale(' + k.toFixed(5) + ')';
+  }
   setZoomReadout(tab, c);
 }
-function schedulePreview(id) {
+function scheduleCamera(id) {
   const tab = id || S.d, c = getCam(tab);
   if (!c) return;
   T(STG(), 'is-interacting', 1);
-  if (!c.pRaf) c.pRaf = W.requestAnimationFrame(() => { c.pRaf = 0; applyPreview(tab); });
+  if (!c.pRaf) c.pRaf = W.requestAnimationFrame(() => { c.pRaf = 0; applyCameraTransform(tab); });
 }
 function releaseInteract(id) {
   const tab = id || S.d, c = getCam(tab);
   if (!c) return;
-  clearTimeout(c.iTm); c.iTm = setTimeout(() => { c.iTm = 0; T(STG(), 'is-interacting', 0); }, 120);
-  clearTimeout(c.cTm); c.cTm = setTimeout(() => { c.cTm = 0; commitViewBox(tab); }, 360);
+  clearTimeout(c.iTm); c.iTm = setTimeout(() => { c.iTm = 0; T(STG(), 'is-interacting', 0); }, 100);
 }
 function stopCam(id) {
   const c = getCam(id || S.d);
   if (!c) return;
   if (c.raf) W.cancelAnimationFrame(c.raf);
   if (c.pRaf) W.cancelAnimationFrame(c.pRaf);
-  c.raf = c.pRaf = 0; clearTimeout(c.cTm); clearTimeout(c.iTm); c.tgt = { ...c.vb };
+  c.raf = c.pRaf = 0; clearTimeout(c.iTm); c.iTm = 0; c.tgt = { ...c.vb };
 }
 function stepAnim(id, k, step) {
   const c = getCam(id);
@@ -150,16 +141,16 @@ function stepAnim(id, k, step) {
   const a = redMotion() ? 1 : (k || 0.28);
   const dx = c.tgt.x - c.vb.x, dy = c.tgt.y - c.vb.y, dw = c.tgt.w - c.vb.w, dh = c.tgt.h - c.vb.h;
   if (a >= 1 || (step || 0) > 14 || M.max(M.abs(dx), M.abs(dy), M.abs(dw), M.abs(dh)) < M.max(0.05, c.vb.w * 4e-4)) {
-    c.vb = { ...c.tgt }; c.raf = 0; commitViewBox(id); return;
+    c.vb = { ...c.tgt }; c.raf = 0; applyCameraTransform(id); T(STG(), 'is-interacting', 0); return;
   }
   T(STG(), 'is-interacting', 1);
   c.vb.x += dx * a; c.vb.y += dy * a; c.vb.w += dw * a; c.vb.h += dh * a;
-  applyPreview(id); c.raf = W.requestAnimationFrame(() => stepAnim(id, k, (step || 0) + 1));
+  applyCameraTransform(id); c.raf = W.requestAnimationFrame(() => stepAnim(id, k, (step || 0) + 1));
 }
 function animateTo(id, nv, k) {
   const tab = id || S.d, c = getCam(tab);
   if (!c) return;
-  c.tgt = { ...nv }; clearTimeout(c.cTm); clearTimeout(c.iTm);
+  c.tgt = { ...nv }; clearTimeout(c.iTm); c.iTm = 0;
   if (!c.raf) { if (c.pRaf) { W.cancelAnimationFrame(c.pRaf); c.pRaf = 0; } stepAnim(tab, k, 0); }
 }
 function fitCamera(id) {
@@ -175,12 +166,12 @@ function zoomBy(fac, cx, cy, inst) {
   const ax = cx !== undefined ? u.x + (cx - r.left - ox) / sc : u.x + u.w / 2;
   const ay = cy !== undefined ? u.y + (cy - r.top - oy) / sc : u.y + u.h / 2;
   const nx = { x: ax - (ax - u.x) * rt, y: ay - (ay - u.y) * rt, w: nw, h: u.h * rt };
-  if (inst) { stopCam(S.d); c.vb = nx; c.tgt = { ...nx }; commitViewBox(S.d); }
-  else if (cx !== undefined) { if (c.raf) { W.cancelAnimationFrame(c.raf); c.raf = 0; } c.vb = nx; c.tgt = { ...nx }; schedulePreview(S.d); releaseInteract(S.d); }
+  if (inst) { stopCam(S.d); c.vb = nx; c.tgt = { ...nx }; applyCameraTransform(S.d); T(STG(), 'is-interacting', 0); }
+  else if (cx !== undefined) { if (c.raf) { W.cancelAnimationFrame(c.raf); c.raf = 0; } c.vb = nx; c.tgt = { ...nx }; scheduleCamera(S.d); releaseInteract(S.d); }
   else animateTo(S.d, nx, 0.32);
 }
-function focusCameraOnNode(tab, nid) {
-  const d = tab || S.d, s = G('svg-' + d), c = getCam(d), r = nodeRectOf(d, nid);
+function focusCameraOnRect(tab, r) {
+  const d = tab || S.d, s = G('svg-' + d), c = getCam(d);
   if (!s || !c || !r) return;
   const rc = getRc(s), asp = rc && rc.width > 40 && rc.height > 40 ? clamp(rc.width / rc.height, 0.35, 4) : 1.65;
   const p = G('pf-inspector'), iw = p && !p.hidden && !CC(p, 'is-collapsed') && W.innerWidth > 768 ? (p.getBoundingClientRect().width + 14) : 0;
@@ -189,6 +180,13 @@ function focusCameraOnNode(tab, nid) {
   const tw = M.min(M.max(mw, c.base.w), M.max(mw, M.min(c.base.w * 0.72, M.max((r.w || 220) * 3.2, 680)))), th = tw / asp;
   const sc = oi ? stageMetric(rc, { x: 0, y: 0, w: tw, h: th }).sc : 0;
   animateTo(d, { x: r.cx - tw / 2 + (sc > 0 ? iw / (2 * M.max(1e-6, sc)) : 0), y: r.cy - th / 2, w: tw, h: th }, 0.28);
+}
+function focusCameraOnNode(tab, nid) { focusCameraOnRect(tab, nodeRectOf(tab || S.d, nid)); }
+function focusCameraOnEdge(tab, f, t) {
+  const d = tab || S.d, a = nodeRectOf(d, f), b = nodeRectOf(d, t);
+  if (!a || !b) return a ? focusCameraOnRect(d, a) : (b && focusCameraOnRect(d, b));
+  const x1 = M.min(a.x, b.x), y1 = M.min(a.y, b.y), x2 = M.max(a.x + a.w, b.x + b.w), y2 = M.max(a.y + a.h, b.y + b.h);
+  focusCameraOnRect(d, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 });
 }
 function cycleWheelMode() {
   wheelMode = wheelMode === 'auto' ? 'zoom' : (wheelMode === 'zoom' ? 'pan' : 'auto');
@@ -201,30 +199,46 @@ function indexTabDom(tab) {
   const s = G('svg-' + tab);
   if (!s) return;
   const rs = new Map(), mp = new Map(), lm = new Map();
+  const nodeEls = [], edgeEls = [], labelEls = [];
   const gm = (m, k) => m.get(k) || m.set(k, []).get(k);
   FE(Q(SN, s), (g) => {
     const id = A(g, 'data-node-id'), r = Q1('rect', g);
+    nodeEls.push({ el: g, id, role: A(g, 'data-role') || 'core', title: A(g, 'data-diag-title') || '', meta: A(g, 'data-diag-meta') || '' });
     if (id && r && !rs.has(id)) {
       const x = +A(r, 'x'), y = +A(r, 'y'), w = +A(r, 'width'), h = +A(r, 'height');
       if ([x, y, w, h].every(FN) && w > 0 && h > 0) rs.set(id, { x, y, w, h });
     }
   });
   FE(Q('.svg-edge-lbl', s), (g) => {
+    if (CC(g, 'is-hover-lbl')) return;
     const f = A(g, 'data-from-id'), o = A(g, 'data-to-id'), r = Q1('rect', g);
+    labelEls.push({ el: g, f, t: o, k: f + '->' + o });
     if (f && o && r) gm(lm, f + '->' + o).push({ e: g, ox: (+A(r, 'x') || 0) + (+A(r, 'width') || 0) / 2, oy: (+A(r, 'y') || 0) + (+A(r, 'height') || 0) / 2 });
   });
   FE(Q(SE2, s), (e) => {
     const f = A(e, 'data-from-id'), o = A(e, 'data-to-id'), k = f + '->' + o;
+    edgeEls.push({ el: e, f, t: o, k });
     if (!e.dataset.od) e.dataset.od = A(e, 'd') || '';
     const rec = { e, f, t: o, od: e.dataset.od, lb: lm.get(k) || [] };
     gm(mp, f).push(rec);
     if (o !== f) gm(mp, o).push(rec);
   });
   bRects.set(tab, rs); edgesByTabNode.set(tab, mp);
+  domByTab.set(tab, { svg: s, nodeEls, edgeEls, labelEls, hoverLayer: Q1('.svg-hover-labels', s) });
+}
+function dataNodeRectOf(tab, id) {
+  const d = dOf(tab);
+  if (!d) return null;
+  const active = tab === 'sequence' && Array.isArray(d.chains) ? (d.chains[S.seqIdx] || d.chains[0]) : d;
+  const n = (active?.nodes || []).find((x) => x.id === id && (tab !== 'lifecycle' || !S.lcMid || x.mid === S.lcMid));
+  if (!n) return null;
+  if (FN(n.x) && FN(n.y)) return { x: n.x, y: n.y, w: n.w || d.cw || 220, h: n.h || d.ch || 62 };
+  if (FN(n.bx) && FN(n.y)) return { x: n.lx || 0, y: n.y, w: M.max(120, (n.bx + (n.bw || 80)) - (n.lx || 0)), h: n.h || 28 };
+  return null;
 }
 function nodeRectOf(tab, id) {
   const off = tDg(tab).get(id) || { dx: 0, dy: 0 };
-  let b = tab === AR ? nodeById.get(id) : ((!bRects.has(tab) && indexTabDom(tab)), bRects.get(tab)?.get(id));
+  let b = tab === AR ? nodeById.get(id) : ((!bRects.has(tab) && indexTabDom(tab)), bRects.get(tab)?.get(id) || (bRects.get(tab)?.size ? null : dataNodeRectOf(tab, id)));
   if (!b) return null;
   return { x: b.x + off.dx, y: b.y + off.dy, w: b.w, h: b.h, cx: b.x + b.w / 2 + off.dx, cy: b.y + b.h / 2 + off.dy };
 }
@@ -243,6 +257,7 @@ function rerouteNode(tab, id) {
   if (!edgesByTabNode.has(tab)) indexTabDom(tab);
   const m = edgesByTabNode.get(tab);
   if (m && m.has(id)) FE(m.get(id), (rec) => rerouteEdge(tab, rec));
+  if (tab === AR && (cH() || cS() || S.selEdge)) renderHoverEdgeLabels(cH() || cS(), S.hovEdge || (S.selEdge && S.selEdge.tab === AR ? S.selEdge.f + '->' + S.selEdge.t : ''));
 }
 function resetLayout(tab) {
   const t = tab || S.d, s = G('svg-' + t);
@@ -258,6 +273,7 @@ function resetLayout(tab) {
       FE(rec.lb, (b) => RA(b.e, 'transform'));
     }));
   }
+  lastHoverLblKey = ''; hoverLblKeys.clear();
   H(G('btn-reset-layout'), 1); syncHighlight(); showToast(I18N.toastLayoutReset);
 }
 
@@ -280,7 +296,7 @@ function bindStageGestures(st) {
       ltTp = now; if (c.raf) { W.cancelAnimationFrame(c.raf); c.raf = 0; }
       const { sc } = stageMetric(r, c.vb);
       c.vb.x += dx / sc; c.vb.y += dy / sc; c.tgt = { ...c.vb };
-      schedulePreview(S.d); releaseInteract(S.d); return;
+      scheduleCamera(S.d); releaseInteract(S.d); return;
     }
     zoomBy(M.exp(clamp(dy, -120, 120) * 0.0028), e.clientX, e.clientY, 0);
   }, { passive: false });
@@ -300,6 +316,7 @@ function bindStageGestures(st) {
       }
       return;
     }
+    if (!forcePan && CL(e.target, EL2)) return;
     const c = getCam(S.d);
     if (c) { pan = { a: 1, m: 0, x: e.clientX, y: e.clientY, v: { ...c.vb }, rc }; T(st, 'is-grabbing', 1); }
   });
@@ -307,16 +324,16 @@ function bindStageGestures(st) {
   ON(st, 'pointerover', (e) => {
     if (drg.a || pan.a || CC(st, 'is-interacting')) return;
     const id = A(CL(e.target, SN), 'data-node-id');
-    if (id && (S.hov.tab !== S.d || S.hov.id !== id)) { S.hov = { tab: S.d, id }; return syncHighlight(); }
+    if (id && (S.hov.tab !== S.d || S.hov.id !== id)) { S.hov = { tab: S.d, id }; return scheduleHighlight(); }
     const eg = CL(e.target, EL2);
-    if (eg) { const ek = A(eg, 'data-from-id') + '->' + A(eg, 'data-to-id'); if (S.hovEdge !== ek) { S.hovEdge = ek; syncHighlight(); } }
+    if (eg) { const ek = A(eg, 'data-from-id') + '->' + A(eg, 'data-to-id'); if (S.hovEdge !== ek) { S.hovEdge = ek; scheduleHighlight(); } }
   });
   ON(st, 'pointerout', (e) => {
     if (CC(st, 'is-interacting')) return;
     const nx = A(CL(e.relatedTarget, SN), 'data-node-id');
-    if (cH() && nx !== cH()) { S.hov = nx ? { tab: S.d, id: nx } : { tab: '', id: '' }; syncHighlight(); }
+    if (cH() && nx !== cH()) { S.hov = nx ? { tab: S.d, id: nx } : { tab: '', id: '' }; scheduleHighlight(); }
     const eg = CL(e.relatedTarget, EL2), ek = eg ? A(eg, 'data-from-id') + '->' + A(eg, 'data-to-id') : '';
-    if (S.hovEdge && ek !== S.hovEdge) { S.hovEdge = ek; syncHighlight(); }
+    if (S.hovEdge && ek !== S.hovEdge) { S.hovEdge = ek; scheduleHighlight(); }
   });
   ON(W, 'pointermove', (e) => {
     if (drg.a) {
@@ -334,7 +351,7 @@ function bindStageGestures(st) {
     const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
     pan.m = M.max(pan.m, M.hypot(dx, dy));
     const { sc } = stageMetric(pan.rc, pan.v);
-    c.vb.x = pan.v.x - dx / sc; c.vb.y = pan.v.y - dy / sc; c.tgt = { ...c.vb }; schedulePreview(S.d);
+    c.vb.x = pan.v.x - dx / sc; c.vb.y = pan.v.y - dy / sc; c.tgt = { ...c.vb }; scheduleCamera(S.d);
   });
   const endPtr = () => {
     if (drg.a) {
@@ -344,7 +361,11 @@ function bindStageGestures(st) {
       T(g, 'is-dragging', 0); T(st, 'is-grabbing', 0); T(st, 'is-interacting', 0); drg = { a: 0 }; return;
     }
     if (!pan.a) return;
-    const tap = pan.m <= 5; pan = { a: 0 }; T(st, 'is-grabbing', 0); T(st, 'is-interacting', 0);
+    const tap = pan.m <= 5, c = getCam(S.d);
+    pan = { a: 0 };
+    if (c && c.pRaf) { W.cancelAnimationFrame(c.pRaf); c.pRaf = 0; }
+    if (!tap && c) applyCameraTransform(S.d);
+    T(st, 'is-grabbing', 0); T(st, 'is-interacting', 0);
     if (tap && (cS() || S.selEdge || S.io)) clearSelection();
   };
   ON(W, 'pointerup', endPtr); ON(W, 'pointercancel', endPtr);
@@ -396,15 +417,22 @@ function renderSubLensBar(tab) {
 function mountCanvasTab(tab, forceRebuild) {
   const host = Q1('[data-svg-host="' + tab + '"]');
   if (!host) return;
-  if (forceRebuild || !Q1('svg', host)) {
+  const hasSvg = Boolean(Q1('svg', host));
+  if (!forceRebuild && mountedTab === tab && hasSvg) {
+    if (!domByTab.has(tab)) indexTabDom(tab);
+    const c = getCam(tab); if (c) setZoomReadout(tab, c);
+    return;
+  }
+  if (forceRebuild || !hasSvg) {
     const svgHtml = buildDiagramSvg(tab, DM);
     if (svgHtml) host.innerHTML = svgHtml;
-    delete S.cm[tab]; edgesByTabNode.delete(tab); bRects.delete(tab);
+    delete S.cm[tab]; edgesByTabNode.delete(tab); bRects.delete(tab); domByTab.delete(tab);
+    if (tab === AR) { lastHoverLblKey = ''; hoverLblKeys.clear(); }
   }
   FE(Q('[data-svg-host]'), (el) => H(el, A(el, 'data-svg-host') !== tab));
-  renderSubLensBar(tab); invRc();
-  if (!edgesByTabNode.has(tab)) indexTabDom(tab);
-  getCam(tab); commitViewBox(tab);
+  mountedTab = tab; renderSubLensBar(tab); invRc();
+  if (!domByTab.has(tab)) indexTabDom(tab);
+  getCam(tab); applyCameraTransform(tab);
 }
 
 function renderRoleLegend() {
@@ -440,8 +468,60 @@ function syncDockCapabilities() {
   renderRoleLegend();
 }
 
+function scheduleHighlight() { if (!hlRaf) hlRaf = W.requestAnimationFrame(() => { hlRaf = 0; syncHighlight(); }); }
+function syncHoverLblActive(layer, ek) {
+  FE(Q('.svg-edge-lbl', layer), (g) => T(g, 'is-active', !ek || (A(g, 'data-from-id') + '->' + A(g, 'data-to-id')) === ek));
+}
+function renderHoverEdgeLabels(hl, ek) {
+  const layer = domByTab.get(AR)?.hoverLayer;
+  if (!layer) return;
+  const clr = () => { if (lastHoverLblKey || hoverLblKeys.size) { layer.innerHTML = ''; lastHoverLblKey = ''; hoverLblKeys.clear(); } };
+  if (!hl && !ek) return clr();
+  if (!hl && ek && hoverLblKeys.has(ek)) return syncHoverLblActive(layer, ek);
+  const cands = [], used = [], seen = new Set();
+  const pushEdge = (e) => {
+    if (!e || !e.l) return;
+    const k = e.fromId + '->' + e.toId;
+    if (seen.has(k)) return;
+    seen.add(k);
+    if (!tree.edgeLabelsDeferred && e.lb) { used.push({ x: e.lb[0], y: e.lb[1], w: e.lb[2], h: e.lb[3] }); return; }
+    cands.push(e);
+  };
+  if (hl) FE(edges, (e) => { if (e.fromId === hl || e.toId === hl) pushEdge(e); });
+  if (ek && !seen.has(ek) && archEdgeMap.has(ek)) pushEdge(archEdgeMap.get(ek));
+  const picked = cands.slice(0, 12);
+  if (!picked.length) return clr();
+  const dg = tDg(AR);
+  const setKey = picked.map((e) => {
+    const df = dg.get(e.fromId), dt = dg.get(e.toId);
+    return e.fromId + '->' + e.toId + (df ? '@' + df.dx.toFixed(0) + ',' + df.dy.toFixed(0) : '') + (dt ? '#' + dt.dx.toFixed(0) + ',' + dt.dy.toFixed(0) : '');
+  }).join('|');
+  if (setKey === lastHoverLblKey) return syncHoverLblActive(layer, ek);
+  lastHoverLblKey = setKey; hoverLblKeys.clear();
+  const ov = (a, b) => a.x < b.x + b.w + 4 && a.x + a.w + 4 > b.x && a.y < b.y + b.h + 4 && a.y + a.h + 4 > b.y;
+  const offs = [[0, 0], [0, -21], [0, 21], [0, -42], [0, 42], [28, 0], [-28, 0]];
+  let out = '';
+  for (const e of picked) {
+    const a = nodeRectOf(AR, e.fromId), b = nodeRectOf(AR, e.toId), live = dg.has(e.fromId) || dg.has(e.toId) || !e.lp;
+    if (live && (!a || !b)) continue;
+    const cx = live ? (a.cx + b.cx) / 2 : e.lp[0], cy = live ? (a.cy + b.cy) / 2 : e.lp[1];
+    let w = 0; for (const ch of String(e.l)) w += ch.charCodeAt(0) > 127 ? 10.8 : 6.4;
+    const pw = M.max(42, M.min(184, M.ceil(w) + 18)), ph = 18;
+    let box = { x: M.round(cx - pw / 2), y: M.round(cy - ph / 2), w: pw, h: ph };
+    for (const [ox, oy] of offs) {
+      const cand = { x: M.round(cx + ox - pw / 2), y: M.round(cy + oy - ph / 2), w: pw, h: ph };
+      if (!used.some((u) => ov(cand, u))) { box = cand; break; }
+    }
+    used.push(box);
+    const k = e.fromId + '->' + e.toId; hoverLblKeys.add(k);
+    out += '<g class="svg-edge-lbl is-hover-lbl' + (!ek || k === ek ? ' is-active' : '') + '" data-from-id="' + E(e.fromId) + '" data-to-id="' + E(e.toId) + '"><title>' + E(e.l) + '</title>' + svgRect(box.x, box.y, box.w, box.h, 4, 'svg-edge-pill') + svgText(M.round(box.x + box.w / 2), M.round(box.y + box.h / 2 + 3.5), 'svg-edge-pill-txt', e.l, ' text-anchor="middle"') + '</g>';
+  }
+  layer.innerHTML = out;
+}
 function syncHighlight() {
   const s = actSvg(); if (!s) return;
+  if (!domByTab.has(S.d)) indexTabDom(S.d);
+  const idx = domByTab.get(S.d) || { nodeEls: [], edgeEls: [], labelEls: [] };
   T(s, 'is-edges-focus', EDGE_TABS.has(S.d) && S.ef);
   const st = G('route-status-text'), sid = cS(), hid = cH();
   const ek = S.hovEdge || (S.selEdge && S.selEdge.tab === S.d ? S.selEdge.f + '->' + S.selEdge.t : '');
@@ -449,19 +529,22 @@ function syncHighlight() {
   if (S.d !== AR) {
     const nb = new Set(ep), rm = new Map();
     let info = '';
-    FE(Q(SN, s), (g) => { rm.set(A(g, 'data-node-id'), A(g, 'data-role') || 'core'); });
-    FE(Q(SE2, s), (p) => {
-      const f = A(p, 'data-from-id'), t = A(p, 'data-to-id');
-      const h = (ek && f + '->' + t === ek) || (hl && (f === hl || t === hl));
-      const rfDim = S.rf && rm.get(f) !== S.rf && rm.get(t) !== S.rf;
-      if (h) { nb.add(f); nb.add(t); }
-      T(p, 'is-active', h); T(p, 'is-dim', rfDim || ((hl || ek) && !h));
+    FE(idx.nodeEls, (n) => { rm.set(n.id, n.role); });
+    FE(idx.edgeEls, (p) => {
+      const h = (ek && p.k === ek) || (hl && (p.f === hl || p.t === hl));
+      const rfDim = S.rf && rm.get(p.f) !== S.rf && rm.get(p.t) !== S.rf;
+      if (h) { nb.add(p.f); nb.add(p.t); }
+      T(p.el, 'is-active', h); T(p.el, 'is-dim', rfDim || ((hl || ek) && !h));
     });
-    FE(Q(SN, s), (g) => {
-      const i = A(g, 'data-node-id'), isS = i === sid, isH = i === hid, rfDim = S.rf && (A(g, 'data-role') || 'core') !== S.rf;
-      if (i === hl) info = (A(g, 'data-diag-title') || i) + (A(g, 'data-diag-meta') ? ' · ' + A(g, 'data-diag-meta') : '');
-      T(g, 'is-selected', isS); T(g, 'is-hover', isH); T(g, 'is-upstream', !isS && !isH && nb.has(i));
-      T(g, 'is-dim', rfDim || ((hl || ek) && !isS && !isH && !nb.has(i)));
+    FE(idx.labelEls, (l) => {
+      const h = (ek && l.k === ek) || (hl && (l.f === hl || l.t === hl));
+      T(l.el, 'is-active', h); T(l.el, 'is-dim', (hl || ek) && !h);
+    });
+    FE(idx.nodeEls, (n) => {
+      const isS = n.id === sid, isH = n.id === hid, rfDim = S.rf && n.role !== S.rf;
+      if (n.id === hl) info = (n.title || n.id) + (n.meta ? ' · ' + n.meta : '');
+      T(n.el, 'is-selected', isS); T(n.el, 'is-hover', isH); T(n.el, 'is-upstream', !isS && !isH && nb.has(n.id));
+      T(n.el, 'is-dim', rfDim || ((hl || ek) && !isS && !isH && !nb.has(n.id)));
     });
     if (st) {
       const d = dOf(S.d), sum = !info && !ek && d && d.sum ? d.sum : '';
@@ -469,34 +552,40 @@ function syncHighlight() {
     }
     return;
   }
-  const tr = hid || (S.re && sid), rc = tr && hl ? computeReach(hl) : { upstream: new Set(), downstream: new Set() };
+  const useMulti = Boolean(S.re && sid && (!hid || hid === sid));
+  const tr = Boolean(hl);
+  const rc = !tr ? { upstream: new Set(), downstream: new Set() }
+    : (useMulti ? computeReach(hl) : { upstream: new Set(incoming.get(hl) || []), downstream: new Set(outgoing.get(hl) || []) });
   const rs = new Set(S.rp), rp = new Set();
   for (let i = 0; i < S.rp.length - 1; i += 1) { rp.add(S.rp[i] + '->' + S.rp[i + 1]); rp.add(S.rp[i + 1] + '->' + S.rp[i]); }
-  const has = rs.size > 0 || (tr && hl) || Boolean(ek);
-  FE(Q(SN, s), (g) => {
-    const i = A(g, 'data-node-id'), n = nodeById.get(i), isS = i === sid, isH = i === hid, isR = rs.has(i);
+  const has = rs.size > 0 || tr || Boolean(ek);
+  FE(idx.nodeEls, (it) => {
+    const i = it.id, n = nodeById.get(i), isS = i === sid, isH = i === hid, isR = rs.has(i);
     const isU = rc.upstream.has(i) || ep[0] === i, isD = rc.downstream.has(i) || ep[1] === i;
     const rfDim = S.rf && n && (n.role || 'core') !== S.rf;
     const odDim = S.od && n && n.diffState === 'context';
-    T(g, 'is-selected', isS); T(g, 'is-hover', isH); T(g, 'is-route', isR);
-    T(g, 'is-upstream', !isR && isU); T(g, 'is-downstream', !isR && isD);
-    T(g, 'is-dim', rfDim || odDim || (has && !isS && !isH && !isR && !isU && !isD));
+    T(it.el, 'is-selected', isS); T(it.el, 'is-hover', isH); T(it.el, 'is-route', isR);
+    T(it.el, 'is-upstream', !isR && isU); T(it.el, 'is-downstream', !isR && isD);
+    T(it.el, 'is-dim', rfDim || odDim || (has && !isS && !isH && !isR && !isU && !isD));
   });
-  FE(Q(SE2, s), (p) => {
-    const f = A(p, 'data-from-id'), t = A(p, 'data-to-id'), k = f + '->' + t, isR = rp.has(k);
-    const isA = !rs.size && ((ek && k === ek) || (tr && hl && ((f === hl && rc.downstream.has(t)) || (t === hl && rc.upstream.has(f)) || (rc.upstream.has(f) && rc.upstream.has(t)) || (rc.downstream.has(f) && rc.downstream.has(t)))));
-    const fn = nodeById.get(f), tn = nodeById.get(t), rfDim = S.rf && fn && tn && (fn.role || 'core') !== S.rf && (tn.role || 'core') !== S.rf;
-    T(p, 'is-route', isR); T(p, 'is-active', !isR && isA); T(p, 'is-dim', rfDim || (has && !isR && !isA));
+  FE(idx.edgeEls, (p) => {
+    const isR = rp.has(p.k);
+    const directHit = tr && ((p.f === hl && rc.downstream.has(p.t)) || (p.t === hl && rc.upstream.has(p.f)));
+    const multiHit = useMulti && ((rc.upstream.has(p.f) && rc.upstream.has(p.t)) || (rc.downstream.has(p.f) && rc.downstream.has(p.t)));
+    const isA = !rs.size && ((ek && p.k === ek) || directHit || multiHit);
+    const fn = nodeById.get(p.f), tn = nodeById.get(p.t), rfDim = S.rf && fn && tn && (fn.role || 'core') !== S.rf && (tn.role || 'core') !== S.rf;
+    T(p.el, 'is-route', isR); T(p.el, 'is-active', !isR && isA); T(p.el, 'is-dim', rfDim || (has && !isR && !isA));
   });
-  FE(Q('.svg-edge-lbl', s), (g) => {
-    const f = A(g, 'data-from-id'), t = A(g, 'data-to-id'), h = ek && f + '->' + t === ek;
-    T(g, 'is-active', h); T(g, 'is-dim', has && !h && !(hl && (f === hl || t === hl)));
+  FE(idx.labelEls, (l) => {
+    const isA = (ek && l.k === ek) || (hl && (l.f === hl || l.t === hl));
+    T(l.el, 'is-active', isA); T(l.el, 'is-dim', has && !isA);
   });
+  renderHoverEdgeLabels(hl, ek);
   if (!st) return;
   if (S.rm) {
     st.textContent = !S.rs ? I18N.statusRoutePickStart : (!S.rn ? fmt(I18N.statusRoutePickEnd, S.rs) : (S.rp.length ? fmt(I18N.statusRouteFound, S.rp.length - 1, S.rp.join('->')) : I18N.statusRouteNone));
   } else if (ek) {
-    const eo = edges.find((e) => e.fromId + '->' + e.toId === ek);
+    const eo = archEdgeMap.get(ek);
     st.textContent = I18N.statusEdge + ek + (eo && eo.l ? ' · ' + eo.l : '');
   } else if (hl && nodeById.has(hl)) {
     st.textContent = (hid ? I18N.statusPreview : I18N.statusFocus) + nodeById.get(hl).title + ' (' + I18N.inShort + ' ' + rc.upstream.size + ' · ' + I18N.outShort + ' ' + rc.downstream.size + ')';
@@ -506,12 +595,13 @@ function syncHighlight() {
 }
 
 function buildStandaloneSvgMarkup() {
-  commitViewBox(S.d);
   const s = actSvg(); if (!s) return '';
-  const cs = getComputedStyle(DE), c = s.cloneNode(true), v = parseVb(A(c, 'viewBox'));
+  const cam = getCam(S.d), v = cam ? { ...cam.vb } : parseVb(A(s, 'viewBox'));
+  const cs = getComputedStyle(DE), c = s.cloneNode(true);
   const ns = (t) => D.createElementNS('http://www.w3.org/2000/svg', t);
   const bg = ns('rect'), st = ns('style'), sd = Q1('#pf-svg-defs>defs');
   SA(c, 'xmlns', 'http://www.w3.org/2000/svg');
+  SA(c, 'viewBox', fmtVb(v));
   SA(bg, 'x', v.x); SA(bg, 'y', v.y); SA(bg, 'width', v.w); SA(bg, 'height', v.h);
   SA(bg, 'fill', cs.getPropertyValue('--pf-bg').trim() || '#EAF0F6');
   c.prepend(st, bg); if (sd) c.insertBefore(sd.cloneNode(true), bg);
@@ -534,7 +624,8 @@ function exportPng() {
   if (!s || !raw) return showToast(I18N.toastNeedCanvas);
   const onErr = (u) => { if (u) URL.revokeObjectURL(u); showToast(I18N.toastPngFallback); };
   try {
-    const v = parseVb(A(s, 'viewBox')), w = M.min(4096, M.max(800, M.round(v.w * 2))), h = M.min(4096, M.max(500, M.round(v.h * 2)));
+    const cam = getCam(S.d), v = cam ? cam.vb : parseVb(A(s, 'viewBox'));
+    const w = M.min(4096, M.max(800, M.round(v.w * 2))), h = M.min(4096, M.max(500, M.round(v.h * 2)));
     const im = new Image(), u = URL.createObjectURL(new Blob([raw], { type: 'image/svg+xml;charset=utf-8' }));
     im.onload = () => {
       try {
@@ -550,6 +641,5 @@ function exportPng() {
   } catch { onErr(); }
 }
 const camCtrl = bindStageGestures(STG());
-ON(W, 'resize', () => { invRc(); if (S.cm[S.d]) applyPreview(S.d); });
-`
+ON(W, 'resize', () => { invRc(); if (S.cm[S.d]) applyCameraTransform(S.d); });`
 }

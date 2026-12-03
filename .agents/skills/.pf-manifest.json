@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "mode": "vendored",
   "runtimeVersion": "7.0.0",
-  "runtimeSha256": "b787a34a6d4c43fd9b58e5701aac75ec4fec1ad73b908a359d1e1a23377c6a17",
+  "runtimeSha256": "311e214208a0b4cefde9f0f5d06def74de7b0d2d89b4f462e645d573e2b13f18",
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-03T03:19:15.209Z",
+  "installedAt": "2026-12-03T04:57:19.008Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "aff64f39bcbbbbcb3097bd9eb0edc60af20d05a9f5028f77682feaca83cfc088"
@@ -601,16 +601,16 @@
       "sha256": "6437f7c5b303aad874b496cc0c11021a7563c9dd776b804976a8fc10b19df544"
     },
     "lib/visual/evidence-erd.mjs": {
-      "sha256": "cba07fd9d306606cc2ee5499f825fd26db74104a6fc36904eb823b224f93de9e"
+      "sha256": "293b3be2c0de1f34f623a171780e883d6974c596d0525ba4e94ee3d891852d33"
     },
     "lib/visual/evidence.mjs": {
-      "sha256": "fa4e84951895fbdfd1e709d820cfba89c6934ddeb24b8aec5b7429aed8fdf130"
+      "sha256": "d6e544358d677c7bf388c65c758fe644af9f79112bbe17643585142a3ea90bac"
     },
     "lib/visual/geometry.mjs": {
-      "sha256": "011ef14a986cb2485482052fb62e6f1d609683bc2340ee2f1119f79a6dc61dcf"
+      "sha256": "0ac2a758b480616702502a194c17ba0665d416ab7a1c928392d161d91347a70d"
     },
     "lib/visual/index.mjs": {
-      "sha256": "886690ed3b532f14eabbcad34b5b9f19137fae2d63f272409424b0ab15389488"
+      "sha256": "830c45f044b6d9e19a0957e8f41cde93b8fb64943713399d6b977ae04b328dc2"
     },
     "lib/visual/layout-charts.mjs": {
       "sha256": "72937ae533b2bd3e2d024d5c9382b8e5ecd7e13bd6b807bd35c367e5f5b639ac"
@@ -619,31 +619,31 @@
       "sha256": "8420a63c7458f1f01dd8164cbf74651761859528fad95dec5e867640e7d19b78"
     },
     "lib/visual/layout.mjs": {
-      "sha256": "2520d88090fb45730433aa417d92c31ce4fe91d2e802fd56d35c8b9a52825ea5"
+      "sha256": "41e89a721fc118d77b7a560fc53ca298ac867a3da0046646a720bcd60c90f664"
     },
     "lib/visual/render-client-canvas.mjs": {
-      "sha256": "20fdccdc1fb46ec6c757a23dfea7e7e82f96c7350557928cdca3ecfb5d2bbe38"
+      "sha256": "9b6d0b1182be098679de675c1e9054e56e428111111a1fa1467c393ab71a6b6a"
     },
     "lib/visual/render-client-studio.mjs": {
-      "sha256": "fe9be79e081c95f83a68a84fdb878ca26071990f2b29d77eb9231f651ec84e30"
+      "sha256": "f445fd0daee3c2bc4eb226afe20bd08da048139e3a7003cac4cc4dfd8df42fb2"
     },
     "lib/visual/render-styles.mjs": {
-      "sha256": "a4bca539996351622c8964616bc8595b13a59c02b07d2da18e34fa60b62db901"
+      "sha256": "97b757259a810f1e03f50bd2e745aeb8d3c457fd9579b48d8131714f39921908"
     },
     "lib/visual/render-svg.mjs": {
-      "sha256": "cadaf950917b8b53c457a41943d9766b334df21fd5a1028b0bf93122f90b7a68"
+      "sha256": "d397131825170234e7d8ab8207df486c791ab4bf0cb299a19cbd0dd899e70273"
     },
     "lib/visual/render.mjs": {
-      "sha256": "4339cff9fa704c1689a5815f2431ab5c50135a7b974a0117ec5769ed2b82e4e1"
+      "sha256": "9ef26ef7ddefc5c580e7bff7fcac5bd9a5e9eb59e25bb992345668892cc57e1e"
     },
     "lib/visual/router.mjs": {
       "sha256": "117755e3b239a8d65e57a48f2e4c4ea0ff498d55a7e4f1bafc6f297571cdc46e"
     },
     "lib/visual/semantics.mjs": {
-      "sha256": "e50a6b11e367f3a9b8422b0e1ca231f1764d8b86acc7d0c5b506c1a608c2b921"
+      "sha256": "c12cb23b871da71755387865bf7dfb02681d9b492ecf04a672ca071a9d499315"
     },
     "lib/visual/viewmodel.mjs": {
-      "sha256": "f5bfbde4b743116f2b6591429ed03708dab5735083d3049cfdffc1db4c3fc3d4"
+      "sha256": "28b9a4256c48dd693afa51ade386aa9a02d21deec84b63206a574eff1b6d5ae8"
     },
     "lib/workflow-helpers.mjs": {
       "sha256": "827e5b43f02ddb5dc6e89be24404c84d39ce4402e142372fa1ec01688ecf545b"

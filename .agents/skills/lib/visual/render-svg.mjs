@@ -6,38 +6,18 @@
  * 兼顾分层体积预算与既有 `views.churnHotspots` 契约。
  */
 
+import { normRel } from '../git-core.mjs'
 import { escapeXml } from './layout.mjs'
 import { wrapVisualText } from './router.mjs'
 import { getClientI18nPayload, getStudioI18n } from './render-styles.mjs'
-import { renderActiveRoleSymbols } from './semantics.mjs'
+import { buildFileCycleIndex, renderActiveRoleSymbols } from './semantics.mjs'
 
 const rInt = (v) => Math.round(Number(v) || 0)
 const roundPathD = (d) => String(d || '').replace(/\d+\.\d+/g, (m) => String(Math.round(Number(m)))).replace(/\s+/g, ' ').replace(/\s*([MLQ])\s*/g, '$1').trim()
 const mlVal = (lines, fallback) => (Array.isArray(lines) && lines.length > 1 ? lines : (fallback || ''))
 const mlOpt = (lines) => (Array.isArray(lines) && lines.length > 1 ? lines : null)
 
-function findGraphCycles(nodeIds, edges) {
-  const adj = new Map(nodeIds.map((id) => [id, []]))
-  for (const e of edges) if (adj.has(e.fromId) && adj.has(e.toId) && e.fromId !== e.toId) adj.get(e.fromId).push(e.toId)
-  let idx = 0
-  const indices = new Map(), low = new Map(), onStack = new Set(), stack = [], cycles = []
-  const strongConnect = (v) => {
-    indices.set(v, idx); low.set(v, idx); idx += 1; stack.push(v); onStack.add(v)
-    for (const w of adj.get(v) || []) {
-      if (!indices.has(w)) { strongConnect(w); low.set(v, Math.min(low.get(v), low.get(w))) }
-      else if (onStack.has(w)) low.set(v, Math.min(low.get(v), indices.get(w)))
-    }
-    if (low.get(v) === indices.get(v)) {
-      const comp = []
-      while (stack.length > 0) { const w = stack.pop(); onStack.delete(w); comp.push(w); if (w === v) break }
-      if (comp.length > 1) cycles.push(comp.sort())
-    }
-  }
-  for (const id of nodeIds) if (!indices.has(id)) strongConnect(id)
-  return cycles
-}
-
-/** 聚合架构节点的 `fanIn / fanOut / inCycle / cycleMembers / churnCommits` 指标映射。 */
+/** 聚合架构节点的 `fanIn / fanOut / inCycle / cycleMembers / churnCommits`（循环严格仅取真实文件级 `analysis.cycles`）。 */
 export function computeNodeCouplingMap(archNodes = [], archEdges = [], churnHotspots = null, analysisCycles = []) {
   const nodeIds = archNodes.map((n) => n.id)
   const inMap = new Map(nodeIds.map((id) => [id, 0])), outMap = new Map(nodeIds.map((id) => [id, 0]))
@@ -45,27 +25,26 @@ export function computeNodeCouplingMap(archNodes = [], archEdges = [], churnHots
     if (outMap.has(e.fromId)) outMap.set(e.fromId, outMap.get(e.fromId) + 1)
     if (inMap.has(e.toId)) inMap.set(e.toId, inMap.get(e.toId) + 1)
   }
-  const cycleByNode = new Map()
-  for (const comp of findGraphCycles(nodeIds, archEdges)) for (const id of comp) cycleByNode.set(id, comp)
-  const churnByFile = new Map((Array.isArray(churnHotspots?.items) ? churnHotspots.items : []).filter((it) => it?.path).map((it) => [it.path, it]))
-  const fileCyclesByFile = new Map()
-  for (const cyc of Array.isArray(analysisCycles) ? analysisCycles : []) {
-    const members = Array.isArray(cyc) ? cyc : (Array.isArray(cyc?.nodes) ? cyc.nodes : [])
-    for (const f of members) fileCyclesByFile.set(String(f), members)
-  }
+  const churnByFile = new Map((Array.isArray(churnHotspots?.items) ? churnHotspots.items : []).filter((it) => it?.path).map((it) => [normRel(it.path), it]))
+  const cycleIdx = buildFileCycleIndex(analysisCycles)
   const out = new Map()
   for (const n of archNodes) {
-    const owned = [...new Set([...(n.entrypoints || []), ...(n.modules || [])])]
-    let churnCommits = 0, fileInCycle = false
-    const fileCycleMembers = new Set()
+    const owned = [...new Set([...(n.entrypoints || []), ...(n.modules || []), ...(n.files || [])].map(normRel).filter(Boolean))]
+    let churnCommits = 0, fileInCycle = Boolean(n.inCycle)
+    const fileCycleMembers = new Set(Array.isArray(n.cycleMembers) ? n.cycleMembers : [])
     for (const rel of owned) {
       const ch = churnByFile.get(rel)
       if (ch) { churnCommits += Number(ch.churn) || 0; if (ch.isCycleMember) fileInCycle = true }
-      const fc = fileCyclesByFile.get(rel)
+      const fc = cycleIdx.membersByFile.get(rel)
       if (fc) { fileInCycle = true; for (const m of fc) fileCycleMembers.add(m) }
     }
-    const graphMembers = cycleByNode.get(n.id) || []
-    out.set(n.id, { fanIn: inMap.get(n.id) || 0, fanOut: outMap.get(n.id) || 0, inCycle: graphMembers.length > 0 || fileInCycle, cycleMembers: graphMembers.length > 0 ? graphMembers : [...fileCycleMembers].slice(0, 6), churnCommits })
+    out.set(n.id, {
+      fanIn: inMap.get(n.id) || 0,
+      fanOut: outMap.get(n.id) || 0,
+      inCycle: fileInCycle,
+      cycleMembers: fileInCycle ? [...fileCycleMembers].slice(0, 6) : [],
+      churnCommits,
+    })
   }
   return out
 }
@@ -118,9 +97,10 @@ export function renderArchitectureSvg(archLayout, { couplingMap = new Map(), loc
   const padBottom = 84
   const vb = `${-padX} ${-padTop} ${w + padX * 2} ${h + padTop + padBottom}`
   const hasDiff = (archLayout?.nodes || []).some((n) => n?.diffState && n.diffState !== 'context')
+  const edgesFocusCls = (archLayout?.edges || []).length > 25 ? ' is-edges-focus' : ''
   const roleIconMap = new Map((archLayout?.roleLegend || []).map((r) => [r.id, r.icon || r.id]))
   const parts = [
-    `<svg id="svg-architecture" class="pf-studio-svg${hasDiff ? ' has-diff' : ''}" viewBox="${vb}" data-base-vb="${vb}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeXml(t.tabCanvas)}"><g class="svg-world">`,
+    `<svg id="svg-architecture" class="pf-studio-svg${hasDiff ? ' has-diff' : ''}${edgesFocusCls}" viewBox="${vb}" data-base-vb="${vb}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeXml(t.tabCanvas)}"><g class="svg-world">`,
   ]
 
   const domains = Array.isArray(archLayout?.domains) ? archLayout.domains : []
@@ -183,7 +163,7 @@ export function renderArchitectureSvg(archLayout, { couplingMap = new Map(), loc
       + renderSvgMultiText(n.x + 14, metaY, 'svg-node-meta', metaLines, 15)
       + '</g>'
   }).join('')
-  parts.push(`<g class="svg-nodes-layer">${nodeSvg}</g></g></svg>`)
+  parts.push(`<g class="svg-nodes-layer">${nodeSvg}</g><g class="svg-hover-labels"></g></g></svg>`)
   return parts.join('')
 }
 
@@ -297,6 +277,36 @@ export function buildCompactViewModelPayload(viewModel, layouts, { couplingMap =
     if (compacted) diagrams[tab.id] = compacted
   }
 
+  const refFiles = []
+  const refFileIdx = new Map()
+  const internRefFile = (p) => {
+    if (refFileIdx.has(p)) return refFileIdx.get(p)
+    const idx = refFiles.length
+    refFileIdx.set(p, idx)
+    refFiles.push(p)
+    return idx
+  }
+  const archEdgesCompact = (arch.edges || []).map((e) => {
+    const hasPlaced = !arch.edgeLabelsDeferred && e.label && e.labelBox && !e.labelDeferred
+    const encodedRefs = []
+    for (const r of Array.isArray(e.refs) ? e.refs.slice(0, 4) : []) {
+      const s = String(r || '')
+      const sep = s.indexOf(' -> ')
+      if (sep > 0) encodedRefs.push([internRefFile(s.slice(0, sep)), internRefFile(s.slice(sep + 4))])
+      else if (s) encodedRefs.push(s)
+    }
+    return {
+      fromId: e.fromId, toId: e.toId,
+      ...(e.edgeState && e.edgeState !== 'context' ? { edgeState: e.edgeState } : {}),
+      ...(e.isBackEdge ? { bk: 1 } : {}),
+      ...(e.label ? { l: e.label } : {}),
+      ...(hasPlaced
+        ? { lb: [rInt(e.labelBox.x), rInt(e.labelBox.y), rInt(e.labelBox.w), rInt(e.labelBox.h)] }
+        : (e.label && Number.isFinite(e.labelX) && Number.isFinite(e.labelY) ? { lp: [rInt(e.labelX), rInt(e.labelY)] } : {})),
+      ...(encodedRefs.length > 0 ? { refs: encodedRefs } : {}),
+    }
+  })
+
   return {
     schemaVersion: vm.schemaVersion || 2,
     mode: vm.mode || 'architecture',
@@ -359,13 +369,8 @@ export function buildCompactViewModelPayload(viewModel, layouts, { couplingMap =
         }
         return item
       }),
-      edges: (arch.edges || []).map((e) => ({
-        fromId: e.fromId, toId: e.toId, d: roundPathD(e.pathD),
-        ...(e.edgeState && e.edgeState !== 'context' ? { edgeState: e.edgeState } : {}),
-        ...(e.isBackEdge ? { bk: 1 } : {}),
-        ...(e.label ? { l: e.label } : {}),
-        ...(!arch.edgeLabelsDeferred && e.labelBox && !e.labelDeferred ? { lb: [rInt(e.labelBox.x), rInt(e.labelBox.y), rInt(e.labelBox.w), rInt(e.labelBox.h)] } : {}),
-      })),
+      ...(refFiles.length > 0 ? { refFiles } : {}),
+      edges: archEdgesCompact,
     },
     diagrams,
     ...(Array.isArray(bp.walkthrough) && bp.walkthrough.length > 0 ? { walkthrough: bp.walkthrough } : {}),
@@ -383,6 +388,17 @@ export function buildClientSvgBuildersScript({ lazyTabIds = null, hasWaterfall =
     builders.push(`function buildArchSvg(data) {
   const tr = data.tree || { width: 680, height: 400, domains: [], nodes: [], edges: [] };
   const rim = new Map((tr.roleLegend || []).map((r) => [r.id, r.icon || r.id]));
+  const nm = new Map((tr.nodes || []).map((n) => [n.id, n]));
+  const fallbackD = (f, t) => {
+    const a = nm.get(f), b = nm.get(t);
+    if (!a || !b) return '';
+    const acx = a.x + a.w / 2, acy = a.y + a.h / 2, bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+    const dx = bcx - acx, dy = bcy - acy, z = Math.abs(dx) >= Math.abs(dy);
+    const x1 = Math.round(z ? (dx >= 0 ? a.x + a.w : a.x) : acx), y1 = Math.round(z ? acy : (dy >= 0 ? a.y + a.h : a.y));
+    const x2 = Math.round(z ? (dx >= 0 ? b.x : b.x + b.w) : bcx), y2 = Math.round(z ? bcy : (dy >= 0 ? b.y : b.y + b.h));
+    const mx = Math.round((x1 + x2) / 2), my = Math.round((y1 + y2) / 2);
+    return z ? 'M' + x1 + ' ' + y1 + 'L' + mx + ' ' + y1 + 'L' + mx + ' ' + y2 + 'L' + x2 + ' ' + y2 : 'M' + x1 + ' ' + y1 + 'L' + x1 + ' ' + my + 'L' + x2 + ' ' + my + 'L' + x2 + ' ' + y2;
+  };
   let out = (tr.domains || []).map((z, idx) => {
     const x = z.x, y = z.y, w = z.w, x2 = x + w, hh = Math.max(36, z.hh || 36);
     const hd = 'M' + x + ' ' + (y + 12) + 'Q' + x + ' ' + y + ' ' + (x + 12) + ' ' + y + 'L' + (x2 - 12) + ' ' + y + 'Q' + x2 + ' ' + y + ' ' + x2 + ' ' + (y + 12) + 'L' + x2 + ' ' + (y + hh) + 'L' + x + ' ' + (y + hh) + 'Z';
@@ -391,7 +407,7 @@ export function buildClientSvgBuildersScript({ lazyTabIds = null, hasWaterfall =
   out += '<g class="svg-edges-layer">' + (tr.edges || []).map((e) => {
     const st = e.edgeState && e.edgeState !== 'context' ? e.edgeState : 'context';
     const cls = 'svg-edge' + (st !== 'context' ? ' pf-edge-' + E(st) : '') + (e.bk ? ' is-back-edge' : '');
-    const p = svgEdge(e.fromId, e.toId, e.d, cls, ' marker-end="url(#pf-arr-' + (st !== 'context' ? E(st) : (e.bk ? 'route' : 'muted')) + ')"', e.bk);
+    const p = svgEdge(e.fromId, e.toId, e.d || fallbackD(e.fromId, e.toId), cls, ' marker-end="url(#pf-arr-' + (st !== 'context' ? E(st) : (e.bk ? 'route' : 'muted')) + ')"', e.bk);
     return !tr.edgeLabelsDeferred && e.l && e.lb ? p + svgEdgePillBox(e.fromId, e.toId, e.lb, e.l) : p;
   }).join('') + '</g><g class="svg-nodes-layer">' + (tr.nodes || []).map((n) => {
     const st = n.diffState || 'context', isD = st !== 'context', rl = n.role || 'core', ic = rim.get(rl) || rl;
@@ -400,8 +416,8 @@ export function buildClientSvgBuildersScript({ lazyTabIds = null, hasWaterfall =
     const sl = toLines(n.sl || meta), ty = n.y + 18 + il.length * 14 + 18, my = ty + (tl.length - 1) * 18 + 24;
     const badge = isD && I18N.diffTags[st] ? svgRect(n.x + n.w - 60, n.y + 9, 50, 18, 9, 'svg-diff-pill-' + E(st)) + svgText(n.x + n.w - 35, n.y + 21.5, 'svg-diff-tag svg-diff-' + E(st), I18N.diffTags[st], ' text-anchor="middle"') : '';
     return '<g class="' + (isD ? 'svg-node pf-diff-' + E(st) : 'svg-node') + '" data-node-id="' + E(n.id) + '" data-role="' + E(rl) + '" data-state="' + E(st) + '" tabindex="0">' + svgRect(n.x, n.y, n.w, n.h, 10, 'svg-node-box') + svgIcon(n.x + 12, n.y + 11, ic, 14) + svgMultiText(n.x + 30, n.y + 22, 'svg-node-id', il, 14) + badge + svgMultiText(n.x + 14, ty, 'svg-node-title' + (st === 'removed' ? ' is-removed' : ''), tl, 18) + svgMultiText(n.x + 14, my, 'svg-node-meta', sl, 15) + '</g>';
-  }).join('') + '</g>';
-  return wrapSvg('architecture', tr.width, tr.height, out, 'architecture', data.hasActiveDiff ? ' has-diff' : '');
+  }).join('') + '</g><g class="svg-hover-labels"></g>';
+  return wrapSvg('architecture', tr.width, tr.height, out, 'architecture', (data.hasActiveDiff ? ' has-diff' : '') + ((tr.edges || []).length > 25 ? ' is-edges-focus' : ''));
 }`)
     entries.push('architecture: buildArchSvg')
   }

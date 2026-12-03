@@ -98,8 +98,17 @@ export function singularizeCandidates(name) {
   return out
 }
 
-/** 跳过引号字符串扫描匹配 `{...}` 块，返回 `{ body, endIdx }`（未闭合返回 null）。 */
-export function scanBraceBlock(text, openBraceIdx) {
+const RUST_CHAR_LIT_RE = /^'(?:[^'\\\r\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))'/
+const RUST_LIFETIME_IDENT_RE = /^'(?:[A-Za-z_][A-Za-z0-9_]*)/
+
+function isRustLifetimeQuote(src, idx, rustLifetimes) {
+  if (!rustLifetimes) return false
+  if (RUST_CHAR_LIT_RE.test(src.slice(idx, idx + 16))) return false
+  return RUST_LIFETIME_IDENT_RE.test(src.slice(idx, idx + 48))
+}
+
+/** 跳过引号字符串扫描匹配 `{...}` 块（兼容 Rust `'a`/`'static` 生命周期单引号），返回 `{ body, endIdx }`（未闭合返回 null）。 */
+export function scanBraceBlock(text, openBraceIdx, { rustLifetimes = false } = {}) {
   const src = String(text ?? '')
   if (openBraceIdx < 0 || src[openBraceIdx] !== '{') return null
   let depth = 1
@@ -111,7 +120,12 @@ export function scanBraceBlock(text, openBraceIdx) {
       if (ch === quote) quote = ''
       continue
     }
-    if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; continue }
+    if (ch === '\'') {
+      if (isRustLifetimeQuote(src, i, rustLifetimes)) continue
+      quote = ch
+      continue
+    }
+    if (ch === '"' || ch === '`') { quote = ch; continue }
     if (ch === '{') depth += 1
     else if (ch === '}') {
       depth -= 1
@@ -436,12 +450,12 @@ function extractRustDieselErd(text, addEntity, addRelation, addAlias) {
     const re = /\b(?:diesel::)?table!\s*\{/g
     let m
     while ((m = re.exec(text)) !== null) {
-      const outer = scanBraceBlock(text, m.index + m[0].length - 1)
+      const outer = scanBraceBlock(text, m.index + m[0].length - 1, { rustLifetimes: true })
       if (!outer) continue
       re.lastIndex = outer.endIdx + 1
       const hdr = /(?:[A-Za-z0-9_]+::)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*\{/.exec(outer.body)
       if (!hdr) continue
-      const inner = scanBraceBlock(outer.body, hdr.index + hdr[0].length - 1)
+      const inner = scanBraceBlock(outer.body, hdr.index + hdr[0].length - 1, { rustLifetimes: true })
       if (!inner) continue
       const cols = [...inner.body.matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([A-Za-z0-9_<>]+)/gm)].map((c) => `${c[1]}:${c[2]}`)
       addEntity(hdr[1], cols, 'table')
@@ -452,9 +466,9 @@ function extractRustDieselErd(text, addEntity, addRelation, addAlias) {
     addEntity(jm[2], [], 'table')
     addRelation(jm[1], jm[2], jm[3] || 'fk')
   }
-  for (const dm of text.matchAll(/((?:#\[[^\]]+\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Z][A-Za-z0-9_]*)\s*\{/g)) {
+  for (const dm of text.matchAll(/((?:#\[[^\]]+\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Z][A-Za-z0-9_]*)(?:\s*<[^>]*>)?\s*\{/g)) {
     if (!/\b(?:Queryable|Identifiable|Associations|diesel)\b/.test(dm[1])) continue
-    const blk = scanBraceBlock(text, dm.index + dm[0].length - 1)
+    const blk = scanBraceBlock(text, dm.index + dm[0].length - 1, { rustLifetimes: true })
     if (!blk) continue
     const structName = dm[2]
     const cols = [...blk.body.matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?([a-z_][a-z0-9_]*)\s*:\s*([A-Za-z0-9_<>:]+)/gm)].map((c) => `${c[1]}:${c[2]}`)

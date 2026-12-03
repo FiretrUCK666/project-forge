@@ -29,7 +29,14 @@ import {
   extractSequenceEvidence,
 } from './evidence-code.mjs'
 import { extractErdEvidence, extractFileErdEvidence } from './evidence-erd.mjs'
-import { buildFeatureDependencyEdges, classifyFeatureRole, resolveDomainTitle } from './semantics.mjs'
+import {
+  buildFeatureDependencyEdges,
+  buildFileCycleIndex,
+  classifyFeatureRole,
+  extractModuleStem,
+  formatImportEdgeLabel,
+  resolveDomainTitle,
+} from './semantics.mjs'
 
 export const VISUAL_EXTRACTOR_VERSION = 'v2.1'
 export const DEFAULT_EVIDENCE_BUDGET = Object.freeze({
@@ -88,7 +95,7 @@ function createEvidenceCacheSession(repoRoot, cacheRoot, useCache, budget) {
 
     const blobSha = blobShas.get(norm) || null
     const cached = prevFiles[norm]
-    if (cached && cached.size === st.size && (blobSha ? cached.blobSha === blobSha : (!cached.blobSha && cached.mtimeMs === st.mtimeMs))) {
+    if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && (blobSha ? cached.blobSha === blobSha : !cached.blobSha)) {
       const entry = {
         cached: true, erd: cached.erd ?? null, classInfo: cached.classInfo ?? null, lifecycleDefs: cached.lifecycleDefs ?? [],
         get text() { return readTextSafe(abs, MAX_ANALYZE_FILE_BYTES) ?? '' },
@@ -172,8 +179,23 @@ function buildArchitectureDiagram(analysis, featureMap, maxNodes = DEFAULT_EVIDE
       if (!validIds.has(inf.toId) || !validIds.has(inf.fromId) || inf.toId === inf.fromId) continue
       const key = `${inf.toId}->${inf.fromId}`
       const prev = edgeMap.get(key)
-      if (prev) prev.source = 'both'
-      else edgeMap.set(key, { from: inf.toId, to: inf.fromId, source: 'inferred', callCount: inf.callDetails.length })
+      if (prev) {
+        prev.source = 'both'
+        prev.callCount = inf.callCount
+        prev.hasFileCycle = Boolean(prev.hasFileCycle || inf.hasFileCycle)
+        if (inf.autoLabel) prev.autoLabel = inf.autoLabel
+        if (inf.refs?.length) prev.refs = inf.refs
+      } else {
+        edgeMap.set(key, {
+          from: inf.toId,
+          to: inf.fromId,
+          source: 'inferred',
+          callCount: inf.callCount,
+          hasFileCycle: Boolean(inf.hasFileCycle),
+          ...(inf.autoLabel ? { autoLabel: inf.autoLabel } : {}),
+          ...(inf.refs?.length ? { refs: inf.refs } : {}),
+        })
+      }
     }
     const allEdges = [...edgeMap.values()]
     const degIn = new Map()
@@ -210,30 +232,62 @@ function buildArchitectureDiagram(analysis, featureMap, maxNodes = DEFAULT_EVIDE
   let clusterMap = makeClusters(2)
   if (clusterMap.size > maxNodes) clusterMap = makeClusters(1)
 
+  const cycleIdx = buildFileCycleIndex(analysis)
   const fileToCluster = new Map()
   const synthNodes = []
   for (const [cid, list] of [...clusterMap.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const files = list.map((n) => n.id)
+    const files = list.map((n) => posixPath(String(n.id || '')).replace(/^\.\//, ''))
     for (const f of files) fileToCluster.set(f, cid)
     const topDom = cid.includes('/') ? cid.split('/')[0] : cid
     const role = classifyFeatureRole({ id: cid, modules: files }, { id: topDom }, analysis)
     const churn = list.reduce((s, n) => s + (Number(n.churnCommits) || Number(churnMap[n.id]?.commits ?? 0) || 0), 0)
     const fanIn = list.reduce((s, n) => s + (Number(n.fanIn) || 0), 0)
     const fanOut = list.reduce((s, n) => s + (Number(n.fanOut) || 0), 0)
+    const cycMembers = new Set()
+    for (const f of files) {
+      const m = cycleIdx.membersByFile.get(f)
+      if (m) for (const x of m) cycMembers.add(x)
+    }
+    const inCycle = cycMembers.size > 0 || list.some((n) => Boolean(n.inCycle))
     synthNodes.push({
       id: cid, label: cid, domain: topDom, domainTitle: topDom, role: role.id, moduleCount: files.length,
-      files: files.slice(0, 12), fanIn, fanOut, churn, inCycle: list.some((n) => Boolean(n.inCycle)), importance: fanIn + fanOut + churn + files.length,
+      files: files.slice(0, 12), fanIn, fanOut, churn, inCycle,
+      ...(cycMembers.size > 0 ? { cycleMembers: [...cycMembers].slice(0, 6) } : {}),
+      importance: fanIn + fanOut + churn + files.length,
     })
   }
   const edgeAgg = new Map()
   for (const e of analysisEdges) {
-    const cf = fileToCluster.get(e.from)
-    const ct = fileToCluster.get(e.to)
-    if (cf && ct && cf !== ct) edgeAgg.set(`${cf}->${ct}`, (edgeAgg.get(`${cf}->${ct}`) || 0) + 1)
+    const fromPath = posixPath(String(e?.from || '')).replace(/^\.\//, '')
+    const toPath = posixPath(String(e?.to || '')).replace(/^\.\//, '')
+    const cf = fileToCluster.get(fromPath)
+    const ct = fileToCluster.get(toPath)
+    if (!cf || !ct || cf === ct) continue
+    const ek = `${cf}->${ct}`
+    let rec = edgeAgg.get(ek)
+    if (!rec) {
+      rec = { from: cf, to: ct, weight: 0, hasFileCycle: false, targetCounts: new Map(), refs: new Set() }
+      edgeAgg.set(ek, rec)
+    }
+    rec.weight += 1
+    if (cycleIdx.isCycleFileEdge(fromPath, toPath)) rec.hasFileCycle = true
+    const stem = extractModuleStem(toPath)
+    if (stem) rec.targetCounts.set(stem, (rec.targetCounts.get(stem) || 0) + 1)
+    if (fromPath && toPath) rec.refs.add(`${fromPath} -> ${toPath}`)
   }
-  const allEdges = [...edgeAgg.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, weight]) => {
-    const [from, to] = k.split('->')
-    return { from, to, source: 'inferred', weight }
+  const allEdges = [...edgeAgg.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, rec]) => {
+    const autoLabel = formatImportEdgeLabel(rec.targetCounts)
+    const refs = [...rec.refs].sort().slice(0, 4)
+    return {
+      from: rec.from,
+      to: rec.to,
+      source: 'inferred',
+      weight: rec.weight,
+      callCount: rec.weight,
+      hasFileCycle: rec.hasFileCycle,
+      ...(autoLabel ? { autoLabel } : {}),
+      ...(refs.length > 0 ? { refs } : {}),
+    }
   })
   return finalizeArchDiagram(synthNodes, allEdges, { maxNodes, source: 'synthesized-modules', synthesized: true })
 }

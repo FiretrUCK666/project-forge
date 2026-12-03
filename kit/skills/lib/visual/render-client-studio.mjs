@@ -262,7 +262,7 @@ function pushHash() {
   if (noHash) return;
   const p = new URLSearchParams({ tab: S.v === 'canvas' ? S.d : S.v });
   if (cS()) p.set('focus', cS());
-  if (S.d === AR) p.set('reach', S.re ? '1' : '0');
+  if (S.d === AR && S.re) p.set('reach', '1');
   if (S.d === AR && S.rp.length >= 2) p.set('route', S.rp[0] + ',' + S.rp[S.rp.length - 1]);
   const h = '#' + p; S.nh.push(h); if (S.nh.length > 40) S.nh.shift();
   try { if (W.location.hash !== h) W.history.pushState(null, '', h); } catch {}
@@ -275,7 +275,7 @@ function loadHash(hs) {
     if ((tb === 'brief' || tb === 'prototypes') && G('panel-' + tb)) S.v = tb;
     else if (tb && (tb === AR || dOf(tb))) { S.v = 'canvas'; S.d = tb; }
     const fc = p.get('focus') || ''; S.sel = fc ? { tab: S.d, id: fc } : { tab: '', id: '' }; S.io = fc ? 1 : 0;
-    if (p.has('reach')) S.re = p.get('reach') !== '0';
+    S.re = p.get('reach') === '1' ? 1 : 0;
     const rt = (p.get('route') || '').split(',').filter(Boolean);
     S.rp = S.d === AR && rt.length === 2 && nodeById.has(rt[0]) && nodeById.has(rt[1]) ? findShortestRoute(rt[0], rt[1]) : [];
     syncUi(1);
@@ -541,7 +541,7 @@ ON(D, 'click', (ev) => {
     'toggle-wheel-mode': cycleWheelMode,
     'zoom-node': () => { if (cS()) { S.v = 'canvas'; syncUi(1); focusCameraOnNode(S.d, cS()); } else if (S.selEdge && S.selEdge.tab === S.d) { S.v = 'canvas'; syncUi(1); focusCameraOnEdge(S.d, S.selEdge.f, S.selEdge.t); } },
     'copy-intent': () => { flashCopied(ab, Q1('span', ab)); const pv = G('pf-intent-preview'); copyText(pv ? pv.textContent : buildDiagramContext(S.d, cS(), S.ai, '')); },
-    'toggle-reach': () => { S.re = !S.re; S.rm = 0; S.rp = []; syncUi(); },
+    'toggle-reach': () => { S.re = S.re ? 0 : 1; S.rm = 0; S.rp = []; syncUi(); },
     'toggle-edges': () => { S.ef = !S.ef; syncUi(1); },
     'toggle-only-diff': () => { S.od = !S.od; syncUi(1); },
     ${isBrief ? "'toggle-impacted': () => { S.ie = !S.ie; applyBlueprintFilters(); }," : ''}

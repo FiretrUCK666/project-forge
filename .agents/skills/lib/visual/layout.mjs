@@ -328,7 +328,6 @@ export function layoutArchitectureDiagram(viewModel, { locale = 'zh-CN' } = {}) 
     })
   })
 
-  const { backEdgeKeys } = kahnTopoSortWithBackEdges(featureBoxes.map((n) => n.id), directedPairs, (a, b) => a.localeCompare(b))
   const rawRoutedEdges = []
   for (const [dep, imp] of directedPairs) {
     const src = featureBoxMap.get(dep)
@@ -336,11 +335,14 @@ export function layoutArchitectureDiagram(viewModel, { locale = 'zh-CN' } = {}) 
     if (!src || !dst) continue
     const edgeState = resolveEdgeState(src, dst)
     const meta = edgeMetaByKey.get(`${dep}->${imp}`) || {}
-    const isBackEdge = backEdgeKeys.has(`${dep}->${imp}`)
-    const label = meta.label ? compactEdgeActionLabel(meta.label, 16) : ''
+    const isBackEdge = Boolean(meta.hasFileCycle)
+    const label = meta.label ? compactEdgeActionLabel(meta.label, 22) : ''
     rawRoutedEdges.push({
       id: `${src.id}->${dst.id}`, fromId: src.id, toId: dst.id,
       edgeState, source: meta.source || 'declared', impacted: edgeState !== 'context', isBackEdge,
+      ...(meta.callCount ? { callCount: meta.callCount } : {}),
+      ...(meta.labelTier ? { labelTier: meta.labelTier } : {}),
+      ...(Array.isArray(meta.refs) && meta.refs.length > 0 ? { refs: meta.refs } : {}),
       ...(label ? { label } : {}),
     })
   }
@@ -348,7 +350,7 @@ export function layoutArchitectureDiagram(viewModel, { locale = 'zh-CN' } = {}) 
   const { edges } = routeEdgesOrthogonal(rawRoutedEdges, featureBoxMap, featureBoxes, { clearance: 14, pad: 14, bendPenalty: 18, radius: 10 })
   const domHeadObs = domainBoxes.map((d) => ({ x: d.x, y: d.y, w: d.w, h: Math.max(36, d.headH || 36) }))
   let dims = expandVisualBounds(featureBoxes, edges, domainBoxes, canvasPad, baseW, 400)
-  const { edgeLabelsDeferred } = placeEdgeLabels(edges, [...featureBoxes, ...domHeadObs], { canvasW: dims.width, canvasH: dims.height })
+  const { edgeLabelsDeferred } = placeEdgeLabels(edges, [...featureBoxes, ...domHeadObs], { maxPlaced: 28, canvasW: dims.width, canvasH: dims.height })
   dims = expandVisualBounds(featureBoxes, edges, domainBoxes, canvasPad, baseW, 400)
   const labels = collectPlacedEdgeLabels(edges)
   const roleLegend = Array.isArray(graph.roleLegend) && graph.roleLegend.length > 0

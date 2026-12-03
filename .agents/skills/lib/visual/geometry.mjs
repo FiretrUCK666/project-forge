@@ -289,7 +289,7 @@ function checkTextInvariants(diagramLayout, checkNodes, diagramId, diagramKind, 
         violations.push({ diagramId, code: GEOMETRY_VIOLATION_CODES.TEXT_TRUNCATED, elementId, targetId: elementId, message: `${kindLabel} "${elementId}" line "${ln}" is truncated without full tooltip` })
       }
       const estPx = useDisplayWidthFallback ? displayWidth(ln) * (fontSize * 0.62) : measureTextPx(ln, fontSize, styleOpts)
-      if (availW > 0 && estPx > availW + 8) {
+      if (estPx > Math.max(0, availW) + 8) {
         textOverflows += 1
         violations.push({ diagramId, code: GEOMETRY_VIOLATION_CODES.TEXT_OVERFLOW_BOX, elementId, targetId: elementId, message: `${kindLabel} "${elementId}" line "${ln}" (${Math.round(estPx)}px) exceeds available width (${Math.round(availW)}px)` })
       }

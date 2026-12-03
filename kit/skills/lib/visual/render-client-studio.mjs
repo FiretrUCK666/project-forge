@@ -124,8 +124,28 @@ function getInspectorSpec(tab, id) {
   const pv = ns[ix - 1], nx = ns[ix + 1], nt = joinLines(n.t) || n.id;
   const pa = (s) => (isRelPath(s) ? [cpItem(s)] : []);
   if (tab === 'workflow') {
-    const f = nodeById.get(id); if (f) return archSpec(f, 'workflow');
-    return { tab, id, title: nt, desc: joinLines(n.s), pill: I18N.inspFlow, metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream, uI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.bk ? I18N.inspBackEdge : '')), dT: I18N.inspDownstream, dI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.bk ? I18N.inspBackEdge : '')), aT: I18N.inspAnchors, an: pa(id) };
+    const f = nodeById.get(id);
+    const uI = iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.l || (e.bk ? I18N.inspBackEdge : '')));
+    const dI = oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.l || (e.bk ? I18N.inspBackEdge : '')));
+    if (f) {
+      const ds = f.diffState || 'context';
+      const paths = [...new Set([].concat(f.entrypoints || [], f.modules || []))].filter(isRelPath).slice(0, 8);
+      const extraArch = [...new Set([].concat(incoming.get(f.id) || [], outgoing.get(f.id) || []))].filter((x) => !nm.has(x));
+      return {
+        tab, id: f.id, title: f.title || nt, desc: f.description || joinLines(n.s),
+        pill: ds !== 'context' ? (dl[ds] || ds) : I18N.inspFlow, pillCls: ds !== 'context' ? 'pf-pill-' + ds : '',
+        diffState: ds, changeDetail: f.changeDetail || null,
+        impactReasons: Array.isArray(f.impactPath) && f.impactPath.length > 1 ? [f.impactPath.join(' -> ')] : [],
+        metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort], [f.inCycle ? I18N.inCycle : I18N.noCycle, I18N.cycleLbl, Boolean(f.inCycle)], [f.churnCommits || (f.modules?.length || 0), f.churnCommits ? I18N.commitsLbl : I18N.filesLbl]],
+        uT: I18N.inspUpstream + ' (' + uI.length + ')', uI,
+        dT: I18N.inspDownstream + ' (' + dI.length + ')', dI,
+        extraRelSec: extraArch.length ? { title: (I18N.inspArchDeps || I18N.inspJumpArch) + ' (' + extraArch.length + ')', items: extraArch.map((x) => jumpItem(AR, x, nodeById.get(x)?.title || x, x)) } : null,
+        aT: I18N.inspAnchors, an: (paths.length ? paths.map((p) => cpItem(p)) : pa(id)),
+        cycleWarn: f.inCycle && f.cycleMembers?.length ? f.cycleMembers.join(' -> ') : '',
+        archHitId: f.id, bpId: f.id,
+      };
+    }
+    return { tab, id, title: nt, desc: joinLines(n.s), pill: I18N.inspFlow, metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream + ' (' + uI.length + ')', uI, dT: I18N.inspDownstream + ' (' + dI.length + ')', dI, aT: I18N.inspAnchors, an: pa(id) };
   }
   if (tab === 'tree') {
     const fp = n.fp || n.id, ks = ns.filter((x) => x.p === n.id);
@@ -172,12 +192,14 @@ function getEdgeInspectorSpec(tab, f, t) {
   const ndMap = new Map(ndList.map((x) => [x.id, joinLines(x.t) || x.id]));
   const nameOf = (x) => (tab === AR && nodeById.get(x) ? nodeById.get(x).title : (ndMap.get(x) || x));
   const esLbl = eg?.edgeState && I18N.diffLabels ? (I18N.diffLabels[eg.edgeState] || eg.edgeState) : '';
+  const refs = Array.isArray(eg?.refs) ? eg.refs : [];
   return {
     tab, id: f + '->' + t, title: eg?.l || I18N.inspEdge, desc: nameOf(f) + ' -> ' + nameOf(t),
     pill: eg?.bk ? I18N.inspBackEdge : (esLbl || I18N.inspEdge),
-    metrics: [[eg?.bk ? 1 : 0, I18N.inspBackEdge, Boolean(eg?.bk)], [1, I18N.inspEdge]],
+    metrics: [[eg?.bk ? 1 : 0, I18N.inspBackEdge, Boolean(eg?.bk)], [refs.length || 1, refs.length ? I18N.inspCalls : I18N.inspEdge]],
     uT: I18N.inspFrom, uI: [jumpItem(tab, f, nameOf(f), f)],
-    dT: I18N.inspTo, dI: [jumpItem(tab, t, nameOf(t), t)], aT: I18N.inspAnchors, an: [],
+    dT: I18N.inspTo, dI: [jumpItem(tab, t, nameOf(t), t)],
+    aT: I18N.inspAnchors, an: refs.map((r) => cpItem(r)),
   };
 }
 
@@ -223,12 +245,13 @@ function renderInspector() {
     if (parts.length) chgHtml = dv('pp-section pp-change-sec', dv('pp-sec-title', E(I18N.inspChangeSec)) + parts.join(''));
   }
   const bpBtn = ${isBrief ? "isDiff ? bt('pf-btn-emph', 'data-jump-blueprint=\"' + E(sp.bpId || sp.id) + '\"', E(I18N.inspViewBlueprint)) : ''" : "''"};
+  const extraRelHtml = sp.extraRelSec && sp.extraRelSec.items?.length ? sec(E(sp.extraRelSec.title), rel(sp.extraRelSec.items)) : '';
   const detailHtml = sp.detailSec && sp.detailSec.items?.length ? sec(E(sp.detailSec.title), anc(sp.detailSec.items)) : '';
   h.innerHTML = dv('pp-header', dv('pp-eyebrow', '<span class="mono-id">' + E(sp.id) + '</span>' + dv('pf-controls', '<span class="pf-pill' + (sp.pillCls ? ' ' + E(sp.pillCls) : '') + '">' + E(sp.pill) + '</span>' + bt('pf-btn-icon', 'id="pf-insp-close" data-act="close-inspector"', 'x'))) + '<h2 class="pp-title">' + E(sp.title) + '</h2>' + (sp.desc ? '<p class="pp-desc">' + E(sp.desc) + '</p>' : ''))
     + dv('pp-metrics', (sp.metrics || []).map(([v, l, w]) => dv('pp-metric', '<span class="pp-m-val' + (w ? ' is-warn' : '') + '">' + E(v) + '</span><span class="pp-m-lbl">' + E(l) + '</span>')).join(''))
     + dv('pp-actions', bt('pf-btn-emph', 'data-act="zoom-node"', E(I18N.inspCenterZoom)) + bpBtn + exActs) + chgHtml
     + (sp.cycleWarn ? sec(E(I18N.cycleLbl), dv('mono-path', E(sp.cycleWarn))) : '')
-    + sec(E(sp.uT), rel(sp.uI)) + sec(E(sp.dT), rel(sp.dI)) + detailHtml
+    + sec(E(sp.uT), rel(sp.uI)) + sec(E(sp.dT), rel(sp.dI)) + extraRelHtml + detailHtml
     + (sp.an && sp.an.length ? sec(E(sp.aT || I18N.inspAnchors), anc(sp.an)) : '')
     + sec(E(I18N.askAiTitle), dv('pf-intent-row', cs.map(([k, l]) => bt('pf-intent-chip' + (S.ai === k ? ' is-active' : ''), 'data-intent="' + E(k) + '"', E(l))).join('')) + '<div class="pf-intent-answer" id="pf-intent-preview">' + E(ctx) + '</div>' + dv('pp-ai-actions', bt('pf-btn-emph pf-btn-sm', 'data-act="copy-intent"', CP_ICO + '<span>' + E(I18N.askAiCopyPrompt) + '</span>') + bt('pf-btn-sec pf-btn-sm', 'data-act="open-qa"', E(I18N.askAiEdit))));
   H(p, 0); T(p, 'is-collapsed', 0); T(CL(p, '.pf-canvas-shell'), 'has-inspector', 1); invRc();
@@ -270,19 +293,46 @@ function syncUi(skipHash) {
   if (!skipHash) pushHash();
   if (S.wo && !inWalk && walkKey() !== S.wkKey) syncWalk();
 }
-function clearSelection() { S.sel = { tab: '', id: '' }; S.selEdge = null; S.io = 0; syncUi(); }
+function clearSelection() { S.sel = { tab: '', id: '' }; S.selEdge = null; S.hovEdge = ''; S.io = 0; syncUi(); }
 function selectEdge(tab, f, t) { if (!tab || !f || !t) return; S.v = 'canvas'; S.d = tab; S.sel = { tab: '', id: '' }; S.selEdge = { tab, f, t }; S.io = 1; syncUi(1); }
 function selectNode(tab, id, opts) {
   opts = opts || {};
   if (!tab || !id) return clearSelection();
-  S.v = 'canvas'; S.d = tab; S.selEdge = null;
-  if (tab === AR && S.rm && nodeById.has(id)) {
-    if (!S.rs || S.rn) { S.rs = id; S.rn = ''; S.rp = []; } else { S.rn = id; S.rp = findShortestRoute(S.rs, S.rn); }
-    S.sel = { tab, id }; S.io = 1; syncUi(); return opts.focus && focusCameraOnNode(tab, id);
+  let targetTab = tab, needRebuild = false;
+  if (targetTab === 'lifecycle') {
+    const ld = dOf('lifecycle'), tn = (ld?.nodes || []).find((x) => x.id === id);
+    if (tn && S.lcMid && tn.mid !== S.lcMid) { S.lcMid = tn.mid || ''; needRebuild = true; }
+  } else if (targetTab === 'sequence') {
+    const sd = dOf('sequence');
+    if (sd && Array.isArray(sd.chains) && sd.chains.length > 1) {
+      const curNodes = (sd.chains[S.seqIdx] || sd.chains[0])?.nodes || [];
+      if (!curNodes.some((x) => x.id === id)) {
+        const hitIdx = sd.chains.findIndex((ch) => (ch.nodes || []).some((x) => x.id === id));
+        if (hitIdx >= 0) { S.seqIdx = hitIdx; needRebuild = true; }
+      }
+    }
   }
-  if (opts.toggle && S.sel.tab === tab && S.sel.id === id && S.io) return clearSelection();
-  S.sel = { tab, id }; S.io = 1; intentsForTab(tab); syncUi();
-  if (opts.focus) focusCameraOnNode(tab, id);
+  S.v = 'canvas'; S.d = targetTab; S.selEdge = null;
+  H(G('panel-brief'), 1); H(G('panel-canvas'), 0); H(G('panel-prototypes'), 1);
+  mountCanvasTab(targetTab, needRebuild);
+  if (targetTab !== AR && !nodeRectOf(targetTab, id)) {
+    if (nodeById.has(id)) {
+      targetTab = AR; S.d = AR;
+      mountCanvasTab(AR, false);
+      S.sel = { tab: AR, id }; S.io = 1; intentsForTab(AR); syncUi();
+      focusCameraOnNode(AR, id);
+      if (I18N.toastSwitchedArch) showToast(I18N.toastSwitchedArch);
+      return;
+    }
+    return clearSelection();
+  }
+  if (targetTab === AR && S.rm && nodeById.has(id)) {
+    if (!S.rs || S.rn) { S.rs = id; S.rn = ''; S.rp = []; } else { S.rn = id; S.rp = findShortestRoute(S.rs, S.rn); }
+    S.sel = { tab: targetTab, id }; S.io = 1; syncUi(); return opts.focus && focusCameraOnNode(targetTab, id);
+  }
+  if (opts.toggle && S.sel.tab === targetTab && S.sel.id === id && S.io) return clearSelection();
+  S.sel = { tab: targetTab, id }; S.io = 1; intentsForTab(targetTab); syncUi();
+  if (opts.focus || needRebuild) focusCameraOnNode(targetTab, id);
 }
 
 function toggleHelp() {
@@ -414,9 +464,22 @@ ON(D, 'click', (ev) => {
   const c = (sel) => CL(ev.target, sel);
   let x;
   if ((x = c('[data-tab-target]'))) { const t = A(x, 'data-tab-target'); S.v = t === 'brief' ? 'brief' : (t === 'prototypes' ? 'prototypes' : 'canvas'); return syncUi(); }
-  if ((x = c('[data-diagram-tab]'))) { S.v = 'canvas'; S.d = A(x, 'data-diagram-tab') || AR; S.sel = { tab: '', id: '' }; S.hov = { tab: '', id: '' }; S.rf = ''; S.io = S.rm = 0; S.rp = []; return syncUi(); }
-  if ((x = c('[data-seq-chain]'))) { S.seqIdx = Number(A(x, 'data-seq-chain')) || 0; mountCanvasTab('sequence', true); syncHighlight(); renderInspector(); return; }
-  if ((x = c('[data-lc-machine]'))) { S.lcMid = A(x, 'data-lc-machine') || ''; mountCanvasTab('lifecycle', true); syncHighlight(); renderInspector(); return; }
+  if ((x = c('[data-diagram-tab]'))) { S.v = 'canvas'; S.d = A(x, 'data-diagram-tab') || AR; S.sel = { tab: '', id: '' }; S.hov = { tab: '', id: '' }; S.selEdge = null; S.hovEdge = ''; S.rf = ''; S.io = S.rm = 0; S.rp = []; return syncUi(); }
+  if ((x = c('[data-seq-chain]'))) {
+    S.seqIdx = Number(A(x, 'data-seq-chain')) || 0;
+    const sd = dOf('sequence'), ch = Array.isArray(sd?.chains) ? (sd.chains[S.seqIdx] || sd.chains[0]) : sd;
+    const nSet = new Set((ch?.nodes || []).map((n) => n.id));
+    if (S.sel.tab === 'sequence' && S.sel.id && !nSet.has(S.sel.id)) { S.sel = { tab: '', id: '' }; S.io = 0; }
+    if (S.selEdge && S.selEdge.tab === 'sequence' && (!nSet.has(S.selEdge.f) || !nSet.has(S.selEdge.t))) { S.selEdge = null; S.io = 0; }
+    mountCanvasTab('sequence', true); syncHighlight(); renderInspector(); return;
+  }
+  if ((x = c('[data-lc-machine]'))) {
+    S.lcMid = A(x, 'data-lc-machine') || '';
+    const ld = dOf('lifecycle'), nSet = new Set((ld?.nodes || []).filter((n) => !S.lcMid || n.mid === S.lcMid).map((n) => n.id));
+    if (S.sel.tab === 'lifecycle' && S.sel.id && !nSet.has(S.sel.id)) { S.sel = { tab: '', id: '' }; S.io = 0; }
+    if (S.selEdge && S.selEdge.tab === 'lifecycle' && (!nSet.has(S.selEdge.f) || !nSet.has(S.selEdge.t))) { S.selEdge = null; S.io = 0; }
+    mountCanvasTab('lifecycle', true); syncHighlight(); renderInspector(); return;
+  }
   if ((x = c(SN))) return noClick || selectNode(S.d, A(x, 'data-node-id'), { toggle: 1 });
   if ((x = c(EL2))) return noClick || selectEdge(S.d, A(x, 'data-from-id'), A(x, 'data-to-id'));
   if (!c('#pf-role-legend')) T(G('pf-role-legend'), 'is-folded', 1);
@@ -475,7 +538,7 @@ ON(D, 'click', (ev) => {
     'close-help': () => H(G('pf-help-dialog'), 1),
     'toggle-legend': () => T(G('pf-role-legend'), 'is-folded'),
     'toggle-wheel-mode': cycleWheelMode,
-    'zoom-node': () => { if (cS()) { S.v = 'canvas'; syncUi(1); focusCameraOnNode(S.d, cS()); } },
+    'zoom-node': () => { if (cS()) { S.v = 'canvas'; syncUi(1); focusCameraOnNode(S.d, cS()); } else if (S.selEdge && S.selEdge.tab === S.d) { S.v = 'canvas'; syncUi(1); focusCameraOnEdge(S.d, S.selEdge.f, S.selEdge.t); } },
     'copy-intent': () => { flashCopied(ab, Q1('span', ab)); const pv = G('pf-intent-preview'); copyText(pv ? pv.textContent : buildDiagramContext(S.d, cS(), S.ai, '')); },
     'toggle-reach': () => { S.re = !S.re; S.rm = 0; S.rp = []; syncUi(); },
     'toggle-edges': () => { S.ef = !S.ef; syncUi(1); },

@@ -170,12 +170,157 @@ export function renderActiveRoleSymbols(roleLegend = []) {
   return [...icons].map((ico) => ROLE_ICON_SYMBOLS[ico] || ROLE_ICON_SYMBOLS.core).filter(Boolean).join('')
 }
 
+const GENERIC_ENTRY_STEMS = new Set(['index', 'mod', '__init__'])
+
+/** 从 `analysis.cycles`（文件级真实 SCC > 1）构造文件循环索引与边级真环判定器。 */
+export function buildFileCycleIndex(analysisOrCycles = null) {
+  const rawCycles = Array.isArray(analysisOrCycles)
+    ? analysisOrCycles
+    : (Array.isArray(analysisOrCycles?.cycles) ? analysisOrCycles.cycles : [])
+  const cycleFiles = new Set()
+  const groupsByFile = new Map()
+  const membersByFile = new Map()
+  let groupIdx = 0
+  for (const cyc of rawCycles) {
+    const rawMembers = Array.isArray(cyc) ? cyc : (Array.isArray(cyc?.nodes) ? cyc.nodes : [])
+    const uniq = [...new Set(rawMembers.map((p) => normRel(p)).filter(Boolean))].sort()
+    if (uniq.length < 2) continue
+    const gid = groupIdx
+    groupIdx += 1
+    for (const f of uniq) {
+      cycleFiles.add(f)
+      if (!groupsByFile.has(f)) groupsByFile.set(f, new Set())
+      groupsByFile.get(f).add(gid)
+      if (!membersByFile.has(f)) membersByFile.set(f, new Set())
+      for (const m of uniq) membersByFile.get(f).add(m)
+    }
+  }
+  const isCycleFileEdge = (fromFile, toFile) => {
+    const nf = normRel(fromFile)
+    const nt = normRel(toFile)
+    if (!nf || !nt || nf === nt) return false
+    const gf = groupsByFile.get(nf)
+    const gt = groupsByFile.get(nt)
+    if (!gf || !gt) return false
+    for (const g of gf) if (gt.has(g)) return true
+    return false
+  }
+  return { cycleFiles, membersByFile, isCycleFileEdge }
+}
+
+/** 跨语言提取模块短名：去除扩展名，通用入口（`index`/`mod`/`__init__`）自动回退父目录名。 */
+export function extractModuleStem(relPath) {
+  const norm = normRel(relPath)
+  if (!norm) return ''
+  const segs = norm.split('/').filter(Boolean)
+  const file = segs[segs.length - 1] || ''
+  let stem = file.replace(/(?:\.d)?\.[^.]+$/, '') || file
+  if (GENERIC_ENTRY_STEMS.has(stem.toLowerCase()) && segs.length >= 2) {
+    stem = segs[segs.length - 2]
+  }
+  return stem
+}
+
+/** 将静态导入目标模块频次压缩为语言无关的紧凑边证据标签（如 `git-core (4)` / `git-core +2`）。 */
+export function formatImportEdgeLabel(targetCounts) {
+  const entries = targetCounts instanceof Map
+    ? [...targetCounts.entries()]
+    : (targetCounts && typeof targetCounts === 'object' ? Object.entries(targetCounts) : [])
+  const clean = entries.filter(([k, v]) => Boolean(k) && Number(v) > 0)
+    .sort((a, b) => (Number(b[1]) - Number(a[1])) || String(a[0]).localeCompare(String(b[0])))
+  if (clean.length === 0) return ''
+  if (clean.length === 1) {
+    const [stem, cnt] = clean[0]
+    return Number(cnt) > 1 ? `${stem} (${cnt})` : stem
+  }
+  return `${clean[0][0]} +${clean.length - 1}`
+}
+
+/**
+ * 三层确定性架构边胶囊解析器（跨语言、零硬编码词典、零文案正则）：
+ * 1) `featureMap.relations` / `featureMap.flows` 相邻步动作标签；
+ * 2) 真实静态导入证据目标 stem 频次聚合；
+ * 3) 纯声明依赖兜底（`声明依赖` / `declared`）。
+ */
+export function resolveArchitectureEdgeMetadata(edges = [], featureMap = null, { locale = 'zh-CN' } = {}) {
+  const isEn = locale === 'en'
+  const relExact = new Map()
+  const relRev = new Map()
+  for (const rel of Array.isArray(featureMap?.relations) ? featureMap.relations : []) {
+    const f = String(rel?.from ?? '').trim()
+    const t = String(rel?.to ?? '').trim()
+    const lbl = String(rel?.label ?? '').trim()
+    if (f && t && f !== t && lbl) {
+      if (!relExact.has(`${f}->${t}`)) relExact.set(`${f}->${t}`, lbl)
+      if (!relRev.has(`${t}->${f}`)) relRev.set(`${t}->${f}`, lbl)
+    }
+  }
+  const flowExact = new Map()
+  const flowRev = new Map()
+  for (const fl of Array.isArray(featureMap?.flows) ? featureMap.flows : []) {
+    const steps = Array.isArray(fl?.steps) ? fl.steps : []
+    for (let i = 0; i < steps.length - 1; i += 1) {
+      const a = String(steps[i]?.feature ?? '').trim()
+      const b = String(steps[i + 1]?.feature ?? '').trim()
+      const act = String(steps[i]?.action ?? '').trim()
+      if (!a || !b || a === b || !act) continue
+      if (!flowExact.has(`${a}->${b}`)) flowExact.set(`${a}->${b}`, act)
+      if (!flowRev.has(`${b}->${a}`)) flowRev.set(`${b}->${a}`, act)
+    }
+  }
+  return (Array.isArray(edges) ? edges : []).map((e) => {
+    if (!e || typeof e !== 'object') return e
+    const f = String(e.from ?? '')
+    const t = String(e.to ?? '')
+    const k = `${f}->${t}`
+    const explicit = relExact.get(k) || relRev.get(k) || flowExact.get(k) || flowRev.get(k) || ''
+    let label = ''
+    let labelTier = 0
+    if (explicit) {
+      label = compactEdgeActionLabel(explicit, 22)
+      labelTier = 1
+    } else if (e.label) {
+      label = compactEdgeActionLabel(e.label, 22)
+      labelTier = Number(e.labelTier) || 2
+    } else {
+      let auto = e.autoLabel || ''
+      if (!auto && e.targetCounts) auto = formatImportEdgeLabel(e.targetCounts)
+      if (!auto && Array.isArray(e.callDetails) && e.callDetails.length > 0) {
+        const counts = new Map()
+        for (const d of e.callDetails) {
+          const st = extractModuleStem(d?.to)
+          if (st) counts.set(st, (counts.get(st) || 0) + 1)
+        }
+        auto = formatImportEdgeLabel(counts)
+      }
+      if (auto) {
+        label = compactEdgeActionLabel(auto, 18)
+        labelTier = 2
+      } else if ((e.source || 'declared') === 'declared') {
+        label = isEn ? 'declared' : '声明依赖'
+        labelTier = 3
+      }
+    }
+    const refs = Array.isArray(e.refs) && e.refs.length > 0
+      ? e.refs.slice(0, 4)
+      : (Array.isArray(e.callDetails)
+          ? [...new Set(e.callDetails.map((d) => (d?.from && d?.to ? `${normRel(d.from)} -> ${normRel(d.to)}` : '')).filter(Boolean))].sort().slice(0, 4)
+          : [])
+    return {
+      ...e,
+      ...(label ? { label, labelTier } : {}),
+      ...(refs.length > 0 ? { refs } : {}),
+    }
+  })
+}
+
 /**
  * 将 `static-analyzer.mjs` 文件级导入边聚合为模块级依赖边：
  * `importer` 导入 `imported` 映射为传播边 `{ fromId: importedFeature, toId: importerFeature }`
- * 与依赖边 `{ from: importerFeature, to: importedFeature }`。
+ * 与依赖边 `{ from: importerFeature, to: importedFeature }`，并绑定真实文件级循环判定与代码证据摘要。
  */
 export function buildFeatureDependencyEdges(features = [], analysis = null) {
+  const cycleIdx = buildFileCycleIndex(analysis)
   const fileToFeatures = new Map()
   for (const f of Array.isArray(features) ? features : []) {
     if (!f?.id) continue
@@ -192,6 +337,10 @@ export function buildFeatureDependencyEdges(features = [], analysis = null) {
   }
 
   const pairDetails = new Map()
+  const pairCallCount = new Map()
+  const pairTargetCounts = new Map()
+  const pairRefs = new Map()
+  const pairCycleSet = new Set()
   const extraDependents = new Map()
   for (const e of Array.isArray(analysis?.edges) ? analysis.edges : []) {
     const importerPath = normRel(e?.from)
@@ -199,6 +348,9 @@ export function buildFeatureDependencyEdges(features = [], analysis = null) {
     if (!importerPath || !importedPath || importerPath === importedPath) continue
     const importerFeats = fileToFeatures.get(importerPath) || []
     const importedFeats = fileToFeatures.get(importedPath) || []
+    const isFileCycle = cycleIdx.isCycleFileEdge(importerPath, importedPath)
+    const targetStem = extractModuleStem(importedPath)
+    const refStr = `${importerPath} -> ${importedPath}`
     for (const importerId of importerFeats) {
       for (const importedId of importedFeats) {
         if (importerId === importedId) continue
@@ -208,6 +360,15 @@ export function buildFeatureDependencyEdges(features = [], analysis = null) {
         if (list.length < 8) {
           list.push({ from: importerPath, to: importedPath, specifier: String(e.specifier || ''), line: Number(e.line) || 0 })
         }
+        pairCallCount.set(edgeKey, (pairCallCount.get(edgeKey) || 0) + 1)
+        if (targetStem) {
+          if (!pairTargetCounts.has(edgeKey)) pairTargetCounts.set(edgeKey, new Map())
+          const tc = pairTargetCounts.get(edgeKey)
+          tc.set(targetStem, (tc.get(targetStem) || 0) + 1)
+        }
+        if (!pairRefs.has(edgeKey)) pairRefs.set(edgeKey, new Set())
+        pairRefs.get(edgeKey).add(refStr)
+        if (isFileCycle) pairCycleSet.add(edgeKey)
         if (!extraDependents.has(importedId)) extraDependents.set(importedId, new Set())
         extraDependents.get(importedId).add(importerId)
       }
@@ -217,7 +378,19 @@ export function buildFeatureDependencyEdges(features = [], analysis = null) {
   const edges = []
   for (const [edgeKey, callDetails] of [...pairDetails.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const sepIdx = edgeKey.indexOf('->')
-    edges.push({ id: edgeKey, fromId: edgeKey.slice(0, sepIdx), toId: edgeKey.slice(sepIdx + 2), callDetails })
+    const targetCounts = pairTargetCounts.get(edgeKey) || new Map()
+    const refs = [...(pairRefs.get(edgeKey) || [])].sort().slice(0, 4)
+    edges.push({
+      id: edgeKey,
+      fromId: edgeKey.slice(0, sepIdx),
+      toId: edgeKey.slice(sepIdx + 2),
+      callDetails,
+      callCount: pairCallCount.get(edgeKey) || callDetails.length,
+      hasFileCycle: pairCycleSet.has(edgeKey),
+      targetCounts,
+      autoLabel: formatImportEdgeLabel(targetCounts),
+      refs,
+    })
   }
   return { edges, extraDependents, callDetailsByEdge: pairDetails }
 }
@@ -399,43 +572,66 @@ function boxesOverlap(a, b, pad = 2) {
   return (a.x < b.x + b.w + pad) && (a.x + a.w + pad > b.x) && (a.y < b.y + b.h + pad) && (a.y + a.h + pad > b.y)
 }
 
-/** 证据边语义胶囊避障定位器（贪心非重叠精选 + 超大规模短路退让）。 */
+function longestSegmentMidpoint(pts) {
+  let bestSeg = null
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const len = Math.abs((pts[i + 1].x ?? 0) - (pts[i].x ?? 0)) + Math.abs((pts[i + 1].y ?? 0) - (pts[i].y ?? 0))
+    if (!bestSeg || len > bestSeg.len) bestSeg = { a: pts[i], b: pts[i + 1], len }
+  }
+  if (!bestSeg) return null
+  return { mx: (bestSeg.a.x + bestSeg.b.x) / 2, my: (bestSeg.a.y + bestSeg.b.y) / 2, len: bestSeg.len }
+}
+
+/** 证据边语义胶囊避障定位器（按优先级贪心非重叠精选 + 全边记录按需中点 `labelX/labelY`）。 */
 export function placeEdgeLabels(edges = [], obstacles = [], {
   denseThreshold = EDGE_LABEL_DENSE_THRESHOLD,
-  maxPlaced = 48,
+  maxPlaced = 36,
   canvasW = Infinity,
   canvasH = Infinity,
 } = {}) {
   const list = Array.isArray(edges) ? edges : []
-  const hardLimit = Math.max(Number(denseThreshold) || EDGE_LABEL_DENSE_THRESHOLD, (Number(denseThreshold) || EDGE_LABEL_DENSE_THRESHOLD) * 8)
+  const hardLimit = Math.max(400, (Number(denseThreshold) || EDGE_LABEL_DENSE_THRESHOLD) * 24)
   if (list.length > hardLimit) {
     for (const e of list) {
-      if (e && typeof e === 'object') { e.labelDeferred = Boolean(e.label); delete e.labelBox }
+      if (!e || typeof e !== 'object') continue
+      const pts = Array.isArray(e.points) ? e.points : []
+      const mid = pts.length >= 2 ? longestSegmentMidpoint(pts) : null
+      if (mid) { e.labelX = roundNum(mid.mx); e.labelY = roundNum(mid.my) }
+      e.labelDeferred = Boolean(e.label)
+      delete e.labelBox
     }
     return { edgeLabelsDeferred: true, edges: list }
   }
   const obsBoxes = (Array.isArray(obstacles) ? obstacles : []).filter(
     (b) => b && !b.isContainer && Number.isFinite(b.x) && Number.isFinite(b.y) && b.w > 0 && b.h > 0,
   )
+  const scoreEdge = (e) => (
+    (e?.labelTier === 1 ? 1000 : 0)
+    + (e?.impacted ? 500 : 0)
+    + (e?.isBackEdge ? 300 : 0)
+    + Math.min(200, Number(e?.callCount) || 0)
+    + (e?.labelTier === 2 ? 50 : 0)
+  )
+  const ordered = list
+    .map((e, idx) => ({ e, idx, sc: scoreEdge(e) }))
+    .sort((a, b) => (b.sc - a.sc) || String(a.e?.id || '').localeCompare(String(b.e?.id || '')) || (a.idx - b.idx))
   const placedBoxes = []
-  const offsets = [[0, 0], [0, -13], [0, 13], [-16, 0], [16, 0]]
-  for (const e of list) {
+  const offsets = [[0, 0], [0, -13], [0, 13], [-16, 0], [16, 0], [0, -24], [0, 24]]
+  for (const { e } of ordered) {
     if (!e || !e.label) continue
     const pts = Array.isArray(e.points) ? e.points : []
-    if (pts.length < 2 || placedBoxes.length >= maxPlaced) { e.labelDeferred = true; continue }
-    let bestSeg = null
-    for (let i = 0; i < pts.length - 1; i += 1) {
-      const len = Math.abs((pts[i + 1].x ?? 0) - (pts[i].x ?? 0)) + Math.abs((pts[i + 1].y ?? 0) - (pts[i].y ?? 0))
-      if (!bestSeg || len > bestSeg.len) bestSeg = { a: pts[i], b: pts[i + 1], len }
+    const mid = pts.length >= 2 ? longestSegmentMidpoint(pts) : null
+    if (mid) { e.labelX = roundNum(mid.mx); e.labelY = roundNum(mid.my) }
+    if (!mid || mid.len < 16 || placedBoxes.length >= maxPlaced) {
+      e.labelDeferred = true
+      delete e.labelBox
+      continue
     }
-    if (!bestSeg || bestSeg.len < 16) { e.labelDeferred = true; continue }
-    const mx = (bestSeg.a.x + bestSeg.b.x) / 2
-    const my = (bestSeg.a.y + bestSeg.b.y) / 2
     const pw = estimateEdgePillWidth(e.label)
     const ph = 18
     let chosen = null
     for (const [ox, oy] of offsets) {
-      const cand = { x: roundNum(mx + ox - pw / 2), y: roundNum(my + oy - ph / 2), w: pw, h: ph }
+      const cand = { x: roundNum(mid.mx + ox - pw / 2), y: roundNum(mid.my + oy - ph / 2), w: pw, h: ph }
       if (cand.x < 6 || cand.y < 6 || cand.x + cand.w > canvasW - 6 || cand.y + cand.h > canvasH - 6) continue
       if (obsBoxes.some((b) => boxesOverlap(cand, b, 6)) || placedBoxes.some((b) => boxesOverlap(cand, b, 6))) continue
       chosen = cand
@@ -448,8 +644,6 @@ export function placeEdgeLabels(edges = [], obstacles = [], {
       e.labelDeferred = false
       placedBoxes.push(chosen)
     } else {
-      e.labelX = roundNum(mx)
-      e.labelY = roundNum(my)
       e.labelDeferred = true
       delete e.labelBox
     }

@@ -25,6 +25,7 @@ import {
   buildRoleLegend,
   classifyFeatureRole,
   computeImpactPropagation,
+  resolveArchitectureEdgeMetadata,
   resolveDomainTitle,
 } from './semantics.mjs'
 
@@ -204,6 +205,8 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null,
         description: '',
         entrypoints: [],
         modules: Array.isArray(sn.files) ? sn.files.slice(0, 12) : [],
+        ...(sn.inCycle ? { inCycle: true } : {}),
+        ...(Array.isArray(sn.cycleMembers) && sn.cycleMembers.length > 0 ? { cycleMembers: sn.cycleMembers.slice(0, 6) } : {}),
         dependsOn: [],
         changeDetail: fc,
       })
@@ -274,28 +277,61 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null,
 
   const nodeIdSet = new Set(nodes.map((n) => n.id))
   const edgeMap = new Map()
-  const addEdge = (from, to, kind = 'dependsOn', source = 'declared') => {
+  const addEdge = (from, to, kind = 'dependsOn', source = 'declared', meta = null) => {
     if (!nodeIdSet.has(from) || !nodeIdSet.has(to) || from === to) return
     const key = `${from}->${to}`
     const prev = edgeMap.get(key)
     if (prev) {
       if (prev.source !== source) prev.source = 'both'
+      if (meta?.hasFileCycle) prev.hasFileCycle = true
+      if (meta?.callCount) prev.callCount = meta.callCount
+      if (meta?.autoLabel && !prev.autoLabel) prev.autoLabel = meta.autoLabel
+      if (meta?.label && !prev.label) prev.label = meta.label
+      if (meta?.refs?.length && !prev.refs?.length) prev.refs = meta.refs
+      if (meta?.callDetails?.length && !prev.callDetails?.length) prev.callDetails = meta.callDetails
       return
     }
-    edgeMap.set(key, { from, to, kind, source })
+    edgeMap.set(key, {
+      from,
+      to,
+      kind,
+      source,
+      ...(meta?.hasFileCycle ? { hasFileCycle: true } : {}),
+      ...(meta?.callCount ? { callCount: meta.callCount } : {}),
+      ...(meta?.autoLabel ? { autoLabel: meta.autoLabel } : {}),
+      ...(meta?.label ? { label: meta.label } : {}),
+      ...(meta?.refs?.length ? { refs: meta.refs } : {}),
+      ...(meta?.callDetails?.length ? { callDetails: meta.callDetails } : {}),
+    })
   }
 
   if (useSynthesized) {
-    for (const e of archDiagram.edges ?? []) addEdge(e.from, e.to, 'imports', 'inferred')
+    for (const e of archDiagram.edges ?? []) {
+      addEdge(e.from, e.to, 'imports', 'inferred', {
+        hasFileCycle: Boolean(e.hasFileCycle),
+        callCount: e.callCount ?? e.weight ?? 0,
+        autoLabel: e.autoLabel || '',
+        label: e.label || '',
+        refs: e.refs || [],
+      })
+    }
   } else {
     for (const n of nodes) {
       for (const dep of n.dependsOn) addEdge(n.id, dep, 'dependsOn', 'declared')
     }
     const { edges: inferred } = buildFeatureDependencyEdges(rawFeatures, analysis)
-    for (const inf of inferred) addEdge(inf.toId, inf.fromId, 'imports', 'inferred')
+    for (const inf of inferred) {
+      addEdge(inf.toId, inf.fromId, 'imports', 'inferred', {
+        hasFileCycle: Boolean(inf.hasFileCycle),
+        callCount: inf.callCount,
+        autoLabel: inf.autoLabel,
+        refs: inf.refs,
+        callDetails: inf.callDetails,
+      })
+    }
   }
 
-  const edges = [...edgeMap.values()]
+  const edges = resolveArchitectureEdgeMetadata([...edgeMap.values()], featureMap, { locale })
   const directChangedIds = nodes
     .filter((n) => n.diffState === 'added' || n.diffState === 'modified' || n.diffState === 'removed')
     .map((n) => n.id)

@@ -646,6 +646,7 @@
         "kit/skills/lib/visual/render-client-canvas.mjs",
         "kit/skills/lib/visual/render-client-studio.mjs",
         "kit/skills/lib/visual/render.mjs",
+        "kit/skills/lib/visual/geometry.mjs",
         "kit/skills/dev-plan/scripts/doc-plan-brief.mjs",
         "kit/skills/lib/path-intent.mjs"
       ],
@@ -697,7 +698,10 @@
         "scripts/dev/fixtures-doc-graph.mjs",
         "scripts/dev/fixtures-plan-wave-helpers.mjs",
         "scripts/dev/fixtures-visual-debloat-contracts.mjs",
-        "scripts/dev/fixtures-human-confirm-gate.mjs"
+        "scripts/dev/fixtures-human-confirm-gate.mjs",
+        "scripts/dev/fixtures-visual-ten-diagrams.mjs",
+        "scripts/dev/fixtures-visual-studio-ui.mjs",
+        "scripts/dev/fixtures-visual-geometry-scale.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#支柱一三生命周期分离单源适配与波次并行调度",
@@ -994,6 +998,7 @@
         "kit/skills/lib/visual/render-client-canvas.mjs",
         "kit/skills/lib/visual/render-client-studio.mjs",
         "kit/skills/lib/visual/render.mjs",
+        "kit/skills/lib/visual/geometry.mjs",
         "kit/skills/lib/verify-state.mjs",
         "kit/skills/dev-verify-tools/SKILL.md",
         "kit/skills/lib/static-analyzer-git.mjs"
@@ -1002,7 +1007,8 @@
         "仓外 scratch 试制探针并通过 edit-gate 与实跑后沉淀注册 docs/feature-map.json",
         "按变更文件反查复用工具并基于 symbol-index 与 Git 树哈希执行低/中/高风险过时处置",
         "审计僵尸引用、高风险盲区与跨 >=2 PR 临时脚本固化提示并安全清理",
-        "按 (slotKey, moduleTreeHash, symbolHash) 隔离每槽位 cache.json 验证缓存"
+        "按 (slotKey, moduleTreeHash, symbolHash) 隔离每槽位 cache.json 验证缓存",
+        "按需仓外渲染 10 镜头 VisualViewModel v2 离线 Studio，并以 render --verify-geometry 执行纯 Node 7 项确定性几何门禁"
       ],
       "verificationTools": [
         {
@@ -1032,7 +1038,10 @@
         "scripts/dev/fixtures-diagram-deentropy.mjs",
         "scripts/dev/fixtures-multistack-scale.mjs",
         "scripts/dev/fixtures-timeline-mainline.mjs",
-        "scripts/dev/fixtures-visual-debloat-contracts.mjs"
+        "scripts/dev/fixtures-visual-debloat-contracts.mjs",
+        "scripts/dev/fixtures-visual-ten-diagrams.mjs",
+        "scripts/dev/fixtures-visual-studio-ui.mjs",
+        "scripts/dev/fixtures-visual-geometry-scale.mjs"
       ],
       "docAnchors": [
         "docs/TDD.md#7-三层常青文档与工作区安全",

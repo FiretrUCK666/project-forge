@@ -48,7 +48,7 @@ export const VERIFY_TOOLS_COMMAND_SPEC = defineCommandSpec({
   subcommands: SUBCOMMANDS,
   positionalDir: 'auto',
   booleanFlags: [
-    'dry-run', 'draft-only', 'promote', 'apply', 'skip-run', 'check',
+    'dry-run', 'draft-only', 'promote', 'apply', 'skip-run', 'check', 'verify-geometry',
     'changed', 'all', 'stale', 'refresh-baseline', 'allow-medium-fallback', 'confirm', 'prune-zombies', 'prune-scratch',
   ],
   valueFlags: [
@@ -104,6 +104,7 @@ export const VERIFY_TOOLS_COMMAND_SPEC = defineCommandSpec({
     '  --prune-zombies              Remove zombie feature-map refs during clean',
     '  --prune-scratch              Remove closed-task scratch dirs during clean',
     '  --check                      Validate render projection without writing output',
+    '  --verify-geometry            Run pure-Node 7-invariant geometry check on rendered layouts',
     '  --out <path>                 Custom output path for out-of-repo VisualViewModel HTML render',
     '  --telemetry-spans <path>     Optional measured spans JSON path for render metadata',
     '  --json                       Emit machine-readable JSON',

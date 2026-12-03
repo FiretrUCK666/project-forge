@@ -95,23 +95,59 @@ export async function handleRender(opts, roots) {
     renderOutOfRepoArchitectureView,
   } = await import('../../lib/visual/index.mjs')
   const explicitOut = typeof opts.out === 'string' && opts.out.trim() ? opts.out.trim() : null
-  const res = renderOutOfRepoArchitectureView(workRoot, {
+  const wantGeometry = Boolean(opts['verify-geometry'])
+  const rawRes = renderOutOfRepoArchitectureView(workRoot, {
     mainRoot,
     outPath: explicitOut,
     write: !opts.check,
     telemetrySpans: spansChk.spans ?? null,
+    includeLayouts: wantGeometry,
   })
-  if (!res.ok) {
-    emitRenderOut(opts, res, [`[verify-tools render] FAILED: ${res.message}`])
-    return { exitCode: EXIT.FACT, ...res }
+  if (!rawRes.ok) {
+    emitRenderOut(opts, rawRes, [`[verify-tools render] FAILED: ${rawRes.message}`])
+    return { exitCode: EXIT.FACT, ...rawRes }
+  }
+  const { _layouts, ...res } = rawRes
+
+  let geometryCheck = null
+  if (wantGeometry) {
+    const { verifyVisualLayoutGeometry } = await import('../../lib/visual/geometry.mjs')
+    const geo = verifyVisualLayoutGeometry(_layouts)
+    geometryCheck = {
+      ok: geo.ok,
+      diagramsChecked: geo.diagramsChecked,
+      checkedDiagrams: geo.checkedDiagrams,
+      violations: geo.violations,
+    }
+    if (!geo.ok) {
+      const failPayload = {
+        ...res,
+        ok: false,
+        code: 'BLOCKED_VISUAL_GEOMETRY',
+        message: `纯 Node 几何门禁检出 ${geo.violations.length} 项违例（已检 ${geo.diagramsChecked} 图）`,
+        geometryCheck,
+      }
+      const diagLines = [
+        `[verify-tools render --verify-geometry] FAILED (BLOCKED_VISUAL_GEOMETRY): ${geo.violations.length} violations across ${geo.diagramsChecked} diagrams`,
+        ...geo.violations.slice(0, 12).map((v) => `  - [${v.diagramId}] ${v.code} (${v.elementId || v.targetId || ''}): ${v.message}`),
+      ]
+      emitRenderOut(opts, failPayload, diagLines)
+      process.stderr.write(`BLOCKED_VISUAL_GEOMETRY: ${failPayload.message}\n`)
+      return { exitCode: EXIT.FACT, ...failPayload }
+    }
   }
 
   const showUserNotice = !opts.check ? formatShowUserNotice({ stage: 'render', visual: res }) : null
-  const outPayload = showUserNotice ? { ...res, showUserNotice } : res
+  const outPayload = {
+    ...res,
+    ...(geometryCheck ? { geometryCheck } : {}),
+    ...(showUserNotice ? { showUserNotice } : {}),
+  }
+  const geoSuffix = geometryCheck ? `, geometry=OK (${geometryCheck.diagramsChecked} diagrams, 0 violations)` : ''
   emitRenderOut(opts, outPayload, [
     opts.check
-      ? `[verify-tools render --check] OK (VisualViewModel v${res.schemaVersion}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',')})`
-      : `[verify-tools render] ${res.outPath} (${res.bytes} bytes, written=${res.written}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',')})`,
+      ? `[verify-tools render --check] OK (VisualViewModel v${res.schemaVersion}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',')}${geoSuffix})`
+      : `[verify-tools render] ${res.outPath} (${res.bytes} bytes, written=${res.written}, tabs=${(res.activeTabs || []).map((t) => t.id).join(',')}${geoSuffix})`,
   ])
   if (showUserNotice) emitShowUserNotice(showUserNotice, { json: Boolean(opts.json) })
   return { exitCode: EXIT.OK, ...outPayload }

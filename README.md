@@ -78,7 +78,7 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 - **沙箱双环、多会话并发雷达与主干隔离**：有提交历史的仓库严守主干干净——可逆迭代先入 `.worktrees/sandbox-*` 高频试错（内环实证标 `inner: true` 由外环硬拒防偷渡），拍板后 `promote` 按真实 `git diff` 确定性晋升；多独立会话通过 Per-Topic 独立原子锁文件（含 `deadEnds[]` 已证伪死路）与只读 `concurrencyRadar` 写域雷达并行防冲突，跨模块/单向门走 `.worktrees/impl-*` 规划评审并按依赖分波并行。
 - **禁止自审与 6 锁防死循环**：方案评审与代码审查均禁止自己审查自己；第 2 轮起全历史换人，最多 3 轮硬停损，并由同 SHA 防空转、回执绑定等 6 把锁收敛。
 - **复发 2 次下沉成规则**：同一类问题出现第 2 次，不再只靠文档提醒，由 `dev-govern` 自动复盘并下沉为结构约束或静态检查。
-- **老仓无损接入、多托管平台与人握不可逆开关**：保留原有 `README.md`、架构文档、CI 与自有技能，支持 GitHub、多类主流及自建/内网 Git 托管平台（内置 5 套原生 API 协议方言与 10 键能力矩阵）、`generic-git` 与纯本地仓库，并带共享依赖池与低占并行调度。日常操作按**能不能撤回**分档：推自己的分支、开 PR/MR 随时可撤；独立审查全部通过且 CI 绿灯后由通过审查的独立审查者本人直接合入（严禁实施者自合，主调度不代提不代合）；发版、改历史与**弱化门禁**（或声明 `merge-authority: human` 时）必须人点头，永不自动强推。
+- **老仓无损接入、多托管平台与强制人类确认门禁**：保留原有 `README.md`、架构文档、CI 与自有技能，支持 GitHub、多类主流及自建/内网 Git 托管平台（内置 5 套原生 API 协议方言与 10 键能力矩阵）、`generic-git` 与纯本地仓库，并带共享依赖池与低占并行调度。日常操作按**能不能撤回**分档：推自己的分支、开 PR/MR 随时可撤；独立审查全部通过且 CI 绿灯后由通过审查的独立审查者本人直接合入（严禁实施者自合，主调度不代提不代合）；交互式方案拍板（Case 4/5/总控 PRD/`one-way` 经 `authGrant` v2 与动态可点击 `file:///` 简报呈递，退出码 `4` 零绕过）、发版、改历史、清理工作树与**弱化门禁**（或声明 `merge-authority: human` 时）必须人点头，永不自动强推。
 
 ## 流程和日常怎么用
 
@@ -146,8 +146,8 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 | --- | --- | --- |
 | **L1 入口契约** | `AGENTS.md` | 每次会话自动读的薄契约：意图路由、命令、协作与联动表（建议 `< 24KB`，上限 `30KB`） |
 | **L2 系统架构** | `docs/TDD.md` | 模块边界、主流程图表与关键不变量，静态检查校对真实路径 |
-| **L3 机读索引与仓外只读视图** | `docs/feature-map.json` + 仓外只读 `VisualViewModel v1` | `v1/v2` 分层域拓扑与验证工具注册表，按需投影至仓外单文件离线 HTML（2+1 真实数据视图、`< 180 KB`、`file://` 可读与 i18n，绝不入库污染工作树） |
-| **规划、活简报与归档** | `docs/{prd,specs,todo}/` → `docs/archive/` | 冻结 `C1..Cn` 验收标准，Case 3/4 规划同步在仓外投影模块化 Living Visual Brief（全链路单源刷新与 5 里程碑 `[SHOW USER]` 提醒、双通道正交四态、3-dot PR 差分、`?from=` 父子简报串跳、宿主中立原型增删与 Critique 自动刷新），提 PR 前 `git mv` 成对归档 |
+| **L3 机读索引与仓外只读视图** | `docs/feature-map.json` + 仓外只读 `VisualViewModel v2` | `v1/v2` 分层域拓扑与验证工具注册表，按需投影至仓外单文件离线双语 Spatial Studio HTML（10 镜头跨语言证据自适应图 + Git 热点树，含多平台 CI 流水线清单与多阶段容器构建流、无图简报 `< 180 KB` / 全 10 镜头 `< 320 KB`、`file://` 离线可读，`render --verify-geometry` 提供纯 Node 7 项确定性几何门禁，绝不入库污染工作树） |
+| **规划、活简报与归档** | `docs/{prd,specs,todo}/` → `docs/archive/` | 冻结 `C1..Cn` 验收标准与强制人工确认门禁（`EXIT.HUMAN = 4`、`authGrant` v2 与防漂移指纹）；Case 3/4 规划同步在仓外投影 10 镜头 Living Visual Brief（全链路单源刷新与 5 里程碑 `[SHOW USER]` 提醒、Git 机器真相四态差分、围栏免疫抽取、3-dot PR 差分、`?from=` 父子简报串跳、宿主中立沙盒原型对比与 Critique 自动刷新），提 PR 前 `git mv` 成对归档 |
 
 ## 八个本地研发技能
 
@@ -168,7 +168,7 @@ PF_UPDATE_SOURCE="https://github.com/<owner>/project-forge"
 | 技能 | 它是干什么的 | 怎么接入和回流主链 | 你平时直接对 AI 说什么原话 |
 | --- | --- | --- | --- |
 | **`dev-govern`** | 只读审计安全、死代码、测试质量与长青文档同步，巡检工作树并复盘下沉高频规则 | 随时巡检或接入 `dev-flow finalize`；发现问题可生成规划单回流 `dev-plan`，或把高频规则直接沉成静态检查 | 「做一次全仓代码体检」/「更新长青文档和架构文档」 |
-| **`dev-verify-tools`** | 维护 `docs/feature-map.json`，在仓外 `scratch/` 试制验证脚本，按符号和树哈希自动判旧 | 沉淀好的验证工具直接给 `dev-flow` 实证与 `dev-review` 复核调用，消除每次手工重测 | 「查一下这次改动对应哪些验证脚本，缺的话补一个」 |
+| **`dev-verify-tools`** | 维护 `docs/feature-map.json`，在仓外 `scratch/` 试制验证脚本、按符号和树哈希自动判旧，并支持 `render --verify-geometry` 仓外 10 镜头渲染与纯 Node 7 项几何门禁 | 沉淀好的验证工具直接给 `dev-flow` 实证与 `dev-review` 复核调用，消除每次手工重测 | 「查一下这次改动对应哪些验证脚本，缺的话补一个」 |
 | **`dev-iterate`** | 对比功能地图与历史信号找测试盲区、生成原生测试并发运行（只写测试不改业务码） | 抓到真故障先最小复现，再带着复现命令和证据自动建单回流 `dev-plan` → `dev-flow` 修复 | 「给权限模块补一批回归测试，顺便排查测试盲区」 |
 
 ## 支持的语言

@@ -54,9 +54,9 @@ metadata:
 | 阶段 / 场景 | 负责技能与核心机制 | 权威协作判据（按标题名直达） |
 | --- | --- | --- |
 | **1. 需求侦察与判身份** | `dev-explore` 只读跑 `doc-locate.mjs` / `repo-map.mjs`（弹性探索：收敛直跑，高广度/不确定派并行只读 `explore` 短回执收口）；`flow.mjs inspect` / `intake` 判五态与业务分诊 | `references/collaboration.md`「一、先判角色」 |
-| **2–3. 澄清、设计与 Critique** | `dev-plan` 联查多链接并**多轮互动澄清至无待拍板项**（按需刷新仓外 Living Visual Brief，支持外部调研但仓内路径/符号/命令必本地验真）；Case 3 Todo 自检直通，Case 4 经独立 Critique 与 `approve` | `references/collaboration.md`「二、五档开工分流」 |
+| **2–3. 澄清、设计与 Critique** | `dev-plan` 联查多链接并**多轮互动澄清至无待拍板项**（按需刷新仓外 10 镜头双语 Spatial Studio 活简报，支持外部调研但仓内路径/符号/命令必本地验真）；Case 3 Todo 自检直通，Case 4/5/总控 PRD 经独立 Critique、`approve` 与强制人工确认硬门禁（`EXIT.HUMAN = 4`） | `references/collaboration.md`「二、五档开工分流」 |
 | **4. 隔离实现、编辑门禁与提审** | 主会话无论有无远端一律**只调度与验收、不改源码、不代提不代合 PR**；`dev-flow`（`flow.mjs next`、`parallelDispatch`）派隔离 `impl` 位（非 `Case 1` 写改一律建 Worktree），改前/后过 `dev-edit`（`edit-gate.mjs`），实施者完成 `claim`/`finalize`/`verify`/`submit` | `references/collaboration.md`「三、三档隔离」「四、认领、PR 前文档同步」 |
-| **5–7. 评审、工具与迭代** | `dev-review` 先过 `intake` 与 `--untrusted-scan`，先跑 `dev-verify-tools` 与 `check-empirical`/`check-fault` 再解锁 `--include-diff`（Round 2+ 全历史换人与六锁收敛）；盲区补测与压测走 `dev-iterate`（`run` 默认不自动建单、`cycle` 默认 `--escalate` 建单转正流） | `references/collaboration.md`「五、收到别人的 Issue」「六、审别人提进来的 PR」「七、审查循环：怎么才会停」 |
+| **5–7. 评审、工具与迭代** | `dev-review` 先过 `intake` 与 `--untrusted-scan`，先跑 `dev-verify-tools`（含仓外 10 镜头渲染与纯 Node 7 项几何门禁）与 `check-empirical`/`check-fault` 再解锁 `--include-diff`（Round 2+ 全历史换人与六锁收敛）；盲区补测与压测走 `dev-iterate`（`run` 默认不自动建单、`cycle` 默认 `--escalate` 建单转正流） | `references/collaboration.md`「五、收到别人的 Issue」「六、审别人提进来的 PR」「七、审查循环：怎么才会停」 |
 | **8. 合入、清理与复盘** | 独立审查 PASS 且 CI 绿灯后由通过审查的**独立审查者本人**执行 `flow.mjs merge --agent <reviewerId>`（严禁实施者自合，主调度不代提不代合，弱化门禁必问人），问人确认后清理；`dev-govern` 经 `audit`/`reconcile`/`retro` 读 `signals.jsonl` 下沉门禁 | `references/collaboration.md`「八、谁能合」「九、合并：收尾七步」 |
 
 ## 能力矩阵与默认范围

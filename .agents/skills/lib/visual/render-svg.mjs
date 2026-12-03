@@ -274,7 +274,7 @@ export function compactDiagramForPayload(kind, d) {
     return { ...base, totalMs: d.totalMs || 0, ticks: (d.ticks || []).map((tk) => ({ l: tk.label, x: rInt(tk.x) })), nodes: (d.nodes || []).map((n) => ({ id: n.id, t: mlVal(n.titleLines, n.label), ...(n.startMs ? { st: n.startMs } : {}), en: n.endMs || 0, lx: rInt(n.labelX), y: rInt(n.y), bx: rInt(n.barX), bw: rInt(n.barW), h: rInt(n.h), ms: n.durationMs })) }
   }
   if (kind === 'churn-hotspots') {
-    return { ...base, maxChurn: d.maxChurn || 0, totalFiles: d.totalFiles || 0, nodes: (d.nodes || []).map((n) => ({ id: n.id, t: n.label, dm: n.domain, ch: n.churn, loc: n.lineCount, fi: n.fanIn, fo: n.fanOut, ...(n.isCycleMember ? { cyc: 1 } : {}), sc: n.score, pct: n.pct, lx: rInt(n.labelX), y: rInt(n.y), bx: rInt(n.barX), bw: rInt(n.barW), h: rInt(n.h) })) }
+    return { ...base, maxChurn: d.maxChurn || 0, totalFiles: d.totalFiles || 0, nodes: (d.nodes || []).map((n) => ({ id: n.id, t: mlVal(n.titleLines, n.label), dm: n.domain, ch: n.churn, loc: n.lineCount, fi: n.fanIn, fo: n.fanOut, ...(n.isCycleMember ? { cyc: 1 } : {}), sc: n.score, pct: n.pct, lx: rInt(n.labelX), y: rInt(n.y), bx: rInt(n.barX), bw: rInt(n.barW), h: rInt(n.h) })) }
   }
   return null
 }
@@ -539,9 +539,9 @@ export function buildClientSvgBuildersScript({ lazyTabIds = null, hasWaterfall =
   if (needSvg('churn-hotspots') && hasChurn) {
     builders.push(`function buildChurnSvg(d) {
   const ns = '<g class="svg-nodes-layer">' + (d.nodes || []).map((n) => {
-    const rl = n.cyc || n.pct >= 65 ? 'external' : (n.pct >= 30 ? 'data' : 'service'), my = Math.round(n.y + n.h / 2) + 4;
+    const rl = n.cyc || n.pct >= 65 ? 'external' : (n.pct >= 30 ? 'data' : 'service'), tl = toLines(n.t), my = Math.round(n.y + n.h / 2) + 4, ty = Math.round(n.y + (n.h - (tl.length - 1) * 15) / 2 + 4);
     const stat = n.ch + ' ' + I18N.commitsLbl + ' · ' + n.loc + 'L · ' + n.fi + '/' + n.fo + (n.cyc ? ' · ' + I18N.churnCycleBadge : '');
-    return openNodeG(n.id, n.t, stat, ' is-axis-locked', rl, '') + svgText(n.lx, my, 'svg-node-id', n.t) + svgRect(n.bx, n.y + 6, n.bw, Math.max(14, n.h - 12), 5, 'svg-wf-bar') + svgText(n.bx + n.bw + 8, my, 'svg-node-meta', stat) + '</g>';
+    return openNodeG(n.id, joinLines(tl), stat, ' is-axis-locked', rl, '') + svgMultiText(n.lx, ty, 'svg-node-id', tl, 15) + svgRect(n.bx, n.y + 6, n.bw, Math.max(14, n.h - 12), 5, 'svg-wf-bar') + svgText(n.bx + n.bw + 8, my, 'svg-node-meta', stat) + '</g>';
   }).join('') + '</g>';
   return wrapSvg('churn-hotspots', d.w, d.h, ns, 'churn-hotspots');
 }`)

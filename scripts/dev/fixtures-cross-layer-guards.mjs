@@ -22,7 +22,7 @@ import {
 } from './preflight-kernel-parity.mjs'
 
 export function registerCrossLayerGuardsCases(cases) {
-  cases.push(['跨层去重、visual-* <=5 模块、docs/TDD.md <35KB 与 compose-agents 预警常量校验', async () => {
+  cases.push(['跨层去重、visual 隔离目录、docs/TDD.md 结构完整性与 compose-agents 预警常量校验', async () => {
     const countL = (rel) => readFileSync(join(SKILL_ROOT, rel), 'utf8').split('\n').length
     const platformL = countL('scripts/lib/platform/index.mjs')
     const wsL = countL('scripts/lib/survey-workspace.mjs')
@@ -47,8 +47,11 @@ export function registerCrossLayerGuardsCases(cases) {
       if (vl > 800) return `kit/skills/lib/visual/${vf} 行数超 800L 硬上限：${vl}`
     }
 
-    const tddBytes = Buffer.byteLength(readFileSync(join(SKILL_ROOT, 'docs', 'TDD.md'), 'utf8'), 'utf8')
-    if (tddBytes >= 35 * 1024) return `docs/TDD.md 超出 35KB 瘦身目标：${tddBytes}B`
+    // 经用户显式授权移除历史 35KB 字节硬锁：大型仓库 TDD 应按结构完整性而非固定字节上限门禁（保留单行文字墙与锚点校验）
+    const tddText = readFileSync(join(SKILL_ROOT, 'docs', 'TDD.md'), 'utf8')
+    if (!tddText.trim() || !tddText.includes('## 目录') || !/\barch-rules\s*:/.test(tddText) || !tddText.includes('Feature Map')) {
+      return 'docs/TDD.md 缺失核心结构章节（目录 / arch-rules / Feature Map）'
+    }
 
     const composeSrc = readFileSync(join(SKILL_ROOT, 'scripts', 'compose-agents.mjs'), 'utf8')
     if (/\b22528\b/.test(composeSrc) || !composeSrc.includes('AGENTS_MANAGED_WARN_BYTES')) {

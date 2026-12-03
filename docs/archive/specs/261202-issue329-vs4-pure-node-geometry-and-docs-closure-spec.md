@@ -1,21 +1,21 @@
 ---
 kind: spec
 title: VS-4 纯 Node 确定性几何门禁、多生态压测与全量文档套件收口
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
-issue: null
+issue: 329
 pr: null
 branch: feat/vs4-pure-node-geometry-and-docs-closure
 owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=50b389a08f4f, summary=R4复审通过：纯Node7项几何门禁、多生态/500节点压测、文档套件收口与C8盲测解耦边界完整，0 Must Fix)"
-related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
-related_todo: ../todo/261202-vs4-pure-node-geometry-and-docs-closure-todo.md
+related_prd: ../../prd/261202-visual-studio-and-human-confirm-gate-prd.md
+related_todo: ../todo/261202-issue329-vs4-pure-node-geometry-and-docs-closure-todo.md
 high_risk_paths: [kit/, AGENTS.md, SKILL.md, scripts/dev/preflight.mjs]
 task_id: vs4-pure-node-geometry-and-docs-closure
 scope_files: [kit/skills/lib/visual/geometry.mjs, kit/skills/lib/visual/index.mjs, kit/skills/dev-verify-tools/scripts/verify-tools.mjs, kit/skills/dev-verify-tools/scripts/verify-tools-render.mjs, kit/skills/dev-verify-tools/SKILL.md, scripts/dev/fixtures-visual-geometry-scale.mjs, scripts/dev/fixtures.mjs, docs/feature-map.json, docs/TDD.md, AGENTS.md, SKILL.md, README.md, README.en.md]
@@ -28,13 +28,13 @@ depends_on: [vs1-human-confirm-gate-and-lazy-boundary, vs2-ten-diagram-extractor
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（纯 Node 7 项几何门禁、`--verify-geometry` CLI 契约、多语言/零清单/500 节点大仓压测与全仓文档/套件/真包 E2E 收口；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
-| 分支 / Issue / PR | `feat/vs4-pure-node-geometry-and-docs-closure` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/vs4-pure-node-geometry-and-docs-closure` / #329 / 未关联 |
 | 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（前置依赖 VS-1、VS-2、VS-3，认领总控 PRD `C7` 与 `C8` 支线 E2E 前置验真） |
-| 关联 PRD / Todo | `../prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `../todo/261202-vs4-pure-node-geometry-and-docs-closure-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/archive/todo/261202-issue329-vs4-pure-node-geometry-and-docs-closure-todo.md` |
 
 - **变更一句话**：落地零 Chrome CDP 的纯 Node 7 项确定性几何门禁 `kit/skills/lib/visual/geometry.mjs (new)` 并暴露 `verify-tools.mjs render --verify-geometry`，补齐跨语言、无 `feature-map` 小仓与 500 节点大仓双向压测，全量对齐 `docs/feature-map.json`、`AGENTS.md`、双语 `README`、`SKILL.md`、套件镜像、`0ms` 冷启动基准与分支 `git archive` 真包 E2E。
 
@@ -139,9 +139,9 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: 纯 Node 7 项确定性几何门禁落地（对应总控 PRD `C7`）：`kit/skills/lib/visual/geometry.mjs (new)`（`< 500L`、零浏览器依赖）准确检测全部 7 项违例（`NODE_OVERLAP`/`OUT_OF_BOUNDS`/`EDGE_CROSSES_BOX`/`EMPTY_ACTIVE_DIAGRAM`/`LABEL_OVERLAP_BOX`/`TEXT_OVERFLOW_BOX`/`TEXT_TRUNCATED`），`verify-tools.mjs render --verify-geometry` 通过 `preflight-command-spec.mjs` 全检且对本仓全 10 图输出 0 违例。
-- [ ] C2: 跨语言、零清单与 500 节点大仓双向压测全绿（对应总控 PRD `C7`）：`scripts/dev/fixtures-visual-geometry-scale.mjs (new)` 通过 7 项几何正反用例、8 生态跨语言全 10 镜头激活、零 `docs/feature-map.json` 小仓首屏非空与 500 节点大仓有界裁剪压测（HTML `< 320 KB` 且 0 几何违例）。
-- [ ] C3: 全仓文档、功能地图、套件同步、0ms 基准与分支真包 E2E 收口（对应总控 PRD `C7` 与 `C8` 前置条件）：`docs/feature-map.json` 零僵尸零盲区、`docs/TDD.md`/`AGENTS.md`/`SKILL.md`/`README.md`/`README.en.md` 全对齐，运行 `equip.mjs . --check`、`compose-agents.mjs . --check`、`sync-toc.mjs --check`、`preflight.mjs`、`gap-coverage.mjs`、`fixtures.mjs`、`bench.mjs`（核心 CLI 冷启动 `0ms` 回归）、`review.mjs .`（0 缺项）、`govern-audit.mjs audit .`、`verify-injections.mjs --jobs 4`、`eval-routing-refusal.mjs`、`e2e-zip-harness.mjs` 与 `git archive` 真包 `preflight --package` 全绿，具备全切片合入后执行总控 PRD `C8` Round 5 三仓端到端盲测的全部前置条件。
+- [x] C1: 纯 Node 7 项确定性几何门禁落地（对应总控 PRD `C7`）：`kit/skills/lib/visual/geometry.mjs (new)`（`< 500L`、零浏览器依赖）准确检测全部 7 项违例（`NODE_OVERLAP`/`OUT_OF_BOUNDS`/`EDGE_CROSSES_BOX`/`EMPTY_ACTIVE_DIAGRAM`/`LABEL_OVERLAP_BOX`/`TEXT_OVERFLOW_BOX`/`TEXT_TRUNCATED`），`verify-tools.mjs render --verify-geometry` 通过 `preflight-command-spec.mjs` 全检且对本仓全 10 图输出 0 违例。
+- [x] C2: 跨语言、零清单与 500 节点大仓双向压测全绿（对应总控 PRD `C7`）：`scripts/dev/fixtures-visual-geometry-scale.mjs (new)` 通过 7 项几何正反用例、8 生态跨语言全 10 镜头激活、零 `docs/feature-map.json` 小仓首屏非空与 500 节点大仓有界裁剪压测（HTML `< 320 KB` 且 0 几何违例）。
+- [x] C3: 全仓文档、功能地图、套件同步、0ms 基准与分支真包 E2E 收口（对应总控 PRD `C7` 与 `C8` 前置条件）：`docs/feature-map.json` 零僵尸零盲区、`docs/TDD.md`/`AGENTS.md`/`SKILL.md`/`README.md`/`README.en.md` 全对齐，运行 `equip.mjs . --check`、`compose-agents.mjs . --check`、`sync-toc.mjs --check`、`preflight.mjs`、`gap-coverage.mjs`、`fixtures.mjs`、`bench.mjs`（核心 CLI 冷启动 `0ms` 回归）、`review.mjs .`（0 缺项）、`govern-audit.mjs audit .`、`verify-injections.mjs --jobs 4`、`eval-routing-refusal.mjs`、`e2e-zip-harness.mjs` 与 `git archive` 真包 `preflight --package` 全绿，具备全切片合入后执行总控 PRD `C8` Round 5 三仓端到端盲测的全部前置条件。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -158,6 +158,11 @@ flowchart LR
 
 > 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
 
-- **实际落地摘要**：待实现后填写。
-- **与草案的差异**：待实现后填写。
-- **关联同步文件**：待实现后填写。
+- **实际落地摘要**：
+  1. 新增纯 Node 7 项确定性几何门禁 `kit/skills/lib/visual/geometry.mjs`（423L，零浏览器依赖，单源复用 `router.mjs:measureTextPx` 与 `markdown-scan.mjs:displayWidth`，覆盖全 10 镜头 + 多链 `sequence` + `churn-hotspots`），经 `visual/index.mjs` 重导出并在 `verify-tools.mjs`（765L）、`verify-tools-render.mjs`、`exit-codes.mjs`（登记 `BLOCKED_VISUAL_GEOMETRY` 归 `EXIT.FACT`）与 `kit/skills/dev-verify-tools/SKILL.md` 接入按需懒加载 `--verify-geometry`（默认生产渲染零额外开销）。
+  2. 新增 `scripts/dev/fixtures-visual-geometry-scale.mjs`（5 组双向断言）：覆盖 7 类几何违例正反检测、8 生态跨语言全 10 镜头激活、零 `docs/feature-map.json` 小仓零配置与 `blueprint` 优先、500 节点合成大仓压测（HTML `< 320 KB`、0 几何违例、`truncated/coverage` 诚实标注）及本仓真实 CLI `--verify-geometry` 实证。
+  3. 同步更新 `docs/feature-map.json`（全量补齐 19 个 `kit/skills/lib/visual/*.mjs` 模块，0 僵尸 / 0 盲区 / 0 断锚）、`docs/TDD.md`、`SKILL.md`（13,127 B `<= 13,824 B`）、`README.md` / `README.en.md`（`sync-toc --check` 与 `checkPlatformLock` 零禁词全过）、`AGENTS.md`（19,421 B `<= 19,500 B`）及 `.agents/skills/` 字节一致镜像。
+- **与草案的差异**：
+  1. **用户本轮显式拍板授权移除 `docs/TDD.md` 35KB 字节上限锁**：经用户明确指令「TDD不应该有门禁锁住它的字节数，因为大型项目远远超过 35 KB」，在 `scripts/dev/fixtures-cross-layer-guards.mjs` 精准移除旧 `tddBytes >= 35 * 1024` 字节硬锁，改为 `docs/TDD.md` 结构完整性断言（目录 / `arch-rules` / `Feature Map`），同时完整保留 `fixtures-doc-contract-parity.mjs` 的 `<= 2,500 B` 单行文字墙检查、`verify-tools audit` 零断锚与 `AGENTS.md <= 30KB` 预算门禁。
+  2. **几何实测驱动的两处根因修复（未放宽门禁）**：① 本仓实跑 `--verify-geometry` 捕获 `churn-hotspots` 长文件路径超 360px 溢框，根治于 `kit/skills/lib/visual/layout-charts.mjs`（`wrapVisualText` 折行 + 动态行高）与 `kit/skills/lib/visual/render-svg.mjs`（`buildChurnSvg` 多行渲染）；② 500 节点大仓压测暴露 `kit/skills/lib/visual/viewmodel.mjs` 未透传 `archDiagram.truncated`，补齐 `buildDependencyGraphView` 有界截断消费与 `truncated`/`totalNodes`/`coverage` 诚实标注。
+- **关联同步文件**：`.agents/skills/`（经 `node scripts/equip.mjs .` 全量同步）、`kit/skills/lib/exit-codes.mjs`、`kit/skills/lib/visual/{geometry,index,layout-charts,render-svg,viewmodel}.mjs`、`kit/skills/dev-verify-tools/{SKILL.md,scripts/verify-tools.mjs,scripts/verify-tools-render.mjs}`、`scripts/dev/{fixtures-visual-geometry-scale,fixtures-cross-layer-guards}.mjs`、`docs/{feature-map.json,TDD.md}`、`SKILL.md`、`README.md`、`README.en.md`。

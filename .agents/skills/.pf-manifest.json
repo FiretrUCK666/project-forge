@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "mode": "vendored",
   "runtimeVersion": "7.0.0",
-  "runtimeSha256": "0e60bf3dafb323596e88544fe80ea095bb6b08d359bafc7ad5661d58554dbe9c",
+  "runtimeSha256": "ab2341d8671e3fca01b95a1da3dba21b6017a72c3d45b9a30145ebc66233a5c0",
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-03T00:23:20.524Z",
+  "installedAt": "2026-12-03T00:57:35.367Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "aff64f39bcbbbbcb3097bd9eb0edc60af20d05a9f5028f77682feaca83cfc088"
@@ -622,16 +622,16 @@
       "sha256": "20fdccdc1fb46ec6c757a23dfea7e7e82f96c7350557928cdca3ecfb5d2bbe38"
     },
     "lib/visual/render-client-studio.mjs": {
-      "sha256": "5fbbe9daae936b8d107906331a4f1e4c4682fa42d4059853c48218e254925728"
+      "sha256": "fe9be79e081c95f83a68a84fdb878ca26071990f2b29d77eb9231f651ec84e30"
     },
     "lib/visual/render-styles.mjs": {
-      "sha256": "1db272926ca0c9798d100cb14c224a352bd3c38d867f5eb71029214e930c402a"
+      "sha256": "a4bca539996351622c8964616bc8595b13a59c02b07d2da18e34fa60b62db901"
     },
     "lib/visual/render-svg.mjs": {
-      "sha256": "386b6d46b0dd86bfecdec9967091806d66b1883df414e08cc7ec8fdfad6b5dbd"
+      "sha256": "587ae3bd6c6b2b2cade1a4670294700553c83ef45732c5e0a46f636e158cc892"
     },
     "lib/visual/render.mjs": {
-      "sha256": "8034b8c7dbf485ee405d3efe502e075ac21e46d836fa036c18fec78cb2a9ebd7"
+      "sha256": "f10ffaa43548dfa7e37cea5e7066a04e5b216c103cf20d70dbf759d225e44578"
     },
     "lib/visual/router.mjs": {
       "sha256": "117755e3b239a8d65e57a48f2e4c4ea0ff498d55a7e4f1bafc6f297571cdc46e"

@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { Script } from 'node:vm'
+import { createContext, Script } from 'node:vm'
 
 import { buildVisualViewModel, renderVisualViewModelHtml } from '../../kit/skills/lib/visual/index.mjs'
 import { FORBIDDEN_PLATFORM_RE } from '../lib/protocol.mjs'
@@ -38,6 +38,46 @@ function assertAllScriptsValid(htmlText, label) {
   if (jsonCount === 0) return `${label} 缺少 application/json 数据块`
   if (jsCount === 0) return `${label} 缺少可执行客户端 <script>`
   return null
+}
+
+function runClientStudioProbe(htmlText) {
+  const vmMatch = /<script[^>]*id="pf-viewmodel"[^>]*>([\s\S]*?)<\/script>/i.exec(htmlText)
+  const blocks = [...String(htmlText || '').matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)]
+  const jsBlock = blocks.find((m) => !/type=["']application\/json["']/i.test(m[0]))?.[1] || ''
+  const vmText = vmMatch ? vmMatch[1] : '{}'
+  const makeEl = (id = '', textContent = '') => ({
+    id, textContent, innerHTML: '', value: '', hidden: false, disabled: false, dataset: {},
+    style: {}, classList: { toggle() {}, contains() { return false }, add() {}, remove() {} },
+    getAttribute() { return '' }, setAttribute() {}, removeAttribute() {},
+    addEventListener() {}, querySelector() { return null }, querySelectorAll() { return [] },
+    closest() { return null }, getBoundingClientRect() { return { left: 0, top: 0, width: 1200, height: 800, bottom: 80 } },
+    focus() {}, select() {}, scrollIntoView() {},
+  })
+  const vmEl = makeEl('pf-viewmodel', vmText)
+  const doc = {
+    documentElement: makeEl('html'), body: makeEl('body'),
+    getElementById: (id) => (id === 'pf-viewmodel' ? vmEl : null),
+    querySelector: () => null, querySelectorAll: () => [],
+    createElement: (t) => makeEl(t), createElementNS: (_ns, t) => makeEl(t),
+    addEventListener() {}, getSelection: () => ({ toString: () => '' }),
+  }
+  const win = {
+    document: doc, innerWidth: 1440, innerHeight: 900,
+    location: { hash: '', search: '' }, history: { pushState() {}, replaceState() {} },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: {}, matchMedia: () => ({ matches: false }),
+    addEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+    setTimeout: () => 0, clearTimeout() {}, getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    URL: { createObjectURL: () => '', revokeObjectURL() {} },
+  }
+  const instrumented = jsBlock.replace(/\}\)\(\);\s*$/, ';globalThis.__PF_PROBE__={S,DM,I18N,getInspectorSpec,getEdgeInspectorSpec,buildDiagramContext};})();')
+  const ctx = createContext({
+    window: win, document: doc, localStorage: win.localStorage, navigator: win.navigator,
+    location: win.location, history: win.history, setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+    URLSearchParams, URL: win.URL, console, Math, Number, String, Array, Object, Set, Map, JSON, RegExp, Date, Boolean,
+  })
+  new Script(instrumented).runInContext(ctx)
+  return ctx.__PF_PROBE__
 }
 
 function makeRichTenDiagramFixture({ locale = 'zh-CN', injectHostPath = '', injectXss = '' } = {}) {
@@ -558,11 +598,51 @@ export function registerVisualStudioUiCases(cases) {
       return 'zh-CN Spatial Studio 缺少中文双语角标或核心顶栏文案'
     }
 
+    // MF-2 + MF-3 运行时实证：在 node:vm 沙盒中实跑渲染出的客户端脚本，校验次入口链边检视与双语 Inspector 纯度
+    const probeZh = runClientStudioProbe(outZh.html)
+    if (!probeZh || probeZh.I18N?.dockRoute !== '路径探测') {
+      return `MF-3 回归：zh-CN 客户端 I18N 缺少 dockRoute：${JSON.stringify(probeZh?.I18N?.dockRoute)}`
+    }
+    probeZh.S.seqIdx = 0
+    const seqEdge0 = probeZh.getEdgeInspectorSpec('sequence', 'src/entry/gateway.mjs', 'src/auth/service.mjs')
+    if (seqEdge0?.title !== 'verifyToken()') {
+      return `MF-2 回归：sequence 主入口链(seqIdx=0)边检视未命中 verifyToken()：${JSON.stringify(seqEdge0)}`
+    }
+    probeZh.S.seqIdx = 1
+    const seqEdge1 = probeZh.getEdgeInspectorSpec('sequence', 'src/cli/run.mjs', 'src/core/engine.mjs')
+    if (seqEdge1?.title !== 'runEngine()') {
+      return `MF-2 回归：sequence 切换次入口链(seqIdx=1)后边检视未命中 runEngine()：${JSON.stringify(seqEdge1)}`
+    }
+    const zhTabs = ['architecture', 'workflow', 'tree', 'erd', 'class', 'sequence', 'lifecycle', 'dataflow', 'timeline', 'waterfall', 'churn-hotspots']
+    const bannedZhInspWords = ['Path (R)', 'Global View', 'Participant', 'Milestone', 'Hotspot', 'shown', 'total', 'Stage ', 'hops', 'start', 'dur', 'end', 'items', 'base', 'sub', 'Span', 'Flow', 'Tag', 'fanIn', 'fanOut', 'LOC', 'ERD']
+    for (const tab of zhTabs) {
+      const firstId = tab === 'architecture'
+        ? probeZh.DM.tree?.nodes?.[0]?.id
+        : (tab === 'sequence' ? probeZh.DM.diagrams?.sequence?.chains?.[0]?.nodes?.[0]?.id : probeZh.DM.diagrams?.[tab]?.nodes?.[0]?.id)
+      probeZh.S.seqIdx = 0
+      const sp = firstId ? probeZh.getInspectorSpec(tab, firstId) : null
+      if (!sp) return `MF-3 回归：zh-CN 镜头 ${tab} 节点 ${firstId} Inspector 返回空`
+      const texts = [sp.pill, sp.uT, sp.dT, sp.aT, ...(sp.metrics || []).map((m) => String(m[1])), probeZh.buildDiagramContext(tab, '', 'boundary', '')]
+      for (const txt of texts) {
+        for (const bad of bannedZhInspWords) {
+          if (String(txt) === bad || (bad.endsWith(' ') && String(txt).startsWith(bad))) {
+            return `MF-3 回归：zh-CN 镜头 ${tab} Inspector 残留硬编码英文「${bad}」（实得「${txt}」）`
+          }
+        }
+      }
+    }
+
     // 英文模式全量双语验证（零中文 UI 残留）
     const vmEn = makeRichTenDiagramFixture({ locale: 'en' })
     const outEn = renderVisualViewModelHtml(vmEn)
     const parseErrEn = assertAllScriptsValid(outEn.html, 'studio-en')
     if (parseErrEn) return parseErrEn
+    const probeEn = runClientStudioProbe(outEn.html)
+    const enSeqSp = probeEn.getInspectorSpec('sequence', probeEn.DM.diagrams?.sequence?.chains?.[0]?.nodes?.[0]?.id)
+    const enGlobalCtx = probeEn.buildDiagramContext('architecture', '', 'boundary', '')
+    if (enSeqSp?.pill !== 'Participant' || !enGlobalCtx.includes('Global View') || probeEn.I18N?.inspRouteBtn !== 'Path (R)') {
+      return `MF-3 回归：en Inspector 英文词条异常：pill=${enSeqSp?.pill}, ctx=${enGlobalCtx}`
+    }
     for (const enTok of ['Change Blueprint', 'Architecture Canvas', 'Prototypes', 'Ask AI', '· E', 'Changed Modules', 'Compare Side-by-Side']) {
       if (!outEn.html.includes(enTok)) {
         return `en Spatial Studio 缺少英文双语界面文案：${enTok}`
@@ -576,7 +656,7 @@ export function registerVisualStudioUiCases(cases) {
       }
     }
 
-    // 检查全部 9 个 VS-3 视觉模块存在、<=750L、零 FORBIDDEN_PLATFORM_RE
+    // 检查全部 9 个 VS-3 视觉模块存在、<=650L、零 FORBIDDEN_PLATFORM_RE
     const visualModules = [
       'router.mjs', 'layout-diagrams.mjs', 'layout-charts.mjs', 'layout.mjs',
       'render-svg.mjs', 'render-styles.mjs', 'render-client-canvas.mjs', 'render-client-studio.mjs', 'render.mjs',
@@ -586,7 +666,7 @@ export function registerVisualStudioUiCases(cases) {
       if (!existsSync(abs)) return `缺少 VS-3 模块：kit/skills/lib/visual/${mod}`
       const txt = readFileSync(abs, 'utf8')
       const lines = txt.replace(/\r\n/g, '\n').split('\n').length
-      if (lines > 750) return `kit/skills/lib/visual/${mod} 超 750 行红线（实测 ${lines}L）`
+      if (lines > 650) return `kit/skills/lib/visual/${mod} 超 650 行规格上限（实测 ${lines}L）`
       const hit = FORBIDDEN_PLATFORM_RE.exec(txt)
       if (hit) return `kit/skills/lib/visual/${mod} 触犯 checkPlatformLock 禁词：${hit[0]}`
     }
@@ -594,10 +674,12 @@ export function registerVisualStudioUiCases(cases) {
     return true
   }])
 
-  cases.push(['[VS3-C3-SecurityAndBudget] 安全红线（零宿主路径/XSS/协议白名单/沙盒/512KB/?from=白名单）与分层体积预算（<180KB/<320KB）', async () => {
-    const home = homedir().replace(/\\/g, '/')
+  cases.push(['[VS3-C3-SecurityAndBudget] 安全红线（零宿主路径含Win双反斜杠/XSS/协议白名单/沙盒/512KB/?from=白名单）与分层体积预算（<180KB/<320KB）', async () => {
+    const homeNative = homedir()
+    const homeFwd = homeNative.replace(/\\/g, '/')
+    const homeJsonEsc = homeNative.replace(/\\/g, '\\\\')
     const xssPayload = '<script>alert("vs3-xss")</script>'
-    const vmRich = makeRichTenDiagramFixture({ locale: 'zh-CN', injectHostPath: `${home}/secret-project/file.mjs`, injectXss: xssPayload })
+    const vmRich = makeRichTenDiagramFixture({ locale: 'zh-CN', injectHostPath: `${homeNative}\\secret\\a.mjs ${homeFwd}/secret-project/file.mjs`, injectXss: xssPayload })
     const outRich = renderVisualViewModelHtml(vmRich)
 
     // 1. 全 10 镜头 Studio 体积 < 320 KB
@@ -605,7 +687,7 @@ export function registerVisualStudioUiCases(cases) {
       return `全 10 镜头 Studio HTML 超出 320 KB 分层预算：${outRich.bytes} B`
     }
 
-    // 2. 纯简报（无多图激活）体积 < 180 KB
+    // 2. 纯简报（无多图激活）体积 < 180 KB 且跳过非必要懒渲染 SVG 构建器（SF-1）
     const vmLite = buildVisualViewModel({
       mode: 'visual-brief',
       locale: 'zh-CN',
@@ -625,10 +707,15 @@ export function registerVisualStudioUiCases(cases) {
     if (outLite.bytes >= 180 * 1024) {
       return `纯简报 HTML 超出 180 KB 分层预算：${outLite.bytes} B`
     }
+    if (outLite.html.includes('function buildWorkflowSvg') || outLite.html.includes('function buildErdSvg') || outLite.html.includes('function buildWaterfallSvg')) {
+      return 'SF-1 回归：纯简报无多图激活时仍注入了未使用的客户端 SVG 构建器'
+    }
 
-    // 3. 零宿主机绝对路径泄露
-    if (home.length >= 4 && outRich.html.includes(home)) {
-      return '落盘 HTML 泄露了宿主机 homedir 绝对路径'
+    // 3. 零宿主机绝对路径泄露（涵盖正斜杠、原生单反斜杠与 JSON 转义双反斜杠）
+    for (const marker of new Set([homeNative, homeFwd, homeJsonEsc].filter((s) => s.length >= 4))) {
+      if (outRich.html.includes(marker)) {
+        return `MF-1 回归：落盘 HTML 或内嵌 JSON 泄露了宿主机绝对路径（形态：${marker.slice(0, 12)}...）`
+      }
     }
 
     // 4. 零未转义 XSS 与外部联网请求

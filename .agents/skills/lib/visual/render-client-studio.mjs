@@ -104,7 +104,7 @@ function getInspectorSpec(tab, id) {
       pill: dl[ds] || ds, pillCls: ds !== 'context' ? 'pf-pill-' + ds : '',
       diffState: ds, changeDetail: f.changeDetail || null,
       impactReasons: Array.isArray(f.impactPath) && f.impactPath.length > 1 ? [f.impactPath.join(' -> ')] : [],
-      metrics: [[f.fanIn || 0, 'fanIn'], [f.fanOut || 0, 'fanOut'], [f.inCycle ? I18N.inCycle : I18N.noCycle, I18N.cycleLbl, Boolean(f.inCycle)], [f.churnCommits || mc, f.churnCommits ? I18N.commitsLbl : I18N.filesLbl]],
+      metrics: [[f.fanIn || 0, I18N.inspFanIn], [f.fanOut || 0, I18N.inspFanOut], [f.inCycle ? I18N.inCycle : I18N.noCycle, I18N.cycleLbl, Boolean(f.inCycle)], [f.churnCommits || mc, f.churnCommits ? I18N.commitsLbl : I18N.filesLbl]],
       uT: I18N.inspUpstream + ' (' + up.length + ' · ' + r.upstream.size + ')',
       uI: up.map((x) => jumpItem(st, x, nodeById.get(x)?.title || x, x)),
       dT: I18N.inspDownstream + ' (' + dn.length + ' · ' + r.downstream.size + ')',
@@ -125,51 +125,56 @@ function getInspectorSpec(tab, id) {
   const pa = (s) => (isRelPath(s) ? [cpItem(s)] : []);
   if (tab === 'workflow') {
     const f = nodeById.get(id); if (f) return archSpec(f, 'workflow');
-    return { tab, id, title: nt, desc: joinLines(n.s), pill: 'Flow', metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream, uI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.bk ? I18N.inspBackEdge : '')), dT: I18N.inspDownstream, dI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.bk ? I18N.inspBackEdge : '')), aT: I18N.inspAnchors, an: pa(id) };
+    return { tab, id, title: nt, desc: joinLines(n.s), pill: I18N.inspFlow, metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream, uI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.bk ? I18N.inspBackEdge : '')), dT: I18N.inspDownstream, dI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.bk ? I18N.inspBackEdge : '')), aT: I18N.inspAnchors, an: pa(id) };
   }
   if (tab === 'tree') {
     const fp = n.fp || n.id, ks = ns.filter((x) => x.p === n.id);
-    return { tab, id, title: nt, desc: fp, pill: n.lf ? (I18N.diagRoleLabels.tree?.core || 'File') : (I18N.diagRoleLabels.tree?.entry || 'Dir'), metrics: [[n.fc || 0, I18N.filesLbl], [ks.length, 'items']], uT: I18N.inspUpstream, uI: n.p && nm.get(n.p) ? [jumpItem(tab, n.p, lb(n.p), '')] : [], dT: I18N.inspDownstream, dI: ks.map((c) => jumpItem(tab, c.id, lb(c.id), c.fc ? String(c.fc) : '')), aT: I18N.inspAnchors, an: pa(fp) };
+    return { tab, id, title: nt, desc: fp, pill: n.lf ? (I18N.diagRoleLabels.tree?.core || I18N.filesLbl) : (I18N.diagRoleLabels.tree?.entry || I18N.inspItems), metrics: [[n.fc || 0, I18N.filesLbl], [ks.length, I18N.inspItems]], uT: I18N.inspUpstream, uI: n.p && nm.get(n.p) ? [jumpItem(tab, n.p, lb(n.p), '')] : [], dT: I18N.inspDownstream, dI: ks.map((c) => jumpItem(tab, c.id, lb(c.id), c.fc ? String(c.fc) : '')), aT: I18N.inspAnchors, an: pa(fp) };
   }
   if (tab === 'erd') {
     const fl = n.aflds || n.flds || [];
-    return { tab, id, title: nt, desc: n.src || '', pill: 'ERD', metrics: [[fl.length, I18N.inspFields], [oE.length, 'FK'], [iE.length, 'Ref']], uT: I18N.inspUpstream, uI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.c || e.l || 'fk')), dT: I18N.inspDownstream, dI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.c || e.l || 'ref')), aT: I18N.inspAnchors, an: pa(n.src), detailSec: fl.length ? { title: I18N.inspFields + ' (' + fl.length + ')', items: fl.map((x) => ({ text: x })) } : null };
+    return { tab, id, title: nt, desc: n.src || '', pill: I18N.inspErd, metrics: [[fl.length, I18N.inspFields], [oE.length, I18N.inspFk], [iE.length, I18N.inspRef]], uT: I18N.inspUpstream, uI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.c || e.l || I18N.inspFk)), dT: I18N.inspDownstream, dI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.c || e.l || I18N.inspRef)), aT: I18N.inspAnchors, an: pa(n.src), detailSec: fl.length ? { title: I18N.inspFields + ' (' + fl.length + ')', items: fl.map((x) => ({ text: x })) } : null };
   }
   if (tab === 'class') {
-    return { tab, id, title: nt, desc: n.src || '', pill: n.k || 'class', metrics: [[oE.length, 'base'], [iE.length, 'sub']], uT: I18N.inspUpstream, uI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.l || e.k || '')), dT: I18N.inspDownstream, dI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.l || e.k || '')), aT: I18N.inspAnchors, an: pa(n.src) };
+    const ck = n.k || 'class';
+    return { tab, id, title: nt, desc: n.src || '', pill: (I18N.classKinds && I18N.classKinds[ck]) || ck, metrics: [[oE.length, I18N.inspBase], [iE.length, I18N.inspSub]], uT: I18N.inspUpstream, uI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.l || e.k || '')), dT: I18N.inspDownstream, dI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.l || e.k || '')), aT: I18N.inspAnchors, an: pa(n.src) };
   }
   if (tab === 'sequence') {
     const ms = activeChain.messages || [], ic = ms.filter((m) => m.t === id), oc = ms.filter((m) => m.f === id), al = ms.filter((m) => m.f === id || m.t === id);
-    return { tab, id, title: nt, desc: n.src || id, pill: 'Participant', metrics: [[ic.length, I18N.inShort], [oc.length, I18N.outShort], [al.length, 'hops']], uT: I18N.inspUpstream, uI: ic.map((m) => jumpItem(tab, m.f, lb(m.f), '#' + (m.hp || ''))), dT: I18N.inspDownstream, dI: oc.map((m) => jumpItem(tab, m.t, lb(m.t), '#' + (m.hp || ''))), aT: I18N.inspAnchors, an: pa(n.src || id), detailSec: al.length ? { title: I18N.inspSteps + ' (' + al.length + ')', items: al.map((m, i) => ({ text: '#' + (m.hp || i + 1) + ' ' + lb(m.f) + ' -> ' + lb(m.t) + (m.l ? ': ' + m.l : '') })) } : null };
+    return { tab, id, title: nt, desc: n.src || id, pill: I18N.inspParticipant, metrics: [[ic.length, I18N.inShort], [oc.length, I18N.outShort], [al.length, I18N.inspHops]], uT: I18N.inspUpstream, uI: ic.map((m) => jumpItem(tab, m.f, lb(m.f), '#' + (m.hp || ''))), dT: I18N.inspDownstream, dI: oc.map((m) => jumpItem(tab, m.t, lb(m.t), '#' + (m.hp || ''))), aT: I18N.inspAnchors, an: pa(n.src || id), detailSec: al.length ? { title: I18N.inspSteps + ' (' + al.length + ')', items: al.map((m, i) => ({ text: '#' + (m.hp || i + 1) + ' ' + lb(m.f) + ' -> ' + lb(m.t) + (m.l ? ': ' + m.l : '') })) } : null };
   }
   if (tab === 'lifecycle') {
-    return { tab, id, title: nt, desc: n.src || '', pill: n.sp ? (I18N.diagRoleLabels.lifecycle?.service || 'Spine') : (I18N.diagRoleLabels.lifecycle?.gate || 'Branch'), metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream, uI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.l || '')), dT: I18N.inspDownstream, dI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.l || '')), aT: I18N.inspAnchors, an: pa(n.src) };
+    return { tab, id, title: nt, desc: n.src || '', pill: n.sp ? (I18N.diagRoleLabels.lifecycle?.service || I18N.inspFlow) : (I18N.diagRoleLabels.lifecycle?.gate || I18N.inspFlow), metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream, uI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), e.l || '')), dT: I18N.inspDownstream, dI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), e.l || '')), aT: I18N.inspAnchors, an: pa(n.src) };
   }
   if (tab === 'dataflow') {
-    return { tab, id, title: nt, desc: n.src || '', pill: 'Stage ' + ((n.si || 0) + 1), metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream, uI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), '')), dT: I18N.inspDownstream, dI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), '')), aT: I18N.inspAnchors, an: pa(n.src) };
+    return { tab, id, title: nt, desc: n.src || '', pill: I18N.inspStagePrefix + ((n.si || 0) + 1), metrics: [[iE.length, I18N.inShort], [oE.length, I18N.outShort]], uT: I18N.inspUpstream, uI: iE.map((e) => jumpItem(tab, e.f, lb(e.f), '')), dT: I18N.inspDownstream, dI: oE.map((e) => jumpItem(tab, e.t, lb(e.t), '')), aT: I18N.inspAnchors, an: pa(n.src) };
   }
   if (tab === 'timeline') {
-    const cl = d.md === 'changelog-fallback', details = [n.sha ? { text: 'Commit: ' + n.sha, copy: n.sha } : null, n.dt ? { text: 'Date: ' + n.dt } : null, n.sub ? { text: n.sub } : null, d.sum ? { text: d.sum } : null].filter(Boolean);
-    return { tab, id, title: nt, desc: (n.dt || '') + (n.sha ? ' · ' + n.sha : ''), pill: n.k === 'tag' ? 'Tag' : 'Milestone', metrics: [[ix + 1, '#'], [ns.length, 'shown'], [d.tot || ns.length, 'total']], uT: I18N.inspUpstream, uI: pv ? [jumpItem(tab, pv.id, lb(pv.id), pv.dt || '')] : [], dT: I18N.inspDownstream, dI: nx ? [jumpItem(tab, nx.id, lb(nx.id), nx.dt || '')] : [], aT: I18N.inspAnchors, an: [], detailSec: details.length ? { title: cl ? I18N.inspReleaseInfo : I18N.inspCommitInfo, items: details } : null };
+    const cl = d.md === 'changelog-fallback', details = [n.sha ? { text: I18N.inspCommitPrefix + n.sha, copy: n.sha } : null, n.dt ? { text: I18N.inspDatePrefix + n.dt } : null, n.sub ? { text: n.sub } : null, d.sum ? { text: d.sum } : null].filter(Boolean);
+    return { tab, id, title: nt, desc: (n.dt || '') + (n.sha ? ' · ' + n.sha : ''), pill: n.k === 'tag' ? I18N.inspTag : I18N.inspMilestone, metrics: [[ix + 1, '#'], [ns.length, I18N.inspShown], [d.tot || ns.length, I18N.inspTotal]], uT: I18N.inspUpstream, uI: pv ? [jumpItem(tab, pv.id, lb(pv.id), pv.dt || '')] : [], dT: I18N.inspDownstream, dI: nx ? [jumpItem(tab, nx.id, lb(nx.id), nx.dt || '')] : [], aT: I18N.inspAnchors, an: [], detailSec: details.length ? { title: cl ? I18N.inspReleaseInfo : I18N.inspCommitInfo, items: details } : null };
   }
   if (tab === 'waterfall') {
     const pc = d.totalMs ? M.round(((n.ms || 0) / d.totalMs) * 100) : 0;
-    return { tab, id, title: nt, desc: d.totalMs + 'ms · ' + pc + '%', pill: 'Span', metrics: [[(n.st || 0) + 'ms', 'start'], [n.ms + 'ms', 'dur'], [n.en + 'ms', 'end'], [pc + '%', '%']], uT: I18N.inspUpstream, uI: pv ? [jumpItem(tab, pv.id, lb(pv.id), pv.ms + 'ms')] : [], dT: I18N.inspDownstream, dI: nx ? [jumpItem(tab, nx.id, lb(nx.id), nx.ms + 'ms')] : [], aT: I18N.inspAnchors, an: [] };
+    return { tab, id, title: nt, desc: d.totalMs + 'ms · ' + pc + '%', pill: I18N.inspSpan, metrics: [[(n.st || 0) + 'ms', I18N.inspStart], [n.ms + 'ms', I18N.inspDur], [n.en + 'ms', I18N.inspEnd], [pc + '%', '%']], uT: I18N.inspUpstream, uI: pv ? [jumpItem(tab, pv.id, lb(pv.id), pv.ms + 'ms')] : [], dT: I18N.inspDownstream, dI: nx ? [jumpItem(tab, nx.id, lb(nx.id), nx.ms + 'ms')] : [], aT: I18N.inspAnchors, an: [] };
   }
   if (tab === 'churn-hotspots') {
-    return { tab, id, title: n.t, desc: n.dm || '', pill: n.cyc ? I18N.churnCycleBadge : 'Hotspot', pillCls: n.cyc ? 'pf-pill-removed' : '', metrics: [[n.ch, I18N.commitsLbl], [n.loc, 'LOC'], [n.fi, 'fanIn'], [n.fo, 'fanOut']], uT: I18N.inspUpstream, uI: pv ? [jumpItem(tab, pv.id, pv.t, pv.ch + '')] : [], dT: I18N.inspDownstream, dI: nx ? [jumpItem(tab, nx.id, nx.t, nx.ch + '')] : [], aT: I18N.inspAnchors, an: pa(n.id) };
+    return { tab, id, title: n.t, desc: n.dm || '', pill: n.cyc ? I18N.churnCycleBadge : I18N.inspHotspot, pillCls: n.cyc ? 'pf-pill-removed' : '', metrics: [[n.ch, I18N.commitsLbl], [n.loc, I18N.inspLoc], [n.fi, I18N.inspFanIn], [n.fo, I18N.inspFanOut]], uT: I18N.inspUpstream, uI: pv ? [jumpItem(tab, pv.id, pv.t, pv.ch + '')] : [], dT: I18N.inspDownstream, dI: nx ? [jumpItem(tab, nx.id, nx.t, nx.ch + '')] : [], aT: I18N.inspAnchors, an: pa(n.id) };
   }
   return null;
 }
 
 function getEdgeInspectorSpec(tab, f, t) {
   const d = dOf(tab);
-  const es = tab === AR ? edges : (d?.edges || d?.messages || []);
+  const seqCh = tab === 'sequence' && Array.isArray(d?.chains) && d.chains.length > 0 ? (d.chains[S.seqIdx] || d.chains[0]) : null;
+  const es = tab === AR ? edges : (seqCh ? (seqCh.messages || []) : (d?.edges || d?.messages || []));
   const eg = es.find((e) => (e.fromId || e.f) === f && (e.toId || e.t) === t);
-  const nameOf = (x) => (tab === AR && nodeById.get(x) ? nodeById.get(x).title : x);
+  const ndList = seqCh ? (seqCh.nodes || []) : (d?.nodes || []);
+  const ndMap = new Map(ndList.map((x) => [x.id, joinLines(x.t) || x.id]));
+  const nameOf = (x) => (tab === AR && nodeById.get(x) ? nodeById.get(x).title : (ndMap.get(x) || x));
+  const esLbl = eg?.edgeState && I18N.diffLabels ? (I18N.diffLabels[eg.edgeState] || eg.edgeState) : '';
   return {
     tab, id: f + '->' + t, title: eg?.l || I18N.inspEdge, desc: nameOf(f) + ' -> ' + nameOf(t),
-    pill: eg?.bk ? I18N.inspBackEdge : (eg?.edgeState || I18N.inspEdge),
+    pill: eg?.bk ? I18N.inspBackEdge : (esLbl || I18N.inspEdge),
     metrics: [[eg?.bk ? 1 : 0, I18N.inspBackEdge, Boolean(eg?.bk)], [1, I18N.inspEdge]],
     uT: I18N.inspFrom, uI: [jumpItem(tab, f, nameOf(f), f)],
     dT: I18N.inspTo, dI: [jumpItem(tab, t, nameOf(t), t)], aT: I18N.inspAnchors, an: [],
@@ -182,11 +187,11 @@ function buildDiagramContext(tab, id, intentKey, excerpt) {
   const jn = (ls) => (ls && ls.length ? ls.slice(0, 5).map((x) => x.label).join(', ') : I18N.noneText);
   return [
     (DM.title || 'Visual Studio') + ' [' + (S.v === 'brief' ? 'blueprint' : tab) + ']',
-    sp ? sp.title + ' (' + sp.id + ') [' + sp.pill + ']' : 'Global View',
+    sp ? sp.title + ' (' + sp.id + ') [' + sp.pill + ']' : I18N.inspGlobalView,
     sp ? I18N.inspUpstream + ': [' + jn(sp.uI) + '] | ' + I18N.inspDownstream + ': [' + jn(sp.dI) + ']' : '',
     sp?.an?.length ? I18N.inspAnchors + ': ' + sp.an.slice(0, 5).map((a) => a.copy || a.text).join(', ') : '',
-    S.rp.length ? 'Path: ' + S.rp.join(' -> ') : '',
-    excerpt ? 'Excerpt: ' + excerpt : '',
+    S.rp.length ? I18N.inspPathPrefix + S.rp.join(' -> ') : '',
+    excerpt ? I18N.inspExcerptPrefix + excerpt : '',
     '[' + pick[1] + '] ' + pick[2],
   ].filter(Boolean).join('\\n');
 }
@@ -204,7 +209,7 @@ function renderInspector() {
   const rel = (ls) => (ls && ls.length ? dv('pp-rel-list', ls.slice(0, 10).map((x) => bt('pp-jump', 'data-jump-tab="' + E(x.tab) + '" data-jump-id="' + E(x.id) + '"', '<span class="pp-jump-main">' + E(x.label) + '</span>' + (x.meta ? '<span class="pp-jump-meta">' + E(x.meta) + '</span>' : '') + '<span class="pp-jump-arr">-&gt;</span>')).join('')) : dv('pp-empty-hint', E(I18N.noneText)));
   const anc = (ls) => (ls && ls.length ? '<ul class="pp-list">' + ls.map((a) => (a.copy ? '<li>' + bt('pp-copy-row', 'data-copy-path="' + E(a.copy) + '"', '<span class="mono-path' + (a.isDoc ? ' is-doc' : '') + '">' + E(a.text) + '</span><span class="pp-copy-st">' + CP_ICO + '</span>') + '</li>' : '<li class="mono-path">' + E(a.text) + '</li>')).join('') + '</ul>' : '');
   const exActs = tab === AR
-    ? bt('pf-btn-sec' + (S.re ? ' is-active' : ''), 'data-act="toggle-reach"', E(I18N.inspDownstream) + ' (' + (sp.reachCount || 0) + ')') + bt('pf-btn-sec' + (S.rm ? ' is-active' : ''), 'data-act="toggle-route"', 'Path (R)')
+    ? bt('pf-btn-sec' + (S.re ? ' is-active' : ''), 'data-act="toggle-reach"', E(I18N.inspDownstream) + ' (' + (sp.reachCount || 0) + ')') + bt('pf-btn-sec' + (S.rm ? ' is-active' : ''), 'data-act="toggle-route"', E(I18N.inspRouteBtn || I18N.dockRoute))
     : (sp.archHitId ? bt('pf-btn-sec', 'data-jump-node="' + E(sp.archHitId) + '"', E(I18N.inspJumpArch)) : '');
   let chgHtml = '';
   const isDiff = Boolean(sp.diffState && sp.diffState !== 'context');

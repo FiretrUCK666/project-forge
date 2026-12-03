@@ -187,26 +187,44 @@ export function camelOf(flag) {
   return String(flag).replace(/-([a-z0-9])/gi, (_all, ch) => ch.toUpperCase())
 }
 
-export function collectReadFlags(files, constantSources = files) {
+function extractFileFlagFacts(text) {
   const constants = new Map()
-  for (const src of constantSources) {
-    for (const m of src.text.matchAll(/\b(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*(['"`])([^'"`]+)\2/g)) {
-      if (!constants.has(m[1])) constants.set(m[1], m[3])
+  for (const m of text.matchAll(/\b(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*(['"`])([^'"`]+)\2/g)) {
+    if (!constants.has(m[1])) constants.set(m[1], m[3])
+  }
+  const directReads = new Set()
+  const bracketIdents = new Set()
+  if (text.includes('opts')) {
+    for (const m of text.matchAll(/\bopts\s*\??\s*\.\s*([A-Za-z_$][\w$]*)/g)) directReads.add(m[1])
+    for (const m of text.matchAll(/\bopts\s*\??\s*\.?\s*\[\s*(['"])([^'"]+)\1\s*\]/g)) directReads.add(m[2])
+    for (const m of text.matchAll(/\bopts\s*\??\s*\.?\s*\[\s*([A-Za-z_$][\w$]*)\s*\]/g)) {
+      if (m[1] !== 'undefined') bracketIdents.add(m[1])
     }
+    for (const m of text.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+of\s*\[([^\]]*)\]/g)) {
+      if (!new RegExp(`\\bopts\\s*\\??\\s*\\.?\\s*\\[\\s*${m[1]}\\s*\\]`).test(text)) continue
+      for (const lit of m[2].matchAll(/(['"])([^'"]+)\1/g)) directReads.add(lit[2])
+    }
+  }
+  return { constants, directReads, bracketIdents }
+}
+
+function mergeFlagFacts(factsList, constantFactsList = factsList) {
+  const constants = new Map()
+  for (const f of constantFactsList) {
+    for (const [k, v] of f.constants) if (!constants.has(k)) constants.set(k, v)
   }
   const read = new Set()
-  for (const src of files) {
-    for (const m of src.text.matchAll(/\bopts\s*\??\s*\.\s*([A-Za-z_$][\w$]*)/g)) read.add(m[1])
-    for (const m of src.text.matchAll(/\bopts\s*\??\s*\.?\s*\[\s*(['"])([^'"]+)\1\s*\]/g)) read.add(m[2])
-    for (const m of src.text.matchAll(/\bopts\s*\??\s*\.?\s*\[\s*([A-Za-z_$][\w$]*)\s*\]/g)) {
-      if (m[1] !== 'undefined' && constants.has(m[1])) read.add(constants.get(m[1]))
-    }
-    for (const m of src.text.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+of\s*\[([^\]]*)\]/g)) {
-      if (!new RegExp(`\\bopts\\s*\\??\\s*\\.?\\s*\\[\\s*${m[1]}\\s*\\]`).test(src.text)) continue
-      for (const lit of m[2].matchAll(/(['"])([^'"]+)\1/g)) read.add(lit[2])
-    }
+  for (const f of factsList) {
+    for (const r of f.directReads) read.add(r)
+    for (const id of f.bracketIdents) if (constants.has(id)) read.add(constants.get(id))
   }
   return read
+}
+
+export function collectReadFlags(files, constantSources = files) {
+  const fileFacts = files.map((s) => s._flagFacts ?? extractFileFlagFacts(s.text))
+  const constFacts = constantSources === files ? fileFacts : constantSources.map((s) => s._flagFacts ?? extractFileFlagFacts(s.text))
+  return mergeFlagFacts(fileFacts, constFacts)
 }
 
 export function hasReadPoint(flag, readSet, aliases) {
@@ -217,17 +235,28 @@ export function hasReadPoint(flag, readSet, aliases) {
   return false
 }
 
-export function auditEntry(spec, { ROOT, walk }) {
-  const entryText = readTextSafe(join(ROOT, spec.file))
+export function auditEntry(spec, { ROOT, walk, readText = null, _libCache = null }) {
+  const readFn = typeof readText === 'function' ? (p) => { try { return readText(p) } catch { return null } } : readTextSafe
+  const entryText = readFn(join(ROOT, spec.file))
   if (entryText === null) return { ok: false, label: spec.label, error: `读不到入口脚本：${spec.file}` }
   const registered = extractRegistered(entryText)
   if (!registered.found) return { ok: false, label: spec.label, error: `${spec.file} 缺少 CommandSpec / parseStandardCli schema` }
   const declared = extractDeclared(entryText)
   if (!declared.found) return { ok: false, label: spec.label, error: `${spec.file} 缺少 printHelp / helpLines 声明` }
 
-  const load = (dir) => walk(dir, (f) => f.endsWith('.mjs')).map((abs) => ({ abs, text: readTextSafe(abs) })).filter((f) => f.text !== null)
-  const files = [...load(join(ROOT, spec.scope)), ...load(join(ROOT, 'kit', 'skills', 'lib'))]
-  const readSet = collectReadFlags(files, files)
+  const loadFacts = (dir) => walk(dir, (f) => f.endsWith('.mjs'))
+    .map((abs) => {
+      if (_libCache?.byAbs?.has(abs)) return _libCache.byAbs.get(abs)
+      const text = readFn(abs)
+      if (text === null) return null
+      const facts = extractFileFlagFacts(text)
+      if (_libCache?.byAbs) _libCache.byAbs.set(abs, facts)
+      return facts
+    })
+    .filter(Boolean)
+  const libFacts = _libCache?.libFacts ?? loadFacts(join(ROOT, 'kit', 'skills', 'lib'))
+  const factsList = spec.scope === 'kit/skills/lib' ? libFacts : [...loadFacts(join(ROOT, spec.scope)), ...libFacts]
+  const readSet = mergeFlagFacts(factsList)
   const regSet = new Set(registered.flags)
   const declSet = new Set(declared.flags)
   const globalSet = new Set(GLOBAL_FLAGS)
@@ -525,7 +554,8 @@ function walkMjsFilesLocal(dir, out = []) {
 }
 
 /** 扫描全仓 `kit/skills/dev-<name>/SKILL.md` 及 `kit/skills/` 中 `printNextStep`/导航命令，拦截幽灵参数与缺失必填参数。 */
-export function auditSkillDocsAndNextSteps({ ROOT = DEFAULT_ROOT } = {}) {
+export function auditSkillDocsAndNextSteps({ ROOT = DEFAULT_ROOT, walk = null, readText = null } = {}) {
+  const readFn = typeof readText === 'function' ? (p) => { try { return readText(p) } catch { return null } } : readTextSafe
   const catalog = buildEntryCatalog(ROOT)
   const failures = []
   let checkedCommands = 0
@@ -535,17 +565,19 @@ export function auditSkillDocsAndNextSteps({ ROOT = DEFAULT_ROOT } = {}) {
       .filter((d) => d.isDirectory() && d.name.startsWith('dev-')).map((d) => d.name).sort()
     for (const dirName of skillDirs) {
       const mdRel = `kit/skills/${dirName}/SKILL.md`
-      const text = readTextSafe(join(ROOT, mdRel))
+      const text = readFn(join(ROOT, mdRel))
       if (!text) continue
       for (const item of extractShellCommandsFromMarkdown(text)) {
         const res = auditCommandSnippet(item.cmd, { ROOT, sourceLabel: `${mdRel}:${item.line}`, sourceKind: 'skill-md', _catalog: catalog })
         if (!res.skippedExternal) { checkedCommands += 1; failures.push(...res.failures) }
       }
     }
-    for (const abs of walkMjsFilesLocal(skillsRoot)) {
-      const relPath = abs.slice(resolve(ROOT).length + 1).replace(/\\/g, '/')
-      const text = readTextSafe(abs)
-      if (!text) continue
+    const mjsFiles = typeof walk === 'function' ? walk(skillsRoot, (f) => f.endsWith('.mjs')) : walkMjsFilesLocal(skillsRoot)
+    const rootResolvedLen = resolve(ROOT).length + 1
+    for (const abs of mjsFiles) {
+      const relPath = abs.slice(rootResolvedLen).replace(/\\/g, '/')
+      const text = readFn(abs)
+      if (!text || !text.includes('.mjs')) continue
       for (const item of extractNextStepCommandsFromScript(text)) {
         const res = auditCommandSnippet(item.cmd, { ROOT, sourceLabel: `${relPath}:${item.line}`, sourceKind: 'script-next-step', _catalog: catalog })
         if (!res.skippedExternal) { checkedCommands += 1; failures.push(...res.failures) }
@@ -556,14 +588,25 @@ export function auditSkillDocsAndNextSteps({ ROOT = DEFAULT_ROOT } = {}) {
 }
 
 /** 统一执行全部 CommandSpec 12+1 入口、SUBCOMMAND_META 与 SKILL.md/printNextStep 校验。 */
-export function runCommandSpecChecks({ ROOT = DEFAULT_ROOT, walk, fail, note }) {
+export function runCommandSpecChecks({ ROOT = DEFAULT_ROOT, walk, readText = null, fail, note }) {
   const walkFn = walk ?? ((dir, pred) => walkMjsFilesLocal(dir).filter((f) => !pred || pred(f)))
+  const readFn = typeof readText === 'function' ? (p) => { try { return readText(p) } catch { return null } } : readTextSafe
+  const byAbs = new Map()
+  const libFacts = []
+  for (const abs of walkFn(join(ROOT, 'kit', 'skills', 'lib'), (f) => f.endsWith('.mjs'))) {
+    const text = readFn(abs)
+    if (text === null) continue
+    const facts = extractFileFlagFacts(text)
+    byAbs.set(abs, facts)
+    libFacts.push(facts)
+  }
+  const libCache = { byAbs, libFacts }
   const audits = [
-    ...ENTRY_SPECS.map((spec) => auditEntry(spec, { ROOT, walk: walkFn })),
+    ...ENTRY_SPECS.map((spec) => auditEntry(spec, { ROOT, walk: walkFn, readText: readFn, _libCache: libCache })),
     ...HAND_ROLLED_SPECS.map((spec) => auditHandRolled(spec, { ROOT })),
   ]
   const { failures, notes } = evaluateParity(audits)
-  const docParity = auditSkillDocsAndNextSteps({ ROOT })
+  const docParity = auditSkillDocsAndNextSteps({ ROOT, walk: walkFn, readText: readFn })
   const allFailures = [...failures, ...docParity.failures]
   for (const m of allFailures) fail(`CommandSpec 自检：${m}`)
   const globalCheck = auditGlobalWhitelist({ ROOT })

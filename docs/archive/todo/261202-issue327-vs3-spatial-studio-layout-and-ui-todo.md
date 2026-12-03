@@ -5,7 +5,7 @@ status: done
 created: 2026-12-03
 updated: 2026-12-03
 issue: 327
-pr: null
+pr: 328
 branch: feat/vs3-spatial-studio-layout-and-ui
 owner: planner-vs-e15
 owner_account: null

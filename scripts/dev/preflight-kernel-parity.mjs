@@ -92,6 +92,8 @@ const RETIRED_DEAD_EXPORTS = Object.freeze([
   'supportedLanguages', 'readFeatureMapDocHint', 'findTocDrift', 'splitJudgeable', 'templateVarNames',
   'renderCatalogHtml', 'NO_ARCHITECTURE_HTML_DECISION', 'syncArchitectureMap',
 ])
+const RETIRED_DEAD_EXPORTS_RE = new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function|const|let)\\s+(${RETIRED_DEAD_EXPORTS.join('|')})\\b`, 'g')
+const SINGLE_SOURCE_PREFILTER_RE = new RegExp(`\\b(?:${SINGLE_SOURCE_DEFS.map((s) => s.name).join('|')}|isMacOsMetadataPath)\\b`)
 
 const STANDARD_ENTRYPOINT_NAMES = new Set(['runCli', 'main'])
 const STANDARD_HANDLER_RE = /^handle[A-Z]/
@@ -141,22 +143,34 @@ export function isDeclarativeDataTableExempt(relPath, text) {
   return (controlLines / nonEmpty.length) <= 0.12
 }
 
+function getRelImports(entry) {
+  if (Array.isArray(entry?._relImports)) return entry._relImports
+  const rel = String(entry?.rel ?? '')
+  const codeText = String(entry?.codeText ?? '')
+  const baseDir = dirname(rel)
+  const list = []
+  for (const re of [STATIC_REL_IMPORT_RE, DYNAMIC_REL_IMPORT_RE]) {
+    re.lastIndex = 0
+    let m
+    while ((m = re.exec(codeText)) !== null) {
+      const spec = m[1].trim()
+      if (!spec.startsWith('.')) continue
+      list.push({ spec, target: relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/') })
+    }
+  }
+  if (entry && typeof entry === 'object') entry._relImports = list
+  return list
+}
+
 /** 扫描 Plumbing（kit/skills/lib/）向 Porcelain（kit/skills/dev-<skill>/scripts/）的非法反向导入。 */
 export function scanPlumbingToPorcelain(entries) {
   const violations = []
-  for (const { rel, codeText } of entries) {
-    if (!String(rel ?? '').startsWith('kit/skills/lib/')) continue
-    const baseDir = dirname(rel)
-    for (const re of [STATIC_REL_IMPORT_RE, DYNAMIC_REL_IMPORT_RE]) {
-      re.lastIndex = 0
-      let m
-      while ((m = re.exec(codeText)) !== null) {
-        const spec = m[1].trim()
-        if (!spec.startsWith('.')) continue
-        const target = relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/')
-        if (/^kit\/skills\/dev-[^/]+\/scripts\//.test(target)) {
-          violations.push({ from: rel, to: target, spec })
-        }
+  for (const entry of entries) {
+    const rel = String(entry?.rel ?? '')
+    if (!rel.startsWith('kit/skills/lib/')) continue
+    for (const { spec, target } of getRelImports(entry)) {
+      if (/^kit\/skills\/dev-[^/]+\/scripts\//.test(target)) {
+        violations.push({ from: rel, to: target, spec })
       }
     }
   }
@@ -166,20 +180,11 @@ export function scanPlumbingToPorcelain(entries) {
 /** 扫描生产模块相对导入扇出上限，阻断巨型中枢文件继续膨胀。 */
 export function scanImportFanout(entries, { maxFanout = MAX_REL_IMPORT_FANOUT } = {}) {
   const violations = []
-  for (const { rel, codeText } of entries) {
-    const baseDir = dirname(rel)
+  for (const entry of entries) {
     const targets = new Set()
-    for (const re of [STATIC_REL_IMPORT_RE, DYNAMIC_REL_IMPORT_RE]) {
-      re.lastIndex = 0
-      let m
-      while ((m = re.exec(codeText)) !== null) {
-        const spec = m[1].trim()
-        if (!spec.startsWith('.')) continue
-        targets.add(relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/'))
-      }
-    }
+    for (const { target } of getRelImports(entry)) targets.add(target)
     if (targets.size > maxFanout) {
-      violations.push({ rel, fanout: targets.size, limit: maxFanout })
+      violations.push({ rel: entry.rel, fanout: targets.size, limit: maxFanout })
     }
   }
   return violations
@@ -200,20 +205,12 @@ export function scanPseudoSplitRatchet(entries, allowlist = PSEUDO_SPLIT_ALLOWLI
 export function scanDeadProdLibModules(entries) {
   const fileSet = new Set(entries.map((e) => e.rel))
   const inDegree = new Map(entries.map((e) => [e.rel, 0]))
-  for (const { rel, codeText } of entries) {
-    const baseDir = dirname(rel)
+  for (const entry of entries) {
     const seen = new Set()
-    for (const re of [STATIC_REL_IMPORT_RE, DYNAMIC_REL_IMPORT_RE]) {
-      re.lastIndex = 0
-      let m
-      while ((m = re.exec(codeText)) !== null) {
-        const spec = m[1].trim()
-        if (!spec.startsWith('.')) continue
-        const target = relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/')
-        if (target !== rel && fileSet.has(target) && !seen.has(target)) {
-          seen.add(target)
-          inDegree.set(target, (inDegree.get(target) ?? 0) + 1)
-        }
+    for (const { target } of getRelImports(entry)) {
+      if (target !== entry.rel && fileSet.has(target) && !seen.has(target)) {
+        seen.add(target)
+        inDegree.set(target, (inDegree.get(target) ?? 0) + 1)
       }
     }
   }
@@ -226,17 +223,10 @@ export function scanDeadProdLibModules(entries) {
 export function scanCircularImports(entries) {
   const fileSet = new Set(entries.map((e) => e.rel))
   const edges = new Map(entries.map((e) => [e.rel, new Set()]))
-  for (const { rel, codeText } of entries) {
-    const baseDir = dirname(rel)
-    for (const re of [STATIC_REL_IMPORT_RE, DYNAMIC_REL_IMPORT_RE]) {
-      re.lastIndex = 0
-      let m
-      while ((m = re.exec(codeText)) !== null) {
-        const spec = m[1].trim()
-        if (!spec.startsWith('.')) continue
-        const target = relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/')
-        if (fileSet.has(target)) edges.get(rel).add(target)
-      }
+  for (const entry of entries) {
+    const set = edges.get(entry.rel)
+    for (const { target } of getRelImports(entry)) {
+      if (fileSet.has(target)) set.add(target)
     }
   }
   return findSccs([...fileSet].sort(), edges)
@@ -289,6 +279,7 @@ export function scanMultiEcoRegexViolations(entries) {
     const lines = String(codeText ?? '').split('\n')
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx]
+      if (!line.includes('/') || !line.includes('|')) continue
       regexLitRe.lastIndex = 0
       let m
       while ((m = regexLitRe.exec(line)) !== null) {
@@ -374,23 +365,27 @@ export function scanDocBudgetViolations(root = DEFAULT_ROOT, {
   return { violations, refsTotalBytes, checkedDocs: docFiles.length }
 }
 
-export function runKernelParityChecks({ ROOT = DEFAULT_ROOT, rel, readText, fail, note } = {}) {
+export function runKernelParityChecks({ ROOT = DEFAULT_ROOT, rel, readText, walk, getCodeText, fail, note } = {}) {
   const relFn = rel ?? ((p) => p.slice(ROOT.length + 1).replace(/\\/g, '/'))
   const readFn = readText ?? ((p) => readFileSync(p, 'utf8').replace(/^\uFEFF/, ''))
+  const walkMjsFn = typeof walk === 'function' ? (dir) => walk(dir, (f) => f.endsWith('.mjs')) : (dir) => walkMjs(dir)
+  const codeTextFn = typeof getCodeText === 'function'
+    ? (abs, text) => getCodeText(abs, text)
+    : (_abs, text) => stripCodeCommentsLines(text, 'mjs').join('\n')
   const failures = []
   const failFn = fail ?? ((msg) => failures.push(msg))
   const noteFn = note ?? (() => {})
 
   const productFiles = [
-    ...walkMjs(join(ROOT, 'kit', 'skills')),
-    ...walkMjs(join(ROOT, 'scripts')).filter((f) => !relFn(f).startsWith('scripts/dev/')),
+    ...walkMjsFn(join(ROOT, 'kit', 'skills')),
+    ...walkMjsFn(join(ROOT, 'scripts')).filter((f) => !relFn(f).startsWith('scripts/dev/')),
   ]
   const parsedEntries = []
 
   for (const abs of productFiles) {
     const fileRel = relFn(abs)
     const text = readFn(abs)
-    const codeText = stripCodeCommentsLines(text, 'mjs').join('\n')
+    const codeText = codeTextFn(abs, text)
     parsedEntries.push({ rel: fileRel, text, codeText })
 
     const lines = countTextLines(text)
@@ -398,20 +393,25 @@ export function runKernelParityChecks({ ROOT = DEFAULT_ROOT, rel, readText, fail
       failFn(`内核对等：${fileRel} 有 ${lines} 行，超过产品脚本单文件 800 行上限`)
     }
 
-    if (/(?:^|[\s'"`])--slot(?:[\s'"`=]|$)/.test(text)) {
+    if (text.includes('--slot') && /(?:^|[\s'"`])--slot(?:[\s'"`=]|$)/.test(text)) {
       failFn(`内核对等：${fileRel} 仍残留废弃参数 --slot`)
     }
 
-    for (const spec of SINGLE_SOURCE_DEFS) {
-      if (spec.re.test(text) && fileRel !== spec.canonical) {
-        failFn(`内核对等：${fileRel} 存在重复实现 ${spec.name}（唯一真源为 ${spec.canonical ?? '已移除'}）`)
+    if (SINGLE_SOURCE_PREFILTER_RE.test(text)) {
+      for (const spec of SINGLE_SOURCE_DEFS) {
+        if (spec.re.test(text) && fileRel !== spec.canonical) {
+          failFn(`内核对等：${fileRel} 存在重复实现 ${spec.name}（唯一真源为 ${spec.canonical ?? '已移除'}）`)
+        }
       }
     }
 
-    for (const dead of RETIRED_DEAD_EXPORTS) {
-      if (new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function|const|let)\\s+${dead}\\b`).test(text)) {
-        failFn(`内核对等：${fileRel} 仍导出已清理的零引用死符号 ${dead}`)
-      }
+    RETIRED_DEAD_EXPORTS_RE.lastIndex = 0
+    const seenDead = new Set()
+    let dm
+    while ((dm = RETIRED_DEAD_EXPORTS_RE.exec(text)) !== null) {
+      if (seenDead.has(dm[1])) continue
+      seenDead.add(dm[1])
+      failFn(`内核对等：${fileRel} 仍导出已清理的零引用死符号 ${dm[1]}`)
     }
   }
 

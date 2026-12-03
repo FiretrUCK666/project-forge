@@ -527,8 +527,10 @@ export function checkKitSuite({ ROOT, rel, readText, countLines, walk, fail, not
   const privatePathRe = /\b(?:docs\/work|scripts\/dev|docs\/release-notes)\b/
   for (const file of [join(ROOT, 'SKILL.md'), ...walk(join(ROOT, 'kit'), (f) => /\.(?:md|mjs)$/i.test(f)), ...walk(join(ROOT, 'assets'), (f) => /\.svg$/i.test(f))]) {
     if (!existsSync(file)) continue
+    const text = readText(file)
+    if (!privatePathRe.test(text)) continue
     const name = rel(file)
-    for (const [i, line] of readText(file).replace(/\r\n/g, '\n').split('\n').entries()) {
+    for (const [i, line] of text.replace(/\r\n/g, '\n').split('\n').entries()) {
       const m = privatePathRe.exec(line)
       if (m) fail(`${name} 第 ${i + 1} 行泄露了本仓私有路径「${m[0]}」——用户包里不存在该路径`)
     }
@@ -576,7 +578,8 @@ export function checkKitSuite({ ROOT, rel, readText, countLines, walk, fail, not
   note(`工程套件：${discovered.length} 个 Skill（<= ${KIT_SKILL_MAX_LINES} 行，最大 ${maxSkillBytes} B <= ${KIT_SKILL_MAX_BYTES} B）、${kitScripts.length} 个脚本（<= 800 行）自包含，与 .agents/skills/ 字节级一致`)
 }
 
-function checkHygiene({ ROOT, rel, walk, fail, changedSet }) {
+function checkHygiene({ ROOT, rel, walk, readRawText, fail, changedSet }) {
+  const readRaw = typeof readRawText === 'function' ? readRawText : (p) => readFileSync(p, 'utf8')
   const files = walk(ROOT, (f) => /\.(?:md|mjs|ya?ml|json|txt|svg)$/i.test(f))
     .filter((f) => !changedSet || changedSet.has(rel(f)))
   const home = homedir().replace(/\\/g, '/')
@@ -584,7 +587,7 @@ function checkHygiene({ ROOT, rel, walk, fail, changedSet }) {
   const rawByFile = new Map()
   for (const file of files) {
     const name = rel(file)
-    const raw = readFileSync(file, 'utf8')
+    const raw = readRaw(file)
     rawByFile.set(file, raw)
     if (raw.startsWith('\uFEFF')) fail(`${name} 有 UTF-8 BOM`)
     if (EMOJI_RE.test(raw)) fail(`${name} 有 emoji 字符`)
@@ -695,8 +698,8 @@ function checkTeamAndTddContracts({ ROOT, rel, readText, walk, fail, note }) {
   note(`协同与 TDD 契约：4 处团队多维护者口径、TDD 双份目录锚点、三场景协同及 ${checkedMermaidDocs} 份文档（${mermaidBlocks} 处 Mermaid 16/12 零 HTML）全部对齐`)
 }
 
-function checkKitWriteProbes({ ROOT, fail, note }) {
-  const targets = collectKitWriteProbeTargets(ROOT)
+function checkKitWriteProbes({ ROOT, walk, readText, getCodeText, fail, note }) {
+  const targets = collectKitWriteProbeTargets(ROOT, { walk, readText, getCodeText })
   const violations = scanKitWriteProbeViolations(targets)
   for (const v of violations) fail(`写路径联网探测门禁（${v.file}:${v.line}）：${v.message}`)
   if (violations.length === 0) note(`写路径联网探测：${targets.length} 个脚本均已通过 probeForWrite 与显式 probeNetwork 门禁（0 违规）`)
@@ -752,7 +755,7 @@ export async function runSuiteChecks(ctx) {
   checkExitCodeParity(ctx)
   await yieldEventLoop()
   checkKitWriteProbes(ctx)
-  const concViolations = scanConcurrencyViolations(ctx.ROOT)
+  const concViolations = scanConcurrencyViolations(ctx.ROOT, { walk: ctx.walk, readText: ctx.readText, getCodeText: ctx.getCodeText })
   for (const v of concViolations) ctx.fail(`并发门禁[${v.rule}]：${v.file}:${v.line} ${v.message}`)
   if (concViolations.length === 0) ctx.note('并发门禁：0 处无锁共享写、0 处陈旧账本展开、0 处裸 PID 临时文件、0 处重复 exclude 写入')
   runKernelParityChecks(ctx)

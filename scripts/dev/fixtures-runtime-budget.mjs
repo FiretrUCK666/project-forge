@@ -85,8 +85,10 @@ function splitTopLevelItems(inner) {
  * 静态扫描夹具源码中 `cases.push([name, fn, costMs])` 声明的成本：
  * 拦截 `costMs > MAX_DECLARED_CASE_COST_MS` 的巨型串行用例，倒逼拆分为并行用例。
  */
-export function scanDeclaredCaseCosts(src, fileName = '<memory>', { maxCostMs = MAX_DECLARED_CASE_COST_MS } = {}) {
-  const masked = buildMaskedCode(src)
+export function scanDeclaredCaseCosts(src, fileName = '<memory>', { maxCostMs = MAX_DECLARED_CASE_COST_MS, _masked = null } = {}) {
+  const raw = String(src ?? '')
+  if (!raw.includes('cases.push')) return []
+  const masked = _masked ?? buildMaskedCode(raw)
   const violations = []
   const pushRe = /\bcases\.push\s*\(/g
   let m
@@ -124,9 +126,11 @@ export function scanDeclaredCaseCosts(src, fileName = '<memory>', { maxCostMs = 
  * 静态扫描非装备专题夹具源码，拦截循环体内裸调 `equip(` 的高开销写法，
  * 引导复用 `seedEquippedSkills` / `cloneSeededEquippedRepo`。
  */
-export function scanEquipCallsInLoops(src, fileName = '<memory>', { exemptFiles = EQUIP_LOOP_EXEMPT_FILES } = {}) {
+export function scanEquipCallsInLoops(src, fileName = '<memory>', { exemptFiles = EQUIP_LOOP_EXEMPT_FILES, _masked = null } = {}) {
   if (exemptFiles.has(basename(String(fileName)))) return []
-  const masked = buildMaskedCode(src)
+  const raw = String(src ?? '')
+  if (!/\bequip\s*\(/.test(raw)) return []
+  const masked = _masked ?? buildMaskedCode(raw)
   const violations = []
   const len = masked.length
   let i = 0
@@ -243,14 +247,17 @@ export function checkPreflightInjectionPhases(injections, { allowedPhases = ALLO
 }
 
 /** 静态扫描 `scripts/dev/injections-data-*.mjs` 中的 `runner: 'preflight'` 注入对象并校验 `phase`。 */
-export function scanPreflightInjectionPhasesInDir(devDir, { allowedPhases = ALLOWED_PREFLIGHT_PHASES } = {}) {
+export function scanPreflightInjectionPhasesInDir(devDir, { allowedPhases = ALLOWED_PREFLIGHT_PHASES, readText = null } = {}) {
   if (!existsSync(devDir)) return { ok: true, checked: 0, violations: [] }
+  const readFn = typeof readText === 'function' ? readText : (p) => readFileSync(p, 'utf8')
   const files = readdirSync(devDir).filter((n) => /^injections-data-[^/]+\.mjs$/.test(n)).sort()
   const extracted = []
   for (const file of files) {
-    const raw = readFileSync(join(devDir, file), 'utf8')
-    const noComments = stripCodeCommentsLines(raw, 'mjs').join('\n')
-    const masked = buildMaskedCode(raw)
+    const raw = readFn(join(devDir, file))
+    if (!/\brunner\s*:\s*['"]preflight['"]/.test(raw)) continue
+    const noCommentsLines = stripCodeCommentsLines(raw, 'mjs')
+    const noComments = noCommentsLines.join('\n')
+    const masked = noCommentsLines.map((line) => maskLiteralsInCodeLine(line, 'mjs')).join('\n')
     const runnerRe = /\brunner\s*:\s*['"]preflight['"]/g
     let m
     while ((m = runnerRe.exec(noComments)) !== null) {
@@ -277,8 +284,9 @@ export function scanPreflightInjectionPhasesInDir(devDir, { allowedPhases = ALLO
 }
 
 /** 统一运行防耗时膨胀静态结构门禁（100% 确定性，零墙钟检查）。 */
-export function checkRuntimeBudgetContracts(repoRoot, { injections = null } = {}) {
+export function checkRuntimeBudgetContracts(repoRoot, { injections = null, readText = null } = {}) {
   const devDir = join(repoRoot, 'scripts', 'dev')
+  const readFn = typeof readText === 'function' ? readText : (p) => readFileSync(p, 'utf8')
   const violations = []
   let scannedFixtureFiles = 0
 
@@ -286,16 +294,19 @@ export function checkRuntimeBudgetContracts(repoRoot, { injections = null } = {}
     const fixtureFiles = readdirSync(devDir).filter((n) => /^fixtures-[^/]+\.mjs$/.test(n)).sort()
     for (const file of fixtureFiles) {
       scannedFixtureFiles += 1
-      const text = readFileSync(join(devDir, file), 'utf8')
+      const text = readFn(join(devDir, file))
       const rel = `scripts/dev/${file}`
-      violations.push(...scanDeclaredCaseCosts(text, rel))
-      violations.push(...scanEquipCallsInLoops(text, rel))
+      const needCost = text.includes('cases.push')
+      const needEquip = !EQUIP_LOOP_EXEMPT_FILES.has(file) && /\bequip\s*\(/.test(text)
+      const sharedMasked = (needCost && needEquip) ? buildMaskedCode(text) : null
+      if (needCost) violations.push(...scanDeclaredCaseCosts(text, rel, { _masked: sharedMasked }))
+      if (needEquip) violations.push(...scanEquipCallsInLoops(text, rel, { _masked: sharedMasked }))
     }
   }
 
   const phaseRes = Array.isArray(injections)
     ? checkPreflightInjectionPhases(injections)
-    : scanPreflightInjectionPhasesInDir(devDir)
+    : scanPreflightInjectionPhasesInDir(devDir, { readText: readFn })
   violations.push(...phaseRes.violations)
 
   return {

@@ -10,6 +10,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { countTextLines } from '../../kit/skills/lib/static-gates.mjs'
+import { stripCodeCommentsLines } from '../../kit/skills/lib/static-gates-lexer.mjs'
 import { isRepoOnlyPath, templateVarsOf } from '../lib/protocol.mjs'
 import { isMainModule } from '../lib/text.mjs'
 import {
@@ -66,12 +67,32 @@ function isWorktreeCheckout(dir) {
   }
 }
 
+const rawTextCache = new Map()
+function readRawText(p) {
+  let v = rawTextCache.get(p)
+  if (v === undefined) {
+    v = readFileSync(p, 'utf8')
+    rawTextCache.set(p, v)
+  }
+  return v
+}
+
 const textCache = new Map()
 function readText(p) {
   let v = textCache.get(p)
   if (v === undefined) {
-    v = readFileSync(p, 'utf8').replace(/^\uFEFF/, '')
+    v = readRawText(p).replace(/^\uFEFF/, '')
     textCache.set(p, v)
+  }
+  return v
+}
+
+const codeTextCache = new Map()
+function getCodeText(abs, text = null) {
+  let v = codeTextCache.get(abs)
+  if (v === undefined) {
+    v = stripCodeCommentsLines(text ?? readText(abs), 'mjs').join('\n')
+    codeTextCache.set(abs, v)
   }
   return v
 }
@@ -100,11 +121,14 @@ function walk(dir, pred) {
 
 const TRAILING_BLANK_LINE_RE = /\r?\n[ \t]*\r?\n+$/
 
+const KIT_TEXT_EXT_RE = /\.(?:mjs|js|md|json|ya?ml|sh|txt|svg)$/i
+
 /** 门禁：拦截 `kit/` 文本文件 EOF 尾空行（兼容 LF 与 Windows CRLF，自动跳过含 NUL 字节的二进制文件）。 */
 export function checkKitTrailingBlankLines({
   ROOT: rootDir = ROOT,
   rel: relFn = rel,
   walk: walkFn = walk,
+  readRawText: readRawFn = null,
   fail: failFn = fail,
   note: noteFn = note,
 } = {}) {
@@ -112,11 +136,18 @@ export function checkKitTrailingBlankLines({
   let checkedText = 0
   let badCount = 0
   for (const abs of kitFiles) {
-    let buf
-    try { buf = readFileSync(abs) } catch { continue }
-    if (buf.subarray(0, 4096).includes(0)) continue
+    let text
+    if (typeof readRawFn === 'function' && KIT_TEXT_EXT_RE.test(abs)) {
+      try { text = readRawFn(abs) } catch { continue }
+      if (text.slice(0, 4096).includes('\0')) continue
+    } else {
+      let buf
+      try { buf = readFileSync(abs) } catch { continue }
+      if (buf.subarray(0, 4096).includes(0)) continue
+      text = buf.toString('utf8')
+    }
     checkedText += 1
-    if (TRAILING_BLANK_LINE_RE.test(buf.toString('utf8'))) {
+    if (TRAILING_BLANK_LINE_RE.test(text)) {
       badCount += 1
       failFn(`kit/ 文本文件末尾存在多余空行（触发 git diff --check 告警）：${relFn(abs)}`)
     }
@@ -252,7 +283,9 @@ async function main() {
   const ctx = {
     ROOT,
     rel,
+    readRawText,
     readText,
+    getCodeText,
     countLines: countTextLines,
     walk,
     isWorktreeCheckout,
@@ -271,13 +304,19 @@ async function main() {
     || /^scripts\/(?:[^/]+\.mjs|lib\/)/.test(p) || /^kit\//.test(p)
   )))
 
-  await Promise.all([
-    runContracts ? runContractChecks(ctx) : Promise.resolve(),
-    runSuite ? (checkKitTrailingBlankLines(ctx), checkVerbatimInjectionRatchet(ctx).then(() => runSuiteChecks(ctx))) : Promise.resolve(),
-    needsE2e
-      ? runE2eChecks(ctx)
-      : Promise.resolve(selectedPhases ? undefined : note('增量模式（--changed）：未触及产品引擎与模板，跳过全量 E2E 冒烟')),
-  ])
+  const e2ePromise = needsE2e
+    ? runE2eChecks(ctx)
+    : Promise.resolve(selectedPhases ? undefined : note('增量模式（--changed）：未触及产品引擎与模板，跳过全量 E2E 冒烟'))
+  const suitePromise = runSuite
+    ? Promise.all([
+        runSuiteChecks(ctx),
+        checkVerbatimInjectionRatchet(ctx),
+        Promise.resolve().then(() => checkKitTrailingBlankLines(ctx)),
+      ])
+    : Promise.resolve()
+  const contractsPromise = runContracts ? runContractChecks(ctx) : Promise.resolve()
+
+  await Promise.all([e2ePromise, suitePromise, contractsPromise])
 
   for (const n of notes) process.stdout.write(`  ${n}\n`)
   if (failures.length === 0) {

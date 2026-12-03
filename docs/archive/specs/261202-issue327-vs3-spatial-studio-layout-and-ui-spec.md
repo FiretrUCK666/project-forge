@@ -6,7 +6,7 @@ tier: L3
 created: 2026-12-03
 updated: 2026-12-03
 issue: 327
-pr: null
+pr: 328
 branch: feat/vs3-spatial-studio-layout-and-ui
 owner: planner-vs-e15
 owner_account: null
@@ -31,7 +31,7 @@ depends_on: [vs1-human-confirm-gate-and-lazy-boundary, vs2-ten-diagram-extractor
 | 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（Layer 3 正交路由器、10 图纯函数布局与 100% 还原 `f183941d` Spatial Studio 模块化双语前端；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
-| 分支 / Issue / PR | `feat/vs3-spatial-studio-layout-and-ui` / #327 / 未关联 |
+| 分支 / Issue / PR | `feat/vs3-spatial-studio-layout-and-ui` / #327 / #328 |
 | 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（前置依赖 VS-1、VS-2，认领总控 PRD `C6`） |
 | 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/archive/todo/261202-issue327-vs3-spatial-studio-layout-and-ui-todo.md` |

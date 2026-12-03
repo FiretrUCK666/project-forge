@@ -374,7 +374,7 @@ export function buildCompactViewModelPayload(viewModel, layouts, { couplingMap =
 
 /** 构造客户端 10 镜头 + Churn 热点即时纯矢量 SVG 渲染器脚本片段（与 SSR SVG 共用同一 `render-svg.mjs` 真相源）。 */
 export function buildClientSvgBuildersScript({ lazyTabIds = null, hasWaterfall = true, hasChurn = false } = {}) {
-  const lazySet = Array.isArray(lazyTabIds) && lazyTabIds.length > 0 ? new Set(lazyTabIds) : null
+  const lazySet = Array.isArray(lazyTabIds) ? new Set(lazyTabIds) : null
   const needSvg = (id) => !lazySet || lazySet.has(id)
   const builders = []
   const entries = []

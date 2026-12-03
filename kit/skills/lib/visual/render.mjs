@@ -45,6 +45,17 @@ function compactClientJs(src) {
     .join('\n')
 }
 
+function stripHomedirDeep(val) {
+  if (typeof val === 'string') return stripHomedirLeaks(val)
+  if (Array.isArray(val)) return val.map(stripHomedirDeep)
+  if (val && typeof val === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(val)) out[stripHomedirLeaks(k)] = stripHomedirDeep(v)
+    return out
+  }
+  return val
+}
+
 function renderFoldableList(items, t, foldLimit = 3) {
   const list = Array.isArray(items) ? items : []
   if (list.length <= foldLimit) return `<ul class="pf-brief-list">${list.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`
@@ -371,7 +382,7 @@ export function renderVisualViewModelHtml(viewModel) {
     `<div id="pf-cmdk" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card pf-cmdk-card"><div class="pf-cmdk-top"><input id="pf-search" class="pf-search" type="search" placeholder="${escapeXml(t.cmdkPlaceholder)}" /><button id="cmdk-close" class="pf-btn-sec pf-btn-sm" type="button">Esc</button></div><div id="pf-cmdk-catalog" class="pf-catalog"></div></div></div>`,
     `<div id="prompt-dialog" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3>${escapeHtml(t.askAiTitle)}</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">${escapeHtml(t.helpClose)}</button></div><div id="qa-intent-row" class="pf-intent-row"></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="${escapeXml(t.askAiPlaceholder)}"></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>${escapeHtml(t.clipboardFallbackLbl)}</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">${escapeHtml(t.askAiCopy)}</button></div></div></div>`,
     `<button id="pf-selection-float" class="pf-btn-primary pf-selection-float" type="button" hidden>${escapeHtml(t.askSelection)}</button><div id="pf-toast" class="pf-toast" hidden></div>`,
-    `<script id="pf-viewmodel" type="application/json">${escapeJsonForScript(payload)}</script>`,
+    `<script id="pf-viewmodel" type="application/json">${escapeJsonForScript(stripHomedirDeep(payload))}</script>`,
     `<script>${clientJs}</script></body></html>\n`,
   ].filter(Boolean).join('')
 

@@ -74,6 +74,9 @@ const CMD_HEAD_TO_ECOSYSTEM = Object.freeze({
   mix: 'elixir',
 })
 
+const BOT_OR_OPS_WORKFLOW_RE = /(?:^|[-_])(?:autofix|comment|comments|label|labeler|labels|triage|stale|release|publish|deploy|dependabot|welcome|lock|assign|cla|sync|bump|duplicate)(?:[-_.]|$)/i
+const PRIMARY_CI_WORKFLOW_RE = /^(?:ci|test|tests|check|checks|build|lint|verify|pr)(?:[-_].*)?$/i
+
 /** 扫描仓库中所有中立 CI 配置（支持 GitHub 可复用工作流、多 CI manifest 与 Jenkinsfile）。 */
 export function scanNeutralCiSteps(repoRoot) {
   const steps = []
@@ -82,9 +85,20 @@ export function scanNeutralCiSteps(repoRoot) {
   const wfDir = join(repoRoot, '.github', 'workflows')
   if (existsSync(wfDir)) {
     try {
-      for (const name of readdirSync(wfDir).filter((n) => /\.ya?ml$/i.test(n) && !isMacOsJunkPath(n)).sort()) {
+      const wfNames = readdirSync(wfDir)
+        .filter((n) => /\.ya?ml$/i.test(n) && !isMacOsJunkPath(n))
+        .sort((a, b) => {
+          const sa = a.replace(/\.ya?ml$/i, '')
+          const sb = b.replace(/\.ya?ml$/i, '')
+          const pa = PRIMARY_CI_WORKFLOW_RE.test(sa) ? 0 : 1
+          const pb = PRIMARY_CI_WORKFLOW_RE.test(sb) ? 0 : 1
+          return pa !== pb ? pa - pb : a.localeCompare(b)
+        })
+      for (const name of wfNames) {
         const rel = `.github/workflows/${name}`
         ciConfigFiles.push(rel)
+        const stem = name.replace(/\.ya?ml$/i, '')
+        if (BOT_OR_OPS_WORKFLOW_RE.test(stem)) continue
         const text = readTextSafe(join(wfDir, name))
         if (text) steps.push(...parseCiManifestSteps(repoRoot, rel, text).steps)
       }
@@ -181,12 +195,30 @@ const CI_OPS_SCRIPT_RE = new RegExp(
   `(?:^|[\\s/"'=])(?:clear-target-dir(?:\\.[a-z0-9]+)?|github-[a-z0-9_-]+\\.[a-z0-9]+|(?:scripts|ci|hack|tools)\\/[^/\\s]*(?:clear|clean|prune|purge|release|publish|deploy|upload|notify|comment|label|tag|bump|sync|github-)[^/\\s]*\\.(?:${SCRIPT_EXT_SRC}))\\b`,
   'i',
 )
+const CI_STANDALONE_INSTALL_RE = /^(?:sudo\s+)?(?:pip3?|python3?\s+-m\s+pip|npm|apt-get|apt|brew)\s+(?:install|update)\b/i
 
 function isCiSideEffectOrOpsCommand(cmd) {
   if (CI_SIDE_EFFECT_FLAG_RE.test(cmd)) return true
   const unquoted = stripQuotedAndComment(cmd)
   if (CI_FILE_REDIRECT_RE.test(unquoted)) return true
   if (CI_OPS_SCRIPT_RE.test(cmd)) return true
+  const segs = splitCommandSegments(cmd)
+  let hasExecutable = false
+  let allInstall = true
+  for (const seg of segs) {
+    const cleanSeg = stripQuotedAndComment(seg).trim()
+    if (!cleanSeg) continue
+    if (/\bcargo(?:\.exe)?\s+(?:\+\S+\s+)?fmt\b/i.test(cleanSeg) && !/(?:^|\s)--check(?:\s|$)/.test(cleanSeg)) {
+      return true
+    }
+    const segNoEnv = cleanSeg.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*/, '').trim()
+    const head = commandHeadOf(segNoEnv)
+    const headBase = head ? head.split(/[/\\]/).pop().toLowerCase() : ''
+    if (!headBase || POSIX_BUILTIN_HEADS.has(headBase)) continue
+    hasExecutable = true
+    if (!CI_STANDALONE_INSTALL_RE.test(segNoEnv)) allInstall = false
+  }
+  if (hasExecutable && allInstall) return true
   return false
 }
 

@@ -14,7 +14,7 @@ import { buildSliceGraph, evaluateSliceGraph } from '../doc-slice-graph.mjs'
 import { EXIT } from '../exit-codes.mjs'
 import { FEATURE_MAP_REL, readFeatureMapStatus } from '../feature-map.mjs'
 import { computeFeatureMapFingerprint } from '../feature-map-graph.mjs'
-import { posixPath, readTextSafe, writeAtomic } from '../git-core.mjs'
+import { posixPath, normRel, readTextSafe, writeAtomic } from '../git-core.mjs'
 import { TERMINAL_TASK_STATUSES, listTaskLedgers } from '../ledger.mjs'
 import { analyzePendingDecisions } from '../pending-decisions.mjs'
 import { indexPlanDocs, isPlanDocApproved } from '../plan-index.mjs'
@@ -88,6 +88,43 @@ function resolveMasterContext(allDocs, norm, matchedLedger, effWork) {
     ? selectRelevantPlanDocs({ allDocs, norm: { ...norm, kind: 'master-prd' }, masterRel, effWork })
     : ownDocs
   return { matchingMasterPrd, masterRel, isMasterContext, relevantDocs }
+}
+
+function filterScopedSliceErrors(errors, { masterRel, relevantDocs, childSlices, sliceGraph }) {
+  const list = Array.isArray(errors) ? errors : []
+  if (list.length === 0) return []
+  const hasBinding = Boolean(masterRel || (relevantDocs?.length ?? 0) > 0 || (childSlices?.length ?? 0) > 0)
+  if (!hasBinding) return list
+  const scopedFiles = new Set()
+  const scopedKeys = new Set()
+  const normMaster = masterRel ? normRel(masterRel) : null
+  const masterBase = normMaster ? basename(normMaster) : null
+  if (normMaster) scopedFiles.add(normMaster)
+  for (const d of relevantDocs ?? []) {
+    if (d?.rel) scopedFiles.add(normRel(d.rel))
+    if (d?.taskId) scopedKeys.add(String(d.taskId).trim())
+  }
+  for (const sl of childSlices ?? []) {
+    if (sl?.rel) scopedFiles.add(normRel(sl.rel))
+    if (sl?.key) scopedKeys.add(String(sl.key).trim())
+  }
+  if (normMaster) {
+    for (const s of sliceGraph?.slices ?? []) {
+      const mRel = s?.masterRel ? normRel(s.masterRel) : ''
+      if (!mRel) continue
+      if (mRel === normMaster || (masterBase && (mRel === masterBase || mRel.endsWith(`/${masterBase}`)))) {
+        if (s.rel) scopedFiles.add(normRel(s.rel))
+        if (s.key) scopedKeys.add(String(s.key).trim())
+      }
+    }
+  }
+  return list.filter((err) => {
+    const errFiles = String(err?.file ?? '').split(/\s*,\s*/).map((p) => normRel(p)).filter(Boolean)
+    if (errFiles.some((f) => scopedFiles.has(f))) return true
+    if (err?.dep && scopedKeys.has(String(err.dep).trim())) return true
+    if (Array.isArray(err?.cycle) && err.cycle.some((k) => scopedKeys.has(String(k).trim()))) return true
+    return false
+  })
 }
 
 /** 单向只读投影仓外 VisualViewModel v2（10 镜头证据 + 机器真相 Diff + `boundDocsFingerprint` + 兄弟切片）。 */
@@ -185,6 +222,7 @@ export function projectVisualBriefViewModel({
     cacheRoot: effMain,
   })
   const nav = buildBriefNavLinks({ norm, childSlices, isMasterContext })
+  const scopedSliceErrors = filterScopedSliceErrors(sliceEval.errors, { masterRel, relevantDocs, childSlices, sliceGraph })
 
   const viewModel = buildVisualViewModel({
     repoRoot: effWork,
@@ -239,8 +277,8 @@ export function projectVisualBriefViewModel({
     viewModel,
     liveProjection: {
       childSlices,
-      sliceGraphOk: sliceEval.ok,
-      sliceGraphErrors: sliceEval.errors.length,
+      sliceGraphOk: scopedSliceErrors.length === 0,
+      sliceGraphErrors: scopedSliceErrors.length,
       activeWorktrees,
       pendingDecisions,
       critiqueRounds,

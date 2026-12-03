@@ -326,7 +326,10 @@ export function clarifyDoc({
     }
   }
 
-  if (!decision || !String(decision).trim()) {
+  const decisionText = Array.isArray(decision)
+    ? decision.map((d) => String(d ?? '').trim()).filter(Boolean).join('；')
+    : String(decision ?? '').trim()
+  if (!decisionText) {
     throw new Error('clarify 需要 --file <docPath> 与 --decision "<已确认结论>"')
   }
   if (!mut.mutable) {
@@ -369,9 +372,9 @@ export function clarifyDoc({
 
   const byNote = by && String(by).trim() ? ` · ${String(by).trim()}` : ''
   const qText = question && String(question).trim() ? `${String(question).trim()} -> ` : ''
-  const entry = `- 已确认（${today}${byNote}）：${qText}${String(decision).trim()}`
+  const entry = `- 已确认（${today}${byNote}）：${qText}${decisionText}`
   const lines = norm.split('\n')
-  const resolvedPendingCount = resolvePendingSectionItems(lines, { question, decision, today, byNote })
+  const resolvedPendingCount = resolvePendingSectionItems(lines, { question, decision: decisionText, today, byNote })
   appendClarifyEntries(lines, [entry])
   let updatedText = lines.join('\n')
   if (!updatedText.endsWith('\n')) updatedText += '\n'

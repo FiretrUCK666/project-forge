@@ -9,7 +9,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import {
   DOC_LEGACY_NAME_RE, DOC_STANDARD_NAME_RE, isManagedPlanDoc, parseDocFilename,
-  parseDocFrontmatter, serializeDocFrontmatter, stripCritiqueMeta, updateDocFrontmatter,
+  parseDocFrontmatter, serializeDocFrontmatter, stripCritiqueMeta, stripLeadingDocDatePrefix, updateDocFrontmatter,
 } from './doc-frontmatter.mjs'
 import { evaluateMasterPrdClosureState } from './doc-snapshot.mjs'
 import { collectOwnerHistory, isApprovingStatus, isApprovingStatusValue, PREVIOUS_OWNERS_KEY } from './doc-approval.mjs'
@@ -21,7 +21,7 @@ import { indexPlanDocs, syncPlanDocBodyMeta } from './plan-index.mjs'
 
 export {
   DOC_LEGACY_NAME_RE, DOC_STANDARD_NAME_RE, isManagedPlanDoc, parseDocFilename,
-  parseDocFrontmatter, serializeDocFrontmatter, stripCritiqueMeta, syncPlanDocBodyMeta, updateDocFrontmatter,
+  parseDocFrontmatter, serializeDocFrontmatter, stripCritiqueMeta, stripLeadingDocDatePrefix, syncPlanDocBodyMeta, updateDocFrontmatter,
 }
 export { collectOwnerHistory, isApprovingStatus, isApprovingStatusValue, PREVIOUS_OWNERS_KEY } from './doc-approval.mjs'
 
@@ -67,7 +67,7 @@ export function buildDocFilename({ date, issue, slug, kind }) {
     throw new Error(`无效文档 kind：${kind}（仅支持 prd | spec | todo）`)
   }
   const dateTag = date && /^\d{6}$/.test(String(date)) ? String(date) : docDateTag()
-  const rawSlug = slugify(slug)
+  const rawSlug = stripLeadingDocDatePrefix(slugify(slug))
   const safeSlug = rawSlug.replace(new RegExp(`-${kind}$`, 'i'), '') || rawSlug
   const issueNum = issue !== undefined && issue !== null && String(issue).trim() !== ''
     ? Number(String(issue).replace(/^#/, '').trim())

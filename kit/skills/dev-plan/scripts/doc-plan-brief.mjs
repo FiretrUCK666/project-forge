@@ -36,8 +36,9 @@ function openInBrowser(uri) {
 
 export async function handleNoteSubcommand({ opts, cli, repoRoot, mainRoot }) {
   const deadEndList = opts['dead-end'] ?? []
+  const decisionList = Array.isArray(opts.decision) ? opts.decision : (opts.decision ? [opts.decision] : [])
   const hasNote = Boolean(
-    opts.topic || opts.decision || opts.reset
+    opts.topic || decisionList.length > 0 || opts.reset
     || (opts.fact?.length ?? 0) > 0 || (opts.resolve?.length ?? 0) > 0 || (opts.drop?.length ?? 0) > 0
     || (opts.exclude?.length ?? 0) > 0 || (opts.anchor?.length ?? 0) > 0 || (opts.open?.length ?? 0) > 0
     || deadEndList.length > 0,
@@ -59,7 +60,7 @@ export async function handleNoteSubcommand({ opts, cli, repoRoot, mainRoot }) {
     resolve: opts.resolve ?? [],
     drop: opts.drop ?? [],
     reset: Boolean(opts.reset),
-    decision: opts.decision ?? null,
+    decisions: decisionList,
     deadEnds: deadEndList,
     exclusions: opts.exclude ?? [],
     anchors: opts.anchor ?? [],
@@ -77,8 +78,9 @@ export async function handleNoteSubcommand({ opts, cli, repoRoot, mainRoot }) {
 
 export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainRoot, resolveCliPlanMode }) {
   const deadEndList = opts['dead-end'] ?? []
+  const decisionList = Array.isArray(opts.decision) ? opts.decision : (opts.decision ? [opts.decision] : [])
   const hasPreInitNote = Boolean(
-    opts.topic || opts.decision || opts.reset
+    opts.topic || decisionList.length > 0 || opts.reset
     || (opts.fact?.length ?? 0) > 0 || (opts.resolve?.length ?? 0) > 0 || (opts.drop?.length ?? 0) > 0
     || (opts.exclude?.length ?? 0) > 0 || (opts.anchor?.length ?? 0) > 0 || (opts.open?.length ?? 0) > 0
     || deadEndList.length > 0,
@@ -93,7 +95,7 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
       resolve: opts.resolve ?? [],
       drop: opts.drop ?? [],
       reset: Boolean(opts.reset),
-      decision: opts.decision ?? null,
+      decisions: decisionList,
       deadEnds: deadEndList,
       exclusions: opts.exclude ?? [],
       anchors: opts.anchor ?? [],
@@ -268,11 +270,12 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
   const confirm = Boolean(opts.confirm)
   const openBrowser = Boolean(opts['open-browser'])
 
+  const briefDecisions = Array.isArray(opts.decision) ? opts.decision : (opts.decision ? [opts.decision] : [])
   const hasMutation = Boolean(
     title || verdict || confirm || selectPrototypeId || sourceSkill || prDiffBase || parentBriefKey
     || rawAffected.length > 0 || rawAdded.length > 0 || rawRemoved.length > 0
     || flowDeltas.length > 0 || prototypesToAdd.length > 0 || removePrototypeIds.length > 0
-    || opts.decision || (opts.exclude?.length ?? 0) > 0 || (opts.open?.length ?? 0) > 0,
+    || briefDecisions.length > 0 || (opts.exclude?.length ?? 0) > 0 || (opts.open?.length ?? 0) > 0,
   )
 
   const sess = readSessionState(mainRoot)
@@ -327,7 +330,7 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
     addedFeatures,
     removedFeatures,
     flowDeltas,
-    decisions: opts.decision ? [opts.decision] : [],
+    decisions: briefDecisions,
     nonGoals: opts.exclude ?? [],
     openQuestions: opts.open ?? [],
     prototypesToAdd,

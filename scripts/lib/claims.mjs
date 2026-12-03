@@ -120,17 +120,22 @@ export function verifyClaims(text, facts, exists, { readJson } = {}) {
     if (required.length > 0) {
       const source = String(text ?? '').replace(/\r\n/g, '\n')
       const { regions } = markerRegions(source, 'AGENTS.md')
-      if (regions.length > 0) {
+      const devProfileBody = extractMarkdownSectionBody(source, 'Dev Profile')
+      const hasSectionHeadings = /^##\s+/m.test(source)
+      if (regions.length > 0 || devProfileBody || hasSectionHeadings) {
         const lines = source.split('\n')
-        const managedChunks = regions.map((r) => lines.slice(r.start, r.end + 1).join('\n'))
-        const devProfileBody = extractMarkdownSectionBody(source, 'Dev Profile')
-        if (devProfileBody) managedChunks.push(`## Dev Profile\n${devProfileBody}`)
-        const managedClaims = claimsOf(managedChunks.join('\n\n'))
-        const managedSet = new Set([
-          ...managedClaims.paths,
-          ...managedClaims.dirs.map((d) => d.replace(/\/+$/, '')),
+        const authChunks = regions.map((r) => lines.slice(r.start, r.end + 1).join('\n'))
+        if (devProfileBody) authChunks.push(`## Dev Profile\n${devProfileBody}`)
+        if (regions.length === 0) {
+          const buildVerifyBody = extractMarkdownSectionBody(source, '环境与构建验证')
+          if (buildVerifyBody) authChunks.push(`## 环境与构建验证\n${buildVerifyBody}`)
+        }
+        const authClaims = authChunks.length > 0 ? claimsOf(authChunks.join('\n\n')) : { paths: [], dirs: [] }
+        const authSet = new Set([
+          ...authClaims.paths,
+          ...authClaims.dirs.map((d) => d.replace(/\/+$/, '')),
         ])
-        if (!required.some((p) => managedSet.has(p))) {
+        if (!required.some((p) => authSet.has(p))) {
           level = 'notice'
           managedOnlyMissing = true
         }

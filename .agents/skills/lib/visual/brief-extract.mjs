@@ -9,7 +9,7 @@
 import { basename, dirname } from 'node:path'
 
 import { extractCriteria } from '../criteria-lock.mjs'
-import { parseDocFilename, parseDocFrontmatter } from '../doc-frontmatter.mjs'
+import { parseDocFilename, parseDocFrontmatter, stripLeadingDocDatePrefix } from '../doc-frontmatter.mjs'
 import { normRel, posixPath, uniqStrings } from '../git-core.mjs'
 import { scanLines } from '../markdown-scan.mjs'
 import { resolveFileDiffStatuses } from './semantics.mjs'
@@ -388,8 +388,8 @@ export function extractPlanDocProjection({
   for (const [fid, rels] of mappedByFeature.entries()) {
     const statuses = rels.map((r) => fileDiffTruth[r] || 'modified')
     let derivedState = 'modified'
-    if (statuses.length > 0 && statuses.every((s) => s === 'removed')) derivedState = 'removed'
-    else if (statuses.length > 0 && statuses.every((s) => s === 'added')) derivedState = 'added'
+    if (statuses.length > 0 && statuses.every((s) => s === 'removed' || s === 'planned-remove')) derivedState = 'removed'
+    else if (statuses.length > 0 && statuses.every((s) => s === 'added' || s === 'planned-add')) derivedState = 'added'
     const noteItems = rels.map((r) => (fileNotes.has(r) ? `${basename(r)}: ${fileNotes.get(r)}` : null)).filter(Boolean)
     const prev = mergedFeatureChanges[fid]
     if (prev) {
@@ -428,7 +428,7 @@ export function extractPlanDocProjection({
   }
 }
 
-/** 计算 `1:N` 总控 PRD 下子切片拓扑波次（按 `depends_on` 精确求层，按 `masterPrdRel` 过滤并去重）。 */
+/** 计算 `1:N` 总控 PRD 下子切片拓扑波次（按 `depends_on` 精确求层，按 `masterPrdRel` 过滤并 1:1 去重）。 */
 export function computeChildSlicesWithWaves({ sliceGraph, masterRel }) {
   const normMaster = masterRel ? normRel(masterRel) : null
   const masterBase = normMaster ? basename(normMaster) : null
@@ -438,20 +438,47 @@ export function computeChildSlicesWithWaves({ sliceGraph, masterRel }) {
     if (!mRel) return false
     return mRel === normMaster || (Boolean(masterBase) && (mRel === masterBase || mRel.endsWith(`/${masterBase}`)))
   })
+  const canonicalSliceKey = (s) => {
+    const raw = s?.key || parseDocFilename(s?.rel ?? '')?.slug || basename(normRel(s?.rel ?? ''), '.md')
+    const stripped = stripLeadingDocDatePrefix(raw)
+    return (stripped || String(raw || '')).toLowerCase()
+  }
+  const specKeyByRel = new Map()
+  const specKeyByBase = new Map()
+  for (const s of filtered) {
+    if (s.kind !== 'spec' || !s.rel) continue
+    const rel = normRel(s.rel)
+    const ck = canonicalSliceKey(s)
+    specKeyByRel.set(rel, ck)
+    const base = basename(rel)
+    if (!specKeyByBase.has(base)) specKeyByBase.set(base, ck)
+  }
   const dedup = new Map()
   for (const s of filtered) {
-    const key = s.key || s.rel
-    const prev = dedup.get(key)
-    if (!prev || (prev.kind !== 'spec' && s.kind === 'spec')) dedup.set(key, s)
+    let canonKey = canonicalSliceKey(s)
+    if (s.kind === 'todo' && s.relatedSpec) {
+      const specRel = normRel(s.relatedSpec)
+      const specBase = basename(specRel)
+      if (specKeyByRel.has(specRel)) canonKey = specKeyByRel.get(specRel)
+      else if (specKeyByBase.has(specBase)) canonKey = specKeyByBase.get(specBase)
+      else {
+        const relSlug = parseDocFilename(specRel)?.slug
+        if (relSlug) canonKey = stripLeadingDocDatePrefix(relSlug).toLowerCase()
+      }
+    }
+    if (!canonKey) canonKey = s.key || s.rel
+    const prev = dedup.get(canonKey)
+    if (!prev || (prev.kind !== 'spec' && s.kind === 'spec')) dedup.set(canonKey, s)
   }
   const unique = [...dedup.values()]
-  const keySet = new Set(unique.map((s) => s.key).filter(Boolean))
+  const byKey = new Map(unique.filter((s) => s.key).map((s) => [s.key, s]))
+  const keySet = new Set(byKey.keys())
   const waveByKey = new Map()
   const remaining = new Set(keySet)
   let wave = 1
   while (remaining.size > 0) {
     const ready = [...remaining].filter((k) => {
-      const deps = dedup.get(k)?.dependsOn ?? []
+      const deps = byKey.get(k)?.dependsOn ?? []
       return deps.every((d) => !keySet.has(d) || waveByKey.has(d))
     })
     if (ready.length === 0) break

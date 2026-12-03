@@ -81,9 +81,32 @@ const DEV_PROFILE_CMD_PREFIX_RE = /^(?:[-*]\s+)?`?(?:quick-test|full-test|smoke-
 const CMD_RE = DOC_CMD_RE
 
 /** 跨层共享的占位路径与可选语境校验原语（供 scripts/lib/claims.mjs 与 govern-docs.mjs 单源共用）。 */
-export const PLACEHOLDER_PATH_RE = /^(?:\.\/)?(?:path\/to|foo\/bar|example|your-[a-z0-9._-]*)\/|(?:^|\/)your-[a-z0-9._-]+(?:\.[a-z0-9]+)?$/i
+export const PLACEHOLDER_PATH_RE = /^(?:\.\/)?(?:path\/to|foo\/bar|example)(?:\/|\.[a-z0-9]+|$)|(?:^|\/)(?:your-[a-z0-9._-]+|some_(?:module|file|dir|pkg|crate|service|handler|component))(?:\/|\.[a-z0-9]+|$)/i
 export const OPTIONAL_PATH_PREFIX_RE = /(?:若存在|如存在|如果存在|可选|按需|optional|if\s+(?:it\s+)?exists?)\s*[:：]?\s*$/i
 export const OPTIONAL_PATH_SUFFIX_RE = /^\s*[（(]\s*(?:若存在|如存在|如果存在|可选|按需|if\s+(?:it\s+)?exists?|optional)[^）)]*[）)]/i
+
+/** 成对剥离外层 YAML 引号（`"..."` 或 `'...'`），并安全反转义双引号内 `\"`/`\\` 与单引号内 `''`。 */
+export function stripOuterYamlQuotes(raw) {
+  const s = String(raw ?? '').trim()
+  if (s.length < 2) return s
+  if (s[0] === '"' && s[s.length - 1] === '"') {
+    for (let i = 1; i < s.length - 1; i += 1) {
+      if (s[i] === '\\') { i += 1; continue }
+      if (s[i] === '"') return s
+    }
+    return s.slice(1, -1).replace(/\\([\\"])/g, '$1').trim()
+  }
+  if (s[0] === "'" && s[s.length - 1] === "'") {
+    for (let i = 1; i < s.length - 1; i += 1) {
+      if (s[i] === "'") {
+        if (i + 1 < s.length - 1 && s[i + 1] === "'") { i += 1; continue }
+        return s
+      }
+    }
+    return s.slice(1, -1).replace(/''/g, "'").trim()
+  }
+  return s
+}
 
 /** 按空白、中英文标点及非 URL/非盘符场景下的中英文冒号拆词，提取契约文本中的候选路径词元。 */
 export function splitClaimWords(text) {
@@ -524,7 +547,7 @@ export function extractContractClaims(text, { ignoreAfterDecisionsHeading = fals
       const clean = rawLine.replace(/\s+#.*$/, '').trim()
       if (!clean || clean.startsWith('#')) continue
       const dpMatch = DEV_PROFILE_CMD_PREFIX_RE.exec(clean)
-      const cmdText = dpMatch ? dpMatch[1].trim() : clean
+      const cmdText = dpMatch ? stripOuterYamlQuotes(dpMatch[1].trim()) : clean
       if (!cmdText || /^(?:none|\(none\)|null|n\/a|无)$/i.test(cmdText)) continue
       const parsed = parseCommandCwdAndTargets(cmdText)
       for (const p of parsed.paths) paths.add(p)
@@ -574,7 +597,7 @@ export function extractContractClaims(text, { ignoreAfterDecisionsHeading = fals
         const code = rawLine.replace(/(?:^|\s)#.*$/, '').trim()
         if (!code || code.startsWith('#')) continue
         const dpMatch = DEV_PROFILE_CMD_PREFIX_RE.exec(code)
-        const cmdText = dpMatch ? dpMatch[1].trim() : code
+        const cmdText = dpMatch ? stripOuterYamlQuotes(dpMatch[1].trim()) : code
         if (!cmdText) continue
         const parsed = parseCommandCwdAndTargets(cmdText)
         for (const ref of parsed.scriptRefs) addScriptRef(ref.cwd, ref.script)

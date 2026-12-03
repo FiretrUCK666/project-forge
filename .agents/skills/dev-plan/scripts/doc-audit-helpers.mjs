@@ -73,12 +73,13 @@ export function collectFrontmatterPlaceholderErrors(fmData, lines, fmEndIdx, err
   }
 }
 
-const ZERO_COUNT_PLACEHOLDER_RE = /(?:(?:0|零|无|没有)\s*(?:处|个|条|项)?\s*(?:剩余|遗留|未决|未清理)?\s*(?:待补齐|待补充|待填写|待核实|\bTBD\b|\bFIXME\b)|\b(?:0|zero|no(?:\s+remaining|\s+open|\s+unresolved)?)\s+(?:TBD|FIXME)s?\b|(?:\b(?:TBD|FIXME)\b|待补齐|待补充|待填写|待核实)\s*(?:[:：=]\s*0\b|(?:为|共|计)?\s*0\s*(?:处|个|条|项)))/gi
+const ZERO_COUNT_PLACEHOLDER_RE = /(?:(?:0|零|无|没有)\s*(?:处|个|条|项)?\s*(?:剩余|遗留|未决|未清理)?\s*(?:待补齐|待补充|待填写|待核实|\bTBD\b|\bFIXME\b)|\b(?:0|zero|no(?:\s+remaining|\s+open|\s+unresolved)?)\s+(?:TBD|FIXME)s?\b|\|\s*(?:\b(?:TBD|FIXME)\b|待补齐|待补充|待填写|待核实)(?:\s*[/／、,]\s*(?:\b(?:TBD|FIXME)\b|待补齐|待补充|待填写|待核实))*\s*\|\s*(?:0(?![.\d])|零|无)\s*(?:处|个|条|项)?\s*(?=\|)|(?:\b(?:TBD|FIXME)\b|待补齐|待补充|待填写|待核实)\s*(?:[:：=]\s*|为\s*|共计?\s*)?\s*0(?![.\d])(?:\s*(?:处|个|条|项))?)/gi
+const AUDIT_STAT_PLACEHOLDER_RE = /(?:(?:统计|核验|排查|扫描|检查|清零|汇总|计数|audit|scan|check|count)\s*\b(?:TBD|FIXME)\b|\b(?:TBD|FIXME)\b\s*(?:统计|核验|排查|扫描|检查|数量|计数|占比|清零|汇总|count|audit|check|scan))(?!\s*[:：]\s*(?!0(?![.\d])|零|无|没有|zero|none)\S)/gi
 
 /** 收集单行文本或 Frontmatter 字符串字段中的未清理占位符错误（排除零计数/统计语境并输出精确命中词）。 */
 export function collectPlaceholderErrors(rawText, strippedText, lineNo, errors) {
   const nonCodeText = stripMarkdownCodeSpans(strippedText, { preserveBareAngle: true })
-  const effectiveText = nonCodeText.replace(ZERO_COUNT_PLACEHOLDER_RE, ' ')
+  const effectiveText = nonCodeText.replace(ZERO_COUNT_PLACEHOLDER_RE, ' ').replace(AUDIT_STAT_PLACEHOLDER_RE, ' ')
   const phMatch = PLACEHOLDER_TEXT_RE.exec(effectiveText)
   const fillMatch = phMatch ? null : FILL_COMMENT_RE.exec(rawText)
   if (phMatch || fillMatch) {

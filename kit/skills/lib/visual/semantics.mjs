@@ -403,9 +403,10 @@ export function buildFeatureDependencyEdges(features = [], analysis = null) {
  */
 export function resolveFileDiffStatuses({ repoRoot = null, baseRef = null, scopeFiles = [], prDiff = null } = {}) {
   const statusByFile = {}
+  const allowedStatuses = new Set(['added', 'modified', 'removed', 'planned', 'planned-add', 'planned-remove'])
   const setStatus = (rel, st) => {
     const clean = normRel(rel)
-    if (clean && ['added', 'modified', 'removed'].includes(st)) statusByFile[clean] = st
+    if (clean && allowedStatuses.has(st)) statusByFile[clean] = st
   }
   const mapGitCode = (code) => {
     const c = String(code ?? '').trim().toUpperCase()
@@ -483,11 +484,11 @@ export function resolveFileDiffStatuses({ repoRoot = null, baseRef = null, scope
     const onDisk = root ? existsSync(join(root, rel)) : false
     if (isGit) {
       const inBase = loadBaseSet().has(rel)
-      if (inBase && !onDisk) setStatus(rel, 'removed')
-      else if (!inBase) setStatus(rel, 'added')
-      else setStatus(rel, 'modified')
+      if (inBase && !onDisk) setStatus(rel, 'planned-remove')
+      else if (!inBase) setStatus(rel, 'planned-add')
+      else setStatus(rel, 'planned')
     } else {
-      setStatus(rel, onDisk ? 'modified' : 'added')
+      setStatus(rel, onDisk ? 'planned' : 'planned-add')
     }
   }
   return statusByFile

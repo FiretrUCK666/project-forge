@@ -271,6 +271,23 @@ export function buildThinRuntimeKitFiles(kitDir, fullKitFiles, { forgeVersion = 
   return thin
 }
 
+function detectInitialAdapterArchitecture(root) {
+  for (const rel of ['docs/TDD.md', 'ARCHITECTURE.md', 'docs/ARCHITECTURE.md']) {
+    if (existsSync(join(root, rel))) return rel
+  }
+  try {
+    const rootMds = readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isFile() && !isMacOsMetadata(e.name) && /\.md$/i.test(e.name))
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b))
+    const tddSuffix = rootMds.find((name) => /(?:^|-)TDD\.md$/i.test(name))
+    if (tddSuffix) return tddSuffix
+    const tddAny = rootMds.find((name) => /TDD/i.test(name))
+    if (tddAny) return tddAny
+  } catch { /* ignore */ }
+  return 'docs/TDD.md'
+}
+
 /** 若外部目标仓尚无适配器配置文件，落盘精简 v2 初始 adapter.json（绝不覆盖已有配置）。 */
 export function ensureInitialRepoAdapter(targetDir, { dryRun = false } = {}) {
   const root = resolve(targetDir)
@@ -281,7 +298,7 @@ export function ensureInitialRepoAdapter(targetDir, { dryRun = false } = {}) {
     schemaVersion: 2,
     governanceTier: 'ratchet',
     docs: {
-      architecture: existsSync(join(root, 'ARCHITECTURE.md')) ? 'ARCHITECTURE.md' : 'docs/TDD.md',
+      architecture: detectInitialAdapterArchitecture(root),
       releaseNotes: existsSync(join(root, 'CHANGELOG.md')) ? 'CHANGELOG.md' : 'docs/release-notes',
     },
   }

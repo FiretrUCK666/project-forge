@@ -31,6 +31,7 @@ import {
   handWrittenCoverage,
   hasIntentRoutingEntry,
   headingLines,
+  MISSING_INTENT_ROUTING_HINT,
   refreshRegions,
   regionBodySha,
   sectionAlreadyPresent,
@@ -300,7 +301,7 @@ async function main(argv) {
       }
       if (manifest && !manifest.invalid && !hasIntentRoutingEntry(info.text)) {
         process.stderr.write(
-          `${agentsName} 缺少意图路由入口（已装配 .agents/skills/ 但既无受管「意图路由」区间也无 .agents/skills/ 技能指针）。\n`
+          `${agentsName} 缺少意图路由入口（已装配 .agents/skills/ 但既无受管「意图路由」区间也无 .agents/skills/ 技能指针；${MISSING_INTENT_ROUTING_HINT}）。\n`
           + '  请运行 `compose-agents.mjs --upgrade` 或补齐紧凑 `.agents/skills/` 意图路由表。\n',
         )
         return 1
@@ -354,7 +355,7 @@ async function main(argv) {
     }
     if (manifest && !manifest.invalid && !hasIntentRoutingEntry(existing)) {
       process.stderr.write(
-        `${agentsName} 缺少意图路由入口（已装配 .agents/skills/ 但既无受管「意图路由」区间也无 .agents/skills/ 技能指针）。\n`
+        `${agentsName} 缺少意图路由入口（已装配 .agents/skills/ 但既无受管「意图路由」区间也无 .agents/skills/ 技能指针；${MISSING_INTENT_ROUTING_HINT}）。\n`
         + '  请运行 `compose-agents.mjs`（或 `--restore-regions`）补齐意图路由。\n',
       )
       bad = true

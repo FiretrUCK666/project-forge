@@ -12,6 +12,8 @@ import { pathToFileURL } from 'node:url'
 import { assertNoAsciiControlChars, emitBlockedOutput, findAsciiControlChar } from './cli.mjs'
 import { EXIT, blockedExitOf } from './exit-codes.mjs'
 import { canonicalPath, isInsideDir, posixPath, samePath } from './git-core.mjs'
+import { formatSkillCliJson, rewriteSkillCliCommandsDeep, rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
+export { formatSkillCliJson, rewriteSkillCliCommandsDeep }
 import { loadUserPreferences } from './user-preferences.mjs'
 
 /**
@@ -210,6 +212,7 @@ export function buildCliEnvelope({
   unverifiable = false,
   shell = detectRuntimeShell(),
   env = process.env,
+  repoRoot = null,
 } = {}) {
   const prefRes = loadUserPreferences({ env })
   if (!prefRes.ok) {
@@ -227,7 +230,8 @@ export function buildCliEnvelope({
     err.exitCode = EXIT.USAGE
     throw err
   }
-  const resolvedNext = suppressNext ? null : (nextCommand ? formatShellNextCommand(nextCommand, { shell }) : null)
+  const rawNext = suppressNext ? null : (nextCommand ? formatShellNextCommand(nextCommand, { shell }) : null)
+  const resolvedNext = rawNext && repoRoot ? rewriteSkillCliCommandsInText(rawNext, repoRoot) : rawNext
   const { header, lines: headerLines } = buildEnvelopeHeaderFields(counts, ids)
   const payload = {
     ...header,
@@ -276,7 +280,9 @@ export function emitBlock(code, {
   }
   const isHuman = registeredTier === EXIT.HUMAN
   const suppressNext = Boolean(terminal || waiting || unverifiable || isHuman || reviewPacket)
-  const candidateSteps = suppressNext ? [] : (nextCommand ? [formatShellNextCommand(nextCommand, { shell })] : nextSteps)
+  const effRoot = repoRoot || opts?.dir || process.cwd()
+  const rawSteps = suppressNext ? [] : (nextCommand ? [formatShellNextCommand(nextCommand, { shell })] : nextSteps)
+  const candidateSteps = rewriteSkillCliCommandsDeep(rawSteps, effRoot)
   const cleanCheck = validateCleanNextSteps(candidateSteps)
   if (!cleanCheck.ok) {
     throw new Error(`INVALID_INPUT_PAYLOAD: emitBlock(${cleanCode}) nextSteps 含禁列示例名：${cleanCheck.offending.map((x) => x.token).join(', ')}`)
@@ -311,7 +317,7 @@ export function emitBlock(code, {
       ...(suppressNext ? {} : (candidateSteps[0] ? { next: candidateSteps[0] } : {})),
     },
     nextSteps: candidateSteps,
-    repoRoot,
+    repoRoot: effRoot,
   })
   if (!opts?.json && checklistText) {
     process.stdout.write(`${checklistText}\n`)

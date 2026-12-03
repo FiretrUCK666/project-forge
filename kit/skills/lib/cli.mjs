@@ -12,6 +12,7 @@ import { canonicalPath, posixPath, readTextSafe, samePath, writeAtomic } from '.
 import { resolveRepoRoots } from './git-worktree-env.mjs'
 import { parseFlowInputs } from './github-parse.mjs'
 import { normalizeGitHubRepo } from './platform-probe.mjs'
+import { formatSkillCliJson, isThinRuntimeRepo, rewriteSkillCliCommandsDeep, rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
 import { discoverKitSkills } from './skill-discovery.mjs'
 
 export const ASCII_C0_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
@@ -465,7 +466,9 @@ function scanSkillsDirectory(dirPath) {
 
 function rewriteSiblingSkillPaths(text, skillsInfo) {
   const s = String(text ?? '')
-  if (!s || skillsInfo?.resolvedFrom !== 'sibling-kit' || !skillsInfo.siblingSkillsDir) return s
+  if (!s) return s
+  if (skillsInfo?.isThinRuntime) return rewriteSkillCliCommandsInText(s, skillsInfo.repoRoot)
+  if (skillsInfo?.resolvedFrom !== 'sibling-kit' || !skillsInfo.siblingSkillsDir) return s
   const sibDir = skillsInfo.siblingSkillsDir
   return s.replace(/\.agents\/skills\/([a-z0-9._-]+)\//gi, (full, skillName) => {
     if (skillsInfo.repoAvailable?.has(skillName)) return full
@@ -508,6 +511,8 @@ export function resolveAvailableSkills(repoRoot = process.cwd(), { kitDir, scrip
 
   return {
     hasSkillsDir,
+    repoRoot: resolve(repoRoot),
+    isThinRuntime: isThinRuntimeRepo(repoRoot),
     skillsDir,
     resolvedFrom,
     siblingSkillsDir,
@@ -532,8 +537,9 @@ export function resolveAvailableSkills(repoRoot = process.cwd(), { kitDir, scrip
 /**
  * 原子写入 CLI 文本输出到 `--out <file>`（UTF-8 无 BOM），未传 `outPath` 时直写 `process.stdout`。
  */
-export function writeCliOutput(text, outPath = null) {
-  const clean = String(text ?? '').replace(/^\uFEFF/, '')
+export function writeCliOutput(text, outPath = null, { repoRoot = null } = {}) {
+  const raw = String(text ?? '').replace(/^\uFEFF/, '')
+  const clean = repoRoot ? rewriteSkillCliCommandsInText(raw, repoRoot) : raw
   const bytes = Buffer.byteLength(clean, 'utf8')
   if (typeof outPath === 'string' && outPath.trim() !== '') {
     const abs = resolve(outPath.trim())
@@ -637,27 +643,19 @@ export function emitBlockedOutput({
   nextSteps = [],
   repoRoot = null,
 } = {}) {
-  const finalReason = String(reason ?? message ?? code ?? 'blocked').trim()
-  const stderrLine = String(
+  const effRoot = repoRoot || opts?.dir || process.cwd()
+  const finalReason = rewriteSkillCliCommandsInText(String(reason ?? message ?? code ?? 'blocked').trim(), effRoot)
+  const stderrLine = rewriteSkillCliCommandsInText(String(
     message ?? (code && !finalReason.startsWith(`${code}`) ? `${code}: ${finalReason}` : finalReason),
-  ).trim()
+  ).trim(), effRoot)
   const steps = Array.isArray(nextSteps) ? nextSteps.filter(Boolean) : (nextSteps ? [nextSteps] : [])
-  const basePayload = {
-    ok: false,
-    blocked: true,
-    code,
-    reason: finalReason,
-    exitCode,
-    ...extra,
-  }
+  const basePayload = rewriteSkillCliCommandsDeep({ ok: false, blocked: true, code, reason: finalReason, exitCode, ...extra }, effRoot)
   if (opts?.json) {
-    const payload = steps.length > 0 ? withNextSteps(basePayload, steps, { repoRoot }) : basePayload
-    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    const payload = steps.length > 0 ? withNextSteps(basePayload, steps, { repoRoot: effRoot }) : basePayload
+    process.stdout.write(formatSkillCliJson(payload, effRoot))
   }
   if (stderrLine) process.stderr.write(`${stderrLine}\n`)
-  if (!opts?.json && steps.length > 0) {
-    printNextStep(steps, { repoRoot })
-  }
+  if (!opts?.json && steps.length > 0) printNextStep(steps, { repoRoot: effRoot })
   return { ok: false, blocked: true, code, exitCode, reason: finalReason }
 }
 
@@ -732,9 +730,10 @@ export function splitCsv(raw) {
 }
 
 /** 单源标准输出：JSON 模式输出格式化 JSON，否则逐行打印文本数组。 */
-export function emitOut(opts, payload, lines) {
-  if (opts?.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-  else process.stdout.write(`${(Array.isArray(lines) ? lines : [lines]).join('\n')}\n`)
+export function emitOut(opts, payload, lines, { repoRoot = null } = {}) {
+  const effRoot = repoRoot || opts?.dir || process.cwd()
+  if (opts?.json) process.stdout.write(formatSkillCliJson(payload, effRoot))
+  else process.stdout.write(`${rewriteSkillCliCommandsInText((Array.isArray(lines) ? lines : [lines]).join('\n'), effRoot)}\n`)
 }
 
 /** 解析非严格态 `dev-govern` 钩子输出并生成 1-2 行紧凑告警，避免静默吞错。 */

@@ -265,8 +265,8 @@ export function registerUxCollabDeentropyCases(cases) {
       if (audTodo.status !== 0) return `C3.1 主仓 audit 未透明穿透规划 worktree：${audTodo.stdout} ${audTodo.stderr}`
       const audTodoJson = JSON.parse(audTodo.stdout)
       const audSteps = JSON.stringify(audTodoJson.nextSteps ?? [])
-      if (audSteps.includes('flow.mjs\\" start') || !audSteps.includes('doc-plan.mjs\\" audit')) {
-        return `C3.1 关联 SPEC 未批准时审 Todo 竟直接引导 flow start：${audSteps}`
+      if (/(?:flow\.mjs\\"|pf-run\.mjs\\"\s+flow)\s+start/.test(audSteps) || !/(?:doc-plan\.mjs\\"|pf-run\.mjs\\"\s+plan)\s+audit/.test(audSteps)) {
+        return `C3.1 关联 SPEC 未批准时审 Todo 竟直接引导 flow start 或缺少 plan audit：${audSteps}`
       }
 
       // C3.2: 沙箱态未传 --task 推导 effTaskId 后复用沙箱 worktree 不建孤立 impl-*；非沙箱活跃外环任务不被误复用

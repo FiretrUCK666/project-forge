@@ -18,6 +18,7 @@ import { buildContextBrief } from '../../lib/context-brief.mjs'
 import { buildHandoff, normalizeOrientRole, ORIENT_CANONICAL_ROLES } from '../../lib/handoff-package.mjs'
 import { buildPlanHandoff, evaluatePlanNextState } from '../../lib/plan-next.mjs'
 import { parseAgentsProfile } from '../../lib/profile.mjs'
+import { formatSkillCliCommand } from '../../lib/runtime-cmd.mjs'
 import {
   buildCoordinatorRehydration, buildMainAgentReanchor, buildSessionOrientation,
   buildStatelessBriefSnippet, buildTaskOrientation, formatCoordinatorRehydrationBlock,
@@ -228,7 +229,7 @@ function buildRetroHint({ mainRoot, gitDir, isGit }) {
     expiredTier3,
     undigestedClusterCount: undigestedClusters.length,
     undigestedClusters: undigestedClusters.slice(0, 5),
-    command: 'node ".agents/skills/dev-govern/scripts/govern-audit.mjs" retro --auto --json',
+    command: formatSkillCliCommand(mainRoot, 'govern', 'retro --auto --json'),
     message: `治理复盘提醒（${parts.join('，')}）；建议运行 \`govern-audit.mjs retro --auto --json\` 收口升格。`,
   }
 }
@@ -375,7 +376,7 @@ export async function handleNext(opts, roots) {
       ...out,
       reviewToken: token,
       excludedReviewers,
-      recordCommand: `node ".agents/skills/dev-review/scripts/review-pack.mjs" record --task ${selectedTask.taskId} --round ${round} --verdict <pass|changes> --reviewer-id <新审查子代理名> --review-token ${token}`,
+      recordCommand: formatSkillCliCommand(roots.mainRoot, 'review', `record --task ${selectedTask.taskId} --round ${round} --verdict <pass|changes> --reviewer-id <新审查子代理名> --review-token ${token}`),
     }
   } else if (selectedTask && (selectedTask.rounds?.length > 0 || collectAllImplementerActors(selectedTask).length > 0)) {
     out = {
@@ -427,7 +428,7 @@ export async function handleNext(opts, roots) {
     out = { ...out, handoff: handoff.fields, handoffPrompt: handoff.prompt }
   }
 
-  const nextStepCommand = resolveCoordinatorNextStepCommand(out, { handoff: Boolean(opts.handoff) })
+  const nextStepCommand = resolveCoordinatorNextStepCommand(out, { handoff: Boolean(opts.handoff), repoRoot: roots.mainRoot })
   if (!opts.handoff && nextStepCommand && nextStepCommand !== out.command) {
     out = { ...out, rawCommand: out.command, command: nextStepCommand }
   }
@@ -456,7 +457,8 @@ export async function handleNext(opts, roots) {
     }
   }
 
-  const orient = out.phase === 'idle' ? buildSessionOrientation(roots.mainRoot, { retroHint }) : null
+  const lightContext = !opts.handoff
+  const orient = out.phase === 'idle' ? buildSessionOrientation(roots.mainRoot, { retroHint, light: lightContext }) : null
   const sessionState = readSessionState(roots.mainRoot)
   const topicMatch = matchTopicForContext(sessionState?.topics, {
     taskId: selectedTask?.taskId,
@@ -481,6 +483,7 @@ export async function handleNext(opts, roots) {
     selectedKeywords: [selectedTask?.taskId, selectedTask?.slug].filter(Boolean),
     retroHint,
     concurrencyRadar,
+    light: lightContext,
   })
   const visualBrief = out.planState?.visualBrief ?? null
   const reanchor = buildMainAgentReanchor({
@@ -490,6 +493,7 @@ export async function handleNext(opts, roots) {
     worktreePath: selectedTask?.worktreePath ?? null,
     targetPaths: taskRuntime?.changedFiles ?? [],
     targetDocs: [selectedTask?.specFile, selectedTask?.todoFile, selectedTask?.prdFile].filter(Boolean),
+    repoRoot: roots.mainRoot,
   })
   const readyList = Array.isArray(out.readySlices) ? out.readySlices : []
   const anchorSource = activeTasks.length >= 2
@@ -506,7 +510,7 @@ export async function handleNext(opts, roots) {
           branch: t.branch ?? null,
           baseSha: t.baseSha ?? null,
           specFile: spec,
-          briefSnippet: buildStatelessBriefSnippet({ taskId: tid, role: 'implementer', baseSha: t.baseSha ?? null, specFile: spec, branch: t.branch ?? null }),
+          briefSnippet: buildStatelessBriefSnippet({ taskId: tid, role: 'implementer', baseSha: t.baseSha ?? null, specFile: spec, branch: t.branch ?? null, repoRoot: roots.mainRoot }),
         }
       })
     : null
@@ -517,6 +521,7 @@ export async function handleNext(opts, roots) {
         baseSha: selectedTask.baseSha ?? null,
         specFile: selectedTask.specFile ?? null,
         branch: selectedTask.branch ?? null,
+        repoRoot: roots.mainRoot,
       })
     : null
   const handoffCard = selectedTask
@@ -527,6 +532,7 @@ export async function handleNext(opts, roots) {
         headSha: taskRuntime?.headSha ?? '-',
         worktreePath: out.phase === 'needs-review' ? (selectedTask.reviewWorktreePath ?? `.worktrees/review-${selectedTask.taskId}`) : (selectedTask.worktreePath ?? '-'),
         nextCommand: out.command ?? '',
+        repoRoot: roots.mainRoot,
       })
     : null
   const payload = {
@@ -604,9 +610,10 @@ export async function buildOrientEnvelope(opts, roots) {
     const err = formatDriftRecoveryError({
       code: 'INVALID_ORIENT_ROLE',
       rootCause: `无效 --role 值「${rawRole}」，允许值：${ORIENT_CANONICAL_ROLES.join('|')}（别名：impl|review|planner|critic）。`,
-      recoveryCmd: `node ".agents/skills/dev-flow/scripts/flow.mjs" orient${opts.task ? ` --task ${opts.task}` : ''} --role implementer --json`,
+      recoveryCmd: formatSkillCliCommand(roots.mainRoot, 'flow', `orient${opts.task ? ` --task ${opts.task}` : ''} --role implementer --json`),
       requiredSkill: 'dev-flow',
       exitCode: EXIT.USAGE,
+      repoRoot: roots.mainRoot,
     })
     return { ok: false, exitCode: err.exitCode, error: err, payload: null }
   }

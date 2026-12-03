@@ -17,6 +17,7 @@ import { EXIT } from '../../lib/exit-codes.mjs'
 import { gitStatusPorcelainZ, readTextSafe } from '../../lib/git.mjs'
 import { readTaskLedger, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { resolveDocPlanMode } from '../../lib/pending-decisions.mjs'
+import { formatSkillCliCommand } from '../../lib/runtime-cmd.mjs'
 import { appendPreInitNote, matchTopicForContext, normalizeTopicId, readSessionState, recordTriageDecision } from '../../lib/session-state.mjs'
 import { triageTask } from './doc-audit.mjs'
 
@@ -149,17 +150,17 @@ export async function handleTriageSubcommand({ opts, cli, roots, repoRoot, mainR
   } catch { /* non-fatal on non-writable root */ }
 
   const steps = result.caseType === 5
-    ? [{ skill: 'dev-plan', text: '已阻断直接拆解！先更新 docs/TDD.md 并经独立确认后再拆解：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind tdd --slug tdd --title "<项目名>"' }]
+    ? [{ skill: 'dev-plan', text: `已阻断直接拆解！先更新 docs/TDD.md 并经独立确认后再拆解：${formatSkillCliCommand(mainRoot, 'plan', 'init --kind tdd --slug tdd --title "<项目名>"')}` }]
     : result.recommendedEntry === 'plan-first'
       ? [{
           skill: 'dev-plan',
           text: result.prdRequired
-            ? '创建总控 PRD（1:N 多切片，亦可用 --kind all 一次建齐）：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind prd --multi-spec --slug <slug> --title "<标题>" --agent <id>'
-            : '创建 SPEC+Todo: node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug <slug> --title "<标题>" --agent <id>',
+            ? `创建总控 PRD（1:N 多切片，亦可用 --kind all 一次建齐）：${formatSkillCliCommand(mainRoot, 'plan', 'init --kind prd --multi-spec --slug <slug> --title "<标题>" --agent <id>')}`
+            : `创建 SPEC+Todo: ${formatSkillCliCommand(mainRoot, 'plan', 'init --kind pair --slug <slug> --title "<标题>" --agent <id>')}`,
         }]
       : result.recommendedEntry === 'sandbox'
-        ? [{ skill: 'dev-flow', text: '进入隔离沙箱高频迭代：node ".agents/skills/dev-flow/scripts/flow.mjs" start --sandbox --task <id> --slug <slug> --agent <id>' }]
-        : [{ skill: 'dev-flow', text: '低风险原地微调（或按需建位）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task <id> --case 1 --slug <slug> --agent <id>' }]
+        ? [{ skill: 'dev-flow', text: `进入隔离沙箱高频迭代：${formatSkillCliCommand(mainRoot, 'flow', 'start --sandbox --task <id> --slug <slug> --agent <id>')}` }]
+        : [{ skill: 'dev-flow', text: `低风险原地微调（或按需建位）：${formatSkillCliCommand(mainRoot, 'flow', 'start --task <id> --case 1 --slug <slug> --agent <id>')}` }]
 
   result.concurrencyRadar = projectConcurrencyRadar(mainRoot, { currentWorkRoot: repoRoot, currentFiles: triagePaths })
   if (noteRes?.preInit) {
@@ -357,12 +358,12 @@ export async function handleBriefSubcommand({ opts, cli, repoRoot, mainRoot }) {
   const topicRecommended = topicTriage?.recommendedEntry
     || (topicTriage?.caseType === 3 && topicTriage?.doorType === 'two-way' ? 'sandbox' : null)
   const confirmedNext = topicRecommended === 'sandbox'
-    ? [{ skill: 'dev-flow', text: `简报已确认（sandbox 分流），可直接进入隔离沙箱迭代：node ".agents/skills/dev-flow/scripts/flow.mjs" start --sandbox --task ${taskId || res.briefKey} --slug ${res.briefKey} --agent <id>` }]
+    ? [{ skill: 'dev-flow', text: `简报已确认（sandbox 分流），可直接进入隔离沙箱迭代：${formatSkillCliCommand(mainRoot, 'flow', `start --sandbox --task ${taskId || res.briefKey} --slug ${res.briefKey} --agent <id>`)}` }]
     : [{ skill: 'dev-plan', text: '简报已确认，可继续执行 doc-plan.mjs init 或 next --handoff。' }]
   const nextSteps = res.summary.confirmedState !== 'confirmed'
     ? (selectPrototypeId && topicRecommended === 'sandbox'
-        ? [{ skill: 'dev-flow', text: `已选定原型，可确认快照或直接进隔离沙箱：node ".agents/skills/dev-flow/scripts/flow.mjs" start --sandbox --task ${taskId || res.briefKey} --slug ${res.briefKey} --agent <id>` }]
-        : [{ skill: 'dev-plan', text: `确认简报快照：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" brief --${taskId ? `task ${taskId}` : `topic ${res.briefKey}`} --confirm` }])
+        ? [{ skill: 'dev-flow', text: `已选定原型，可确认快照或直接进隔离沙箱：${formatSkillCliCommand(mainRoot, 'flow', `start --sandbox --task ${taskId || res.briefKey} --slug ${res.briefKey} --agent <id>`)}` }]
+        : [{ skill: 'dev-plan', text: `确认简报快照：${formatSkillCliCommand(mainRoot, 'plan', `brief --${taskId ? `task ${taskId}` : `topic ${res.briefKey}`} --confirm`)}` }])
     : confirmedNext
 
   if (cli.json) {

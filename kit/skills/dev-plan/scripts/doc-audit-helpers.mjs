@@ -16,6 +16,7 @@ import { stripMarkdownCodeSpans } from '../../lib/markdown-scan.mjs'
 import {
   buildImplicitNewDirClosure, isUriWithScheme, newPathParentAvailable, resolveRepoPathWithMonorepoFallback,
 } from '../../lib/path-intent.mjs'
+import { formatSkillCliCommand } from '../../lib/runtime-cmd.mjs'
 
 const ANGLE_PLACEHOLDER_RE = /<([^>\n]{1,60})>/g
 export const PATH_PREFIX_RE = /^(?:src|lib|kit|scripts|tests?|spec|app|apps|packages|pkg|cmd|internal|docs|templates|references|\.github)\//
@@ -293,7 +294,7 @@ export function auditDocBodyPaths({ repoRoot, absDoc, relDoc, bodyLines, package
           trigger: resolved.cleanRel,
           message: `第 ${item.lineNo} 行引用了仓库中不存在的路径 "${resolved.cleanRel}"（疑似未核实编造路径）`,
           fixHint: `先核对真实路径；若确实为本任务拟新建文件，请写成 \`${resolved.cleanRel} (new)\` 并保证父目录存在。`,
-          fixCmd: `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file "${resolved.cleanRel}"`,
+          fixCmd: formatSkillCliCommand(repoRoot, 'locate', `--file "${resolved.cleanRel}"`, { quoteScript: false }),
         })
       }
     }

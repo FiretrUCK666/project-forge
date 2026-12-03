@@ -225,10 +225,13 @@ function extractSkillFrontmatterSummary(rawText, fallbackName) {
   return { name, description: compactDesc }
 }
 
-/** 为外部目标仓生成极简薄发现桩（11 行/技能，保持合法 YAML frontmatter 与 pf-run 路由）。 */
+/** 为外部目标仓生成极简薄发现桩（保持合法 YAML frontmatter 与 pf-run 路由）。 */
 export function renderThinSkillStub(skillName, fullSkillMdText, runtimeVersion = '0.0.0') {
   const { name, description } = extractSkillFrontmatterSummary(fullSkillMdText, skillName)
   const route = SKILL_ROUTE_MAP[skillName] ?? skillName
+  const extraLines = skillName === 'dev-verify-tools'
+    ? ['架构全景图默认仓外输出（`.git/project-forge-flow/visuals/architecture-map.html`），禁止将渲染 HTML 拷贝进仓库或另行手写架构 HTML。']
+    : []
   return [
     '---',
     `name: ${name}`,
@@ -240,6 +243,7 @@ export function renderThinSkillStub(skillName, fullSkillMdText, runtimeVersion =
     `# ${name}`,
     '',
     `Run via \`node ".agents/skills/pf-run.mjs" ${route} [args]\` (runtime v${runtimeVersion}).`,
+    ...extraLines,
     '',
   ].join('\n')
 }

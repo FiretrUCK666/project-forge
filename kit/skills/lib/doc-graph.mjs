@@ -8,6 +8,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 
+import { isMetadataOnlyEnvFile } from './credential-scan.mjs'
 import { parseDocFrontmatter } from './doc-frontmatter.mjs'
 import { SPEC_ARTIFACT_EXT_RE } from './ecosystem-registry.mjs'
 import { COMMON_OUTPUT_DIRS, COMMON_SKIP_DIRS, isInsideDir, isMacOsJunkPath, normRel, posixPath, readTextSafe } from './git.mjs'
@@ -382,6 +383,7 @@ export function accountActiveDocs(repoRoot, options = {}) {
   const fileSet = new Set(rawFiles)
   const textCache = options.textByRel instanceof Map ? new Map(options.textByRel) : new Map()
   const readCached = (rel) => {
+    if (isMetadataOnlyEnvFile(rel)) return ''
     if (textCache.has(rel)) return textCache.get(rel)
     const abs = join(root, rel)
     const safe = (fileSet.has(rel) && !rel.includes('..')) || isInsideDir(abs, root)
@@ -411,6 +413,7 @@ export function accountActiveDocs(repoRoot, options = {}) {
 
   for (const rel of [...fileSet].sort()) {
     if (isTransient(rel)) { transientSet.add(rel); continue }
+    if (isMetadataOnlyEnvFile(rel)) { explicitNonGovSet.add(rel); continue }
     if (ENTRY_DOC_RE.test(rel)) { entrySet.add(rel); entry.push({ path: rel, kind: 'entry', isMarkdown: true }); continue }
     if (MD_EXT_RE.test(rel)) {
       const meta = classifyFrontmatterMeta(readCached(rel))

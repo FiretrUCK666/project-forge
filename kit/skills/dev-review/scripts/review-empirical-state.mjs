@@ -23,6 +23,7 @@ import {
 } from '../../lib/git.mjs'
 import { nextReviewRound, sanitizeTaskId } from '../../lib/ledger.mjs'
 import { applyTargetPlaceholder, isProfileExplicitNone } from '../../lib/profile.mjs'
+import { formatSkillCliJson, rewriteSkillCliCommandsInText } from '../../lib/runtime-cmd.mjs'
 import { appendGovernSignal } from '../../lib/signals.mjs'
 import { buildE2eDiagnosticPacket, scoreExecutionResult, validateE2eEvidenceText } from '../../lib/workflow-policy.mjs'
 import { EXIT } from './review-diff.mjs'
@@ -541,13 +542,10 @@ export function recordMechanicalPack({
   return receiptPath
 }
 
-export function emitGateBlock({ opts, code, payload, textLines }) {
-  if (opts.json) {
-    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
-  } else {
-    process.stdout.write(`${textLines.join('\n')}\n`)
-  }
-  process.stderr.write(`${payload.error ?? code}\n`)
+export function emitGateBlock({ opts, code, payload, textLines, repoRoot = null }) {
+  const effRoot = repoRoot || opts?.dir || process.cwd()
+  process.stdout.write(opts.json ? formatSkillCliJson(payload, effRoot) : `${rewriteSkillCliCommandsInText(textLines.join('\n'), effRoot)}\n`)
+  process.stderr.write(`${rewriteSkillCliCommandsInText(payload.error ?? code, effRoot)}\n`)
   return payload.exitCode ?? EXIT.FACT
 }
 

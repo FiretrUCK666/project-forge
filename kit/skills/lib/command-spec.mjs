@@ -9,7 +9,10 @@
  * 严格零第三方依赖（仅 Node 18+ 内置模块）。
  */
 
+import { resolve } from 'node:path'
+
 import { uniqStrings } from './git-core.mjs'
+import { rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
 
 /**
  * 定义并冻结单源 CLI 命令规格。
@@ -65,12 +68,23 @@ export function toParseStandardCliSchema(spec) {
   }
 }
 
-/** 从单源 CommandSpec 派生 `--help` 标准帮助正文。 */
-export function renderCommandHelp(spec) {
+function resolveHelpRepoRoot(argv = process.argv.slice(2)) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = String(argv[i] ?? '')
+    if (a === '--') break
+    if ((a === '--dir' || a === '--repo') && i + 1 < argv.length) return resolve(String(argv[i + 1]))
+    if (a.startsWith('--dir=')) return resolve(a.slice('--dir='.length))
+    if (a.startsWith('--repo=')) return resolve(a.slice('--repo='.length))
+  }
+  return process.cwd()
+}
+
+/** 从单源 CommandSpec 派生 `--help` 标准帮助正文（在 `thin-runtime` 目标仓自动重写为 `pf-run.mjs <alias>`）。 */
+export function renderCommandHelp(spec, repoRoot = resolveHelpRepoRoot()) {
   if (!spec || typeof spec !== 'object') return ''
   const lines = Array.isArray(spec.helpLines) ? spec.helpLines : []
-  if (lines.length === 0) return `用法：${spec.usageHint ?? spec.toolKey}\n`
-  return `${lines.join('\n')}\n`
+  const raw = lines.length === 0 ? `用法：${spec.usageHint ?? spec.toolKey}\n` : `${lines.join('\n')}\n`
+  return rewriteSkillCliCommandsInText(raw, repoRoot)
 }
 
 /** 从单源 CommandSpec 派生 `--input-file` / `--input -` 允许注入的参数键白名单。 */

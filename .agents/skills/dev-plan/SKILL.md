@@ -13,6 +13,8 @@ metadata:
 
 # dev-plan：需求 → 澄清 → 设计 与独立 Critique 网关
 
+> 薄运行时目标仓（存在 `.agents/skills/pf-run.mjs` 且无子脚本目录）统一改用 `node ".agents/skills/pf-run.mjs" plan ...`。
+
 负责 8 阶段研发闭环中的**需求整合、多轮互动澄清、分层设计定案与独立 Critique**。只写经过勘察核实的真相，用恰如其分、不臃肿的文档冻结 `C1..Cn` 验收标准。
 
 ## 前置侦察、多链接协同与多轮互动澄清

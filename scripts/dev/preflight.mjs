@@ -40,14 +40,27 @@ export {
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..', '..')
 
-if (isMainModule(import.meta.url, process.argv[1]) && !String(process.env.PF_BACKUP_DIR ?? '').trim()) {
-  const testBackupRoot = mkdtempSync(join(tmpdir(), 'pf-test-bk-'))
-  process.env.PF_BACKUP_DIR = testBackupRoot
-  process.on('exit', () => {
-    try {
-      rmSync(testBackupRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    } catch { /* 留给系统清理 */ }
-  })
+if (isMainModule(import.meta.url, process.argv[1])) {
+  const cleanups = []
+  if (!String(process.env.PF_BACKUP_DIR ?? '').trim()) {
+    const testBackupRoot = mkdtempSync(join(tmpdir(), 'pf-test-bk-'))
+    process.env.PF_BACKUP_DIR = testBackupRoot
+    cleanups.push(testBackupRoot)
+  }
+  if (!String(process.env.PF_RUNTIME_CACHE_DIR ?? '').trim()) {
+    const testRuntimeRoot = mkdtempSync(join(tmpdir(), 'pf-test-rt-'))
+    process.env.PF_RUNTIME_CACHE_DIR = testRuntimeRoot
+    cleanups.push(testRuntimeRoot)
+  }
+  if (cleanups.length > 0) {
+    process.on('exit', () => {
+      for (const d of cleanups) {
+        try {
+          rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        } catch { /* 留给系统清理 */ }
+      }
+    })
+  }
 }
 
 const failures = []

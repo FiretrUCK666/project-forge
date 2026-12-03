@@ -14,6 +14,7 @@ import { TERMINAL_DOC_STATUSES, classifyTaskLiveness, nextReviewRound } from './
 import { evaluateMutability } from './mutability.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
 import { resolveRepoAdapter } from './repo-adapter.mjs'
+import { formatSkillCliCommand } from './runtime-cmd.mjs'
 import { collectTaskDeclaredScope } from './sandbox-scope.mjs'
 import { formatFlowStartCommand } from './workflow-helpers.mjs'
 
@@ -26,20 +27,20 @@ const HANDOFF_DISPATCH_PHASES = new Set(['planning', 'needs-explore', 'implement
  *   绝不向未注册 `--handoff` 的命令（`explore`/`rework`/`review-pack`/`git status`）强拼参数；
  * - 已带 `handoff: true` 时保留该子代理对应的实际执行命令。
  */
-export function resolveCoordinatorNextStepCommand(out, { handoff = false } = {}) {
+export function resolveCoordinatorNextStepCommand(out, { handoff = false, repoRoot = null } = {}) {
   if (!out || handoff) return out?.command ?? ''
   if (out.phase === 'ambiguous') {
     if (out.parallelDispatch && (out.wavePlan?.parallelizable?.length ?? 0) >= 2) {
-      return `node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --tasks ${out.wavePlan.parallelizable.join(',')} --handoff`
+      return formatSkillCliCommand(repoRoot, 'flow', `batch plan --tasks ${out.wavePlan.parallelizable.join(',')} --handoff`)
     }
     const firstTask = out.wavePlan?.order?.[0] ?? out.candidates?.[0]?.taskId ?? null
-    if (firstTask) return `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${firstTask} --handoff`
+    if (firstTask) return formatSkillCliCommand(repoRoot, 'flow', `next --task ${firstTask} --handoff`)
   }
   if (out.phase === 'idle' && out.parallelDispatch) {
-    return 'node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --handoff'
+    return formatSkillCliCommand(repoRoot, 'flow', 'batch plan --handoff')
   }
   if (out.taskId && HANDOFF_DISPATCH_PHASES.has(out.phase)) {
-    return `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${out.taskId} --handoff`
+    return formatSkillCliCommand(repoRoot, 'flow', `next --task ${out.taskId} --handoff`)
   }
   return out.command ?? ''
 }
@@ -219,6 +220,7 @@ export function evaluateNextState({
   multiTaskFiles = null,
   repoRoot = null,
 } = {}) {
+  const cmd = (alias, args = '') => formatSkillCliCommand(repoRoot, alias, args)
   const liveActiveTasks = []
   const cleanupBucket = Array.isArray(pendingCleanupTasks) ? [...pendingCleanupTasks] : []
   const seenCleanup = new Set(cleanupBucket.map((c) => c?.taskId).filter(Boolean))
@@ -254,7 +256,7 @@ export function evaluateNextState({
           nextAction: isMaster
             ? `检测到在途总控 PRD（${doc.rel}），请继续拆解或推进切片规划（而非重新 triage）。`
             : `检测到在途 draft 规划文档（${doc.rel}），请推进规划审计与内审（而非重新 triage）。`,
-          command: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" next --file "${doc.rel}" --handoff`,
+          command: cmd('plan', `next --file "${doc.rel}" --handoff`),
           blockingReasons: [],
           worktreePath: null,
           reviewWorktreePath: null,
@@ -282,10 +284,10 @@ export function evaluateNextState({
               ? `检测到 1 个就绪切片（${firstReady}），按单一主动作启动隔离工作区。`
               : '当前无活跃任务；请先运行 doc-plan.mjs triage 或 flow.mjs start --task <id> 启动任务。'),
         command: parallelDispatch
-          ? 'node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --handoff'
+          ? cmd('flow', 'batch plan --handoff')
           : (firstReady
-              ? formatFlowStartCommand({ taskId: firstReady, caseType: caseTypeOfSlice(firstSlice) })
-              : formatFlowStartCommand({ taskId: '<id>', slug: '<slug>' })),
+              ? formatFlowStartCommand({ taskId: firstReady, caseType: caseTypeOfSlice(firstSlice), repoRoot })
+              : formatFlowStartCommand({ taskId: '<id>', slug: '<slug>', repoRoot })),
         blockingReasons: [],
         worktreePath: null,
         reviewWorktreePath: null,
@@ -337,8 +339,8 @@ export function evaluateNextState({
             ? `检测到 ${combined.length} 个可推进任务/切片，按波次顺序推进：${waveSummary}。`
             : `当前 ${liveActiveTasks.length} 个活跃任务均处于冻结/待审态（LOCKED），请指定 --task 查看或通过 --reopen 解锁。`),
       command: parallelDispatch
-        ? `node ".agents/skills/dev-flow/scripts/flow.mjs" batch plan --tasks ${wavePlan.parallelizable.join(',')} --handoff`
-        : `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${firstTask} --handoff`,
+        ? cmd('flow', `batch plan --tasks ${wavePlan.parallelizable.join(',')} --handoff`)
+        : cmd('flow', `next --task ${firstTask} --handoff`),
       blockingReasons: ['MULTIPLE_ACTIVE_TASKS'],
       worktreePath: null,
       reviewWorktreePath: null,
@@ -407,14 +409,14 @@ export function evaluateNextState({
     ownerRole = 'human'
     blockingReasons.push('ACTION_REQUIRED_CLONE_CHOICE')
     nextAction = '当前仓库为只读克隆，请确认 --clone-choice <fork|standalone|local>'
-    command = formatFlowStartCommand({ taskId: t.taskId, extraFlags: '--clone-choice <fork|standalone|local>' })
+    command = formatFlowStartCommand({ taskId: t.taskId, extraFlags: '--clone-choice <fork|standalone|local>', repoRoot })
   } else if (t.planning === true || t.status === 'planning') {
     phase = 'planning'
     ownerRole = 'coordinator'
     nextAction = '任务处于隔离规划期：请完成 doc-plan.mjs audit -> 独立 Critique -> approve，再执行 flow.mjs start 转入实施'
     command = t.specFile
-      ? `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${t.specFile}"`
-      : formatFlowStartCommand({ taskId: t.taskId })
+      ? cmd('plan', `audit --file "${t.specFile}"`)
+      : formatFlowStartCommand({ taskId: t.taskId, repoRoot })
   } else if (t.sandboxMode === true || t.status === 'sandbox-iterating' || t.status === 'sandbox-ready-to-promote' || t.status === 'sandbox-needs-spec') {
     if (t.status === 'sandbox-needs-spec' || t.pocStatus === 'needs-spec' || t.pocStatus === 'needs-tdd') {
       phase = 'sandbox-needs-spec'
@@ -422,7 +424,7 @@ export function evaluateNextState({
       if (t.pocStatus === 'needs-tdd') {
         blockingReasons.push('BLOCKED_CASE_5_TDD_CONFLICT')
         nextAction = '沙箱改动与 docs/TDD.md 存在架构冲突（Case 5），请先修订并批准 docs/TDD.md，再推进 SPEC 与外环实施'
-        command = 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "docs/TDD.md"'
+        command = cmd('plan', 'audit --file "docs/TDD.md"')
       } else {
         let approvedSpec = false
         if (repoRoot) {
@@ -446,41 +448,41 @@ export function evaluateNextState({
         }
         if (approvedSpec) {
           nextAction = '沙箱 PoC 关联 SPEC 已获批，请执行 flow.mjs promote 晋升至外环实施'
-          command = `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${t.taskId}`
+          command = cmd('flow', `promote --task ${t.taskId}`)
         } else {
           nextAction = '沙箱 PoC 命中 Case 4 / 高风险边界，请先起草 SPEC（或 1:N PRD）经独立 Critique 与 approve 后进入外环实施'
-          command = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" init --kind pair --slug ${t.slug ?? t.taskId} --task ${t.taskId} --title "${t.slug ?? t.taskId}" --agent <id>`
+          command = cmd('plan', `init --kind pair --slug ${t.slug ?? t.taskId} --task ${t.taskId} --title "${t.slug ?? t.taskId}" --agent <id>`)
         }
       }
     } else if ((rt.dirty ?? 0) === 0 && ((rt.commitsAheadOfBase ?? 0) > 0 || t.status === 'sandbox-ready-to-promote')) {
       phase = 'sandbox-ready-to-promote'
       ownerRole = 'coordinator'
       nextAction = '沙箱改动已提交且工作区干净，可执行 flow.mjs promote 按真实 diff 确定性分类并晋升至外环'
-      command = `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${t.taskId}`
+      command = cmd('flow', `promote --task ${t.taskId}`)
     } else {
       phase = 'sandbox-iterating'
       ownerRole = 'implementer'
       nextAction = (rt.dirty ?? 0) > 0
         ? '沙箱工作位存在未提交改动，可继续迭代或运行内环快检（flow verify --inner），收敛提交后执行 flow promote'
         : '隔离沙箱已就绪，请在沙箱内高频试错并运行内环快检（flow verify --inner），收敛提交后执行 flow promote'
-      command = `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${t.taskId} --inner`
+      command = cmd('flow', `verify --task ${t.taskId} --inner`)
     }
   } else if (t.status === 'released') {
     phase = 'released'
     ownerRole = 'coordinator'
     nextAction = '任务已被释放认领，请先重新 claim 后继续'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${t.taskId}`
+    command = cmd('flow', `claim --task ${t.taskId}`)
   } else if (t.status === 'started' && !t.claimedAt && t.role !== 'inbound-external-pr') {
     phase = 'needs-claim'
     ownerRole = 'implementer'
     blockingReasons.push('BLOCKED_NOT_CLAIMED')
     nextAction = '先认领再动手：认领会往关联 Issue 留开工痕迹，并记下谁在做'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" claim --task ${t.taskId}`
+    command = cmd('flow', `claim --task ${t.taskId}`)
   } else if (t.status === 'merged') {
     phase = 'needs-cleanup'
     ownerRole = 'coordinator'
     nextAction = '分支已合入，请向用户列清单确认后再执行 cleanup --confirm --preview-hash <hash>'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" cleanup --task ${t.taskId}`
+    command = cmd('flow', `cleanup --task ${t.taskId}`)
   } else if (t.role === 'inbound-external-pr') {
     const hasDevReview = rt.hasDevReview ?? true
     if (!hasDevReview) {
@@ -494,11 +496,11 @@ export function evaluateNextState({
       if (!reviewCoversHead) {
         phase = 'needs-review'
         nextAction = `对外部 PR #${t.prNumber ?? ''} 运行安全扫描与隔离审查`
-        command = `node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${t.prNumber} --untrusted-scan`
+        command = cmd('review', `--pr ${t.prNumber} --untrusted-scan`)
       } else {
         phase = 'ready-to-merge'
         nextAction = '外部 PR 独立审查已通过，按合并权限合并'
-        command = `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${t.taskId}`
+        command = cmd('flow', `merge --task ${t.taskId}`)
       }
     }
   } else if (rt.dirty > 0) {
@@ -514,36 +516,37 @@ export function evaluateNextState({
     ownerRole = 'implementer'
     blockingReasons.push('ISSUE_CONTEXT_UNAVAILABLE')
     const nums = unackedIssues.join('、')
+    const issueViewCmd = cmd('flow', 'issue view --issue <N>')
     const fetchHint = t.providerId === 'github' && t.role !== 'local-only'
-      ? 'gh issue view <N> --repo <声明仓库> 或 node ".agents/skills/dev-flow/scripts/flow.mjs" issue view --issue <N> 后重跑 flow start'
-      : 'node ".agents/skills/dev-flow/scripts/flow.mjs" issue view --issue <N> 或补充正文后重跑 flow start'
+      ? `gh issue view <N> --repo <声明仓库> 或 ${issueViewCmd} 后重跑 flow start`
+      : `${issueViewCmd} 或补充正文后重跑 flow start`
     nextAction = `拿不到 Issue #${nums} 的正文，先取回来再动手：${fetchHint}，`
       + `或显式确认凭现有信息继续：flow.mjs next --task ${t.taskId} --ack-no-issue-context --reason "<原因>"`
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${t.taskId} --ack-no-issue-context --reason "<无法读取 Issue 上下文的原因>"`
+    command = cmd('flow', `next --task ${t.taskId} --ack-no-issue-context --reason "<无法读取 Issue 上下文的原因>"`)
   } else if (stopLossActive) {
     phase = 'stop-loss-escalated'
     ownerRole = 'human'
     blockingReasons.push('STOP_LOSS_ESCALATE')
     nextAction = '已触发停损熔断，须人类审阅后执行 override 解锁'
-    command = `node ".agents/skills/dev-review/scripts/review-pack.mjs" override --task ${t.taskId} --human-approved --reason "<理由>"`
+    command = cmd('review', `override --task ${t.taskId} --human-approved --reason "<理由>"`)
   } else if (t.status === 'rework' && t.queueConflict) {
     phase = 'needs-rework'
     ownerRole = 'implementer'
     blockingReasons.push(t.queueConflict.code || 'BLOCKED_TRIAL_MERGE_CONFLICT')
     nextAction = `合并队列试合失败（${t.queueConflict.code ?? 'conflict'}），请先同步基线（flow.mjs sync）解决冲突并重跑 verify`
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" sync --task ${t.taskId}`
+    command = cmd('flow', `sync --task ${t.taskId}`)
   } else if (lastRound?.verdict === 'changes' && lastRound?.headSha && currentHead && lastRound.headSha === currentHead) {
     phase = 'needs-rework'
     ownerRole = 'implementer'
     blockingReasons.push('CHANGES_REQUESTED')
     nextAction = `Round ${lastRound.round} 已退回修改，请在 ${t.worktreePath ?? '原分支'} 修复并提交新 commit 后执行 verify + submit`
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" rework --task ${t.taskId}`
+    command = cmd('flow', `rework --task ${t.taskId}`)
   } else if (Number(t.caseType ?? 3) >= 3 && !t.explored?.at) {
     phase = 'needs-explore'
     ownerRole = 'explore'
     blockingReasons.push('BLOCKED_UNEXPLORED_TASK')
     nextAction = 'Case >= 3 任务须先运行只读 dev-explore 探索收集架构与复用证据，再进入实施与归档'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" explore --task ${t.taskId}`
+    command = cmd('flow', `explore --task ${t.taskId}`)
   } else if (nothingImplementedYet) {
     phase = 'implementing'
     ownerRole = 'implementer'
@@ -554,7 +557,7 @@ export function evaluateNextState({
     ownerRole = 'implementer'
     blockingReasons.push(!t.finalized ? 'BLOCKED_NOT_FINALIZED' : 'BLOCKED_STALE_FINALIZE')
     nextAction = '请先运行 finalize 完成验收勾选与文档成对归档'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" finalize --task ${t.taskId}`
+    command = cmd('flow', `finalize --task ${t.taskId}`)
   } else if (!evidenceVal.ok) {
     phase = 'needs-verify'
     ownerRole = 'implementer'
@@ -564,23 +567,23 @@ export function evaluateNextState({
     const visualFlag = policy?.visualCheckRequired ? ' --artifact "<真实非空产物路径>"' : ''
     const e2eHint = (policy?.smokeRequired || policy?.visualCheckRequired) ? ' --e2e-evidence "<运行观察实证>"' : ''
     nextAction = evidenceVal.reason ?? '请运行匹配的 verify 门禁锁定当前 HEAD'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${t.taskId}${modeFlag}${visualFlag}${e2eHint}`
+    command = cmd('flow', `verify --task ${t.taskId}${modeFlag}${visualFlag}${e2eHint}`)
   } else if (!['submitted', 'local-ready', 'awaiting-upstream-merge'].includes(t.status) || (t.lastSubmittedHead && currentHead && t.lastSubmittedHead !== currentHead)) {
     phase = 'needs-submit'
     ownerRole = 'implementer'
     nextAction = '实证已锁定当前 HEAD，由实施者执行 submit 推送并提 PR/同步审查工作位'
     const submitAgent = t.claimedBy ?? t.implementerId ?? '<id>'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${t.taskId} --agent ${submitAgent}`
+    command = cmd('flow', `submit --task ${t.taskId} --agent ${submitAgent}`)
   } else if (policy?.independentReviewRequired !== false && !reviewCoversHead) {
     phase = 'needs-review'
     ownerRole = 'reviewer'
     nextAction = `请新建独立审查子代理执行 Round ${nextRound} 审查（禁止复用旧上下文）`
-    command = `node ".agents/skills/dev-review/scripts/review-pack.mjs" --task ${t.taskId} --round ${nextRound}`
+    command = cmd('review', `--task ${t.taskId} --round ${nextRound}`)
   } else if (t.role === 'contributor-fork') {
     phase = 'awaiting-upstream-merge'
     ownerRole = 'human'
     nextAction = '独立审查已通过，等待上游维护者合并 PR，合并前严禁删除 Fork 分支'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" status --task ${t.taskId}`
+    command = cmd('flow', `status --task ${t.taskId}`)
   } else if (t.role === 'generic-git') {
     phase = 'awaiting-remote-mr'
     ownerRole = 'human'
@@ -588,7 +591,7 @@ export function evaluateNextState({
     nextAction = policy?.humanApprovalRequired
       ? '请先在远端托管完成合并，再带 --human-approved --reason "<确认原因>" 收尾（合并结果由现场取回远端核验）'
       : '请先在远端托管完成合并，再执行 merge 收尾（合并结果由现场取回远端核验）'
-    command = `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${t.taskId}${approveSuffix}`
+    command = cmd('flow', `merge --task ${t.taskId}${approveSuffix}`)
   } else {
     phase = 'ready-to-merge'
     ownerRole = policy?.humanApprovalRequired ? 'human' : 'reviewer'
@@ -598,8 +601,8 @@ export function evaluateNextState({
         ? '门禁与实证全部就绪，可执行 merge 完成合并'
         : '门禁与审查全部就绪，由审查者执行 merge 完成合并')
     command = policy?.humanApprovalRequired
-      ? `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${t.taskId} --human-approved --reason "<确认原因>"`
-      : `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${t.taskId}`
+      ? cmd('flow', `merge --task ${t.taskId} --human-approved --reason "<确认原因>"`)
+      : cmd('flow', `merge --task ${t.taskId}`)
   }
 
   const warnings = []

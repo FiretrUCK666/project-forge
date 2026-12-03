@@ -15,7 +15,9 @@ import { survey } from './survey.mjs'
 import { flushAndExit, formatEngineCommand, isMainModule, quoteCliArg, readJsonSafe, readTextSafe } from './lib/text.mjs'
 import { AGENTS_MANAGED_MAX_BYTES, AGENTS_MAX_BYTES, AGENTS_WARN_BYTES, measureAgentsBytes, parseMarkers } from './lib/protocol.mjs'
 import { CLAIM_IDS, verifyClaims } from './lib/claims.mjs'
-import { hasIntentRoutingEntry, inspectKitManifestForReview, validateDevProfileRegion } from './lib/agents-sections.mjs'
+import {
+  MISSING_INTENT_ROUTING_HINT, hasIntentRoutingEntry, inspectKitManifestForReview, validateDevProfileRegion,
+} from './lib/agents-sections.mjs'
 import {
   checkGovernancePrdCoverage,
   collectBypassAuditFindingsAsync,
@@ -204,14 +206,14 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
 
   if (sec.trackedWhere.length > 0) {
     add(finding('missing', 'secrets', 'secrets.tracked',
-      `凭据形状的东西已经进了版本库：${sec.trackedWhere.join('、')}——改文件不管用，要轮换凭据并把历史处理掉`, {
+      `凭据形状的东西已经进了版本库：${sec.trackedWhere.join('、')}——改文件不管用，要轮换凭据并把历史处理掉（若均为测试占位样例，可在 AGENTS.md「## 取舍」登记 \`secrets-are-placeholders\`）`, {
         decision: 'secrets-are-placeholders',
         ref: { file: 'references/version-control.md', section: '凭据门控' },
       }))
   }
   if (sec.exposedWhere.length > 0) {
     add(finding('missing', 'secrets', 'secrets.exposed',
-      `有未忽略的敏感内容：${sec.exposedWhere.join('、')}——提交前要么加进忽略规则，要么确认真的是测试数据`, {
+      `有未忽略的敏感内容：${sec.exposedWhere.join('、')}——提交前要么加进忽略规则，要么确认真的是测试数据（若均为测试占位样例，可在 AGENTS.md「## 取舍」登记 \`secrets-are-placeholders\`）`, {
         decision: 'secrets-are-placeholders',
         ref: { file: 'references/version-control.md', section: '凭据门控' },
       }))
@@ -387,7 +389,7 @@ export async function reviewProject(targetDir, { scopes, facts: precomputedFacts
         ? formatEngineCommand('compose-agents.mjs', [qt, '--upgrade'])
         : formatEngineCommand('compose-agents.mjs', [qt])
       add(finding('missing', 'agents', 'agents.missing-intent-routing',
-        `${facts.docs.agents.file} 缺少意图路由入口（已装配 \`.agents/skills/\`，但既无受管「意图路由」区间也无 \`.agents/skills/\` 技能指针）——请运行 \`${routingCmd}\` 或补齐紧凑路由入口`, {
+        `${facts.docs.agents.file} 缺少意图路由入口（已装配 \`.agents/skills/\`，但既无受管「意图路由」区间也无 \`.agents/skills/\` 技能指针；${MISSING_INTENT_ROUTING_HINT}）——请运行 \`${routingCmd}\` 或补齐紧凑路由入口`, {
           ref: { file: 'references/docs-set.md', section: '三、`AGENTS.md`' },
         }))
     }

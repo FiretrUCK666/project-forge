@@ -9,6 +9,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { resolveAvailableSkills } from '../../lib/cli.mjs'
+import { isMetadataOnlyEnvFile } from '../../lib/credential-scan.mjs'
 import { README_DOC_EXT_SRC, REPO_PATH_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { extractContractClaims, parseCommandCwdAndTargets } from '../../lib/doc-facts.mjs'
 import { extractFrontmatterIssueInt, isPfFrontmatterManagedDoc, stripDocFrontmatter } from '../../lib/doc-frontmatter.mjs'
@@ -146,7 +147,7 @@ function checkAgentsPathsAndRefs(repoRoot, agentsText, devProfile, defaultBranch
 function checkMarkdownDeadLinks(repoRoot, files, findings, devProfile = null) {
   const vitePressRoots = detectVitePressRoots(repoRoot)
   for (const f of files) {
-    if (!/\.mdx?$/i.test(f.name)) continue
+    if (!/\.mdx?$/i.test(f.name) || isMetadataOnlyEnvFile(f.name)) continue
     if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel) || isDoNotEditPath(f.rel, devProfile)) continue
     const info = readTextStrictInfo(f.full)
     if (!info?.text) continue
@@ -475,7 +476,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
     for (const d of discoveredEvergreen?.docGraph?.accounted?.entry ?? []) scopedMdSet.add(d.path)
     if (authoritativeTddPath) scopedMdSet.add(authoritativeTddPath)
     for (const f of files) {
-      if (!/\.mdx?$/i.test(f.name)) continue
+      if (!/\.mdx?$/i.test(f.name) || isMetadataOnlyEnvFile(f.name)) continue
       if (f.rel.startsWith('.github/') || /^docs\/[^/]+\.mdx?$/i.test(f.rel)) { scopedMdSet.add(f.rel); continue }
       if (/^docs\/(?:prd|specs|todo)\//.test(f.rel)) {
         const info = readTextStrictInfo(f.full)
@@ -486,7 +487,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
   const mdScanFiles = allDocs ? files : files.filter((f) => scopedMdSet.has(f.rel))
 
   for (const f of mdScanFiles) {
-    if (!/\.mdx?$/i.test(f.name)) continue
+    if (!/\.mdx?$/i.test(f.name) || isMetadataOnlyEnvFile(f.name)) continue
     if (f.rel.startsWith('templates/') || f.rel.startsWith('docs/archive/') || isTranslatedDocPath(f.rel) || isDoNotEditPath(f.rel, devProfile)) continue
     const info = readTextStrictInfo(f.full)
     if (!info?.text || !/```+\s*mermaid/i.test(info.text)) continue
@@ -511,7 +512,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
   if (existsSync(todoDir)) {
     try {
       for (const name of readdirSync(todoDir)) {
-        if (!name.endsWith('.md')) continue
+        if (!name.endsWith('.md') || isMetadataOnlyEnvFile(name)) continue
         const info = readTextStrictInfo(join(todoDir, name))
         if (!info?.text) continue
         if (!isPfFrontmatterManagedDoc(`docs/todo/${name}`, info.text)) continue
@@ -544,7 +545,7 @@ export async function auditDocs(repoRoot, isGit, files, devProfile, defaultBranc
     try { entries = readdirSync(dirAbs, { withFileTypes: true }) } catch { continue }
     const unmanagedFiles = []
     for (const ent of entries) {
-      if (!ent.isFile() || !ent.name.endsWith('.md')) continue
+      if (!ent.isFile() || !ent.name.endsWith('.md') || isMetadataOnlyEnvFile(ent.name)) continue
       const relDoc = `${dirRel}/${ent.name}`
       const fullDoc = join(dirAbs, ent.name)
       const info = readTextStrictInfo(fullDoc)

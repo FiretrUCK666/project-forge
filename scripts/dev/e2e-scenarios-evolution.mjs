@@ -326,7 +326,7 @@ async function runScenarioM(pkgRoot, sandbox, env, h) {
   const emptyHome = join(sandbox, 'evo-m-empty-home')
   mkdirSync(emptyHome, { recursive: true })
   const missRes = h.runNodeScript(pfRun, ['guard', '--stage', 'pre-write', '--file', 'src/billing/pay.mjs', '--json'], repoThin, {
-    ...env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: '',
+    ...env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '',
   })
   h.assertBlocked(missRes, 'BLOCKED_RUNTIME_MISSING', 'Scenario M missing runtime cache')
   if (missRes.status !== 3) throw new Error(`Scenario M missing runtime expected exit=3, got ${missRes.status}`)
@@ -460,7 +460,7 @@ function defaultHelpers() {
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
 if (isMain) {
   const sandbox = mkdtempSync(join(tmpdir(), 'pf-evo-e2e-'))
-  const env = { PF_BACKUP_DIR: join(sandbox, 'backups'), PF_NO_REAL_AUTH_PROBE: '1' }
+  const env = { PF_BACKUP_DIR: join(sandbox, 'backups'), PF_RUNTIME_CACHE_DIR: join(sandbox, 'runtimes'), PF_NO_REAL_AUTH_PROBE: '1' }
   const h = defaultHelpers()
   const t0 = performance.now()
   try {

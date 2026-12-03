@@ -33,6 +33,7 @@ import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { buildPlanHandoff, buildPlanReanchor, evaluatePlanNextState, isSandboxPlanContext } from '../../lib/plan-next.mjs'
+import { formatSkillCliCommand, formatSkillCliJson, rewriteSkillCliCommandsInText, withThinRuntimeStdioRewrite } from '../../lib/runtime-cmd.mjs'
 import { indexPlanDocs, resolveExplicitDoc } from '../../lib/plan-index.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
@@ -192,7 +193,7 @@ async function main(argv) {
   const repoRoot = roots.isGit ? roots.workTreeRoot : roots.cwd
   const mainRoot = roots.isGit ? roots.mainRoot : roots.cwd
 
-  return await runWithCliOut(opts.out, async () => {
+  return await runWithCliOut(opts.out, () => withThinRuntimeStdioRewrite(mainRoot, async () => {
   try {
     if (sub === 'next') {
       const state = await evaluatePlanNextState({
@@ -274,7 +275,7 @@ async function main(argv) {
       res.concurrencyRadar = projectConcurrencyRadar(mainRoot, {
         currentTaskId: res.taskId ?? opts.task ?? null, currentWorkRoot: res.writeRoot ?? repoRoot, currentFiles: opts.scope ?? [],
       })
-      const initNextSteps = [{ skill: 'dev-plan', text: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${res.file}"` }]
+      const initNextSteps = [{ skill: 'dev-plan', text: formatSkillCliCommand(mainRoot, 'plan', `audit --file "${res.file}"`) }]
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, initNextSteps, { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`已生成 ${res.kind.toUpperCase()}：${res.files.join(', ')}（Planned at: ${res.plannedAt}${res.worktreePath ? `, worktree=${res.worktreePath}` : ''}）\n`)
@@ -321,14 +322,14 @@ async function main(argv) {
       if (opts.approve) {
         throw Object.assign(
           new Error('BLOCKED_APPROVAL_HAS_SINGLE_ENTRY: link 不接受 --approve。批准只能由唯一入口写入，它会在写入前核对依据：'
-            + 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "<文档>"'),
+            + formatSkillCliCommand(mainRoot, 'plan', 'approve --file "<文档>"')),
           { code: 'BLOCKED_APPROVAL_HAS_SINGLE_ENTRY', exitCode: EXIT.USAGE },
         )
       }
       if (opts.status !== undefined && isApprovingStatusValue(opts.status)) {
         throw Object.assign(
           new Error(`BLOCKED_APPROVAL_HAS_SINGLE_ENTRY: link --status ${opts.status} 是批准档位，不能由生命周期同步写入。`
-            + '请改用唯一入口：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "<文档>"'),
+            + `请改用唯一入口：${formatSkillCliCommand(mainRoot, 'plan', 'approve --file "<文档>"')}`),
           { code: 'BLOCKED_APPROVAL_HAS_SINGLE_ENTRY', exitCode: EXIT.USAGE },
         )
       }
@@ -426,20 +427,20 @@ async function main(argv) {
           // 已归档或终态文档不再引导新建隔离实施，避免对历史产物误导开工
         } else if (res.docType === 'prd' && !['active', 'done', 'dropped'].includes(statusLow)) {
           auditNextSteps = [
-            { skill: 'dev-plan', text: `1. 先派发独立只读 Critic 运行范围核查：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
-            { skill: 'dev-plan', text: `2. PRD 须经独立只读 Plan Critique 后执行【须派发独立只读子代理/新会话，严禁在当前实现/规划上下文自跑】：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-pass --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
+            { skill: 'dev-plan', text: `1. 先派发独立只读 Critic 运行范围核查：${formatSkillCliCommand(mainRoot, 'plan', `critique-scope --file "${res.file}" --reviewer <criticId> --round ${nextRound}`)}` },
+            { skill: 'dev-plan', text: `2. PRD 须经独立只读 Plan Critique 后执行【须派发独立只读子代理/新会话，严禁在当前实现/规划上下文自跑】：${formatSkillCliCommand(mainRoot, 'plan', `critique-pass --file "${res.file}" --reviewer <criticId> --round ${nextRound}`)}` },
           ]
         } else if (res.docType === 'tdd') {
           auditNextSteps = [
-            { skill: 'dev-plan', text: `1. 先派发独立只读 Critic 运行范围核查：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
-            { skill: 'dev-plan', text: `2. TDD 架构基线须经独立架构 Critique 确认与 AGENTS.md 模块边界、arch-rules 对齐【须派发独立只读子代理/新会话，严禁在当前实现/规划上下文自跑】：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-pass --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
+            { skill: 'dev-plan', text: `1. 先派发独立只读 Critic 运行范围核查：${formatSkillCliCommand(mainRoot, 'plan', `critique-scope --file "${res.file}" --reviewer <criticId> --round ${nextRound}`)}` },
+            { skill: 'dev-plan', text: `2. TDD 架构基线须经独立架构 Critique 确认与 AGENTS.md 模块边界、arch-rules 对齐【须派发独立只读子代理/新会话，严禁在当前实现/规划上下文自跑】：${formatSkillCliCommand(mainRoot, 'plan', `critique-pass --file "${res.file}" --reviewer <criticId> --round ${nextRound}`)}` },
           ]
         } else if (res.docType === 'todo' && !fm.data?.related_spec) {
           const inSandbox = isSandboxPlanContext({ repoRoot: auditRoot, mainRoot })
           const tid = fm.data?.task_id ?? slugVal
           auditNextSteps = inSandbox
-            ? [{ skill: 'dev-flow', text: `Todo 自审通过（当前处于 sandbox 沙箱，完成后执行 promote 升级外环）：node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${tid} --todo "${res.file}"` }]
-            : [{ skill: 'dev-flow', text: `Todo 自审通过（Case 3 自检直通，Critique 仅建议不强制），移交 dev-flow 启动隔离实施【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${tid} --slug ${slugVal} --case 3 --todo "${res.file}" --agent <id>` }]
+            ? [{ skill: 'dev-flow', text: `Todo 自审通过（当前处于 sandbox 沙箱，完成后执行 promote 升级外环）：${formatSkillCliCommand(mainRoot, 'flow', `promote --task ${tid} --todo "${res.file}"`)}` }]
+            : [{ skill: 'dev-flow', text: `Todo 自审通过（Case 3 自检直通，Critique 仅建议不强制），移交 dev-flow 启动隔离实施【须派发独立实施子代理/新会话认领实施，严禁规划作者在当前上下文自建自改】：${formatSkillCliCommand(mainRoot, 'flow', `start --task ${tid} --slug ${slugVal} --case 3 --todo "${res.file}" --agent <id>`)}` }]
         } else if (res.docType === 'todo') {
           const specRef = repoSpecPath ?? String(fm.data.related_spec).trim()
           const specDoc = resolveExplicitDoc(auditRoot, mainRoot, specRef)
@@ -449,20 +450,20 @@ async function main(argv) {
           if (!specApproved) {
             const specPassed = Boolean(specDoc && /^passed\b/i.test(String(specDoc.data?.plan_critique ?? '')))
             auditNextSteps = specPassed
-              ? [{ skill: 'dev-plan', text: `Todo 自审通过，但关联 SPEC（${specRelOut}）已过内审尚未批准，请先批准 SPEC：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "${specRelOut}"` }]
+              ? [{ skill: 'dev-plan', text: `Todo 自审通过，但关联 SPEC（${specRelOut}）已过内审尚未批准，请先批准 SPEC：${formatSkillCliCommand(mainRoot, 'plan', `approve --file "${specRelOut}"`)}` }]
               : [
-                  { skill: 'dev-plan', text: `Todo 自审通过，但关联 SPEC（${specRelOut}）尚未批准（status=${specSt || 'draft'}），请先审计 SPEC：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${specRelOut}"` },
-                  { skill: 'dev-plan', text: `随后由独立只读 Critic 执行 critique-scope 并完成 approve 后再启动实施：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${specRelOut}" --reviewer <criticId> --round 1` },
+                  { skill: 'dev-plan', text: `Todo 自审通过，但关联 SPEC（${specRelOut}）尚未批准（status=${specSt || 'draft'}），请先审计 SPEC：${formatSkillCliCommand(mainRoot, 'plan', `audit --file "${specRelOut}"`)}` },
+                  { skill: 'dev-plan', text: `随后由独立只读 Critic 执行 critique-scope 并完成 approve 后再启动实施：${formatSkillCliCommand(mainRoot, 'plan', `critique-scope --file "${specRelOut}" --reviewer <criticId> --round 1`)}` },
                 ]
           } else {
             auditNextSteps = [
-              { skill: 'dev-flow', text: `Todo 自审通过（关联 SPEC 已批准，走 Case 4 审批流），移交 dev-flow 启动隔离实施：node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case 4 --spec "${specRelOut}" --todo "${res.file}" --agent <id>` },
+              { skill: 'dev-flow', text: `Todo 自审通过（关联 SPEC 已批准，走 Case 4 审批流），移交 dev-flow 启动隔离实施：${formatSkillCliCommand(mainRoot, 'flow', `start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case 4 --spec "${specRelOut}" --todo "${res.file}" --agent <id>`)}` },
             ]
           }
         } else if (res.docType === 'spec' && statusLow !== 'approved') {
           auditNextSteps = [
-            { skill: 'dev-plan', text: `1. 先由独立只读 Critic 运行 critique-scope：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
-            { skill: 'dev-plan', text: `2. 独立只读 Critique 通过后执行【须派发独立只读子代理/新会话，严禁在当前实现/规划上下文自跑】：node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-pass --file "${res.file}" --reviewer <criticId> --round ${nextRound}` },
+            { skill: 'dev-plan', text: `1. 先由独立只读 Critic 运行 critique-scope：${formatSkillCliCommand(mainRoot, 'plan', `critique-scope --file "${res.file}" --reviewer <criticId> --round ${nextRound}`)}` },
+            { skill: 'dev-plan', text: `2. 独立只读 Critique 通过后执行【须派发独立只读子代理/新会话，严禁在当前实现/规划上下文自跑】：${formatSkillCliCommand(mainRoot, 'plan', `critique-pass --file "${res.file}" --reviewer <criticId> --round ${nextRound}`)}` },
           ]
         }
       }
@@ -501,7 +502,7 @@ async function main(argv) {
         actor: res.reviewer, summary: res.summary ?? '', taskId: opts.task ?? null,
         issueNumber: resolveDocIssueNumber(cpRoot, res.file, opts.issue ?? null),
       }).catch((err) => ({ ok: false, synced: false, status: 'SYNC_ERROR', error: err?.message ?? String(err) }))
-      const passNext = `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" approve --file "${res.file}"`
+      const passNext = formatSkillCliCommand(mainRoot, 'plan', `approve --file "${res.file}"`)
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(res, [{ skill: 'dev-plan', text: passNext }], { repoRoot: mainRoot }), null, 2)}\n`)
       else {
         process.stdout.write(`Critique 通过记录已写入 ${res.file}（reviewer=${res.reviewer}, round=${res.round}, sha=${res.sha}）\n`)
@@ -625,8 +626,8 @@ async function main(argv) {
       const taskLedger = taskKey ? readTaskLedger(mainRoot, sanitizeTaskId(taskKey)) : null
       const isSandboxPromote = Boolean(taskLedger?.sandboxMode === true || taskLedger?.status === 'sandbox-needs-spec')
       const startHint = isSandboxPromote
-        ? `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${taskLedger.taskId ?? fm.data?.task_id ?? slugVal}${specFlag}`
-        : `node ".agents/skills/dev-flow/scripts/flow.mjs" start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case ${docKindLow === 'todo' ? 3 : 4}${specFlag}${issueNum ? ` --issue ${issueNum}` : ' [--issue <N> | --create-issue --title "<标题>"]'} --agent <agentId>`
+        ? formatSkillCliCommand(mainRoot, 'flow', `promote --task ${taskLedger.taskId ?? fm.data?.task_id ?? slugVal}${specFlag}`)
+        : formatSkillCliCommand(mainRoot, 'flow', `start --task ${fm.data?.task_id ?? slugVal} --slug ${slugVal} --case ${docKindLow === 'todo' ? 3 : 4}${specFlag}${issueNum ? ` --issue ${issueNum}` : ' [--issue <N> | --create-issue --title "<标题>"]'} --agent <agentId>`)
       if (res.status === 'approved' || res.status === 'active') res.nextStep = startHint
       const approveNext = res.nextStep
         ? [{
@@ -744,7 +745,7 @@ async function main(argv) {
       }).exitCode
     }
     if (cli.json) {
-      process.stdout.write(`${JSON.stringify({
+      process.stdout.write(formatSkillCliJson({
         ok: false,
         ...(err?.code ? { code: err.code } : {}),
         ...(err?.waiting ? { waiting: true } : {}),
@@ -752,12 +753,12 @@ async function main(argv) {
         ...(err?.details ?? {}),
         ...(err?.audit ? { audit: err.audit } : {}),
         error: err instanceof Error ? err.message : String(err),
-      }, null, 2)}\n`)
+      }, mainRoot))
     }
-    process.stderr.write(`doc-plan 错误：${err instanceof Error ? err.message : String(err)}\n`)
+    process.stderr.write(`doc-plan 错误：${rewriteSkillCliCommandsInText(err instanceof Error ? err.message : String(err), mainRoot)}\n`)
     return code
   }
-  })
+  }))
 }
 
 export { main as runCli }

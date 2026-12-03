@@ -22,6 +22,7 @@ import { parseBodyRelations } from './github-parse.mjs'
 import { listTaskLedgers } from './ledger.mjs'
 import { APPROVED_STATUS_BY_KIND, listPlanDocsSummary } from './plan-index.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
+import { formatSkillCliCommand } from './runtime-cmd.mjs'
 import { checkScopeListsOverlap, collectTaskDeclaredScope, normalizeWriteScope } from './sandbox-scope.mjs'
 import { readAllActiveTopics, readPreInitState } from './session-state.mjs'
 
@@ -527,17 +528,17 @@ export function analyzeIssueDependencies(issueItems = []) {
 }
 
 /** 构造 `flow.mjs inspect` 结束时的下一步指引（未装配 dev-review 时阻断外部 PR 并提示补齐技能）。 */
-export function buildInspectNextSteps({ role, teamProbeHint, extPrNum, reuseExistingPr, hasDevReview = true } = {}) {
+export function buildInspectNextSteps({ role, teamProbeHint, extPrNum, reuseExistingPr, hasDevReview = true, repoRoot = null } = {}) {
   if (extPrNum) {
     if (!hasDevReview) return ['当前项目未装配 dev-review 技能，外部 PR 不可信扫描与审查需先通过 project-forge 的 equip 补齐完整技能集。']
     return [
-      { skill: 'dev-flow', text: `1. 建立只读隔离审查位（不挂载依赖）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${extPrNum}` },
-      { skill: 'dev-review', text: `2. 先跑不可信供应链静态扫描：node ".agents/skills/dev-review/scripts/review-pack.mjs" --pr ${extPrNum} --untrusted-scan` },
+      { skill: 'dev-flow', text: `1. 建立只读隔离审查位（不挂载依赖）：${formatSkillCliCommand(repoRoot, 'flow', `start --external-pr ${extPrNum}`)}` },
+      { skill: 'dev-review', text: `2. 先跑不可信供应链静态扫描：${formatSkillCliCommand(repoRoot, 'review', `--pr ${extPrNum} --untrusted-scan`)}` },
     ]
   }
   if (reuseExistingPr) {
-    const steps = [{ skill: 'dev-flow', text: `1. 接手/返工该已有 PR（复用原分支，禁止新开第二个 PR）：node ".agents/skills/dev-flow/scripts/flow.mjs" start --pr ${reuseExistingPr.prNumber}` }]
-    if (hasDevReview) steps.push({ skill: 'dev-flow', text: `2. 若仅独立审查该 PR：node ".agents/skills/dev-flow/scripts/flow.mjs" start --external-pr ${reuseExistingPr.prNumber} 后运行 review-pack.mjs --pr ${reuseExistingPr.prNumber}` })
+    const steps = [{ skill: 'dev-flow', text: `1. 接手/返工该已有 PR（复用原分支，禁止新开第二个 PR）：${formatSkillCliCommand(repoRoot, 'flow', `start --pr ${reuseExistingPr.prNumber}`)}` }]
+    if (hasDevReview) steps.push({ skill: 'dev-flow', text: `2. 若仅独立审查该 PR：${formatSkillCliCommand(repoRoot, 'flow', `start --external-pr ${reuseExistingPr.prNumber}`)} 后运行 review-pack.mjs --pr ${reuseExistingPr.prNumber}` })
     return steps
   }
   if (role === 'clone-readonly') {
@@ -570,7 +571,7 @@ function summarizePlanDoc(kind, doc) {
   }
 }
 
-export function collectCoordinatorRehydration(mainRoot, { activeTask = null, selectedPaths = [], selectedKeywords = [], retroHint = null, concurrencyRadar = null, listed = null, profile = null } = {}) {
+export function collectCoordinatorRehydration(mainRoot, { activeTask = null, selectedPaths = [], selectedKeywords = [], retroHint = null, concurrencyRadar = null, listed = null, profile = null, light = false } = {}) {
   const planSummary = listed ?? listPlanDocsSummary(mainRoot, { includeWorktrees: true, includeArchive: false })
   const activeTopics = readAllActiveTopics(mainRoot)
   const preInit = activeTopics[0] ?? readPreInitState(mainRoot)
@@ -583,7 +584,7 @@ export function collectCoordinatorRehydration(mainRoot, { activeTask = null, sel
     ...(planSummary.specs ?? []).map((d) => d.file),
     ...(planSummary.todos ?? []).map((d) => d.file),
   ].filter(Boolean)
-  const contextBrief = buildContextBrief(mainRoot, { paths: mergedAnchors, keywords: mergedKeywords, excludeFiles: ['AGENTS.md'], extraDocFiles: planFiles, ...(profile ? { profile } : {}) })
+  const contextBrief = buildContextBrief(mainRoot, { paths: mergedAnchors, keywords: mergedKeywords, excludeFiles: ['AGENTS.md'], extraDocFiles: planFiles, light, ...(profile ? { profile } : {}) })
   const principleLines = readAgentsPrincipleLines(mainRoot)
   const radar = concurrencyRadar ?? projectConcurrencyRadar(mainRoot, {
     currentTaskId: activeTask?.taskId ?? null,

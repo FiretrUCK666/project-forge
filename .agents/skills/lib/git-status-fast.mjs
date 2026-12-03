@@ -11,6 +11,7 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
+import { isMetadataOnlyEnvFile } from './credential-scan.mjs'
 import { canonicalPath, posixPath, readTextSafe } from './git-core.mjs'
 import { readGitObjectFast, readHeadFast, readSystemGitConfigMapFast, resolveGitDirFast, resolveRefShaFast } from './git-fast.mjs'
 
@@ -320,10 +321,9 @@ export function isCleanWorktreeFast(repoRoot, { needIgnored = false } = {}) {
       const execMode = (st.mode & 0o111) ? 0o100755 : 0o100644
       if (execMode !== e.mode) return null
     }
-    const diskMtimeS = Math.floor(st.mtimeMs / 1000)
-    const diskCtimeS = Math.floor(st.ctimeMs / 1000)
-    const safeCachedStat = diskMtimeS === e.mtimeS && diskCtimeS === e.ctimeS && e.mtimeS + 2 < idxMtimeS
+    const safeCachedStat = Math.floor(st.mtimeMs / 1000) === e.mtimeS && Math.floor(st.ctimeMs / 1000) === e.ctimeS && e.mtimeS + 2 < idxMtimeS
     if (!safeCachedStat) {
+      if (isMetadataOnlyEnvFile(e.path)) return null
       let fBuf
       try { fBuf = readFileSync(abs) } catch { return null }
       if (sha1Blob(fBuf) !== e.shaHex) {
@@ -473,10 +473,9 @@ export function inspectSurveyStatusFast(repoRoot) {
       try { st = lstatSync(abs) } catch { dirty += 1; continue }
       if (!st.isFile() || st.isSymbolicLink() || st.size !== e.size) { dirty += 1; continue }
       if (core.filemode && ((st.mode & 0o111) ? 0o100755 : 0o100644) !== e.mode) { dirty += 1; continue }
-      const diskMtimeS = Math.floor(st.mtimeMs / 1000)
-      const diskCtimeS = Math.floor(st.ctimeMs / 1000)
-      const safeCachedStat = diskMtimeS === e.mtimeS && diskCtimeS === e.ctimeS && e.mtimeS + 2 < idxMtimeS
+      const safeCachedStat = Math.floor(st.mtimeMs / 1000) === e.mtimeS && Math.floor(st.ctimeMs / 1000) === e.ctimeS && e.mtimeS + 2 < idxMtimeS
       if (!safeCachedStat) {
+        if (isMetadataOnlyEnvFile(e.path)) return null
         let fBuf
         try { fBuf = readFileSync(abs) } catch { dirty += 1; continue }
         if (sha1Blob(fBuf) !== e.shaHex) {
@@ -748,6 +747,7 @@ export function scanWorktreeDirtyFilesFast(repoRoot, { maxEntries = 4000 } = {})
     if (core.filemode && ((st.mode & 0o111) ? 0o100755 : 0o100644) !== e.mode) { dirty.add(e.path); continue }
     const safeCachedStat = Math.floor(st.mtimeMs / 1000) === e.mtimeS && Math.floor(st.ctimeMs / 1000) === e.ctimeS && e.mtimeS + 2 < idxMtimeS
     if (!safeCachedStat) {
+      if (isMetadataOnlyEnvFile(e.path)) return null
       let fBuf
       try { fBuf = readFileSync(abs) } catch { dirty.add(e.path); continue }
       if (sha1Blob(fBuf) !== e.shaHex) {

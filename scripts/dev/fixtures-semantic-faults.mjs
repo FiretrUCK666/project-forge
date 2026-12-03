@@ -40,7 +40,7 @@ export function registerSemanticFaultCases(cases) {
     const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf01-')))
     const dir = tmpProject({ 'README.md': '# sf01\n', 'src/a.mjs': 'export const a = 1\n' })
     gitInit(dir, { branch: 'main' })
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }
     try {
       const eq = equip(dir, { noBackup: true, env })
       const cacheFile = join(eq.runtimeCache.cacheDir, 'lib/guard-check.mjs')
@@ -57,9 +57,9 @@ export function registerSemanticFaultCases(cases) {
     const dir = tmpProject({ 'README.md': '# sf02\n', 'src/a.mjs': 'export const a = 1\n' })
     gitInit(dir, { branch: 'main' })
     try {
-      equip(dir, { noBackup: true, env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome } })
+      equip(dir, { noBackup: true, env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_CACHE_DIR: '' } })
       const res = spawnSync(process.execPath, [join(dir, '.agents/skills/pf-run.mjs'), 'flow', 'inspect', '--dir', dir], {
-        cwd: dir, env: { ...process.env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: '' }, encoding: 'utf8', windowsHide: true,
+        cwd: dir, env: { ...process.env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }, encoding: 'utf8', windowsHide: true,
       })
       if (res.status !== EXIT.FACT || !res.stderr.includes('BLOCKED_RUNTIME_MISSING')) return `缺失运行时未离线阻断：status=${res.status} err=${res.stderr}`
       return true
@@ -421,7 +421,7 @@ export function registerSemanticFaultCases(cases) {
 
   cases.push(['[SemanticFault-29] equip 严格保留 v3 删除墓碑与定制豁免（绝不写回被删技能或覆盖定制）', () => {
     const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf29-')))
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_CACHE_DIR: '' }
     const dir = tmpProject({ 'README.md': '# sf29\n', 'src/a.mjs': 'export const a = 1\n' })
     gitInit(dir, { branch: 'main' })
     try {
@@ -452,7 +452,7 @@ export function registerSemanticFaultCases(cases) {
     const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf31-')))
     const dir = tmpProject({ 'README.md': '# sf31\n', 'src/a.mjs': 'export const a = 1\n' })
     gitInit(dir, { branch: 'main' })
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }
     try {
       const eq = equip(dir, { noBackup: true, env })
       const manifestPath = join(dir, '.agents/skills/.pf-manifest.json')
@@ -473,7 +473,7 @@ export function registerSemanticFaultCases(cases) {
     const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf32-')))
     const dir = tmpProject({ 'README.md': '# sf32\n', 'src/a.mjs': 'export const a = 1\n' })
     gitInit(dir, { branch: 'main' })
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }
     try {
       equip(dir, { noBackup: true, env })
       let threw = false
@@ -498,7 +498,7 @@ export function registerSemanticFaultCases(cases) {
     const outside = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-sf33o-')))
     const dir = tmpProject({ 'README.md': '# sf33\n', 'src/a.mjs': 'export const a = 1\n' })
     gitInit(dir, { branch: 'main' })
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }
     let symPath = null
     try {
       const eq = equip(dir, { noBackup: true, env })

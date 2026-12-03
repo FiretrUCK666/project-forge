@@ -19,6 +19,7 @@ import { resolveCritiqueReadiness } from './plan-exit-gate.mjs'
 import { TERMINAL_DOC_STATUSES, indexPlanDocs, isPlanDocApproved, resolveExplicitDoc, resolveLinkedPlanGraph } from './plan-index.mjs'
 import { readAgentsPrincipleLines } from './profile.mjs'
 import { resolveRepoAdapter } from './repo-adapter.mjs'
+import { formatSkillCliCommand } from './runtime-cmd.mjs'
 import { readPreInitState } from './session-state.mjs'
 import { readVisualBriefSummaryLight } from './state-paths.mjs'
 import { formatFlowStartCommand } from './workflow-helpers.mjs'
@@ -99,7 +100,8 @@ const makePlanState = (overrides) => ({
 function resolvePlanPhase({ selectedDoc, relDoc, effTask, planOnly, pending, auditErrors, stopLossActive, continueShaUnchanged, rejectUnfixed, readiness, continueActive, lastRound, nextRound, excludedReviewers, masterPrdInfo, childSlices, allDocs, repoRoot, effMain, gitDir }) {
   const blockingReasons = []
   let reviewChoices = []
-  const cmdPlan = (sub) => `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" ${sub}`
+  const cmdPlan = (sub) => formatSkillCliCommand(effMain, 'plan', sub)
+  const cmdFlow = (sub) => formatSkillCliCommand(effMain, 'flow', sub)
   if (pending.unresolved.length > 0) {
     blockingReasons.push('BLOCKED_PENDING_DECISIONS')
     return { phase: 'needs-clarification', ownerRole: 'human', blockingReasons, reviewChoices, nextAction: `还有 ${pending.unresolved.length} 条待拍板项未清空；向用户确认后写入 doc-plan clarify --by user。`, command: cmdPlan(`clarify --file "${relDoc}" --question "${pending.unresolved[0].text.slice(0, 60)}" --decision "已定：<结论>" --by user`) }
@@ -114,7 +116,7 @@ function resolvePlanPhase({ selectedDoc, relDoc, effTask, planOnly, pending, aud
       ownerRole: planOnly ? 'coordinator' : 'implementer',
       blockingReasons, reviewChoices,
       nextAction: planOnly ? 'Todo 自审通过：提交纯文档 PR 并同步 Master Issue 后停止。' : 'Todo 自审通过（Case 3 无需 Critique）：派发独立 implementer 进隔离 worktree 实施。',
-      command: planOnly ? 'node ".agents/skills/dev-flow/scripts/flow.mjs" next' : formatFlowStartCommand({ taskId: effTask ?? 'task', caseType: 3, todo: relDoc }),
+      command: planOnly ? cmdFlow('next') : formatFlowStartCommand({ taskId: effTask ?? 'task', caseType: 3, todo: relDoc, repoRoot: effMain }),
     }
   }
   if (stopLossActive) {
@@ -162,12 +164,12 @@ function resolvePlanPhase({ selectedDoc, relDoc, effTask, planOnly, pending, aud
         command: targetNode.kind === 'todo' ? cmdPlan(`approve --file "${targetNode.data?.related_spec ? targetNode.rel : relDoc}"`) : cmdPlan(`next --file "${targetNode.rel}" --plan-only --handoff`),
       }
     }
-    return { phase: 'plan-only-handoff', ownerRole: 'coordinator', blockingReasons, reviewChoices, nextAction: '规划已批准（Plan-Only 团队异步交付）：合入规划文档 PR 并同步 Master Issue 后停下，等待其他成员认领 readySlices。', command: 'node ".agents/skills/dev-flow/scripts/flow.mjs" next' }
+    return { phase: 'plan-only-handoff', ownerRole: 'coordinator', blockingReasons, reviewChoices, nextAction: '规划已批准（Plan-Only 团队异步交付）：合入规划文档 PR 并同步 Master Issue 后停下，等待其他成员认领 readySlices。', command: cmdFlow('next') }
   }
   return {
     phase: 'ready-for-impl', ownerRole: 'implementer', blockingReasons, reviewChoices,
     nextAction: selectedDoc.kind === 'prd' && masterPrdInfo && childSlices.length === 0 ? '总控 PRD 已就绪，请为下一切片创建 SPEC+Todo 或启动隔离实现。' : '规划已批准，移交独立 implementer 子代理在隔离 worktree 内开工实现。',
-    command: formatFlowStartCommand({ taskId: effTask ?? 'task', caseType: selectedDoc.kind === 'todo' ? 3 : 4, spec: selectedDoc.kind === 'spec' ? relDoc : null, todo: selectedDoc.kind === 'todo' ? relDoc : null }),
+    command: formatFlowStartCommand({ taskId: effTask ?? 'task', caseType: selectedDoc.kind === 'todo' ? 3 : 4, spec: selectedDoc.kind === 'spec' ? relDoc : null, todo: selectedDoc.kind === 'todo' ? relDoc : null, repoRoot: effMain }),
   }
 }
 
@@ -188,11 +190,12 @@ export async function evaluatePlanNextState({
 
   if (!selectedDoc) {
     return makePlanState({
+      mainRoot: effMain,
       phase: 'needs-triage', deliveryMode, taskId: resolvedTaskId, preInit, concurrencyRadar,
       visualBrief: readVisualBriefSummaryLight(effMain, [preInit?.briefKey, resolvedTaskId, preInit?.topic]),
       contextBrief: buildContextBrief(repoRoot || effMain, { paths: preInit?.anchors ?? [], keywords: preInit?.topic ? [preInit.topic] : [], excludeFiles: ['AGENTS.md'] }),
       nextAction: '当前无在途规划文档；先跑 dev-explore 核清仓内复用，再执行 doc-plan.mjs triage 定档分流。',
-      command: 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --summary "<需求描述>"',
+      command: formatSkillCliCommand(effMain, 'plan', 'triage --summary "<需求描述>"'),
     })
   }
 
@@ -217,10 +220,11 @@ export async function evaluatePlanNextState({
 
   if (TERMINAL_DOC_STATUSES.has(selectedDoc.status) || relDoc.startsWith('docs/archive/')) {
     return makePlanState({
+      mainRoot: effMain,
       phase: 'terminal-archived', deliveryMode, taskId: effTask, planMode: docPlanMode, masterPrd: masterPrdInfo, sliceSummary, interruptedWorktree, preInit, visualBrief, contextBrief, concurrencyRadar,
       doc: { file: relDoc, kind: selectedDoc.kind, status: selectedDoc.status, approved: isPlanDocApproved(selectedDoc), root: selectedDoc.root, locationType: selectedDoc.locationType },
       nextAction: `文档 ${relDoc} 已处于终态（status=${selectedDoc.status}），无需继续规划或开工；如需新需求请运行 flow next。`,
-      command: 'node ".agents/skills/dev-flow/scripts/flow.mjs" next',
+      command: formatSkillCliCommand(effMain, 'flow', 'next'),
     })
   }
 
@@ -256,11 +260,12 @@ export async function evaluatePlanNextState({
   })
 }
 
-function buildRoleContract({ role, docFile, round, excludedReviewers = [], command = '', worktreePath = null }) {
+function buildRoleContract({ role, docFile, round, excludedReviewers = [], command = '', worktreePath = null, repoRoot = null }) {
   const wt = worktreePath ? `在隔离目录 ${worktreePath} 内执行：` : ''
+  const planCmd = (sub) => formatSkillCliCommand(repoRoot, 'plan', sub)
   const map = {
-    critic: ['critic', 'fresh-readonly-required', 'dev-plan', ['dev-plan'], ['严禁修改代码/文档或提交（严格只读）', `严禁复用作者或历史复核人（排除：${excludedReviewers.join(', ') || '作者'}）`, '严禁跳过 critique-scope 直接 critique-pass'], [`${wt}node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${docFile}" --round ${round}`, `${wt}node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-pass --file "${docFile}" --reviewer <criticId> --round ${round} --summary "<复核结论>"`]],
-    planner: ['planner', 'resume-or-spawn', 'dev-plan', ['dev-plan'], ['严禁直接改业务源码或自行 approve', '严禁在主仓脏工作区落盘', 'interactive 模式禁代用户拍板'], [`${wt}先读 ${docFile} 与退回 Findings 逐条修订`, `${wt}node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${docFile}"`]],
+    critic: ['critic', 'fresh-readonly-required', 'dev-plan', ['dev-plan'], ['严禁修改代码/文档或提交（严格只读）', `严禁复用作者或历史复核人（排除：${excludedReviewers.join(', ') || '作者'}）`, '严禁跳过 critique-scope 直接 critique-pass'], [`${wt}${planCmd(`critique-scope --file "${docFile}" --round ${round}`)}`, `${wt}${planCmd(`critique-pass --file "${docFile}" --reviewer <criticId> --round ${round} --summary "<复核结论>"`)}`]],
+    planner: ['planner', 'resume-or-spawn', 'dev-plan', ['dev-plan'], ['严禁直接改业务源码或自行 approve', '严禁在主仓脏工作区落盘', 'interactive 模式禁代用户拍板'], [`${wt}先读 ${docFile} 与退回 Findings 逐条修订`, `${wt}${planCmd(`audit --file "${docFile}"`)}`]],
     implementer: ['implementer', 'resume-or-spawn', 'dev-flow', ['dev-edit', 'dev-flow'], ['严禁触碰主仓，须在隔离 impl worktree 实施', '严禁自审或自合 PR'], [command].filter(Boolean)],
     human: ['human', 'human-decision', 'dev-plan', ['dev-plan'], ['仅主协调者在待拍板归零后发起最终拍板'], [command].filter(Boolean)],
   }
@@ -269,10 +274,10 @@ function buildRoleContract({ role, docFile, round, excludedReviewers = [], comma
 }
 
 /** 构造规划态主 Agent 紧凑重锚载荷（防长上下文漂移，纯逻辑 Skill 名无路径硬编码）。 */
-export function buildPlanReanchor({ state } = {}) {
+export function buildPlanReanchor({ state, repoRoot = state?.mainRoot ?? null } = {}) {
   const s = state ?? {}
   const role = s.ownerRole ?? 'coordinator'
-  const rc = buildRoleContract({ role, docFile: s.doc?.file ?? '', round: s.critique?.nextRound ?? 1, excludedReviewers: s.critique?.excludedReviewers ?? [], command: s.command ?? '' })
+  const rc = buildRoleContract({ role, docFile: s.doc?.file ?? '', round: s.critique?.nextRound ?? 1, excludedReviewers: s.critique?.excludedReviewers ?? [], command: s.command ?? '', repoRoot })
   const orientRole = role === 'critic' ? 'critique' : (role === 'implementer' ? 'implementer' : 'plan')
   return {
     guardrails: [
@@ -285,8 +290,8 @@ export function buildPlanReanchor({ state } = {}) {
       docFile: s.doc?.file ?? null, worktreePath: s.interruptedWorktree?.worktreePath ?? null,
       requiredSkills: [...rc.requiredSkills],
       pullCommand: s.taskId
-        ? `node ".agents/skills/dev-flow/scripts/flow.mjs" orient --task ${s.taskId} --role ${orientRole} --json`
-        : `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" next${s.doc?.file ? ` --file "${s.doc.file}"` : ''} --json`,
+        ? formatSkillCliCommand(repoRoot, 'flow', `orient --task ${s.taskId} --role ${orientRole} --json`)
+        : formatSkillCliCommand(repoRoot, 'plan', `next${s.doc?.file ? ` --file "${s.doc.file}"` : ''} --json`),
     },
   }
 }
@@ -297,7 +302,7 @@ export function buildPlanHandoff({ state, deliveryMode = state?.deliveryMode ?? 
   const docFile = s.doc?.file ?? '(待通过 triage 确定)'
   const wt = s.interruptedWorktree ?? {}
   const role = s.ownerRole ?? 'coordinator'
-  const rc = buildRoleContract({ role, docFile, round: s.critique?.nextRound ?? 1, excludedReviewers: s.critique?.excludedReviewers ?? [], command: s.command ?? '', worktreePath: wt.worktreePath ?? null })
+  const rc = buildRoleContract({ role, docFile, round: s.critique?.nextRound ?? 1, excludedReviewers: s.critique?.excludedReviewers ?? [], command: s.command ?? '', worktreePath: wt.worktreePath ?? null, repoRoot: s.mainRoot ?? null })
   const principleLines = Array.isArray(s.principleLines) ? s.principleLines : (s.mainRoot ? readAgentsPrincipleLines(s.mainRoot) : [])
   const receiptTemplate = [
     '1. status: PASS | BLOCKED | NEEDS_REVISION',

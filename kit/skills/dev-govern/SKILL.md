@@ -14,6 +14,8 @@ metadata:
 
 # dev-govern
 
+> 薄运行时目标仓（存在 `.agents/skills/pf-run.mjs` 且无子脚本目录）统一改用 `node ".agents/skills/pf-run.mjs" govern ...`；`.env*` 凭据文件仅做路径元数据检查，绝不读取正文。
+
 对仓库做**只读静态代码体检、分批重构治理、契约与工作树巡检（`reconcile`）、园艺信号聚类、自动周期复盘与发版筹备**；
 全部入口收敛在：`node .agents/skills/dev-govern/scripts/govern-audit.mjs`。
 **职责红线**：本技能严守静态分析与历史信号复盘边界，**绝不编写业务或并发测试，也不启动目标业务服务**。

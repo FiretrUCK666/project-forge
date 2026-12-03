@@ -16,6 +16,7 @@ import { EXIT, blockedExitOf, exitCodeForBlocked } from '../../lib/exit-codes.mj
 import { isMainModule, resolveRepoRoots } from '../../lib/git.mjs'
 import { parsePrNumber } from '../../lib/platform.mjs'
 import { buildInspectNextSteps } from '../../lib/concurrency-radar.mjs'
+import { withThinRuntimeStdioRewrite } from '../../lib/runtime-cmd.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { analyzeIssueDependencies, inspectWorkspace } from './flow-inspect.mjs'
 
@@ -162,6 +163,7 @@ async function main(argv) {
 
   const roots = await resolveRepoRoots(cli.targetDir)
 
+  return await withThinRuntimeStdioRewrite(roots.mainRoot, async () => {
   try {
     if (sub === 'inspect') {
       const data = await inspectWorkspace(cli.targetDir, {
@@ -182,6 +184,7 @@ async function main(argv) {
         extPrNum,
         reuseExistingPr: data.inputs.reuseExistingPr,
         hasDevReview,
+        repoRoot: data.mainRoot,
       })
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(data, nextSteps, { repoRoot: data.mainRoot }), null, 2)}\n`)
       else {
@@ -307,13 +310,14 @@ async function main(argv) {
   } catch (err) {
     if (err?.code) {
       const code = String(err.code)
-      if (blockedExitOf(code) !== null) return emitBlock(code, { opts, reason: err.message }).exitCode
+      if (blockedExitOf(code) !== null) return emitBlock(code, { opts, reason: err.message, repoRoot: roots.mainRoot }).exitCode
       const exitCode = Number.isInteger(err.exitCode) ? err.exitCode : exitCodeForBlocked(code)
-      return emitBlockedOutput({ opts, code, reason: err.message, exitCode }).exitCode
+      return emitBlockedOutput({ opts, code, reason: err.message, exitCode, repoRoot: roots.mainRoot }).exitCode
     }
     process.stderr.write(`flow 错误：${err instanceof Error ? err.message : String(err)}\n`)
     return 1
   }
+  })
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {

@@ -27,6 +27,8 @@ metadata:
 
 # dev-flow：实现 → 实证测试-形式验证 → 合入 状态机
 
+> 薄运行时目标仓（存在 `.agents/skills/pf-run.mjs` 且无子脚本目录）统一改用 `node ".agents/skills/pf-run.mjs" flow ...`。
+
 承接 `dev-explore` 侦察事实与 `dev-plan` 已批准设计单，驱动 8 阶段闭环中**隔离实现、分层实证、提审与最终合入清理**，并向 `dev-review` 与 `dev-govern` 输出确定性证据；除 `inspect`/`next`/`start` 外所有子命令支持从当前 worktree/分支/唯一活跃账本自动推断 `--task`。
 
 ## 核心规则

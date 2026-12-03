@@ -26,6 +26,10 @@ import {
 } from '../../lib/git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, resolveTaskContext, sanitizeTaskId, updateTaskLedger, nextReviewRound } from '../../lib/ledger.mjs'
 import { resolveEffectiveDevProfile } from '../../lib/repo-adapter.mjs'
+import {
+  formatSkillCliCommand, formatSkillCliJson, rewriteSkillCliCommandsDeep,
+  rewriteSkillCliCommandsInText, withThinRuntimeStdioRewrite,
+} from '../../lib/runtime-cmd.mjs'
 import { formatDriftRecoveryError } from '../../lib/session-orient.mjs'
 import { readPreInitState } from '../../lib/session-state.mjs'
 import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
@@ -401,42 +405,44 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   try {
-    if (sub === 'record') return await handleRecord(opts, roots)
-    if (sub === 'override') return await handleOverride(opts, roots)
-
     const { mainRoot } = roots
+    if (sub === 'record') return await withThinRuntimeStdioRewrite(mainRoot, () => handleRecord(opts, roots))
+    if (sub === 'override') return await withThinRuntimeStdioRewrite(mainRoot, () => handleOverride(opts, roots))
+
     if (sub === 'check-empirical' || sub === 'check-fault') {
-      const ctx = await prepareReviewTargetContext(roots, opts, { syncSlot: false })
-      if (ctx.earlyExitCode !== undefined) return ctx.earlyExitCode
-      const parity = checkDocCodeParity(ctx.reviewRoot, mainRoot, ctx.diff, ctx.effectiveProfile, ctx.task)
-      const gateWeakenedHits = collectGateWeakeningHits(ctx.reviewRoot, ctx.diff, {
-        task: ctx.task, headSha: ctx.headSha, baseSha: ctx.task?.baseSha ?? ctx.baseRef ?? null, devProfile: ctx.effectiveProfile,
+      return await withThinRuntimeStdioRewrite(mainRoot, async () => {
+        const ctx = await prepareReviewTargetContext(roots, opts, { syncSlot: false })
+        if (ctx.earlyExitCode !== undefined) return ctx.earlyExitCode
+        const parity = checkDocCodeParity(ctx.reviewRoot, mainRoot, ctx.diff, ctx.effectiveProfile, ctx.task)
+        const gateWeakenedHits = collectGateWeakeningHits(ctx.reviewRoot, ctx.diff, {
+          task: ctx.task, headSha: ctx.headSha, baseSha: ctx.task?.baseSha ?? ctx.baseRef ?? null, devProfile: ctx.effectiveProfile,
+        })
+        const evidence = ctx.task?.taskId ? readVerificationEvidence(roots.gitDir, ctx.task.taskId) : null
+        const receipt = readReceipt(resolveEmpiricalReceiptPath({ gitDir: roots.gitDir, mode: ctx.mode, task: ctx.task, prNo: ctx.prNo, reviewRoot: ctx.reviewRoot, baseRef: ctx.baseRef }))
+        const behavioralGate = assessBehavioralGate({
+          diff: ctx.diff,
+          devProfile: ctx.effectiveProfile,
+          task: ctx.task,
+          headSha: ctx.headSha,
+          gateWeakenedHits,
+          parity,
+          untrustedAdvisories: [],
+          evidence,
+          receipt,
+          reviewRoot: ctx.reviewRoot,
+        })
+        const reviewContext = await assembleReviewContext({
+          reviewRoot: ctx.reviewRoot, mainRoot, gitDir: roots.gitDir, diff: ctx.diff,
+          effectiveProfile: ctx.effectiveProfile, baseRef: ctx.baseRef, task: ctx.task,
+        })
+        const empCtx = { ...ctx, opts, roots, behavioralGate, gateWeakenedHits, scanUntrustedDiff, reviewContext }
+        return sub === 'check-empirical'
+          ? await handleCheckEmpirical(empCtx)
+          : await handleCheckFault(empCtx)
       })
-      const evidence = ctx.task?.taskId ? readVerificationEvidence(roots.gitDir, ctx.task.taskId) : null
-      const receipt = readReceipt(resolveEmpiricalReceiptPath({ gitDir: roots.gitDir, mode: ctx.mode, task: ctx.task, prNo: ctx.prNo, reviewRoot: ctx.reviewRoot, baseRef: ctx.baseRef }))
-      const behavioralGate = assessBehavioralGate({
-        diff: ctx.diff,
-        devProfile: ctx.effectiveProfile,
-        task: ctx.task,
-        headSha: ctx.headSha,
-        gateWeakenedHits,
-        parity,
-        untrustedAdvisories: [],
-        evidence,
-        receipt,
-        reviewRoot: ctx.reviewRoot,
-      })
-      const reviewContext = await assembleReviewContext({
-        reviewRoot: ctx.reviewRoot, mainRoot, gitDir: roots.gitDir, diff: ctx.diff,
-        effectiveProfile: ctx.effectiveProfile, baseRef: ctx.baseRef, task: ctx.task,
-      })
-      const empCtx = { ...ctx, opts, roots, behavioralGate, gateWeakenedHits, scanUntrustedDiff, reviewContext }
-      return sub === 'check-empirical'
-        ? await handleCheckEmpirical(empCtx)
-        : await handleCheckFault(empCtx)
     }
 
-    const ctx = await prepareReviewTargetContext(roots, opts, { syncSlot: true })
+    const ctx = await withThinRuntimeStdioRewrite(mainRoot, () => prepareReviewTargetContext(roots, opts, { syncSlot: true }))
     if (ctx.earlyExitCode !== undefined) return ctx.earlyExitCode
     const {
       task, mode, isFlowMode, prNo, prResolution, intakeGuard, baseRef, slotSyncRes, reviewRoot, round, headSha,
@@ -470,7 +476,7 @@ async function main(argv = process.argv.slice(2)) {
     if (!reasonCheck.ok) {
       const flags = opts.humanApprovedExec ? '--human-approved-exec' : '--human-approved'
       const msg = `${reasonCheck.code}: ${reasonCheck.reason} ${flags} 必须写清：看过哪些高危项、为什么判定可接受、怎么隔离或复核。\n`
-      if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: reasonCheck.code, status: reasonCheck.code, message: msg.trim() }, null, 2)}\n`)
+      if (opts.json) process.stdout.write(formatSkillCliJson({ ok: false, blocked: true, code: reasonCheck.code, status: reasonCheck.code, message: msg.trim() }, mainRoot))
       process.stderr.write(msg)
       return EXIT.USAGE
     }
@@ -488,7 +494,7 @@ async function main(argv = process.argv.slice(2)) {
           nextStep: hazardNext,
         }, [hazardNext])
         if (opts.json) {
-          process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+          process.stdout.write(formatSkillCliJson(payload, mainRoot))
         } else {
           const lines = [
             'BLOCKED_UNTRUSTED_HAZARD',
@@ -616,14 +622,16 @@ async function main(argv = process.argv.slice(2)) {
                     : (onlyVisualMissing && empiricalGate.visualBlock
                         ? empiricalGate.visualBlock.reason
                         : `BLOCKED_EMPIRICAL_FIRST: 尚未完成当前轮次/指纹的业务流实证与故障注入闭环（缺失：${empiricalGate.missingSteps.join(', ')}），禁止输出 --include-diff。`))))
-      const fallbackRecovery = empiricalGate.unblockCommands?.[0]
-        ?? `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-empirical${task?.taskId ? ` --task ${task.taskId}` : ''} --json`
+      const unblockCommands = (empiricalGate.unblockCommands ?? []).map((c) => rewriteSkillCliCommandsInText(c, mainRoot))
+      const fallbackRecovery = unblockCommands[0]
+        ?? formatSkillCliCommand(mainRoot, 'review', `check-empirical${task?.taskId ? ` --task ${task.taskId}` : ''} --json`)
       const drift = formatDriftRecoveryError({
         code: blockCode,
         rootCause: msg,
         recoveryCmd: fallbackRecovery,
         requiredSkill: 'dev-review',
         exitCode: EXIT.FACT,
+        repoRoot: mainRoot,
       })
       const payload = {
         status: blockCode, code: blockCode, exitCode: EXIT.FACT, mode, round, headSha,
@@ -632,7 +640,7 @@ async function main(argv = process.argv.slice(2)) {
         ...(empiricalGate.artifactBlock
           ? { artifactErrors: empiricalGate.artifactBlock.errors, uiFiles: empiricalGate.artifactBlock.uiFiles }
           : {}),
-        unblockCommands: empiricalGate.unblockCommands, nextSteps: empiricalGate.unblockCommands,
+        unblockCommands, nextSteps: unblockCommands,
         affectedBusinessFlows: reviewContext.affectedBusinessFlows,
         adjacentModules: reviewContext.adjacentModules,
         empiricalTaskOrder: reviewContext.empiricalTaskOrder,
@@ -650,7 +658,7 @@ async function main(argv = process.argv.slice(2)) {
         `Exit Code: ${EXIT.FACT}`,
         ...formatNextStepLines(empiricalGate.unblockCommands.map((c, idx) => `${idx + 1}. ${c}`), { repoRoot: mainRoot }),
       ]
-      return emitGateBlock({ opts, code: blockCode, payload, textLines })
+      return emitGateBlock({ opts, code: blockCode, payload, textLines, repoRoot: mainRoot })
     }
 
     if (!includeDiff) {
@@ -735,20 +743,21 @@ async function main(argv = process.argv.slice(2)) {
       nextSteps,
     }
 
+    const emittedPack = rewriteSkillCliCommandsDeep(pack, mainRoot)
     if (opts.json) {
-      process.stdout.write(`${JSON.stringify(pack, null, 2)}\n`)
+      process.stdout.write(`${JSON.stringify(emittedPack, null, 2)}\n`)
     } else {
-      process.stdout.write(`${formatPackText(pack, diff.text, includeDiff)}\n`)
+      process.stdout.write(`${formatPackText(emittedPack, diff.text, includeDiff)}\n`)
     }
     return EXIT.OK
   } catch (err) {
     if (err?.code) {
       const code = String(err.code)
-      if (blockedExitOf(code) !== null) return emitBlock(code, { opts, reason: err.message }).exitCode
+      if (blockedExitOf(code) !== null) return emitBlock(code, { opts, reason: err.message, repoRoot: roots.mainRoot }).exitCode
       const exitCode = Number.isInteger(err.exitCode) ? err.exitCode : exitCodeForBlocked(code)
-      return emitBlockedOutput({ opts, code, reason: err.message, exitCode }).exitCode
+      return emitBlockedOutput({ opts, code, reason: err.message, exitCode, repoRoot: roots.mainRoot }).exitCode
     }
-    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
+    process.stderr.write(`Error: ${rewriteSkillCliCommandsInText(err instanceof Error ? err.message : String(err), roots.mainRoot)}\n`)
     return EXIT.ACTION
   }
 }

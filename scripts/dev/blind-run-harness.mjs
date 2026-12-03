@@ -388,7 +388,7 @@ async function runReadOnlyCloneSample(tracker, cloneSource, sandbox, envExtra) {
 
 export async function runBlindHarness({ cloneSource = null } = {}) {
   const sandbox = mkdtempSync(join(tmpdir(), 'pf-blind-run-'))
-  const envExtra = { PF_BACKUP_DIR: join(sandbox, 'backups'), PF_NO_REAL_AUTH_PROBE: '1' }
+  const envExtra = { PF_BACKUP_DIR: join(sandbox, 'backups'), PF_RUNTIME_CACHE_DIR: join(sandbox, 'runtimes'), PF_NO_REAL_AUTH_PROBE: '1' }
   const tracker = createTracker()
   try {
     await runNodeOwnSkillsDay2AndUpgrade(tracker, envExtra)

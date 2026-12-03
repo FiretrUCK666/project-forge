@@ -9,6 +9,7 @@ import { REPO_PATH_EXT_RE, classifyEcosystemByManifest } from '../../lib/ecosyst
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
+import { isMetadataOnlyEnvFile } from '../../lib/credential-scan.mjs'
 import { detectVitePressRoots, markdownTargetExists } from '../../lib/doc-graph.mjs'
 import { DEFAULT_WALK_SKIP_DIRS, isInsideDir, isMacOsJunkPath } from '../../lib/git.mjs'
 import { findChangelogVoice } from '../../lib/no-changelog-voice.mjs'
@@ -92,6 +93,7 @@ export function checkEvergreenAuthorityDocs(repoRoot, files, agentsText, authori
   }
 
   for (const doc of mdToScan.values()) {
+    if (isMetadataOnlyEnvFile(doc.path)) continue
     const info = readTextStrictInfo(join(repoRoot, doc.path))
     if (!info?.text) continue
     if (doc.path !== authoritativeTddPath) {

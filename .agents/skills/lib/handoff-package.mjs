@@ -14,6 +14,7 @@ import { nextReviewRound } from './ledger.mjs'
 import { scanLines } from './markdown-scan.mjs'
 import { resolvePlanBootstrapDirOrder, resolvePrimaryPlanDocOrder } from './master-criteria-sync.mjs'
 import { parseAgentsProfile, readAgentsPrincipleLines } from './profile.mjs'
+import { formatSkillCliCommand } from './runtime-cmd.mjs'
 import { ORIENT_CANONICAL_ROLES, ROLE_BOUNDARY, normalizeOrientRole } from './session-orient.mjs'
 import { readPreInitState, trimHandoffProjectionBlocks } from './session-state.mjs'
 
@@ -170,7 +171,7 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
   const commands = { quick: devProfile?.quickTest ?? null, smoke: devProfile?.smokeVerify ?? null, full: devProfile?.fullTest ?? null, mergeGate: devProfile?.mergeGate ?? null }
   const boundary = ROLE_BOUNDARY[role] ?? ROLE_BOUNDARY.default
   const orientRole = normalizeOrientRole(role) ?? 'implementer'
-  const lines = [`# 交接锚点：${taskId ?? '(未知任务)'}`, '', `> 首步拉取实时状态：\`node ".agents/skills/dev-flow/scripts/flow.mjs" orient --task ${taskId ?? '<id>'} --role ${orientRole} --json\``, '']
+  const lines = [`# 交接锚点：${taskId ?? '(未知任务)'}`, '', `> 首步拉取实时状态：\`${formatSkillCliCommand(mainRoot, 'flow', `orient --task ${taskId ?? '<id>'} --role ${orientRole} --json`)}\``, '']
   if (current?.phase) {
     lines.push('## 现在这一步', '', `阶段：\`${current.phase}\`${current.ownerRole ? `　由 \`${current.ownerRole}\` 负责` : ''}`)
     if (current.nextAction) lines.push('', current.nextAction)
@@ -195,7 +196,7 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
 
   const { text: design, heading: designHeading } = extractDesignSectionWithHeading(specText)
   const visibleDesign = ['explore', 'critic', 'critique'].includes(role) ? '' : design
-  const designPointer = (visibleDesign && specRel && designHeading) ? `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file "${specRel}" --section "${designHeading}"` : null
+  const designPointer = (visibleDesign && specRel && designHeading) ? formatSkillCliCommand(mainRoot, 'locate', `--file "${specRel}" --section "${designHeading}"`, { quoteScript: false }) : null
   if (visibleDesign) lines.push('## 怎么做（来自 SPEC 的设计方案）', '', (visibleDesign.split('\n').length > 24 || visibleDesign.length > 1500) && designPointer ? `- \`${designPointer}\`` : visibleDesign, '')
   if (contextBrief.evergreenToc.length > 0) lines.push('## 常青文档锚点', ...contextBrief.evergreenToc.map((d) => `- \`${d.path}\`: \`${d.locateCommand}\``), '')
   const fm = contextBrief.featureMap
@@ -219,7 +220,7 @@ export function buildHandoff({ mainRoot = null, ledger = null, role: explicitRol
     skillLines: [`- 必读技能：\`${boundary.skillPath}\``, ...readAgentsPrincipleLines(mainRoot)],
     decisions: activeTopic?.decisions ?? [], deadEnds: activeTopic?.deadEnds ?? [], radarLines: formatConcurrencyRadarLines(concurrencyRadar),
   })
-  lines.push('## 你的角色与边界', '', `**${boundary.label}**。${boundary.scope}`, ...trimmedProjection.lines, '', ...boundary.mustNot.map((n) => `- 不要${n}`), '', `下一步从账本查：\`node .agents/skills/dev-flow/scripts/flow.mjs next --task ${taskId ?? '<任务号>'}\`（状态在账本里，不在上下文里）。`, boundary.report, '')
+  lines.push('## 你的角色与边界', '', `**${boundary.label}**。${boundary.scope}`, ...trimmedProjection.lines, '', ...boundary.mustNot.map((n) => `- 不要${n}`), '', `下一步从账本查：\`${formatSkillCliCommand(mainRoot, 'flow', `next --task ${taskId ?? '<任务号>'}`, { quoteScript: false })}\`（状态在账本里，不在上下文里）。`, boundary.report, '')
 
   const rounds = Array.isArray(ledger?.rounds) ? ledger.rounds : []
   const last = rounds.length > 0 ? rounds[rounds.length - 1] : null

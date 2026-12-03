@@ -12,6 +12,7 @@ import { canonicalPath, posixPath, readTextSafe, samePath, writeAtomic } from '.
 import { resolveRepoRoots } from './git-worktree-env.mjs'
 import { parseFlowInputs } from './github-parse.mjs'
 import { normalizeGitHubRepo } from './platform-probe.mjs'
+import { isThinRuntimeRepo, rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
 import { discoverKitSkills } from './skill-discovery.mjs'
 
 export const ASCII_C0_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
@@ -465,7 +466,9 @@ function scanSkillsDirectory(dirPath) {
 
 function rewriteSiblingSkillPaths(text, skillsInfo) {
   const s = String(text ?? '')
-  if (!s || skillsInfo?.resolvedFrom !== 'sibling-kit' || !skillsInfo.siblingSkillsDir) return s
+  if (!s) return s
+  if (skillsInfo?.isThinRuntime) return rewriteSkillCliCommandsInText(s, skillsInfo.repoRoot)
+  if (skillsInfo?.resolvedFrom !== 'sibling-kit' || !skillsInfo.siblingSkillsDir) return s
   const sibDir = skillsInfo.siblingSkillsDir
   return s.replace(/\.agents\/skills\/([a-z0-9._-]+)\//gi, (full, skillName) => {
     if (skillsInfo.repoAvailable?.has(skillName)) return full
@@ -508,6 +511,8 @@ export function resolveAvailableSkills(repoRoot = process.cwd(), { kitDir, scrip
 
   return {
     hasSkillsDir,
+    repoRoot: resolve(repoRoot),
+    isThinRuntime: isThinRuntimeRepo(repoRoot),
     skillsDir,
     resolvedFrom,
     siblingSkillsDir,

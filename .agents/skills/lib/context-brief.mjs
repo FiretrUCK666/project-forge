@@ -14,9 +14,10 @@ import { canonicalPath, readTextSafe } from './git.mjs'
 import { normRel, uniqStrings } from './git-core.mjs'
 import { indexMarkdownSections } from './markdown-scan.mjs'
 import { discoverEvergreenDocs, resolveAuthoritativeTddPath } from './profile.mjs'
+import { formatSkillCliCommand } from './runtime-cmd.mjs'
 
-function buildDocLocateCmd(relPath, sectionTitle = null) {
-  const base = `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(relPath, { always: true })}`
+function buildDocLocateCmd(relPath, sectionTitle = null, repoRoot = null) {
+  const base = formatSkillCliCommand(repoRoot, 'locate', `--file ${quoteCliArg(relPath, { always: true })}`, { quoteScript: false })
   if (!sectionTitle) return base
   const sec = sectionTitle.length > 44 ? sectionTitle.slice(0, 40).trimEnd() : sectionTitle
   return `${base} --section ${quoteCliArg(sec, { always: true })}`
@@ -66,10 +67,7 @@ export function extractDocBriefSeeds(docRoots, docRels = []) {
 
 function emptyBrief(warning = null) {
   return {
-    evergreenToc: [],
-    otherEvergreenDocs: [],
-    totalEvergreenDocs: 0,
-    relatedSlices: [],
+    evergreenToc: [], otherEvergreenDocs: [], totalEvergreenDocs: 0, relatedSlices: [],
     featureMap: {
       exists: false, corrupt: false, warning, totalFeaturesCount: 0,
       matchedFeatures: [], businessFlows: [], verificationTools: [], testRefs: [],
@@ -108,7 +106,7 @@ function scoreEvergreenPriority(doc, normPaths, kwTokens) {
 export function buildContextBrief(repoRoot, {
   paths = [], keywords = [], excludeFiles = [], limit = 3, budgetLines = 48,
   maxEvergreenDocs = 4, maxHeadings = 10, maxDomains = 6, maxNeighbors = 6,
-  maxFlows = 6, role = 'implementer', profile = null, knownClean = false, extraDocFiles = null,
+  maxFlows = 6, role = 'implementer', profile = null, knownClean = false, extraDocFiles = null, light = false,
 } = {}) {
   if (!repoRoot) return emptyBrief()
   let root
@@ -130,26 +128,35 @@ export function buildContextBrief(repoRoot, {
     const p = normRel(rawPath)
     if (p && !normExcludes.has(p) && !byPath.has(p)) byPath.set(p, { path: p, source, family, stem })
   }
-  try {
-    const ev = discoverEvergreenDocs(root, { ...(profile ? { profile } : {}), outCache: docCache })
-    for (const d of ev?.markdownDocs ?? []) addEvergreen(d?.path, d.source ?? 'convention', d.family ?? '', d.stem ?? '')
-    for (const u of ev?.docGraph?.unaccountedDocs ?? []) addEvergreen(u?.path, 'unaccounted', u.stem ?? '', u.stem ?? '')
-    const dg = ev?.docGraph
-    if (dg) {
-      for (const ent of dg.accounted?.entry ?? []) {
-        if (/\/agents\.md$/i.test(ent?.path ?? '')) addEvergreen(ent.path, 'sub-agents', 'agents', 'agents')
-      }
-      docGraphSummary = {
-        entryCount: dg.accounted.entry.length, authorityCount: dg.accounted.registeredAuthority.length,
-        unaccountedCount: dg.accounted.unaccounted.length,
-        nonMarkdownAuthorities: (dg.nonMarkdownDocs ?? []).map((d) => d.path).slice(0, 8),
-        unaccountedDocs: (dg.unaccountedDocs ?? []).map((d) => d.path).slice(0, 8),
-        brokenLinksCount: (dg.brokenLinks ?? []).length, brokenAnchorsCount: (dg.brokenAnchors ?? []).length,
-        anchorWarningsCount: (dg.anchorWarnings ?? []).length, cyclesCount: (dg.cycles ?? []).length,
-        redirectChainsCount: (dg.redirectChains ?? []).length, orphansCount: (dg.orphans ?? []).length,
-      }
+  if (light) {
+    if (authTddPath && existsSync(join(root, authTddPath))) addEvergreen(authTddPath, 'convention', 'tdd', 'tdd')
+    for (const rawEv of profile?.evergreenDocs ?? []) {
+      const p = normRel(rawEv)
+      if (p && !/[*?]/.test(p) && /\.(?:md|mdx)$/i.test(p) && existsSync(join(root, p))) addEvergreen(p, 'profile')
     }
-  } catch { /* Fail-Soft */ }
+    for (const cand of ['ARCHITECTURE.md', 'docs/ARCHITECTURE.md']) if (existsSync(join(root, cand))) addEvergreen(cand, 'convention', 'architecture', 'architecture')
+  } else {
+    try {
+      const ev = discoverEvergreenDocs(root, { ...(profile ? { profile } : {}), outCache: docCache })
+      for (const d of ev?.markdownDocs ?? []) addEvergreen(d?.path, d.source ?? 'convention', d.family ?? '', d.stem ?? '')
+      for (const u of ev?.docGraph?.unaccountedDocs ?? []) addEvergreen(u?.path, 'unaccounted', u.stem ?? '', u.stem ?? '')
+      const dg = ev?.docGraph
+      if (dg) {
+        for (const ent of dg.accounted?.entry ?? []) {
+          if (/\/agents\.md$/i.test(ent?.path ?? '')) addEvergreen(ent.path, 'sub-agents', 'agents', 'agents')
+        }
+        docGraphSummary = {
+          entryCount: dg.accounted.entry.length, authorityCount: dg.accounted.registeredAuthority.length,
+          unaccountedCount: dg.accounted.unaccounted.length,
+          nonMarkdownAuthorities: (dg.nonMarkdownDocs ?? []).map((d) => d.path).slice(0, 8),
+          unaccountedDocs: (dg.unaccountedDocs ?? []).map((d) => d.path).slice(0, 8),
+          brokenLinksCount: (dg.brokenLinks ?? []).length, brokenAnchorsCount: (dg.brokenAnchors ?? []).length,
+          anchorWarningsCount: (dg.anchorWarnings ?? []).length, cyclesCount: (dg.cycles ?? []).length,
+          redirectChainsCount: (dg.redirectChains ?? []).length, orphansCount: (dg.orphans ?? []).length,
+        }
+      }
+    } catch { /* Fail-Soft */ }
+  }
 
   const sortedEvergreen = [...byPath.values()].sort((a, b) => {
     if (authTddPath) {
@@ -174,26 +181,26 @@ export function buildContextBrief(repoRoot, {
       evergreenToc.push({
         path: doc.path, source: doc.source,
         headings: allH2.slice(0, maxHeads).map((s) => ({ title: s.title, line: s.startLine })),
-        sectionCount: allH2.length, locateCommand: buildDocLocateCmd(doc.path),
+        sectionCount: allH2.length, locateCommand: buildDocLocateCmd(doc.path, null, root),
       })
     } catch { /* Fail-Soft */ }
   }
   const otherEvergreenDocs = sortedEvergreen.slice(maxDocs, maxDocs + 12).map((d) => d.path)
 
   let relatedSlices = []
-  try {
-    const preloadedFiles = docCache.fileSet instanceof Set && Array.isArray(extraDocFiles)
-      ? [...docCache.fileSet, ...extraDocFiles]
-      : null
-    const rawSlices = locateTopSlicesForPaths(root, {
-      paths: normPaths, keywords: cleanKeywords, excludeFiles: [...normExcludes],
-      priorityFiles: sortedEvergreen.map((d) => d.path), limit, budgetLines, knownClean,
-      textCache: reusedTextCache, preloadedFiles,
-    })
-    relatedSlices = (rawSlices ?? []).map(({ absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }) => (
-      { absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }
-    ))
-  } catch { relatedSlices = [] }
+  if (!light) {
+    try {
+      const preloadedFiles = docCache.fileSet instanceof Set && Array.isArray(extraDocFiles) ? [...docCache.fileSet, ...extraDocFiles] : null
+      const rawSlices = locateTopSlicesForPaths(root, {
+        paths: normPaths, keywords: cleanKeywords, excludeFiles: [...normExcludes],
+        priorityFiles: sortedEvergreen.map((d) => d.path), limit, budgetLines, knownClean,
+        textCache: reusedTextCache, preloadedFiles,
+      })
+      relatedSlices = (rawSlices ?? []).map(({ absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }) => (
+        { absPath, relPath, kind, section, startLine, endLine, score, summary, locateCommand }
+      ))
+    } catch { relatedSlices = [] }
+  }
 
   let featureMap = emptyBrief().featureMap
   try {
@@ -230,7 +237,7 @@ export function buildContextBrief(repoRoot, {
 export function formatContextBriefLines(brief, {
   title = '--- Context Brief (Evergreen Docs & Feature Map) ---',
   maxSlices = 3, maxFlows = 6, maxTools = 4, maxDomains = 6, maxNeighbors = 6,
-  role = 'implementer', includeFeatureMap = true,
+  role = 'implementer', includeFeatureMap = true, repoRoot = null,
 } = {}) {
   if (!brief || typeof brief !== 'object') return []
   const toc = Array.isArray(brief.evergreenToc) ? brief.evergreenToc : []
@@ -247,7 +254,9 @@ export function formatContextBriefLines(brief, {
   }
   if (others.length > 0) {
     const total = Number(brief.totalEvergreenDocs) || (toc.length + others.length)
-    lines.push(`  Other Evergreen (${total} total): ${others.join(', ')} (run: node .agents/skills/dev-explore/scripts/doc-locate.mjs --file <path>)`)
+    const hasThinCmd = !repoRoot && [...toc, ...slices].some((x) => String(x?.locateCommand ?? '').includes('pf-run.mjs'))
+    const locateSample = hasThinCmd ? 'node ".agents/skills/pf-run.mjs" locate --file <path>' : formatSkillCliCommand(repoRoot, 'locate', '--file <path>', { quoteScript: false })
+    lines.push(`  Other Evergreen (${total} total): ${others.join(', ')} (run: ${locateSample})`)
   }
   if (slices.length > 0) {
     lines.push(`  Related Slices (${slices.length}):`)

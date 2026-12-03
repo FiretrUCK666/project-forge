@@ -786,7 +786,7 @@ export function registerIterateEvolutionCases(cases) {
       rmTree(join(gitRepo, '.git/project-forge-cache'))
       const gMd = join(gitRepo, '.agents/skills/dev-flow/SKILL.md')
       writeFileSync(gMd, readFileSync(gMd, 'utf8').replace('Line A', 'Line A-git'), 'utf8')
-      const gRes = equip(gitRepo, { kitDir: vB, noBackup: true, env: { PF_STATE_DIR: gitCache } })
+      const gRes = equip(gitRepo, { kitDir: vB, noBackup: true, env: { ...process.env, PF_STATE_DIR: gitCache } })
       if (!gRes.merged.includes('dev-flow/SKILL.md')) return `git 历史层回溯融合失败：${JSON.stringify(gRes)}`
       return true
     } finally { rmTree(vA); rmTree(vB); rmTree(vC); rmTree(dir); rmTree(zipRepo); rmTree(gitRepo); rmTree(gitCache) }

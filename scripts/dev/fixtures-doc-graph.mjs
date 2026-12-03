@@ -260,8 +260,8 @@ export function registerDocGraphCases(cases) {
       const c3 = await runAbsAsync(DOC_PLAN, ['triage', '--summary', '新增 CSV 导出参数', '--files', '2', '--json'], { cwd: dir })
       if (c3.status !== 0) return `Case 3 triage 失败：${c3.stderr}`
       const j3 = JSON.parse(c3.stdout || '{}')
-      if (j3.caseType !== 3 || j3.recommendedEntry !== 'sandbox' || !j3.nextSteps?.some((s) => String(s?.text ?? s).includes('flow.mjs" start --sandbox'))) {
-        return `局部可逆 Case 3 triage 未路由至 flow.mjs start --sandbox：${JSON.stringify({ recommendedEntry: j3.recommendedEntry, nextSteps: j3.nextSteps })}`
+      if (j3.caseType !== 3 || j3.recommendedEntry !== 'sandbox' || !j3.nextSteps?.some((s) => /(?:flow\.mjs"|pf-run\.mjs"\s+flow)\s+start --sandbox/.test(String(s?.text ?? s)))) {
+        return `局部可逆 Case 3 triage 未路由至 sandbox start：${JSON.stringify({ recommendedEntry: j3.recommendedEntry, nextSteps: j3.nextSteps })}`
       }
 
       // 3. init --kind tdd 正常生成 docs/TDD.md（Visual Brief 改为显式 doc-plan brief 按需生成）

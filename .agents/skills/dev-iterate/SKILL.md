@@ -15,6 +15,8 @@ metadata:
 
 # dev-iterate：正向测试扩展与并发回归迭代
 
+> 薄运行时目标仓（存在 `.agents/skills/pf-run.mjs` 且无子脚本目录）统一改用 `node ".agents/skills/pf-run.mjs" iterate ...`。
+
 专司**主动动态测试建设与持续质量压力验证**，与 `dev-govern` 严格划清职责边界：
 
 - `dev-govern` 只做**静态审计、结构体检与历史信号复盘**，不生成测试文件、不启动并发测试池；

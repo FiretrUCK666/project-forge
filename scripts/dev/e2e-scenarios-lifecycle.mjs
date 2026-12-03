@@ -348,6 +348,7 @@ process.exit(1)
   const sep = process.platform === 'win32' ? ';' : ':'
   return {
     PF_BACKUP_DIR: join(sandbox, 'backups'),
+    PF_RUNTIME_CACHE_DIR: join(sandbox, 'runtimes'),
     PF_MOCK_GH_URL: baseUrl,
     PF_NO_REAL_AUTH_PROBE: '0',
     PATH: `${binDir}${sep}${process.env.PATH ?? process.env.Path ?? ''}`,

@@ -21,6 +21,7 @@ import { buildContextBrief } from '../../lib/context-brief.mjs'
 import { stripNegatedClauses } from '../../lib/path-intent.mjs'
 import { discoverWorkspacePackages, parseAgentsProfile, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
 import { resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
+import { formatSkillCliCommand } from '../../lib/runtime-cmd.mjs'
 import { readPlanCritiqueEntrySync } from '../../lib/critique-rounds.mjs'
 import { pendingDecisionErrors, planModeErrors } from '../../lib/pending-decisions.mjs'
 import { resolveApprovalBasis } from '../../lib/plan-exit-gate.mjs'
@@ -344,7 +345,7 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
             code: 'ISSUE_FILENAME_MISMATCH', line: findFmKeyLine(lines, fmEndIdx, 'issue'), trigger: `fm=${fmIssue ?? 'null'}, file=${fn.issue ?? 'null'}`,
             message: `Frontmatter issue (${fmIssue ?? 'null'}) 与文件名 (${relDoc}) 的 -issue<N>- 不一致`,
             fixHint: '运行 `doc-plan.mjs link <file> --issue <N>` 对齐文件名与 Frontmatter。',
-            fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs link "${relDoc}" --issue ${fmIssue ?? fn.issue ?? '<N>'}`,
+            fixCmd: formatSkillCliCommand(repoRoot, 'plan', `link "${relDoc}" --issue ${fmIssue ?? fn.issue ?? '<N>'}`, { quoteScript: false }),
           })
         }
       }
@@ -357,7 +358,7 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
           trigger: String(fm.data.owner),
           message: ownerChk.reason,
           fixHint: '请通过 `doc-plan.mjs link <file> --owner <name> --owner-reason "..."` 写入明确作者（禁止 owner: null）。',
-          fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs link "${relDoc}" --owner <agent-or-name> --owner-reason "assign owner"`,
+          fixCmd: formatSkillCliCommand(repoRoot, 'plan', `link "${relDoc}" --owner <agent-or-name> --owner-reason "assign owner"`, { quoteScript: false }),
         })
       }
 
@@ -380,7 +381,7 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
             fixHint: basis.basis === 'override-stale'
               ? '人类 critique-override 之后正文又改过，签字只对当时那一版有效；重跑 critique-override 再 approve。'
               : '批准只能由 `doc-plan.mjs approve` 写入：先经独立 Critique 跑 critique-pass（或 critique-override），再 approve。',
-            fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs critique-pass --file "${relDoc}" --reviewer <critic-id> --summary "<审查摘要>"`,
+            fixCmd: formatSkillCliCommand(repoRoot, 'plan', `critique-pass --file "${relDoc}" --reviewer <critic-id> --summary "<审查摘要>"`, { quoteScript: false }),
           })
         }
       }
@@ -393,7 +394,7 @@ export function auditDoc({ repoRoot, file, baselineText = null }) {
               code: 'BROKEN_RELATED_LINK', line: findFmKeyLine(lines, fmEndIdx, rk), path: rv.trim(), trigger: `${rk}: ${rv.trim()}`,
               message: `Frontmatter \`${rk}: ${rv.trim()}\` 指向不存在的目标文件`,
               fixHint: '请核实相对路径或运行 `doc-plan.mjs link` 重新同步互链。',
-              fixCmd: `node .agents/skills/dev-plan/scripts/doc-plan.mjs link "${relDoc}"`,
+              fixCmd: formatSkillCliCommand(repoRoot, 'plan', `link "${relDoc}"`, { quoteScript: false }),
             })
           }
         }

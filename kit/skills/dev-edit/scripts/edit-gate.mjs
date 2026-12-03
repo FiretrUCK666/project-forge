@@ -24,6 +24,7 @@ import { listTaskLedgers, readTaskLedger, sanitizeTaskId, updateTaskLedger } fro
 import { loadForgeHooksConfig } from '../../lib/overlay.mjs'
 import { parseDevProfile } from '../../lib/profile.mjs'
 import { resolveAdapterMaxFileLinesPolicy, resolveRepoAdapter } from '../../lib/repo-adapter.mjs'
+import { formatSkillCliCommand } from '../../lib/runtime-cmd.mjs'
 import { detectMultiLangImportCycles, evaluateImportSccGate, sccCycleKey } from '../../lib/import-graph.mjs'
 import {
   classifyTestFileTier, detectOptionalNativeCheckers, detectTestTierMetadata,
@@ -217,7 +218,7 @@ export async function runEditGate(opts = {}) {
         ruleId: 'edit.do-not-edit', code: 'BLOCKED_DO_NOT_EDIT', trigger: rel, defectClass: 'stale-contract', severity: 'high', file: rel, line: 1,
         message: `目标文件命中 AGENTS.md do-not-edit 禁改路径：${rel}`,
         fixHint: '停止修改受保护归档/生成目录；若属合法任务归档请走 flow.mjs finalize。',
-        fixCmd: 'node .agents/skills/dev-flow/scripts/flow.mjs finalize',
+        fixCmd: formatSkillCliCommand(mainRoot, 'flow', 'finalize', { quoteScript: false }),
       })
     }
     if (mode === 'pre-edit' || existsSync(join(workTreeRoot, rel))) {
@@ -413,7 +414,7 @@ export async function runEditGate(opts = {}) {
         fixHint: isIssueMissing
           ? '临时 HACK/WORKAROUND/TEMP 必须关联追踪单号（示例：`// HACK(#123): <原因>`），或直接根治。'
           : '直接修复根因错误；如确属必要，在注释中写明正当锚点（示例：`// pf-allow: <原因>` 或 `// justification: <原因>`）。',
-        ...(isIssueMissing ? { fixCmd: 'node .agents/skills/dev-flow/scripts/flow.mjs issue create --title "<临时绕过跟踪>"' } : {}),
+        ...(isIssueMissing ? { fixCmd: formatSkillCliCommand(mainRoot, 'flow', 'issue create --title "<临时绕过跟踪>"', { quoteScript: false }) } : {}),
       })
     }
     if (enableCommentPathCheck && !isTestOrFixtureFile(rel)) {

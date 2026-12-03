@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { assertNoAsciiControlChars, emitBlockedOutput, findAsciiControlChar } from './cli.mjs'
 import { EXIT, blockedExitOf } from './exit-codes.mjs'
 import { canonicalPath, isInsideDir, posixPath, samePath } from './git-core.mjs'
+import { rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
 import { loadUserPreferences } from './user-preferences.mjs'
 
 /**
@@ -210,6 +211,7 @@ export function buildCliEnvelope({
   unverifiable = false,
   shell = detectRuntimeShell(),
   env = process.env,
+  repoRoot = null,
 } = {}) {
   const prefRes = loadUserPreferences({ env })
   if (!prefRes.ok) {
@@ -227,7 +229,8 @@ export function buildCliEnvelope({
     err.exitCode = EXIT.USAGE
     throw err
   }
-  const resolvedNext = suppressNext ? null : (nextCommand ? formatShellNextCommand(nextCommand, { shell }) : null)
+  const rawNext = suppressNext ? null : (nextCommand ? formatShellNextCommand(nextCommand, { shell }) : null)
+  const resolvedNext = rawNext && repoRoot ? rewriteSkillCliCommandsInText(rawNext, repoRoot) : rawNext
   const { header, lines: headerLines } = buildEnvelopeHeaderFields(counts, ids)
   const payload = {
     ...header,
@@ -276,7 +279,10 @@ export function emitBlock(code, {
   }
   const isHuman = registeredTier === EXIT.HUMAN
   const suppressNext = Boolean(terminal || waiting || unverifiable || isHuman || reviewPacket)
-  const candidateSteps = suppressNext ? [] : (nextCommand ? [formatShellNextCommand(nextCommand, { shell })] : nextSteps)
+  const rawSteps = suppressNext ? [] : (nextCommand ? [formatShellNextCommand(nextCommand, { shell })] : nextSteps)
+  const candidateSteps = repoRoot
+    ? rawSteps.map((s) => (typeof s === 'string' ? rewriteSkillCliCommandsInText(s, repoRoot) : (s && typeof s === 'object' && typeof s.text === 'string' ? { ...s, text: rewriteSkillCliCommandsInText(s.text, repoRoot) } : s)))
+    : rawSteps
   const cleanCheck = validateCleanNextSteps(candidateSteps)
   if (!cleanCheck.ok) {
     throw new Error(`INVALID_INPUT_PAYLOAD: emitBlock(${cleanCode}) nextSteps 含禁列示例名：${cleanCheck.offending.map((x) => x.token).join(', ')}`)

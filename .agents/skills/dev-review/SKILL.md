@@ -14,6 +14,8 @@ metadata:
 
 # dev-review：评审 → 实证测试-形式验证 → 验收 双门六锁把关器
 
+> 薄运行时目标仓（存在 `.agents/skills/pf-run.mjs` 且无子脚本目录）统一改用 `node ".agents/skills/pf-run.mjs" review ...`。
+
 承接 `dev-flow submit` 提审或本地预审，把「独立审查子代理调用」与「开发者本地日常预审」统一到只读打包与记账入口：
 `node .agents/skills/dev-review/scripts/review-pack.mjs`，并在记账时向 `signals.jsonl` 沉淀处置信号供 `dev-govern retro` 复盘进化。审查子代理首步拉取 `flow.mjs orient --task <id> --role reviewer --json` 按逻辑名加载 `requiredSkills`（`dev-review`），仅命中 `faultInjectionRequired`/`visualCheckRequired` 时按需执行对应核验；未过 `check-empirical`/`check-fault` 即 `--include-diff` 返回确定性回弹（`requiredSkill: dev-review`）。
 

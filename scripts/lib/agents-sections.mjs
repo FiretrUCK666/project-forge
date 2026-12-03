@@ -548,7 +548,9 @@ export function inspectKitManifestForReview(root, kit) {
   }
 }
 
-const INTENT_ROUTING_ENTRY_RE = /\.agents\/skills\/[a-z0-9._-]+\/(?:SKILL\.md|scripts\/)/i
+const INTENT_ROUTING_ENTRY_RE = /\.agents\/skills\/(?:pf-run\.mjs|[a-z0-9._-]+\/(?:SKILL\.md|scripts\/))/i
+
+export const MISSING_INTENT_ROUTING_HINT = '至少包含 1 条指向 `.agents/skills/<name>/SKILL.md` 或 `pf-run.mjs` / `scripts/` 的路由表项'
 
 /** 判定契约文件是否含有效意图路由入口（受管 `意图路由` 区间或围栏外显式 `.agents/skills/` 技能指针）。 */
 export function hasIntentRoutingEntry(agentsText) {

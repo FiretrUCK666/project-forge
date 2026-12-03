@@ -14,6 +14,8 @@ metadata:
 
 # dev-explore：8 阶段前瞻侦察、零写入按需定位与资产清单
 
+> 薄运行时目标仓（存在 `.agents/skills/pf-run.mjs` 且无子脚本目录）统一改用 `node ".agents/skills/pf-run.mjs" locate ...` 与 `node ".agents/skills/pf-run.mjs" explore ...`。
+
 在「**需求 → 澄清 → 设计 → 实现 → 评审 → 实证测试-形式验证 → 验收 → 合入**」闭环中承担**前置只读侦察**、**零写入按需定位（`doc-locate.mjs`）**与 **`docs/TDD.md` 漂移校准输入**，为 `dev-plan`、`dev-flow` 与 `dev-govern` 提供代码与文档真相。
 
 ## 硬性纪律

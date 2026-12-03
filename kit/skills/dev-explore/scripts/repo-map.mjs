@@ -11,6 +11,7 @@ import { basename, join, posix } from 'node:path'
 
 import { flushAndExit, parseStandardCli, printNextStep } from '../../lib/cli.mjs'
 import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '../../lib/command-spec.mjs'
+import { formatSkillCliCommand } from '../../lib/runtime-cmd.mjs'
 import { discoverContextDocs } from '../../lib/doc-locator.mjs'
 import { BROAD_CODE_EXT_RE, DOC_OR_DATA_EXT_RE, SCRIPT_EXT_RE } from '../../lib/ecosystem-registry.mjs'
 import { FEATURE_MAP_REL, isNonFeatureArtifactPath, prefillFeatureMapFromRepoMap } from '../../lib/feature-map.mjs'
@@ -403,7 +404,7 @@ export async function generateRepoMap(targetDir = process.cwd(), { focus, writeF
     businessFlows,
     docs,
     docIndex: contextDocs.contextIndex,
-    docLocateHint: contextDocs.docLocateHints[0] ?? 'node .agents/skills/dev-explore/scripts/doc-locate.mjs --query "<关键词>"',
+    docLocateHint: contextDocs.docLocateHints[0] ?? formatSkillCliCommand(root, 'locate', '--query "<关键词>"', { quoteScript: false }),
     docLocateHints: contextDocs.docLocateHints,
     hotspots: safeHotspots,
   }
@@ -530,8 +531,8 @@ async function main(argv) {
       process.stdout.write(formatRepoMapText(map))
       printNextStep([
         { skill: 'dev-explore', text: map.docLocateHint },
-        { skill: 'dev-flow', text: 'node ".agents/skills/dev-flow/scripts/flow.mjs" inspect' },
-        { skill: 'dev-plan', text: 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --summary "<任务摘要>"' },
+        { skill: 'dev-flow', text: formatSkillCliCommand(map.root, 'flow', 'inspect') },
+        { skill: 'dev-plan', text: formatSkillCliCommand(map.root, 'plan', 'triage --summary "<任务摘要>"') },
       ], { repoRoot: map.root })
     }
     return 0

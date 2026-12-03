@@ -19,6 +19,7 @@ import {
 import { isTestOrFixtureFile } from './ecosystem-registry.mjs'
 import { isSensitiveCredentialPath } from './path-intent.mjs'
 import { resolveAuthoritativeTddPath } from './profile.mjs'
+import { formatSkillCliCommand } from './runtime-cmd.mjs'
 import { stripCodeCommentsLines } from './static-gates-lexer.mjs'
 import { isSymbolRuleSupported, languageOf } from './symbol-index.mjs'
 import { isToolOwnedPath } from './tool-owned.mjs'
@@ -89,8 +90,8 @@ function isDocKind(kind) {
   return kind === 'prd' || kind === 'spec' || kind === 'todo' || kind === 'adr' || kind === 'doc'
 }
 
-function buildLocateCommand(relPath, { section = null, symbol = null, query = null } = {}) {
-  const base = `node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(relPath, { always: true })}`
+function buildLocateCommand(relPath, { section = null, symbol = null, query = null, repoRoot = null } = {}) {
+  const base = formatSkillCliCommand(repoRoot, 'locate', `--file ${quoteCliArg(relPath, { always: true })}`, { quoteScript: false })
   if (section) {
     const secArg = section.length > 44 ? section.slice(0, 40).trimEnd() : section
     return `${base} --section ${quoteCliArg(secArg, { always: true })}`
@@ -498,7 +499,7 @@ function scoreCodeCandidates(fileInfo, text, { symbol, queryTerms }) {
   return out
 }
 
-function applyBudgetToCandidates(candidates, { limit, budgetLines, query }) {
+function applyBudgetToCandidates(candidates, { limit, budgetLines, query, repoRoot = null }) {
   const sorted = [...candidates].sort((a, b) => b.score - a.score || a.rel.localeCompare(b.rel) || a.startLine - b.startLine)
   const picked = []
   const perFileCount = new Map()
@@ -534,7 +535,7 @@ function applyBudgetToCandidates(candidates, { limit, budgetLines, query }) {
       section: c.section, symbol: c.symbol, startLine: c.startLine, endLine: c.endLine,
       lineCount: actualLen, truncated: clipped.truncated, score: c.score,
       summary: c.summary || '', snippet: clipped.snippet,
-      locateCommand: buildLocateCommand(c.rel, { section: c.section, symbol: c.symbol, query: !c.section && !c.symbol ? query : null }),
+      locateCommand: buildLocateCommand(c.rel, { section: c.section, symbol: c.symbol, query: !c.section && !c.symbol ? query : null, repoRoot }),
     })
   }
   return { slices, usedBudgetLines, totalMatches: sorted.length }
@@ -637,7 +638,7 @@ export function locateDocuments(repoRoot = process.cwd(), options = {}) {
       processBatch(archivedFiles.slice(0, Math.max(200, fallbackBudget)))
     }
   }
-  const { slices, usedBudgetLines, totalMatches } = applyBudgetToCandidates(candidates, { limit, budgetLines, query })
+  const { slices, usedBudgetLines, totalMatches } = applyBudgetToCandidates(candidates, { limit, budgetLines, query, repoRoot: root })
   return {
     root, scope: effectiveScope, kind, query, section, symbol, file: fileRel,
     limit, budgetLines, usedBudgetLines, scannedFiles, totalRepoFiles, skippedSensitiveCount,
@@ -700,7 +701,7 @@ export function locateTopSlicesForPaths(repoRoot, { paths = [], keywords = [], e
       cutoffScore = [...candidates].sort((a, b) => b.score - a.score)[limit - 1]?.score ?? 0
     }
   }
-  return applyBudgetToCandidates(candidates, { limit, budgetLines, query: queryTerms.primary.slice(0, 4).join(' ') }).slices
+  return applyBudgetToCandidates(candidates, { limit, budgetLines, query: queryTerms.primary.slice(0, 4).join(' '), repoRoot: root }).slices
 }
 
 /** 发现高价值上下文文档：`ARCHITECTURE.md`、`*\/AGENTS.md`（跳过 `COMMON_SKIP_DIRS`/`.agents/`）及无头文档。 */
@@ -713,26 +714,34 @@ export function listIndexableDocs(repoRoot, { scope = 'docs', kind = null, inclu
   const items = walked.active
     .filter((item) => !kind || item.kind === kind)
     .slice(0, Math.max(1, limit))
-    .map((item) => ({ file: item.rel, kind: item.kind, locateCommand: buildLocateCommand(item.rel) }))
+    .map((item) => ({ file: item.rel, kind: item.kind, locateCommand: buildLocateCommand(item.rel, { repoRoot: root }) }))
   return { ok: true, mode: 'list', repoRoot: root, scope, kind: kind ?? null, count: items.length, skippedSensitiveCount: walked.skippedSensitiveCount, files: items }
 }
 
-export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 30 } = {}) {
+export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 30, light = false } = {}) {
   const root = canonicalPath(repoRoot)
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     return { architecture: null, subAgents: [], headlessDocs: [], contextIndex: [], docLocateHints: [] }
   }
   const walked = walkRepoFiles(root, { scope: 'docs', includeArchive: false })
   let architecture = null; const subAgents = []; const headlessDocs = []; const contextIndex = []
-
+  const headCap = light ? Math.min(maxHeadless, 6) : maxHeadless
+  const ctxCap = light ? Math.min(maxContext, 12) : maxContext
+  const priorityItems = []
+  const secondaryItems = []
   for (const item of walked.active) {
+    const low = item.rel.toLowerCase()
+    if (low === 'architecture.md' || low === 'docs/architecture.md' || /\/agents\.md$/.test(low) || low === 'docs/tdd.md' || low === 'agents.md' || low === 'readme.md' || low === 'skill.md') priorityItems.push(item)
+    else if (/^(?:docs|references)\/.+\.md$/i.test(item.rel)) secondaryItems.push(item)
+  }
+
+  for (const item of [...priorityItems, ...secondaryItems]) {
     const low = item.rel.toLowerCase()
     const isArch = low === 'architecture.md' || low === 'docs/architecture.md'
     const isSubAgents = /\/agents\.md$/.test(low)
     const isTopDoc = low === 'docs/tdd.md' || low === 'agents.md' || low === 'readme.md' || low === 'skill.md'
     const isRefDoc = /^references\/.+\.md$/i.test(item.rel)
-    const isDocsMd = /^docs\/.+\.md$/i.test(item.rel) || isRefDoc
-    if (!isArch && !isSubAgents && !isTopDoc && !isDocsMd) continue
+    if (!isArch && !isSubAgents && !isTopDoc && headlessDocs.length >= headCap && contextIndex.length >= ctxCap) break
     const text = readTextFast(item.abs)
     if (!text) continue
     const fm = parseDocFrontmatter(text)
@@ -744,7 +753,7 @@ export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 3
       summary: extractHeadlessSummary(text),
       hasFrontmatter: Boolean(fm.hasFrontmatter),
       hasH1: lines.slice(fmEnd + 1).some((l) => !l.inFence && l.heading?.level === 1),
-      locateCommand: buildLocateCommand(item.rel),
+      locateCommand: buildLocateCommand(item.rel, { repoRoot: root }),
     }
     if (isArch) { if (!architecture || low === 'architecture.md') architecture = entry; contextIndex.push(entry) }
     else if (isSubAgents) { subAgents.push(entry); contextIndex.push(entry) }
@@ -753,11 +762,11 @@ export function discoverContextDocs(repoRoot, { maxHeadless = 10, maxContext = 3
   }
 
   const authTdd = resolveAuthoritativeTddPath(root)
-  const docLocateHints = ['node .agents/skills/dev-explore/scripts/doc-locate.mjs --query "<关键词>"']
-  if (architecture) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(architecture.file, { always: true })}`)
-  if (authTdd && existsSync(join(root, authTdd))) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(authTdd, { always: true })} --section "<章节名>"`)
-  if (subAgents.length > 0) docLocateHints.push(`node .agents/skills/dev-explore/scripts/doc-locate.mjs --file ${quoteCliArg(subAgents[0].file, { always: true })}`)
-  return { architecture, subAgents, headlessDocs: headlessDocs.slice(0, maxHeadless), contextIndex: contextIndex.slice(0, maxContext), docLocateHints }
+  const docLocateHints = [formatSkillCliCommand(root, 'locate', '--query "<关键词>"', { quoteScript: false })]
+  if (architecture) docLocateHints.push(buildLocateCommand(architecture.file, { repoRoot: root }))
+  if (authTdd && existsSync(join(root, authTdd))) docLocateHints.push(formatSkillCliCommand(root, 'locate', `--file ${quoteCliArg(authTdd, { always: true })} --section "<章节名>"`, { quoteScript: false }))
+  if (subAgents.length > 0) docLocateHints.push(buildLocateCommand(subAgents[0].file, { repoRoot: root }))
+  return { architecture, subAgents, headlessDocs: headlessDocs.slice(0, headCap), contextIndex: contextIndex.slice(0, ctxCap), docLocateHints }
 }
 
 /** 将定位结果格式化为紧凑人类可读文本（多切片默认收敛至 ~1.5–2.2 KB 预算内）。 */

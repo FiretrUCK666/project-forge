@@ -57,6 +57,10 @@ export function initTestBackupDir() {
     const testBackupRoot = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-test-bk-')))
     process.env.PF_BACKUP_DIR = testBackupRoot
   }
+  if (!String(process.env.PF_RUNTIME_CACHE_DIR ?? '').trim()) {
+    const testRuntimeRoot = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-test-rt-')))
+    process.env.PF_RUNTIME_CACHE_DIR = testRuntimeRoot
+  }
 }
 
 export function tmpProject(files) {

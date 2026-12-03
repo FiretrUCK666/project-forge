@@ -182,6 +182,7 @@ async function main(argv) {
         extPrNum,
         reuseExistingPr: data.inputs.reuseExistingPr,
         hasDevReview,
+        repoRoot: data.mainRoot,
       })
       if (cli.json) process.stdout.write(`${JSON.stringify(withNextSteps(data, nextSteps, { repoRoot: data.mainRoot }), null, 2)}\n`)
       else {

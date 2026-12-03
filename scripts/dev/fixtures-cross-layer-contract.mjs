@@ -23,7 +23,7 @@ import { SKILL_ROOT, gitInit, gitSync, rmTree, runAbsAsync, runNode, tmpProject,
 export function registerCrossLayerContractCases(cases) {
   cases.push(['[CrossLayer-1] survey === review === govern 在 thin-runtime 与 vendored 双模式下清单与文档契约一致', async () => {
     const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-xl-home-')))
-    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }
+    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_CACHE_DIR: '' }
     const thinDir = tmpProject({
       'package.json': '{"name":"xl-thin","version":"1.0.0","scripts":{"test":"node test.mjs"}}\n',
       'README.md': '# xl-thin\n\nCross-layer contract test repository.\n',

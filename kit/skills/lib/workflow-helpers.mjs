@@ -13,6 +13,7 @@ import { gitRun, posixPath, readTextSafe, resolveDefaultBranch } from './git.mjs
 import { resolveRefShaFast } from './git-fast.mjs'
 import { indexPlanDocs } from './plan-index.mjs'
 import { buildVerificationEvidenceSection, hydratePrTemplateBody, resolveReadablePrTitle, resolveReadablePrTitleWithSource } from './pr-template-hydrate.mjs'
+import { formatSkillCliCommand } from './runtime-cmd.mjs'
 import { analyzeIssueDependencies, buildInspectNextSteps, formatFlowStartCommand } from './session-orient.mjs'
 import { computeSignalFingerprint, readSignalsJsonl } from './signals.mjs'
 import { AGENTS_MAX_BYTES, measureAgentsManagedBreakdown } from './tool-owned.mjs'
@@ -116,6 +117,7 @@ export function buildE2eDiagnosticPacket({
   changedFiles = [],
   unknowns = [],
   nextSteps = [],
+  repoRoot = null,
 } = {}) {
   const outExcerpt = redactDiagnosticText(stdout, 360)
   const errExcerpt = redactDiagnosticText(stderr, 360)
@@ -134,7 +136,7 @@ export function buildE2eDiagnosticPacket({
     ? nextSteps.map((s) => redactDiagnosticText(s, 220))
     : [
         `在隔离工作树本地复现并修复根因：${cleanCmd || 'run smoke-verify'}`,
-        `修复提交后重跑实证并附带真实观察记录：node ".agents/skills/dev-flow/scripts/flow.mjs" verify${taskId ? ` --task ${taskId}` : ''} --mode ${mode} --e2e-evidence "<修复后观察结论>"`,
+        `修复提交后重跑实证并附带真实观察记录：${formatSkillCliCommand(repoRoot, 'flow', `verify${taskId ? ` --task ${taskId}` : ''} --mode ${mode} --e2e-evidence "<修复后观察结论>"`)}`,
       ]
   return { Evidence, Unknowns, NextSteps }
 }
@@ -239,10 +241,10 @@ const VERIFY_TIER_RANK = Object.freeze({ quick: 1, smoke: 2, full: 3, gate: 4 })
 /** 单源推导 `flow.mjs verify` 通过后的下一步（沙箱 -> `promote`，外环缺档 -> `verify --mode`，齐备 -> `submit`）。 */
 export function buildPostVerifyNextSteps({
   taskId, ledger = {}, policy = {}, evidence = {}, currentHead = null,
-  visualFilesChanged = [], empiricalVisualCheckRequired = false, isInner = false,
+  visualFilesChanged = [], empiricalVisualCheckRequired = false, isInner = false, repoRoot = null,
 } = {}) {
   if (ledger?.sandboxMode === true || isInner === true) {
-    return [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" promote --task ${taskId}` }]
+    return [{ skill: 'dev-flow', text: formatSkillCliCommand(repoRoot, 'flow', `promote --task ${taskId}`) }]
   }
   const gates = evidence?.gates ?? {}
   const isGateOk = (name) => {
@@ -254,7 +256,7 @@ export function buildPostVerifyNextSteps({
   const reqGates = Array.isArray(policy?.requiredGates) ? policy.requiredGates : []
   const missingTier = reqGates.find((tier) => (VERIFY_TIER_RANK[tier] ?? 1) > maxRank) ?? null
   if (missingTier) {
-    return [{ skill: 'dev-flow', text: `当前还缺 ${missingTier} 档必过实证门禁，请继续运行：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode ${missingTier}` }]
+    return [{ skill: 'dev-flow', text: `当前还缺 ${missingTier} 档必过实证门禁，请继续运行：${formatSkillCliCommand(repoRoot, 'flow', `verify --task ${taskId} --mode ${missingTier}`)}` }]
   }
   const hasSmoke = Boolean(evidence?.smokeVerifiedOnHead || isGateOk('smoke'))
   const hasE2eObs = Boolean(
@@ -262,22 +264,22 @@ export function buildPostVerifyNextSteps({
     || (ledger?.visualCheckEvidence && (!currentHead || ledger.visualVerifiedHead === currentHead)),
   )
   if (policy?.smokeRequired && (!hasSmoke || !hasE2eObs)) {
-    return [{ skill: 'dev-flow', text: `检测到运行时改动（smokeRequired=true）：请核验实际运行输出/状态并补充 --e2e-evidence "<观察结论>"：node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${taskId} --mode smoke --e2e-evidence "<运行观察>"` }]
+    return [{ skill: 'dev-flow', text: `检测到运行时改动（smokeRequired=true）：请核验实际运行输出/状态并补充 --e2e-evidence "<观察结论>"：${formatSkillCliCommand(repoRoot, 'flow', `verify --task ${taskId} --mode smoke --e2e-evidence "<运行观察>"`)}` }]
   }
   if (empiricalVisualCheckRequired && ledger?.visualVerifiedHead !== currentHead) {
     return [{ skill: 'dev-flow', text: `检测到 UI/视觉改动（${visualFilesChanged.slice(0, 5).join(', ')}）：请核验实际渲染、交互与浅深色截图后补 --artifact "<真实非空产物路径>" --e2e-evidence "<渲染与交互观察>"（无渲染环境时用 --visual-blocked-reason "<阻塞原因>"）。` }]
   }
   const rawAgent = String(ledger?.claimedBy ?? ledger?.implementerId ?? '<implId>').trim()
   const submitAgent = /[\s"']/.test(rawAgent) && !/^<[^>]+>$/.test(rawAgent) ? JSON.stringify(rawAgent) : (rawAgent || '<implId>')
-  return [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${taskId} --agent ${submitAgent}` }]
+  return [{ skill: 'dev-flow', text: formatSkillCliCommand(repoRoot, 'flow', `submit --task ${taskId} --agent ${submitAgent}`) }]
 }
 
 /** 构造 `flow.mjs submit` 结束时的下一步唯一合法动作（未装配 dev-review 时不引导 review-pack.mjs）。 */
-export function buildSubmitNextSteps({ taskId, role, policy, nextRound = 1, hasDevReview = true } = {}) {
+export function buildSubmitNextSteps({ taskId, role, policy, nextRound = 1, hasDevReview = true, repoRoot = null } = {}) {
   if (hasDevReview && policy?.independentReviewRequired !== false) {
     return [{
       skill: 'dev-flow',
-      text: `【须派发独立审查子代理/新会话，严禁在当前实现上下文自跑】node ".agents/skills/dev-flow/scripts/flow.mjs" next --task ${taskId} --handoff`,
+      text: `【须派发独立审查子代理/新会话，严禁在当前实现上下文自跑】${formatSkillCliCommand(repoRoot, 'flow', `next --task ${taskId} --handoff`)}`,
     }]
   }
   if (role === 'contributor-fork') {
@@ -285,7 +287,7 @@ export function buildSubmitNextSteps({ taskId, role, policy, nextRound = 1, hasD
   }
 
   const approveFlag = policy?.humanApprovalRequired ? ' --human-approved --reason "<确认原因>"' : ''
-  return [{ skill: 'dev-flow', text: `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${taskId}${approveFlag}` }]
+  return [{ skill: 'dev-flow', text: formatSkillCliCommand(repoRoot, 'flow', `merge --task ${taskId}${approveFlag}`) }]
 }
 
 const COEXISTING_AI_CONVENTION_FILES = Object.freeze([

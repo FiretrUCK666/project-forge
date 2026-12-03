@@ -45,7 +45,7 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
       'src/app.mjs': 'export const ok = true\n',
     })
     gitInit(dir, { branch: 'main' })
-    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }
     try {
       // 1. 外部目标仓默认 thin-runtime
       const eqRes = await runNode('equip.mjs', [dir, '--no-backup'], { env: isoEnv })
@@ -88,12 +88,12 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
       // 4. Level 2（PF_RUNTIME_DIR 优先覆盖）
       const cacheDir = join(fakeHome, '.project-forge', 'runtimes', manifest.runtimeVersion)
       const emptyHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-wd-empty-')))
-      const l2Env = { ...process.env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: cacheDir }
+      const l2Env = { ...process.env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: cacheDir, PF_RUNTIME_CACHE_DIR: '' }
       const guardL2 = runDirectNode(join(dir, '.agents/skills/pf-run.mjs'), ['guard', '--stage', 'stop-check', '--dir', dir, '--json'], { cwd: dir, env: l2Env })
       if (guardL2.status !== 0) return `Level 2 PF_RUNTIME_DIR pf-run stop-check 失败：status=${guardL2.status} out=${guardL2.stdout} err=${guardL2.stderr}`
 
       // 5. 反面：缺失外部运行时 -> 离线 fail-closed EXIT.FACT (3)，绝不联网
-      const missEnv = { ...process.env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: '' }
+      const missEnv = { ...process.env, HOME: emptyHome, USERPROFILE: emptyHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }
       const missRes = runDirectNode(join(dir, '.agents/skills/pf-run.mjs'), ['guard', '--stage', 'stop-check', '--dir', dir, '--json'], { cwd: dir, env: missEnv })
       if (missRes.status !== EXIT.FACT || !`${missRes.stdout}${missRes.stderr}`.includes('BLOCKED_RUNTIME_MISSING')) {
         return `缺失外部运行时未返回 EXIT.FACT(3) + BLOCKED_RUNTIME_MISSING：status=${missRes.status} out=${missRes.stdout} err=${missRes.stderr}`
@@ -116,7 +116,7 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
   cases.push(['[WaveD-C1-2] 本仓自举锁定 vendored 镜像，外部仓支持 --vendor 兜底与模式切换', async () => {
     const { isSelfBootstrapRepo, resolveEquipMode } = await import('../lib/equip-runtime.mjs')
     const fakeHome = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-wd-home2-')))
-    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }
+    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_CACHE_DIR: '' }
     const extDir = tmpProject({ 'README.md': '# ext\n', 'src/index.mjs': 'export const x = 1\n' })
     gitInit(extDir, { branch: 'main' })
     try {
@@ -169,7 +169,7 @@ export function registerWaveDRuntimeTelemetryCases(cases) {
     const outsideDir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-wd-outside-')))
     writeFileSync(join(outsideDir, 'evil.mjs'), 'export const evil = true\n', 'utf8')
     gitInit(dir, { branch: 'main' })
-    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '' }
+    const isoEnv = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PF_RUNTIME_DIR: '', PF_RUNTIME_CACHE_DIR: '' }
     let cacheSym = null
     try {
       const eqRes = await runNode('equip.mjs', [dir, '--no-backup'], { env: isoEnv })

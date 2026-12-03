@@ -125,14 +125,20 @@ export function walkFiles(root, scopeRel = '') {
   return files
 }
 
+function isMetadataOnlyEnvFile(fileName) {
+  return ENV_FILE_RE.test(fileName) && !SAFE_ENV_RE.test(fileName)
+}
+
 function auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, getInfo, getLines) {
   const isTestFixturePath = TEST_FIXTURE_PATH_RE.test(f.rel)
   const isReportOrCorpus = isNonSecretReportOrCorpusPath(f.rel)
   const downgradeToInfo = isTestFixturePath || isReportOrCorpus
+  const metadataOnlyEnv = isMetadataOnlyEnvFile(f.name)
   if (SECRET_FILE_RE.test(f.name) && !SAFE_ENV_RE.test(f.name)) {
-    const secretFileInfo = (NPMRC_FILE_RE.test(f.name) || ENV_FILE_RE.test(f.name) || PEM_OR_CERT_EXT_RE.test(f.name)) ? getInfo() : null
-    if (!secretsArePlaceholders && isSensitiveSecretFile(f.name, secretFileInfo?.text, f.rel)) {
+    const secretFileInfo = (!metadataOnlyEnv && (NPMRC_FILE_RE.test(f.name) || PEM_OR_CERT_EXT_RE.test(f.name))) ? getInfo() : null
+    if (!secretsArePlaceholders && (metadataOnlyEnv || isSensitiveSecretFile(f.name, secretFileInfo?.text, f.rel))) {
       const tracked = trackedSet.has(f.rel)
+      const metaSuffix = metadataOnlyEnv ? ' (metadata-only check; .env* content was not read)' : ''
       addFinding(findings, {
         id: `sec.secret-file.${f.rel}`,
         category: 'security',
@@ -142,8 +148,8 @@ function auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, g
           ? `${isReportOrCorpus ? 'Report/corpus' : 'Test fixture'} credential-like file (downgraded): ${f.rel}`
           : `${tracked ? 'Tracked' : 'Present'} sensitive credential file: ${f.rel}`,
         detail: downgradeToInfo
-          ? 'File matches SECRET_FILE_RE inside a test/fixture/report/corpus path.'
-          : (tracked ? 'File is tracked by git history.' : 'Sensitive file exists on disk; verify it is ignored.'),
+          ? `File matches SECRET_FILE_RE inside a test/fixture/report/corpus path${metaSuffix}.`
+          : (tracked ? `File is tracked by git history${metaSuffix}.` : `Sensitive file exists on disk; verify it is ignored${metaSuffix}.`),
         action: downgradeToInfo
           ? 'Keep placeholder-only fixtures in testdata/fixtures or declare `secrets-are-placeholders` in AGENTS.md.'
           : (tracked ? 'Rotate credential, remove from git tracking, and add pattern to .gitignore.' : 'Verify .gitignore covers this pattern.'),
@@ -151,8 +157,8 @@ function auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, g
     }
   }
 
-  if (!TEXT_EXT_RE.test(f.name) && !f.name.startsWith('.env') && !NPMRC_FILE_RE.test(f.name)) return
-  if (SAFE_ENV_RE.test(f.name)) return
+  if (metadataOnlyEnv || SAFE_ENV_RE.test(f.name)) return
+  if (!TEXT_EXT_RE.test(f.name) && !NPMRC_FILE_RE.test(f.name)) return
   const info = getInfo()
   if (!info?.text) return
 
@@ -222,11 +228,12 @@ function auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, g
 
 export function auditSecurity(files, trackedSet, findings, opts = {}) {
   const secretsArePlaceholders = Boolean(opts?.secretsArePlaceholders)
+  const readInfo = typeof opts?.readInfo === 'function' ? opts.readInfo : readTextStrictInfo
   for (const f of files) {
     let infoLoaded = false
     let info = null
     let lines = null
-    const getInfo = () => { if (!infoLoaded) { infoLoaded = true; info = readTextStrictInfo(f.full) } return info }
+    const getInfo = () => { if (!infoLoaded) { infoLoaded = true; info = readInfo(f.full) } return info }
     const getLines = () => { if (!lines) { const i = getInfo(); lines = i?.text ? i.text.split('\n') : [] } return lines }
     auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, getInfo, getLines)
   }
@@ -255,7 +262,7 @@ function auditDeadcodeForFile(f, findings, getInfo, getLines) {
       action: 'Populate or delete empty file.',
     })
   }
-  if (!CODE_EXT_RE.test(f.name)) return
+  if (isMetadataOnlyEnvFile(f.name) || !CODE_EXT_RE.test(f.name)) return
   const info = getInfo()
   if (!info?.text) return
   const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
@@ -320,7 +327,7 @@ function auditPerfRepoLevel(repoRoot, findings) {
 }
 
 function auditPerfForFile(f, findings, getInfo, getLines) {
-  if (!CODE_EXT_RE.test(f.name) || TEST_FILE_RE.test(f.rel) || isMockHelperFile(f.rel)) return
+  if (isMetadataOnlyEnvFile(f.name) || !CODE_EXT_RE.test(f.name) || TEST_FILE_RE.test(f.rel) || isMockHelperFile(f.rel)) return
   const info = getInfo()
   if (!info?.text) return
   const lines = getLines() ?? []
@@ -397,7 +404,7 @@ function auditHygieneForFile(f, workRoot, isGit, ctx, findings, getInfo, getLine
   if (f.size > LARGE_FILE_BYTES) {
     addFinding(findings, buildLargeFileFinding(f, { trackedSet: ctx.trackedSet, decisions: ctx.decisions, changedSet: ctx.changedSet }))
   }
-  if (!TEXT_EXT_RE.test(f.name)) return
+  if (isMetadataOnlyEnvFile(f.name) || !TEXT_EXT_RE.test(f.name)) return
   const info = getInfo()
   if (!info || info.binary) return
   if (info.hasBom && !BOM_EXEMPT_EXT_RE.test(f.name)) {
@@ -672,12 +679,13 @@ export async function auditFilesStreaming({
     ? await prepareHygieneContext(workRoot, mainRoot, isGit, scopedFiles, devProfile, { ...opts, trackedSet })
     : null
 
+  const readInfo = typeof opts?.readInfo === 'function' ? opts.readInfo : readTextStrictInfo
   for (const f of scopedFiles) {
     let infoLoaded = false
     let info = null
     let lines = null
     const getInfo = () => {
-      if (!infoLoaded) { infoLoaded = true; info = readTextStrictInfo(f.full) }
+      if (!infoLoaded) { infoLoaded = true; info = readInfo(f.full) }
       return info
     }
     const getLines = () => {

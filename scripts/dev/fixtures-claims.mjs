@@ -309,14 +309,16 @@ cases.push(['equip.mjs：首次装备、幂等、三态升级与退役删除、�
     'dev-flow/SKILL.md': '---\nname: dev-flow\ndescription: v2\n---\n# v2\n',
   })
   const emptyBoot = mkdtempSync(join(tmpdir(), 'pf-boot-'))
+  const rtCacheIso = mkdtempSync(join(tmpdir(), 'pf-claims-rt-'))
+  const isoEnv = { ...process.env, PF_RUNTIME_CACHE_DIR: rtCacheIso }
 
   try {
     // 1. 默认官方套件首次装备 + --check + 幂等
-    const e1 = await runAbsAsync('scripts/equip.mjs', [target])
+    const e1 = await runAbsAsync('scripts/equip.mjs', [target], { env: isoEnv })
     if (e1.status !== 0) return `首次 equip 失败：${e1.stderr}`
-    const chk0 = await runAbsAsync('scripts/equip.mjs', [target, '--check'])
+    const chk0 = await runAbsAsync('scripts/equip.mjs', [target, '--check'], { env: isoEnv })
     if (chk0.status !== 0) return `equip 后 --check 未通过：${chk0.stderr}`
-    const e2 = await runAbsAsync('scripts/equip.mjs', [target])
+    const e2 = await runAbsAsync('scripts/equip.mjs', [target], { env: isoEnv })
     if (e2.status !== 0) return `第二次 equip 失败：${e2.stderr}`
     const p2 = JSON.parse(e2.stdout).equip
     if (p2.added.length !== 0 || p2.upgraded.length !== 0 || p2.conflicts.length !== 0 || p2.retired.length !== 0) {
@@ -327,7 +329,7 @@ cases.push(['equip.mjs：首次装备、幂等、三态升级与退役删除、�
     const { equip, checkEquip } = await import('../equip.mjs')
     const targetTri = tmpProject({ 'README.md': '# tri\n' })
     try {
-      equip(targetTri, { kitDir: kitV1, noBackup: true })
+      equip(targetTri, { kitDir: kitV1, noBackup: true, env: isoEnv })
       // 用户修改 dev-flow/SKILL.md 且保留 old-retired/legacy.md 未改；另建用户自定义 Skill
       const customSkill = join(targetTri, '.agents', 'skills', 'my-custom', 'SKILL.md')
       mkdirSync(dirname(customSkill), { recursive: true })
@@ -335,10 +337,10 @@ cases.push(['equip.mjs：首次装备、幂等、三态升级与退役删除、�
       const devFlowPath = join(targetTri, '.agents', 'skills', 'dev-flow', 'SKILL.md')
       writeFileSync(devFlowPath, '# user hacked dev-flow\n')
 
-      const dirtyChk = checkEquip(targetTri, { kitDir: kitV1 })
+      const dirtyChk = checkEquip(targetTri, { kitDir: kitV1, env: isoEnv })
       if (dirtyChk.ok) return '用户改动托管文件后 --check 却返回 0'
 
-      const res = equip(targetTri, { kitDir: kitV2, noBackup: true })
+      const res = equip(targetTri, { kitDir: kitV2, noBackup: true, env: isoEnv })
       if (!res.upgraded.includes('lib/shared.mjs')) return `未改旧文件没自动升级：${JSON.stringify(res)}`
       if (!res.conflicts.some((c) => c.path === 'dev-flow/SKILL.md')) return `用户魔改文件没进 conflicts 保护：${JSON.stringify(res)}`
       if (!res.retired.includes('old-retired/legacy.md')) return `未改退役文件没进 retired：${JSON.stringify(res)}`
@@ -350,16 +352,16 @@ cases.push(['equip.mjs：首次装备、幂等、三态升级与退役删除、�
     } finally { rmTree(targetTri) }
 
     // 3. --bootstrap-empty 正反双向（通用基线，零业务玩具码且初装过 --check）
-    const boot = await runAbsAsync('scripts/equip.mjs', [emptyBoot, '--bootstrap-empty', '--lang', 'node', '--name', 'demo-boot'])
+    const boot = await runAbsAsync('scripts/equip.mjs', [emptyBoot, '--bootstrap-empty', '--lang', 'node', '--name', 'demo-boot'], { env: isoEnv })
     if (boot.status !== 0) return `空目录 --bootstrap-empty 失败：${boot.stderr}`
     for (const rel of ['.gitattributes', '.gitignore', 'README.md', 'docs/TDD.md', 'AGENTS.md', '.agents/skills/.pf-manifest.json']) {
       if (!existsSync(join(emptyBoot, rel))) return `bootstrap-empty 缺文件：${rel}`
     }
-    const bootChk = await runAbsAsync('scripts/compose-agents.mjs', [emptyBoot, '--check'])
+    const bootChk = await runAbsAsync('scripts/compose-agents.mjs', [emptyBoot, '--check'], { env: isoEnv })
     if (bootChk.status !== 0) return `bootstrap-empty 初装未过 compose-agents --check：${bootChk.stderr}`
 
     // 反面：含源码/清单的非空目录禁止 --bootstrap-empty
-    const bootNonEmpty = await runAbsAsync('scripts/equip.mjs', [target, '--bootstrap-empty', '--stack', 'node'])
+    const bootNonEmpty = await runAbsAsync('scripts/equip.mjs', [target, '--bootstrap-empty', '--stack', 'node'], { env: isoEnv })
     if (bootNonEmpty.status === 0) return '非空目录却允许 --bootstrap-empty'
 
     return true
@@ -368,6 +370,7 @@ cases.push(['equip.mjs：首次装备、幂等、三态升级与退役删除、�
     rmTree(kitV1)
     rmTree(kitV2)
     rmTree(emptyBoot)
+    rmTree(rtCacheIso)
   }
 }])
 

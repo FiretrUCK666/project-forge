@@ -220,8 +220,10 @@ const WORKER_MSG_PREFIX = '__PF_W__:'
 function runDynamicWorkerPool(scriptPath, dispatchOrder, lanes, runnerTempRoot, caseNames = [], caseCosts = [], workerExtraArgs = [], sharedSeedEnv = {}) {
   return new Promise((done) => {
     const workerBkRoot = join(runnerTempRoot, 'bk')
+    const workerRtRoot = join(runnerTempRoot, 'rt')
     const workerTmpRoot = join(runnerTempRoot, 'tmp')
     mkdirSync(workerBkRoot, { recursive: true })
+    mkdirSync(workerRtRoot, { recursive: true })
     mkdirSync(workerTmpRoot, { recursive: true })
     let cursor = 0
     let passed = 0
@@ -260,6 +262,7 @@ function runDynamicWorkerPool(scriptPath, dispatchOrder, lanes, runnerTempRoot, 
           ...sharedSeedEnv,
           PF_NO_REAL_AUTH_PROBE: process.env.PF_NO_REAL_AUTH_PROBE || '1',
           PF_BACKUP_DIR: join(workerBkRoot, tag),
+          PF_RUNTIME_CACHE_DIR: join(workerRtRoot, tag),
           PF_FIXTURE_WORKER: '1',
           PF_TRACE_FILE: traceFile,
           TMPDIR: workerTempDir,

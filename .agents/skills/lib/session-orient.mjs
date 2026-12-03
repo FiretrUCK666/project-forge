@@ -22,6 +22,7 @@ import { detectGitModeMarkers } from './platform.mjs'
 import { listPlanDocsSummary } from './plan-index.mjs'
 import { selectPathSlicedOverlays } from './overlay.mjs'
 import { resolveRepoAdapter } from './repo-adapter.mjs'
+import { formatSkillCliCommand, rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
 
 export { analyzeIssueDependencies, buildCoordinatorRehydration, buildInspectNextSteps, runBypassAudit }
 
@@ -52,8 +53,8 @@ export const ROLE_BOUNDARY = Object.freeze(Object.fromEntries([
 })])))
 
 /** 单源构造 `flow.mjs start` 指引命令，统一附带 `--agent` 避免缺参撞墙。 */
-export function formatFlowStartCommand({ taskId = '<id>', caseType = null, slug = null, spec = null, todo = null, prd = null, agent = '<implId>', extraFlags = '' } = {}) {
-  const parts = ['node ".agents/skills/dev-flow/scripts/flow.mjs" start', `--task ${taskId || '<id>'}`]
+export function formatFlowStartCommand({ taskId = '<id>', caseType = null, slug = null, spec = null, todo = null, prd = null, agent = '<implId>', extraFlags = '', repoRoot = null } = {}) {
+  const parts = ['start', `--task ${taskId || '<id>'}`]
   if (slug) parts.push(`--slug ${slug}`)
   if (caseType !== null && caseType !== undefined && caseType !== '') parts.push(`--case ${caseType}`)
   if (spec) parts.push(`--spec "${spec}"`)
@@ -61,7 +62,7 @@ export function formatFlowStartCommand({ taskId = '<id>', caseType = null, slug 
   if (prd) parts.push(`--prd "${prd}"`)
   if (extraFlags && String(extraFlags).trim()) parts.push(String(extraFlags).trim())
   parts.push(`--agent ${agent || '<implId>'}`)
-  return parts.join(' ')
+  return formatSkillCliCommand(repoRoot, 'flow', parts.join(' '))
 }
 
 function stripSkillToLogicalName(raw) {
@@ -84,10 +85,11 @@ export function resolveRequiredSkills({ role = 'implementer', needsVerifyTools =
 }
 
 /** 统一确定性跑偏回弹构造器：1 行根因 + 1 行恢复命令 + 纯逻辑名 requiredSkill（严禁路径）。 */
-export function formatDriftRecoveryError({ code = 'BLOCKED_DRIFT', rootCause = '', recoveryCmd = '', requiredSkill = 'dev-flow', exitCode = EXIT.FACT, extra = null } = {}) {
+export function formatDriftRecoveryError({ code = 'BLOCKED_DRIFT', rootCause = '', recoveryCmd = '', requiredSkill = 'dev-flow', exitCode = EXIT.FACT, extra = null, repoRoot = null } = {}) {
   const skill = stripSkillToLogicalName(requiredSkill)
   const cause = String(rootCause || code).replace(/\s+/g, ' ').trim()
-  const cmd = String(recoveryCmd || 'node ".agents/skills/dev-flow/scripts/flow.mjs" next').replace(/\s+/g, ' ').trim()
+  const rawCmd = String(recoveryCmd || formatSkillCliCommand(repoRoot, 'flow', 'next')).replace(/\s+/g, ' ').trim()
+  const cmd = repoRoot ? rewriteSkillCliCommandsInText(rawCmd, repoRoot) : rawCmd
   return {
     ok: false,
     blocked: true,
@@ -102,12 +104,12 @@ export function formatDriftRecoveryError({ code = 'BLOCKED_DRIFT', rootCause = '
 }
 
 /** 构造主 Agent 紧凑重锚块（供 `flow next` 注入，防长上下文漂移，纯逻辑名无路径）。 */
-export function buildMainAgentReanchor({ phase = 'idle', ownerRole = 'coordinator', taskId = null, worktreePath = null, role = null, targetPaths = [], targetDocs = [] } = {}) {
+export function buildMainAgentReanchor({ phase = 'idle', ownerRole = 'coordinator', taskId = null, worktreePath = null, role = null, targetPaths = [], targetDocs = [], repoRoot = null } = {}) {
   const canon = normalizeOrientRole(role ?? ownerRole) ?? (phase === 'needs-review' ? 'reviewer' : (phase === 'planning' ? 'plan' : 'implementer'))
   const requiredSkills = resolveRequiredSkills({ role: canon })
   const pullCommand = taskId
-    ? `node ".agents/skills/dev-flow/scripts/flow.mjs" orient --task ${taskId} --role ${canon} --json`
-    : 'node ".agents/skills/dev-flow/scripts/flow.mjs" next --json'
+    ? formatSkillCliCommand(repoRoot, 'flow', `orient --task ${taskId} --role ${canon} --json`)
+    : formatSkillCliCommand(repoRoot, 'flow', 'next --json')
   return {
     guardrails: [
       '主 Agent 只调度与验收，严禁直接改业务源码、代提或代合。',
@@ -129,16 +131,17 @@ export function buildMainAgentReanchor({ phase = 'idle', ownerRole = 'coordinato
 }
 
 /** 构造 <=5 行无状态 Git 锚点（供 Swarm/原生多代理派发，不灌源码正文）。 */
-export function buildStatelessBriefSnippet({ taskId = '<id>', role = 'implementer', baseSha = null, specFile = null, branch = null } = {}) {
+export function buildStatelessBriefSnippet({ taskId = '<id>', role = 'implementer', baseSha = null, specFile = null, branch = null, repoRoot = null } = {}) {
   const r = normalizeOrientRole(role) ?? 'implementer'
-  const cmd = `node ".agents/skills/dev-flow/scripts/flow.mjs" orient --task ${taskId || '<id>'} --role ${r}${baseSha ? ` --base ${String(baseSha).slice(0, 12)}` : ''}${specFile ? ` --spec "${specFile}"` : ''} --json`
+  const cmd = formatSkillCliCommand(repoRoot, 'flow', `orient --task ${taskId || '<id>'} --role ${r}${baseSha ? ` --base ${String(baseSha).slice(0, 12)}` : ''}${specFile ? ` --spec "${specFile}"` : ''} --json`)
   return [`Task: ${taskId || '<id>'} | Role: ${r}${branch ? ` | Branch: ${branch}` : ''}`, ...(specFile ? [`Spec: ${specFile}`] : []), `Orient: ${cmd}`].join('\n')
 }
 
 /** 构造固定 3 行 P2P 交接卡（Handoff Card）。 */
-export function formatP2pHandoffCard({ taskId = '<id>', role = 'reviewer', branch = '-', headSha = '-', worktreePath = '-', nextCommand = '' } = {}) {
+export function formatP2pHandoffCard({ taskId = '<id>', role = 'reviewer', branch = '-', headSha = '-', worktreePath = '-', nextCommand = '', repoRoot = null } = {}) {
   const shortHead = headSha && headSha !== '-' ? String(headSha).slice(0, 8) : '-'
-  const next = String(nextCommand || `node ".agents/skills/dev-flow/scripts/flow.mjs" orient --task ${taskId} --role ${role} --json`).trim()
+  const rawNext = String(nextCommand || formatSkillCliCommand(repoRoot, 'flow', `orient --task ${taskId} --role ${role} --json`)).trim()
+  const next = repoRoot ? rewriteSkillCliCommandsInText(rawNext, repoRoot) : rawNext
   return [`[Handoff Card] task=${taskId} role=${role} branch=${branch} head=${shortHead}`, `Worktree: ${worktreePath || '-'}`, `Next: ${next}`].join('\n')
 }
 
@@ -209,36 +212,36 @@ export function buildTaskOrientation({
   const legalNextActions = []
 
   if (canon === 'explore') {
-    legalNextActions.push({ action: '只读定位目标文档与符号入口（有 shell 可用 doc-locate/repo-map，无 shell 直接只读检索）', command: `node ".agents/skills/dev-explore/scripts/doc-locate.mjs" --list` })
+    legalNextActions.push({ action: '只读定位目标文档与符号入口（有 shell 可用 doc-locate/repo-map，无 shell 直接只读检索）', command: formatSkillCliCommand(mainRoot, 'locate', '--list') })
   } else if (canon === 'implementer') {
     if (dirty > 0 || !evidenceFresh || staleReceipts.includes('evidence')) {
-      legalNextActions.push({ action: '运行词法门禁自检', command: 'node ".agents/skills/dev-edit/scripts/edit-gate.mjs" --changed --final --json' })
-      legalNextActions.push({ action: '重新跑全量/门禁实证并绑定当前 HEAD', command: `node ".agents/skills/dev-flow/scripts/flow.mjs" verify --task ${effTask ?? '<id>'} --mode full --json` })
+      legalNextActions.push({ action: '运行词法门禁自检', command: formatSkillCliCommand(mainRoot, 'edit', '--changed --final --json') })
+      legalNextActions.push({ action: '重新跑全量/门禁实证并绑定当前 HEAD', command: formatSkillCliCommand(mainRoot, 'flow', `verify --task ${effTask ?? '<id>'} --mode full --json`) })
     } else if (ledger?.lastSubmittedHead !== headSha) {
-      legalNextActions.push({ action: '当前 HEAD 实证新鲜，提交独立审查', command: `node ".agents/skills/dev-flow/scripts/flow.mjs" submit --task ${effTask ?? '<id>'} --agent <implId> --json` })
+      legalNextActions.push({ action: '当前 HEAD 实证新鲜，提交独立审查', command: formatSkillCliCommand(mainRoot, 'flow', `submit --task ${effTask ?? '<id>'} --agent <implId> --json`) })
     } else {
-      legalNextActions.push({ action: '当前 HEAD 已提审，等待独立审查结果或按 flow status 跟进', command: `node ".agents/skills/dev-flow/scripts/flow.mjs" status --task ${effTask ?? '<id>'} --json` })
+      legalNextActions.push({ action: '当前 HEAD 已提审，等待独立审查结果或按 flow status 跟进', command: formatSkillCliCommand(mainRoot, 'flow', `status --task ${effTask ?? '<id>'} --json`) })
     }
   } else if (canon === 'reviewer') {
-    legalNextActions.push({ action: '先生成上下文隔离审查包（不含 diff，同步只读 review 工作树）', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" pack --task ${effTask ?? '<id>'} --json` })
-    legalNextActions.push({ action: '再运行实证核验（严禁未核先看 diff）', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-empirical --task ${effTask ?? '<id>'} --json` })
+    legalNextActions.push({ action: '先生成上下文隔离审查包（不含 diff，同步只读 review 工作树）', command: formatSkillCliCommand(mainRoot, 'review', `pack --task ${effTask ?? '<id>'} --json`) })
+    legalNextActions.push({ action: '再运行实证核验（严禁未核先看 diff）', command: formatSkillCliCommand(mainRoot, 'review', `check-empirical --task ${effTask ?? '<id>'} --json`) })
     if (riskAxes.faultInjectionRequired) {
-      legalNextActions.push({ action: '高风险路径须完成故障注入检查', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-fault --phase fail --task ${effTask ?? '<id>'} --cmd "<验证命令>" --json` })
+      legalNextActions.push({ action: '高风险路径须完成故障注入检查', command: formatSkillCliCommand(mainRoot, 'review', `check-fault --phase fail --task ${effTask ?? '<id>'} --cmd "<验证命令>" --json`) })
     }
-    legalNextActions.push({ action: '实证闭环后拉取 diff 并记录结论', command: `node ".agents/skills/dev-review/scripts/review-pack.mjs" --task ${effTask ?? '<id>'} --include-diff --json` })
+    legalNextActions.push({ action: '实证闭环后拉取 diff 并记录结论', command: formatSkillCliCommand(mainRoot, 'review', `--task ${effTask ?? '<id>'} --include-diff --json`) })
     if (reviewFresh) {
-      legalNextActions.push({ action: '当前 HEAD 审查已通过，可执行合并', command: `node ".agents/skills/dev-flow/scripts/flow.mjs" merge --task ${effTask ?? '<id>'} --reviewer-id <revId> --json` })
+      legalNextActions.push({ action: '当前 HEAD 审查已通过，可执行合并', command: formatSkillCliCommand(mainRoot, 'flow', `merge --task ${effTask ?? '<id>'} --reviewer-id <revId> --json`) })
     }
   } else if (canon === 'critique') {
     const doc = ledger?.specFile ?? ledger?.prdFile ?? '<spec>'
-    legalNextActions.push({ action: '只读拉取规划内审范围并提交独立结论', command: `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" critique-scope --file "${doc}" --json` })
+    legalNextActions.push({ action: '只读拉取规划内审范围并提交独立结论', command: formatSkillCliCommand(mainRoot, 'plan', `critique-scope --file "${doc}" --json`) })
   } else {
     const doc = ledger?.specFile ?? ledger?.todoFile ?? ledger?.prdFile ?? null
-    legalNextActions.push({ action: '核查规划文档自检与下一步状态', command: doc ? `node ".agents/skills/dev-plan/scripts/doc-plan.mjs" audit --file "${doc}" --json` : 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" next --json' })
+    legalNextActions.push({ action: '核查规划文档自检与下一步状态', command: doc ? formatSkillCliCommand(mainRoot, 'plan', `audit --file "${doc}" --json`) : formatSkillCliCommand(mainRoot, 'plan', 'next --json') })
   }
 
-  const briefSnippet = buildStatelessBriefSnippet({ taskId: effTask, role: canon, baseSha: baseSha ?? ledger?.baseSha ?? null, specFile: ledger?.specFile ?? null, branch: ledger?.branch ?? null })
-  const handoffCard = formatP2pHandoffCard({ taskId: effTask, role: canon, branch: ledger?.branch ?? '-', headSha, worktreePath, nextCommand: legalNextActions[0]?.command ?? '' })
+  const briefSnippet = buildStatelessBriefSnippet({ taskId: effTask, role: canon, baseSha: baseSha ?? ledger?.baseSha ?? null, specFile: ledger?.specFile ?? null, branch: ledger?.branch ?? null, repoRoot: mainRoot })
+  const handoffCard = formatP2pHandoffCard({ taskId: effTask, role: canon, branch: ledger?.branch ?? '-', headSha, worktreePath, nextCommand: legalNextActions[0]?.command ?? '', repoRoot: mainRoot })
   const lines = [
     `# flow orient (${canon}${effTask ? ` | task=${effTask}` : ''}${source !== 'ledger' ? ` | source=${source}` : ''})`,
     `- 必读 Skill（逻辑名）: ${requiredSkills.join(', ')}`,
@@ -311,12 +314,12 @@ export function formatCoordinatorRehydrationBlock(rehydration, mainRoot, opts = 
 }
 
 /** 生成冷启动全景（只读扫描规划文档、账本与本地工单，不猜进度）。 */
-export function buildSessionOrientation(mainRoot, { retroHint = null } = {}) {
+export function buildSessionOrientation(mainRoot, { retroHint = null, light = false } = {}) {
   const listed = listPlanDocsSummary(mainRoot, { includeWorktrees: true, includeArchive: false })
-  const { rehydration, docSummaries } = collectCoordinatorRehydration(mainRoot, { listed, retroHint })
+  const { rehydration, docSummaries } = collectCoordinatorRehydration(mainRoot, { listed, retroHint, light })
   const { activeTopics, preInit, contextBrief, principleLines, concurrencyRadar, stuck, remediationTodos } = rehydration
   let contextDocs = { architecture: null, subAgents: [], headlessDocs: [], contextIndex: [], docLocateHints: [] }
-  try { contextDocs = discoverContextDocs(mainRoot) } catch { /* ignore */ }
+  try { contextDocs = discoverContextDocs(mainRoot, { light }) } catch { /* ignore */ }
   const docs = { tdd: docSummaries.tdd, architecture: contextDocs.architecture, subAgents: contextDocs.subAgents, headlessDocs: contextDocs.headlessDocs, prd: docSummaries.prd, specs: docSummaries.specs, todos: docSummaries.todos }
 
   let tasks = []
@@ -346,11 +349,11 @@ export function buildSessionOrientation(mainRoot, { retroHint = null } = {}) {
   const unapprovedPrd = docs.prd.filter((d) => d.blockedBy.some((b) => b.includes('未批准')))
   const unapprovedSpec = docs.specs.filter((d) => d.blockedBy.some((b) => b.includes('未批准')))
   const openTodo = docs.todos.filter((d) => !['done', 'archived', 'dropped'].includes(String(d.status ?? '').toLowerCase()))
-  if (unapprovedPrd.length > 0) nextSteps.push({ action: `先把 ${unapprovedPrd.length} 份 PRD 走完独立 Critique 并 approve`, command: `node .agents/skills/dev-plan/scripts/doc-plan.mjs critique-scope --file "${unapprovedPrd[0].file}"` })
-  if (unapprovedSpec.length > 0) nextSteps.push({ action: `再把 ${unapprovedSpec.length} 份 SPEC 走完独立 Critique 并 approve`, command: `node .agents/skills/dev-plan/scripts/doc-plan.mjs audit "${unapprovedSpec[0].file}"` })
-  if (openTodo.length > 0 && tasks.length === 0) nextSteps.push({ action: `为未闭环的 Todo 起隔离工作位（共 ${openTodo.length} 份）`, command: formatFlowStartCommand({ taskId: '<id>', todo: openTodo[0].file }) })
-  if (tasks.length > 0) nextSteps.unshift({ action: `有 ${tasks.length} 个账本任务在跑，先看它卡在哪`, command: `node .agents/skills/dev-flow/scripts/flow.mjs next --task ${tasks[0].taskId}` })
-  if (nextSteps.length === 0) nextSteps.push({ action: '没有未闭环的规划文档，也没有账本任务——可以接新需求了', command: 'node .agents/skills/dev-plan/scripts/doc-plan.mjs triage "<需求一句话>"' })
+  if (unapprovedPrd.length > 0) nextSteps.push({ action: `先把 ${unapprovedPrd.length} 份 PRD 走完独立 Critique 并 approve`, command: formatSkillCliCommand(mainRoot, 'plan', `critique-scope --file "${unapprovedPrd[0].file}"`, { quoteScript: false }) })
+  if (unapprovedSpec.length > 0) nextSteps.push({ action: `再把 ${unapprovedSpec.length} 份 SPEC 走完独立 Critique 并 approve`, command: formatSkillCliCommand(mainRoot, 'plan', `audit "${unapprovedSpec[0].file}"`, { quoteScript: false }) })
+  if (openTodo.length > 0 && tasks.length === 0) nextSteps.push({ action: `为未闭环的 Todo 起隔离工作位（共 ${openTodo.length} 份）`, command: formatFlowStartCommand({ taskId: '<id>', todo: openTodo[0].file, repoRoot: mainRoot }) })
+  if (tasks.length > 0) nextSteps.unshift({ action: `有 ${tasks.length} 个账本任务在跑，先看它卡在哪`, command: formatSkillCliCommand(mainRoot, 'flow', `next --task ${tasks[0].taskId}`, { quoteScript: false }) })
+  if (nextSteps.length === 0) nextSteps.push({ action: '没有未闭环的规划文档，也没有账本任务——可以接新需求了', command: formatSkillCliCommand(mainRoot, 'plan', 'triage "<需求一句话>"', { quoteScript: false }) })
 
   const lines = ['# 这个仓现在到哪一步了', '', '## 规划文档全景', '']
   if (docs.tdd) lines.push(`- **TDD**：\`${docs.tdd.file}\`（常青架构，随时可读）`)
@@ -367,7 +370,7 @@ export function buildSessionOrientation(mainRoot, { retroHint = null } = {}) {
   if (openLocalIssues.length > 0) {
     lines.push('## 未闭环本地工单', '', ...openLocalIssues.slice(0, 10).map((it) => `- #${it.number} [${it.state}] ${it.title}${it.assignees?.length ? `（认领：${it.assignees.join(', ')}）` : ''}`))
     if (openLocalIssues.length > 10) lines.push(`- ... 其余 ${openLocalIssues.length - 10} 条请运行 \`flow.mjs issue list\``)
-    if (pendingLocalMigration) lines.push('- **切回远端迁移提示**：建议运行 `node ".agents/skills/dev-flow/scripts/flow.mjs" issue migrate` 将本地工单迁回远端。')
+    if (pendingLocalMigration) lines.push(`- **切回远端迁移提示**：建议运行 \`${formatSkillCliCommand(mainRoot, 'flow', 'issue migrate')}\` 将本地工单迁回远端。`)
     lines.push('')
   }
   lines.push('## 卡在哪', '', ...(stuck.length === 0 ? ['没有卡住的文档。'] : stuck.map((s) => `- \`${s.file}\`：${s.why}`)), '')
@@ -391,7 +394,9 @@ export function buildSessionOrientation(mainRoot, { retroHint = null } = {}) {
 
 function degradeOrientationLines(lines, mainRoot) {
   const skillsInfo = resolveAvailableSkills(mainRoot)
-  if (skillsInfo.hasSkillsDir) return lines
+  if (skillsInfo.hasSkillsDir) {
+    return skillsInfo.isThinRuntime ? lines.map((line) => rewriteSkillCliCommandsInText(line, mainRoot)) : lines
+  }
   const fallbackMap = getSkillFallbacks(undefined)
   return lines.map((line) => degradeSkillCommands(line, skillsInfo, fallbackMap))
 }

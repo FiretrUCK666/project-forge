@@ -15,6 +15,8 @@ metadata:
 
 # dev-verify-tools：验证工具生命周期与唯一功能地图引擎
 
+> 薄运行时目标仓（存在 `.agents/skills/pf-run.mjs` 且无子脚本目录）统一改用 `node ".agents/skills/pf-run.mjs" verify-tools ...`。
+
 本技能专注管理仓库的**验证工具资产**与机读单一真相源 `docs/feature-map.json`（不向 `docs/TDD.md` 复制工具清单，不代替原生测试目录自动化测试生成）。
 
 ## 单一真相源与仓外沙箱边界

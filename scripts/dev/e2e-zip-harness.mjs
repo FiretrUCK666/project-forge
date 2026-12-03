@@ -573,6 +573,7 @@ async function main() {
         HOME: homeDir,
         USERPROFILE: homeDir,
         PF_BACKUP_DIR: workerArgs['backup-dir'] || join(workerArgs.sandbox, 'backups'),
+        PF_RUNTIME_CACHE_DIR: join(workerArgs.sandbox, 'runtimes'),
         PF_NO_REAL_AUTH_PROBE: '1',
       }
       await runSingleScenario(workerArgs.worker, workerArgs['pkg-root'], workerArgs.sandbox, env)

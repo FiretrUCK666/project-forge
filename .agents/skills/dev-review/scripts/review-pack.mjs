@@ -26,6 +26,7 @@ import {
 } from '../../lib/git-fast.mjs'
 import { listTaskLedgers, readTaskLedger, resolveTaskContext, sanitizeTaskId, updateTaskLedger, nextReviewRound } from '../../lib/ledger.mjs'
 import { resolveEffectiveDevProfile } from '../../lib/repo-adapter.mjs'
+import { formatSkillCliCommand, rewriteSkillCliCommandsInText } from '../../lib/runtime-cmd.mjs'
 import { formatDriftRecoveryError } from '../../lib/session-orient.mjs'
 import { readPreInitState } from '../../lib/session-state.mjs'
 import { readVerificationEvidence } from '../../lib/workflow-policy.mjs'
@@ -616,14 +617,16 @@ async function main(argv = process.argv.slice(2)) {
                     : (onlyVisualMissing && empiricalGate.visualBlock
                         ? empiricalGate.visualBlock.reason
                         : `BLOCKED_EMPIRICAL_FIRST: 尚未完成当前轮次/指纹的业务流实证与故障注入闭环（缺失：${empiricalGate.missingSteps.join(', ')}），禁止输出 --include-diff。`))))
-      const fallbackRecovery = empiricalGate.unblockCommands?.[0]
-        ?? `node ".agents/skills/dev-review/scripts/review-pack.mjs" check-empirical${task?.taskId ? ` --task ${task.taskId}` : ''} --json`
+      const unblockCommands = (empiricalGate.unblockCommands ?? []).map((c) => rewriteSkillCliCommandsInText(c, mainRoot))
+      const fallbackRecovery = unblockCommands[0]
+        ?? formatSkillCliCommand(mainRoot, 'review', `check-empirical${task?.taskId ? ` --task ${task.taskId}` : ''} --json`)
       const drift = formatDriftRecoveryError({
         code: blockCode,
         rootCause: msg,
         recoveryCmd: fallbackRecovery,
         requiredSkill: 'dev-review',
         exitCode: EXIT.FACT,
+        repoRoot: mainRoot,
       })
       const payload = {
         status: blockCode, code: blockCode, exitCode: EXIT.FACT, mode, round, headSha,
@@ -632,7 +635,7 @@ async function main(argv = process.argv.slice(2)) {
         ...(empiricalGate.artifactBlock
           ? { artifactErrors: empiricalGate.artifactBlock.errors, uiFiles: empiricalGate.artifactBlock.uiFiles }
           : {}),
-        unblockCommands: empiricalGate.unblockCommands, nextSteps: empiricalGate.unblockCommands,
+        unblockCommands, nextSteps: unblockCommands,
         affectedBusinessFlows: reviewContext.affectedBusinessFlows,
         adjacentModules: reviewContext.adjacentModules,
         empiricalTaskOrder: reviewContext.empiricalTaskOrder,

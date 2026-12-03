@@ -45,15 +45,19 @@ function compactClientJs(src) {
     .join('\n')
 }
 
-function stripHomedirDeep(val) {
+function stripHomedirDeep(val, seen = new WeakSet()) {
   if (typeof val === 'string') return stripHomedirLeaks(val)
-  if (Array.isArray(val)) return val.map(stripHomedirDeep)
-  if (val && typeof val === 'object') {
+  if (!val || typeof val !== 'object') return val
+  if (seen.has(val)) return null
+  seen.add(val)
+  try {
+    if (Array.isArray(val)) return val.map((item) => stripHomedirDeep(item, seen))
     const out = {}
-    for (const [k, v] of Object.entries(val)) out[stripHomedirLeaks(k)] = stripHomedirDeep(v)
+    for (const [k, v] of Object.entries(val)) out[stripHomedirLeaks(k)] = stripHomedirDeep(v, seen)
     return out
+  } finally {
+    seen.delete(val)
   }
-  return val
 }
 
 function renderFoldableList(items, t, foldLimit = 3) {

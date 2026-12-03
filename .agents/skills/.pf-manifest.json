@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "mode": "vendored",
   "runtimeVersion": "7.0.0",
-  "runtimeSha256": "ab2341d8671e3fca01b95a1da3dba21b6017a72c3d45b9a30145ebc66233a5c0",
+  "runtimeSha256": "6cb5ba81849cc406140aad779d2defeaae2fb2f692862dc4dbc02b3300110f3c",
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-03T00:57:35.367Z",
+  "installedAt": "2026-12-03T01:36:41.914Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "aff64f39bcbbbbcb3097bd9eb0edc60af20d05a9f5028f77682feaca83cfc088"
@@ -631,7 +631,7 @@
       "sha256": "587ae3bd6c6b2b2cade1a4670294700553c83ef45732c5e0a46f636e158cc892"
     },
     "lib/visual/render.mjs": {
-      "sha256": "f10ffaa43548dfa7e37cea5e7066a04e5b216c103cf20d70dbf759d225e44578"
+      "sha256": "4339cff9fa704c1689a5815f2431ab5c50135a7b974a0117ec5769ed2b82e4e1"
     },
     "lib/visual/router.mjs": {
       "sha256": "117755e3b239a8d65e57a48f2e4c4ea0ff498d55a7e4f1bafc6f297571cdc46e"

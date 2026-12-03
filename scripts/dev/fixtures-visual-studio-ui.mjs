@@ -92,7 +92,7 @@ function makeRichTenDiagramFixture({ locale = 'zh-CN', injectHostPath = '', inje
     { id: 'ext', name: isEn ? 'External Adapters' : '外部集成域' },
   ]
   const features = [
-    { id: 'gateway', domain: 'entry', title: isEn ? 'HTTP Gateway' : 'HTTP 网关入口', entrypoints: ['src/entry/gateway.mjs'], modules: ['src/entry/gateway.mjs'], dependsOn: ['auth-svc'] },
+    { id: 'gateway', domain: 'entry', title: isEn ? 'HTTP Gateway' : 'HTTP 网关入口', description: `${isEn ? 'Public HTTP entrypoint' : '对外 HTTP 入口'}${injectHostPath ? ` [${injectHostPath}]` : ''}`, entrypoints: ['src/entry/gateway.mjs'], modules: ['src/entry/gateway.mjs'], dependsOn: ['auth-svc'] },
     { id: 'auth-svc', domain: 'auth', title: isEn ? 'Token Auth Service' : '双轨令牌认证服务', entrypoints: ['src/auth/service.mjs'], modules: ['src/auth/service.mjs', 'src/auth/token.mjs'], dependsOn: ['user-repo'] },
     { id: 'engine-core', domain: 'core', title: isEn ? 'Layout & Router Core' : '正交布局与路由内核', entrypoints: ['src/core/engine.mjs'], modules: ['src/core/engine.mjs'], dependsOn: ['auth-svc', 'user-repo'] },
     { id: 'user-repo', domain: 'data', title: isEn ? 'User Repository' : '用户与凭据存储库', entrypoints: ['src/data/user-repo.mjs'], modules: ['src/data/user-repo.mjs'], dependsOn: [] },
@@ -396,6 +396,7 @@ function makeRichTenDiagramFixture({ locale = 'zh-CN', injectHostPath = '', inje
           after: isEn ? 'Dual-track token & cookie' : '双轨令牌与会话校验',
           scopeFiles: ['src/auth/service.mjs', 'src/auth/token.mjs'],
           criteriaRefs: ['C1', 'C2'],
+          note: `${isEn ? 'Migrated token check' : '已切换双轨校验'}${injectHostPath ? ` [${injectHostPath}]` : ''}`,
         },
       },
     },
@@ -450,7 +451,7 @@ function makeRichTenDiagramFixture({ locale = 'zh-CN', injectHostPath = '', inje
       status: isEn ? 'Implementing' : '实施中',
       tone: 'pass',
       priority: 4,
-      summary: isEn ? 'VS-3 Spatial Studio implementation in progress' : 'VS-3 空间画布与布局引擎实施中',
+      summary: `${isEn ? 'VS-3 Spatial Studio implementation in progress' : 'VS-3 空间画布与布局引擎实施中'}${injectHostPath ? ` (${injectHostPath})` : ''}`,
     },
   })
 }
@@ -711,12 +712,31 @@ export function registerVisualStudioUiCases(cases) {
       return 'SF-1 回归：纯简报无多图激活时仍注入了未使用的客户端 SVG 构建器'
     }
 
-    // 3. 零宿主机绝对路径泄露（涵盖正斜杠、原生单反斜杠与 JSON 转义双反斜杠）
+    // 3. 零宿主机绝对路径泄露（涵盖正斜杠、原生单反斜杠与 JSON 转义双反斜杠，且必须实证载荷已落入 #pf-viewmodel）
+    const vmJsonMatch = outRich.html.match(/<script id="pf-viewmodel" type="application\/json">([\s\S]*?)<\/script>/)
+    if (!vmJsonMatch) return '缺少内嵌 #pf-viewmodel JSON 载荷'
+    const vmJsonRaw = vmJsonMatch[1]
+    const vmPayload = JSON.parse(vmJsonRaw)
+    const gwNode = (vmPayload.tree?.nodes || []).find((n) => n.id === 'gateway')
+    const authNode = (vmPayload.tree?.nodes || []).find((n) => n.id === 'auth-svc')
+    for (const [field, val] of [
+      ['verdict.summary', vmPayload.verdict?.summary],
+      ['tree.nodes[gateway].description', gwNode?.description],
+      ['tree.nodes[auth-svc].changeDetail.note', authNode?.changeDetail?.note],
+    ]) {
+      const s = String(val || '')
+      if (!s.includes('~\\secret\\a.mjs') || !s.includes('~/secret-project/file.mjs')) {
+        return `MF-1 回归：注入宿主路径未在 #pf-viewmodel.${field} 完成清洗落位：${JSON.stringify(s)}`
+      }
+    }
     for (const marker of new Set([homeNative, homeFwd, homeJsonEsc].filter((s) => s.length >= 4))) {
-      if (outRich.html.includes(marker)) {
+      if (outRich.html.includes(marker) || vmJsonRaw.includes(marker)) {
         return `MF-1 回归：落盘 HTML 或内嵌 JSON 泄露了宿主机绝对路径（形态：${marker.slice(0, 12)}...）`
       }
     }
+    const cycMeta = { tag: 'cycle-guard' }; cycMeta.self = cycMeta
+    const outCycle = renderVisualViewModelHtml({ ...vmLite, verdict: { ...vmLite.verdict, meta: cycMeta } })
+    if (!outCycle.html.includes('cycle-guard')) return 'stripHomedirDeep 循环引用防护未保留正常字段'
 
     // 4. 零未转义 XSS 与外部联网请求
     if (outRich.html.includes(xssPayload)) {

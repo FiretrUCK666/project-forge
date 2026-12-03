@@ -158,7 +158,7 @@ function getRelImports(entry) {
       list.push({ spec, target: relative('.', resolve('.', baseDir, spec)).replace(/\\/g, '/') })
     }
   }
-  if (entry && typeof entry === 'object') entry._relImports = list
+  if (entry && typeof entry === 'object' && Object.isExtensible(entry)) entry._relImports = list
   return list
 }
 

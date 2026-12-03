@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "mode": "vendored",
   "runtimeVersion": "7.0.0",
-  "runtimeSha256": "085b8207713ed9eaa9c6970e41073d34f7b7aad429ccf7e50ec69193cf267ebe",
+  "runtimeSha256": "0e60bf3dafb323596e88544fe80ea095bb6b08d359bafc7ad5661d58554dbe9c",
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-02T23:13:30.306Z",
+  "installedAt": "2026-12-03T00:23:20.524Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "aff64f39bcbbbbcb3097bd9eb0edc60af20d05a9f5028f77682feaca83cfc088"
@@ -607,10 +607,34 @@
       "sha256": "fa4e84951895fbdfd1e709d820cfba89c6934ddeb24b8aec5b7429aed8fdf130"
     },
     "lib/visual/index.mjs": {
-      "sha256": "deb5c91c9f67b9af3af2bbc27789f0f5c8fed07c70532afbc000e8e74279d204"
+      "sha256": "b7554121f9799a9fb3b665454814f575341cf2de4884723b0129108dd65ec274"
+    },
+    "lib/visual/layout-charts.mjs": {
+      "sha256": "d6acdbc130b511111f256aed97dc40960c8dae6054aa7af7d787a076348d30c9"
+    },
+    "lib/visual/layout-diagrams.mjs": {
+      "sha256": "8420a63c7458f1f01dd8164cbf74651761859528fad95dec5e867640e7d19b78"
+    },
+    "lib/visual/layout.mjs": {
+      "sha256": "2520d88090fb45730433aa417d92c31ce4fe91d2e802fd56d35c8b9a52825ea5"
+    },
+    "lib/visual/render-client-canvas.mjs": {
+      "sha256": "20fdccdc1fb46ec6c757a23dfea7e7e82f96c7350557928cdca3ecfb5d2bbe38"
+    },
+    "lib/visual/render-client-studio.mjs": {
+      "sha256": "5fbbe9daae936b8d107906331a4f1e4c4682fa42d4059853c48218e254925728"
+    },
+    "lib/visual/render-styles.mjs": {
+      "sha256": "1db272926ca0c9798d100cb14c224a352bd3c38d867f5eb71029214e930c402a"
+    },
+    "lib/visual/render-svg.mjs": {
+      "sha256": "386b6d46b0dd86bfecdec9967091806d66b1883df414e08cc7ec8fdfad6b5dbd"
     },
     "lib/visual/render.mjs": {
-      "sha256": "3bc27f08ec622e96784e95ffb4ba3a78fad86a7e5ba37f08de13f0767cf936f8"
+      "sha256": "8034b8c7dbf485ee405d3efe502e075ac21e46d836fa036c18fec78cb2a9ebd7"
+    },
+    "lib/visual/router.mjs": {
+      "sha256": "117755e3b239a8d65e57a48f2e4c4ea0ff498d55a7e4f1bafc6f297571cdc46e"
     },
     "lib/visual/semantics.mjs": {
       "sha256": "e50a6b11e367f3a9b8422b0e1ca231f1764d8b86acc7d0c5b506c1a608c2b921"

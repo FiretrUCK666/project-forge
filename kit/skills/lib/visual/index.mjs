@@ -141,3 +141,9 @@ export {
   extractLifecycleEvidence,
   extractSequenceEvidence,
 } from './evidence-code.mjs'
+export {
+  GEOMETRY_VIOLATION_CODES,
+  parseOrthogonalPathPoints,
+  verifyDiagramGeometry,
+  verifyVisualLayoutGeometry,
+} from './geometry.mjs'

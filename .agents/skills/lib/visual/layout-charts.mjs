@@ -558,13 +558,23 @@ export function layoutChurnHotspotsView(churnHotspots, { labelColW = 260, trackW
   const items = Array.isArray(churnHotspots?.items) ? churnHotspots.items.slice(0, 32) : []
   if (!items.length) return { id: 'churn-hotspots', kind: 'churn-hotspots', active: false, width: 420, height: 220, boxes: [], nodes: [], edges: [], labels: [], groups: [], maxChurn: 0, totalFiles: 0, meta: { itemCount: 0 } }
   const maxChurn = Math.max(1, Number(churnHotspots?.maxChurn) || Math.max(...items.map((it) => Number(it.churn) || 0), 1))
-  const effLabelW = Math.ceil(Math.max(labelColW, Math.min(360, items.reduce((mx, it) => Math.max(mx, measureTextPx(it.path, 11.5, { mono: true })), 0) + 20)))
+  const effLabelW = Math.ceil(Math.max(labelColW, Math.min(420, items.reduce((mx, it) => Math.max(mx, measureTextPx(it.path, 11.5, { mono: true })), 0) + 20)))
   const trackX = pad + effLabelW + 18
   let curY = pad + headH
   const nodes = items.map((it) => {
-    const y = roundCoord(curY); curY += rowH + rowGap
-    const ratio = Math.min(1, (Number(it.churn) || 0) / maxChurn), barW = roundCoord(Math.max(8, ratio * trackW))
-    return { id: it.path, label: it.path, shortLabel: it.path, source: it.path, domain: it.domain || 'root', churn: Number(it.churn) || 0, lineCount: Number(it.lineCount) || 0, fanIn: Number(it.fanIn) || 0, fanOut: Number(it.fanOut) || 0, isCycleMember: Boolean(it.isCycleMember), score: Number(it.score) || 0, pct: Math.round(ratio * 100), labelX: pad, labelW: effLabelW, barX: trackX, barW, x: trackX, y, w: barW, h: rowH, cx: roundCoord(trackX + barW / 2), cy: roundCoord(y + rowH / 2) }
+    const titleLines = wrapVisualText(it.path, effLabelW - 12, { fontSize: 11.5, mono: true })
+    const nh = Math.max(rowH, titleLines.length * 15 + 14)
+    const y = roundCoord(curY)
+    curY += nh + rowGap
+    const ratio = Math.min(1, (Number(it.churn) || 0) / maxChurn)
+    const barW = roundCoord(Math.max(8, ratio * trackW))
+    return {
+      id: it.path, label: it.path, shortLabel: it.path, titleLines, source: it.path, domain: it.domain || 'root',
+      churn: Number(it.churn) || 0, lineCount: Number(it.lineCount) || 0, fanIn: Number(it.fanIn) || 0, fanOut: Number(it.fanOut) || 0,
+      isCycleMember: Boolean(it.isCycleMember), score: Number(it.score) || 0, pct: Math.round(ratio * 100),
+      labelX: pad, labelW: effLabelW, barX: trackX, barW, x: trackX, y, w: barW, h: nh,
+      cx: roundCoord(trackX + barW / 2), cy: roundCoord(y + nh / 2),
+    }
   })
   return { id: 'churn-hotspots', kind: 'churn-hotspots', active: nodes.length > 0, width: roundCoord(trackX + trackW + pad + 110), height: roundCoord(curY - rowGap + pad), boxes: nodes, nodes, edges: [], labels: [], groups: [], maxChurn, totalFiles: Number(churnHotspots?.totalFiles) || items.length, meta: { itemCount: nodes.length, maxChurn, totalFiles: Number(churnHotspots?.totalFiles) || items.length } }
 }

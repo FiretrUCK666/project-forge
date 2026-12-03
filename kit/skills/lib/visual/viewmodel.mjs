@@ -209,9 +209,19 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null,
       })
     }
   } else {
+    const truncatedKeep = archDiagram?.truncated && Array.isArray(archDiagram?.nodes) && archDiagram.nodes.length > 0
+      ? new Set([
+          ...archDiagram.nodes.map((n) => String(n?.id ?? '').trim()),
+          ...modifiedSet,
+          ...impactedSet,
+          ...removedMap.keys(),
+          ...Object.keys(featureChanges),
+        ].filter(Boolean))
+      : null
     for (const f of rawFeatures) {
       const id = String(f?.id ?? '').trim()
       if (!id || seenIds.has(id)) continue
+      if (truncatedKeep && !truncatedKeep.has(id)) continue
       seenIds.add(id)
       const domain = String(f.domain || 'core')
       const fc = featureChanges[id] || null
@@ -326,6 +336,9 @@ function buildDependencyGraphView(featureMap, diffOverlay = {}, analysis = null,
     roleLegend,
     propagationChains: prop.chains,
     synthesized: useSynthesized,
+    truncated: Boolean(archDiagram?.truncated),
+    totalNodes: Number.isFinite(archDiagram?.totalNodes) ? archDiagram.totalNodes : nodes.length,
+    coverage: Number.isFinite(archDiagram?.coverage) ? archDiagram.coverage : 1,
   }
 }
 
@@ -535,6 +548,7 @@ export function renderOutOfRepoArchitectureView(workRoot, {
   locale = null,
   write = true,
   telemetrySpans = null,
+  includeLayouts = false,
 } = {}) {
   const effWork = resolve(String(workRoot || process.cwd()))
   const effMain = resolve(String(mainRoot || effWork))
@@ -591,5 +605,6 @@ export function renderOutOfRepoArchitectureView(workRoot, {
     activeDiagramIds: Object.keys(viewModel.diagrams),
     ...(Array.isArray(telemetrySpans) ? { telemetrySpans, telemetrySpansCount: telemetrySpans.length } : {}),
     viewModel,
+    ...(includeLayouts ? { _layouts: rendered.layouts } : {}),
   }
 }

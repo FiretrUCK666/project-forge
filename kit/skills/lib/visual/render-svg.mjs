@@ -277,6 +277,36 @@ export function buildCompactViewModelPayload(viewModel, layouts, { couplingMap =
     if (compacted) diagrams[tab.id] = compacted
   }
 
+  const refFiles = []
+  const refFileIdx = new Map()
+  const internRefFile = (p) => {
+    if (refFileIdx.has(p)) return refFileIdx.get(p)
+    const idx = refFiles.length
+    refFileIdx.set(p, idx)
+    refFiles.push(p)
+    return idx
+  }
+  const archEdgesCompact = (arch.edges || []).map((e) => {
+    const hasPlaced = !arch.edgeLabelsDeferred && e.label && e.labelBox && !e.labelDeferred
+    const encodedRefs = []
+    for (const r of Array.isArray(e.refs) ? e.refs.slice(0, 4) : []) {
+      const s = String(r || '')
+      const sep = s.indexOf(' -> ')
+      if (sep > 0) encodedRefs.push([internRefFile(s.slice(0, sep)), internRefFile(s.slice(sep + 4))])
+      else if (s) encodedRefs.push(s)
+    }
+    return {
+      fromId: e.fromId, toId: e.toId,
+      ...(e.edgeState && e.edgeState !== 'context' ? { edgeState: e.edgeState } : {}),
+      ...(e.isBackEdge ? { bk: 1 } : {}),
+      ...(e.label ? { l: e.label } : {}),
+      ...(hasPlaced
+        ? { lb: [rInt(e.labelBox.x), rInt(e.labelBox.y), rInt(e.labelBox.w), rInt(e.labelBox.h)] }
+        : (e.label && Number.isFinite(e.labelX) && Number.isFinite(e.labelY) ? { lp: [rInt(e.labelX), rInt(e.labelY)] } : {})),
+      ...(encodedRefs.length > 0 ? { refs: encodedRefs } : {}),
+    }
+  })
+
   return {
     schemaVersion: vm.schemaVersion || 2,
     mode: vm.mode || 'architecture',
@@ -339,23 +369,8 @@ export function buildCompactViewModelPayload(viewModel, layouts, { couplingMap =
         }
         return item
       }),
-      edges: (() => {
-        const edgeList = arch.edges || []
-        const maxRefs = edgeList.length > 100 ? 2 : 4
-        return edgeList.map((e) => {
-          const hasPlaced = !arch.edgeLabelsDeferred && e.label && e.labelBox && !e.labelDeferred
-          return {
-            fromId: e.fromId, toId: e.toId,
-            ...(e.edgeState && e.edgeState !== 'context' ? { edgeState: e.edgeState } : {}),
-            ...(e.isBackEdge ? { bk: 1 } : {}),
-            ...(e.label ? { l: e.label } : {}),
-            ...(hasPlaced
-              ? { lb: [rInt(e.labelBox.x), rInt(e.labelBox.y), rInt(e.labelBox.w), rInt(e.labelBox.h)] }
-              : (e.label && Number.isFinite(e.labelX) && Number.isFinite(e.labelY) ? { lp: [rInt(e.labelX), rInt(e.labelY)] } : {})),
-            ...(Array.isArray(e.refs) && e.refs.length > 0 ? { refs: e.refs.slice(0, maxRefs) } : {}),
-          }
-        })
-      })(),
+      ...(refFiles.length > 0 ? { refFiles } : {}),
+      edges: archEdgesCompact,
     },
     diagrams,
     ...(Array.isArray(bp.walkthrough) && bp.walkthrough.length > 0 ? { walkthrough: bp.walkthrough } : {}),
@@ -373,6 +388,17 @@ export function buildClientSvgBuildersScript({ lazyTabIds = null, hasWaterfall =
     builders.push(`function buildArchSvg(data) {
   const tr = data.tree || { width: 680, height: 400, domains: [], nodes: [], edges: [] };
   const rim = new Map((tr.roleLegend || []).map((r) => [r.id, r.icon || r.id]));
+  const nm = new Map((tr.nodes || []).map((n) => [n.id, n]));
+  const fallbackD = (f, t) => {
+    const a = nm.get(f), b = nm.get(t);
+    if (!a || !b) return '';
+    const acx = a.x + a.w / 2, acy = a.y + a.h / 2, bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+    const dx = bcx - acx, dy = bcy - acy, z = Math.abs(dx) >= Math.abs(dy);
+    const x1 = Math.round(z ? (dx >= 0 ? a.x + a.w : a.x) : acx), y1 = Math.round(z ? acy : (dy >= 0 ? a.y + a.h : a.y));
+    const x2 = Math.round(z ? (dx >= 0 ? b.x : b.x + b.w) : bcx), y2 = Math.round(z ? bcy : (dy >= 0 ? b.y : b.y + b.h));
+    const mx = Math.round((x1 + x2) / 2), my = Math.round((y1 + y2) / 2);
+    return z ? 'M' + x1 + ' ' + y1 + 'L' + mx + ' ' + y1 + 'L' + mx + ' ' + y2 + 'L' + x2 + ' ' + y2 : 'M' + x1 + ' ' + y1 + 'L' + x1 + ' ' + my + 'L' + x2 + ' ' + my + 'L' + x2 + ' ' + y2;
+  };
   let out = (tr.domains || []).map((z, idx) => {
     const x = z.x, y = z.y, w = z.w, x2 = x + w, hh = Math.max(36, z.hh || 36);
     const hd = 'M' + x + ' ' + (y + 12) + 'Q' + x + ' ' + y + ' ' + (x + 12) + ' ' + y + 'L' + (x2 - 12) + ' ' + y + 'Q' + x2 + ' ' + y + ' ' + x2 + ' ' + (y + 12) + 'L' + x2 + ' ' + (y + hh) + 'L' + x + ' ' + (y + hh) + 'Z';
@@ -381,7 +407,7 @@ export function buildClientSvgBuildersScript({ lazyTabIds = null, hasWaterfall =
   out += '<g class="svg-edges-layer">' + (tr.edges || []).map((e) => {
     const st = e.edgeState && e.edgeState !== 'context' ? e.edgeState : 'context';
     const cls = 'svg-edge' + (st !== 'context' ? ' pf-edge-' + E(st) : '') + (e.bk ? ' is-back-edge' : '');
-    const p = svgEdge(e.fromId, e.toId, e.d, cls, ' marker-end="url(#pf-arr-' + (st !== 'context' ? E(st) : (e.bk ? 'route' : 'muted')) + ')"', e.bk);
+    const p = svgEdge(e.fromId, e.toId, e.d || fallbackD(e.fromId, e.toId), cls, ' marker-end="url(#pf-arr-' + (st !== 'context' ? E(st) : (e.bk ? 'route' : 'muted')) + ')"', e.bk);
     return !tr.edgeLabelsDeferred && e.l && e.lb ? p + svgEdgePillBox(e.fromId, e.toId, e.lb, e.l) : p;
   }).join('') + '</g><g class="svg-nodes-layer">' + (tr.nodes || []).map((n) => {
     const st = n.diffState || 'context', isD = st !== 'context', rl = n.role || 'core', ic = rim.get(rl) || rl;

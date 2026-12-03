@@ -13,6 +13,7 @@ import { createContext, Script } from 'node:vm'
 
 import { analyzeRepoStaticSync } from '../../kit/skills/lib/static-analyzer.mjs'
 import {
+  buildCompactViewModelPayload,
   buildVisualViewModel,
   computeNodeCouplingMap,
   computeVisualLayouts,
@@ -25,6 +26,7 @@ import {
   verifyDiagramGeometry,
   verifyVisualLayoutGeometry,
 } from '../../kit/skills/lib/visual/index.mjs'
+import { buildClientSvgBuildersScript } from '../../kit/skills/lib/visual/render-svg.mjs'
 import { rmTree, SKILL_ROOT, tmpProject } from './fixtures-helpers.mjs'
 
 function buildInteractiveVmProbe(htmlText, tabIds) {
@@ -50,8 +52,26 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
       children: [],
       _vbWrites: 0,
       _innerHTML: '',
+      _innerHtmlWrites: 0,
+      _hoverPills: [],
       get innerHTML() { return el._innerHTML },
-      set innerHTML(v) { el._innerHTML = String(v ?? '') },
+      set innerHTML(v) {
+        el._innerHTML = String(v ?? '')
+        el._innerHtmlWrites += 1
+        if (el._isHoverLayer) {
+          const pills = []
+          for (const m of el._innerHTML.matchAll(/<g class="([^"]*svg-edge-lbl[^"]*)" data-from-id="([^"]*)" data-to-id="([^"]*)"[^>]*>[\s\S]*?<rect x="(-?\d+)" y="(-?\d+)"/g)) {
+            const p = makeEl('g')
+            for (const tok of m[1].split(/\s+/).filter(Boolean)) p.classList.add(tok)
+            p.setAttribute('data-from-id', m[2])
+            p.setAttribute('data-to-id', m[3])
+            p._rectX = Number(m[4]); p._rectY = Number(m[5])
+            p.closest = (s) => (s.includes('svg-edge-lbl') ? p : null)
+            pills.push(p)
+          }
+          el._hoverPills = pills
+        }
+      },
       get outerHTML() { return `<${tag} viewBox="${attrs.viewBox || ''}">${el._innerHTML}</${tag}>` },
       classList: {
         toggle(c, b) { const on = b === undefined ? !cls.has(c) : Boolean(b); if (on) cls.add(c); else cls.delete(c); return on },
@@ -72,7 +92,7 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
       querySelectorAll(sel) {
         if (sel === '.svg-node[data-node-id]') return el._nodeEls || []
         if (sel === '.svg-edge[data-from-id]') return el._edgeEls || []
-        if (sel === '.svg-edge-lbl') return el._labelEls || []
+        if (sel === '.svg-edge-lbl') return el._isHoverLayer ? el._hoverPills : (el._labelEls || [])
         return []
       },
       closest() { return null },
@@ -108,6 +128,7 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
     svg.setAttribute('data-base-vb', '-24 -76 1200 700')
     svg._vbWrites = 0
     svg._hoverLayer = makeEl('g')
+    svg._hoverLayer._isHoverLayer = true
     if (tid === 'architecture') {
       svg._nodeEls = (parsedVm.tree?.nodes || []).map((n) => {
         const g = makeEl('g')
@@ -213,6 +234,23 @@ export function registerVisualCanvasUxCases(cases) {
     const repoGeo = verifyVisualLayoutGeometry(repoOut._layouts)
     if (!repoGeo.ok) return `本仓含常驻胶囊架构图存在几何违例：${JSON.stringify(repoGeo.violations.slice(0, 6))}`
 
+    // [MF-1 + SF-1] 验证 buildCompactViewModelPayload 去重 refFiles 表，且 buildArchSvg(payload) 在省略 d 后仍为每条边生成有效正交 M...L... 路径
+    const repoPayload = buildCompactViewModelPayload(repoOut.viewModel, repoOut._layouts, { couplingMap: repoCpl })
+    if (!Array.isArray(repoPayload.tree.refFiles) || repoPayload.tree.refFiles.length === 0) {
+      return 'SF-1 回归：buildCompactViewModelPayload 未输出去重表 tree.refFiles'
+    }
+    const sampleIdxEdge = repoPayload.tree.edges.find((e) => Array.isArray(e.refs) && e.refs.length > 0)
+    if (!sampleIdxEdge || !Array.isArray(sampleIdxEdge.refs[0]) || typeof sampleIdxEdge.refs[0][0] !== 'number') {
+      return `SF-1 回归：tree.edges[].refs 未编码为紧凑索引对：${JSON.stringify(sampleIdxEdge)}`
+    }
+    const archBuilderSrc = `const E=(s)=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');const toLines=(v)=>(Array.isArray(v)?v.filter(Boolean):(v!=null&&v!==''?[String(v)]:[]));const joinLines=(v)=>(Array.isArray(v)?v.join(''):String(v==null?'':v));const AR='architecture';const I18N=${JSON.stringify(repoPayload.i18n)};${buildClientSvgBuildersScript({ lazyTabIds: ['architecture'], hasWaterfall: false, hasChurn: false })};globalThis.__SVG__=buildArchSvg(globalThis.__DATA__);`
+    const archCtx = createContext({ __DATA__: repoPayload, Math, Number, String, Array, Object, Set, Map })
+    new Script(archBuilderSrc).runInContext(archCtx)
+    const archSvgPaths = [...String(archCtx.__SVG__ || '').matchAll(/<path class="svg-edge[^"]*"[^>]*\bd="([^"]*)"/g)]
+    if (archSvgPaths.length !== repoPayload.tree.edges.length || archSvgPaths.some((m) => !/^M-?\d+ -?\d+L/.test(m[1]))) {
+      return `MF-1 回归：buildArchSvg(payload) 存在断裂空路径：matched=${archSvgPaths.length}, expected=${repoPayload.tree.edges.length}`
+    }
+
     // 跨语言通用入口 stem 解析验证（index / mod / __init__ 回退父目录）
     if (extractModuleStem('src/auth/index.ts') !== 'auth' || extractModuleStem('crates/store/mod.rs') !== 'store' || extractModuleStem('pkg/billing/__init__.py') !== 'billing') {
       return 'extractModuleStem 未正确将 index/mod/__init__ 归并为父目录名'
@@ -282,15 +320,21 @@ export function registerVisualCanvasUxCases(cases) {
       if (zeroAvailRes.ok || !zeroAvailRes.violations.some((v) => v.code === 'TEXT_OVERFLOW_BOX')) {
         return `geometry.mjs 未拦截 availW<=0 窄框文本溢出：${JSON.stringify(zeroAvailRes)}`
       }
-      const rustSrc = "struct User<'a> { pub name: &'a str, pub tag: &'static str }\nconst after = 1;"
-      const rustBlk = scanBraceBlock(rustSrc, rustSrc.indexOf('{'))
-      if (!rustBlk || !rustBlk.body.includes("&'a str") || !rustBlk.body.includes("&'static str")) {
-        return `scanBraceBlock 未正确跳过 Rust 生命周期单引号：${JSON.stringify(rustBlk)}`
+      const rustSrc = "struct User<'a> { pub name: &'a str, pub tag: &'static str, pub sep: '}' }\nconst after = 1;"
+      const rustBlk = scanBraceBlock(rustSrc, rustSrc.indexOf('{'), { rustLifetimes: true })
+      if (!rustBlk || !rustBlk.body.includes("&'a str") || !rustBlk.body.includes("&'static str") || !rustBlk.body.includes("'}'")) {
+        return `scanBraceBlock(rustLifetimes:true) 未正确跳过 Rust 生命周期或字符字面量花括号：${JSON.stringify(rustBlk)}`
       }
-      const jsStrSrc = "{ a: 'hello { world }', b: 1 }"
+      const jsStrSrc = "{ a: 'hello { world }', b: 'foo;bar }', c: 'x,y}' }"
       const jsBlk = scanBraceBlock(jsStrSrc, 0)
-      if (!jsBlk || !jsBlk.body.includes("'hello { world }'")) {
-        return `scanBraceBlock 误伤普通单引号字符串内花括号：${JSON.stringify(jsBlk)}`
+      if (!jsBlk || !jsBlk.body.includes("'foo;bar }'") || !jsBlk.body.includes("'x,y}'")) {
+        return `MF-3 回归：scanBraceBlock 默认路径误将非 Rust 单引号判作生命周期导致提前截断：${JSON.stringify(jsBlk)}`
+      }
+      const typeOrmSrc = "@Entity()\nexport class User {\n  @Column({ default: 'x,y}' })\n  tag: string;\n  @Column({ default: 'foo;bar }' })\n  note: string;\n  @ManyToOne(() => Org)\n  org: Org;\n}\n@Entity()\nexport class Org {\n  @PrimaryGeneratedColumn()\n  id: number;\n}\n"
+      const typeOrmErd = extractFileErdEvidence('src/entities/user.entity.ts', typeOrmSrc)
+      const userEnt = typeOrmErd?.entities?.find((e) => e.name === 'User')
+      if (!userEnt || !userEnt.fields.includes('tag') || !userEnt.fields.includes('note') || !typeOrmErd.relations.some((r) => r.from === 'User' && r.to === 'Org')) {
+        return `MF-3 回归：TypeORM 含逗号/分号+花括号单引号默认值的实体被截断丢失：${JSON.stringify(typeOrmErd)}`
       }
       const rustErd = extractFileErdEvidence('src/models.rs', "#[derive(Queryable)]\n#[diesel(table_name = users)]\npub struct User<'a> {\n  pub id: i32,\n  pub name: &'a str,\n}\n")
       if (!rustErd || !rustErd.entities.some((e) => e.name === 'User')) {
@@ -422,17 +466,56 @@ export function registerVisualCanvasUxCases(cases) {
     if (!gwEl.classList.contains('is-downstream')) {
       return '点击选中节点并开启追踪波及时应展开 2 跳下游 f-gw'
     }
-    // 模拟未常驻边（移除 lb 并赋予 lp），验证悬停/选中时动态写入 .svg-hover-labels 且清空后消失
-    const deferredEdge = P.DM.tree.edges.find((e) => e.fromId === 'f-db' && e.toId === 'f-auth')
-    if (deferredEdge) {
-      delete deferredEdge.lb
-      deferredEdge.lp = [320, 240]
-      P.S.sel = { tab: 'architecture', id: 'f-db' }
+    // 模拟两条重叠未常驻边（共享相同 lp），验证 [MF-2]：(a) pointerdown->pointerup->click 点中悬停胶囊不误清空且打开 Edge Inspector；(b) 悬停避障偏移胶囊零坐标抖动、不重建 innerHTML
+    const gwEdges = P.DM.tree.edges.filter((e) => e.toId === 'f-gw')
+    if (gwEdges.length >= 2) {
+      for (const e of gwEdges) { delete e.lb; e.lp = [320, 240] }
+      P.S.hov = { tab: '', id: '' }
+      P.S.hovEdge = ''
+      P.S.sel = { tab: 'architecture', id: 'f-gw' }
+      P.S.io = 1
       P.syncHighlight()
-      if (!archSvg._hoverLayer.innerHTML.includes('svg-hover-lbl') && !archSvg._hoverLayer.innerHTML.includes('is-hover-lbl')) {
-        return `未常驻边在选中直连节点时未渲染动态悬停胶囊：${archSvg._hoverLayer.innerHTML}`
+      const pills0 = archSvg._hoverLayer._hoverPills
+      if (pills0.length < 2) {
+        return `MF-2 前置失败：未渲染 2 个重叠候选悬停胶囊：${archSvg._hoverLayer.innerHTML}`
       }
+      const displaced = pills0[1]
+      const dispKey = `${displaced.getAttribute('data-from-id')}->${displaced.getAttribute('data-to-id')}`
+      const origX = displaced._rectX
+      const origY = displaced._rectY
+      const writesBeforeHover = archSvg._hoverLayer._innerHtmlWrites
+
+      // (b-1) 选中态下悬停第 2 个避障偏移胶囊：不得重建 innerHTML、坐标零位移
+      P.S.hovEdge = dispKey
+      P.syncHighlight()
+      if (archSvg._hoverLayer._innerHtmlWrites !== writesBeforeHover || displaced._rectX !== origX || displaced._rectY !== origY) {
+        return `MF-2 回归：悬停偏移胶囊触发 innerHTML 重建或坐标抖动：writes ${writesBeforeHover}->${archSvg._hoverLayer._innerHtmlWrites}`
+      }
+
+      // (b-2) 纯悬停态下光标从节点移入偏移胶囊（hl 清空、仅保留 ek）：同样不得重建 innerHTML 或逃逸位移
       P.S.sel = { tab: '', id: '' }
+      P.S.hov = { tab: '', id: '' }
+      P.S.hovEdge = dispKey
+      P.syncHighlight()
+      if (archSvg._hoverLayer._innerHtmlWrites !== writesBeforeHover || archSvg._hoverLayer.innerHTML === '') {
+        return `MF-2 回归：纯悬停移入偏移胶囊触发重建逃逸或清空：writes ${writesBeforeHover}->${archSvg._hoverLayer._innerHtmlWrites}`
+      }
+
+      // (a) 模拟真实浏览器顺序 pointerdown -> pointerup -> click 点击动态悬停胶囊：pointerup 不得清空 .svg-hover-labels，click 必须打开 Edge Inspector
+      P.S.sel = { tab: 'architecture', id: 'f-gw' }
+      P.S.io = 1
+      P.syncHighlight()
+      const pillTarget = archSvg._hoverLayer._hoverPills[1]
+      stage.dispatch('pointerdown', { button: 0, clientX: 320, clientY: 220, target: pillTarget, preventDefault() {} })
+      win.dispatch('pointerup', {})
+      if (archSvg._hoverLayer.innerHTML === '' || P.S.io !== 1) {
+        return `MF-2 回归：点击悬停胶囊时 pointerup 误执行 clearSelection 清空了悬停胶囊`
+      }
+      doc.dispatch('click', { target: pillTarget })
+      if (!P.S.selEdge || P.S.selEdge.f !== pillTarget.getAttribute('data-from-id') || P.S.selEdge.t !== pillTarget.getAttribute('data-to-id') || P.S.io !== 1) {
+        return `MF-2 回归：点击悬停胶囊未能打开对应 Edge Inspector：selEdge=${JSON.stringify(P.S.selEdge)}, io=${P.S.io}`
+      }
+      P.S.sel = { tab: '', id: '' }; P.S.selEdge = null; P.S.hovEdge = ''; P.S.io = 0
       P.syncHighlight()
       if (archSvg._hoverLayer.innerHTML !== '') {
         return '取消选中后 .svg-hover-labels 未清空'
@@ -440,7 +523,7 @@ export function registerVisualCanvasUxCases(cases) {
     }
     const edgeSpec = P.getEdgeInspectorSpec('architecture', 'f-auth', 'f-gw')
     if (!edgeSpec?.an?.some((a) => String(a.copy || '').includes('src/gw.mjs -> src/auth.mjs'))) {
-      return `架构边详情未呈现真实文件级导入 refs 锚点：${JSON.stringify(edgeSpec)}`
+      return `SF-1/EdgeInspector 回归：架构边详情未解码呈现真实文件级导入 refs 锚点：${JSON.stringify(edgeSpec)}`
     }
 
     // C. workflow Inspector 100% 诚实分离 + 跨视图自动防空跳

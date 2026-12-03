@@ -10,12 +10,7 @@
 
 import { buildClientSvgBuildersScript } from './render-svg.mjs'
 
-export function buildClientCanvasScript({
-  lazyTabIds = null,
-  hasDiff = true,
-  hasWaterfall = true,
-  hasChurn = false,
-} = {}) {
+export function buildClientCanvasScript({ lazyTabIds = null, hasDiff = true, hasWaterfall = true, hasChurn = false } = {}) {
   const svgBuildersScript = buildClientSvgBuildersScript({ lazyTabIds, hasWaterfall, hasChurn })
   return `
 const D = document, DE = D.documentElement, W = window, M = Math, FN = Number.isFinite;
@@ -60,7 +55,7 @@ const S = {
   df: 'all', ff: '', bq: '', ie: false, ai: 'boundary',
   seqIdx: 0, lcMid: '', wo: 0, wi: -1, wk: [], wkKey: '', nh: [], cm: {},
 };
-const dragOffsetsByTab = new Map(), edgesByTabNode = new Map(), bRects = new Map(), domByTab = new Map();
+const dragOffsetsByTab = new Map(), edgesByTabNode = new Map(), bRects = new Map(), domByTab = new Map(), hoverLblKeys = new Set();
 const tDg = (t) => dragOffsetsByTab.get(t) || dragOffsetsByTab.set(t, new Map()).get(t);
 const dOf = (t) => (DM.diagrams && DM.diagrams[t]) || null;
 const cS = () => (S.sel.tab === S.d ? S.sel.id : '');
@@ -262,7 +257,7 @@ function rerouteNode(tab, id) {
   if (!edgesByTabNode.has(tab)) indexTabDom(tab);
   const m = edgesByTabNode.get(tab);
   if (m && m.has(id)) FE(m.get(id), (rec) => rerouteEdge(tab, rec));
-  if (tab === AR && (cH() || cS() || S.selEdge)) { lastHoverLblKey = ''; renderHoverEdgeLabels(cH() || cS(), S.hovEdge || (S.selEdge && S.selEdge.tab === AR ? S.selEdge.f + '->' + S.selEdge.t : '')); }
+  if (tab === AR && (cH() || cS() || S.selEdge)) renderHoverEdgeLabels(cH() || cS(), S.hovEdge || (S.selEdge && S.selEdge.tab === AR ? S.selEdge.f + '->' + S.selEdge.t : ''));
 }
 function resetLayout(tab) {
   const t = tab || S.d, s = G('svg-' + t);
@@ -278,7 +273,7 @@ function resetLayout(tab) {
       FE(rec.lb, (b) => RA(b.e, 'transform'));
     }));
   }
-  lastHoverLblKey = '';
+  lastHoverLblKey = ''; hoverLblKeys.clear();
   H(G('btn-reset-layout'), 1); syncHighlight(); showToast(I18N.toastLayoutReset);
 }
 
@@ -321,6 +316,7 @@ function bindStageGestures(st) {
       }
       return;
     }
+    if (!forcePan && CL(e.target, EL2)) return;
     const c = getCam(S.d);
     if (c) { pan = { a: 1, m: 0, x: e.clientX, y: e.clientY, v: { ...c.vb }, rc }; T(st, 'is-grabbing', 1); }
   });
@@ -431,7 +427,7 @@ function mountCanvasTab(tab, forceRebuild) {
     const svgHtml = buildDiagramSvg(tab, DM);
     if (svgHtml) host.innerHTML = svgHtml;
     delete S.cm[tab]; edgesByTabNode.delete(tab); bRects.delete(tab); domByTab.delete(tab);
-    if (tab === AR) lastHoverLblKey = '';
+    if (tab === AR) { lastHoverLblKey = ''; hoverLblKeys.clear(); }
   }
   FE(Q('[data-svg-host]'), (el) => H(el, A(el, 'data-svg-host') !== tab));
   mountedTab = tab; renderSubLensBar(tab); invRc();
@@ -473,13 +469,15 @@ function syncDockCapabilities() {
 }
 
 function scheduleHighlight() { if (!hlRaf) hlRaf = W.requestAnimationFrame(() => { hlRaf = 0; syncHighlight(); }); }
+function syncHoverLblActive(layer, ek) {
+  FE(Q('.svg-edge-lbl', layer), (g) => T(g, 'is-active', !ek || (A(g, 'data-from-id') + '->' + A(g, 'data-to-id')) === ek));
+}
 function renderHoverEdgeLabels(hl, ek) {
   const layer = domByTab.get(AR)?.hoverLayer;
   if (!layer) return;
-  const key = (hl || '') + '|' + (ek || '');
-  if (!hl && !ek) { if (lastHoverLblKey) { layer.innerHTML = ''; lastHoverLblKey = ''; } return; }
-  if (key === lastHoverLblKey) return;
-  lastHoverLblKey = key;
+  const clr = () => { if (lastHoverLblKey || hoverLblKeys.size) { layer.innerHTML = ''; lastHoverLblKey = ''; hoverLblKeys.clear(); } };
+  if (!hl && !ek) return clr();
+  if (!hl && ek && hoverLblKeys.has(ek)) return syncHoverLblActive(layer, ek);
   const cands = [], used = [], seen = new Set();
   const pushEdge = (e) => {
     if (!e || !e.l) return;
@@ -489,19 +487,24 @@ function renderHoverEdgeLabels(hl, ek) {
     if (!tree.edgeLabelsDeferred && e.lb) { used.push({ x: e.lb[0], y: e.lb[1], w: e.lb[2], h: e.lb[3] }); return; }
     cands.push(e);
   };
-  if (ek && archEdgeMap.has(ek)) pushEdge(archEdgeMap.get(ek));
   if (hl) FE(edges, (e) => { if (e.fromId === hl || e.toId === hl) pushEdge(e); });
-  if (!cands.length) { layer.innerHTML = ''; return; }
-  const dg = tDg(AR), ov = (a, b) => a.x < b.x + b.w + 4 && a.x + a.w + 4 > b.x && a.y < b.y + b.h + 4 && a.y + a.h + 4 > b.y;
+  if (ek && !seen.has(ek) && archEdgeMap.has(ek)) pushEdge(archEdgeMap.get(ek));
+  const picked = cands.slice(0, 12);
+  if (!picked.length) return clr();
+  const dg = tDg(AR);
+  const setKey = picked.map((e) => {
+    const df = dg.get(e.fromId), dt = dg.get(e.toId);
+    return e.fromId + '->' + e.toId + (df ? '@' + df.dx.toFixed(0) + ',' + df.dy.toFixed(0) : '') + (dt ? '#' + dt.dx.toFixed(0) + ',' + dt.dy.toFixed(0) : '');
+  }).join('|');
+  if (setKey === lastHoverLblKey) return syncHoverLblActive(layer, ek);
+  lastHoverLblKey = setKey; hoverLblKeys.clear();
+  const ov = (a, b) => a.x < b.x + b.w + 4 && a.x + a.w + 4 > b.x && a.y < b.y + b.h + 4 && a.y + a.h + 4 > b.y;
   const offs = [[0, 0], [0, -21], [0, 21], [0, -42], [0, 42], [28, 0], [-28, 0]];
   let out = '';
-  for (const e of cands.slice(0, 12)) {
-    let cx, cy;
-    if (dg.has(e.fromId) || dg.has(e.toId) || !e.lp) {
-      const a = nodeRectOf(AR, e.fromId), b = nodeRectOf(AR, e.toId);
-      if (!a || !b) continue;
-      cx = (a.cx + b.cx) / 2; cy = (a.cy + b.cy) / 2;
-    } else { cx = e.lp[0]; cy = e.lp[1]; }
+  for (const e of picked) {
+    const a = nodeRectOf(AR, e.fromId), b = nodeRectOf(AR, e.toId), live = dg.has(e.fromId) || dg.has(e.toId) || !e.lp;
+    if (live && (!a || !b)) continue;
+    const cx = live ? (a.cx + b.cx) / 2 : e.lp[0], cy = live ? (a.cy + b.cy) / 2 : e.lp[1];
     let w = 0; for (const ch of String(e.l)) w += ch.charCodeAt(0) > 127 ? 10.8 : 6.4;
     const pw = M.max(42, M.min(184, M.ceil(w) + 18)), ph = 18;
     let box = { x: M.round(cx - pw / 2), y: M.round(cy - ph / 2), w: pw, h: ph };
@@ -510,7 +513,8 @@ function renderHoverEdgeLabels(hl, ek) {
       if (!used.some((u) => ov(cand, u))) { box = cand; break; }
     }
     used.push(box);
-    out += '<g class="svg-edge-lbl is-active is-hover-lbl" data-from-id="' + E(e.fromId) + '" data-to-id="' + E(e.toId) + '"><title>' + E(e.l) + '</title>' + svgRect(box.x, box.y, box.w, box.h, 4, 'svg-edge-pill') + svgText(M.round(box.x + box.w / 2), M.round(box.y + box.h / 2 + 3.5), 'svg-edge-pill-txt', e.l, ' text-anchor="middle"') + '</g>';
+    const k = e.fromId + '->' + e.toId; hoverLblKeys.add(k);
+    out += '<g class="svg-edge-lbl is-hover-lbl' + (!ek || k === ek ? ' is-active' : '') + '" data-from-id="' + E(e.fromId) + '" data-to-id="' + E(e.toId) + '"><title>' + E(e.l) + '</title>' + svgRect(box.x, box.y, box.w, box.h, 4, 'svg-edge-pill') + svgText(M.round(box.x + box.w / 2), M.round(box.y + box.h / 2 + 3.5), 'svg-edge-pill-txt', e.l, ' text-anchor="middle"') + '</g>';
   }
   layer.innerHTML = out;
 }
@@ -637,6 +641,5 @@ function exportPng() {
   } catch { onErr(); }
 }
 const camCtrl = bindStageGestures(STG());
-ON(W, 'resize', () => { invRc(); if (S.cm[S.d]) applyCameraTransform(S.d); });
-`
+ON(W, 'resize', () => { invRc(); if (S.cm[S.d]) applyCameraTransform(S.d); });`
 }

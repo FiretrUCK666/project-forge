@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "mode": "vendored",
   "runtimeVersion": "7.0.0",
-  "runtimeSha256": "2cd8db3f54e7070fde240de1f39cd2991c185c208073f784058af180827ee3cc",
+  "runtimeSha256": "311e214208a0b4cefde9f0f5d06def74de7b0d2d89b4f462e645d573e2b13f18",
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-03T04:17:28.472Z",
+  "installedAt": "2026-12-03T04:57:19.008Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "aff64f39bcbbbbcb3097bd9eb0edc60af20d05a9f5028f77682feaca83cfc088"
@@ -601,7 +601,7 @@
       "sha256": "6437f7c5b303aad874b496cc0c11021a7563c9dd776b804976a8fc10b19df544"
     },
     "lib/visual/evidence-erd.mjs": {
-      "sha256": "6ce741ead7395b40ce25cd704506b850f53c518e96782188bb210e07f798428c"
+      "sha256": "293b3be2c0de1f34f623a171780e883d6974c596d0525ba4e94ee3d891852d33"
     },
     "lib/visual/evidence.mjs": {
       "sha256": "d6e544358d677c7bf388c65c758fe644af9f79112bbe17643585142a3ea90bac"
@@ -622,16 +622,16 @@
       "sha256": "41e89a721fc118d77b7a560fc53ca298ac867a3da0046646a720bcd60c90f664"
     },
     "lib/visual/render-client-canvas.mjs": {
-      "sha256": "b1af505cea38ab2835f2f8cb65c33b6d70a62b6d24c6a33bdeb01caf293d3e82"
+      "sha256": "9b6d0b1182be098679de675c1e9054e56e428111111a1fa1467c393ab71a6b6a"
     },
     "lib/visual/render-client-studio.mjs": {
-      "sha256": "5356ee59487bc63c972571de87f4e47eb9e38fb3c2d054e7d65934e9c57c997f"
+      "sha256": "f445fd0daee3c2bc4eb226afe20bd08da048139e3a7003cac4cc4dfd8df42fb2"
     },
     "lib/visual/render-styles.mjs": {
       "sha256": "97b757259a810f1e03f50bd2e745aeb8d3c457fd9579b48d8131714f39921908"
     },
     "lib/visual/render-svg.mjs": {
-      "sha256": "cb8a6f10f8ac6b2474644ce568548a80f372e8653b59fc6e00dd5502e9376b66"
+      "sha256": "d397131825170234e7d8ab8207df486c791ab4bf0cb299a19cbd0dd899e70273"
     },
     "lib/visual/render.mjs": {
       "sha256": "9ef26ef7ddefc5c580e7bff7fcac5bd9a5e9eb59e25bb992345668892cc57e1e"

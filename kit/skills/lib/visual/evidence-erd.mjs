@@ -99,21 +99,12 @@ export function singularizeCandidates(name) {
 }
 
 const RUST_CHAR_LIT_RE = /^'(?:[^'\\\r\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))'/
-const RUST_LIFETIME_IDENT_RE = /^'([A-Za-z_][A-Za-z0-9_]*)/
+const RUST_LIFETIME_IDENT_RE = /^'(?:[A-Za-z_][A-Za-z0-9_]*)/
 
 function isRustLifetimeQuote(src, idx, rustLifetimes) {
-  if (rustLifetimes) return !RUST_CHAR_LIT_RE.test(src.slice(idx, idx + 16))
-  const m = RUST_LIFETIME_IDENT_RE.exec(src.slice(idx, idx + 48))
-  if (!m) return false
-  const nextCh = src[idx + m[0].length] || ''
-  if (nextCh === '\'' || nextCh === '\\') return false
-  let p = idx - 1
-  while (p >= 0 && (src[p] === ' ' || src[p] === '\t')) p -= 1
-  const prev = p >= 0 ? src[p] : ''
-  if (prev === '&' && /[\s,>+:)\];}]/.test(nextCh)) return true
-  if ((prev === '<' || prev === ',') && /^\s*[,>+:]/.test(src.slice(idx + m[0].length, idx + m[0].length + 8))) return true
-  if ((prev === '+' || prev === ':') && /[,>+{;)]/.test(nextCh)) return true
-  return false
+  if (!rustLifetimes) return false
+  if (RUST_CHAR_LIT_RE.test(src.slice(idx, idx + 16))) return false
+  return RUST_LIFETIME_IDENT_RE.test(src.slice(idx, idx + 48))
 }
 
 /** 跳过引号字符串扫描匹配 `{...}` 块（兼容 Rust `'a`/`'static` 生命周期单引号），返回 `{ body, endIdx }`（未闭合返回 null）。 */
@@ -459,12 +450,12 @@ function extractRustDieselErd(text, addEntity, addRelation, addAlias) {
     const re = /\b(?:diesel::)?table!\s*\{/g
     let m
     while ((m = re.exec(text)) !== null) {
-      const outer = scanBraceBlock(text, m.index + m[0].length - 1)
+      const outer = scanBraceBlock(text, m.index + m[0].length - 1, { rustLifetimes: true })
       if (!outer) continue
       re.lastIndex = outer.endIdx + 1
       const hdr = /(?:[A-Za-z0-9_]+::)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*\{/.exec(outer.body)
       if (!hdr) continue
-      const inner = scanBraceBlock(outer.body, hdr.index + hdr[0].length - 1)
+      const inner = scanBraceBlock(outer.body, hdr.index + hdr[0].length - 1, { rustLifetimes: true })
       if (!inner) continue
       const cols = [...inner.body.matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([A-Za-z0-9_<>]+)/gm)].map((c) => `${c[1]}:${c[2]}`)
       addEntity(hdr[1], cols, 'table')

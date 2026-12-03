@@ -192,7 +192,8 @@ function getEdgeInspectorSpec(tab, f, t) {
   const ndMap = new Map(ndList.map((x) => [x.id, joinLines(x.t) || x.id]));
   const nameOf = (x) => (tab === AR && nodeById.get(x) ? nodeById.get(x).title : (ndMap.get(x) || x));
   const esLbl = eg?.edgeState && I18N.diffLabels ? (I18N.diffLabels[eg.edgeState] || eg.edgeState) : '';
-  const refs = Array.isArray(eg?.refs) ? eg.refs : [];
+  const rf = Array.isArray(tree.refFiles) ? tree.refFiles : [];
+  const refs = (Array.isArray(eg?.refs) ? eg.refs : []).map((r) => (Array.isArray(r) && rf[r[0]] && rf[r[1]] ? rf[r[0]] + ' -> ' + rf[r[1]] : String(r || ''))).filter(Boolean);
   return {
     tab, id: f + '->' + t, title: eg?.l || I18N.inspEdge, desc: nameOf(f) + ' -> ' + nameOf(t),
     pill: eg?.bk ? I18N.inspBackEdge : (esLbl || I18N.inspEdge),

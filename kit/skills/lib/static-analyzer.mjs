@@ -10,6 +10,7 @@ import { countLinesFast } from './static-gates.mjs'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
+import { isMetadataOnlyEnvFile } from './credential-scan.mjs'
 import { findSccs } from './doc-graph.mjs'
 import {
   BROAD_CODE_EXT_RE, COMMON_SKIP_DIRS, gitLsFilesTextAndCode, gitRunBuffer,
@@ -98,9 +99,9 @@ export function measureFileMetricsStreaming(absPath, { maxLexBytes = MAX_ANALYZE
   }
 }
 
-/** 单源判断路径是否应被静态分析排除（委托 `isNonRuntimeArtifactPath`，放行用户自定义 `.agents/` 扩展与 `.github/workflows/`）。 */
+/** 单源判断路径是否应被静态分析排除（先短路非样例 `.env*`，再委托 `isNonRuntimeArtifactPath`，放行用户自定义 `.agents/` 扩展与 `.github/workflows/`）。 */
 export function isStaticAnalysisExcludedPath(rel) {
-  return isNonRuntimeArtifactPath(rel, { preserveUserExtensions: true })
+  return isMetadataOnlyEnvFile(rel) || isNonRuntimeArtifactPath(rel, { preserveUserExtensions: true })
 }
 
 /**

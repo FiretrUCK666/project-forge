@@ -19,6 +19,7 @@ import {
   resolveGitDirFast,
 } from './git-fast.mjs'
 import { resolveRepoAdapter } from './repo-adapter.mjs'
+import { formatSkillCliJson, rewriteSkillCliCommandsDeep, rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
 
 export const GUARD_STAGES = Object.freeze(['pre-write', 'pre-commit', 'pre-push', 'stop-check'])
 
@@ -298,6 +299,19 @@ export function evaluateGuardCheck({
   env = process.env,
   stdinText = '',
 } = {}) {
+  const out = evaluateGuardCheckCore({ repoRoot, stage, file, files, oncePerHead, env, stdinText })
+  return rewriteSkillCliCommandsDeep(out, repoRoot)
+}
+
+function evaluateGuardCheckCore({
+  repoRoot = process.cwd(),
+  stage = '',
+  file = null,
+  files = null,
+  oncePerHead = false,
+  env = process.env,
+  stdinText = '',
+} = {}) {
   const cleanStage = String(stage ?? '').trim().toLowerCase()
   if (!GUARD_STAGES.includes(cleanStage)) {
     return buildBlocked({
@@ -505,23 +519,24 @@ export function runGuardCli(argv = [], { cwd = process.cwd(), env = process.env,
     ].join('\n'))
     return EXIT.OK
   }
+  const effectiveRoot = opts.dir ? resolve(cwd, opts.dir) : cwd
   const result = evaluateGuardCheck({
-    repoRoot: opts.dir ? resolve(cwd, opts.dir) : cwd,
+    repoRoot: effectiveRoot,
     stage: opts.stage,
     file: opts.file,
     oncePerHead: opts.oncePerHead,
     env,
     stdinText,
   })
-  const payload = {
+  const payload = rewriteSkillCliCommandsDeep({
     allowed: result.allowed,
     code: result.code,
     reason: result.reason,
     next: result.next,
     stage: result.stage,
-  }
+  }, effectiveRoot)
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    process.stdout.write(formatSkillCliJson(payload, effectiveRoot))
   } else if (!result.allowed) {
     process.stderr.write(`${result.code}: ${result.reason}\n`)
     if (result.next) process.stderr.write(`Next: ${result.next}\n`)

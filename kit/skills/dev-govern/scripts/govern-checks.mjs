@@ -27,7 +27,7 @@ import {
 import { scanBrokenCommentPaths } from '../../lib/static-gates-comment-hygiene.mjs'
 import {
   ENV_FILE_RE, NPMRC_FILE_RE, PEM_OR_CERT_EXT_RE, SAFE_ENV_RE, SECRET_FILE_RE, TEST_FIXTURE_PATH_RE,
-  isNonSecretReportOrCorpusPath, isSensitiveSecretFile, matchSecretContentLine,
+  isMetadataOnlyEnvFile, isNonSecretReportOrCorpusPath, isSensitiveSecretFile, matchSecretContentLine,
 } from '../../lib/credential-scan.mjs'
 import { AGENTS_MAX_BYTES, AGENTS_WARN_BYTES } from '../../lib/tool-owned.mjs'
 import {
@@ -123,10 +123,6 @@ export function walkFiles(root, scopeRel = '') {
   }
   files.sort((a, b) => a.rel.localeCompare(b.rel))
   return files
-}
-
-function isMetadataOnlyEnvFile(fileName) {
-  return ENV_FILE_RE.test(fileName) && !SAFE_ENV_RE.test(fileName)
 }
 
 function auditSecurityForFile(f, trackedSet, findings, secretsArePlaceholders, getInfo, getLines) {
@@ -377,7 +373,7 @@ async function prepareHygieneContext(workRoot, mainRoot, isGit, files, devProfil
   const trackedSet = opts?.trackedSet instanceof Set ? opts.trackedSet : null
   const forgeHooksConfig = loadForgeHooksConfig(mainRoot, workRoot)?.config ?? null
   const changedCodeRels = (isGit && changedSet)
-    ? files.filter((f) => CODE_EXT_RE.test(f.name) && changedSet.has(f.rel) && !isTestOrFixtureFile(f.rel)).map((f) => f.rel)
+    ? files.filter((f) => CODE_EXT_RE.test(f.name) && !isMetadataOnlyEnvFile(f.name) && changedSet.has(f.rel) && !isTestOrFixtureFile(f.rel)).map((f) => f.rel)
     : []
   const adapter = resolveRepoAdapter(workRoot, { changedFiles: changedSet ? [...changedSet] : [] })
   const maxLinesPolicy = resolveEffectiveMaxFileLines(adapter?.hasAdapterJson ? adapter : devProfile, GOD_FILE_WARN_LINES)

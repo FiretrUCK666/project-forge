@@ -27,6 +27,7 @@ import { readHeadFast, resolveGitDirFast, resolveScopedTempDir } from '../../lib
 import { parseDevProfile } from '../../lib/profile.mjs'
 import { applyLowPriority, resolveWorkerConcurrency } from '../../lib/proc-budget.mjs'
 import { scanNeutralCiSteps } from '../../lib/profile-sniffer.mjs'
+import { formatSkillCliCommand, formatSkillCliJson, rewriteSkillCliCommandsInText } from '../../lib/runtime-cmd.mjs'
 import { appendGovernSignal, computeDefectKey } from '../../lib/signals.mjs'
 import { TEST_FILE_RE } from '../../lib/static-gates.mjs'
 import {
@@ -421,7 +422,7 @@ export async function runIterationSuites(repoRoot, {
           rootCause: (item.stderr || item.stdout || `Test ${item.file} failed under dev-iterate (${item.failureKind}).`).slice(0, 400),
           files: [item.file],
           labels: ['dev-iterate', item.failureKind === 'perf-regression' ? 'perf' : 'bug'],
-          nextStep: 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --summary "Fix failure detected by dev-iterate"',
+          nextStep: formatSkillCliCommand(repoRoot, 'plan', 'triage --summary "Fix failure detected by dev-iterate"'),
         },
       })
       escalations.push({ file: item.file, defectKey, ...esc })
@@ -529,7 +530,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
           summary: plan.stopDetail ?? `Stopped at round ${plan.roundsCompleted}`,
           rootCause: plan.stopDetail ?? `Cycle stopped by ${plan.stopReason}`,
           reproEvidence: `roundsCompleted=${plan.roundsCompleted}, stopReason=${plan.stopReason}`,
-          pocCommand: 'node ".agents/skills/dev-iterate/scripts/iterate.mjs" plan --json',
+          pocCommand: formatSkillCliCommand(roots.mainRoot, 'iterate', 'plan --json'),
           files: [],
           labels: ['dev-iterate', 'stop-loss'],
         },
@@ -546,8 +547,8 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
       stopReason: plan.stopReason ?? null,
       escalated,
     })
-    if (opts.json) process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`)
-    else process.stdout.write(`${formatCycleText(plan)}\n`)
+    if (opts.json) process.stdout.write(formatSkillCliJson(plan, roots.mainRoot))
+    else process.stdout.write(`${rewriteSkillCliCommandsInText(formatCycleText(plan), roots.mainRoot)}\n`)
     return plan.stopped ? 4 : 0
   }
 
@@ -559,7 +560,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
       isGit: roots.isGit,
       gitDir: roots.gitDir,
     })
-    if (opts.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
+    if (opts.json) process.stdout.write(formatSkillCliJson(out, roots.mainRoot))
     else {
       process.stdout.write(`dev-iterate plan (${out.mode}, tier=${out.tier}, targetDir=${out.nativeTarget.dirRel}): ${out.candidates.length} candidate(s)\n`)
       for (const c of out.candidates) {
@@ -576,7 +577,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
       const onDefault = Boolean(head?.branch && (defBranch ? head.branch === defBranch : ['main', 'master'].includes(head.branch)))
       if (head && head.oid && onDefault) {
         const msg = `BLOCKED_MAIN_SLOT_VIOLATION: 拒绝在有提交的默认分支（${head.branch}）非隔离主工作区执行 generate --write；请先运行 flow.mjs start 进入 .worktrees/ 隔离工作位。`
-        if (opts.json) process.stdout.write(`${JSON.stringify({ ok: false, status: 'BLOCKED_MAIN_SLOT_VIOLATION', code: 'BLOCKED_MAIN_SLOT_VIOLATION', exitCode: EXIT.FACT, branch: head.branch, error: msg }, null, 2)}\n`)
+        if (opts.json) process.stdout.write(formatSkillCliJson({ ok: false, status: 'BLOCKED_MAIN_SLOT_VIOLATION', code: 'BLOCKED_MAIN_SLOT_VIOLATION', exitCode: EXIT.FACT, branch: head.branch, error: msg }, roots.mainRoot))
         else process.stderr.write(`${msg}\n`)
         return EXIT.FACT
       }
@@ -589,7 +590,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
       isGit: roots.isGit,
       gitDir: roots.gitDir,
     })
-    if (opts.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
+    if (opts.json) process.stdout.write(formatSkillCliJson(out, roots.mainRoot))
     else {
       process.stdout.write(`dev-iterate generate (write=${out.write}): ${out.generated.length} valid, ${out.rejected.length} rejected\n`)
       for (const g of out.generated) process.stdout.write(`  - ${g.file} (${g.written ? 'written' : 'preview'})\n`)
@@ -613,7 +614,7 @@ async function main(argv = process.argv.slice(2), runtimeOpts = {}) {
       _ghProbe: runtimeOpts._ghProbe,
       _ghClient: runtimeOpts._ghClient,
     })
-    if (opts.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
+    if (opts.json) process.stdout.write(formatSkillCliJson(out, roots.mainRoot))
     else {
       process.stdout.write(`dev-iterate run: ${out.passed}/${out.total} passed (failed=${out.failed}, concurrency=${out.concurrency})\n`)
       for (const r of out.results) {

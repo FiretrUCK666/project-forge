@@ -22,6 +22,7 @@ import {
 } from '../../lib/git.mjs'
 import { readGitIndexPathsFast, readHeadFast } from '../../lib/git-fast.mjs'
 import { parseDevProfile, readDecisions, resolveAuthoritativeTddPath } from '../../lib/profile.mjs'
+import { formatSkillCliCommand, formatSkillCliJson, rewriteSkillCliCommandsInText } from '../../lib/runtime-cmd.mjs'
 import { buildDeEntropyPool } from '../../lib/entropy-signals.mjs'
 import { buildCoordinatorRehydration } from '../../lib/session-orient.mjs'
 import { analyzeRepoStatic } from '../../lib/static-analyzer.mjs'
@@ -498,14 +499,14 @@ async function finishAudit({
       || (verifyToolsAudit?.architectureMap && !verifyToolsAudit.architectureMap.ok && !verifyToolsAudit.architectureMap.optedOut)
     const nextCommands = docGapOrDrift
       ? [
-          'node ".agents/skills/dev-explore/scripts/repo-map.mjs"',
+          formatSkillCliCommand(mainRoot, 'explore'),
           ...((verifyToolsAudit?.zombies?.length || verifyToolsAudit?.staleTools?.length || verifyToolsAudit?.schemaOk === false)
-            ? ['node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" audit']
+            ? [formatSkillCliCommand(mainRoot, 'verify-tools', 'audit')]
             : []),
           ...((verifyToolsAudit?.architectureMap && !verifyToolsAudit.architectureMap.ok && !verifyToolsAudit.architectureMap.optedOut)
-            ? ['node ".agents/skills/dev-verify-tools/scripts/verify-tools.mjs" render']
+            ? [formatSkillCliCommand(mainRoot, 'verify-tools', 'render')]
             : []),
-          ...evDiscovery.markdownDocs.slice(0, 6).map((d) => `node ".agents/skills/dev-explore/scripts/doc-locate.mjs" --file "${d.path}"`),
+          ...evDiscovery.markdownDocs.slice(0, 6).map((d) => formatSkillCliCommand(mainRoot, 'locate', `--file "${d.path}"`)),
         ]
       : []
     const finishTddPath = resolveAuthoritativeTddPath(workTreeRoot)
@@ -568,9 +569,9 @@ async function finishAudit({
       if (onDefault) {
         const msg = `BLOCKED_MAIN_SLOT_VIOLATION: 拒绝在有提交的默认分支（${curBranch}）非隔离主工作区执行 plan --write-todo；请先切换到特性分支或运行 flow.mjs start 进入 .worktrees/ 隔离工作位（确需原地生成可显式传 --allow-main）。`
         if (opts.json) {
-          process.stdout.write(`${JSON.stringify({ ok: false, blocked: true, code: 'BLOCKED_MAIN_SLOT_VIOLATION', exitCode: 3, branch: curBranch, error: msg }, null, 2)}\n`)
+          process.stdout.write(formatSkillCliJson({ ok: false, blocked: true, code: 'BLOCKED_MAIN_SLOT_VIOLATION', exitCode: 3, branch: curBranch, error: msg }, mainRoot))
         }
-        process.stderr.write(`${msg}\n`)
+        process.stderr.write(`${rewriteSkillCliCommandsInText(msg, mainRoot)}\n`)
         return 3
       }
     }
@@ -588,7 +589,7 @@ async function finishAudit({
     if (applyResult.error) {
       const failCode = applyResult.exitCode ?? 1
       if (opts.json) {
-        process.stdout.write(`${JSON.stringify({
+        process.stdout.write(formatSkillCliJson({
           ok: false,
           blocked: Boolean(applyResult.blocked || applyResult.code),
           code: applyResult.code ?? 'BLOCKED_APPLY_ISSUES_FAILED',
@@ -597,7 +598,7 @@ async function finishAudit({
           missing: applyResult.missing ?? [],
           reasons: applyResult.reasons ?? [],
           applyResult,
-        }, null, 2)}\n`)
+        }, mainRoot))
       }
       process.stderr.write(`Error: ${applyResult.error}\n`)
       return failCode
@@ -650,12 +651,12 @@ async function finishAudit({
       truncatedFindingsCount,
       findings: emittedFindings,
     }
-    if (opts.json) writeCliOutput(`${JSON.stringify(quietResult, null, 2)}\n`, opts.out)
-    else if (findings.length === 0) writeCliOutput(`DEV-GOVERN (${opts.changed ? 'CHANGED' : mode.toUpperCase()}): PASS (0 findings)\n`, opts.out)
+    if (opts.json) writeCliOutput(formatSkillCliJson(quietResult, mainRoot), opts.out)
+    else if (findings.length === 0) writeCliOutput(`DEV-GOVERN (${opts.changed ? 'CHANGED' : mode.toUpperCase()}): PASS (0 findings)\n`, opts.out, { repoRoot: mainRoot })
     else {
       const lines = [`DEV-GOVERN (${opts.changed ? 'CHANGED' : mode.toUpperCase()}): ${findings.length} finding(s) [critical=${counts.critical}, high=${counts.high}, medium=${counts.medium}]`]
       for (const f of emittedFindings.slice(0, 20)) lines.push(`  - [${f.severity.toUpperCase()}] ${f.id}: ${f.title}`)
-      writeCliOutput(`${lines.join('\n')}\n`, opts.out)
+      writeCliOutput(`${lines.join('\n')}\n`, opts.out, { repoRoot: mainRoot })
     }
     return exitCode
   }
@@ -694,8 +695,8 @@ async function finishAudit({
     nextSteps,
   }
 
-  if (opts.json) writeCliOutput(`${JSON.stringify(result, null, 2)}\n`, opts.out)
-  else writeCliOutput(`${formatTextReport(result)}\n`, opts.out)
+  if (opts.json) writeCliOutput(formatSkillCliJson(result, mainRoot), opts.out)
+  else writeCliOutput(`${rewriteSkillCliCommandsInText(formatTextReport(result), mainRoot)}\n`, opts.out)
 
   return exitCode
 }

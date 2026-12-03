@@ -7,13 +7,16 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { equip } from '../equip.mjs'
 import { hasIntentRoutingEntry } from '../lib/agents-sections.mjs'
 import { reviewProject } from '../review.mjs'
 import { auditFilesStreaming, auditSecurity, readTextStrictInfo, walkFiles } from '../../kit/skills/dev-govern/scripts/govern-checks.mjs'
-import { formatSkillCliCommand, isThinRuntimeRepo, rewriteSkillCliCommandsInText } from '../../kit/skills/lib/runtime-cmd.mjs'
-import { SKILL_ROOT, gitCommitFast, gitInit, rmTree, runAbsAsync, runNode, tmpProject, trackTempDir } from './fixtures-helpers.mjs'
+import {
+  formatSkillCliCommand, isThinRuntimeRepo, rewriteSkillCliCommandsDeep, rewriteSkillCliCommandsInText,
+} from '../../kit/skills/lib/runtime-cmd.mjs'
+import { SKILL_ROOT, gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, runNode, tmpProject, trackTempDir } from './fixtures-helpers.mjs'
 
 const VENDORED_SCRIPT_LEAK_RE = /\.agents\/skills\/dev-[a-z-]+\/scripts\/[a-z-]+\.mjs/g
 
@@ -25,8 +28,8 @@ function fillGeneratedAgents(agentsPath) {
 }
 
 export function registerThinRuntimeSafetyCases(cases) {
-  // 1. thin-runtime vs vendored CLI 单源命令渲染（正反双向 + 实跑可执行验证）
-  cases.push(['[ThinRuntime-1] thin-runtime 全入口零 vendored 路径泄漏且 pf-run 命令可执行；vendored 仓保持原路径', async () => {
+  // 1. thin-runtime vs vendored CLI 单源命令渲染（全入口 + worktree 槽位 + 未提交 .agents worktree 回溯正反双向）
+  cases.push(['[ThinRuntime-1] thin-runtime 全入口及 worktree 零 vendored 路径泄漏且 pf-run 可执行；vendored 仓与无本地 .agents worktree 双向对齐', async () => {
     const rtCache = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-tr1-rt-')))
     const bkDir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-tr1-bk-')))
     const baseFiles = {
@@ -64,12 +67,23 @@ export function registerThinRuntimeSafetyCases(cases) {
       gitInit(thinDir, { branch: 'main' })
       gitInit(vendDir, { branch: 'main' })
 
-      // 正面：thin-runtime 装配
+      // 正面：thin-runtime 装配（先不提交 .agents/skills/，验证不含本地 .agents 的 worktree 回溯主仓根）
       const eqThin = equip(thinDir, { noBackup: true, env })
       if (eqThin.mode !== 'thin-runtime') return `预期 thin-runtime 模式，实际：${eqThin.mode}`
       if (!isThinRuntimeRepo(thinDir) || !isThinRuntimeRepo(join(thinDir, 'src'))) {
         return 'isThinRuntimeRepo 未识别 thin-runtime 根仓或其子目录'
       }
+
+      const uncommittedWtThin = join(thinDir, '.worktrees', 'probe-uncommitted-thin')
+      gitSync(thinDir, ['worktree', 'add', '-b', 'feat/probe-thin', uncommittedWtThin, 'HEAD'])
+      if (existsSync(join(uncommittedWtThin, '.agents', 'skills'))) {
+        return '测试前置条件异常：uncommittedWtThin 不应包含本地 .agents/skills'
+      }
+      if (!isThinRuntimeRepo(uncommittedWtThin) || !isThinRuntimeRepo(join(uncommittedWtThin, 'src'))) {
+        return 'MF-3 失败：不含本地 .agents/skills 的 thin-runtime worktree 未回溯主仓根识别为 true'
+      }
+      gitSync(thinDir, ['worktree', 'remove', '--force', uncommittedWtThin])
+
       const vtStub = readFileSync(join(thinDir, '.agents/skills/dev-verify-tools/SKILL.md'), 'utf8')
       if (!vtStub.includes('.git/project-forge-flow/visuals/architecture-map.html') || !vtStub.includes('禁止')) {
         return `dev-verify-tools 薄桩缺少架构图仓外输出红线：\n${vtStub}`
@@ -85,28 +99,39 @@ export function registerThinRuntimeSafetyCases(cases) {
       gitCommitFast(thinDir, 'chore: equip thin-runtime')
 
       const pfRun = join(thinDir, '.agents/skills/pf-run.mjs')
-      const runPf = (args) => spawnSync(process.execPath, [pfRun, ...args], {
-        cwd: thinDir, env, encoding: 'utf8', windowsHide: true,
+      const runPf = (args, cwd = thinDir) => spawnSync(process.execPath, [pfRun, ...args], {
+        cwd, env, encoding: 'utf8', windowsHide: true,
       })
 
       const st = runPf(['flow', 'start', '--task', 'tr-task', '--case', '2', '--no-issue', '--reason', 'local fixture test for pf-run orient exit=0', '--agent', 'impl-tr', '--json'])
       if (st.status !== 0) return `thin-runtime flow start 失败：exit=${st.status} err=${st.stderr}`
+      const wtSlot = join(thinDir, '.worktrees', 'impl-tr-task')
+      if (!existsSync(wtSlot)) return `预期实施 worktree 槽位存在：${wtSlot}`
+      writeFileSync(join(wtSlot, 'src/app.mjs'), 'export const run = () => 43\n', 'utf8')
 
       const thinChecks = [
-        { args: ['flow', 'next', '--json'], expectOk: true, expectPf: true },
-        { args: ['plan', '--help'], expectOk: true, expectPf: true },
-        { args: ['plan', 'triage', '--summary', 'add billing module', '--json'], expectOk: true, expectPf: true },
-        { args: ['plan', 'init', '--type', 'todo', '--slug', 'tr-todo', '--task', 'tr-todo', '--title', 'Thin Runtime Todo', '--agent', 'planner-tr', '--json'], expectOk: true, expectPf: true },
-        { args: ['plan', 'audit', '--file', 'docs/specs/2026-01-01-bad-spec.md', '--json'], expectOk: false, expectPf: true },
-        { args: ['flow', 'orient', '--task', 'tr-task', '--role', 'implementer', '--json'], expectOk: true, expectPf: true },
-        { args: ['flow', 'next', '--task', 'tr-task', '--json'], expectOk: true, expectPf: true },
-        { args: ['explore', '--json'], expectOk: true, expectPf: true },
-        { args: ['locate', '--query', 'app', '--json'], expectOk: true, expectPf: true },
+        { args: ['flow', 'next', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['plan', '--help'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['plan', 'triage', '--summary', 'add billing module', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['plan', 'init', '--type', 'todo', '--slug', 'tr-todo', '--task', 'tr-todo', '--title', 'Thin Runtime Todo', '--agent', 'planner-tr', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['plan', 'audit', '--file', 'docs/specs/2026-01-01-bad-spec.md', '--json'], cwd: thinDir, expectOk: false, expectPf: true },
+        { args: ['flow', 'orient', '--task', 'tr-task', '--role', 'implementer', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['flow', 'next', '--task', 'tr-task', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['explore', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['locate', '--query', 'app', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['guard', '--stage', 'pre-write', '--file', 'src/app.mjs', '--json'], cwd: thinDir, expectOk: false, expectPf: true },
+        { args: ['govern', 'plan', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['govern', 'reconcile', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['iterate', 'cycle', '--json'], cwd: thinDir, expectOk: true, expectPf: true },
+        { args: ['review', '--local', '--json'], cwd: wtSlot, expectOk: true, expectPf: true },
+        { args: ['review', '--local', '--include-diff', '--json'], cwd: wtSlot, expectOk: false, expectPf: true },
+        { args: ['review', 'check-empirical', '--local', '--cmd', 'node src/app.mjs', '--e2e-evidence', 'Executed node src/app.mjs in thin-runtime worktree with exit=0', '--json'], cwd: wtSlot, expectOk: true, expectPf: false },
+        { args: ['review', '--local', '--include-diff', '--json'], cwd: wtSlot, expectOk: true, expectPf: true },
       ]
 
       let orientJson = null
       for (const item of thinChecks) {
-        const r = runPf(item.args)
+        const r = runPf(item.args, item.cwd)
         if (item.expectOk && r.status !== 0) {
           return `thin-runtime pf-run ${item.args.join(' ')} 失败：exit=${r.status} err=${r.stderr}`
         }
@@ -121,6 +146,20 @@ export function registerThinRuntimeSafetyCases(cases) {
         if (item.args[0] === 'flow' && item.args[1] === 'orient') {
           orientJson = JSON.parse(r.stdout)
         }
+      }
+
+      // 验证 rewriteSkillCliCommandsDeep 跳过 diffText 原始差异正文且深度重写嵌套命令
+      const deepInput = {
+        next: 'node ".agents/skills/dev-review/scripts/review-pack.mjs" --local',
+        nested: [{ cmd: 'node .agents/skills/dev-iterate/scripts/iterate.mjs plan --json' }],
+        diffText: '+node ".agents/skills/dev-flow/scripts/flow.mjs" next\n',
+      }
+      const deepOut = rewriteSkillCliCommandsDeep(deepInput, thinDir)
+      if (!deepOut.next.includes('pf-run.mjs" review --local') || !deepOut.nested[0].cmd.includes('pf-run.mjs" iterate plan --json')) {
+        return `rewriteSkillCliCommandsDeep 未深度重写嵌套命令：${JSON.stringify(deepOut)}`
+      }
+      if (deepOut.diffText !== deepInput.diffText) {
+        return `rewriteSkillCliCommandsDeep 不应改写 diffText 原始代码差异：${deepOut.diffText}`
       }
 
       // 实跑一条渲染出的 pf-run.mjs 命令（验证直接可执行）
@@ -138,16 +177,31 @@ export function registerThinRuntimeSafetyCases(cases) {
         return `orientJson 含 vendored 泄漏：${briefCmd}`
       }
 
-      // 反面：vendored 仓保持原 `.agents/skills/dev-*/scripts/*.mjs` 路径
+      // 反面：vendored 仓保持原 `.agents/skills/dev-*/scripts/*.mjs` 路径，且无本地 .agents worktree 返回 false
       const eqVend = equip(vendDir, { vendor: true, noBackup: true, env })
       if (eqVend.mode !== 'vendored') return `预期 vendored 模式，实际：${eqVend.mode}`
       if (isThinRuntimeRepo(vendDir)) return 'vendored 仓被误判为 thin-runtime'
+
+      const uncommittedWtVend = join(vendDir, '.worktrees', 'probe-uncommitted-vend')
+      gitSync(vendDir, ['worktree', 'add', '-b', 'feat/probe-vend', uncommittedWtVend, 'HEAD'])
+      if (existsSync(join(uncommittedWtVend, '.agents', 'skills'))) {
+        return '测试前置条件异常：uncommittedWtVend 不应包含本地 .agents/skills'
+      }
+      if (isThinRuntimeRepo(uncommittedWtVend) || isThinRuntimeRepo(join(uncommittedWtVend, 'src'))) {
+        return 'MF-3 反面失败：vendored 主仓的无本地 .agents worktree 竟返回 true'
+      }
+      gitSync(vendDir, ['worktree', 'remove', '--force', uncommittedWtVend])
+
       const vendCmd = formatSkillCliCommand(vendDir, 'plan', 'triage --json')
       if (vendCmd !== 'node ".agents/skills/dev-plan/scripts/doc-plan.mjs" triage --json') {
         return `vendored 仓命令被错误改写：${vendCmd}`
       }
-      const passthrough = rewriteSkillCliCommandsInText(vendCmd, vendDir)
-      if (passthrough !== vendCmd) return `vendored 仓 rewriteSkillCliCommandsInText 未原样透传：${passthrough}`
+      if (rewriteSkillCliCommandsInText(vendCmd, vendDir) !== vendCmd) {
+        return 'vendored 仓 rewriteSkillCliCommandsInText 未原样透传'
+      }
+      if (rewriteSkillCliCommandsDeep(deepInput, vendDir) !== deepInput) {
+        return 'vendored 仓 rewriteSkillCliCommandsDeep 未零开销原样返回同一对象引用'
+      }
 
       const vendPlanHelp = spawnSync(process.execPath, [join(vendDir, '.agents/skills/dev-plan/scripts/doc-plan.mjs'), '--help'], {
         cwd: vendDir, env, encoding: 'utf8', windowsHide: true,
@@ -170,28 +224,51 @@ export function registerThinRuntimeSafetyCases(cases) {
     }
   }])
 
-  // 2. dev-govern 对 .env* 仅元数据扫描（0 次读正文）vs 普通代码文件仍检出内容密钥（正反双向）
-  cases.push(['[ThinRuntime-2] dev-govern 对跟踪 .env.toml/.env.local 仅元数据告警且 0 次读正文，普通 .mjs 硬编码密钥仍检出', async () => {
+  // 2. dev-govern 对 .env* 仅元数据扫描（整链 CLI + node --import fs spy hook 0 次读正文）vs 普通代码文件仍检出内容密钥
+  cases.push(['[ThinRuntime-2] dev-govern 全链路 CLI 对 .env/.env.local/.env.toml/.env.js 零 openSync/readFileSync 且普通 .mjs 硬编码密钥仍检出', async () => {
     const fakeToken = `${'ghp'}_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}`
     const dir = tmpProject({
       'README.md': '# env-meta-test\n',
-      'crates/collab/.env.toml': `github_token = "${fakeToken}"\nlocal_home = "/Users/alice/private"\n`,
+      '.env': `ROOT_TOKEN=${fakeToken}\n`,
       '.env.local': `API_TOKEN=${fakeToken}\n`,
+      'crates/collab/.env.toml': `github_token = "${fakeToken}"\nlocal_home = "/Users/alice/private"\n`,
+      '.env.js': `export const ENV_SECRET = '${fakeToken}'\n`,
       '.env.example': 'API_TOKEN=replace-me\n',
       'src/leaked.mjs': `export const TOKEN = '${fakeToken}'\n`,
       'src/clean.mjs': 'export const ok = true\n',
     })
+    const spyDir = trackTempDir(mkdtempSync(join(tmpdir(), 'pf-env-spy-')))
+    const spyLog = join(spyDir, 'fs-reads.log')
+    const spyHookPath = join(spyDir, 'fs-spy-hook.mjs')
+    writeFileSync(spyHookPath, [
+      "import fs from 'node:fs'",
+      "import { syncBuiltinESMExports } from 'node:module'",
+      'const logPath = process.env.PF_FS_SPY_LOG',
+      'const record = (op, target) => {',
+      "  if (!logPath || typeof target !== 'string') return",
+      "  try { origAppend(logPath, `${op}\\t${target.replace(/\\\\/g, '/')}\\n`, 'utf8') } catch {}",
+      '}',
+      'const origAppend = fs.appendFileSync.bind(fs)',
+      'const origOpenSync = fs.openSync.bind(fs)',
+      'const origReadFileSync = fs.readFileSync.bind(fs)',
+      'const origPromisesOpen = fs.promises.open.bind(fs.promises)',
+      'const origPromisesReadFile = fs.promises.readFile.bind(fs.promises)',
+      'fs.openSync = function patchedOpenSync(p, ...rest) { record("openSync", typeof p === "string" ? p : String(p?.pathname ?? "")); return origOpenSync(p, ...rest) }',
+      'fs.readFileSync = function patchedReadFileSync(p, ...rest) { record("readFileSync", typeof p === "string" ? p : String(p?.pathname ?? "")); return origReadFileSync(p, ...rest) }',
+      'fs.promises.open = function patchedPromisesOpen(p, ...rest) { record("promises.open", typeof p === "string" ? p : String(p?.pathname ?? "")); return origPromisesOpen(p, ...rest) }',
+      'fs.promises.readFile = function patchedPromisesReadFile(p, ...rest) { record("promises.readFile", typeof p === "string" ? p : String(p?.pathname ?? "")); return origPromisesReadFile(p, ...rest) }',
+      'syncBuiltinESMExports()',
+      '',
+    ].join('\n'), 'utf8')
     try {
       gitInit(dir, { branch: 'main' })
 
-      // 1) 进程内 spy：精确断言 readInfo 对 .env.toml / .env.local 的正文读取次数为 0，对 src/leaked.mjs >= 1
+      // 1) 进程内 spy：精确断言 readInfo 对 4 个非样例 .env* 的正文读取次数为 0，对 src/leaked.mjs >= 1
       const readPaths = []
       const spyReadInfo = (abs, opts) => {
-        const norm = String(abs).replace(/\\/g, '/')
-        readPaths.push(norm)
+        readPaths.push(String(abs).replace(/\\/g, '/'))
         return readTextStrictInfo(abs, opts)
       }
-
       const files = walkFiles(dir)
       const trackedSet = new Set(files.map((f) => f.rel))
       const secFindings = []
@@ -209,46 +286,89 @@ export function registerThinRuntimeSafetyCases(cases) {
         findings: streamFindings,
         opts: { readInfo: spyReadInfo },
       })
-      const envReads = readPaths.filter((p) => /\/\.env(?:\.toml|\.local)$/.test(p))
+      const forbiddenEnvPathRe = /\/\.env(?:\.local|\.toml|\.js)?$/
+      const envReads = readPaths.filter((p) => forbiddenEnvPathRe.test(p))
       if (envReads.length > 0) {
         return `govern-checks 违规读取了 .env* 正文（${envReads.length} 次）：${envReads.join(', ')}`
       }
-      const codeReads = readPaths.filter((p) => p.endsWith('/src/leaked.mjs'))
-      if (codeReads.length === 0) {
+      if (!readPaths.some((p) => p.endsWith('/src/leaked.mjs'))) {
         return '反面断言失败：spy 未观察到对普通源码 src/leaked.mjs 的正文读取'
       }
-
-      const envTomlSecret = secFindings.find((f) => f.id === 'sec.secret-file.crates/collab/.env.toml')
-      const envLocalSecret = secFindings.find((f) => f.id === 'sec.secret-file..env.local')
-      if (!envTomlSecret || envTomlSecret.severity !== 'critical' || !String(envTomlSecret.detail ?? '').includes('not read')) {
-        return `未按元数据模式检出 crates/collab/.env.toml：${JSON.stringify(secFindings)}`
-      }
-      if (!envLocalSecret || envLocalSecret.severity !== 'critical') {
-        return `未按元数据模式检出 .env.local：${JSON.stringify(secFindings)}`
+      for (const rel of ['.env', '.env.local', 'crates/collab/.env.toml', '.env.js']) {
+        const hit = secFindings.find((f) => f.id === `sec.secret-file.${rel}`)
+        if (!hit || hit.severity !== 'critical' || !String(hit.detail ?? '').includes('not read')) {
+          return `未按元数据模式检出 ${rel}：${JSON.stringify(hit)}`
+        }
       }
       if (secFindings.some((f) => f.id === 'sec.secret-file..env.example')) {
         return '安全样例 .env.example 被误报为凭据文件'
       }
-      if (secFindings.some((f) => f.id.startsWith('sec.token.crates/collab/.env.toml') || f.id.startsWith('sec.token..env.local'))) {
+      if (secFindings.some((f) => /^sec\.token\.(?:\.env|crates\/collab\/\.env\.toml)/.test(f.id))) {
         return `不应对 .env* 触发正文级 token 扫描：${JSON.stringify(secFindings)}`
       }
-      if (streamFindings.some((f) => f.category === 'hygiene' && (String(f.file ?? '').includes('.env.toml') || String(f.file ?? '').includes('.env.local')))) {
+      if (streamFindings.some((f) => f.category === 'hygiene' && forbiddenEnvPathRe.test(`/${String(f.file ?? '')}`))) {
         return `不应对 .env* 触发 hygiene 正文扫描：${JSON.stringify(streamFindings.filter((f) => f.category === 'hygiene'))}`
       }
       if (!secFindings.some((f) => f.id.startsWith('sec.token.src/leaked.mjs:'))) {
         return `反面断言失败：普通源码 src/leaked.mjs 硬编码密钥未被检出：${JSON.stringify(secFindings)}`
       }
 
-      // 2) CLI 端到端 govern-audit.mjs audit --json 复核
-      const cli = await runAbsAsync('kit/skills/dev-govern/scripts/govern-audit.mjs', ['audit', dir, '--json'])
-      if (cli.status !== 0 && cli.status !== 1) return `govern-audit CLI 异常退出：exit=${cli.status} err=${cli.stderr}`
+      // 2) 整链 CLI 实跑 + node --import fs spy hook：覆盖 static-analyzer / git.mjs / git-status-fast.mjs / govern-audit.mjs 全链路
+      const govScript = join(SKILL_ROOT, 'kit/skills/dev-govern/scripts/govern-audit.mjs')
+      const cli = spawnSync(
+        process.execPath,
+        ['--import', pathToFileURL(spyHookPath).href, govScript, 'audit', dir, '--json'],
+        {
+          cwd: dir,
+          env: { ...process.env, PF_FS_SPY_LOG: spyLog, PF_NO_REAL_AUTH_PROBE: '1' },
+          encoding: 'utf8',
+          windowsHide: true,
+        },
+      )
+      if (cli.status !== 0 && cli.status !== 1) {
+        return `govern-audit 全链路 CLI 异常退出：exit=${cli.status} err=${cli.stderr}`
+      }
+      const rawLog = existsSync(spyLog) ? readFileSync(spyLog, 'utf8') : ''
+      const logLines = rawLog.split('\n').filter(Boolean)
+      const spyEnvHits = logLines.filter((line) => forbiddenEnvPathRe.test(line.split('\t')[1] ?? ''))
+      if (spyEnvHits.length > 0) {
+        return `MF-1 失败：govern-audit 主链路仍对 .env* 调用了 openSync/readFileSync（${spyEnvHits.length} 次）：\n${spyEnvHits.slice(0, 6).join('\n')}`
+      }
+      if (!logLines.some((line) => (line.split('\t')[1] ?? '').endsWith('/src/leaked.mjs'))) {
+        return `fs spy hook 未截获 src/leaked.mjs 读取（日志共 ${logLines.length} 条），请核查 ESM hook 生效性`
+      }
       const report = JSON.parse(cli.stdout)
       const allFindings = [...(report.security ?? []), ...(report.hygiene ?? []), ...(report.findings ?? [])]
-      if (!allFindings.some((f) => f.id === 'sec.secret-file.crates/collab/.env.toml')) {
-        return `govern-audit CLI 缺少 crates/collab/.env.toml 元数据发现：${cli.stdout.slice(0, 500)}`
+      for (const rel of ['.env', '.env.local', 'crates/collab/.env.toml', '.env.js']) {
+        if (!allFindings.some((f) => f.id === `sec.secret-file.${rel}`)) {
+          return `govern-audit CLI 缺少 ${rel} 元数据发现：${cli.stdout.slice(0, 500)}`
+        }
       }
       if (!allFindings.some((f) => f.id.startsWith('sec.token.src/leaked.mjs:'))) {
         return `govern-audit CLI 漏报 src/leaked.mjs 内容级密钥：${cli.stdout.slice(0, 500)}`
+      }
+
+      // 3) 变更态（--changed）下修改 .env.js 与 src/leaked.mjs，再次以 fs spy hook 实证 0 次读 .env*
+      writeFileSync(join(dir, '.env.js'), `export const ENV_SECRET = '${fakeToken}_changed'\n`, 'utf8')
+      writeFileSync(join(dir, 'src/leaked.mjs'), `export const TOKEN = '${fakeToken}'\nexport const v = 2\n`, 'utf8')
+      const spyLogDirty = join(spyDir, 'fs-reads-dirty.log')
+      const cliDirty = spawnSync(
+        process.execPath,
+        ['--import', pathToFileURL(spyHookPath).href, govScript, 'audit', dir, '--changed', '--json'],
+        {
+          cwd: dir,
+          env: { ...process.env, PF_FS_SPY_LOG: spyLogDirty, PF_NO_REAL_AUTH_PROBE: '1' },
+          encoding: 'utf8',
+          windowsHide: true,
+        },
+      )
+      if (cliDirty.status !== 0 && cliDirty.status !== 1) {
+        return `govern-audit --changed CLI 异常退出：exit=${cliDirty.status} err=${cliDirty.stderr}`
+      }
+      const dirtyLines = (existsSync(spyLogDirty) ? readFileSync(spyLogDirty, 'utf8') : '').split('\n').filter(Boolean)
+      const dirtyEnvHits = dirtyLines.filter((line) => forbiddenEnvPathRe.test(line.split('\t')[1] ?? ''))
+      if (dirtyEnvHits.length > 0) {
+        return `MF-1 失败：govern-audit --changed 违规读取 .env* 正文（${dirtyEnvHits.length} 次）：\n${dirtyEnvHits.slice(0, 6).join('\n')}`
       }
       const govSkill = readFileSync(join(SKILL_ROOT, 'kit/skills/dev-govern/SKILL.md'), 'utf8')
       if (!govSkill.includes('.env*') || !govSkill.includes('正文')) {
@@ -257,6 +377,7 @@ export function registerThinRuntimeSafetyCases(cases) {
       return true
     } finally {
       rmTree(dir)
+      rmTree(spyDir)
     }
   }])
 
@@ -348,7 +469,7 @@ export function registerThinRuntimeSafetyCases(cases) {
         return `runtimeCache 未落入隔离目录：${JSON.stringify(eq.runtimeCache)}`
       }
       if (existsSync(join(sentinelHome, '.project-forge', 'runtimes'))) {
-        return `equip 违规写入了宿主 sentinelHome/.project-forge/runtimes`
+        return 'equip 违规写入了宿主 sentinelHome/.project-forge/runtimes'
       }
 
       const pfRun = join(dir, '.agents/skills/pf-run.mjs')

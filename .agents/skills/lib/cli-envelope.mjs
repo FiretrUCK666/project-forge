@@ -12,7 +12,8 @@ import { pathToFileURL } from 'node:url'
 import { assertNoAsciiControlChars, emitBlockedOutput, findAsciiControlChar } from './cli.mjs'
 import { EXIT, blockedExitOf } from './exit-codes.mjs'
 import { canonicalPath, isInsideDir, posixPath, samePath } from './git-core.mjs'
-import { rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
+import { formatSkillCliJson, rewriteSkillCliCommandsDeep, rewriteSkillCliCommandsInText } from './runtime-cmd.mjs'
+export { formatSkillCliJson, rewriteSkillCliCommandsDeep }
 import { loadUserPreferences } from './user-preferences.mjs'
 
 /**
@@ -279,10 +280,9 @@ export function emitBlock(code, {
   }
   const isHuman = registeredTier === EXIT.HUMAN
   const suppressNext = Boolean(terminal || waiting || unverifiable || isHuman || reviewPacket)
+  const effRoot = repoRoot || opts?.dir || process.cwd()
   const rawSteps = suppressNext ? [] : (nextCommand ? [formatShellNextCommand(nextCommand, { shell })] : nextSteps)
-  const candidateSteps = repoRoot
-    ? rawSteps.map((s) => (typeof s === 'string' ? rewriteSkillCliCommandsInText(s, repoRoot) : (s && typeof s === 'object' && typeof s.text === 'string' ? { ...s, text: rewriteSkillCliCommandsInText(s.text, repoRoot) } : s)))
-    : rawSteps
+  const candidateSteps = rewriteSkillCliCommandsDeep(rawSteps, effRoot)
   const cleanCheck = validateCleanNextSteps(candidateSteps)
   if (!cleanCheck.ok) {
     throw new Error(`INVALID_INPUT_PAYLOAD: emitBlock(${cleanCode}) nextSteps 含禁列示例名：${cleanCheck.offending.map((x) => x.token).join(', ')}`)
@@ -317,7 +317,7 @@ export function emitBlock(code, {
       ...(suppressNext ? {} : (candidateSteps[0] ? { next: candidateSteps[0] } : {})),
     },
     nextSteps: candidateSteps,
-    repoRoot,
+    repoRoot: effRoot,
   })
   if (!opts?.json && checklistText) {
     process.stdout.write(`${checklistText}\n`)

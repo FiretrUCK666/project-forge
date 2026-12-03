@@ -2,14 +2,15 @@
  * runtime-cmd.mjs —— 薄运行时（thin-runtime）与完整镜像（vendored）命令渲染单一真相源。
  *
  * 严格零第三方依赖且保持纯叶子边界（仅导入 `node:fs` 与 `node:path`，保证 `SCC = 0`）：
- *   - 判定目标仓是否为 `thin-runtime`（`.pf-manifest.json` `mode === 'thin-runtime'`，
- *     或存在 `.agents/skills/pf-run.mjs` 且不存在 `.agents/skills/dev-flow/scripts/flow.mjs`）；
+ *   - 判定目标仓是否为 `thin-runtime`（支持 `.pf-manifest.json`、文件系统探测、子目录向上查找，
+ *     以及不含本地 `.agents/skills/` 的 git worktree 经 `.git` gitfile + `commondir` 回溯主仓根）；
  *   - 在 `thin-runtime` 目标仓统一渲染为 `node ".agents/skills/pf-run.mjs" <alias> ...`；
- *   - 在 `vendored` 仓（含本仓自举）原样保留 `node ".agents/skills/<skill>/scripts/<script>.mjs" ...`。
+ *   - 提供单出口递归对象/文本重写 `rewriteSkillCliCommandsDeep` / `formatSkillCliJson` / `withThinRuntimeStdioRewrite`；
+ *   - 在 `vendored` 仓（含本仓自举）零开销原样透传 `.agents/skills/<skill>/scripts/<script>.mjs`。
  */
 
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 export const SKILL_CLI_TARGETS = Object.freeze({
   flow: Object.freeze({ alias: 'flow', rel: 'dev-flow/scripts/flow.mjs', skill: 'dev-flow' }),
@@ -49,7 +50,9 @@ const ALIAS_LOOKUP = Object.freeze({
 })
 
 const REL_LOOKUP = new Map(Object.values(SKILL_CLI_TARGETS).map((t) => [t.rel, t]))
-const VENDORED_CMD_RE = /\bnode\s+(?:"\.agents\/skills\/(dev-[a-z0-9-]+\/scripts\/[a-z0-9-]+\.mjs)"|'\.agents\/skills\/(dev-[a-z0-9-]+\/scripts\/[a-z0-9-]+\.mjs)'|\.agents\/skills\/(dev-[a-z0-9-]+\/scripts\/[a-z0-9-]+\.mjs))/g
+const VENDORED_CMD_RE = /\bnode\s+(?:\\"\.agents\/skills\/(dev-[a-z0-9-]+\/scripts\/[a-z0-9-]+\.mjs)\\"|"\.agents\/skills\/(dev-[a-z0-9-]+\/scripts\/[a-z0-9-]+\.mjs)"|'\.agents\/skills\/(dev-[a-z0-9-]+\/scripts\/[a-z0-9-]+\.mjs)'|\.agents\/skills\/(dev-[a-z0-9-]+\/scripts\/[a-z0-9-]+\.mjs))/g
+const DEFAULT_DEEP_SKIP_KEYS = Object.freeze(new Set(['diffText']))
+const STDIO_REWRITE_ACTIVE = Symbol.for('project-forge.thin-runtime-stdio-rewrite')
 
 /** 解析技能别名或相对脚本路径到权威目标定义（对齐 `pf-run.mjs` `VENDORED_SCRIPT_ROUTES`）。 */
 export function resolveSkillCliTarget(aliasOrRel) {
@@ -58,11 +61,48 @@ export function resolveSkillCliTarget(aliasOrRel) {
   return ALIAS_LOOKUP[key] ?? REL_LOOKUP.get(key) ?? null
 }
 
+function resolveMainRootFromGitFile(repoDir) {
+  const dotGit = join(repoDir, '.git')
+  let st
+  try { st = statSync(dotGit) } catch { return null }
+  if (!st.isFile()) return null
+  let raw
+  try { raw = readFileSync(dotGit, 'utf8') } catch { return null }
+  const m = /^gitdir:\s*(.+)$/m.exec(raw.replace(/\r\n/g, '\n'))
+  if (!m) return null
+  const rawGitDir = m[1].trim()
+  if (!rawGitDir) return null
+  const gitDir = isAbsolute(rawGitDir) ? resolve(rawGitDir) : resolve(repoDir, rawGitDir)
+  const commonFile = join(gitDir, 'commondir')
+  if (existsSync(commonFile)) {
+    try {
+      const commonRel = readFileSync(commonFile, 'utf8').trim()
+      if (commonRel) {
+        const commonDir = isAbsolute(commonRel) ? resolve(commonRel) : resolve(gitDir, commonRel)
+        return dirname(commonDir)
+      }
+    } catch { /* fall through */ }
+  }
+  const parentDir = dirname(gitDir)
+  if (parentDir.endsWith('/worktrees') || parentDir.endsWith('\\worktrees')) {
+    return dirname(dirname(parentDir))
+  }
+  return null
+}
+
 function resolveSkillsDirFrom(startDir) {
   let cur = resolve(String(startDir))
   for (let i = 0; i < 12; i += 1) {
     const candidate = join(cur, '.agents', 'skills')
-    if (existsSync(candidate) || existsSync(join(cur, '.git'))) return candidate
+    if (existsSync(candidate)) return candidate
+    if (existsSync(join(cur, '.git'))) {
+      const mainRoot = resolveMainRootFromGitFile(cur)
+      if (mainRoot) {
+        const mainSkills = join(mainRoot, '.agents', 'skills')
+        if (existsSync(mainSkills)) return mainSkills
+      }
+      return candidate
+    }
     const parent = dirname(cur)
     if (parent === cur) break
     cur = parent
@@ -108,12 +148,90 @@ export function formatSkillCliCommand(repoRoot, alias, args = '', { quoteScript 
 }
 
 /** 将文本中指向 vendored 子脚本的命令行在 `thin-runtime` 仓重写为 `pf-run.mjs <alias>`（`vendored` 仓原样透传）。 */
-export function rewriteSkillCliCommandsInText(text, repoRoot) {
+export function rewriteSkillCliCommandsInText(text, repoRoot, { knownThin = null } = {}) {
   const raw = String(text ?? '')
-  if (!raw || !raw.includes('.agents/skills/') || !isThinRuntimeRepo(repoRoot)) return raw
-  return raw.replace(VENDORED_CMD_RE, (full, q1, q2, bare) => {
-    const rel = q1 || q2 || bare
+  if (!raw || !raw.includes('.agents/skills/')) return raw
+  const thin = knownThin === null ? isThinRuntimeRepo(repoRoot) : Boolean(knownThin)
+  if (!thin) return raw
+  return raw.replace(VENDORED_CMD_RE, (full, escQ, q1, q2, bare) => {
+    const rel = escQ || q1 || q2 || bare
     const target = REL_LOOKUP.get(rel)
-    return target ? `node ".agents/skills/pf-run.mjs" ${target.alias}` : full
+    if (!target) return full
+    return escQ
+      ? `node \\".agents/skills/pf-run.mjs\\" ${target.alias}`
+      : `node ".agents/skills/pf-run.mjs" ${target.alias}`
   })
+}
+
+/**
+ * 单出口递归对象/字符串重写器：
+ * - `vendored` 仓零开销原样返回同一对象引用；
+ * - `thin-runtime` 仓递归重写所有字符串字段中的 vendored 命令行（默认跳过 `diffText` 原始代码差异正文）。
+ */
+export function rewriteSkillCliCommandsDeep(value, repoRoot, { skipKeys = DEFAULT_DEEP_SKIP_KEYS } = {}) {
+  if (value === null || value === undefined) return value
+  if (!isThinRuntimeRepo(repoRoot)) return value
+  const skip = skipKeys instanceof Set ? skipKeys : new Set(skipKeys ?? [])
+  const seen = new WeakMap()
+  const walk = (node) => {
+    if (typeof node === 'string') return rewriteSkillCliCommandsInText(node, repoRoot, { knownThin: true })
+    if (!node || typeof node !== 'object') return node
+    if (seen.has(node)) return seen.get(node)
+    if (Array.isArray(node)) {
+      let changed = false
+      const out = new Array(node.length)
+      seen.set(node, out)
+      for (let i = 0; i < node.length; i += 1) {
+        const next = walk(node[i])
+        out[i] = next
+        if (next !== node[i]) changed = true
+      }
+      return changed ? out : node
+    }
+    const proto = Object.getPrototypeOf(node)
+    if (proto !== Object.prototype && proto !== null) return node
+    let changed = false
+    const out = {}
+    seen.set(node, out)
+    for (const key of Object.keys(node)) {
+      const cur = node[key]
+      const next = skip.has(key) ? cur : walk(cur)
+      out[key] = next
+      if (next !== cur) changed = true
+    }
+    return changed ? out : node
+  }
+  return walk(value)
+}
+
+/** 单源格式化 JSON 文本输出（`thin-runtime` 自动深度重写，`vendored` 零开销直出）。 */
+export function formatSkillCliJson(value, repoRoot, { space = 2, skipKeys = DEFAULT_DEEP_SKIP_KEYS } = {}) {
+  return `${JSON.stringify(rewriteSkillCliCommandsDeep(value, repoRoot, { skipKeys }), null, space)}\n`
+}
+
+/**
+ * 作用域内单出口 stdio 重写包装器（仅在 `thin-runtime` 生效，`vendored` 零开销直通）：
+ * 拦截子命令树内任何直写 `stdout`/`stderr` 的 vendored 路径命令行并恢复原流句柄。
+ */
+export async function withThinRuntimeStdioRewrite(repoRoot, fn) {
+  if (!isThinRuntimeRepo(repoRoot) || process.stdout[STDIO_REWRITE_ACTIVE]) return await fn()
+  const origOut = process.stdout.write.bind(process.stdout)
+  const origErr = process.stderr.write.bind(process.stderr)
+  const wrap = (orig) => function rewrittenWrite(chunk, encoding, cb) {
+    if (typeof chunk === 'string' && chunk.includes('.agents/skills/')) {
+      return orig(rewriteSkillCliCommandsInText(chunk, repoRoot, { knownThin: true }), encoding, cb)
+    }
+    return orig(chunk, encoding, cb)
+  }
+  const nextOut = wrap(origOut)
+  const nextErr = wrap(origErr)
+  nextOut[STDIO_REWRITE_ACTIVE] = true
+  process.stdout.write = nextOut
+  process.stderr.write = nextErr
+  try {
+    return await fn()
+  } finally {
+    process.stdout.write = origOut
+    process.stderr.write = origErr
+  }
 }

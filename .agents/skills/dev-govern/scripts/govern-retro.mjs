@@ -25,6 +25,7 @@ import {
   readSignalsJsonl, resolveGovernStateDir,
 } from '../../lib/signals.mjs'
 import { PF_MANIFEST_REL } from '../../lib/tool-owned.mjs'
+import { formatSkillCliJson, rewriteSkillCliCommandsInText } from '../../lib/runtime-cmd.mjs'
 import { AGENTS_MAX_BYTES } from './govern-checks.mjs'
 import { loadGovernState, loadRejectedFindings, recordGovernRetroCheckpoint, recordGovernSkip } from './govern-state.mjs'
 
@@ -630,7 +631,7 @@ export async function handleRetro(workRoot, mainRoot, gitDir, isGit, opts) {
       return 2
     }
     const payload = { ok: true, mode: 'retro', skipped: true, recorded: true, ...skipRes }
-    if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    if (opts.json) process.stdout.write(formatSkillCliJson(payload, mainRoot))
     else process.stdout.write(`DEV-GOVERN RETRO SKIPPED (RECORDED): ${skipRes.record.reason}\n`)
     return 0
   }
@@ -700,7 +701,7 @@ export async function handleRetro(workRoot, mainRoot, gitDir, isGit, opts) {
   }
 
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    process.stdout.write(formatSkillCliJson(report, mainRoot))
   } else {
     const lines = [
       '=== DEV-GOVERN (RETRO · 3-TIER PYRAMID) ===',
@@ -715,7 +716,7 @@ export async function handleRetro(workRoot, mainRoot, gitDir, isGit, opts) {
       lines.push(`  - [${p.pyramidTier}][${p.targetKind}] ${p.targetFile}: ${p.reason}`, `      ${p.patchPreview}`)
     }
     if (report.appliedPatches.length > 0) lines.push(`Applied Files  : ${report.appliedPatches.join(', ')}`)
-    process.stdout.write(`${lines.join('\n')}\n`)
+    process.stdout.write(`${rewriteSkillCliCommandsInText(lines.join('\n'), mainRoot)}\n`)
     printNextStep([
       report.patches.length > 0 && !opts.applyPatches
         ? 'Review Tier 1/Tier 2 proposals above and pass `--apply-patches` to generate Todo draft (AGENTS.md is never modified by default).'

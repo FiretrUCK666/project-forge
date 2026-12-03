@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 
+import { isMetadataOnlyEnvFile } from './credential-scan.mjs'
 import {
   buildNonInteractiveEnv, computeWorktreeEnv, execSafe, execShellCommand,
   killProcessTree, resolveExecutable, withFileLock, withFileLockSync,
@@ -212,7 +213,15 @@ export async function gitLsFilesTextAndCode(root, {
     if (segs.slice(0, -1).some((s) => COMMON_SKIP_DIRS.has(s))) return
     if (typeof excludeFn === 'function' && excludeFn(rel)) return
     const full = join(absRoot, rel)
-    const probe = probeBinary ? isBinaryProbe(full) : { exists: existsSync(full), isBinary: false, size: 0 }
+    let probe
+    if (probeBinary && !isMetadataOnlyEnvFile(rel)) {
+      probe = isBinaryProbe(full)
+    } else {
+      try {
+        const st = statSync(full)
+        probe = st.isFile() ? { exists: true, isBinary: false, size: st.size } : { exists: false, isBinary: false, size: 0 }
+      } catch { probe = { exists: false, isBinary: false, size: 0 } }
+    }
     if (!probe.exists) return
     if (files.length >= maxFiles) {
       truncated = true

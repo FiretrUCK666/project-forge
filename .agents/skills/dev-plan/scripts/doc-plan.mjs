@@ -33,7 +33,7 @@ import { defineCommandSpec, renderCommandHelp, toParseStandardCliSchema } from '
 import { formatConcurrencyRadarLines, projectConcurrencyRadar } from '../../lib/concurrency-radar.mjs'
 import { buildContextBrief, formatContextBriefLines } from '../../lib/context-brief.mjs'
 import { buildPlanHandoff, buildPlanReanchor, evaluatePlanNextState, isSandboxPlanContext } from '../../lib/plan-next.mjs'
-import { formatSkillCliCommand } from '../../lib/runtime-cmd.mjs'
+import { formatSkillCliCommand, formatSkillCliJson, rewriteSkillCliCommandsInText, withThinRuntimeStdioRewrite } from '../../lib/runtime-cmd.mjs'
 import { indexPlanDocs, resolveExplicitDoc } from '../../lib/plan-index.mjs'
 import { subcommandNamesFor } from '../../lib/subcommand-meta.mjs'
 import { EXIT } from '../../lib/exit-codes.mjs'
@@ -193,7 +193,7 @@ async function main(argv) {
   const repoRoot = roots.isGit ? roots.workTreeRoot : roots.cwd
   const mainRoot = roots.isGit ? roots.mainRoot : roots.cwd
 
-  return await runWithCliOut(opts.out, async () => {
+  return await runWithCliOut(opts.out, () => withThinRuntimeStdioRewrite(mainRoot, async () => {
   try {
     if (sub === 'next') {
       const state = await evaluatePlanNextState({
@@ -745,7 +745,7 @@ async function main(argv) {
       }).exitCode
     }
     if (cli.json) {
-      process.stdout.write(`${JSON.stringify({
+      process.stdout.write(formatSkillCliJson({
         ok: false,
         ...(err?.code ? { code: err.code } : {}),
         ...(err?.waiting ? { waiting: true } : {}),
@@ -753,12 +753,12 @@ async function main(argv) {
         ...(err?.details ?? {}),
         ...(err?.audit ? { audit: err.audit } : {}),
         error: err instanceof Error ? err.message : String(err),
-      }, null, 2)}\n`)
+      }, mainRoot))
     }
-    process.stderr.write(`doc-plan 错误：${err instanceof Error ? err.message : String(err)}\n`)
+    process.stderr.write(`doc-plan 错误：${rewriteSkillCliCommandsInText(err instanceof Error ? err.message : String(err), mainRoot)}\n`)
     return code
   }
-  })
+  }))
 }
 
 export { main as runCli }

@@ -96,6 +96,12 @@ export function isEnvFile(fileName) {
   return ENV_FILE_RE.test(String(fileName ?? ''))
 }
 
+/** 判定文件是否为仅允许路径元数据判定、严禁读取正文的非样例 `.env*` 凭据文件。 */
+export function isMetadataOnlyEnvFile(pathOrName) {
+  const base = String(pathOrName ?? '').replace(/\\/g, '/').split('/').pop() ?? ''
+  return ENV_FILE_RE.test(base) && !SAFE_ENV_RE.test(base)
+}
+
 /** 识别单行模板字面量中的动态 PEM 插值构造，避免误判为真实静态私钥块。 */
 export function isDynamicPemTemplateLine(line) {
   const s = String(line ?? '')

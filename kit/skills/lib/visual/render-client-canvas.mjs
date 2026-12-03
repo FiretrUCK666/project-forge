@@ -5,7 +5,7 @@
  * - 10 种镜头 + Churn 热点客户端即时纯矢量 SVG 构建器（含 Sequence 入口链切换与 Lifecycle 状态机筛选）；
  * - 原生 SVG `<g class="svg-world">` 矩阵变换相机（首次挂载锁定 `<svg viewBox>` 零闪屏，任意倍率真矢量渲染）、触控板/滚轮自适应、Space/中键拖拽；
  * - 节点实时拖拽 + 正交边/常驻与按需胶囊实时重路由 + 重置布局；
- * - rAF 合批悬停（1 跳预览 / 点击多跳波及）、`R` 路径探测、`L` 角色图例、连线模式、只看改动与克隆副本 SVG / 2x PNG 导出。
+ * - rAF 合批悬停与默认 1 跳直连高亮（手动开启「追踪波及」展开有界 BFS 生成树）、`R` 路径探测、`L` 角色图例、连线模式、只看改动与克隆副本 SVG / 2x PNG 导出。
  */
 
 import { buildClientSvgBuildersScript } from './render-svg.mjs'
@@ -51,7 +51,7 @@ const EDGE_TABS = new Set([AR, 'workflow', 'tree', 'erd', 'class', 'lifecycle', 
 const S = {
   v: DM.defaultTab === 'brief' && G('panel-brief') ? 'brief' : 'canvas',
   d: AR, sel: { tab: '', id: '' }, hov: { tab: '', id: '' }, selEdge: null, hovEdge: '',
-  rf: '', io: 0, re: 1, ef: edges.length > 25 ? 1 : 0, od: 0, rm: 0, rs: '', rn: '', rp: [],
+  rf: '', io: 0, re: 0, ef: edges.length > 25 ? 1 : 0, od: 0, rm: 0, rs: '', rn: '', rp: [],
   df: 'all', ff: '', bq: '', ie: false, ai: 'boundary',
   seqIdx: 0, lcMid: '', wo: 0, wi: -1, wk: [], wkKey: '', nh: [], cm: {},
 };
@@ -373,14 +373,14 @@ function bindStageGestures(st) {
 }
 
 function computeReach(id) {
-  const up = new Set(), dn = new Set();
-  if (!id || !nodeById.has(id)) return { upstream: up, downstream: dn };
-  const walk = (adj, out) => {
+  const up = new Set(), dn = new Set(), te = new Set();
+  if (!id || !nodeById.has(id)) return { upstream: up, downstream: dn, treeEdges: te };
+  const walk = (adj, out, rev) => {
     const q = [id];
-    while (q.length) { const c = q.shift(); for (const x of adj.get(c) || []) if (!out.has(x) && x !== id) { out.add(x); q.push(x); } }
+    while (q.length) { const c = q.shift(); for (const x of adj.get(c) || []) if (!out.has(x) && x !== id) { out.add(x); te.add(rev ? x + '->' + c : c + '->' + x); q.push(x); } }
   };
-  walk(incoming, up); walk(outgoing, dn);
-  return { upstream: up, downstream: dn };
+  walk(incoming, up, 1); walk(outgoing, dn, 0);
+  return { upstream: up, downstream: dn, treeEdges: te };
 }
 function findShortestRoute(from, to) {
   if (!from || !to || from === to) return [];
@@ -554,8 +554,8 @@ function syncHighlight() {
   }
   const useMulti = Boolean(S.re && sid && (!hid || hid === sid));
   const tr = Boolean(hl);
-  const rc = !tr ? { upstream: new Set(), downstream: new Set() }
-    : (useMulti ? computeReach(hl) : { upstream: new Set(incoming.get(hl) || []), downstream: new Set(outgoing.get(hl) || []) });
+  const rc = !tr ? { upstream: new Set(), downstream: new Set(), treeEdges: new Set() }
+    : (useMulti ? computeReach(hl) : { upstream: new Set(incoming.get(hl) || []), downstream: new Set(outgoing.get(hl) || []), treeEdges: new Set() });
   const rs = new Set(S.rp), rp = new Set();
   for (let i = 0; i < S.rp.length - 1; i += 1) { rp.add(S.rp[i] + '->' + S.rp[i + 1]); rp.add(S.rp[i + 1] + '->' + S.rp[i]); }
   const has = rs.size > 0 || tr || Boolean(ek);
@@ -570,11 +570,11 @@ function syncHighlight() {
   });
   FE(idx.edgeEls, (p) => {
     const isR = rp.has(p.k);
-    const directHit = tr && ((p.f === hl && rc.downstream.has(p.t)) || (p.t === hl && rc.upstream.has(p.f)));
-    const multiHit = useMulti && ((rc.upstream.has(p.f) && rc.upstream.has(p.t)) || (rc.downstream.has(p.f) && rc.downstream.has(p.t)));
-    const isA = !rs.size && ((ek && p.k === ek) || directHit || multiHit);
+    const directHit = tr && (p.f === hl || p.t === hl);
+    const isA = !rs.size && ((ek && p.k === ek) || directHit);
+    const isI = !rs.size && useMulti && !isA && rc.treeEdges.has(p.k);
     const fn = nodeById.get(p.f), tn = nodeById.get(p.t), rfDim = S.rf && fn && tn && (fn.role || 'core') !== S.rf && (tn.role || 'core') !== S.rf;
-    T(p.el, 'is-route', isR); T(p.el, 'is-active', !isR && isA); T(p.el, 'is-dim', rfDim || (has && !isR && !isA));
+    T(p.el, 'is-route', isR); T(p.el, 'is-active', !isR && isA); T(p.el, 'is-indirect', !isR && !isA && isI); T(p.el, 'is-dim', rfDim || (has && !isR && !isA && !isI));
   });
   FE(idx.labelEls, (l) => {
     const isA = (ek && l.k === ek) || (hl && (l.f === hl || l.t === hl));

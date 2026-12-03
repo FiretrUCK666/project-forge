@@ -295,7 +295,7 @@ function renderCanvasDockHtml(hasActiveDiff, t, edgesFocusDefault = false) {
   const ico = (d) => `<svg class="pf-ico" viewBox="0 0 16 16">${d}</svg>`
   const btn = (cls, attrs, body) => `<button type="button" class="pf-btn-icon${cls}" ${attrs}>${body}</button>`
   return '<div class="pf-hud-dock" role="toolbar">'
-    + btn(' is-active', 'id="btn-reach-mode" data-act="toggle-reach"', `${ico('<circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockReach)}</span>`)
+    + btn('', 'id="btn-reach-mode" data-act="toggle-reach"', `${ico('<circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockReach)}</span>`)
     + btn('', 'id="btn-route-mode" data-act="toggle-route"', `${ico('<circle cx="3.5" cy="12.5" r="2"/><circle cx="12.5" cy="3.5" r="2"/><path d="M5.5 12.5h2.5a2 2 0 0 0 2-2V5.5a2 2 0 0 1 2-2"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockRoute)}</span>`)
     + btn(edgesFocusDefault ? ' is-active' : '', 'id="btn-edge-mode" data-act="toggle-edges"', `${ico('<path d="M2.5 4h11M2.5 8h7M2.5 12h11"/>')}<span class="pf-dock-lbl" id="edge-mode-lbl">${escapeHtml(edgesFocusDefault ? t.dockEdgesFocus : t.dockEdgesStd)}</span>`)
     + btn('', 'id="btn-wheel-mode" data-act="toggle-wheel-mode"', `<span class="pf-dock-lbl" id="wheel-mode-lbl">${escapeHtml(t.dockWheelAuto)}</span>`)

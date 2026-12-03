@@ -173,6 +173,9 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
   makeEl('div', 'passport-content')
   makeEl('span', 'zoom-readout')
   makeEl('div', 'route-status-text')
+  const reachBtn = makeEl('button', 'btn-reach-mode')
+  reachBtn.setAttribute('data-act', 'toggle-reach')
+  reachBtn.closest = (s) => (s === '[data-act]' ? reachBtn : null)
 
   const rafQueue = []
   const docListeners = new Map()
@@ -197,7 +200,7 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
     innerWidth: 1440,
     innerHeight: 900,
     location: { hash: '', search: '' },
-    history: { pushState() {}, replaceState() {} },
+    history: { pushState(_s, _t, u) { if (typeof u === 'string') win.location.hash = u }, replaceState() {} },
     localStorage: { getItem: () => null, setItem() {} },
     navigator: {},
     matchMedia: () => ({ matches: true }),
@@ -540,7 +543,10 @@ export function registerVisualCanvasUxCases(cases) {
       return `2x 缩放世界坐标映射精度偏差：k=${k2}, anchor=(${anchorSx.toFixed(2)},${anchorSy.toFixed(2)}), origin=(${originSx.toFixed(2)},${originSy.toFixed(2)}) vs (${expectOriginSx.toFixed(2)},${expectOriginSy.toFixed(2)})`
     }
 
-    // B. 架构悬停 1 跳 vs 点击选中多跳 + 按需悬停胶囊 + 边详情源码 refs 断言
+    // B. 架构悬停与默认点击统一 1 跳直连 vs 手动开启波及有界 BFS 生成树 + 按需悬停胶囊 + 边详情源码 refs 断言
+    if (P.S.re !== 0) {
+      return `架构全景默认应关闭追踪波及（S.re=0），实得 S.re=${P.S.re}`
+    }
     P.S.sel = { tab: '', id: '' }
     P.S.hov = { tab: 'architecture', id: 'f-db' }
     P.syncHighlight()
@@ -551,11 +557,19 @@ export function registerVisualCanvasUxCases(cases) {
     }
     P.S.hov = { tab: '', id: '' }
     P.S.sel = { tab: 'architecture', id: 'f-db' }
+    P.syncHighlight()
+    if (!authEl.classList.contains('is-downstream') || gwEl.classList.contains('is-downstream')) {
+      return '默认点击节点（S.re=0）应与悬停一致仅高亮 1 跳直连邻居（2 跳 f-gw 不亮）'
+    }
     P.S.re = 1
     P.syncHighlight()
-    if (!gwEl.classList.contains('is-downstream')) {
-      return '点击选中节点并开启追踪波及时应展开 2 跳下游 f-gw'
+    const dbAuthEdge = archSvg._edgeEls.find((e) => e.getAttribute('data-from-id') === 'f-db' && e.getAttribute('data-to-id') === 'f-auth')
+    const authGwEdge = archSvg._edgeEls.find((e) => e.getAttribute('data-from-id') === 'f-auth' && e.getAttribute('data-to-id') === 'f-gw')
+    if (!gwEl.classList.contains('is-downstream') || !dbAuthEdge?.classList.contains('is-active') || !authGwEdge?.classList.contains('is-indirect') || authGwEdge?.classList.contains('is-active')) {
+      return '开启追踪波及时应展开 2 跳下游 f-gw，且 1 跳边为 is-active、2 跳生成树边为 is-indirect'
     }
+    P.S.re = 0
+    P.syncHighlight()
     // 模拟两条重叠未常驻边（共享相同 lp），验证 [MF-2]：(a) pointerdown->pointerup->click 点中悬停胶囊不误清空且打开 Edge Inspector；(b) 悬停避障偏移胶囊零坐标抖动、不重建 innerHTML
     const gwEdges = P.DM.tree.edges.filter((e) => e.toId === 'f-gw')
     if (gwEdges.length >= 2) {
@@ -651,12 +665,90 @@ export function registerVisualCanvasUxCases(cases) {
       return `sequence 切换入口链后未清空失效选中态：seqIdx=${P.S.seqIdx}, sel=${JSON.stringify(P.S.sel)}, io=${P.S.io}`
     }
 
-    // E. 高密度图（> 25 边，本仓 202 边）默认启用聚焦连线模式 S.ef = 1
+    // E. 本仓高密度架构全景（23 节点 / 202 边）：S.ef=1、默认点击严格 1 跳直连、手动追踪波及有界 BFS 树边 + Hash 兼容
     const repoOut = renderOutOfRepoArchitectureView(SKILL_ROOT, { write: false })
     const repoHtml = renderVisualViewModelHtml(repoOut.viewModel).html
+    if (!repoHtml.includes('.svg-edge.is-indirect{') || !repoHtml.includes('.pf-studio-svg.is-edges-focus .svg-edge:not(.is-active):not(.is-route):not(.is-indirect){')) {
+      return 'render-styles.mjs 缺少 .svg-edge.is-indirect 分层样式或聚焦态排除规则'
+    }
+    if (repoHtml.includes('class="pf-btn-icon is-active" id="btn-reach-mode"')) {
+      return 'SSR 渲染态 #btn-reach-mode 默认不应带 is-active'
+    }
     const repoProbe = buildInteractiveVmProbe(repoHtml, ['architecture'])
     if (repoProbe.P.S.ef !== 1 || P.S.ef !== 0) {
       return `高密度连线默认模式异常：repo(202 edges) ef=${repoProbe.P.S.ef}, small(3 edges) ef=${P.S.ef}`
+    }
+    const repoNodes = repoProbe.P.DM.tree?.nodes || []
+    const repoEdges = repoProbe.P.DM.tree?.edges || []
+    const repoArchSvg = repoProbe.byId.get('svg-architecture')
+    const repoEdgeEls = repoArchSvg._edgeEls
+    const repoReachBtn = repoProbe.byId.get('btn-reach-mode')
+    const countEdgeCls = () => ({
+      active: repoEdgeEls.filter((el) => el.classList.contains('is-active')),
+      indirect: repoEdgeEls.filter((el) => el.classList.contains('is-indirect')),
+      dim: repoEdgeEls.filter((el) => el.classList.contains('is-dim')),
+      both: repoEdgeEls.filter((el) => el.classList.contains('is-active') && el.classList.contains('is-indirect')),
+    })
+    const targetId = repoNodes.some((n) => n.id === 'dev-flow') ? 'dev-flow' : repoNodes[0]?.id
+    const targetNodeEl = repoArchSvg._nodeEls.find((g) => g.getAttribute('data-node-id') === targetId)
+    const expectedDirect = repoEdges.filter((e) => e.fromId === targetId || e.toId === targetId).length
+    if (repoProbe.P.S.re !== 0 || repoReachBtn.classList.contains('is-active') || !targetNodeEl || expectedDirect === 0) {
+      return `本仓默认状态或目标节点异常：re=${repoProbe.P.S.re}, target=${targetId}, direct=${expectedDirect}`
+    }
+    // (a) 默认点击节点：严格仅 1 跳直连边标 .is-active，0 条 .is-indirect，其余全 .is-dim
+    repoProbe.doc.dispatch('click', { target: targetNodeEl })
+    const cDef = countEdgeCls()
+    const nonDirectActive = cDef.active.filter((el) => el.getAttribute('data-from-id') !== targetId && el.getAttribute('data-to-id') !== targetId)
+    if (
+      repoProbe.P.S.re !== 0
+      || cDef.active.length !== expectedDirect
+      || nonDirectActive.length !== 0
+      || cDef.indirect.length !== 0
+      || cDef.dim.length !== repoEdgeEls.length - expectedDirect
+      || repoProbe.win.location.hash.includes('reach=1')
+    ) {
+      return `默认点击 ${targetId} 违背 1 跳直连语义：re=${repoProbe.P.S.re}, active=${cDef.active.length}/${expectedDirect}, indirect=${cDef.indirect.length}, dim=${cDef.dim.length}, total=${repoEdgeEls.length}`
+    }
+    // (b) 手动点击「追踪波及」：1 跳仍 .is-active 数量不变，多跳树边标 .is-indirect 且 <= 2*(V-1)，非树交叉边保持 .is-dim
+    repoProbe.doc.dispatch('click', { target: repoReachBtn })
+    const cReach = countEdgeCls()
+    const treeBound = 2 * (repoNodes.length - 1)
+    if (
+      repoProbe.P.S.re !== 1
+      || !repoReachBtn.classList.contains('is-active')
+      || !repoProbe.win.location.hash.includes('reach=1')
+      || cReach.active.length !== expectedDirect
+      || cReach.both.length !== 0
+      || cReach.indirect.length === 0
+      || cReach.indirect.length > treeBound
+      || cReach.active.length + cReach.indirect.length >= repoEdgeEls.length
+      || cReach.dim.length !== repoEdgeEls.length - cReach.active.length - cReach.indirect.length
+      || cReach.dim.length === 0
+    ) {
+      return `开启追踪波及后边分层或上界违例：re=${repoProbe.P.S.re}, active=${cReach.active.length}/${expectedDirect}, indirect=${cReach.indirect.length} (bound ${treeBound}), dim=${cReach.dim.length}, total=${repoEdgeEls.length}`
+    }
+    // (c) 再次点击关闭波及 + URL Hash loadHash（无 reach / reach=0 / reach=1）+ Escape 清空
+    repoProbe.doc.dispatch('click', { target: repoReachBtn })
+    const cOff = countEdgeCls()
+    if (repoProbe.P.S.re !== 0 || repoReachBtn.classList.contains('is-active') || cOff.indirect.length !== 0 || cOff.active.length !== expectedDirect) {
+      return `关闭追踪波及后未干净清除 .is-indirect：re=${repoProbe.P.S.re}, active=${cOff.active.length}, indirect=${cOff.indirect.length}`
+    }
+    repoProbe.win.location.hash = `#tab=architecture&focus=${targetId}&reach=1`
+    repoProbe.win.dispatch('hashchange', {})
+    const cHashOn = countEdgeCls()
+    if (repoProbe.P.S.re !== 1 || cHashOn.indirect.length === 0) {
+      return `loadHash(reach=1) 未恢复波及高亮：re=${repoProbe.P.S.re}, indirect=${cHashOn.indirect.length}`
+    }
+    repoProbe.win.location.hash = `#tab=architecture&focus=${targetId}`
+    repoProbe.win.dispatch('hashchange', {})
+    const cHashDefault = countEdgeCls()
+    if (repoProbe.P.S.re !== 0 || cHashDefault.indirect.length !== 0 || cHashDefault.active.length !== expectedDirect) {
+      return `loadHash(无 reach 参数) 未回落默认 1 跳直连：re=${repoProbe.P.S.re}, active=${cHashDefault.active.length}, indirect=${cHashDefault.indirect.length}`
+    }
+    repoProbe.doc.dispatch('keydown', { key: 'Escape' })
+    const cEsc = countEdgeCls()
+    if (cEsc.active.length !== 0 || cEsc.indirect.length !== 0 || cEsc.dim.length !== 0) {
+      return `Escape 取消选中后仍残留高亮状态：active=${cEsc.active.length}, indirect=${cEsc.indirect.length}, dim=${cEsc.dim.length}`
     }
     return true
   }])

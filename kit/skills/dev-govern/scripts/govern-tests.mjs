@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { isMetadataOnlyEnvFile } from '../../lib/credential-scan.mjs'
 import { readJsonSafe, readTextSafe } from '../../lib/git.mjs'
 import { resolveCommonGitDir, resolveGitDirFast } from '../../lib/git-fast.mjs'
 import { detectGitModeMarkers } from '../../lib/platform.mjs'
@@ -159,8 +160,8 @@ export function auditTests(repoRoot, files, devProfile, rawAgentsMeta, findings)
   const expandedCommands = hasRunnerConfig ? expandVerificationCommands(repoRoot, ciSteps, devProfile, discovery) : []
   const { configuredTestEntries, hasExecutableRunner } = collectConfiguredTestEntries(repoRoot, files, expandedCommands)
   const configuredSet = new Set(configuredTestEntries)
-  const codeFiles = files.filter((f) => CODE_EXT_RE.test(f.name) && !isTestOrFixtureFile(f.rel) && !configuredSet.has(f.rel))
-  const testFiles = files.filter((f) => CODE_EXT_RE.test(f.name) && TEST_FILE_RE.test(f.rel))
+  const codeFiles = files.filter((f) => !isMetadataOnlyEnvFile(f.name) && CODE_EXT_RE.test(f.name) && !isTestOrFixtureFile(f.rel) && !configuredSet.has(f.rel))
+  const testFiles = files.filter((f) => !isMetadataOnlyEnvFile(f.name) && CODE_EXT_RE.test(f.name) && TEST_FILE_RE.test(f.rel))
   const testInventory = collectTestInventory(repoRoot, files, testFiles, ciSteps, ciConfigFiles, devProfile, discovery, configuredTestEntries)
   const noCiManifestCmds = !testInventory.hasCiConfig
     ? expandVerificationCommands(repoRoot, collectNoCiManifestTestCommands(repoRoot).map((cmd) => ({ cmd })), {}, discovery)

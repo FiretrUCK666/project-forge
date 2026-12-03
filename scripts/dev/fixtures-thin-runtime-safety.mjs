@@ -15,6 +15,7 @@ import { reviewProject } from '../review.mjs'
 import { auditFilesStreaming, auditSecurity, readTextStrictInfo, walkFiles } from '../../kit/skills/dev-govern/scripts/govern-checks.mjs'
 import {
   formatSkillCliCommand, isThinRuntimeRepo, rewriteSkillCliCommandsDeep, rewriteSkillCliCommandsInText,
+  withThinRuntimeStdioRewrite,
 } from '../../kit/skills/lib/runtime-cmd.mjs'
 import { SKILL_ROOT, gitCommitFast, gitInit, gitSync, rmTree, runAbsAsync, runNode, tmpProject, trackTempDir } from './fixtures-helpers.mjs'
 
@@ -177,6 +178,50 @@ export function registerThinRuntimeSafetyCases(cases) {
         return `orientJson 含 vendored 泄漏：${briefCmd}`
       }
 
+      // 验证 withThinRuntimeStdioRewrite 嵌套调用不会二次包装 process.stdout.write 且 finally 干净恢复原写句柄
+      const realOutWrite = process.stdout.write
+      const realErrWrite = process.stderr.write
+      let outerOutWrite = null
+      let innerOutWrite = null
+      let outerErrWrite = null
+      let innerErrWrite = null
+      await withThinRuntimeStdioRewrite(thinDir, async () => {
+        outerOutWrite = process.stdout.write
+        outerErrWrite = process.stderr.write
+        await withThinRuntimeStdioRewrite(thinDir, async () => {
+          innerOutWrite = process.stdout.write
+          innerErrWrite = process.stderr.write
+        })
+      })
+      if (outerOutWrite === realOutWrite || outerErrWrite === realErrWrite) {
+        return 'withThinRuntimeStdioRewrite 未在 thin-runtime 仓包装 stdout/stderr write'
+      }
+      if (innerOutWrite !== outerOutWrite || innerErrWrite !== outerErrWrite) {
+        return 'withThinRuntimeStdioRewrite 嵌套调用发生二次包装'
+      }
+      if (process.stdout.write !== realOutWrite || process.stderr.write !== realErrWrite) {
+        return 'withThinRuntimeStdioRewrite finally 未干净恢复原 stdout/stderr write 句柄'
+      }
+      const capturedOut = []
+      const mockOutWrite = (chunk) => { capturedOut.push(String(chunk)); return true }
+      process.stdout.write = mockOutWrite
+      try {
+        await withThinRuntimeStdioRewrite(thinDir, async () => {
+          await withThinRuntimeStdioRewrite(thinDir, async () => {
+            process.stdout.write('node ".agents/skills/dev-flow/scripts/flow.mjs" next\n')
+          })
+        })
+      } finally {
+        const restoredOk = process.stdout.write === mockOutWrite
+        process.stdout.write = realOutWrite
+        if (!restoredOk) {
+          return 'withThinRuntimeStdioRewrite finally 未恢复自定义 mock write 句柄'
+        }
+      }
+      if (capturedOut.length !== 1 || !capturedOut[0].includes('pf-run.mjs" flow next') || capturedOut[0].includes('dev-flow/scripts/flow.mjs')) {
+        return `withThinRuntimeStdioRewrite 嵌套重写异常：${JSON.stringify(capturedOut)}`
+      }
+
       // 反面：vendored 仓保持原 `.agents/skills/dev-*/scripts/*.mjs` 路径，且无本地 .agents worktree 返回 false
       const eqVend = equip(vendDir, { vendor: true, noBackup: true, env })
       if (eqVend.mode !== 'vendored') return `预期 vendored 模式，实际：${eqVend.mode}`
@@ -225,7 +270,7 @@ export function registerThinRuntimeSafetyCases(cases) {
   }])
 
   // 2. dev-govern 对 .env* 仅元数据扫描（整链 CLI + node --import fs spy hook 0 次读正文）vs 普通代码文件仍检出内容密钥
-  cases.push(['[ThinRuntime-2] dev-govern 全链路 CLI 对 .env/.env.local/.env.toml/.env.js 零 openSync/readFileSync 且普通 .mjs 硬编码密钥仍检出', async () => {
+  cases.push(['[ThinRuntime-2] dev-govern 全链路 CLI 对 .env/.env.local/.env.toml/.env.js/tests/.env.test.js/docs/.env.md 零 openSync/readFileSync 且普通 .mjs 硬编码密钥仍检出', async () => {
     const fakeToken = `${'ghp'}_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}`
     const dir = tmpProject({
       'README.md': '# env-meta-test\n',
@@ -233,6 +278,8 @@ export function registerThinRuntimeSafetyCases(cases) {
       '.env.local': `API_TOKEN=${fakeToken}\n`,
       'crates/collab/.env.toml': `github_token = "${fakeToken}"\nlocal_home = "/Users/alice/private"\n`,
       '.env.js': `export const ENV_SECRET = '${fakeToken}'\n`,
+      'tests/.env.test.js': `export const TEST_ENV_SECRET = '${fakeToken}'\n`,
+      'docs/.env.md': `# Env Docs\n\nTOKEN=${fakeToken}\n`,
       '.env.example': 'API_TOKEN=replace-me\n',
       'src/leaked.mjs': `export const TOKEN = '${fakeToken}'\n`,
       'src/clean.mjs': 'export const ok = true\n',
@@ -244,15 +291,25 @@ export function registerThinRuntimeSafetyCases(cases) {
       "import fs from 'node:fs'",
       "import { syncBuiltinESMExports } from 'node:module'",
       'const logPath = process.env.PF_FS_SPY_LOG',
-      'const record = (op, target) => {',
-      "  if (!logPath || typeof target !== 'string') return",
-      "  try { origAppend(logPath, `${op}\\t${target.replace(/\\\\/g, '/')}\\n`, 'utf8') } catch {}",
-      '}',
-      'const origAppend = fs.appendFileSync.bind(fs)',
       'const origOpenSync = fs.openSync.bind(fs)',
+      'const origWriteSync = fs.writeSync.bind(fs)',
+      'const origCloseSync = fs.closeSync.bind(fs)',
       'const origReadFileSync = fs.readFileSync.bind(fs)',
       'const origPromisesOpen = fs.promises.open.bind(fs.promises)',
       'const origPromisesReadFile = fs.promises.readFile.bind(fs.promises)',
+      "const logFd = logPath ? origOpenSync(logPath, 'a') : -1",
+      "if (logFd >= 0) process.once('exit', () => { try { origCloseSync(logFd) } catch {} })",
+      'let recording = false',
+      'const record = (op, target) => {',
+      "  if (logFd < 0 || recording || typeof target !== 'string') return",
+      '  recording = true',
+      '  try {',
+      "    origWriteSync(logFd, `${op}\\t${target.replace(/\\\\/g, '/')}\\n`, null, 'utf8')",
+      '  } catch {',
+      '  } finally {',
+      '    recording = false',
+      '  }',
+      '}',
       'fs.openSync = function patchedOpenSync(p, ...rest) { record("openSync", typeof p === "string" ? p : String(p?.pathname ?? "")); return origOpenSync(p, ...rest) }',
       'fs.readFileSync = function patchedReadFileSync(p, ...rest) { record("readFileSync", typeof p === "string" ? p : String(p?.pathname ?? "")); return origReadFileSync(p, ...rest) }',
       'fs.promises.open = function patchedPromisesOpen(p, ...rest) { record("promises.open", typeof p === "string" ? p : String(p?.pathname ?? "")); return origPromisesOpen(p, ...rest) }',
@@ -263,7 +320,35 @@ export function registerThinRuntimeSafetyCases(cases) {
     try {
       gitInit(dir, { branch: 'main' })
 
-      // 1) 进程内 spy：精确断言 readInfo 对 4 个非样例 .env* 的正文读取次数为 0，对 src/leaked.mjs >= 1
+      // 0) 快回归断言：fs-spy-hook 探测普通单文件只生成正常非放大日志行（无递归写放大）
+      const singleProbeLog = join(spyDir, 'fs-single-probe.log')
+      const singleProbe = spawnSync(
+        process.execPath,
+        [
+          '--import', pathToFileURL(spyHookPath).href,
+          '--input-type=module',
+          '-e',
+          "import fs from 'node:fs'; fs.readFileSync(process.argv[1], 'utf8'); const fd = fs.openSync(process.argv[1], 'r'); fs.closeSync(fd);",
+          join(dir, 'src/clean.mjs'),
+        ],
+        {
+          cwd: dir,
+          env: { ...process.env, PF_FS_SPY_LOG: singleProbeLog },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 15000,
+        },
+      )
+      if (singleProbe.status !== 0) {
+        return `fs-spy-hook 单文件探针失败：exit=${singleProbe.status} err=${singleProbe.error?.message || singleProbe.stderr}`
+      }
+      const singleProbeLines = (existsSync(singleProbeLog) ? readFileSync(singleProbeLog, 'utf8') : '').split('\n').filter(Boolean)
+      const cleanProbeHits = singleProbeLines.filter((line) => (line.split('\t')[1] ?? '').endsWith('/src/clean.mjs'))
+      if (singleProbeLines.length < 2 || singleProbeLines.length > 6 || cleanProbeHits.length < 2 || singleProbeLines.some((line) => line.includes('fs-single-probe.log'))) {
+        return `fs-spy-hook 存在异常日志放大或漏记（共 ${singleProbeLines.length} 行）：\n${singleProbeLines.slice(0, 10).join('\n')}`
+      }
+
+      // 1) 进程内 spy：精确断言 readInfo 对非样例 .env* 的正文读取次数为 0，对 src/leaked.mjs >= 1
       const readPaths = []
       const spyReadInfo = (abs, opts) => {
         readPaths.push(String(abs).replace(/\\/g, '/'))
@@ -286,7 +371,7 @@ export function registerThinRuntimeSafetyCases(cases) {
         findings: streamFindings,
         opts: { readInfo: spyReadInfo },
       })
-      const forbiddenEnvPathRe = /\/\.env(?:\.local|\.toml|\.js)?$/
+      const forbiddenEnvPathRe = /\/\.env(?:\.(?!example$)[^/]+)?$/
       const envReads = readPaths.filter((p) => forbiddenEnvPathRe.test(p))
       if (envReads.length > 0) {
         return `govern-checks 违规读取了 .env* 正文（${envReads.length} 次）：${envReads.join(', ')}`
@@ -294,16 +379,23 @@ export function registerThinRuntimeSafetyCases(cases) {
       if (!readPaths.some((p) => p.endsWith('/src/leaked.mjs'))) {
         return '反面断言失败：spy 未观察到对普通源码 src/leaked.mjs 的正文读取'
       }
-      for (const rel of ['.env', '.env.local', 'crates/collab/.env.toml', '.env.js']) {
+      for (const [rel, expectedSeverity] of [
+        ['.env', 'critical'],
+        ['.env.local', 'critical'],
+        ['crates/collab/.env.toml', 'critical'],
+        ['.env.js', 'critical'],
+        ['tests/.env.test.js', 'info'],
+        ['docs/.env.md', 'critical'],
+      ]) {
         const hit = secFindings.find((f) => f.id === `sec.secret-file.${rel}`)
-        if (!hit || hit.severity !== 'critical' || !String(hit.detail ?? '').includes('not read')) {
+        if (!hit || hit.severity !== expectedSeverity || !String(hit.detail ?? '').includes('not read')) {
           return `未按元数据模式检出 ${rel}：${JSON.stringify(hit)}`
         }
       }
       if (secFindings.some((f) => f.id === 'sec.secret-file..env.example')) {
         return '安全样例 .env.example 被误报为凭据文件'
       }
-      if (secFindings.some((f) => /^sec\.token\.(?:\.env|crates\/collab\/\.env\.toml)/.test(f.id))) {
+      if (secFindings.some((f) => /^sec\.token\.(?:\.env|crates\/collab\/\.env\.toml|tests\/\.env\.test\.js|docs\/\.env\.md)/.test(f.id))) {
         return `不应对 .env* 触发正文级 token 扫描：${JSON.stringify(secFindings)}`
       }
       if (streamFindings.some((f) => f.category === 'hygiene' && forbiddenEnvPathRe.test(`/${String(f.file ?? '')}`))) {
@@ -313,7 +405,7 @@ export function registerThinRuntimeSafetyCases(cases) {
         return `反面断言失败：普通源码 src/leaked.mjs 硬编码密钥未被检出：${JSON.stringify(secFindings)}`
       }
 
-      // 2) 整链 CLI 实跑 + node --import fs spy hook：覆盖 static-analyzer / git.mjs / git-status-fast.mjs / govern-audit.mjs 全链路
+      // 2) 整链 CLI 实跑 + node --import fs spy hook：覆盖 static-analyzer / git.mjs / git-status-fast.mjs / govern-tests.mjs / govern-docs.mjs / govern-audit.mjs 全链路
       const govScript = join(SKILL_ROOT, 'kit/skills/dev-govern/scripts/govern-audit.mjs')
       const cli = spawnSync(
         process.execPath,
@@ -323,10 +415,11 @@ export function registerThinRuntimeSafetyCases(cases) {
           env: { ...process.env, PF_FS_SPY_LOG: spyLog, PF_NO_REAL_AUTH_PROBE: '1' },
           encoding: 'utf8',
           windowsHide: true,
+          timeout: 30000,
         },
       )
       if (cli.status !== 0 && cli.status !== 1) {
-        return `govern-audit 全链路 CLI 异常退出：exit=${cli.status} err=${cli.stderr}`
+        return `govern-audit 全链路 CLI 异常退出：exit=${cli.status} err=${cli.error?.message || cli.stderr}`
       }
       const rawLog = existsSync(spyLog) ? readFileSync(spyLog, 'utf8') : ''
       const logLines = rawLog.split('\n').filter(Boolean)
@@ -339,7 +432,7 @@ export function registerThinRuntimeSafetyCases(cases) {
       }
       const report = JSON.parse(cli.stdout)
       const allFindings = [...(report.security ?? []), ...(report.hygiene ?? []), ...(report.findings ?? [])]
-      for (const rel of ['.env', '.env.local', 'crates/collab/.env.toml', '.env.js']) {
+      for (const rel of ['.env', '.env.local', 'crates/collab/.env.toml', '.env.js', 'tests/.env.test.js', 'docs/.env.md']) {
         if (!allFindings.some((f) => f.id === `sec.secret-file.${rel}`)) {
           return `govern-audit CLI 缺少 ${rel} 元数据发现：${cli.stdout.slice(0, 500)}`
         }
@@ -348,8 +441,10 @@ export function registerThinRuntimeSafetyCases(cases) {
         return `govern-audit CLI 漏报 src/leaked.mjs 内容级密钥：${cli.stdout.slice(0, 500)}`
       }
 
-      // 3) 变更态（--changed）下修改 .env.js 与 src/leaked.mjs，再次以 fs spy hook 实证 0 次读 .env*
+      // 3) 变更态（--changed）下修改 .env.js、tests/.env.test.js、docs/.env.md 与 src/leaked.mjs，再次以 fs spy hook 实证 0 次读 .env*
       writeFileSync(join(dir, '.env.js'), `export const ENV_SECRET = '${fakeToken}_changed'\n`, 'utf8')
+      writeFileSync(join(dir, 'tests/.env.test.js'), `export const TEST_ENV_SECRET = '${fakeToken}_changed'\n`, 'utf8')
+      writeFileSync(join(dir, 'docs/.env.md'), `# Env Docs\n\nTOKEN=${fakeToken}_changed\n`, 'utf8')
       writeFileSync(join(dir, 'src/leaked.mjs'), `export const TOKEN = '${fakeToken}'\nexport const v = 2\n`, 'utf8')
       const spyLogDirty = join(spyDir, 'fs-reads-dirty.log')
       const cliDirty = spawnSync(
@@ -360,10 +455,11 @@ export function registerThinRuntimeSafetyCases(cases) {
           env: { ...process.env, PF_FS_SPY_LOG: spyLogDirty, PF_NO_REAL_AUTH_PROBE: '1' },
           encoding: 'utf8',
           windowsHide: true,
+          timeout: 30000,
         },
       )
       if (cliDirty.status !== 0 && cliDirty.status !== 1) {
-        return `govern-audit --changed CLI 异常退出：exit=${cliDirty.status} err=${cliDirty.stderr}`
+        return `govern-audit --changed CLI 异常退出：exit=${cliDirty.status} err=${cliDirty.error?.message || cliDirty.stderr}`
       }
       const dirtyLines = (existsSync(spyLogDirty) ? readFileSync(spyLogDirty, 'utf8') : '').split('\n').filter(Boolean)
       const dirtyEnvHits = dirtyLines.filter((line) => forbiddenEnvPathRe.test(line.split('\t')[1] ?? ''))

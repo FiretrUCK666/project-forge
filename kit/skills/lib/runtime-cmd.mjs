@@ -214,9 +214,13 @@ export function formatSkillCliJson(value, repoRoot, { space = 2, skipKeys = DEFA
  * 拦截子命令树内任何直写 `stdout`/`stderr` 的 vendored 路径命令行并恢复原流句柄。
  */
 export async function withThinRuntimeStdioRewrite(repoRoot, fn) {
-  if (!isThinRuntimeRepo(repoRoot) || process.stdout[STDIO_REWRITE_ACTIVE]) return await fn()
-  const origOut = process.stdout.write.bind(process.stdout)
-  const origErr = process.stderr.write.bind(process.stderr)
+  if (!isThinRuntimeRepo(repoRoot) || process.stdout.write?.[STDIO_REWRITE_ACTIVE]) return await fn()
+  const rawOut = process.stdout.write
+  const rawErr = process.stderr.write
+  const hadOwnOut = Object.prototype.hasOwnProperty.call(process.stdout, 'write')
+  const hadOwnErr = Object.prototype.hasOwnProperty.call(process.stderr, 'write')
+  const origOut = rawOut.bind(process.stdout)
+  const origErr = rawErr.bind(process.stderr)
   const wrap = (orig) => function rewrittenWrite(chunk, encoding, cb) {
     if (typeof chunk === 'string' && chunk.includes('.agents/skills/')) {
       return orig(rewriteSkillCliCommandsInText(chunk, repoRoot, { knownThin: true }), encoding, cb)
@@ -226,12 +230,15 @@ export async function withThinRuntimeStdioRewrite(repoRoot, fn) {
   const nextOut = wrap(origOut)
   const nextErr = wrap(origErr)
   nextOut[STDIO_REWRITE_ACTIVE] = true
+  nextErr[STDIO_REWRITE_ACTIVE] = true
   process.stdout.write = nextOut
   process.stderr.write = nextErr
   try {
     return await fn()
   } finally {
-    process.stdout.write = origOut
-    process.stderr.write = origErr
+    if (hadOwnOut) process.stdout.write = rawOut
+    else delete process.stdout.write
+    if (hadOwnErr) process.stderr.write = rawErr
+    else delete process.stderr.write
   }
 }

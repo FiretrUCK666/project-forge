@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "mode": "vendored",
   "runtimeVersion": "7.0.0",
-  "runtimeSha256": "8165a42a0f84a6dc5ab8fb78a7def74a9fa61b9ec0cc5e5b138c7bee3691b855",
+  "runtimeSha256": "53d8608c688d25264c53f9e16188448cbcb1db284a9915a60a80c9bdad48ad8f",
   "forgeVersion": "7.0.0",
-  "installedAt": "2026-12-03T10:53:26.675Z",
+  "installedAt": "2026-12-03T14:15:23.691Z",
   "files": {
     "dev-edit/SKILL.md": {
       "sha256": "a976ec847b41d1355a761496a2fe95da7d729ec2b5ad322554928106c019a6c5"
@@ -118,10 +118,10 @@
       "sha256": "02976c5ff27497fcfe9b9b2f8b04e6203eb5b4aa66ea3c3f3a448631405c328f"
     },
     "dev-govern/scripts/govern-docs.mjs": {
-      "sha256": "9710589e34c1ab61c509e77b5362c631d4e05c1dd1ef5e356d342d07cd305ce7"
+      "sha256": "4b9a19e1fe55abebadae4d73664b635f9b8bc827917fa6b60dd8ca335e2f7830"
     },
     "dev-govern/scripts/govern-evergreen.mjs": {
-      "sha256": "fed5baa7b8bf437ad05e0849a661b706840216479ba9d3efef6dfd35c13bacad"
+      "sha256": "cf4f63686ce5cdd82b3b4c64d9e63c507c2b7837f4aaed9f8f9904141c3c773b"
     },
     "dev-govern/scripts/govern-retro.mjs": {
       "sha256": "d16a6ac08679c7f27c7cbdf98a6d0b70b216486b3c77f6420ce07e8d63d23151"
@@ -130,7 +130,7 @@
       "sha256": "e1d287132eee8741df7beee1e9e4a00e1063d8698589f61457a918d6c587cee8"
     },
     "dev-govern/scripts/govern-tests.mjs": {
-      "sha256": "071294fae3adbb4de785c387f4dba1dad19815ebf22d60328358ec4b2052ced8"
+      "sha256": "f6ba90fee123dcc3812d77c9d3066c6f15ae72c2d595c5af34be6c25684eb0a0"
     },
     "dev-govern/scripts/release-prep-collect.mjs": {
       "sha256": "6df016f11e711054826293765126f3df5214cd6c01eb80fc2422bcc4aee390f4"
@@ -283,7 +283,7 @@
       "sha256": "b3ce179aaa1a254eaf26917fe04a2daa3f7c70386b8035fb52a0152af3cc9289"
     },
     "lib/doc-graph.mjs": {
-      "sha256": "2e208273636dc043577aa808cdb636d3e071f2e2786c2064668baa8497fd8736"
+      "sha256": "d7b159736d364374927a6b2fa5592dd634df5671b83a2173a8570564a7f14cb0"
     },
     "lib/doc-locator.mjs": {
       "sha256": "58990d4be63cecd6b1eccd275f8d623310b5810c11c593f3141ad5d4b5b6c6f1"
@@ -499,7 +499,7 @@
       "sha256": "b4836bd64fba41c92ce38ae2d3a70a3dc2bcc4267edd78fe9c118930bce720db"
     },
     "lib/runtime-cmd.mjs": {
-      "sha256": "c03c0d6683fd7dc499a5afeb6b039972e2f432dd950fb8011ee4b284daedc363"
+      "sha256": "9b0c2fa5659f9d980c020306589bd02684f778019fa373bdf619cec6e317971f"
     },
     "lib/sandbox-scope.mjs": {
       "sha256": "c248085f1d2804e18b4a74ed818a409d5fc2ddbc6ca561c246afa08e35e6160f"

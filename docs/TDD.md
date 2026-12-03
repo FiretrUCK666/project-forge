@@ -381,7 +381,7 @@ flowchart TD
 | --- | --- | --- |
 | `scripts/dev/preflight.mjs` | 预算、引用可达性、模板零残留、单源与多生态正则守卫、`arch-rules`、`KIT_SKILL_WARN_BYTES`（`14KB`/`16KB`）、并发安全、Mermaid `16/12` 与冒烟 | 提交前；退出码 `0` |
 | `scripts/dev/gap-coverage.mjs` | `survey` 缺口规则与 `review.mjs` / 参考文档配对覆盖 | 改勘察/体检后；`0` 遗漏 |
-| `scripts/dev/fixtures.mjs` | 全功能域双向断言（含多平台、并发压测、门禁运行时、`fixtures-conv-s3.mjs`、`scripts/dev/fixtures-human-confirm-gate.mjs`、`scripts/dev/fixtures-thin-runtime-safety.mjs`、`scripts/dev/fixtures-visual-ten-diagrams.mjs`、`scripts/dev/fixtures-visual-studio-ui.mjs`、`scripts/dev/fixtures-visual-geometry-scale.mjs`、`scripts/dev/fixtures-visual-canvas-ux.mjs` 等；支持 `--fixture-files`） | 改判定/流转后；`0` 失败 |
+| `scripts/dev/fixtures.mjs` | 全功能域双向断言（含多平台、并发压测、门禁运行时、`fixtures-conv-s3.mjs`、`scripts/dev/fixtures-human-confirm-gate.mjs`、`scripts/dev/fixtures-thin-runtime-safety.mjs`、`scripts/dev/fixtures-visual-ten-diagrams.mjs`、`scripts/dev/fixtures-visual-studio-ui.mjs`、`scripts/dev/fixtures-visual-geometry-scale.mjs`、`scripts/dev/fixtures-visual-canvas-ux.mjs`、`scripts/dev/fixtures-r5-parsers-truth.mjs` 等；支持 `--fixture-files`） | 改判定/流转后；`0` 失败 |
 | `scripts/dev/verify-injections.mjs` | 语义故障、历史兼容金丝雀与跨层契约三大矩阵并发复验（逐字注入棘轮 `0/0`） | 高风险与发版前；全绿 |
 | `scripts/dev/merge-gate.mjs` | 从 `.github/workflows/check.yml` 派生 13 步三阶段 DAG 实跑 | 合入前；四档互斥全过 |
 | `scripts/dev/bench.mjs` | 单位负载校准与 `--strict-budget` `1x` 上限 | 改扫描/流转后；零超时 |

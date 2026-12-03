@@ -39,6 +39,17 @@ export function extractFrontmatterIssueInt(val) {
   return urlMatch ? Number(urlMatch[1]) : NaN
 }
 
+/** 循环剥离 slug 前导 `YYMMDD-` 日期前缀（仅在剩余非空时生效），避免双重 `YYMMDD-YYMMDD-`。 */
+export function stripLeadingDocDatePrefix(slug) {
+  let cur = String(slug ?? '').trim()
+  while (/^\d{6}-/.test(cur)) {
+    const next = cur.slice(7).replace(/^-+/, '')
+    if (!next) break
+    cur = next
+  }
+  return cur
+}
+
 export function parseDocFilename(name) {
   const base = basename(String(name ?? '').trim())
   const std = DOC_STANDARD_NAME_RE.exec(base)

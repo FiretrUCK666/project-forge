@@ -315,7 +315,12 @@ export function buildStandardDocContent({
   serializeFm,
   keyOrders,
 }) {
-  const effectiveCriteria = Array.isArray(criteria) && criteria.length > 0 ? criteria : null
+  const effectiveCriteria = Array.isArray(criteria) && criteria.length > 0
+    ? criteria.map((c) => String(c ?? '').trim().replace(/^C\d+\s*[:：]\s*/i, '').trim()).filter(Boolean)
+    : null
+  const formatCriteria = (fallbackText) => (effectiveCriteria && effectiveCriteria.length > 0
+    ? effectiveCriteria.map((c, idx) => `- [ ] C${idx + 1}: ${c}`).join('\n')
+    : fallbackText)
   const customTpl = resolveRepoCustomDocTemplate(repoRoot, kind)
   const applyCustomTemplate = (rendered) => {
     if (!customTpl) return rendered
@@ -365,9 +370,7 @@ export function buildStandardDocContent({
         REUSABLE: Array.isArray(reusableModules) && reusableModules.length > 0
           ? reusableModules.map((m) => `- ${m}`).join('\n')
           : '- <需核实填写：拟复用的现成模块文件路径与导出能力>',
-        CRITERIA: effectiveCriteria
-          ? effectiveCriteria.map((c, idx) => `- [ ] C${idx + 1}: ${c}`).join('\n')
-          : '- [ ] C1: <第一条可判定的产品结果>\n- [ ] C2: <第二条>',
+        CRITERIA: formatCriteria('- [ ] C1: <第一条可判定的产品结果>\n- [ ] C2: <第二条>'),
         DOOR: doorType ?? '<two-way | one-way>',
         ROLLBACK: rollbackPath ?? '<说明如何安全撤回，不可逆改动须写明降级方案>',
       },
@@ -414,9 +417,7 @@ export function buildStandardDocContent({
         MODULES: '| `<真实文件路径，新建文件标 (new)>` | 改造 / 新增 | <受影响的模块、协议或对外契约> |',
         CONTRACT_CHANGES: '- <新增或调整的接口、参数、文件结构、退出码或状态流转>',
         SAFETY_BOUNDARIES: '- <失败时如何降级或阻断、权限校验、并发/状态持久化保护>',
-        CRITERIA: effectiveCriteria
-          ? effectiveCriteria.map((c, idx) => `- [ ] C${idx + 1}: ${c}`).join('\n')
-          : '- [ ] C1: <第一条可判定的标准>\n- [ ] C2: <第二条>',
+        CRITERIA: formatCriteria('- [ ] C1: <第一条可判定的标准>\n- [ ] C2: <第二条>'),
         NON_GOALS: nonGoalText,
         REUSABLE: reuseList,
         DOOR: doorType ?? '<two-way | one-way>',
@@ -465,9 +466,7 @@ export function buildStandardDocContent({
       DOOR: doorType ?? 'two-way',
       ROLLBACK: rollbackPath ?? '局部可逆改动，直接 git revert 或删除临时分支即可回退。',
       QUICK_CMD: quickCmd,
-      CRITERIA: effectiveCriteria
-        ? effectiveCriteria.map((c, idx) => `- [ ] C${idx + 1}: ${c}`).join('\n')
-        : '- [ ] C1: <第一条可判定的标准>\n- [ ] C2: <第二条>',
+      CRITERIA: formatCriteria('- [ ] C1: <第一条可判定的标准>\n- [ ] C2: <第二条>'),
     },
   })
   return applyCustomTemplate(injectShapeNote([fm.trimEnd(), '', body.trimEnd(), ''].join('\n')))

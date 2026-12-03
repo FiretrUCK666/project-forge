@@ -10,6 +10,7 @@ import { join, posix as pathPosix, relative } from 'node:path'
 import {
   ECOSYSTEM_MANIFEST_BY_KIND, ECOSYSTEM_MANIFEST_TABLE, classifyEcosystemByManifest,
 } from './ecosystem-registry.mjs'
+import { stripOuterYamlQuotes } from './doc-facts.mjs'
 import { DEFAULT_WALK_SKIP_DIRS, isMacOsJunkPath, posixPath, readJsonSafe, readTextSafe } from './git.mjs'
 
 export { ECOSYSTEM_MANIFEST_BY_KIND, ECOSYSTEM_MANIFEST_TABLE }
@@ -84,10 +85,8 @@ export function stripInlineYamlComment(val) {
 
 export function stripWrapQuotes(val) {
   const s = String(val ?? '').trim()
-  if ((s.startsWith('`') && s.endsWith('`')) || (s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1).trim()
-  }
-  return s
+  if (s.length >= 2 && s.startsWith('`') && s.endsWith('`')) return s.slice(1, -1).trim()
+  return stripOuterYamlQuotes(s)
 }
 
 /** 判断 package.json 测试脚本是否属于默认常驻监听的交互式命令（会挂起非交互 CI/实证）。 */

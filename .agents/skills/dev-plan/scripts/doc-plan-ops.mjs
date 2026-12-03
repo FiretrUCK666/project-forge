@@ -20,7 +20,7 @@ import { renderVerificationForReviewer, verifyDocClaims } from '../../lib/doc-ve
 import {
   DOC_FRONTMATTER_KEY_ORDER, docDateTag, docIsoDate, isApprovingStatus, parseDocFrontmatter,
   renderStandardDocTemplate, resolveRepoCustomDocTemplate, serializeDocFrontmatter,
-  slugify, syncDocsLifecycle, syncPlanDocBodyMeta, updateDocFrontmatter,
+  slugify, stripLeadingDocDatePrefix, syncDocsLifecycle, syncPlanDocBodyMeta, updateDocFrontmatter,
 } from '../../lib/docs.mjs'
 import { applyPreInitToDocContent, clarifyDoc } from '../../lib/doc-plan-clarify.mjs'
 import { summarizeTargetEntropy } from '../../lib/entropy-signals.mjs'
@@ -481,7 +481,8 @@ export async function initDoc({
 
   const planned = []
   for (const k of kindsToCreate) {
-    const fileSlug = k === 'tdd' ? safeSlug : (safeSlug.replace(new RegExp(`-${k}$`, 'i'), '') || safeSlug)
+    const cleanSlug = stripLeadingDocDatePrefix(safeSlug)
+    const fileSlug = k === 'tdd' ? cleanSlug : (cleanSlug.replace(new RegExp(`-${k}$`, 'i'), '') || cleanSlug)
     const fileName = k === 'tdd' ? 'TDD.md' : `${dateTag}-${issueNum ? `issue${issueNum}-` : ''}${fileSlug}-${k}.md`
     const relFile = `${dirMap[k]}/${fileName}`
     const absFile = join(writeRoot, relFile)

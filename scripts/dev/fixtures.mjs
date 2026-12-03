@@ -25,7 +25,7 @@ const PRIORITY_DOMAINS = [
   'human-confirm-gate', 'flow', 'flow-cleanup', 'flow-state', 'flow-parallel', 'lifecycle', 'sandbox-dual-loop', 'heterogeneous-dual-loop',
   'brownfield-coexistence', 'review-govern', 'review-empirical', 'govern', 'claims', 'flow-docs',
   'doc-rules', 'doc-shapes', 'doc-depth', 'doc-triage', 'handoff-review',
-  'equip', 'onboarding', 'docs', 'platform', 'explore', 'contracts',
+  'equip', 'onboarding', 'docs', 'platform', 'explore', 'contracts', 'r5-parsers-truth',
   'core', 'review', 'review-contracts', 'survey', 'wave-a-stability',
 ]
 const PRIORITY_INDEX = new Map(PRIORITY_DOMAINS.map((name, i) => [name, i]))

@@ -127,8 +127,8 @@ export const DOC_PLAN_COMMAND_SPEC = defineCommandSpec({
   scriptRel: 'kit/skills/dev-plan/scripts/doc-plan.mjs',
   subcommands: SUBCOMMANDS,
   booleanFlags: ['touches-contract', 'conflicts-tdd', 'doc-only', 'bugfix', 'force', 'approve', 'implemented', 'include-master-prd', 'no-prune', 'human-approved', 'worktree', 'in-place', 'multi-spec', 'handoff', 'plan-only', 'run-commands', 'reset', 'allow-open-draft', 'confirm', 'open-browser'],
-  valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'decision', 'criterion', 'drop-criterion', 'reason', 'oob-ref', 'auth-scope', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
-  multiFlags: ['findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'remove-prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
+  valueFlags: ['summary', 'files', 'paths', 'kind', 'type', 'slug', 'spec-slug', 'title', 'issue', 'task', 'spec', 'prd', 'file', 'pr', 'branch', 'owner-reason', 'status', 'done-at', 'reviewer', 'round', 'skip-critique-reason', 'by', 'question', 'criterion', 'drop-criterion', 'reason', 'oob-ref', 'auth-scope', 'milestone', 'plan-mode', 'host-mode', 'case', 'agent', 'topic', 'verdict', 'select-prototype', 'source-skill', 'pr-diff-base', 'parent-brief'],
+  multiFlags: ['decision', 'findings', 'finding', 'should-fix', 'resolved', 'rebut-accepted', 'exclude', 'anchor', 'open', 'fact', 'resolve', 'drop', 'dead-end', 'scope', 'criteria', 'depends-on', 'prototype', 'remove-prototype', 'affected-feature', 'add-feature', 'remove-feature', 'flow-delta'],
   aliases: { type: 'kind', owner: 'agent' },
   flagPresets: { 'single-session': { flag: 'host-mode', value: 'single-session', keepBoolean: true } },
   usageHint: `doc-plan.mjs <${SUBCOMMANDS.join('|')}>`,
@@ -289,19 +289,23 @@ async function main(argv) {
     }
 
     if (sub === 'clarify') {
-      if (!opts.file || (!opts.decision && !opts['drop-criterion'])) {
+      const decisions = Array.isArray(opts.decision)
+        ? opts.decision.map((d) => String(d ?? '').trim()).filter(Boolean)
+        : (opts.decision ? [String(opts.decision).trim()].filter(Boolean) : [])
+      const decisionText = decisions.join('；')
+      if (!opts.file || (decisions.length === 0 && !opts['drop-criterion'])) {
         throw new Error('clarify 需要 --file <docPath> 与 --decision "<已确认结论>"（或 --drop-criterion C<N> --reason "<原因>" --by user）')
       }
       const { root: clRoot, file: clFile } = resolveDocWorkRoot(repoRoot, mainRoot, opts.file)
       const res = clarifyDoc({
         repoRoot: clRoot, mainRoot, file: clFile, question: opts.question ?? '',
-        decision: opts.decision ?? '', by: opts.by ?? 'user', explicitBy: opts.by,
+        decision: decisionText, by: opts.by ?? 'user', explicitBy: opts.by,
         criterion: opts.criterion ?? '', dropCriterion: opts['drop-criterion'] ?? '', reason: opts.reason ?? '',
       })
       res.planSync = await safeSyncPlan({
         repoRoot: clRoot, mainRoot, gitDir: roots.gitDir,
         phase: 'clarify', file: res.file, actor: opts.by ?? 'user',
-        reason: res.droppedCriterion ? `作废 ${res.droppedCriterion.id}: ${res.droppedCriterion.reason}` : (opts.question ? `${opts.question} -> ${opts.decision}` : opts.decision),
+        reason: res.droppedCriterion ? `作废 ${res.droppedCriterion.id}: ${res.droppedCriterion.reason}` : (opts.question ? `${opts.question} -> ${decisionText}` : decisionText),
         summary: res.entry + (res.addedCriterion ? `（新增 ${res.addedCriterion.id}）` : ''),
         taskId: resolveDocTaskId(clRoot, res.file, opts.task ?? null),
         issueNumber: resolveDocIssueNumber(clRoot, res.file, opts.issue ?? null),

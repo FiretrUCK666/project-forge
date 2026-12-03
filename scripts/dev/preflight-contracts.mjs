@@ -201,20 +201,6 @@ function checkAnchors({ ROOT, rel, readText, walk, fail, note }) {
   const SECTION_PTR = /第[一二三四五六七八九十]+节/
   let sectionHits = 0
   let scannedFiles = 0
-  for (const file of scanned) {
-    if (!existsSync(file)) continue
-    const name = rel(file)
-    if (HISTORY_PATHS.some((re) => re.test(name))) continue
-    scannedFiles += 1
-    const lines = readText(file).replace(/\r\n/g, '\n').split('\n')
-    for (const [i, line] of lines.entries()) {
-      if (!SECTION_PTR.test(line)) continue
-      sectionHits += 1
-      fail(`${name} 第 ${i + 1} 行用了节号指针——重排一次就全部指错，而它不会报错；改写成「标题名」`)
-    }
-  }
-  if (sectionHits === 0) note(`指路形状：${scannedFiles} 份文件里没有节号指针，指路一律用标题名`)
-
   const headingsCache = new Map()
   const headingsOfFile = (file) => {
     if (!headingsCache.has(file)) {
@@ -232,7 +218,18 @@ function checkAnchors({ ROOT, rel, readText, walk, fail, note }) {
     if (!existsSync(file)) continue
     const name = rel(file)
     if (HISTORY_PATHS.some((re) => re.test(name))) continue
-    const text = readText(file).replace(/\r\n/g, '\n')
+    scannedFiles += 1
+    const raw = readText(file)
+    if (SECTION_PTR.test(raw)) {
+      const lines = raw.replace(/\r\n/g, '\n').split('\n')
+      for (const [i, line] of lines.entries()) {
+        if (!SECTION_PTR.test(line)) continue
+        sectionHits += 1
+        fail(`${name} 第 ${i + 1} 行用了节号指针——重排一次就全部指错，而它不会报错；改写成「标题名」`)
+      }
+    }
+    if (!raw.includes('references/')) continue
+    const text = raw.replace(/\r\n/g, '\n')
     for (const m of text.matchAll(/`(references\/[A-Za-z0-9_.-]+\.md)`\s*的?\s*「([^」]+)」/g)) {
       const [, refFile, section] = m
       const have = headingsOfFile(refFile)
@@ -246,6 +243,7 @@ function checkAnchors({ ROOT, rel, readText, walk, fail, note }) {
       }
     }
   }
+  if (sectionHits === 0) note(`指路形状：${scannedFiles} 份文件里没有节号指针，指路一律用标题名`)
   note(`指路核对：review.mjs 与正文共 ${checked} 处命名锚点都落在真实标题上`)
 }
 
@@ -613,8 +611,8 @@ function checkWorkflowLifecycleContracts({ ROOT, readText, fail, note }) {
   note(`工作流生命周期契约：根 SKILL.md 与 ${checks.length - 1} 套研发技能全量覆盖 8 阶段核心门控与双向衔接`)
 }
 
-function checkRuntimeBudget({ ROOT, fail, note }) {
-  const res = checkRuntimeBudgetContracts(ROOT)
+function checkRuntimeBudget({ ROOT, readText, fail, note }) {
+  const res = checkRuntimeBudgetContracts(ROOT, { readText })
   for (const v of res.violations) fail(v.message)
   if (res.ok) {
     note(`防耗时膨胀静态门禁：${res.scannedFixtureFiles} 份夹具 + ${res.checkedPreflightInjections} 条 preflight 注入结构合规`)

@@ -1,0 +1,555 @@
+/**
+ * visual/render-client-canvas.mjs —— 可读、可语法验真的空间画布客户端运行时构建器。
+ *
+ * 覆盖：
+ * - 10 种镜头 + Churn 热点客户端即时纯矢量 SVG 构建器（含 Sequence 入口链切换与 Lifecycle 状态机筛选）；
+ * - 60fps GPU `translate3d + scale` 缩放平移与防抖 `viewBox` 提交、触控板/滚轮自适应、Space/中键拖拽；
+ * - 节点实时拖拽 + 正交边/边标签实时重路由 + 重置布局；
+ * - 追踪波及 BFS、`R` 路径探测最短路、`L` 角色图例筛选、连线模式、只看改动与纯离线 SVG / 2x PNG 导出。
+ */
+
+import { buildClientSvgBuildersScript } from './render-svg.mjs'
+
+export function buildClientCanvasScript({
+  lazyTabIds = null,
+  hasDiff = true,
+  hasWaterfall = true,
+  hasChurn = false,
+} = {}) {
+  const svgBuildersScript = buildClientSvgBuildersScript({ lazyTabIds, hasWaterfall, hasChurn })
+  return `
+const D = document, DE = D.documentElement, W = window, M = Math, FN = Number.isFinite;
+const G = (i) => D.getElementById(i);
+const Q = (s, r) => (r || D).querySelectorAll(s);
+const Q1 = (s, r) => (r || D).querySelector(s);
+const CE = (t) => D.createElement(t);
+const A = (e, k) => (e ? e.getAttribute(k) : '');
+const SA = (e, k, v) => { if (e) e.setAttribute(k, v); };
+const RA = (e, k) => { if (e) e.removeAttribute(k); };
+const T = (e, c, b) => { if (e) b === undefined ? e.classList.toggle(c) : e.classList.toggle(c, Boolean(b)); };
+const H = (e, b) => { if (e) e.hidden = Boolean(b); };
+const ON = (i, ev, fn) => { const e = typeof i === 'string' ? G(i) : i; if (e) e.addEventListener(ev, fn); };
+const FE = (a, f) => a.forEach(f);
+const CL = (t, s) => (t && t.closest ? t.closest(s) : null);
+const CC = (e, c) => Boolean(e && e.classList.contains(c));
+const E = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fmt = (tpl, ...args) => String(tpl || '').replace(/\\{(\\d+)\\}/g, (_, k) => String(args[Number(k)] ?? ''));
+const toLines = (v) => (Array.isArray(v) ? v.filter(Boolean) : (v != null && v !== '' ? [String(v)] : []));
+const joinLines = (v) => (Array.isArray(v) ? v.join('') : String(v == null ? '' : v));
+
+const DM = G('pf-viewmodel') ? JSON.parse(G('pf-viewmodel').textContent || '{}') : {};
+const I18N = DM.i18n || {};
+const tree = DM.tree || { width: 680, height: 400, domains: [], nodes: [], edges: [] };
+const nodes = tree.nodes || [];
+const edges = tree.edges || [];
+const nodeById = new Map(), outgoing = new Map(), incoming = new Map();
+FE(nodes, (n) => { nodeById.set(n.id, n); outgoing.set(n.id, []); incoming.set(n.id, []); });
+FE(edges, (e) => { if (outgoing.has(e.fromId)) outgoing.get(e.fromId).push(e.toId); if (incoming.has(e.toId)) incoming.get(e.toId).push(e.fromId); });
+
+const AR = 'architecture', SN = '.svg-node[data-node-id]', SE2 = '.svg-edge[data-from-id]', EL2 = '.svg-edge[data-from-id],.svg-edge-lbl[data-from-id]';
+const DRAG_TABS = new Set([AR, 'workflow', 'tree', 'erd', 'class', 'lifecycle', 'dataflow']);
+const EDGE_TABS = new Set([AR, 'workflow', 'tree', 'erd', 'class', 'lifecycle', 'dataflow', 'sequence']);
+const S = {
+  v: DM.defaultTab === 'brief' && G('panel-brief') ? 'brief' : 'canvas',
+  d: AR, sel: { tab: '', id: '' }, hov: { tab: '', id: '' }, selEdge: null, hovEdge: '',
+  rf: '', io: 0, re: 1, ef: 0, od: 0, rm: 0, rs: '', rn: '', rp: [],
+  df: 'all', ff: '', bq: '', ie: false, ai: 'boundary',
+  seqIdx: 0, lcMid: '', wo: 0, wi: -1, wk: [], wkKey: '', nh: [], cm: {},
+};
+const dragOffsetsByTab = new Map(), edgesByTabNode = new Map(), bRects = new Map();
+const tDg = (t) => dragOffsetsByTab.get(t) || dragOffsetsByTab.set(t, new Map()).get(t);
+const dOf = (t) => (DM.diagrams && DM.diagrams[t]) || null;
+const cS = () => (S.sel.tab === S.d ? S.sel.id : '');
+const cH = () => (S.hov.tab === S.d ? S.hov.id : '');
+const actSvg = () => G('svg-' + S.d);
+const STG = () => G('pf-canvas-stage');
+let noClick = 0, wheelMode = 'auto', spDn = 0, ltTp = 0, rcCache = null;
+
+${svgBuildersScript}
+
+function parseVb(s) {
+  const p = String(s || '').trim().split(/\\s+/).map(Number);
+  return p.length === 4 && p.every(FN) ? { x: p[0], y: p[1], w: p[2], h: p[3] } : { x: 0, y: 0, w: 960, h: 540 };
+}
+const clamp = (v, a, b) => M.max(a, M.min(b, v));
+const redMotion = () => Boolean(W.matchMedia && W.matchMedia('(prefers-reduced-motion:reduce)').matches);
+function invRc() { rcCache = null; }
+function getRc(s) {
+  const el = STG() || (s && s.parentElement && s.parentElement.parentElement) || s;
+  if (!el) return null;
+  if (rcCache && rcCache.s === el && rcCache.r.width > 10) return rcCache.r;
+  return (rcCache = { s: el, r: el.getBoundingClientRect() }).r;
+}
+function stageMetric(r, v) {
+  const sc = M.min(M.max(1, r.width) / M.max(1, v.w), M.max(1, r.height) / M.max(1, v.h));
+  return { sc, ox: (r.width - v.w * sc) / 2, oy: (r.height - v.h * sc) / 2 };
+}
+function padVbForHud(b, s) {
+  const r = getRc(s), hud = Q1('.pf-hud-top-left'), u = hud && hud.getBoundingClientRect();
+  const rw = r ? r.width : 0, rh = r ? r.height : 0;
+  const topInset = rw > 40 && rh > 80 && u && u.height > 0 ? clamp(u.bottom - (r.top || 0) + 14, 0, rh * 0.42) : 0;
+  if (!topInset) return { ...b };
+  const ty = b.y < 0 ? 0 : b.y, cH = M.max(1, b.y + b.h - ty), aH = rh - topInset, sc = M.min(rw / M.max(1, b.w), aH / cH);
+  return { x: b.x, y: ty - (topInset + M.max(0, (aH - cH * sc) / 2)) / sc, w: b.w, h: rh / sc };
+}
+function getCam(id) {
+  const s = G('svg-' + id);
+  if (!s) return null;
+  const r0 = getRc(s), ho = Boolean(r0 && r0.width > 40 && r0.height > 80);
+  if (!S.cm[id] || (!S.cm[id].ho && ho)) {
+    const rb = parseVb(A(s, 'data-base-vb') || A(s, 'viewBox')), b = padVbForHud(rb, s);
+    S.cm[id] = { rb: { ...rb }, base: { ...b }, vb: { ...b }, cvb: { ...b }, tgt: { ...b }, ho, raf: 0, pRaf: 0, cTm: 0, iTm: 0 };
+  }
+  return S.cm[id];
+}
+function setZoomReadout(id, c) { const z = G('zoom-readout'); if (z && id === S.d) z.textContent = M.round((c.base.w / M.max(1, c.vb.w)) * 100) + '%'; }
+function commitViewBox(id) {
+  const tab = id || S.d, s = G('svg-' + tab), c = getCam(tab);
+  if (!s || !c) return;
+  clearTimeout(c.cTm); c.cTm = 0; clearTimeout(c.iTm); c.iTm = 0;
+  if (c.pRaf) { W.cancelAnimationFrame(c.pRaf); c.pRaf = 0; }
+  const v = c.vb, h = s.parentElement;
+  SA(s, 'viewBox', [v.x, v.y, v.w, v.h].map((n) => n.toFixed(1)).join(' '));
+  if (h) h.style.transform = h.style.transformOrigin = '';
+  c.cvb = { ...v }; setZoomReadout(tab, c); T(STG(), 'is-interacting', 0);
+}
+function applyPreview(id) {
+  const tab = id || S.d, s = G('svg-' + tab), c = getCam(tab);
+  if (!s || !c) return;
+  const r = getRc(s), h = s.parentElement;
+  if (!r || r.width < 10 || !h) return commitViewBox(tab);
+  const m0 = stageMetric(r, c.cvb), m1 = stageMetric(r, c.vb), k = m1.sc / M.max(1e-6, m0.sc);
+  const tx = (m1.ox - m0.ox * k) + (c.cvb.x - c.vb.x) * m1.sc;
+  const ty = (m1.oy - m0.oy * k) + (c.cvb.y - c.vb.y) * m1.sc;
+  h.style.transformOrigin = '0 0';
+  h.style.transform = 'translate3d(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px,0) scale(' + k.toFixed(5) + ')';
+  setZoomReadout(tab, c);
+}
+function schedulePreview(id) {
+  const tab = id || S.d, c = getCam(tab);
+  if (!c) return;
+  T(STG(), 'is-interacting', 1);
+  if (!c.pRaf) c.pRaf = W.requestAnimationFrame(() => { c.pRaf = 0; applyPreview(tab); });
+}
+function releaseInteract(id) {
+  const tab = id || S.d, c = getCam(tab);
+  if (!c) return;
+  clearTimeout(c.iTm); c.iTm = setTimeout(() => { c.iTm = 0; T(STG(), 'is-interacting', 0); }, 120);
+  clearTimeout(c.cTm); c.cTm = setTimeout(() => { c.cTm = 0; commitViewBox(tab); }, 360);
+}
+function stopCam(id) {
+  const c = getCam(id || S.d);
+  if (!c) return;
+  if (c.raf) W.cancelAnimationFrame(c.raf);
+  if (c.pRaf) W.cancelAnimationFrame(c.pRaf);
+  c.raf = c.pRaf = 0; clearTimeout(c.cTm); clearTimeout(c.iTm); c.tgt = { ...c.vb };
+}
+function stepAnim(id, k, step) {
+  const c = getCam(id);
+  if (!c) return;
+  const a = redMotion() ? 1 : (k || 0.28);
+  const dx = c.tgt.x - c.vb.x, dy = c.tgt.y - c.vb.y, dw = c.tgt.w - c.vb.w, dh = c.tgt.h - c.vb.h;
+  if (a >= 1 || (step || 0) > 14 || M.max(M.abs(dx), M.abs(dy), M.abs(dw), M.abs(dh)) < M.max(0.05, c.vb.w * 4e-4)) {
+    c.vb = { ...c.tgt }; c.raf = 0; commitViewBox(id); return;
+  }
+  T(STG(), 'is-interacting', 1);
+  c.vb.x += dx * a; c.vb.y += dy * a; c.vb.w += dw * a; c.vb.h += dh * a;
+  applyPreview(id); c.raf = W.requestAnimationFrame(() => stepAnim(id, k, (step || 0) + 1));
+}
+function animateTo(id, nv, k) {
+  const tab = id || S.d, c = getCam(tab);
+  if (!c) return;
+  c.tgt = { ...nv }; clearTimeout(c.cTm); clearTimeout(c.iTm);
+  if (!c.raf) { if (c.pRaf) { W.cancelAnimationFrame(c.pRaf); c.pRaf = 0; } stepAnim(tab, k, 0); }
+}
+function fitCamera(id) {
+  const tab = id || S.d, s = G('svg-' + tab), c = getCam(tab);
+  if (c) { if (s && c.rb) c.base = padVbForHud(c.rb, s); animateTo(tab, { ...c.base }, 0.32); }
+}
+function zoomBy(fac, cx, cy, inst) {
+  const s = actSvg(), c = getCam(S.d);
+  if (!s || !c) return;
+  const r = getRc(s), u = cx !== undefined ? c.vb : (c.tgt || c.vb);
+  const nw = clamp(u.w * fac, M.min(c.base.w * 0.12, 320), c.base.w * 2.4), rt = nw / M.max(1, u.w);
+  const { sc, ox, oy } = stageMetric(r, u);
+  const ax = cx !== undefined ? u.x + (cx - r.left - ox) / sc : u.x + u.w / 2;
+  const ay = cy !== undefined ? u.y + (cy - r.top - oy) / sc : u.y + u.h / 2;
+  const nx = { x: ax - (ax - u.x) * rt, y: ay - (ay - u.y) * rt, w: nw, h: u.h * rt };
+  if (inst) { stopCam(S.d); c.vb = nx; c.tgt = { ...nx }; commitViewBox(S.d); }
+  else if (cx !== undefined) { if (c.raf) { W.cancelAnimationFrame(c.raf); c.raf = 0; } c.vb = nx; c.tgt = { ...nx }; schedulePreview(S.d); releaseInteract(S.d); }
+  else animateTo(S.d, nx, 0.32);
+}
+function focusCameraOnNode(tab, nid) {
+  const d = tab || S.d, s = G('svg-' + d), c = getCam(d), r = nodeRectOf(d, nid);
+  if (!s || !c || !r) return;
+  const rc = getRc(s), asp = rc && rc.width > 40 && rc.height > 40 ? clamp(rc.width / rc.height, 0.35, 4) : 1.65;
+  const p = G('pf-inspector'), iw = p && !p.hidden && !CC(p, 'is-collapsed') && W.innerWidth > 768 ? (p.getBoundingClientRect().width + 14) : 0;
+  const rw = rc ? rc.width : 0, oi = iw > 0 && rw > iw;
+  const mw = M.max(r.w * 1.25 * (oi ? rw / M.max(120, rw - iw) : 1), r.h * 1.25 * asp, 320);
+  const tw = M.min(M.max(mw, c.base.w), M.max(mw, M.min(c.base.w * 0.72, M.max((r.w || 220) * 3.2, 680)))), th = tw / asp;
+  const sc = oi ? stageMetric(rc, { x: 0, y: 0, w: tw, h: th }).sc : 0;
+  animateTo(d, { x: r.cx - tw / 2 + (sc > 0 ? iw / (2 * M.max(1e-6, sc)) : 0), y: r.cy - th / 2, w: tw, h: th }, 0.28);
+}
+function cycleWheelMode() {
+  wheelMode = wheelMode === 'auto' ? 'zoom' : (wheelMode === 'zoom' ? 'pan' : 'auto');
+  const txt = wheelMode === 'auto' ? I18N.dockWheelAuto : (wheelMode === 'zoom' ? I18N.dockWheelZoom : I18N.dockWheelPan);
+  const lbl = G('wheel-mode-lbl'); if (lbl) lbl.textContent = txt;
+  showToast(txt);
+}
+
+function indexTabDom(tab) {
+  const s = G('svg-' + tab);
+  if (!s) return;
+  const rs = new Map(), mp = new Map(), lm = new Map();
+  const gm = (m, k) => m.get(k) || m.set(k, []).get(k);
+  FE(Q(SN, s), (g) => {
+    const id = A(g, 'data-node-id'), r = Q1('rect', g);
+    if (id && r && !rs.has(id)) {
+      const x = +A(r, 'x'), y = +A(r, 'y'), w = +A(r, 'width'), h = +A(r, 'height');
+      if ([x, y, w, h].every(FN) && w > 0 && h > 0) rs.set(id, { x, y, w, h });
+    }
+  });
+  FE(Q('.svg-edge-lbl', s), (g) => {
+    const f = A(g, 'data-from-id'), o = A(g, 'data-to-id'), r = Q1('rect', g);
+    if (f && o && r) gm(lm, f + '->' + o).push({ e: g, ox: (+A(r, 'x') || 0) + (+A(r, 'width') || 0) / 2, oy: (+A(r, 'y') || 0) + (+A(r, 'height') || 0) / 2 });
+  });
+  FE(Q(SE2, s), (e) => {
+    const f = A(e, 'data-from-id'), o = A(e, 'data-to-id'), k = f + '->' + o;
+    if (!e.dataset.od) e.dataset.od = A(e, 'd') || '';
+    const rec = { e, f, t: o, od: e.dataset.od, lb: lm.get(k) || [] };
+    gm(mp, f).push(rec);
+    if (o !== f) gm(mp, o).push(rec);
+  });
+  bRects.set(tab, rs); edgesByTabNode.set(tab, mp);
+}
+function nodeRectOf(tab, id) {
+  const off = tDg(tab).get(id) || { dx: 0, dy: 0 };
+  let b = tab === AR ? nodeById.get(id) : ((!bRects.has(tab) && indexTabDom(tab)), bRects.get(tab)?.get(id));
+  if (!b) return null;
+  return { x: b.x + off.dx, y: b.y + off.dy, w: b.w, h: b.h, cx: b.x + b.w / 2 + off.dx, cy: b.y + b.h / 2 + off.dy };
+}
+function rerouteEdge(tab, rec) {
+  const a = nodeRectOf(tab, rec.f), b = nodeRectOf(tab, rec.t);
+  if (!a || !b) return;
+  const dx = b.cx - a.cx, dy = b.cy - a.cy, z = M.abs(dx) >= M.abs(dy);
+  const P = (x, y) => M.round(x) + ' ' + M.round(y);
+  const x1 = z ? (dx >= 0 ? a.x + a.w : a.x) : a.cx, y1 = z ? a.cy : (dy >= 0 ? a.y + a.h : a.y);
+  const x2 = z ? (dx >= 0 ? b.x : b.x + b.w) : b.cx, y2 = z ? b.cy : (dy >= 0 ? b.y : b.y + b.h);
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+  SA(rec.e, 'd', z ? 'M' + P(x1, y1) + 'L' + P(mx, y1) + 'L' + P(mx, y2) + 'L' + P(x2, y2) : 'M' + P(x1, y1) + 'L' + P(x1, my) + 'L' + P(x2, my) + 'L' + P(x2, y2));
+  FE(rec.lb, (l) => SA(l.e, 'transform', 'translate(' + (M.round(mx) - l.ox).toFixed(1) + ',' + (M.round(my) - l.oy).toFixed(1) + ')'));
+}
+function rerouteNode(tab, id) {
+  if (!edgesByTabNode.has(tab)) indexTabDom(tab);
+  const m = edgesByTabNode.get(tab);
+  if (m && m.has(id)) FE(m.get(id), (rec) => rerouteEdge(tab, rec));
+}
+function resetLayout(tab) {
+  const t = tab || S.d, s = G('svg-' + t);
+  if (!s) return;
+  tDg(t).clear();
+  FE(Q(SN, s), (g) => RA(g, 'transform'));
+  const m = edgesByTabNode.get(t);
+  if (m) {
+    const done = new Set();
+    m.forEach((list) => FE(list, (rec) => {
+      if (done.has(rec.e)) return;
+      done.add(rec.e); SA(rec.e, 'd', rec.od);
+      FE(rec.lb, (b) => RA(b.e, 'transform'));
+    }));
+  }
+  H(G('btn-reset-layout'), 1); syncHighlight(); showToast(I18N.toastLayoutReset);
+}
+
+function bindStageGestures(st) {
+  if (!st) return null;
+  let pan = { a: 0 }, drg = { a: 0 };
+  const rstSpace = () => { spDn = 0; T(st, 'is-space-pan', 0); };
+  const applyDrag = (d) => { SA(d.g, 'transform', 'translate(' + d.dx.toFixed(1) + ',' + d.dy.toFixed(1) + ')'); tDg(d.t).set(d.i, { dx: d.dx, dy: d.dy }); rerouteNode(d.t, d.i); };
+  ON(W, 'blur', rstSpace);
+  ON(D, 'keyup', (e) => { if (e.code === 'Space') rstSpace(); });
+  st.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const s = actSvg(), c = getCam(S.d);
+    if (!s || !c) return;
+    const now = Date.now(), r = getRc(s), dm = e.deltaMode === 1 ? 18 : (e.deltaMode === 2 ? (r.height || 600) : 1);
+    const dx = e.deltaX * dm, dy = e.deltaY * dm;
+    if (e.ctrlKey || e.metaKey) return zoomBy(M.exp(clamp(dy, -120, 120) * 0.0028), e.clientX, e.clientY, 0);
+    const isTrackpad = dx !== 0 || (e.deltaMode === 0 && (M.abs(e.deltaY) < 48 || !Number.isInteger(e.deltaY) || (now - ltTp < 260)));
+    if (wheelMode === 'pan' || (wheelMode === 'auto' && isTrackpad)) {
+      ltTp = now; if (c.raf) { W.cancelAnimationFrame(c.raf); c.raf = 0; }
+      const { sc } = stageMetric(r, c.vb);
+      c.vb.x += dx / sc; c.vb.y += dy / sc; c.tgt = { ...c.vb };
+      schedulePreview(S.d); releaseInteract(S.d); return;
+    }
+    zoomBy(M.exp(clamp(dy, -120, 120) * 0.0028), e.clientX, e.clientY, 0);
+  }, { passive: false });
+  ON(st, 'pointerdown', (e) => {
+    const forcePan = e.button === 1 || spDn;
+    if (!forcePan && e.button !== 0) return;
+    if (forcePan) e.preventDefault();
+    stopCam(S.d);
+    const s = actSvg(); if (!s) return;
+    const rc = getRc(s), ne = !forcePan ? CL(e.target, SN) : null;
+    if (ne) {
+      const tab = S.d, id = A(ne, 'data-node-id');
+      if (id && DRAG_TABS.has(tab)) {
+        const o = tDg(tab).get(id) || { dx: 0, dy: 0 };
+        drg = { a: 1, t: tab, i: id, g: ne, x: e.clientX, y: e.clientY, x0: o.dx, y0: o.dy, dx: o.dx, dy: o.dy, m: 0, r: 0, rc };
+        T(ne, 'is-dragging', 1);
+      }
+      return;
+    }
+    const c = getCam(S.d);
+    if (c) { pan = { a: 1, m: 0, x: e.clientX, y: e.clientY, v: { ...c.vb }, rc }; T(st, 'is-grabbing', 1); }
+  });
+  ON(st, 'dblclick', (e) => { const id = A(CL(e.target, SN), 'data-node-id'); if (id) selectNode(S.d, id, { focus: true }); });
+  ON(st, 'pointerover', (e) => {
+    if (drg.a || pan.a || CC(st, 'is-interacting')) return;
+    const id = A(CL(e.target, SN), 'data-node-id');
+    if (id && (S.hov.tab !== S.d || S.hov.id !== id)) { S.hov = { tab: S.d, id }; return syncHighlight(); }
+    const eg = CL(e.target, EL2);
+    if (eg) { const ek = A(eg, 'data-from-id') + '->' + A(eg, 'data-to-id'); if (S.hovEdge !== ek) { S.hovEdge = ek; syncHighlight(); } }
+  });
+  ON(st, 'pointerout', (e) => {
+    if (CC(st, 'is-interacting')) return;
+    const nx = A(CL(e.relatedTarget, SN), 'data-node-id');
+    if (cH() && nx !== cH()) { S.hov = nx ? { tab: S.d, id: nx } : { tab: '', id: '' }; syncHighlight(); }
+    const eg = CL(e.relatedTarget, EL2), ek = eg ? A(eg, 'data-from-id') + '->' + A(eg, 'data-to-id') : '';
+    if (S.hovEdge && ek !== S.hovEdge) { S.hovEdge = ek; syncHighlight(); }
+  });
+  ON(W, 'pointermove', (e) => {
+    if (drg.a) {
+      const c = getCam(drg.t); if (!c || !drg.rc) return;
+      const dx = e.clientX - drg.x, dy = e.clientY - drg.y;
+      drg.m = M.max(drg.m, M.hypot(dx, dy)); if (drg.m <= 4) return;
+      T(st, 'is-grabbing', 1); T(st, 'is-interacting', 1);
+      const { sc } = stageMetric(drg.rc, c.vb);
+      drg.dx = drg.x0 + dx / sc; drg.dy = drg.y0 + dy / sc;
+      if (!drg.r) drg.r = W.requestAnimationFrame(() => { drg.r = 0; if (drg.g) applyDrag(drg); });
+      return;
+    }
+    if (!pan.a || !pan.rc) return;
+    const c = getCam(S.d); if (!c) return;
+    const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+    pan.m = M.max(pan.m, M.hypot(dx, dy));
+    const { sc } = stageMetric(pan.rc, pan.v);
+    c.vb.x = pan.v.x - dx / sc; c.vb.y = pan.v.y - dy / sc; c.tgt = { ...c.vb }; schedulePreview(S.d);
+  });
+  const endPtr = () => {
+    if (drg.a) {
+      const mv = drg.m, g = drg.g;
+      if (drg.r) { W.cancelAnimationFrame(drg.r); drg.r = 0; }
+      if (mv > 5 && g) { applyDrag(drg); H(G('btn-reset-layout'), 0); noClick = 1; setTimeout(() => { noClick = 0; }, 0); }
+      T(g, 'is-dragging', 0); T(st, 'is-grabbing', 0); T(st, 'is-interacting', 0); drg = { a: 0 }; return;
+    }
+    if (!pan.a) return;
+    const tap = pan.m <= 5; pan = { a: 0 }; T(st, 'is-grabbing', 0); T(st, 'is-interacting', 0);
+    if (tap && (cS() || S.selEdge || S.io)) clearSelection();
+  };
+  ON(W, 'pointerup', endPtr); ON(W, 'pointercancel', endPtr);
+  return { setSpaceDown: (on) => { spDn = on ? 1 : 0; T(st, 'is-space-pan', spDn); } };
+}
+
+function computeReach(id) {
+  const up = new Set(), dn = new Set();
+  if (!id || !nodeById.has(id)) return { upstream: up, downstream: dn };
+  const walk = (adj, out) => {
+    const q = [id];
+    while (q.length) { const c = q.shift(); for (const x of adj.get(c) || []) if (!out.has(x) && x !== id) { out.add(x); q.push(x); } }
+  };
+  walk(incoming, up); walk(outgoing, dn);
+  return { upstream: up, downstream: dn };
+}
+function findShortestRoute(from, to) {
+  if (!from || !to || from === to) return [];
+  const bfs = (dir) => {
+    const q = [[from]], seen = new Set([from]);
+    while (q.length) {
+      const path = q.shift(), last = path[path.length - 1];
+      if (last === to) return path;
+      const nb = dir === 'out' ? (outgoing.get(last) || []) : (dir === 'in' ? (incoming.get(last) || []) : [].concat(outgoing.get(last) || [], incoming.get(last) || []));
+      for (const n of nb) if (!seen.has(n)) { seen.add(n); q.push(path.concat(n)); }
+    }
+    return [];
+  };
+  const r1 = bfs('out'); if (r1.length) return r1;
+  const r2 = bfs('in'); return r2.length ? r2 : bfs('both');
+}
+
+function renderSubLensBar(tab) {
+  const bar = G('pf-hud-subbar');
+  if (!bar) return;
+  const d = dOf(tab);
+  if (tab === 'sequence' && d && Array.isArray(d.chains) && d.chains.length > 1) {
+    bar.innerHTML = '<span class="pf-filter-lbl">' + E(I18N.seqChainLbl) + '</span>' + d.chains.map((ch, idx) => '<button type="button" class="pf-sub-pill' + (idx === S.seqIdx ? ' is-active' : '') + '" data-seq-chain="' + idx + '">' + E(ch.l || ch.id) + '</button>').join('');
+    H(bar, 0); return;
+  }
+  if (tab === 'lifecycle' && d && Array.isArray(d.machines) && d.machines.length > 1) {
+    bar.innerHTML = '<span class="pf-filter-lbl">' + E(I18N.lcMachineLbl) + '</span><button type="button" class="pf-sub-pill' + (!S.lcMid ? ' is-active' : '') + '" data-lc-machine="">' + E(I18N.lcAllMachines) + '</button>'
+      + d.machines.map((m) => '<button type="button" class="pf-sub-pill' + (S.lcMid === m.id ? ' is-active' : '') + '" data-lc-machine="' + E(m.id) + '">' + E(m.n) + '</button>').join('');
+    H(bar, 0); return;
+  }
+  bar.innerHTML = ''; H(bar, 1);
+}
+
+function mountCanvasTab(tab, forceRebuild) {
+  const host = Q1('[data-svg-host="' + tab + '"]');
+  if (!host) return;
+  if (forceRebuild || !Q1('svg', host)) {
+    const svgHtml = buildDiagramSvg(tab, DM);
+    if (svgHtml) host.innerHTML = svgHtml;
+    delete S.cm[tab]; edgesByTabNode.delete(tab); bRects.delete(tab);
+  }
+  FE(Q('[data-svg-host]'), (el) => H(el, A(el, 'data-svg-host') !== tab));
+  renderSubLensBar(tab); invRc();
+  if (!edgesByTabNode.has(tab)) indexTabDom(tab);
+  getCam(tab); commitViewBox(tab);
+}
+
+function renderRoleLegend() {
+  const g = G('pf-role-legend'), s = actSvg();
+  if (!g || !s) return;
+  const ct = new Map();
+  FE(Q(SN, s), (n) => { const r = A(n, 'data-role'); if (r) ct.set(r, (ct.get(r) || 0) + 1); });
+  const ls = Q1('.pf-role-list', g), fb = G('btn-legend-fold');
+  if (!ls) return;
+  if (!ct.size) return H(g, 1);
+  H(g, 0);
+  const lm = new Map((tree.roleLegend || []).map((r) => [r.id, r]));
+  const ov = (I18N.diagRoleLabels && I18N.diagRoleLabels[S.d]) || {};
+  const labelOf = (id) => ov[id] || lm.get(id)?.label || (I18N.roles && I18N.roles[id]) || id;
+  if (fb) {
+    const hf = Boolean(S.rf && ct.has(S.rf));
+    fb.innerHTML = hf ? E(I18N.legendLabel) + ': ' + E(labelOf(S.rf)) + ' <span data-clear-rf="1">x</span>' : E(I18N.legendLabel) + ' (' + ct.size + ')';
+    T(g, 'has-filter', hf);
+  }
+  ls.innerHTML = [...ct.entries()].map(([id, cnt]) => '<button type="button" class="pf-role-chip' + (S.rf === id ? ' is-active' : '') + '" data-role-filter="' + E(id) + '" data-role="' + E(id) + '"><svg class="pf-ico" viewBox="0 0 16 16"><use href="#pf-ico-' + E(lm.get(id)?.icon || id) + '"/></svg><span>' + E(labelOf(id)) + '</span><strong>' + cnt + '</strong></button>').join('');
+}
+
+function syncDockCapabilities() {
+  const tab = S.d, ia = tab === AR, s = actSvg();
+  H(G('btn-reach-mode'), !ia); H(G('btn-route-mode'), !ia); H(G('btn-edge-mode'), !EDGE_TABS.has(tab));
+  ${hasDiff ? "const bO = G('btn-only-diff'); H(bO, !DM.hasActiveDiff || !CC(s, 'has-diff')); T(bO, 'is-active', S.od);" : ''}
+  H(G('btn-reset-layout'), !DRAG_TABS.has(tab) || !tDg(tab).size);
+  const z = G('btn-zoom-selected'); if (z) z.disabled = !cS();
+  T(G('btn-reach-mode'), 'is-active', S.re);
+  T(G('btn-route-mode'), 'is-active', S.rm);
+  T(G('btn-edge-mode'), 'is-active', S.ef);
+  const elbl = G('edge-mode-lbl'); if (elbl) elbl.textContent = S.ef ? I18N.dockEdgesFocus : I18N.dockEdgesStd;
+  renderRoleLegend();
+}
+
+function syncHighlight() {
+  const s = actSvg(); if (!s) return;
+  T(s, 'is-edges-focus', EDGE_TABS.has(S.d) && S.ef);
+  const st = G('route-status-text'), sid = cS(), hid = cH();
+  const ek = S.hovEdge || (S.selEdge && S.selEdge.tab === S.d ? S.selEdge.f + '->' + S.selEdge.t : '');
+  const ep = ek ? ek.split('->') : [], hl = hid || sid;
+  if (S.d !== AR) {
+    const nb = new Set(ep), rm = new Map();
+    let info = '';
+    FE(Q(SN, s), (g) => { rm.set(A(g, 'data-node-id'), A(g, 'data-role') || 'core'); });
+    FE(Q(SE2, s), (p) => {
+      const f = A(p, 'data-from-id'), t = A(p, 'data-to-id');
+      const h = (ek && f + '->' + t === ek) || (hl && (f === hl || t === hl));
+      const rfDim = S.rf && rm.get(f) !== S.rf && rm.get(t) !== S.rf;
+      if (h) { nb.add(f); nb.add(t); }
+      T(p, 'is-active', h); T(p, 'is-dim', rfDim || ((hl || ek) && !h));
+    });
+    FE(Q(SN, s), (g) => {
+      const i = A(g, 'data-node-id'), isS = i === sid, isH = i === hid, rfDim = S.rf && (A(g, 'data-role') || 'core') !== S.rf;
+      if (i === hl) info = (A(g, 'data-diag-title') || i) + (A(g, 'data-diag-meta') ? ' · ' + A(g, 'data-diag-meta') : '');
+      T(g, 'is-selected', isS); T(g, 'is-hover', isH); T(g, 'is-upstream', !isS && !isH && nb.has(i));
+      T(g, 'is-dim', rfDim || ((hl || ek) && !isS && !isH && !nb.has(i)));
+    });
+    if (st) {
+      const d = dOf(S.d), sum = !info && !ek && d && d.sum ? d.sum : '';
+      st.textContent = info ? (hid ? I18N.statusPreview : I18N.statusFocus) + info : (sum || I18N.statusIdleSimple);
+    }
+    return;
+  }
+  const tr = hid || (S.re && sid), rc = tr && hl ? computeReach(hl) : { upstream: new Set(), downstream: new Set() };
+  const rs = new Set(S.rp), rp = new Set();
+  for (let i = 0; i < S.rp.length - 1; i += 1) { rp.add(S.rp[i] + '->' + S.rp[i + 1]); rp.add(S.rp[i + 1] + '->' + S.rp[i]); }
+  const has = rs.size > 0 || (tr && hl) || Boolean(ek);
+  FE(Q(SN, s), (g) => {
+    const i = A(g, 'data-node-id'), n = nodeById.get(i), isS = i === sid, isH = i === hid, isR = rs.has(i);
+    const isU = rc.upstream.has(i) || ep[0] === i, isD = rc.downstream.has(i) || ep[1] === i;
+    const rfDim = S.rf && n && (n.role || 'core') !== S.rf;
+    const odDim = S.od && n && n.diffState === 'context';
+    T(g, 'is-selected', isS); T(g, 'is-hover', isH); T(g, 'is-route', isR);
+    T(g, 'is-upstream', !isR && isU); T(g, 'is-downstream', !isR && isD);
+    T(g, 'is-dim', rfDim || odDim || (has && !isS && !isH && !isR && !isU && !isD));
+  });
+  FE(Q(SE2, s), (p) => {
+    const f = A(p, 'data-from-id'), t = A(p, 'data-to-id'), k = f + '->' + t, isR = rp.has(k);
+    const isA = !rs.size && ((ek && k === ek) || (tr && hl && ((f === hl && rc.downstream.has(t)) || (t === hl && rc.upstream.has(f)) || (rc.upstream.has(f) && rc.upstream.has(t)) || (rc.downstream.has(f) && rc.downstream.has(t)))));
+    const fn = nodeById.get(f), tn = nodeById.get(t), rfDim = S.rf && fn && tn && (fn.role || 'core') !== S.rf && (tn.role || 'core') !== S.rf;
+    T(p, 'is-route', isR); T(p, 'is-active', !isR && isA); T(p, 'is-dim', rfDim || (has && !isR && !isA));
+  });
+  FE(Q('.svg-edge-lbl', s), (g) => {
+    const f = A(g, 'data-from-id'), t = A(g, 'data-to-id'), h = ek && f + '->' + t === ek;
+    T(g, 'is-active', h); T(g, 'is-dim', has && !h && !(hl && (f === hl || t === hl)));
+  });
+  if (!st) return;
+  if (S.rm) {
+    st.textContent = !S.rs ? I18N.statusRoutePickStart : (!S.rn ? fmt(I18N.statusRoutePickEnd, S.rs) : (S.rp.length ? fmt(I18N.statusRouteFound, S.rp.length - 1, S.rp.join('->')) : I18N.statusRouteNone));
+  } else if (ek) {
+    const eo = edges.find((e) => e.fromId + '->' + e.toId === ek);
+    st.textContent = I18N.statusEdge + ek + (eo && eo.l ? ' · ' + eo.l : '');
+  } else if (hl && nodeById.has(hl)) {
+    st.textContent = (hid ? I18N.statusPreview : I18N.statusFocus) + nodeById.get(hl).title + ' (' + I18N.inShort + ' ' + rc.upstream.size + ' · ' + I18N.outShort + ' ' + rc.downstream.size + ')';
+  } else {
+    st.textContent = I18N.statusIdle;
+  }
+}
+
+function buildStandaloneSvgMarkup() {
+  commitViewBox(S.d);
+  const s = actSvg(); if (!s) return '';
+  const cs = getComputedStyle(DE), c = s.cloneNode(true), v = parseVb(A(c, 'viewBox'));
+  const ns = (t) => D.createElementNS('http://www.w3.org/2000/svg', t);
+  const bg = ns('rect'), st = ns('style'), sd = Q1('#pf-svg-defs>defs');
+  SA(c, 'xmlns', 'http://www.w3.org/2000/svg');
+  SA(bg, 'x', v.x); SA(bg, 'y', v.y); SA(bg, 'width', v.w); SA(bg, 'height', v.h);
+  SA(bg, 'fill', cs.getPropertyValue('--pf-bg').trim() || '#EAF0F6');
+  c.prepend(st, bg); if (sd) c.insertBefore(sd.cloneNode(true), bg);
+  st.textContent = ':root{' + [...cs].filter((k) => k.startsWith('--')).map((k) => k + ':' + cs.getPropertyValue(k).trim()).join(';') + '}\\n' + ((Q1('style') || {}).textContent || '');
+  return c.outerHTML;
+}
+function downloadBlob(blob, fileName, msg) {
+  const u = URL.createObjectURL(blob), a = CE('a');
+  a.href = u; a.download = fileName; D.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+  showToast(msg);
+}
+function exportSvg() {
+  const raw = buildStandaloneSvgMarkup();
+  if (!raw) return showToast(I18N.toastNeedCanvas);
+  downloadBlob(new Blob([raw], { type: 'image/svg+xml;charset=utf-8' }), (DM.repoName || 'studio') + '-' + S.d + '.svg', I18N.toastExportSvg);
+}
+function exportPng() {
+  const s = actSvg(), raw = buildStandaloneSvgMarkup();
+  if (!s || !raw) return showToast(I18N.toastNeedCanvas);
+  const onErr = (u) => { if (u) URL.revokeObjectURL(u); showToast(I18N.toastPngFallback); };
+  try {
+    const v = parseVb(A(s, 'viewBox')), w = M.min(4096, M.max(800, M.round(v.w * 2))), h = M.min(4096, M.max(500, M.round(v.h * 2)));
+    const im = new Image(), u = URL.createObjectURL(new Blob([raw], { type: 'image/svg+xml;charset=utf-8' }));
+    im.onload = () => {
+      try {
+        const cv = CE('canvas'); cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = getComputedStyle(DE).getPropertyValue('--pf-bg').trim() || '#EAF0F6';
+        ctx.fillRect(0, 0, w, h); ctx.drawImage(im, 0, 0, w, h);
+        cv.toBlob((blob) => { URL.revokeObjectURL(u); blob ? downloadBlob(blob, (DM.repoName || 'studio') + '-' + S.d + '-2x.png', I18N.toastExportPng) : onErr(); });
+      } catch { onErr(u); }
+    };
+    im.onerror = () => onErr(u);
+    im.src = u;
+  } catch { onErr(); }
+}
+const camCtrl = bindStageGestures(STG());
+ON(W, 'resize', () => { invRc(); if (S.cm[S.d]) applyPreview(S.d); });
+`
+}

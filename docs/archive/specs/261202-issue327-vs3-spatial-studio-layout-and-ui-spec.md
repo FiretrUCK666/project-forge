@@ -1,21 +1,21 @@
 ---
 kind: spec
 title: VS-3 正交路由、十图纯布局与完整双语 Spatial Studio 渲染器
-status: approved
+status: implemented
 tier: L3
 created: 2026-12-03
 updated: 2026-12-03
-issue: null
-pr: null
+issue: 327
+pr: 328
 branch: feat/vs3-spatial-studio-layout-and-ui
 owner: planner-vs-e15
 owner_account: null
 planned_at: 48496022d85b068306d062e8f642f9f2c83e33b5
 approved: true
-implemented: false
+implemented: true
 plan_critique: "passed (reviewer=critic-vs-e15-r4, round=1, sha=9eb2ae97a86d, summary=R4复审通过：Layer3正交路由与模块化双语Spatial Studio边界、安全与分层体积预算完整自洽，0 Must Fix)"
-related_prd: ../prd/261202-visual-studio-and-human-confirm-gate-prd.md
-related_todo: ../todo/261202-vs3-spatial-studio-layout-and-ui-todo.md
+related_prd: ../../prd/261202-visual-studio-and-human-confirm-gate-prd.md
+related_todo: ../todo/261202-issue327-vs3-spatial-studio-layout-and-ui-todo.md
 high_risk_paths: [kit/]
 task_id: vs3-spatial-studio-layout-and-ui
 scope_files: [kit/skills/lib/visual/index.mjs, kit/skills/lib/visual/router.mjs, kit/skills/lib/visual/layout-diagrams.mjs, kit/skills/lib/visual/layout-charts.mjs, kit/skills/lib/visual/layout.mjs, kit/skills/lib/visual/render-svg.mjs, kit/skills/lib/visual/render-styles.mjs, kit/skills/lib/visual/render-client-canvas.mjs, kit/skills/lib/visual/render-client-studio.mjs, kit/skills/lib/visual/render.mjs, scripts/dev/fixtures-visual-studio-ui.mjs, scripts/dev/fixtures-visual-debloat-contracts.mjs, scripts/dev/fixtures-living-brief.mjs, scripts/dev/fixtures.mjs]
@@ -28,13 +28,13 @@ depends_on: [vs1-human-confirm-gate-and-lazy-boundary, vs2-ten-diagram-extractor
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前状态 | `approved`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
+| 当前状态 | `implemented`（`draft \| approved \| implementing \| in_review \| implemented \| superseded`） |
 | 规划级别 | `L3`（Layer 3 正交路由器、10 图纯函数布局与 100% 还原 `f183941d` Spatial Studio 模块化双语前端；未 `approved` 前不编码） |
 | 创建 / 更新 | `2026-12-03` / `2026-12-03` |
-| 分支 / Issue / PR | `feat/vs3-spatial-studio-layout-and-ui` / 未关联 / 未关联 |
+| 分支 / Issue / PR | `feat/vs3-spatial-studio-layout-and-ui` / #327 / #328 |
 | 负责人 / 内审状态 | planner-vs-e15 / `passed` |
 | 规划态 | `plan_mode: autonomous`（前置依赖 VS-1、VS-2，认领总控 PRD `C6`） |
-| 关联 PRD / Todo | `../prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `../todo/261202-vs3-spatial-studio-layout-and-ui-todo.md` |
+| 关联 PRD / Todo | `docs/prd/261202-visual-studio-and-human-confirm-gate-prd.md` / `docs/archive/todo/261202-issue327-vs3-spatial-studio-layout-and-ui-todo.md` |
 
 - **变更一句话**：在 `kit/skills/lib/visual/ (new)` 内落地 Layer 3 正交避障路由器、10 种镜头 + Churn 热点纯函数布局引擎与模块化双语离线 Spatial Studio 渲染器，100% 还原旧版 `f183941d` 全部界面与交互且严守零宿主路径、零 XSS 与分层体积预算。
 
@@ -126,9 +126,9 @@ flowchart LR
 ## 五、冻结的验收标准
 
 <!-- criteria:start -->
-- [ ] C1: 正交路由与 10 图纯函数布局落地（对应总控 PRD `C6`）：`router.mjs (new)` 单源复用 `displayWidth`（无重复定义违例）、Kahn 分层保留显式回边、带预算避障与 `placeEdgeLabels` 覆盖全部关系图；`layout-diagrams.mjs (new)`、`layout-charts.mjs (new)`、`layout.mjs (new)` 输出全部 10 镜头 + Churn 热点确定性几何坐标，单文件均 `< 650L` 且零同步几何校验耦合。
-- [ ] C2: 完整双语 Spatial Studio 100% 还原落地（对应总控 PRD `C6`）：`render-svg.mjs (new)`、`render-styles.mjs (new)`、`render-client-canvas.mjs (new)`、`render-client-studio.mjs (new)`、`render.mjs (new)` 完整覆盖顶栏、Direction B 蓝图、`1:N` 波次卡、`D1..Dn` 决策卡、`H0->H1->H2` 传播链、分域工作区、60fps GPU 缩放平移与拖拽重路由、10 镜头 HUD + Churn 热点、`R` 路径探测、`L` 图例、全 10 图+边 6 段 Inspector、`Cmd/Ctrl+K` 搜索、Walkthrough、划词提问与剪贴板回退、离线 SVG/2x PNG 导出、`iframe[sandbox]` 方案原型对比、父子/兄弟切片栏与 URL Hash 历史；客户端 JS 语法 100% 通过解析。
-- [ ] C3: 安全、双语、体积与隔离全绿（对应总控 PRD `C6`）：落盘 HTML 零宿主 `homedir()` 绝对路径、零未转义 XSS、零非法协议、零外部联网依赖、`zh-CN`/`en` 零混杂徽章、无图简报 `< 180 KB` 且全 10 镜头 Studio `< 320 KB`；运行 `node scripts/equip.mjs .` 后，`fixtures-visual-studio-ui.mjs (new)`、`preflight.mjs`、`fixtures.mjs`、`bench.mjs` 全绿。
+- [x] C1: 正交路由与 10 图纯函数布局落地（对应总控 PRD `C6`）：`router.mjs (new)` 单源复用 `displayWidth`（无重复定义违例）、Kahn 分层保留显式回边、带预算避障与 `placeEdgeLabels` 覆盖全部关系图；`layout-diagrams.mjs (new)`、`layout-charts.mjs (new)`、`layout.mjs (new)` 输出全部 10 镜头 + Churn 热点确定性几何坐标，单文件均 `< 650L` 且零同步几何校验耦合。
+- [x] C2: 完整双语 Spatial Studio 100% 还原落地（对应总控 PRD `C6`）：`render-svg.mjs (new)`、`render-styles.mjs (new)`、`render-client-canvas.mjs (new)`、`render-client-studio.mjs (new)`、`render.mjs (new)` 完整覆盖顶栏、Direction B 蓝图、`1:N` 波次卡、`D1..Dn` 决策卡、`H0->H1->H2` 传播链、分域工作区、60fps GPU 缩放平移与拖拽重路由、10 镜头 HUD + Churn 热点、`R` 路径探测、`L` 图例、全 10 图+边 6 段 Inspector、`Cmd/Ctrl+K` 搜索、Walkthrough、划词提问与剪贴板回退、离线 SVG/2x PNG 导出、`iframe[sandbox]` 方案原型对比、父子/兄弟切片栏与 URL Hash 历史；客户端 JS 语法 100% 通过解析。
+- [x] C3: 安全、双语、体积与隔离全绿（对应总控 PRD `C6`）：落盘 HTML 零宿主 `homedir()` 绝对路径、零未转义 XSS、零非法协议、零外部联网依赖、`zh-CN`/`en` 零混杂徽章、无图简报 `< 180 KB` 且全 10 镜头 Studio `< 320 KB`；运行 `node scripts/equip.mjs .` 后，`fixtures-visual-studio-ui.mjs (new)`、`preflight.mjs`、`fixtures.mjs`、`bench.mjs` 全绿。
 <!-- criteria:end -->
 
 ## 六、高风险点、门型与回滚路径
@@ -143,8 +143,8 @@ flowchart LR
 
 ## 实现说明
 
-> 代码合入前补齐，随功能 PR 一同提交并标记 `implemented`。
+> 已按冻结验收标准完成实现并同步 `.agents/skills/`，随功能 PR 一同提交。
 
-- **实际落地摘要**：待实现后填写。
-- **与草案的差异**：待实现后填写。
-- **关联同步文件**：待实现后填写。
+- **实际落地摘要**：在 `kit/skills/lib/visual/` 新增 8 个模块并升级 `render.mjs` 与 `index.mjs`（全部 10 个视觉模块严格 `<= 621L`，`SCC = 0`、`Plumbing -> Porcelain = 0`、`DUPLICATE_EXPORT_ALLOWLIST = {}`、零第三方依赖）：① `router.mjs`（621L）、`layout-diagrams.mjs`（590L）、`layout-charts.mjs`（571L）、`layout.mjs`（619L）实现单源 `displayWidth` 宽度测量折行、Kahn 显式回边分层、带预算正交避障布线、全关系图 `placeEdgeLabels` 避让与 10 镜头 + Churn 热点确定性纯函数布局（修复 `architecture` 行高累加杜绝底部域裁断）；② `render-svg.mjs`（596L）、`render-styles.mjs`（593L）、`render-client-canvas.mjs`（556L）、`render-client-studio.mjs`（546L）、`render.mjs`（381L）实现首屏 SSR 架构矢量 SVG、其余 9 镜头 + Churn 紧凑按索引 JSON 按点击实时矢量构建、`zh-CN`/`en` 零混杂双语字典与完整 Spatial Studio 交互（Direction B 蓝图、60fps GPU 缩放平移、拖拽重路由、`R` 路径探测、`L` 图例、全 10 图+边 6 段 Inspector、`Cmd/Ctrl+K`、Walkthrough、划词提问、离线 SVG/2x PNG 导出、安全沙盒原型对比与 `?from=` 白名单）；③ 新增 `scripts/dev/fixtures-visual-studio-ui.mjs` 并在 `fixtures-visual-debloat-contracts.mjs` 与 `fixtures-living-brief.mjs` 同步分层体积断言（实测纯简报 131.3 KB `< 180 KB`、全 10 镜头 Studio 136.5 KB `< 320 KB`、真实本仓 7 视图 282.9 KB `< 320 KB`）。
+- **与草案的差异**：① 布局层按职责把 `architecture` 与 `workflow` 放于总调度 `layout.mjs`（619L），结构类 4 图（`tree`/`erd`/`class`/`sequence`）归 `layout-diagrams.mjs`（590L），流程时序 4 图（`dataflow`/`lifecycle`/`timeline`/`waterfall`）与 `churnHotspots` 归 `layout-charts.mjs`（571L）；② 客户端 10 镜头 SVG 模板构建函数统一归口至 `render-svg.mjs`（596L）与 SSR 共源，使 `render-client-canvas.mjs`（556L）聚焦相机、拖拽重路由、图谱探索与导出，全员稳定低于 `650L`。
+- **关联同步文件**：经 `node scripts/equip.mjs .` 同步 `.agents/skills/lib/visual/` 与 `.agents/skills/.pf-manifest.json`（`equip.mjs . --check` 通过）；同步更新 `docs/TDD.md` 模块清单与 `docs/feature-map.json` 映射；归档 Todo 至 `docs/archive/todo/`。

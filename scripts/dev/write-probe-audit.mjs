@@ -36,14 +36,16 @@ function walkMjsFiles(dir, out = []) {
   return out
 }
 
-export function collectKitWriteProbeTargets(rootDir) {
+export function collectKitWriteProbeTargets(rootDir, { walk = null, readText = null, getCodeText = null } = {}) {
   const kitSkillsDir = join(rootDir, 'kit', 'skills')
-  const files = walkMjsFiles(kitSkillsDir)
+  const files = typeof walk === 'function' ? walk(kitSkillsDir, (f) => f.endsWith('.mjs')) : walkMjsFiles(kitSkillsDir)
+  const readFn = typeof readText === 'function' ? readText : (p) => readFileSync(p, 'utf8')
   const targets = []
   for (const abs of files) {
     const rel = relative(rootDir, abs).split('\\').join('/')
     if (WRITE_PROBE_SKIP_FILES.has(rel)) continue
-    targets.push({ file: rel, text: readFileSync(abs, 'utf8') })
+    const text = readFn(abs)
+    targets.push({ file: rel, abs, text, getCodeText })
   }
   return targets.sort((a, b) => a.file.localeCompare(b.file))
 }
@@ -260,8 +262,10 @@ export function scanKitWriteProbeViolations(entries = []) {
     if (!file || WRITE_PROBE_SKIP_FILES.has(file)) continue
     const rawText = String(entry?.text ?? '')
     if (!WRITE_PROBE_PRECHECK_RE.test(rawText)) continue
-    const codeLines = stripCodeCommentsLines(rawText, '.mjs')
-    const masked = maskJsLiterals(codeLines.join('\n'))
+    const codeText = typeof entry?.codeText === 'string'
+      ? entry.codeText
+      : (typeof entry?.getCodeText === 'function' && entry.abs ? entry.getCodeText(entry.abs, rawText) : stripCodeCommentsLines(rawText, '.mjs').join('\n'))
+    const masked = maskJsLiterals(codeText)
 
     const writeHits = []
     for (const re of [MEMBER_WRITE_CALL_RE, BARE_WRITE_CALL_RE]) {
@@ -344,14 +348,16 @@ const BACKUP_INDEX_RE = /(?:project-forge-backups|backupDir)[\s\S]{0,120}(?:inde
 const NAKED_PID_TEMP_RE = /\.tmp[-.]\$\{\s*process\.pid\s*\}(?![-.]\$\{)|\.tmp[-.]['"`]\s*\+\s*process\.pid(?!\s*\+\s*['"`][-.])/g
 const EXCLUDE_REF_RE = /(?:['"`]info\/exclude['"`]|['"`]info['"`]\s*,\s*['"`]exclude['"`])/
 
-export function collectConcurrencyAuditTargets(rootDir) {
+export function collectConcurrencyAuditTargets(rootDir, { walk = null, readText = null, getCodeText = null } = {}) {
   const dirs = [join(rootDir, 'kit', 'skills'), join(rootDir, 'scripts')]
+  const readFn = typeof readText === 'function' ? readText : (p) => readFileSync(p, 'utf8')
   const targets = []
   for (const dir of dirs) {
-    for (const abs of walkMjsFiles(dir)) {
+    const files = typeof walk === 'function' ? walk(dir, (f) => f.endsWith('.mjs')) : walkMjsFiles(dir)
+    for (const abs of files) {
       const rel = relative(rootDir, abs).split('\\').join('/')
       if (rel.startsWith('scripts/dev/')) continue
-      targets.push({ file: rel, text: readFileSync(abs, 'utf8') })
+      targets.push({ file: rel, abs, text: readFn(abs), getCodeText })
     }
   }
   return targets.sort((a, b) => a.file.localeCompare(b.file))
@@ -458,9 +464,9 @@ function isStaleLedgerUpdater(updaterMasked) {
 
 const CONCURRENCY_PRECHECK_RE = /\b(?:writeAtomic|writeJsonAtomic|writeFileSync|appendFileSync|writeTaskLedger|updateTaskLedger|updateTaskLedgerSync|appendUniqueLinesLockedSync)\b|\.tmp[-.]/
 
-export function scanConcurrencyViolations(rootOrEntries) {
+export function scanConcurrencyViolations(rootOrEntries, opts = {}) {
   const entries = typeof rootOrEntries === 'string'
-    ? collectConcurrencyAuditTargets(rootOrEntries)
+    ? collectConcurrencyAuditTargets(rootOrEntries, opts)
     : (Array.isArray(rootOrEntries) ? rootOrEntries : [])
   const violations = []
 
@@ -469,7 +475,9 @@ export function scanConcurrencyViolations(rootOrEntries) {
     if (!file) continue
     const rawText = String(entry?.text ?? '')
     if (!CONCURRENCY_PRECHECK_RE.test(rawText)) continue
-    const codeText = stripCodeCommentsLines(rawText, '.mjs').join('\n')
+    const codeText = typeof entry?.codeText === 'string'
+      ? entry.codeText
+      : (typeof entry?.getCodeText === 'function' && entry.abs ? entry.getCodeText(entry.abs, rawText) : stripCodeCommentsLines(rawText, '.mjs').join('\n'))
     const masked = maskJsLiterals(codeText)
     const isExempt = CONCURRENCY_EXEMPT_FILES.has(file)
 

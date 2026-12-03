@@ -13,7 +13,79 @@ export {
   resolveOutOfRepoVisualPath,
   resolveVisualLocale,
 } from './viewmodel.mjs'
-export { renderVisualViewModelHtml } from './render.mjs'
+export {
+  MAX_PROTOTYPE_SRCDOC_BYTES,
+  VISUAL_HTML_BUDGET_BRIEF_BYTES,
+  VISUAL_HTML_BUDGET_FULL_STUDIO_BYTES,
+  renderBlueprintLandingHtml,
+  renderPrototypesSectionHtml,
+  renderVisualViewModelHtml,
+} from './render.mjs'
+export {
+  VISUAL_DIFF_STATES,
+  clipAtSemanticBoundary,
+  computeVisualLayouts,
+  escapeHtml,
+  escapeJsonForScript,
+  escapeXml,
+  layoutArchitectureDiagram,
+  layoutWorkflowDiagram,
+  sanitizeVisualHref,
+  sanitizeVisualImgSrc,
+  toSafeRelPath,
+} from './layout.mjs'
+export {
+  LEAF_STACK_THRESHOLD,
+  MAX_ERD_LAYOUT_NODES,
+  MAX_TREE_LAYOUT_NODES,
+  layoutClassDiagram,
+  layoutErdDiagram,
+  layoutSequenceDiagram,
+  layoutTreeDiagram,
+} from './layout-diagrams.mjs'
+export {
+  MAX_DATAFLOW_LAYOUT_NODES,
+  QUIET_GAP_RATIO,
+  TIMELINE_MAX_EVENTS,
+  layoutChurnHotspotsView,
+  layoutDataflowDiagram,
+  layoutLifecycleDiagram,
+  layoutTimelineDiagram,
+  layoutWaterfallDiagram,
+  selectTimelineWindow,
+} from './layout-charts.mjs'
+export {
+  bundleSharedTrunk,
+  collectPlacedEdgeLabels,
+  expandVisualBounds,
+  fitVisualTextToWidth,
+  kahnTopoSortWithBackEdges,
+  measureTextPx,
+  mergeAcyclicEdgePairs,
+  normalizeOrthogonalPoints,
+  roundCoord,
+  routeEdgesOrthogonal,
+  routeOrthogonalObstacleGrid,
+  roundedOrthogonalPath,
+  spreadSidePorts,
+  truncateVisualLabel,
+  wrapVisualText,
+} from './router.mjs'
+export {
+  STUDIO_I18N,
+  buildStudioStylesCss,
+  getClientI18nPayload,
+  getStudioI18n,
+} from './render-styles.mjs'
+export {
+  buildCompactViewModelPayload,
+  buildSharedSvgDefsHtml,
+  compactDiagramForPayload,
+  computeNodeCouplingMap,
+  renderArchitectureSvg,
+} from './render-svg.mjs'
+export { buildClientCanvasScript } from './render-client-canvas.mjs'
+export { SAFE_FROM_BRIEF_RE_SRC, buildClientStudioScript } from './render-client-studio.mjs'
 export {
   ALL_DIAGRAM_IDS,
   DEFAULT_EVIDENCE_BUDGET,

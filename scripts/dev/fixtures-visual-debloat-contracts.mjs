@@ -260,6 +260,8 @@ export function registerVisualDebloatContractsCases(cases) {
         return `MF-1 回归：verify-tools render 输出 activeTabs 缺少 churn-hotspots：${res.stdout}`
       }
       const outHtml = readFileSync(parsed.outPath, 'utf8')
+      const outBytes = Buffer.byteLength(outHtml, 'utf8')
+      if (outBytes >= 320 * 1024) return `verify-tools render 多图 Studio HTML 超出 320KB 分层预算：${outBytes} B`
       const vmMatch = outHtml.match(/<script[^>]*id="pf-viewmodel"[^>]*>([\s\S]*?)<\/script>/)
       const embeddedVm = vmMatch ? JSON.parse(vmMatch[1].replace(/\\u003c/g, '<')) : null
       if (!embeddedVm || (embeddedVm.views?.churnHotspots?.totalFiles ?? 0) < 2 || (embeddedVm.views?.churnHotspots?.maxChurn ?? 0) < 2) {

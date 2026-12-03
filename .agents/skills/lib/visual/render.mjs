@@ -1,401 +1,395 @@
 /**
- * visual/render.mjs —— VisualViewModel v2 单文件离线 HTML/SVG 渲染器。
+ * visual/render.mjs —— 完整双语 Spatial Studio 单文件离线 HTML 渲染器。
  *
- * 严格零第三方依赖、零外部网络请求、离线 `file://` 可直接打开，支持浅/深色主题、
- * 中英文 i18n、10 镜头证据面板、结构化决策与 `H0 -> H1 -> H2` 波及链展示。
+ * 组装 Direction B 变更蓝图、父子/兄弟切片栏、10 镜头 + Churn 热点空间画布、
+ * 6 段 Inspector、沙盒原型对比与双语交互脚本；强制执行零宿主绝对路径、零 XSS、
+ * 安全 URI 白名单、`iframe[sandbox="allow-scripts"]` 与分层体积预算（`< 180 KB` / `< 320 KB`）。
  */
 
-import { stripHomedirLeaks } from '../git-core.mjs'
+import { sha256Text, stripHomedirLeaks } from '../git-core.mjs'
+import {
+  clipAtSemanticBoundary,
+  computeVisualLayouts,
+  escapeHtml,
+  escapeJsonForScript,
+  escapeXml,
+  sanitizeVisualHref,
+  sanitizeVisualImgSrc,
+  toSafeRelPath,
+} from './layout.mjs'
+import { buildClientCanvasScript } from './render-client-canvas.mjs'
+import { buildClientStudioScript } from './render-client-studio.mjs'
+import { buildStudioStylesCss, getStudioI18n } from './render-styles.mjs'
+import {
+  buildCompactViewModelPayload,
+  buildSharedSvgDefsHtml,
+  computeNodeCouplingMap,
+  renderArchitectureSvg,
+} from './render-svg.mjs'
 
-const I18N = Object.freeze({
-  'zh-CN': Object.freeze({
-    themeToggle: '切换主题',
-    nodes: '模块',
-    edges: '依赖',
-    cycles: '循环',
-    churnFiles: '分析文件',
-    added: '新增',
-    modified: '修改',
-    removed: '移除',
-    impacted: '波及',
-    context: '上下文',
-    blueprint: '变更模块',
-    goals: '目标与范围',
-    nonGoals: '本期不做',
-    decisions: '已拍板决策',
-    pending: '待确认与开放问题',
-    criteria: '验收标准',
-    scopeFiles: '涉及文件',
-    impactChains: '下游波及链 (H0 -> H1 -> H2)',
-    childSlices: '子切片进度',
-    hotspotsEmpty: '当前未采集到 Git 变更热度数据。',
-    graphEmpty: '当前功能地图为空。',
-    churnColFile: '文件',
-    churnColDomain: '域',
-    churnColChurn: '变更频次',
-    churnColLoc: '行数',
-    churnColFan: '入/出度',
-    selectedProto: '已选定',
-  }),
-  en: Object.freeze({
-    themeToggle: 'Toggle Theme',
-    nodes: 'Modules',
-    edges: 'Edges',
-    cycles: 'Cycles',
-    churnFiles: 'Analyzed Files',
-    added: 'Added',
-    modified: 'Modified',
-    removed: 'Removed',
-    impacted: 'Impacted',
-    context: 'Context',
-    blueprint: 'Changed Modules',
-    goals: 'Goals & Scope',
-    nonGoals: 'Out of Scope',
-    decisions: 'Decisions',
-    pending: 'Open / Pending',
-    criteria: 'Acceptance Criteria',
-    scopeFiles: 'Scope Files',
-    impactChains: 'Downstream Impact Chains (H0 -> H1 -> H2)',
-    childSlices: 'Child Slices',
-    hotspotsEmpty: 'No Git churn data available.',
-    graphEmpty: 'Feature map has no modules.',
-    churnColFile: 'File',
-    churnColDomain: 'Domain',
-    churnColChurn: 'Churn',
-    churnColLoc: 'Lines',
-    churnColFan: 'In/Out',
-    selectedProto: 'Selected',
-  }),
-})
+export const MAX_PROTOTYPE_SRCDOC_BYTES = 512 * 1024
+export const VISUAL_HTML_BUDGET_BRIEF_BYTES = 180 * 1024
+export const VISUAL_HTML_BUDGET_FULL_STUDIO_BYTES = 320 * 1024
 
-function esc(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+const IMPACTED_FOLD_LIMIT = 6
+const COPY_ICO_SVG = '<svg class="pf-ico" viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V3h8"/></svg>'
+const THEME_ICO_SVG = '<svg class="pf-ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>'
+
+const fmt = (tpl, ...args) => String(tpl || '').replace(/\{(\d+)\}/g, (_, k) => String(args[Number(k)] ?? ''))
+
+function compactClientJs(src) {
+  return String(src || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('//'))
+    .join('\n')
 }
 
-function safeJsonEmbed(obj) {
-  return JSON.stringify(obj)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029')
-}
-
-function renderDependencySvg(graph, t) {
-  const domains = graph?.domains ?? []
-  const nodes = graph?.nodes ?? []
-  const edges = graph?.edges ?? []
-  if (nodes.length === 0) return `<p class="pf-empty">${esc(t.graphEmpty)}</p>`
-
-  const colW = 220
-  const colGap = 24
-  const pad = 20
-  const nodeH = 44
-  const nodeGap = 12
-  const headerH = 34
-  const colsPerRow = Math.max(1, Math.min(4, domains.length || 1))
-  const byDomain = new Map(domains.map((d) => [d.id, nodes.filter((n) => n.domain === d.id)]))
-
-  const coords = new Map()
-  const domainBoxes = []
-  let maxY = 0
-  domains.forEach((dom, idx) => {
-    const col = idx % colsPerRow
-    const row = Math.floor(idx / colsPerRow)
-    const list = byDomain.get(dom.id) ?? []
-    const x = pad + col * (colW + colGap)
-    const rowTop = row === 0 ? pad : maxY + 24
-    const h = headerH + Math.max(1, list.length) * (nodeH + nodeGap) + 12
-    domainBoxes.push({ dom, x, y: rowTop, w: colW, h })
-    list.forEach((n, ni) => {
-      coords.set(n.id, { x: x + 12, y: rowTop + headerH + ni * (nodeH + nodeGap), w: colW - 24, h: nodeH, node: n })
-    })
-    if (col === colsPerRow - 1 || idx === domains.length - 1) maxY = Math.max(maxY, rowTop + h)
-  })
-
-  const svgW = Math.max(480, pad * 2 + colsPerRow * colW + (colsPerRow - 1) * colGap)
-  const svgH = Math.max(240, maxY + pad)
-  const parts = [
-    `<svg class="pf-svg" viewBox="0 0 ${svgW} ${svgH}" width="100%" role="img" aria-label="${esc(t.nodes)}">`,
-    '<defs><marker id="pf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" /></marker></defs>',
-  ]
-  for (const b of domainBoxes) {
-    parts.push(`<g class="pf-zone"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" /><text x="${b.x + 12}" y="${b.y + 22}" class="pf-zone-title">${esc(b.dom.title)} (${b.dom.nodeCount})</text></g>`)
-  }
-  for (const e of edges.slice(0, 120)) {
-    const a = coords.get(e.from)
-    const b = coords.get(e.to)
-    if (!a || !b) continue
-    const x1 = a.x + a.w / 2
-    const y1 = a.y + a.h
-    const x2 = b.x + b.w / 2
-    const y2 = b.y
-    const midY = Math.round((y1 + y2) / 2)
-    parts.push(`<path class="pf-edge" d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" marker-end="url(#pf-arrow)" />`)
-  }
-  for (const c of coords.values()) {
-    const st = c.node.diffState || 'context'
-    const label = c.node.title.length > 22 ? `${c.node.title.slice(0, 21)}…` : c.node.title
-    const hopTag = c.node.impactHop >= 1 ? ` · H${c.node.impactHop}` : ''
-    parts.push(
-      `<g class="pf-node is-${esc(st)}" data-node-id="${esc(c.node.id)}">`
-      + `<rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="7" />`
-      + `<text x="${c.x + 10}" y="${c.y + 19}" class="pf-node-title">${esc(label)}</text>`
-      + `<text x="${c.x + 10}" y="${c.y + 34}" class="pf-node-meta">${esc(c.node.id)} · ${esc(t[st] || st)}${esc(hopTag)}</text></g>`,
-    )
-  }
-  parts.push('</svg>')
-  return parts.join('')
-}
-
-function renderListCard(heading, items) {
-  if (!Array.isArray(items) || items.length === 0) return ''
-  const lis = items.map((x) => `<li>${esc(typeof x === 'string' ? x : (x.text || x.title || JSON.stringify(x)))}</li>`).join('')
-  return `<section class="pf-card"><h3>${esc(heading)}</h3><ul>${lis}</ul></section>`
-}
-
-function renderBlueprintPanel(bp, t, graph = null) {
-  const cards = []
-  if (bp.summary) cards.push(`<section class="pf-card pf-summary"><p>${esc(bp.summary)}</p></section>`)
-  const changedNodes = (graph?.nodes ?? []).filter((n) => n.diffState && n.diffState !== 'context')
-  if (changedNodes.length > 0) {
-    const lis = changedNodes.map((n) => {
-      const cd = n.changeDetail || {}
-      const detail = cd.before && cd.after ? `${cd.before} -> ${cd.after}` : (cd.note || '')
-      return `<li><strong>${esc(n.title)}</strong> [${esc(t[n.diffState] || n.diffState)}]${detail ? ` — ${esc(detail)}` : ''}</li>`
-    }).join('')
-    cards.push(`<section class="pf-card"><h3>${esc(t.blueprint)}</h3><ul>${lis}</ul></section>`)
-  }
-  if (Array.isArray(bp.impactChains) && bp.impactChains.length > 0) {
-    cards.push(renderListCard(t.impactChains, bp.impactChains.slice(0, 12).map((c) => `H${c.hop}: ${(c.path ?? []).join(' -> ')}`)))
-  }
-  cards.push(renderListCard(t.goals, bp.goals))
-  cards.push(renderListCard(t.decisions, bp.decisions))
-  const pendingAll = [
-    ...(bp.openQuestions ?? []),
-    ...(bp.pendingDecisions ?? []).map((p) => `${p.file}:${p.line} ${p.text}`),
-  ]
-  cards.push(renderListCard(t.pending, pendingAll))
-  cards.push(renderListCard(t.nonGoals, bp.nonGoals))
-  if (Array.isArray(bp.criteria) && bp.criteria.length > 0) {
-    const lis = bp.criteria.map((c) => `<li class="${c.checked ? 'is-done' : ''}">[${c.checked ? 'x' : ' '}] ${esc(c.text)}</li>`).join('')
-    cards.push(`<section class="pf-card"><h3>${esc(t.criteria)}</h3><ul class="pf-check">${lis}</ul></section>`)
-  }
-  const truth = bp.fileDiffTruth ?? {}
-  cards.push(renderListCard(t.scopeFiles, (bp.scopeFiles ?? []).slice(0, 40).map((f) => (truth[f] ? `[${t[truth[f]] || truth[f]}] ${f}` : f))))
-  if (Array.isArray(bp.childSlices) && bp.childSlices.length > 0) {
-    const lis = bp.childSlices.map((s) => `<li>W${s.wave || 1} · ${esc(s.key)} (${esc(s.status)})</li>`).join('')
-    cards.push(`<section class="pf-card"><h3>${esc(t.childSlices)}</h3><ul>${lis}</ul></section>`)
-  }
-  return `<div class="pf-grid">${cards.filter(Boolean).join('') || `<p class="pf-empty">${esc(t.graphEmpty)}</p>`}</div>`
-}
-
-function renderHotspotsPanel(hotspots, t) {
-  const items = hotspots?.items ?? []
-  if (items.length === 0) return `<p class="pf-empty">${esc(t.hotspotsEmpty)}</p>`
-  const maxChurn = Math.max(1, hotspots.maxChurn || 1)
-  const rows = items.map((it) => {
-    const pct = Math.min(100, Math.round((it.churn / maxChurn) * 100))
-    return `<tr><td class="pf-mono">${esc(it.path)}</td><td>${esc(it.domain)}</td>`
-      + `<td><div class="pf-bar"><span style="width:${pct}%"></span><em>${it.churn}</em></div></td>`
-      + `<td>${it.lineCount}</td><td>${it.fanIn}/${it.fanOut}</td></tr>`
-  }).join('')
-  return `<div class="pf-table-wrap"><table class="pf-table"><thead><tr><th>${esc(t.churnColFile)}</th>`
-    + `<th>${esc(t.churnColDomain)}</th><th>${esc(t.churnColChurn)}</th><th>${esc(t.churnColLoc)}</th>`
-    + `<th>${esc(t.churnColFan)}</th></tr></thead><tbody>${rows}</tbody></table></div>`
-}
-
-function renderEvidenceDiagramPanel(id, diag, locale) {
-  if (!diag || typeof diag !== 'object') return ''
-  const isEn = locale === 'en'
-  if (id === 'erd') {
-    const entItems = (diag.entities ?? []).slice(0, 24).map((e) => `${e.name} (${(e.fields ?? []).slice(0, 6).join(', ')})`)
-    const relItems = (diag.relations ?? []).slice(0, 32).map((r) => `${r.from} -> ${r.to} [${r.label}]`)
-    return `<div class="pf-grid">${renderListCard(isEn ? 'Entities' : '数据实体', entItems)}${renderListCard(isEn ? 'Relations' : '外键与关联', relItems)}</div>`
-  }
-  if (id === 'class') {
-    const edgeItems = (diag.edges ?? []).slice(0, 40).map((e) => `${e.from} --${e.kind}--> ${e.to}`)
-    return `<div class="pf-grid">${renderListCard(isEn ? 'Type Hierarchy' : '类型继承与实现', edgeItems)}</div>`
-  }
-  if (id === 'sequence') {
-    const chains = Array.isArray(diag.chains) && diag.chains.length > 0 ? diag.chains : [{ label: 'Primary', steps: diag.steps ?? [] }]
-    const cards = chains.map((ch) => renderListCard(`${ch.label} (${(ch.steps ?? []).length})`, (ch.steps ?? []).map((s) => `${s.hop}. ${s.from} -> ${s.to} [${s.label || ''}]`)))
-    return `<div class="pf-grid">${cards.join('')}</div>`
-  }
-  if (id === 'lifecycle') {
-    const machines = Array.isArray(diag.machines) && diag.machines.length > 0 ? diag.machines : [{ name: 'Lifecycle', transitions: diag.transitions ?? [] }]
-    const cards = machines.map((m) => renderListCard(m.name, (m.transitions ?? []).map((tr) => `${tr.from} -> ${tr.to}`)))
-    return `<div class="pf-grid">${cards.join('')}</div>`
-  }
-  if (id === 'dataflow') {
-    const lanes = Array.isArray(diag.lanes) && diag.lanes.length > 0 ? diag.lanes : [{ name: 'Pipeline', edges: diag.edges ?? [] }]
-    const cards = lanes.map((ln) => renderListCard(ln.name, (ln.edges ?? []).map((e) => `${e.from} -> ${e.to}`)))
-    return `<div class="pf-grid">${cards.join('')}</div>`
-  }
-  if (id === 'workflow') {
-    const items = (diag.edges ?? []).length > 0
-      ? diag.edges.slice(0, 40).map((e) => `${e.from} -> ${e.to}${e.isBackEdge ? ' (back-edge)' : ''}`)
-      : (diag.steps ?? []).slice(0, 40).map((s) => `${s.index + 1}. ${s.action || s.label || s.feature}`)
-    return `<div class="pf-grid">${renderListCard(isEn ? 'Workflow Steps' : '调用流与步骤', items)}</div>`
-  }
-  if (id === 'tree') {
-    const lines = []
-    const walk = (n, depth = 0) => {
-      if (!n || lines.length >= 120) return
-      lines.push(`${'  '.repeat(depth)}${n.name}${n.fileCount ? ` (${n.fileCount})` : ''}`)
-      for (const c of n.children ?? []) walk(c, depth + 1)
-    }
-    walk(diag.root, 0)
-    return `<section class="pf-card"><pre class="pf-mono">${esc(lines.join('\n'))}</pre></section>`
-  }
-  if (id === 'timeline') {
-    const items = (diag.events ?? []).slice(-40).reverse().map((ev) => `[${ev.date || ev.kind}] ${ev.label || ev.id}`)
-    return `<div class="pf-grid">${renderListCard(isEn ? 'Milestones' : '版本与里程碑', items)}</div>`
-  }
-  if (id === 'waterfall') {
-    const total = Math.max(1, diag.totalMs || 1)
-    const rows = (diag.spans ?? []).map((sp) => {
-      const pct = Math.min(100, Math.round((sp.durationMs / total) * 100))
-      return `<tr><td class="pf-mono">${esc(sp.label)}</td><td>${sp.startMs} ms</td><td><div class="pf-bar"><span style="width:${pct}%"></span><em>${sp.durationMs} ms</em></div></td></tr>`
-    }).join('')
-    return `<div class="pf-table-wrap"><table class="pf-table"><thead><tr><th>Span</th><th>Start</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table></div>`
-  }
-  return ''
-}
-
-const SAFE_RENDER_PROTOCOLS = new Set(['http:', 'https:', 'file:'])
-
-function sanitizeRenderUri(raw) {
-  const s = String(raw ?? '').trim()
-  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return null
-  if (/^\.\/[^\\]+$/.test(s) && !s.includes('..')) return s
-  if (s.startsWith('//')) return null
-  const compact = s.replace(/[\u0000-\u0020]+/g, '')
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(compact)) return null
+function stripHomedirDeep(val, seen = new WeakSet()) {
+  if (typeof val === 'string') return stripHomedirLeaks(val)
+  if (!val || typeof val !== 'object') return val
+  if (seen.has(val)) return null
+  seen.add(val)
   try {
-    const parsed = new URL(compact)
-    return SAFE_RENDER_PROTOCOLS.has(parsed.protocol.toLowerCase()) ? s : null
-  } catch {
-    return null
+    if (Array.isArray(val)) return val.map((item) => stripHomedirDeep(item, seen))
+    const out = {}
+    for (const [k, v] of Object.entries(val)) out[stripHomedirLeaks(k)] = stripHomedirDeep(v, seen)
+    return out
+  } finally {
+    seen.delete(val)
   }
 }
 
-function renderPrototypesPanel(prototypes, t) {
-  if (!Array.isArray(prototypes) || prototypes.length === 0) return ''
-  const cards = prototypes.map((p) => {
-    const badge = p.selected ? `<span class="pf-badge is-pass">${esc(t.selectedProto)}</span>` : ''
-    let body = ''
-    if (p.kind === 'iframe' && p.srcdoc) {
-      body = `<iframe class="pf-proto-frame" sandbox="allow-scripts" srcdoc="${esc(p.srcdoc)}" title="${esc(p.title)}"></iframe>`
-    } else if (p.kind === 'img' && p.src) {
-      const safeSrc = sanitizeRenderUri(p.src)
-      if (safeSrc) body = `<img class="pf-proto-img" src="${esc(safeSrc)}" alt="${esc(p.title)}" />`
-    } else if (p.url) {
-      const safeUrl = sanitizeRenderUri(p.url)
-      if (safeUrl) body = `<a class="pf-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(safeUrl)}</a>`
-    }
-    return `<section class="pf-card"><h3>${esc(p.title)} ${badge}</h3>${p.caption ? `<p class="pf-meta">${esc(p.caption)}</p>` : ''}${body}</section>`
-  }).join('')
-  return `<div class="pf-grid">${cards}</div>`
+function renderFoldableList(items, t, foldLimit = 3) {
+  const list = Array.isArray(items) ? items : []
+  if (list.length <= foldLimit) return `<ul class="pf-brief-list">${list.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`
+  const head = list.slice(0, foldLimit)
+  const rest = list.slice(foldLimit)
+  return `<ul class="pf-brief-list">${head.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`
+    + `<details class="pf-more-fold"><summary>${escapeHtml(fmt(t.bpExpandMore, rest.length))}</summary><ul class="pf-brief-list">${rest.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></details>`
 }
 
-const CSS = `:root{--bg:#f4f7fb;--sf:#fff;--ink:#0f172a;--mut:#475569;--bd:#cbd5e1;--ac:#0e7490;--add:#047857;--mod:#c2410c;--rem:#be123c;--imp:#0f766e}
-:root[data-theme="dark"]{--bg:#0f172a;--sf:#1e293b;--ink:#e2e8f0;--mut:#94a3b8;--bd:#334155;--ac:#38bdf8;--add:#34d399;--mod:#fb923c;--rem:#fb7185;--imp:#2dd4bf}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif}
-.pf-wrap{max-width:1280px;margin:0 auto;padding:20px}.pf-top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
-.pf-title{margin:0;font-size:20px}.pf-badges{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pf-badge{padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--bd);background:var(--sf);color:var(--ink);text-decoration:none}
-.pf-badge.is-pass{border-color:var(--add);color:var(--add)}.pf-badge.is-warn{border-color:var(--mod);color:var(--mod)}
-.pf-tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}.pf-tab,.pf-btn{padding:6px 12px;border-radius:8px;border:1px solid var(--bd);background:var(--sf);color:var(--ink);cursor:pointer;font:inherit}
-.pf-tab.is-active{border-color:var(--ac);color:var(--ac);font-weight:600}.pf-panel{display:none}.pf-panel.is-active{display:block}
-.pf-svg{background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:8px}.pf-zone rect{fill:var(--bg);stroke:var(--bd)}
-.pf-zone-title{fill:var(--mut);font-size:12px;font-weight:650}.pf-edge{fill:none;stroke:var(--mut);stroke-width:1.3;opacity:.65}
-.pf-node rect{fill:var(--sf);stroke:var(--bd);stroke-width:1.4}.pf-node.is-added rect{stroke:var(--add);stroke-width:2}
-.pf-node.is-modified rect{stroke:var(--mod);stroke-width:2}.pf-node.is-removed rect{stroke:var(--rem);stroke-dasharray:4 3}
-.pf-node.is-impacted rect{stroke:var(--imp);stroke-width:2}.pf-node-title{fill:var(--ink);font-size:12px;font-weight:600}
-.pf-node-meta{fill:var(--mut);font-size:10.5px}.pf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
-.pf-card{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:14px}.pf-card h3{margin:0 0 8px;font-size:14px}
-.pf-card ul{margin:0;padding-left:18px}.pf-check{list-style:none;padding-left:0}.pf-check li.is-done{color:var(--add)}
-.pf-table-wrap{overflow:auto;background:var(--sf);border:1px solid var(--bd);border-radius:10px}
-.pf-table{width:100%;border-collapse:collapse;font-size:13px}.pf-table th,.pf-table td{padding:8px 10px;border-bottom:1px solid var(--bd);text-align:left}
-.pf-mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}.pf-bar{display:flex;align-items:center;gap:8px}
-.pf-bar span{display:inline-block;height:8px;border-radius:4px;background:var(--ac);min-width:4px}.pf-empty,.pf-meta{color:var(--mut)}
-.pf-proto-frame{width:100%;height:360px;border:1px solid var(--bd);border-radius:8px}.pf-proto-img{max-width:100%;border-radius:8px}`
+function renderFileChipHtml(filePath, fileDiffTruth = {}, t) {
+  const rel = toSafeRelPath(filePath)
+  const truthState = fileDiffTruth[rel] || ''
+  const pill = truthState && t.diffLabels[truthState]
+    ? `<span class="pf-pill pf-pill-${escapeXml(truthState)} pf-mini-pill">${escapeHtml(t.diffLabels[truthState])}</span>`
+    : ''
+  return `<button type="button" class="pf-file-chip" data-copy-path="${escapeXml(rel)}" title="${escapeXml(rel)}">${pill}<span class="pf-file-chip-txt">${escapeHtml(rel)}</span><span class="pp-copy-st">${COPY_ICO_SVG}</span></button>`
+}
 
-const CLIENT_JS = `(function(){var r=document.documentElement;var m=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=m?'dark':'light';
-var tb=document.getElementById('pf-theme-btn');if(tb)tb.addEventListener('click',function(){r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'});
-var tabs=document.querySelectorAll('.pf-tab');var panels=document.querySelectorAll('.pf-panel');
-tabs.forEach(function(btn){btn.addEventListener('click',function(){var id=btn.dataset.tab;tabs.forEach(function(b){b.classList.toggle('is-active',b.dataset.tab===id)});panels.forEach(function(p){p.classList.toggle('is-active',p.dataset.panel===id)})})});})();`
+function renderDecisionCardHtml(dec, idx, t) {
+  const isObj = dec && typeof dec === 'object'
+  const tag = isObj && dec.id ? dec.id : `D${idx + 1}`
+  const heading = isObj && dec.title ? dec.title : t.bpDecisionTag
+  const fullText = isObj ? [dec.conclusion, dec.rationale].filter(Boolean).join(' — ') : String(dec || '')
+  const clipped = clipAtSemanticBoundary(fullText, 148)
+  const bodyHtml = clipped.truncated
+    ? `<p class="pf-dec-body">${escapeHtml(clipped.preview)}</p><details class="pf-more-fold pf-dec-fold"><summary>${escapeHtml(t.bpExpandFull)}</summary><p class="pf-dec-body pf-dec-full">${escapeHtml(fullText)}</p></details>`
+    : `<p class="pf-dec-body">${escapeHtml(fullText)}</p>`
+  return `<div class="pf-dec-item"><div class="pf-dec-head"><span class="pf-dec-tag">${escapeHtml(tag)}</span><span>${escapeHtml(heading)}</span></div>${bodyHtml}</div>`
+}
 
-/** 将 VisualViewModel v2 渲染为单文件离线可读 HTML（零外部依赖，自动剥离宿主目录泄漏）。 */
+function renderWaveNavigationHtml(childLinks = [], childSlices = [], t) {
+  const list = Array.isArray(childLinks) && childLinks.length > 0
+    ? childLinks
+    : (Array.isArray(childSlices) ? childSlices.map((s) => ({ ...s, href: `./${encodeURIComponent(s.key)}.html` })) : [])
+  if (list.length === 0) return ''
+  const sliceByKey = new Map((Array.isArray(childSlices) ? childSlices : []).map((s) => [s.key, s]))
+  const doneCount = list.filter((lnk) => lnk.done || sliceByKey.get(lnk.key)?.done || ['done', 'implemented', 'merged'].includes(String(lnk.status || '').toLowerCase())).length
+  const statusCls = { done: 'pf-pill-added', implemented: 'pf-pill-added', merged: 'pf-pill-added', approved: 'pf-pill-added', in_review: 'pf-pill-impacted', implementing: 'pf-pill-modified', active: 'pf-pill-modified' }
+  const cards = list.map((lnk) => {
+    const meta = sliceByKey.get(lnk.key) || {}
+    const stKey = String(lnk.status || meta.status || 'draft').toLowerCase()
+    const stLbl = t.sliceStatus[stKey] || stKey
+    const waveNum = Number(lnk.wave || meta.wave) || 1
+    const deps = Array.isArray(lnk.dependsOn) ? lnk.dependsOn : (Array.isArray(meta.dependsOn) ? meta.dependsOn : [])
+    const depText = deps.length > 0 ? fmt(t.bpWaveDeps, deps.join(', ')) : t.bpWaveParallel
+    const safeHref = sanitizeVisualHref(lnk.href) || '#'
+    const titleText = lnk.title && lnk.title !== lnk.key ? lnk.title : lnk.key
+    return `<a class="pf-wave-card" href="${escapeHtml(safeHref)}" title="${escapeHtml(titleText)}">`
+      + `<div class="pf-wave-top"><span class="pf-wave-badge">W${waveNum}</span><span class="mono-id pf-wave-key">${escapeHtml(lnk.key)}</span><span class="pf-pill ${statusCls[stKey] || ''}">${escapeHtml(stLbl)}</span></div>`
+      + `<div class="pf-wave-title">${escapeHtml(titleText)}</div>`
+      + `<div class="pf-wave-foot"><span class="pf-wave-meta">${escapeHtml(depText)}</span><span class="pf-wave-arr" aria-hidden="true">-&gt;</span></div></a>`
+  }).join('')
+  return `<section class="pf-wave-panel" data-walk-sec="waves" aria-label="${escapeXml(t.bpWavesTitle)}"><div class="pf-wave-head"><h2 class="pf-sec-h2">${escapeHtml(t.bpWavesTitle)}</h2><span class="mono-id">${escapeHtml(fmt(t.bpWavesProgress, doneCount, list.length))}</span></div><div class="pf-wave-grid">${cards}</div></section>`
+}
+
+function renderSliceCardHtml(node, idx, fileDiffTruth, t, { group = 'direct', extraFold = false, badgePrefix = 'S' } = {}) {
+  const st = node.diffState || 'modified'
+  const label = t.diffLabels[st] || st
+  const d = node.changeDetail || {}
+  const domainLabel = node.domainTitle || node.domain || 'core'
+  const scopeFiles = Array.isArray(d.scopeFiles) && d.scopeFiles.length > 0 ? d.scopeFiles : (node.modules || [])
+  const criteriaRefs = Array.isArray(d.criteriaRefs) ? d.criteriaRefs : []
+  const bodyParts = []
+
+  if (d.before && d.after) {
+    bodyParts.push(`<div class="pf-diff-pair"><div class="pf-before"><span class="pf-tag-before">${escapeHtml(t.bpBefore)}</span><span>${escapeHtml(d.before)}</span></div><div class="pf-after"><span class="pf-tag-after">${escapeHtml(t.bpAfter)}</span><span>${escapeHtml(d.after)}</span></div></div>`)
+  } else if (d.reason) {
+    const rep = d.replacementId ? ` · ${escapeHtml(t.bpReplace)}<button type="button" class="pf-btn-ghost pf-btn-sm" data-jump-node="${escapeXml(d.replacementId)}">${escapeHtml(d.replacementId)}</button>` : ''
+    bodyParts.push(`<p class="pf-chg-note">${escapeHtml(d.reason)}${rep}</p>`)
+  } else if (Array.isArray(d.noteItems) && d.noteItems.length > 0) {
+    const head = d.noteItems.slice(0, 3)
+    const rest = d.noteItems.slice(3)
+    const mkLi = (txt) => `<li class="pf-note-item"><span class="pf-note-desc">${escapeHtml(txt)}</span></li>`
+    bodyParts.push(`<ul class="pf-note-list">${head.map(mkLi).join('')}</ul>${rest.length > 0 ? `<details class="pf-more-fold"><summary>${escapeHtml(fmt(t.bpExpandMore, rest.length))}</summary><ul class="pf-note-list">${rest.map(mkLi).join('')}</ul></details>` : ''}`)
+  } else if (d.note) {
+    bodyParts.push(`<p class="pf-chg-note">${escapeHtml(d.note)}</p>`)
+  }
+  if (st === 'impacted' && Array.isArray(node.impactPath) && node.impactPath.length > 1) {
+    bodyParts.push(`<ul class="pf-note-list pf-impact-list"><li class="pf-note-item"><span class="pf-note-desc">${escapeHtml(t.bpImpactPrefix)}H${node.impactHop || 1}: ${escapeHtml(node.impactPath.join(' -> '))}</span></li></ul>`)
+  }
+  if (bodyParts.length === 0 && node.description) bodyParts.push(`<p class="pf-chg-note">${escapeHtml(node.description)}</p>`)
+  if (scopeFiles.length > 0 || criteriaRefs.length > 0) {
+    const critTags = criteriaRefs.map((cid) => `<span class="pf-tag-crit">${escapeHtml(cid)}</span>`).join('')
+    const headFiles = scopeFiles.slice(0, 4).map((f) => renderFileChipHtml(f, fileDiffTruth, t)).join('')
+    const restFiles = scopeFiles.slice(4)
+    const restHtml = restFiles.length > 0
+      ? `<details class="pf-more-fold"><summary>${escapeHtml(fmt(t.bpExpandMore, restFiles.length))}</summary><div class="pf-slice-tags">${restFiles.map((f) => renderFileChipHtml(f, fileDiffTruth, t)).join('')}</div></details>`
+      : ''
+    bodyParts.push(`<div class="pf-slice-tags">${critTags}${headFiles}</div>${restHtml}`)
+  }
+
+  const primaryFile = toSafeRelPath(scopeFiles[0] || node.entrypoints?.[0] || '')
+  const countLbl = scopeFiles.length > 0 ? fmt(t.bpHitFiles, scopeFiles.length) : t.bpVirtualNode
+  return `<article class="pf-slice" data-slice-id="${escapeXml(node.id)}" data-slice-domain="${escapeXml(node.domain || '')}" data-diff-state="${escapeXml(st)}" data-slice-group="${escapeXml(group)}"${extraFold ? ' data-impacted-extra="1" hidden' : ''}>`
+    + `<div class="pf-slice-top"><div><div class="pf-slice-kicker"><span>${badgePrefix}${idx + 1} · ${escapeHtml(domainLabel)}</span><span class="pf-pill pf-pill-${escapeXml(st)}">${escapeHtml(label)}</span></div><h4 class="${st === 'removed' ? 'pf-slice-title is-removed' : 'pf-slice-title'}">${escapeHtml(node.title || node.id)}</h4></div>`
+    + `<button type="button" class="pf-btn-ghost pf-btn-sm" data-jump-node="${escapeXml(node.id)}">${escapeHtml(t.bpJumpCanvas)}</button></div>${bodyParts.join('')}`
+    + `<div class="pf-slice-foot"><span class="mono-id">${escapeHtml(node.id)}</span><span class="mono-id pf-foot-path">${escapeHtml(countLbl)}${primaryFile ? ` · ${escapeHtml(primaryFile)}` : ''}</span></div></article>`
+}
+
+/** 渲染 Direction B 完整双语 `变更蓝图`（Hero + 内审徽章 + 4 统计卡 + 1:N 波次 + D1..Dn + H0->H1->H2 链 + 分域工作区 + 验收清单）。 */
+export function renderBlueprintLandingHtml(viewModel, archLayout, { activeLensCount = 1, t } = {}) {
+  const bp = viewModel?.views?.blueprint || {}
+  const counts = viewModel?.overlayCounts || { added: 0, modified: 0, removed: 0, impacted: 0 }
+  const fileDiffTruth = bp.fileDiffTruth || {}
+  const archNodes = archLayout?.nodes || []
+  const nodeById = new Map(archNodes.map((n) => [n.id, n]))
+  const roots = archNodes.filter((n) => n.diffState === 'added' || n.diffState === 'modified' || n.diffState === 'removed')
+  const rootIds = new Set(roots.map((r) => r.id))
+  const impactedNodes = archNodes.filter((n) => n.diffState === 'impacted' && !rootIds.has(n.id))
+  const cardNodes = [...roots, ...impactedNodes]
+
+  const critiqueRounds = Array.isArray(bp.critiqueRounds) ? bp.critiqueRounds : []
+  const topCritique = critiqueRounds.length > 0
+    ? critiqueRounds.reduce((best, cur) => ((cur.lastRound || cur.rounds || 0) >= (best.lastRound || best.rounds || 0) ? cur : best), critiqueRounds[0])
+    : null
+  const critiquePillHtml = topCritique
+    ? `<span class="pf-pill ${topCritique.lastVerdict === 'passed' ? 'pf-pill-added' : 'pf-pill-modified'}">${escapeHtml(topCritique.lastVerdict === 'passed' ? fmt(t.bpCritiquePassed, topCritique.lastRound || topCritique.rounds || 1) : fmt(t.bpCritiqueOther, topCritique.lastRound || topCritique.rounds || 1, topCritique.lastVerdict || ''))}</span>`
+    : ''
+
+  const decisionsSource = Array.isArray(bp.structuredDecisions) && bp.structuredDecisions.length > 0
+    ? bp.structuredDecisions
+    : (Array.isArray(bp.decisions) ? bp.decisions : [])
+  const headline = bp.summary || viewModel?.verdict?.summary || viewModel?.title || ''
+  const flowDeltaLine = Array.isArray(bp.flowDeltas) && bp.flowDeltas.length > 0 ? `${t.bpFlowDeltaTitle}: ${bp.flowDeltas.slice(0, 2).join('; ')}` : ''
+  const heroHtml = `<section class="pf-hero-strip" data-walk-sec="hero"><div><div class="pf-eyebrow-row"><span class="pf-eyebrow">${escapeHtml(viewModel?.repoName || 'project')} · ${escapeHtml(bp.kind || 'brief')}</span>${critiquePillHtml}</div>`
+    + `<h2 class="pf-h1">${escapeHtml(viewModel?.title || t.tabBrief)}</h2>`
+    + (headline ? `<p class="pf-subtitle">${escapeHtml(headline)}</p>` : '')
+    + (flowDeltaLine ? `<p class="pf-chg-note">${escapeHtml(flowDeltaLine)}</p>` : '')
+    + `<div class="pf-hero-actions"><button id="btn-jump-diff-tree" class="pf-btn-primary" type="button">${escapeHtml(t.bpHeroJumpCanvas)}</button>${cardNodes.length > 0 ? `<button id="btn-jump-bp-work" class="pf-btn-sec" type="button" data-jump-bp-work="1">${escapeHtml(t.bpHeroJumpWork)}</button>` : ''}</div></div>`
+    + `<div class="pf-stat-grid"><div class="pf-stat"><div class="pf-stat-v">${roots.length}</div><div class="pf-stat-l">${escapeHtml(t.bpStatDirect)}</div></div>`
+    + `<div class="pf-stat"><div class="pf-stat-v">${counts.impacted || 0}</div><div class="pf-stat-l">${escapeHtml(t.bpStatImpacted)}</div></div>`
+    + `<div class="pf-stat"><div class="pf-stat-v">${decisionsSource.length}</div><div class="pf-stat-l">${escapeHtml(t.bpStatDecisions)}</div></div>`
+    + `<div class="pf-stat"><div class="pf-stat-v">${Math.min(10, activeLensCount)} / 10</div><div class="pf-stat-l">${escapeHtml(t.bpStatDiagrams)}</div></div></div></section>`
+
+  const waveNavHtml = renderWaveNavigationHtml(bp.nav?.childBriefLinks, bp.childSlices, t)
+  const topDecisions = decisionsSource.slice(0, 3)
+  const restDecisions = decisionsSource.slice(3)
+  const decisionsHtml = topDecisions.length > 0
+    ? `<section class="pf-decision-panel" data-walk-sec="decisions"><div class="pf-wave-head"><h2 class="pf-sec-h2">${escapeHtml(t.bpDecisionsTitle)}</h2><span class="mono-id">${escapeHtml(fmt(t.bpDecisionsTotal, decisionsSource.length))}</span></div>`
+      + `<div class="pf-decision-row">${topDecisions.map((d, i) => renderDecisionCardHtml(d, i, t)).join('')}</div>`
+      + (restDecisions.length > 0 ? `<details class="pf-more-fold pf-dec-extra"><summary>${escapeHtml(fmt(t.bpExpandMore, restDecisions.length))}</summary><div class="pf-decision-row pf-decision-extra-grid">${restDecisions.map((d, i) => renderDecisionCardHtml(d, i + 3, t)).join('')}</div></details>` : '')
+      + '</section>'
+    : ''
+
+  const chainSteps = []
+  const seenChain = new Set()
+  for (const r of roots) { seenChain.add(r.id); chainSteps.push({ node: r, hop: 0, role: t.diffLabels[r.diffState] || r.diffState }) }
+  for (const ch of Array.isArray(bp.impactChains) ? bp.impactChains : []) {
+    const nd = nodeById.get(ch.targetId)
+    if (!nd || seenChain.has(nd.id)) continue
+    seenChain.add(nd.id)
+    chainSteps.push({ node: nd, hop: ch.hop || 1, role: t.diffLabels.impacted })
+  }
+  const chainHtml = chainSteps.length > 0
+    ? `<section class="pf-chain-panel" data-walk-sec="chain"><div class="pf-chain-top"><h2 class="pf-sec-h2">${escapeHtml(t.bpChainTitle)}</h2><span class="pf-chain-hint">${escapeHtml(t.bpChainHint)}</span></div>`
+      + `<div class="pf-chain-strip">${chainSteps.slice(0, 12).map((c, idx) => `<button type="button" class="pf-chain-node" data-jump-node="${escapeXml(c.node.id)}"><span class="pf-chain-head"><span class="pf-chain-hop">H${c.hop}</span><span>${escapeHtml(c.role)}</span></span><strong class="pf-chain-id">${escapeHtml(c.node.id)}</strong><span class="pf-chain-rel">${escapeHtml(c.node.title || c.node.id)}</span></button>${idx < Math.min(12, chainSteps.length) - 1 ? '<span class="pf-chain-arrow" aria-hidden="true">-&gt;</span>' : ''}`).join('')}</div></section>`
+    : ''
+
+  const domMap = new Map()
+  for (const n of cardNodes) if (n.domain && !domMap.has(n.domain)) domMap.set(n.domain, n.domainTitle || n.domain)
+  const domBtns = `<button type="button" class="pf-dom-tab is-active" data-domain-filter="all">${escapeHtml(t.bpAllDomains)}</button>`
+    + [...domMap.entries()].map(([id, lbl]) => `<button type="button" class="pf-dom-tab" data-domain-filter="${escapeXml(id)}">${escapeHtml(lbl)}</button>`).join('')
+  const stateBtns = [['added', 'var(--da)'], ['modified', 'var(--dm)'], ['removed', 'var(--dr)'], ['impacted', 'var(--di)']]
+    .map(([st, col]) => {
+      const num = counts[st] || 0
+      return `<button type="button" class="pf-seg-btn pf-state-chip${num === 0 ? ' is-zero' : ''}" data-diff-filter="${st}"><span class="pf-dot" style="--dc:${col}"></span><span>${escapeHtml(t.diffLabels[st])}</span><strong>${num}</strong></button>`
+    }).join('')
+
+  const initialVisible = roots.length + Math.min(impactedNodes.length, IMPACTED_FOLD_LIMIT)
+  const extraImpacted = Math.max(0, impactedNodes.length - IMPACTED_FOLD_LIMIT)
+  const directHtml = roots.length > 0
+    ? `<section class="pf-bp-group" id="pf-group-direct" data-bp-group="direct"><div class="pf-group-head"><div class="pf-group-title-row"><h3>${escapeHtml(t.bpChangedModules)}</h3><span class="pf-group-count" data-group-count="direct">${roots.length}</span></div><span class="pf-group-hint">${escapeHtml(t.bpDirectHint)}</span></div><div class="pf-slice-grid">${roots.map((n, i) => renderSliceCardHtml(n, i, fileDiffTruth, t, { group: 'direct', badgePrefix: 'S' })).join('')}</div></section>`
+    : ''
+  const impactedHtml = impactedNodes.length > 0
+    ? `<section class="pf-bp-group" id="pf-group-impacted" data-bp-group="impacted"><div class="pf-group-head"><div class="pf-group-title-row"><h3>${escapeHtml(t.bpImpactedTitle)}</h3><span class="pf-group-count" data-group-count="impacted">${impactedNodes.length}</span></div><span class="pf-group-hint">${escapeHtml(t.bpImpactedHint)}</span></div><div class="pf-slice-grid">${impactedNodes.map((n, i) => renderSliceCardHtml(n, i, fileDiffTruth, t, { group: 'impacted', extraFold: i >= IMPACTED_FOLD_LIMIT, badgePrefix: 'I' })).join('')}</div>${extraImpacted > 0 ? `<div class="pf-fold-bar" id="pf-impacted-fold-bar"><button type="button" class="pf-btn-sec" id="btn-toggle-impacted" data-act="toggle-impacted" data-extra-count="${extraImpacted}">${escapeHtml(fmt(t.bpExpandImpacted, extraImpacted))}</button></div>` : ''}</section>`
+    : ''
+
+  const workspaceHtml = cardNodes.length > 0
+    ? `<section class="pf-bp-workspace" id="pf-bp-workspace"><div class="pf-bp-toolbar" id="pf-bp-toolbar"><div class="pf-bp-bar-top"><h2 class="pf-sec-h2">${escapeHtml(t.bpWorkspaceTitle)}</h2><div class="pf-bp-search-wrap"><input id="pf-bp-search" class="pf-bp-search" type="search" placeholder="${escapeXml(t.bpSearchPlaceholder)}" /><span id="pf-bp-match-count" class="pf-bp-count">${escapeHtml(fmt(t.bpMatchCount, initialVisible, cardNodes.length))}</span><button type="button" id="pf-bp-reset" class="pf-btn-ghost pf-btn-sm" hidden>${escapeHtml(t.bpResetFilter)}</button></div></div><div class="pf-bp-bar-filters"><div class="pf-bp-filter-row"><span class="pf-filter-lbl">${escapeHtml(t.bpDomainFilter)}</span><div class="pf-dom-tabs">${domBtns}</div></div><div class="pf-bp-filter-row"><span class="pf-filter-lbl">${escapeHtml(t.bpStateFilter)}</span><div class="pf-state-pills">${stateBtns}</div></div></div></div>${directHtml}${impactedHtml}<div id="pf-bp-empty" class="pf-empty-box" hidden><span>${escapeHtml(t.bpEmptyFilter)}</span> <button type="button" id="pf-bp-empty-reset" class="pf-btn-ghost pf-btn-sm">${escapeHtml(t.bpResetFilter)}</button></div></section>`
+    : `<div class="pf-empty-box">${escapeHtml(t.bpEmptyWorkspace)}</div>`
+
+  const ledgerSecs = []
+  if ((bp.goals?.length || 0) > 0 || (bp.nonGoals?.length || 0) > 0) {
+    ledgerSecs.push(`<section class="pf-brief-sec" data-walk-sec="goals"><h3>${escapeHtml(t.bpGoalsTitle)}</h3>${bp.goals?.length ? `<div class="pp-sec-title">${escapeHtml(t.bpGoalsSub)}</div>${renderFoldableList(bp.goals, t)}` : ''}${bp.nonGoals?.length ? `<div class="pp-sec-title">${escapeHtml(t.bpNonGoalsSub)}</div>${renderFoldableList(bp.nonGoals, t)}` : ''}</section>`)
+  }
+  const openItems = [...(bp.openQuestions || []), ...(bp.pendingDecisions || []).map((p) => `${p.file}:${p.line} ${p.text}`)]
+  if (openItems.length > 0) ledgerSecs.push(`<section class="pf-brief-sec" data-walk-sec="open"><h3>${escapeHtml(t.bpOpenTitle)} (${openItems.length})</h3>${renderFoldableList(openItems, t)}</section>`)
+  if ((bp.scopeFiles?.length || 0) > 0) {
+    ledgerSecs.push(`<section class="pf-brief-sec" data-walk-sec="scope-files"><h3>${escapeHtml(t.bpScopeFilesTitle)}</h3><div class="pf-slice-tags">${bp.scopeFiles.slice(0, 32).map((f) => renderFileChipHtml(f, fileDiffTruth, t)).join('')}</div></section>`)
+  }
+
+  const criteriaList = Array.isArray(bp.criteria) ? bp.criteria : []
+  const criteriaHtml = criteriaList.length > 0 ? (() => {
+    const doneCount = criteriaList.filter((c) => c.checked).length
+    const pct = Math.round((doneCount / criteriaList.length) * 100)
+    const rows = criteriaList.map((c) => `<li class="pf-crit-row"><span class="pf-tag-crit">${escapeHtml(c.id)}</span><span class="${c.checked ? 'pf-crit-st is-done' : 'pf-crit-st'}">${escapeHtml(c.checked ? t.bpCriteriaDone : t.bpCriteriaTodo)}</span><span class="pf-crit-txt">${escapeHtml(c.text)}</span></li>`).join('')
+    return `<section class="pf-brief-sec pf-criteria-sec" data-walk-sec="criteria"><details class="pf-criteria-fold"${criteriaList.length <= 5 ? ' open' : ''}><summary class="pf-criteria-sum"><span>${escapeHtml(t.bpCriteriaTitle)}</span><span class="pf-crit-meta"><span class="pf-crit-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="mono-id">${escapeHtml(fmt(t.bpCriteriaProgress, doneCount, criteriaList.length))}</span></span></summary><ul class="pf-criteria-list">${rows}</ul></details></section>`
+  })() : ''
+
+  return `<div class="pf-bp-wrap">${heroHtml}${waveNavHtml}${decisionsHtml}${chainHtml}${workspaceHtml}${ledgerSecs.length > 0 ? `<div class="pf-brief-ledger">${ledgerSecs.join('')}</div>` : ''}${criteriaHtml}</div>`
+}
+
+/** 渲染沙盒原型对比区（严禁 `allow-same-origin`、512 KB 上限拦截、安全协议白名单）。 */
+export function renderPrototypesSectionHtml(prototypes = [], t) {
+  if (!Array.isArray(prototypes) || prototypes.length === 0) return ''
+  const selIdx = prototypes.findIndex((p) => p?.selected)
+  const activeIdx = selIdx >= 0 ? selIdx : 0
+  const switcher = `<div class="pf-filters">${prototypes.map((p, idx) => `<button type="button" class="${idx === activeIdx ? 'pf-seg-btn is-active' : 'pf-seg-btn'}" data-proto-tab="${idx}">${escapeHtml(p?.title || `P${idx + 1}`)}${p?.selected ? `<span class="pf-pill pf-pill-added">${escapeHtml(t.protoSelected)}</span>` : ''}</button>`).join('')}${prototypes.length >= 2 ? `<button type="button" class="pf-seg-btn" data-proto-mode="compare">${escapeHtml(t.protoCompare)}</button>` : ''}</div>`
+  const cards = prototypes.map((proto, idx) => {
+    const title = escapeHtml(proto?.title || `P${idx + 1}`)
+    const kind = String(proto?.kind || (proto?.srcdoc ? 'iframe' : ((proto?.imgSrc || proto?.src) ? 'img' : 'url'))).toLowerCase()
+    const badge = proto?.selected ? `<span class="pf-pill pf-pill-added">${escapeHtml(t.protoSelected)}</span>` : ''
+    const cap = proto?.caption ? `<p class="pf-proto-cap">${escapeHtml(proto.caption)}</p>` : ''
+    let body = ''
+    if (kind === 'iframe' && typeof proto?.srcdoc === 'string') {
+      const byteLen = Buffer.byteLength(proto.srcdoc, 'utf8')
+      body = byteLen > MAX_PROTOTYPE_SRCDOC_BYTES
+        ? `<p class="pf-proto-blocked">${escapeHtml(fmt(t.protoTooLarge, byteLen))}</p>`
+        : `<iframe class="pf-proto-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(proto.srcdoc)}" title="${title}"></iframe>`
+    } else if (kind === 'img') {
+      const safeImg = sanitizeVisualImgSrc(proto?.src || proto?.imgSrc || '')
+      body = safeImg ? `<img class="pf-proto-img" src="${escapeHtml(safeImg)}" alt="${title}" loading="lazy" />` : `<p class="pf-proto-blocked">${escapeHtml(t.protoBadImg)}</p>`
+    } else {
+      const safeUrl = sanitizeVisualHref(proto?.url || proto?.href || '')
+      body = safeUrl ? `<p><a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(safeUrl)}</a></p>` : `<p class="pf-proto-blocked">${escapeHtml(t.protoBadUrl)}</p>`
+    }
+    return `<article class="pf-proto-card" data-proto-index="${idx}"${idx === activeIdx ? '' : ' hidden'}><div class="pf-proto-head"><h4>${title}</h4>${badge}</div>${body}${cap}</article>`
+  }).join('')
+  return `<section id="panel-prototypes" class="pf-panel" data-tab-panel="prototypes" hidden><div class="pf-panel-head"><h2 class="pf-panel-title">${escapeHtml(t.protoTitle)}</h2>${switcher}</div><div id="pf-proto-grid" class="pf-proto-grid">${cards}</div></section>`
+}
+
+function renderCanvasDockHtml(hasActiveDiff, t) {
+  const ico = (d) => `<svg class="pf-ico" viewBox="0 0 16 16">${d}</svg>`
+  const btn = (cls, attrs, body) => `<button type="button" class="pf-btn-icon${cls}" ${attrs}>${body}</button>`
+  return '<div class="pf-hud-dock" role="toolbar">'
+    + btn(' is-active', 'id="btn-reach-mode" data-act="toggle-reach"', `${ico('<circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2.5"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockReach)}</span>`)
+    + btn('', 'id="btn-route-mode" data-act="toggle-route"', `${ico('<circle cx="3.5" cy="12.5" r="2"/><circle cx="12.5" cy="3.5" r="2"/><path d="M5.5 12.5h2.5a2 2 0 0 0 2-2V5.5a2 2 0 0 1 2-2"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockRoute)}</span>`)
+    + btn('', 'id="btn-edge-mode" data-act="toggle-edges"', `${ico('<path d="M2.5 4h11M2.5 8h7M2.5 12h11"/>')}<span class="pf-dock-lbl" id="edge-mode-lbl">${escapeHtml(t.dockEdgesStd)}</span>`)
+    + btn('', 'id="btn-wheel-mode" data-act="toggle-wheel-mode"', `<span class="pf-dock-lbl" id="wheel-mode-lbl">${escapeHtml(t.dockWheelAuto)}</span>`)
+    + btn('', 'id="btn-zoom-selected" data-act="zoom-node" disabled', `${ico('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M7 5v4M5 7h4"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockZoomSel)}</span>`)
+    + (hasActiveDiff ? btn('', 'id="btn-only-diff" data-act="toggle-only-diff"', `<span class="pf-dock-lbl">${escapeHtml(t.dockOnlyDiff)}</span>`) : '')
+    + btn('', 'id="btn-reset-layout" data-act="reset-layout" hidden', `${ico('<path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 3v3h3"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockResetLayout)}</span>`)
+    + '<span class="pf-hud-sep"></span>' + btn('', 'data-act="zoom-out"', '-') + '<span class="pf-zoom-val" id="zoom-readout">100%</span>' + btn('', 'data-act="zoom-in"', '+')
+    + btn('', 'data-act="zoom-fit"', `${ico('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>')}<span class="pf-dock-lbl">${escapeHtml(t.dockFit)}</span>`)
+    + '<span class="pf-hud-sep"></span>' + btn('', 'data-act="export-svg"', 'SVG') + btn('', 'data-act="export-png"', 'PNG') + '</div>'
+}
+
+/** 将 VisualViewModel v2 渲染为完整双语单文件离线 Spatial Studio HTML（零外部依赖、自动剥离宿主目录泄漏）。 */
 export function renderVisualViewModelHtml(viewModel) {
   const vm = viewModel && typeof viewModel === 'object' ? viewModel : {}
   const locale = vm.locale === 'en' ? 'en' : 'zh-CN'
-  const t = I18N[locale]
-  const tabs = Array.isArray(vm.activeTabs) && vm.activeTabs.length > 0
-    ? vm.activeTabs
-    : [{ id: 'dependency-graph', label: t.nodes }]
-  const graph = vm.views?.dependencyGraph ?? { domains: [], nodes: [], edges: [], cycles: [] }
-  const bp = vm.views?.blueprint ?? {}
-  const hotspots = vm.views?.churnHotspots ?? { totalFiles: 0, maxChurn: 0, items: [] }
-  const verdict = vm.verdict ?? { status: '', tone: 'neutral' }
-  const diagrams = vm.diagrams ?? {}
+  const t = getStudioI18n(locale)
+  const isBrief = vm.mode === 'visual-brief'
+  const layouts = computeVisualLayouts(vm)
+  const arch = layouts.architecture
+  const bp = vm.views?.blueprint || {}
+  const prototypes = Array.isArray(bp.prototypes) ? bp.prototypes : []
+  const showProto = prototypes.length > 0
+  const couplingMap = computeNodeCouplingMap(arch.nodes, arch.edges, vm.views?.churnHotspots, vm.views?.dependencyGraph?.cycles)
+  const payload = buildCompactViewModelPayload(vm, layouts, { couplingMap })
+  const activeLensTabs = payload.activeTabs
+  const allTabIds = activeLensTabs.map((x) => x.id)
+  const activeDiagramCount = allTabIds.filter((id) => id !== 'churn-hotspots').length
+  const hasDiff = Boolean(layouts.hasDiff)
+  const hasWaterfall = allTabIds.includes('waterfall')
+  const hasChurn = allTabIds.includes('churn-hotspots')
+  const hasWalkthrough = isBrief || showProto || allTabIds.length > 0
 
-  const tabButtons = tabs.map((tab, idx) => (
-    `<button type="button" class="pf-tab${idx === 0 ? ' is-active' : ''}" data-tab="${esc(tab.id)}">${esc(tab.label)}</button>`
+  const roleSet = new Set((arch.roleLegend || []).map((r) => r.id))
+  if (allTabIds.includes('tree') || allTabIds.includes('sequence')) roleSet.add('entry')
+  if (allTabIds.includes('erd') || hasWaterfall || hasChurn) roleSet.add('data')
+  if (allTabIds.includes('class') || allTabIds.includes('tree')) roleSet.add('core')
+  if (allTabIds.includes('lifecycle')) roleSet.add('gate')
+  if (allTabIds.includes('timeline') || hasWaterfall || hasChurn) roleSet.add('external')
+  roleSet.add('service')
+  const defsLegend = [...roleSet].map((id) => (arch.roleLegend || []).find((r) => r.id === id) || { id, icon: id, count: 1 })
+
+  const topTabsList = [
+    isBrief ? `<button class="pf-tab is-active" type="button" data-tab-target="brief">${escapeHtml(t.tabBrief)}</button>` : '',
+    `<button class="pf-tab${isBrief ? '' : ' is-active'}" type="button" data-tab-target="architecture">${escapeHtml(t.tabCanvas)}</button>`,
+    showProto ? `<button class="pf-tab" type="button" data-tab-target="prototypes">${escapeHtml(t.tabProtos)}</button>` : '',
+  ].filter(Boolean)
+
+  const safeParentHref = sanitizeVisualHref(bp.nav?.parentBriefHref)
+  const siblings = Array.isArray(bp.nav?.siblingBriefLinks) ? bp.nav.siblingBriefLinks : []
+  const siblingRailHtml = siblings.length > 0
+    ? `<div class="pf-sibling-rail" role="navigation" aria-label="${escapeXml(t.siblingRailAria)}">${siblings.map((sib) => {
+        const safeHref = sanitizeVisualHref(sib.href) || '#'
+        const lbl = `W${Number(sib.wave) || 1} · ${sib.key}`
+        return `<a class="pf-sib-item" href="${escapeHtml(safeHref)}" data-sib-key="${escapeXml(sib.key)}" title="${escapeHtml(sib.title || sib.key)}">${escapeHtml(lbl)}</a>`
+      }).join('')}</div>`
+    : `<span class="mono-id">${escapeHtml(t.contextNav)}</span>`
+  const parentBarHidden = safeParentHref || siblings.length > 0 ? '' : ' hidden'
+
+  const lensTabsHtml = activeLensTabs.map((tab, idx) => (
+    `<button type="button" class="pf-hud-tab${tab.id === 'architecture' || idx === 0 ? ' is-active' : ''}" data-diagram-tab="${escapeXml(tab.id)}">${escapeHtml(tab.title)}${Number(tab.tier) >= 2 ? `<span class="pf-hud-ev">${escapeHtml(t.evBadge)}</span>` : ''}</button>`
   )).join('')
-
-  const panelMap = {
-    'dependency-graph': renderDependencySvg(graph, t),
-    blueprint: renderBlueprintPanel(bp, t, graph),
-    'churn-hotspots': renderHotspotsPanel(hotspots, t),
-    prototypes: renderPrototypesPanel(bp.prototypes, t),
-  }
-  const panelHtml = tabs.map((tab, idx) => {
-    const content = Object.prototype.hasOwnProperty.call(panelMap, tab.id)
-      ? panelMap[tab.id]
-      : renderEvidenceDiagramPanel(tab.id, diagrams[tab.id], locale)
-    return `<div class="pf-panel${idx === 0 ? ' is-active' : ''}" data-panel="${esc(tab.id)}">${content ?? ''}</div>`
+  const svgHostsHtml = activeLensTabs.map((tab) => {
+    const isArch = tab.id === 'architecture'
+    const inner = isArch ? renderArchitectureSvg(arch, { couplingMap, locale }) : ''
+    return `<div class="pf-svg-host" data-svg-host="${escapeXml(tab.id)}"${isArch ? '' : ' hidden'}>${inner}</div>`
   }).join('')
 
-  const navLinks = []
-  const safeParentHref = sanitizeRenderUri(bp.nav?.parentBriefHref)
-  if (safeParentHref) navLinks.push(`<a class="pf-badge" href="${esc(safeParentHref)}">Parent</a>`)
-  for (const ch of (bp.nav?.childBriefLinks ?? []).slice(0, 8)) {
-    const safeChildHref = sanitizeRenderUri(ch?.href)
-    if (safeChildHref) navLinks.push(`<a class="pf-badge" href="${esc(safeChildHref)}">${esc(ch.key)}</a>`)
-  }
-  for (const sb of (bp.nav?.siblingBriefLinks ?? []).slice(0, 8)) {
-    const safeSibHref = sanitizeRenderUri(sb?.href)
-    if (safeSibHref) navLinks.push(`<a class="pf-badge" href="${esc(safeSibHref)}">${esc(sb.key)}</a>`)
-  }
+  const lazyTabIds = allTabIds.filter((id) => id !== 'architecture')
+  const clientJs = `(function(){\n${compactClientJs(buildClientCanvasScript({ lazyTabIds, hasDiff, hasWaterfall, hasChurn }))}\n${compactClientJs(buildClientStudioScript({ isBrief, showProto, hasDiff, hasWalkthrough }))}\n})();`
+  const css = buildStudioStylesCss({ isBrief, showProto, hasDiff, hasWaterfall, hasChurn, activeRoles: [...roleSet] })
+  const title = escapeHtml(vm.title || vm.repoName || 'Visual Studio')
+  const verdict = vm.verdict || { status: '', tone: 'neutral' }
 
   const rawHtml = [
     '<!DOCTYPE html>',
-    `<html lang="${esc(locale)}" data-theme="auto">`,
-    `<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${esc(vm.title || vm.repoName || 'Visual View')}</title><style>${CSS}</style></head>`,
-    '<body><main class="pf-wrap">',
-    `<header class="pf-top"><h1 class="pf-title">${esc(vm.title || vm.repoName || 'Visual View')}</h1><div class="pf-badges">`,
-    verdict.status ? `<span class="pf-badge is-${esc(verdict.tone || 'neutral')}">${esc(verdict.status)}</span>` : '',
-    `<span class="pf-badge">${esc(t.nodes)}: ${graph.nodes?.length ?? 0}</span>`,
-    `<span class="pf-badge">${esc(t.edges)}: ${graph.edges?.length ?? 0}</span>`,
-    `<span class="pf-badge">${esc(t.cycles)}: ${graph.cycles?.length ?? 0}</span>`,
-    `<span class="pf-badge">${esc(t.churnFiles)}: ${hotspots.totalFiles ?? 0}</span>`,
-    ...navLinks,
-    `<button type="button" id="pf-theme-btn" class="pf-btn">${esc(t.themeToggle)}</button>`,
-    '</div></header>',
-    `<nav class="pf-tabs">${tabButtons}</nav>`,
-    panelHtml,
-    `<script type="application/json" id="pf-viewmodel">${safeJsonEmbed(vm)}</script>`,
-    `<script>${CLIENT_JS}</script>`,
-    '</main></body></html>\n',
-  ].join('')
+    `<html lang="${escapeXml(locale)}" data-theme="auto"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${title}</title><style>${css}</style></head>`,
+    `<body data-mode-canvas="${isBrief ? '0' : '1'}"><div class="pf-shell">`,
+    isBrief || safeParentHref ? `<div id="pf-parent-bar" class="pf-parent-bar"${parentBarHidden}><a id="pf-parent-link" class="pf-parent-link" href="${safeParentHref ? escapeHtml(safeParentHref) : '#'}">${escapeHtml(t.backToMaster)}</a>${siblingRailHtml}</div>` : '',
+    `<div class="pf-chrome-top"><header class="pf-topbar"><div class="pf-brand"><span class="pf-mark" aria-hidden="true"></span><h1 class="pf-title" title="${title}">${title}</h1>${verdict.status ? `<span class="pf-verdict-pill" data-tone="${escapeXml(verdict.tone || 'neutral')}">${escapeHtml(verdict.status)}</span>` : ''}</div>`,
+    `<nav class="pf-tabs" role="tablist"${topTabsList.length <= 1 ? ' hidden' : ''}>${topTabsList.join('')}</nav>`,
+    `<div class="pf-controls"><button id="btn-cmdk" class="pf-btn-sec" type="button">${escapeHtml(t.cmdkBtn)}</button><button id="btn-walk-start" class="pf-btn-icon" type="button">${escapeHtml(t.walkBtn)}</button><button id="btn-help" class="pf-btn-icon" type="button" data-act="toggle-help" title="${escapeXml(t.helpBtn)}">?</button><button id="btn-theme" class="pf-btn-icon" type="button" title="${escapeXml(t.themeBtn)}" aria-label="${escapeXml(t.themeBtn)}">${THEME_ICO_SVG}</button><button id="btn-followup-ctx" class="pf-btn-primary" type="button">${escapeHtml(t.askAiBtn)}</button></div></header>`,
+    `<div id="walk-bar" class="walk-bar" hidden><div class="walk-bar-inner"><span id="walk-step-badge" class="walk-badge">1 / 1</span><span id="walk-step-label" class="walk-bar-text"></span><div class="walk-actions"><button id="walk-prev" class="pf-btn-sec pf-btn-sm" type="button">${escapeHtml(t.walkPrev)}</button><button id="walk-next" class="pf-btn-primary pf-btn-sm" type="button">${escapeHtml(t.walkNext)}</button><span class="pf-hud-sep"></span><button id="walk-close" class="pf-btn-ghost pf-btn-sm" type="button">${escapeHtml(t.walkClose)}</button></div></div></div></div>`,
+    '<main class="pf-workspace">',
+    isBrief ? `<section id="panel-brief" class="pf-panel" data-tab-panel="brief">${renderBlueprintLandingHtml(vm, arch, { activeLensCount: activeDiagramCount, t })}</section>` : '',
+    `<section id="panel-canvas" class="pf-panel" data-tab-panel="architecture"${isBrief ? ' hidden' : ''}><div class="pf-canvas-shell">${buildSharedSvgDefsHtml({ hasActiveDiff: hasDiff, roleLegend: defsLegend, hasClass: allTabIds.includes('class') })}<div class="pf-hud-top-left"><div class="pf-hud-lens" role="tablist">${lensTabsHtml}</div><div id="pf-hud-subbar" class="pf-hud-subbar" hidden></div><div class="pf-hud-status" id="route-status-text">${escapeHtml(t.statusIdle)}</div></div><div id="pf-canvas-stage" class="pf-canvas-stage">${svgHostsHtml}</div><div class="pf-hud-bottom"><div id="pf-role-legend" class="pf-role-legend is-folded"><button type="button" class="pf-btn-icon" id="btn-legend-fold" data-act="toggle-legend">${escapeHtml(t.legendLabel)}</button><div class="pf-role-list"></div></div>${renderCanvasDockHtml(hasDiff, t)}</div><aside id="pf-inspector" class="pf-inspector is-collapsed" aria-live="polite" hidden><div id="passport-content"></div></aside></div></section>`,
+    showProto ? renderPrototypesSectionHtml(prototypes, t) : '',
+    '</main></div>',
+    `<div id="pf-cmdk" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card pf-cmdk-card"><div class="pf-cmdk-top"><input id="pf-search" class="pf-search" type="search" placeholder="${escapeXml(t.cmdkPlaceholder)}" /><button id="cmdk-close" class="pf-btn-sec pf-btn-sm" type="button">Esc</button></div><div id="pf-cmdk-catalog" class="pf-catalog"></div></div></div>`,
+    `<div id="prompt-dialog" class="pf-dialog" role="dialog" hidden><div class="pf-dialog-card"><div class="pf-dlg-head"><h3>${escapeHtml(t.askAiTitle)}</h3><button id="prompt-close-btn" class="pf-btn-sec pf-btn-sm" type="button">${escapeHtml(t.helpClose)}</button></div><div id="qa-intent-row" class="pf-intent-row"></div><textarea id="prompt-dialog-text" class="pf-dialog-area" placeholder="${escapeXml(t.askAiPlaceholder)}"></textarea><div id="clipboard-fallback" class="pf-clipboard-fallback" hidden><span>${escapeHtml(t.clipboardFallbackLbl)}</span><textarea id="clipboard-fallback-text" class="pf-dialog-area pf-dialog-area-sm" readonly></textarea></div><div class="pf-dlg-foot"><button id="prompt-copy-btn" class="pf-btn-primary" type="button">${escapeHtml(t.askAiCopy)}</button></div></div></div>`,
+    `<button id="pf-selection-float" class="pf-btn-primary pf-selection-float" type="button" hidden>${escapeHtml(t.askSelection)}</button><div id="pf-toast" class="pf-toast" hidden></div>`,
+    `<script id="pf-viewmodel" type="application/json">${escapeJsonForScript(stripHomedirDeep(payload))}</script>`,
+    `<script>${clientJs}</script></body></html>\n`,
+  ].filter(Boolean).join('')
 
   const html = stripHomedirLeaks(rawHtml)
-  return { html, bytes: Buffer.byteLength(html, 'utf8'), activeTabs: tabs }
+  return { html, bytes: Buffer.byteLength(html, 'utf8'), sha256: sha256Text(html), activeTabs: vm.activeTabs || activeLensTabs, layouts }
 }

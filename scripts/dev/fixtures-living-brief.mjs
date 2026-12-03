@@ -75,6 +75,8 @@ export function registerLivingBriefCases(cases) {
       const jBr = JSON.parse(br.stdout)
       if (!jBr.visualBrief || !existsSync(jBr.visualBrief.htmlPath)) return `显式 brief 未产出 HTML：${br.stdout}`
       const html = readFileSync(jBr.visualBrief.htmlPath, 'utf8')
+      const htmlBytes = Buffer.byteLength(html, 'utf8')
+      if (htmlBytes >= 320 * 1024) return `Brief HTML 超出 320KB 分层预算：${htmlBytes} B`
       const parseErr = assertScriptsParse(html, 'visual-brief')
       if (parseErr) return parseErr
       const home = homedir().replace(/\\/g, '/')

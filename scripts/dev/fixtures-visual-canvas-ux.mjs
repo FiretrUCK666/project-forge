@@ -3,7 +3,7 @@
  * 1) 真实文件级 SCC 橙线/循环双向证伪（本仓 SCC=0 零误报 + 合成 2 文件真环必报 + 非文件环互依赖不误报）；
  * 2) 三层架构边胶囊（显式 relations/flows > 跨语言静态导入证据含 index/mod/__init__ > 声明依赖）、
  *    零 feature-map 合成仓自动胶囊与 3 项 Should Fix 双向验证；
- * 3) Node vm 实跑客户端运行时：单层 GPU 相机（零 360ms commitViewBox 闪屏、克隆导出 viewBox 准确）、
+ * 3) Node vm 实跑客户端运行时：原生 SVG `<g class="svg-world">` 矩阵相机（禁 HTML 位图层冻结、零 360ms 闪屏、克隆导出清矩阵且 viewBox 准确）、
  *    悬停按需胶囊与 1 跳预览 vs 多跳选中、边详情源码 refs、workflow Inspector 隔离与 10 镜头防空跳。
  */
 
@@ -35,7 +35,7 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
   const vmJson = htmlText.match(/<script id="pf-viewmodel"[^>]*>([\s\S]*?)<\/script>/)?.[1] || '{}'
 
   const byId = new Map()
-  const makeEl = (tag, id = '') => {
+  const makeEl = (tag, id = '', register = true) => {
     const attrs = {}
     const cls = new Set()
     const listeners = new Map()
@@ -72,7 +72,12 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
           el._hoverPills = pills
         }
       },
-      get outerHTML() { return `<${tag} viewBox="${attrs.viewBox || ''}">${el._innerHTML}</${tag}>` },
+      get outerHTML() {
+        const worldPart = el._world
+          ? `<g class="svg-world"${el._world.getAttribute('transform') ? ` transform="${el._world.getAttribute('transform')}"` : ''}>${el._world._innerHTML}</g>`
+          : ''
+        return `<${tag} viewBox="${attrs.viewBox || ''}">${worldPart}${el._innerHTML}</${tag}>`
+      },
       classList: {
         toggle(c, b) { const on = b === undefined ? !cls.has(c) : Boolean(b); if (on) cls.add(c); else cls.delete(c); return on },
         contains(c) { return cls.has(c) },
@@ -86,7 +91,8 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
       dispatch(ev, payload) { for (const fn of listeners.get(ev) || []) fn(payload) },
       querySelector(sel) {
         if (sel === 'svg') return el.children.find((c) => c.tagName === 'SVG') || null
-        if (sel === '.svg-hover-labels') return el._hoverLayer || null
+        if (sel === '.svg-world') return el._world || null
+        if (sel === '.svg-hover-labels') return el._hoverLayer || (el._world && el._world._hoverLayer) || null
         return null
       },
       querySelectorAll(sel) {
@@ -98,9 +104,13 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
       closest() { return null },
       getBoundingClientRect() { return { left: 0, top: 0, width: 1200, height: 800, bottom: 80 } },
       cloneNode() {
-        const cp = makeEl(tag, id)
+        const cp = makeEl(tag, id, false)
         for (const [k, v] of Object.entries(attrs)) cp.setAttribute(k, v)
         cp._vbWrites = 0
+        if (el._world) {
+          cp._world = el._world.cloneNode(true)
+          cp.appendChild(cp._world)
+        }
         cp.prepend = () => {}
         cp.insertBefore = () => {}
         return cp
@@ -113,7 +123,7 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
       select() {},
       scrollIntoView() {},
     }
-    if (id) byId.set(id, el)
+    if (id && register) byId.set(id, el)
     return el
   }
 
@@ -127,13 +137,21 @@ function buildInteractiveVmProbe(htmlText, tabIds) {
     svg.setAttribute('viewBox', '-24 -76 1200 700')
     svg.setAttribute('data-base-vb', '-24 -76 1200 700')
     svg._vbWrites = 0
+    const world = makeEl('g')
+    world.classList.add('svg-world')
+    svg._world = world
     svg._hoverLayer = makeEl('g')
+    svg._hoverLayer.classList.add('svg-hover-labels')
     svg._hoverLayer._isHoverLayer = true
+    world._hoverLayer = svg._hoverLayer
+    world.appendChild(svg._hoverLayer)
+    svg.appendChild(world)
     if (tid === 'architecture') {
       svg._nodeEls = (parsedVm.tree?.nodes || []).map((n) => {
         const g = makeEl('g')
         g.setAttribute('data-node-id', n.id)
         g.setAttribute('data-role', n.role || 'core')
+        g.closest = (s) => (s.includes('svg-node') ? g : null)
         return g
       })
       svg._edgeEls = (parsedVm.tree?.edges || []).map((e) => {
@@ -250,6 +268,9 @@ export function registerVisualCanvasUxCases(cases) {
     if (archSvgPaths.length !== repoPayload.tree.edges.length || archSvgPaths.some((m) => !/^M-?\d+ -?\d+L/.test(m[1]))) {
       return `MF-1 回归：buildArchSvg(payload) 存在断裂空路径：matched=${archSvgPaths.length}, expected=${repoPayload.tree.edges.length}`
     }
+    if (!/<g class="svg-world">[\s\S]*<g class="svg-hover-labels"><\/g><\/g><\/svg>$/.test(String(archCtx.__SVG__ || ''))) {
+      return '客户端 buildArchSvg 未将 .svg-hover-labels 挂载在 <g class="svg-world"> 内部末尾'
+    }
 
     // 跨语言通用入口 stem 解析验证（index / mod / __init__ 回退父目录）
     if (extractModuleStem('src/auth/index.ts') !== 'auth' || extractModuleStem('crates/store/mod.rs') !== 'store' || extractModuleStem('pkg/billing/__init__.py') !== 'billing') {
@@ -362,7 +383,7 @@ export function registerVisualCanvasUxCases(cases) {
     return true
   }])
 
-  cases.push(['[VUX-2-GpuCameraAndCrossViewJumps] Node vm 实跑单层 GPU 相机（零 360ms 闪屏）、1 跳悬停/动态胶囊、工作流隔离与 10 镜头防空跳', async () => {
+  cases.push(['[VUX-2-VectorCameraAndCrossViewJumps] Node vm 实跑原生 SVG svg-world 矢量矩阵相机（零位图糊/零闪屏）、1 跳悬停/动态胶囊、工作流隔离与 10 镜头防空跳', async () => {
     const fm = {
       version: 2, repoName: 'vm-ux-demo',
       domains: [{ id: 'core', name: '核心域' }],
@@ -424,30 +445,99 @@ export function registerVisualCanvasUxCases(cases) {
     const out = renderVisualViewModelHtml(vm)
     const { P, jsBlock, stage, hosts, byId, toastEl, doc, win, flushRaf, makeEl } = buildInteractiveVmProbe(out.html, ['architecture', 'workflow', 'sequence', 'lifecycle'])
 
-    if (jsBlock.includes('commitViewBox') || jsBlock.includes('360')) {
-      return '客户端脚本仍残留 commitViewBox 或 360ms viewBox 提交定时切换'
+    const styleCss = out.html.match(/<style>([\s\S]*?)<\/style>/i)?.[1] || ''
+    if (styleCss.includes('will-change:transform') || /\.pf-svg-host\{[^}]*transform-origin/.test(styleCss)) {
+      return '生成 CSS 仍对 HTML .pf-svg-host 施加 will-change:transform 或 transform-origin 导致 Chromium 冻结 1x 位图纹理发糊'
+    }
+    const ssrArchSvg = out.html.match(/<svg id="svg-architecture"[\s\S]*?<\/svg>/)?.[0] || ''
+    if (!/<g class="svg-world">[\s\S]*<g class="svg-hover-labels"><\/g><\/g><\/svg>$/.test(ssrArchSvg)) {
+      return 'SSR 架构 SVG 未将 .svg-hover-labels 挂载在 <g class="svg-world"> 内部末尾'
+    }
+    if (jsBlock.includes('commitViewBox') || jsBlock.includes('360') || jsBlock.includes('translate3d(')) {
+      return '客户端脚本仍残留 commitViewBox/360ms 或 HTML translate3d 位图层相机变换'
     }
 
-    // A. 单层 GPU 相机断言：初始挂载后，滚轮缩放、画布拖拽平移、点击节点绝不重写活 DOM <svg viewBox>
+    // A. 原生 SVG <g class="svg-world"> 矢量矩阵相机断言：初始挂载后，滚轮缩放、画布拖拽平移、双击聚焦绝不重写活 DOM <svg viewBox>，且不写 .pf-svg-host CSS transform
     const archSvg = byId.get('svg-architecture')
+    const archWorld = archSvg._world
+    if (archSvg._hoverLayer.parentElement !== archWorld) {
+      return '运行时 DOM 中 .svg-hover-labels 未挂载在 .svg-world 内部'
+    }
     const initWrites = archSvg._vbWrites
     const initVb = archSvg.getAttribute('viewBox')
+    if (archWorld.getAttribute('transform') !== '' || hosts.architecture.style.transform) {
+      return `初始齐平态不应残留 transform：world=${archWorld.getAttribute('transform')}, host=${hosts.architecture.style.transform}`
+    }
     stage.dispatch('wheel', { preventDefault() {}, deltaMode: 0, deltaX: 0, deltaY: -100, ctrlKey: true, clientX: 600, clientY: 400 })
     flushRaf()
     stage.dispatch('pointerdown', { button: 0, clientX: 500, clientY: 300, target: stage, preventDefault() {} })
     win.dispatch('pointermove', { clientX: 620, clientY: 360 })
     flushRaf()
     win.dispatch('pointerup', {})
-    P.selectNode('architecture', 'f-gw', {})
+    const gwElInit = archSvg._nodeEls.find((g) => g.getAttribute('data-node-id') === 'f-gw')
+    stage.dispatch('dblclick', { target: gwElInit })
+    flushRaf()
     if (archSvg._vbWrites !== initWrites || archSvg.getAttribute('viewBox') !== initVb) {
-      return `单层 GPU 相机违规在交互期重写活 DOM <svg viewBox>：writes ${initWrites}->${archSvg._vbWrites}`
+      return `原生 SVG 矢量相机违规在交互期重写活 DOM <svg viewBox>：writes ${initWrites}->${archSvg._vbWrites}`
     }
-    if (!String(hosts.architecture.style.transform || '').includes('translate3d(') || !String(hosts.architecture.style.transform || '').includes('scale(')) {
-      return `平移缩放后 .pf-svg-host 缺少 GPU translate3d+scale 变换：${hosts.architecture.style.transform}`
+    if (hosts.architecture.style.transform || hosts.architecture.style.transformOrigin) {
+      return `缩放平移违规写入 HTML .pf-svg-host CSS transform：${hosts.architecture.style.transform}`
+    }
+    const worldTfAfterInteract = archWorld.getAttribute('transform')
+    if (!/^matrix\(-?\d+\.\d+\s+0\s+0\s+-?\d+\.\d+\s+-?\d+\.\d+\s+-?\d+\.\d+\)$/.test(worldTfAfterInteract)) {
+      return `滚轮/拖拽/双击聚焦后 <g class="svg-world"> 缺少原生 SVG matrix(...) 变换：${worldTfAfterInteract}`
     }
     const exportedSvg = P.buildStandaloneSvgMarkup()
-    if (!exportedSvg.includes('viewBox="') || exportedSvg.includes(`viewBox="${initVb}"`) || archSvg._vbWrites !== initWrites) {
-      return 'buildStandaloneSvgMarkup 未对克隆副本写入当前 c.vb 或误改活 DOM viewBox'
+    if (
+      !exportedSvg.includes('viewBox="')
+      || exportedSvg.includes(`viewBox="${initVb}"`)
+      || exportedSvg.includes('transform="matrix(')
+      || !exportedSvg.includes('<g class="svg-world">')
+      || archSvg._vbWrites !== initWrites
+      || archWorld.getAttribute('transform') !== worldTfAfterInteract
+    ) {
+      return `buildStandaloneSvgMarkup 未清除克隆副本 .svg-world transform 或未写入当前 c.vb：live=${archWorld.getAttribute('transform')}`
+    }
+    // 复位后精确退化为无 transform；2x 缩放时世界坐标映射数学精确
+    P.fitCamera('architecture')
+    flushRaf()
+    if (archWorld.getAttribute('transform') !== '') {
+      return `fitCamera 复位后 <g class="svg-world"> 未清除 transform：${archWorld.getAttribute('transform')}`
+    }
+    const cam = P.S.cm.architecture
+    const rc = stage.getBoundingClientRect()
+    const metric = (v) => {
+      const sc = Math.min(Math.max(1, rc.width) / Math.max(1, v.w), Math.max(1, rc.height) / Math.max(1, v.h))
+      return { sc, ox: (rc.width - v.w * sc) / 2, oy: (rc.height - v.h * sc) / 2 }
+    }
+    const m0 = metric(cam.svgVb)
+    const cx = 740, cy = 460
+    const anchorWx = cam.vb.x + (cx - rc.left - m0.ox) / m0.sc
+    const anchorWy = cam.vb.y + (cy - rc.top - m0.oy) / m0.sc
+    P.zoomBy(0.5, cx, cy, 1)
+    const z2Match = /^matrix\((-?\d+(?:\.\d+)?)\s+0\s+0\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\)$/.exec(archWorld.getAttribute('transform'))
+    if (!z2Match) {
+      return `2x 缩放后 <g class="svg-world"> 缺少 matrix 变换：${archWorld.getAttribute('transform')}`
+    }
+    const k2 = Number(z2Match[1]), k2y = Number(z2Match[2]), tx2 = Number(z2Match[3]), ty2 = Number(z2Match[4])
+    const m1 = metric(cam.vb)
+    const anchorSx = rc.left + m0.ox + ((k2 * anchorWx + tx2) - cam.svgVb.x) * m0.sc
+    const anchorSy = rc.top + m0.oy + ((k2y * anchorWy + ty2) - cam.svgVb.y) * m0.sc
+    const originSx = rc.left + m0.ox + (tx2 - cam.svgVb.x) * m0.sc
+    const originSy = rc.top + m0.oy + (ty2 - cam.svgVb.y) * m0.sc
+    const expectOriginSx = rc.left + m1.ox + (0 - cam.vb.x) * m1.sc
+    const expectOriginSy = rc.top + m1.oy + (0 - cam.vb.y) * m1.sc
+    if (
+      Math.abs(k2 - 2) > 1e-4
+      || Math.abs(k2y - 2) > 1e-4
+      || Math.abs(anchorSx - cx) > 0.15
+      || Math.abs(anchorSy - cy) > 0.15
+      || Math.abs(originSx - expectOriginSx) > 0.15
+      || Math.abs(originSy - expectOriginSy) > 0.15
+      || archSvg._vbWrites !== initWrites
+      || hosts.architecture.style.transform
+    ) {
+      return `2x 缩放世界坐标映射精度偏差：k=${k2}, anchor=(${anchorSx.toFixed(2)},${anchorSy.toFixed(2)}), origin=(${originSx.toFixed(2)},${originSy.toFixed(2)}) vs (${expectOriginSx.toFixed(2)},${expectOriginSy.toFixed(2)})`
     }
 
     // B. 架构悬停 1 跳 vs 点击选中多跳 + 按需悬停胶囊 + 边详情源码 refs 断言

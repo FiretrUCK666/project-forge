@@ -3,7 +3,7 @@
  *
  * 覆盖：
  * - 10 种镜头 + Churn 热点客户端即时纯矢量 SVG 构建器（含 Sequence 入口链切换与 Lifecycle 状态机筛选）；
- * - 全程单层 GPU `translate3d + scale` 合成变换相机（首次挂载锁定 `<svg viewBox>` 零重光栅化闪屏）、触控板/滚轮自适应、Space/中键拖拽；
+ * - 原生 SVG `<g class="svg-world">` 矩阵变换相机（首次挂载锁定 `<svg viewBox>` 零闪屏，任意倍率真矢量渲染）、触控板/滚轮自适应、Space/中键拖拽；
  * - 节点实时拖拽 + 正交边/常驻与按需胶囊实时重路由 + 重置布局；
  * - rAF 合批悬停（1 跳预览 / 点击多跳波及）、`R` 路径探测、`L` 角色图例、连线模式、只看改动与克隆副本 SVG / 2x PNG 导出。
  */
@@ -107,13 +107,13 @@ function setZoomReadout(id, c) { const z = G('zoom-readout'); if (z && id === S.
 function applyCameraTransform(id) {
   const tab = id || S.d, s = G('svg-' + tab), c = getCam(tab);
   if (!s || !c) return;
-  const r = getRc(s), h = s.parentElement;
-  if (r && r.width >= 10 && h) {
+  const r = getRc(s), w = Q1('.svg-world', s);
+  if (r && r.width >= 10 && w) {
     const m0 = stageMetric(r, c.svgVb), m1 = stageMetric(r, c.vb), k = m1.sc / M.max(1e-6, m0.sc);
-    const tx = (m1.ox - m0.ox * k) + (c.svgVb.x - c.vb.x) * m1.sc;
-    const ty = (m1.oy - m0.oy * k) + (c.svgVb.y - c.vb.y) * m1.sc;
-    h.style.transformOrigin = '0 0';
-    h.style.transform = 'translate3d(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px,0) scale(' + k.toFixed(5) + ')';
+    const tx = c.svgVb.x + (m1.ox - m0.ox) / M.max(1e-6, m0.sc) - c.vb.x * k;
+    const ty = c.svgVb.y + (m1.oy - m0.oy) / M.max(1e-6, m0.sc) - c.vb.y * k;
+    if (M.abs(k - 1) < 1e-5 && M.abs(tx) < 0.05 && M.abs(ty) < 0.05) RA(w, 'transform');
+    else SA(w, 'transform', 'matrix(' + k.toFixed(6) + ' 0 0 ' + k.toFixed(6) + ' ' + tx.toFixed(2) + ' ' + ty.toFixed(2) + ')');
   }
   setZoomReadout(tab, c);
 }
@@ -600,6 +600,7 @@ function buildStandaloneSvgMarkup() {
   const cs = getComputedStyle(DE), c = s.cloneNode(true);
   const ns = (t) => D.createElementNS('http://www.w3.org/2000/svg', t);
   const bg = ns('rect'), st = ns('style'), sd = Q1('#pf-svg-defs>defs');
+  RA(Q1('.svg-world', c), 'transform');
   SA(c, 'xmlns', 'http://www.w3.org/2000/svg');
   SA(c, 'viewBox', fmtVb(v));
   SA(bg, 'x', v.x); SA(bg, 'y', v.y); SA(bg, 'width', v.w); SA(bg, 'height', v.h);

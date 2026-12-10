@@ -15,9 +15,11 @@
     "src/"
   ],
   "scripts": {
-    "test:formal": "node --test eval/formal/slice1-properties.test.mjs",
-    "test:redteam": "node --test eval/redteam/slice1-attacks.test.mjs",
-    "test:e2e": "node --test eval/e2e-repos/slice1-e2e.test.mjs",
-    "audit:slice1": "node eval/audit-slice1.mjs"
+    "test": "node --test eval/formal/slice1-properties.test.mjs eval/formal/slice2-properties.test.mjs eval/redteam/slice1-attacks.test.mjs eval/redteam/slice2-attacks.test.mjs eval/e2e-repos/slice1-e2e.test.mjs eval/e2e-repos/slice2-e2e.test.mjs",
+    "test:formal": "node --test eval/formal/slice1-properties.test.mjs eval/formal/slice2-properties.test.mjs",
+    "test:redteam": "node --test eval/redteam/slice1-attacks.test.mjs eval/redteam/slice2-attacks.test.mjs",
+    "test:e2e": "node --test eval/e2e-repos/slice1-e2e.test.mjs eval/e2e-repos/slice2-e2e.test.mjs",
+    "audit:slice1": "node eval/audit-slice1.mjs",
+    "audit:v8": "node eval/audit-v8.mjs"
   }
 }

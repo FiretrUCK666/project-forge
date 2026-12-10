@@ -22,54 +22,48 @@ import {
   computeBlockerFingerprint,
   normalizeBlockerString,
 } from './blocker-normalizer.mjs';
+import { discoverSkills, prepareSkillPayload, readSkillContent } from './skill-discovery.mjs';
+import { assertValidProofBundle, validateProofBundle } from './proof-bundle.mjs';
+import {
+  assertPhaseAGreen,
+  buildPhaseB1Context,
+  buildPhaseB2Context,
+  canUnlockPhaseB2,
+  interrogateFindings,
+  validateReviewVerdict,
+} from './review-gate.mjs';
+import { runFaultInjection } from './fault-inject.mjs';
+import { fenceUntrustedAdvisoryText, hasVerifiedOsSandbox, runUntrustedScan } from './untrusted-scan.mjs';
+import { ControlledMcpSubBackend, findBlockedPortInArgs, isBlockedLocalhostPortUrl } from './mcp-subbackend.mjs';
+import { runBaselineDifferentialProbe } from './env-probe.mjs';
+
+export * from './skill-discovery.mjs';
+export * from './proof-bundle.mjs';
+export * from './review-gate.mjs';
+export * from './fault-inject.mjs';
+export * from './untrusted-scan.mjs';
+export * from './mcp-subbackend.mjs';
+export * from './env-probe.mjs';
 
 export {
-  ALLOWED_ENV_TEMPLATES,
-  BLOCKER_NORMALIZERS,
-  computeBlockerFingerprint,
-  FORBIDDEN_SECRET_BASENAMES,
-  FORBIDDEN_SECRET_EXTENSIONS,
-  isForbiddenSecretFilename,
-  MAX_SECRET_SCAN_BYTES,
-  normalizeBlockerString,
-  scanFilesFromDisk,
-  scanSecrets,
-  SECRET_PREFIXES,
+  ALLOWED_ENV_TEMPLATES, BLOCKER_NORMALIZERS, computeBlockerFingerprint, FORBIDDEN_SECRET_BASENAMES,
+  FORBIDDEN_SECRET_EXTENSIONS, isForbiddenSecretFilename, MAX_SECRET_SCAN_BYTES, normalizeBlockerString,
+  scanFilesFromDisk, scanSecrets, SECRET_PREFIXES,
 };
 
 export const DEFAULT_TEST_FILE_GLOBS = Object.freeze([
-  '**/*.test.*',
-  '**/*.spec.*',
-  '**/*_test.*',
-  '**/test_*.*',
-  'test/**',
-  'tests/**',
-  '__tests__/**',
-  'spec/**',
-  '**/__tests__/**',
-  '**/tests/**',
-  '**/test/**',
+  '**/*.test.*', '**/*.spec.*', '**/*_test.*', '**/test_*.*',
+  'test/**', 'tests/**', '__tests__/**', 'spec/**', '**/__tests__/**', '**/tests/**', '**/test/**',
 ]);
 
-const NON_TEST_DOC_GLOBS = Object.freeze([
-  '**/*.md',
-  '**/*.txt',
-  '**/.gitkeep',
-]);
+const NON_TEST_DOC_GLOBS = Object.freeze(['**/*.md', '**/*.txt', '**/.gitkeep']);
 
 export const DEFAULT_PROTECTED_PATHS = Object.freeze([
-  '.github/workflows/**',
-  '.gitlab-ci.yml',
-  '.project-forge.json',
-  'AGENTS.md',
-  '**/AGENTS.md',
-  'CLAUDE.md',
-  '**/CLAUDE.md',
+  '.github/workflows/**', '.gitlab-ci.yml', '.project-forge.json',
+  'AGENTS.md', '**/AGENTS.md', 'CLAUDE.md', '**/CLAUDE.md',
 ]);
 
-export const DEFAULT_SKILL_ROOTS = Object.freeze([
-  '.agents/skills/**',
-]);
+export const DEFAULT_SKILL_ROOTS = Object.freeze(['.agents/skills/**']);
 
 function toPosixPath(p) {
   return String(p ?? '').replaceAll('\\', '/');
@@ -507,19 +501,13 @@ export async function runHermeticOrAuditedVerify({
 export function createVerifyGatesProvider() {
   return Object.freeze({
     id: 'pf.verifier.gates',
-    SECRET_PREFIXES,
-    BLOCKER_NORMALIZERS,
-    scanSecrets,
-    scanFilesFromDisk,
-    isForbiddenSecretFilename,
-    runUntrackedHygieneGate,
-    runHygieneAndSecretsGate,
-    hasAutomatedTestsAtBase,
-    detectTestsDeleted,
-    detectVerifierModified,
-    runHermeticOrAuditedVerify,
-    normalizeBlockerString,
-    computeBlockerFingerprint,
+    SECRET_PREFIXES, BLOCKER_NORMALIZERS, scanSecrets, scanFilesFromDisk, isForbiddenSecretFilename,
+    runUntrackedHygieneGate, runHygieneAndSecretsGate, hasAutomatedTestsAtBase, detectTestsDeleted,
+    detectVerifierModified, runHermeticOrAuditedVerify, normalizeBlockerString, computeBlockerFingerprint,
+    discoverSkills, readSkillContent, prepareSkillPayload, validateProofBundle, assertValidProofBundle,
+    assertPhaseAGreen, buildPhaseB1Context, buildPhaseB2Context, canUnlockPhaseB2, validateReviewVerdict,
+    interrogateFindings, runFaultInjection, runUntrustedScan, fenceUntrustedAdvisoryText, hasVerifiedOsSandbox,
+    ControlledMcpSubBackend, isBlockedLocalhostPortUrl, findBlockedPortInArgs, runBaselineDifferentialProbe,
   });
 }
 
@@ -641,5 +629,93 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     },
   });
   registry.registerCapability({ id: 'pf.review.gate', effect: 'verify', emits: ['pf.review.approved'] });
+  registry.registerCapability({
+    id: 'pf.verify.untrusted_scan',
+    effect: 'verify',
+    emits: ['pf.verify.untrusted_scan_ok'],
+    execute: async ({ store, run, workspaceRoot, input }) => {
+      if (!workspaceRoot) {
+        return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.untrusted_scan_ok', summary: 'workspaceRoot unavailable' };
+      }
+      const wsRow = store?.db?.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(run.workspace_id);
+      let cfg = {};
+      try { cfg = JSON.parse(wsRow?.config_json || '{}') || {}; } catch { cfg = {}; }
+      const snap = gitProvider ? await gitProvider.getRepoSnapshot(workspaceRoot) : await getRepoSnapshot(workspaceRoot);
+      const cwd = snap.toplevelRealpath ?? snap.rootRealpath ?? workspaceRoot;
+      const baseRefOid = run.base_ref_oid ?? input?.baseRefOid ?? null;
+      const changedSet = new Set([
+        ...snap.trackedDirtyFiles, ...snap.stagedFiles, ...snap.untrackedFiles, ...snap.infoExcludeFiles,
+      ]);
+      if (baseRefOid) {
+        const diffRes = gitProvider
+          ? await gitProvider.listChangedFilesSinceBase(cwd, baseRefOid)
+          : await listChangedFilesSinceBase(cwd, baseRefOid);
+        if (diffRes.ok) {
+          for (const p of diffRes.files) changedSet.add(p);
+        }
+      }
+      const policyProtectedGlobs = [
+        ...(Array.isArray(cfg.protectedPaths) ? cfg.protectedPaths : []),
+        ...(Array.isArray(input?.policyProtectedGlobs) ? input.policyProtectedGlobs : []),
+      ];
+      const registeredVerifierPaths = [
+        ...(Array.isArray(cfg.registeredVerifierPaths) ? cfg.registeredVerifierPaths : []),
+        ...(Array.isArray(input?.registeredVerifierPaths) ? input.registeredVerifierPaths : []),
+      ];
+      const r = await runUntrustedScan({
+        repoRoot: cwd,
+        baseRefOid,
+        changedFiles: Array.from(changedSet).sort(compareLex),
+        fileContents: null,
+        policyProtectedGlobs,
+        registeredVerifierPaths,
+        isExternalPR: Boolean(input?.isExternalPR || run.workflow_id === 'external-pr-review'),
+        osSandboxAvailable: hasVerifiedOsSandbox(),
+      });
+      return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.untrusted_scan_ok', payload: r };
+    },
+  });
+  registry.registerCapability({
+    id: 'pf.verify.proof_bundle',
+    effect: 'verify',
+    emits: ['pf.verify.proof_ok'],
+    execute: async ({ input }) => {
+      const r = validateProofBundle(input?.proof, input?.ctx || {});
+      return { exitCode: r.ok ? 0 : 1, verdict: r.ok ? 'verified' : 'failed', factType: 'pf.verify.proof_ok', payload: r };
+    },
+  });
+  registry.registerCapability({
+    id: 'pf.verify.fault_inject',
+    effect: 'verify',
+    emits: ['pf.verify.fault_inject_ok'],
+    execute: async ({ run, workspaceRoot, input }) => {
+      const r = await runFaultInjection({
+        worktreePath: input?.worktreePath || workspaceRoot,
+        repoRoot: workspaceRoot,
+        baseRefOid: run.base_ref_oid ?? input?.baseRefOid ?? null,
+        lane: run.lane,
+        riskTier: run.risk_tier,
+        testCap: input?.testCap,
+        mutationPlan: input?.mutationPlan,
+      });
+      return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.fault_inject_ok', payload: r };
+    },
+  });
+  registry.registerCapability({
+    id: 'pf.verify.env_probe',
+    effect: 'read',
+    emits: ['pf.verify.env_probe_ok'],
+    execute: async ({ run, workspaceRoot, input }) => {
+      const r = await runBaselineDifferentialProbe({
+        probeSpec: input?.probeSpec,
+        repoRoot: workspaceRoot,
+        worktreePath: input?.worktreePath || null,
+        baseRefOid: run.base_ref_oid ?? input?.baseRefOid ?? null,
+      });
+      return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.env_probe_ok', payload: r };
+    },
+  });
+  registry.registerCapability({ id: 'pf.review.behavior', effect: 'verify', emits: ['pf.review.behavior'] });
+  registry.registerCapability({ id: 'pf.review.structure', effect: 'verify', emits: ['pf.review.structure'] });
   return vp;
 }

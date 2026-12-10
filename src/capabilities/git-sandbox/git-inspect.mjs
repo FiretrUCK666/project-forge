@@ -65,15 +65,11 @@ export function parsePorcelainV2Z(stdout) {
   const stagedFiles = [];
   const untrackedFiles = [];
   const ignoredFiles = [];
+  const renamedFromFiles = [];
+  const renames = [];
 
   if (!stdout) {
-    return {
-      trackedDirty: false,
-      trackedDirtyFiles,
-      stagedFiles,
-      untrackedFiles,
-      ignoredFiles,
-    };
+    return { trackedDirty: false, trackedDirtyFiles, stagedFiles, untrackedFiles, ignoredFiles, renamedFromFiles, renames };
   }
 
   const tokens = stdout.split('\0');
@@ -110,10 +106,16 @@ export function parsePorcelainV2Z(stdout) {
     if (code === '2') {
       const xy = tok.slice(2, 4);
       const pathStart = nthSpaceIndex(tok, 9);
+      const origRaw = i + 1 < tokens.length ? tokens[i + 1] : '';
+      const origPath = origRaw ? toPosixPath(origRaw) : '';
       if (pathStart !== -1) {
         const p = toPosixPath(tok.slice(pathStart + 1));
         trackedDirtyFiles.push(p);
         if (xy[0] && xy[0] !== '.') stagedFiles.push(p);
+        if (origPath) {
+          renames.push({ from: origPath, to: p, xy });
+          if (xy[0] === 'R' || xy[1] === 'R') renamedFromFiles.push(origPath);
+        }
       }
       // Type 2 entries are followed by an additional NUL-terminated origPath token.
       i += 1;
@@ -134,6 +136,7 @@ export function parsePorcelainV2Z(stdout) {
   stagedFiles.sort(compareLex);
   untrackedFiles.sort(compareLex);
   ignoredFiles.sort(compareLex);
+  renamedFromFiles.sort(compareLex);
 
   return {
     trackedDirty: trackedDirtyFiles.length > 0,
@@ -141,6 +144,8 @@ export function parsePorcelainV2Z(stdout) {
     stagedFiles,
     untrackedFiles,
     ignoredFiles,
+    renamedFromFiles,
+    renames,
   };
 }
 

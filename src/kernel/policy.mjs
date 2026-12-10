@@ -101,6 +101,18 @@ export function checkSeparationOfDuties(run, facts = [], approvals = [], opts = 
   return { ok: false, code: 'PF_E_SOD_MISSING_REVIEW', reason: 'Integrate lane requires independent review or human approval' };
 }
 
+export function listActiveApprovals(store, runId) {
+  const rows = store.db
+    .prepare(
+      'SELECT authority_id, kind, workspace_id, run_id, issued_by, revoked_at, expires_at FROM authorities WHERE run_id = ? AND kind IN (?, ?) AND revoked_at IS NULL'
+    )
+    .all(runId, 'approval', 'waiver');
+  const now = Date.now();
+  return rows
+    .map((r) => normalizeRow(r))
+    .filter((r) => r && Date.parse(String(r.expires_at)) > now);
+}
+
 export function checkMonotonicAiOnly(proposal) {
   if (!isPlainObject(proposal) || typeof proposal.action !== 'string') {
     return { ok: false, code: 'PF_E_PROPOSAL_FORBIDDEN', reason: 'Proposal must include a typed action' };

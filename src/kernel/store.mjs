@@ -476,7 +476,9 @@ export function attachWorkspaceRoot(store, params) {
       return { workspaceId: existingRoot.workspace_id, rootId: existingRoot.root_id, rootRealpath, attached: true, existing: true };
     }
 
-    const workspaceId = `ws_${sha256Hex(gitCommonDir || rootRealpath).slice(0, 16)}`;
+    const workspaceId = typeof params.workspaceId === 'string' && params.workspaceId.trim().length > 0
+      ? params.workspaceId.trim()
+      : `ws_${sha256Hex(gitCommonDir || rootRealpath).slice(0, 16)}`;
     const rootId = `rt_${sha256Hex(rootRealpath).slice(0, 16)}`;
     const existingWs = normalizeRow(
       store.db.prepare('SELECT workspace_id FROM workspaces WHERE workspace_id = ?').get(workspaceId)

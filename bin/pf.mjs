@@ -4,6 +4,7 @@
 // thin zero-zombie stdio MCP shim, and boots the single-instance local broker.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -22,7 +23,7 @@ const BIN_PATH = fileURLToPath(import.meta.url);
 const PKG_ROOT = path.resolve(path.dirname(BIN_PATH), '..');
 const DEFAULTS_DIR = path.join(PKG_ROOT, 'src', 'defaults');
 
-async function loadOptionalCapabilities(registry) {
+async function loadOptionalCapabilities(registry, ctx = {}) {
   let gitProvider = null;
   const gitPath = path.join(PKG_ROOT, 'src', 'capabilities', 'git-sandbox', 'index.mjs');
   if (fs.existsSync(gitPath)) {
@@ -41,6 +42,17 @@ async function loadOptionalCapabilities(registry) {
       const mod = await import(pathToFileURL(verifyPath).href);
       if (typeof mod.registerVerifyGatesCapabilities === 'function') {
         mod.registerVerifyGatesCapabilities(registry, gitProvider);
+      }
+    } catch {
+      // Optional capability may be absent during standalone kernel checks.
+    }
+  }
+  const forgePath = path.join(PKG_ROOT, 'src', 'capabilities', 'forge-core', 'index.mjs');
+  if (fs.existsSync(forgePath)) {
+    try {
+      const mod = await import(pathToFileURL(forgePath).href);
+      if (typeof mod.registerForgeCoreCapabilities === 'function') {
+        mod.registerForgeCoreCapabilities(registry, ctx);
       }
     } catch {
       // Optional capability may be absent during standalone kernel checks.
@@ -142,7 +154,7 @@ async function runBrokerCommand(args) {
   const pfHome = resolvePfHome();
   const store = await openStore(pfHome);
   const registry = getDefaultRegistry();
-  await loadOptionalCapabilities(registry);
+  await loadOptionalCapabilities(registry, { store, pfHome });
 
   const handlers = createBrokerRpcHandlers({
     store,
@@ -160,6 +172,36 @@ async function runBrokerCommand(args) {
   });
 }
 
+async function runHookCommand(args) {
+  const [host, eventName] = args;
+  if (host !== 'claude' || !eventName) {
+    process.stderr.write('Usage: pf hook claude <PreToolUse|PostToolUse|Stop>\n');
+    process.exitCode = 1;
+    return;
+  }
+  let raw = '';
+  if (!process.stdin.isTTY) {
+    for await (const chunk of process.stdin) raw += chunk.toString('utf8');
+  }
+  let payload = {};
+  if (raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed;
+    } catch {
+      process.stderr.write('[project-forge] Invalid hook JSON payload on stdin.\n');
+      process.exitCode = 2;
+      return;
+    }
+  }
+  const envHome = typeof process.env.PF_HOME === 'string' && process.env.PF_HOME.trim() ? process.env.PF_HOME.trim() : null;
+  const pfHome = envHome ? path.resolve(envHome) : path.join(os.homedir(), '.project-forge');
+  const { dispatchClaudeHook } = await import('../src/adapters/claude-hooks.mjs');
+  const res = await dispatchClaudeHook(eventName, payload, { pfHome, pfBinPath: BIN_PATH });
+  if (res?.stderr) process.stderr.write(`${res.stderr}\n`);
+  process.exitCode = typeof res?.exitCode === 'number' ? res.exitCode : 0;
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const sub = argv[0];
@@ -170,6 +212,10 @@ async function main() {
   }
   if (sub === 'broker') {
     await runBrokerCommand(argv.slice(1));
+    return;
+  }
+  if (sub === 'hook') {
+    await runHookCommand(argv.slice(1));
     return;
   }
 

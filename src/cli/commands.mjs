@@ -9,6 +9,8 @@ import { computeBrokerEndpoint, ensureBrokerConnected, tryConnectAndPing } from 
 import { applyMergePatch } from '../kernel/graph.mjs';
 import { buildSanitizedEnv } from '../kernel/sandbox-contract.mjs';
 import { resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
+import { adoptDirtyIntoWorktree, createFullWorktree } from '../capabilities/git-sandbox/index.mjs';
+import { removeHostAdapterConfig, resolveHostAdapterPath, writeHostAdapterConfig } from '../adapters/index.mjs';
 
 const STATIC_MANIFEST_TABLE = Object.freeze([
   { file: 'package.json', ecosystem: 'node', json: true },
@@ -199,6 +201,7 @@ async function cmdAttach(positionals, flags, ctx) {
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
     const res = await client.call('workspace/attach', {
+      workspaceId: typeof flags.workspace === 'string' ? flags.workspace : undefined,
       rootRealpath,
       gitCommonDirRealpath,
       isGitRepo,
@@ -234,21 +237,23 @@ async function cmdDetach(positionals, flags, ctx) {
   }
 }
 
-async function cmdSetup(positionals, flags) {
+async function cmdSetup(positionals, flags, ctx) {
   const hosts = selectHosts(positionals, flags);
   const dryRun = Boolean(flags['dry-run']);
-  const configRoot = typeof flags['config-root'] === 'string' ? flags['config-root'] : null;
+  const configRoot = typeof flags['config-root'] === 'string' ? flags['config-root'] : (typeof flags['target-dir'] === 'string' ? flags['target-dir'] : null);
   const results = [];
 
   for (let i = 0; i < hosts.length; i += 1) {
     const host = hosts[i];
     const filePath = resolveHostConfigPath(host, configRoot);
-    const current = readJsonOrEmpty(filePath);
-    const updated = applyHostMcpEntry(host, current);
+    const adapterPath = resolveHostAdapterPath(host, configRoot);
+    const updated = applyHostMcpEntry(host, readJsonOrEmpty(filePath));
+    let adapterConfigured = false;
     if (!dryRun) {
       writeJsonAtomic(filePath, updated);
+      adapterConfigured = writeHostAdapterConfig(host, adapterPath, ctx);
     }
-    results.push({ host, filePath, dryRun, configured: true });
+    results.push({ host, filePath, adapterPath, adapterConfigured, dryRun, configured: true });
   }
   output({ ok: true, hosts: results }, Boolean(flags.json), `Configured MCP entry for: ${hosts.join(', ')}`);
   return 0;
@@ -256,22 +261,21 @@ async function cmdSetup(positionals, flags) {
 
 async function cmdUninstallHost(positionals, flags) {
   const hosts = selectHosts(positionals, flags);
-  const configRoot = typeof flags['config-root'] === 'string' ? flags['config-root'] : null;
+  const configRoot = typeof flags['config-root'] === 'string' ? flags['config-root'] : (typeof flags['target-dir'] === 'string' ? flags['target-dir'] : null);
   const results = [];
 
   for (let i = 0; i < hosts.length; i += 1) {
     const host = hosts[i];
     const filePath = resolveHostConfigPath(host, configRoot);
-    if (!fs.existsSync(filePath)) {
-      results.push({ host, filePath, removed: false });
-      continue;
+    const adapterPath = resolveHostAdapterPath(host, configRoot);
+    let removed = false;
+    if (fs.existsSync(filePath)) {
+      const res = removeHostMcpEntry(host, readJsonOrEmpty(filePath));
+      removed = res.removed;
+      if (removed) writeJsonAtomic(filePath, res.next);
     }
-    const current = readJsonOrEmpty(filePath);
-    const { next, removed } = removeHostMcpEntry(host, current);
-    if (removed) {
-      writeJsonAtomic(filePath, next);
-    }
-    results.push({ host, filePath, removed });
+    const adapterRemoved = removeHostAdapterConfig(host, adapterPath);
+    results.push({ host, filePath, removed, adapterPath, adapterRemoved });
   }
   output({ ok: true, hosts: results }, Boolean(flags.json), `Uninstalled MCP entry for: ${hosts.join(', ')}`);
   return 0;
@@ -281,31 +285,42 @@ async function cmdPromote(positionals, flags, ctx) {
   const runId = positionals[1] || null;
   const targetDir = path.resolve(typeof flags.dir === 'string' ? flags.dir : process.cwd());
   const rootRealpath = fs.existsSync(targetDir) ? fs.realpathSync(targetDir) : targetDir;
-  const isolationMode = typeof flags.isolation === 'string' ? flags.isolation : 'in-place-audited';
+  const adoptDirty = Boolean(flags['adopt-dirty']);
+  const isolationMode = typeof flags.isolation === 'string' ? flags.isolation : (adoptDirty ? 'hermetic-worktree' : 'in-place-audited');
   const baseRefOid = runGitReadOnly(rootRealpath, ['rev-parse', 'HEAD']);
   const statusOut = runGitReadOnly(rootRealpath, ['status', '--porcelain=v2']);
   const isDirty = Boolean(statusOut && statusOut.length > 0);
 
-  if (isDirty && isolationMode === 'hermetic-worktree' && !flags['adopt-dirty']) {
-    const warn = {
-      ok: false,
-      code: 'PF_E_DIRTY_TREE',
-      message: 'Working tree has uncommitted changes; use --isolation in-place-audited or --adopt-dirty',
-    };
+  if (isDirty && isolationMode === 'hermetic-worktree' && !adoptDirty) {
+    const warn = { ok: false, code: 'PF_E_DIRTY_TREE', message: 'Working tree has uncommitted changes; use --isolation in-place-audited or --adopt-dirty' };
     output(warn, Boolean(flags.json), warn.message);
     return 2;
   }
 
+  let worktreePath = null;
+  let adoptResult = null;
+  if (isolationMode === 'hermetic-worktree' && adoptDirty) {
+    const slotDir = typeof flags['worktree-dir'] === 'string'
+      ? path.resolve(flags['worktree-dir'])
+      : path.join(ctx.pfHome, 'worktrees', `${path.basename(rootRealpath)}-${Date.now()}`);
+    if (!fs.existsSync(path.join(slotDir, '.git'))) {
+      const wt = await createFullWorktree({ repoRoot: rootRealpath, slotDir, commitOid: baseRefOid || 'HEAD' });
+      worktreePath = wt.worktreePath;
+    } else {
+      worktreePath = fs.realpathSync(slotDir);
+    }
+    adoptResult = await adoptDirtyIntoWorktree({
+      repoRoot: rootRealpath,
+      worktreePath,
+      backupDir: path.join(ctx.pfHome, 'backups'),
+    });
+  }
+
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
-    const res = await client.call('run/promote', {
-      runId,
-      rootRealpath,
-      isolationMode,
-      baseRefOid,
-    });
+    const res = await client.call('run/promote', { runId, rootRealpath, isolationMode, baseRefOid, worktreePath });
     output(
-      { ok: true, ...res, dirtyTree: isDirty },
+      { ok: true, ...res, dirtyTree: isDirty, worktreePath, adopt: adoptResult },
       Boolean(flags.json),
       `Promoted to integrate lane: run ${res.runId} (${res.isolationMode}, baseRefOid=${res.baseRefOid || 'none'})`
     );
@@ -515,7 +530,7 @@ export async function runCli(argv, opts) {
 
   if (cmd === 'attach') return cmdAttach(positionals, flags, ctx);
   if (cmd === 'detach') return cmdDetach(positionals, flags, ctx);
-  if (cmd === 'setup') return cmdSetup(positionals, flags);
+  if (cmd === 'setup') return cmdSetup(positionals, flags, ctx);
   if (cmd === 'uninstall-host') return cmdUninstallHost(positionals, flags);
   if (cmd === 'promote') return cmdPromote(positionals, flags, ctx);
   if (cmd === 'approve') return cmdApprove(positionals, flags, ctx);

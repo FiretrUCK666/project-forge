@@ -130,6 +130,11 @@ export function validateFactInput(input) {
   if (proof.kind === 'unverified-claim' && input.verdict === 'verified') {
     throw makeError('PF_E_ANTI_HALLUCINATION', 'proof.kind "unverified-claim" cannot emit verdict "verified"');
   }
+  if (proof.kind === 'merkle-rollup' && input.verdict === 'verified') {
+    if (!Array.isArray(proof.childFacts) || proof.childFacts.length === 0 || !proof.childFacts.every((id) => typeof id === 'string' && id.length > 0)) {
+      throw makeError('PF_E_MERKLE_ROLLUP_INVALID', 'merkle-rollup proof requires non-empty string array proof.childFacts');
+    }
+  }
   if (Object.hasOwn(proof, 'exitCode') && typeof proof.exitCode === 'number' && proof.exitCode !== 0 && input.verdict === 'verified') {
     throw makeError('PF_E_ANTI_HALLUCINATION', 'Non-zero exitCode cannot emit verdict "verified"');
   }
@@ -434,4 +439,186 @@ export function isFactSatisfyingInvariant(fact, expected, currentEpoch) {
   }
 
   return true;
+}
+
+export function hasBlob(pfHome, workspaceId, blobSha256) {
+  try {
+    return fs.existsSync(resolveBlobPath(pfHome, workspaceId, blobSha256));
+  } catch {
+    return false;
+  }
+}
+
+function compareUtf16(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function makeRollupError(message) {
+  const err = makeError('PF_E_MERKLE_ROLLUP_INVALID', message);
+  err.name = 'RollupInvariantError';
+  return err;
+}
+
+function isEpochCompatibleForRollup(child, targetEpoch) {
+  if (!isPlainObject(child?.epoch) || !isPlainObject(targetEpoch)) return false;
+  if (child.lane !== targetEpoch.lane || child.epoch.lane !== targetEpoch.lane) return false;
+  if (targetEpoch.isolationMode && (child.isolationMode !== targetEpoch.isolationMode || child.epoch.isolationMode !== targetEpoch.isolationMode)) {
+    return false;
+  }
+  if (targetEpoch.policyDigest && child.epoch.policyDigest !== targetEpoch.policyDigest) return false;
+  if (targetEpoch.baseRefOid && child.epoch.baseRefOid !== targetEpoch.baseRefOid) return false;
+  if (targetEpoch.policyRefOid && child.epoch.policyRefOid !== targetEpoch.policyRefOid) return false;
+  if (isPlainObject(targetEpoch.scopeDigests) && Object.keys(targetEpoch.scopeDigests).length > 0) {
+    if (!isPlainObject(child.epoch.scopeDigests) || canonicalJson(child.epoch.scopeDigests) !== canonicalJson(targetEpoch.scopeDigests)) {
+      return false;
+    }
+  }
+  if (Object.hasOwn(child.epoch, 'expiresAt') && child.epoch.expiresAt) {
+    const expMs = Date.parse(String(child.epoch.expiresAt));
+    if (!Number.isFinite(expMs) || expMs <= Date.now()) return false;
+  }
+  return true;
+}
+
+function isChildFactVerified(child) {
+  if (!isPlainObject(child) || child.verdict !== 'verified') return false;
+  if (!isPlainObject(child.proof) || typeof child.proof.kind !== 'string' || child.proof.kind === 'unverified-claim') {
+    return false;
+  }
+  if (Object.hasOwn(child.proof, 'exitCode') && typeof child.proof.exitCode === 'number' && child.proof.exitCode !== 0) {
+    return false;
+  }
+  return true;
+}
+
+export function createMerkleRollupFact(opts) {
+  if (!isPlainObject(opts)) throw makeRollupError('createMerkleRollupFact requires a plain object');
+  const {
+    workspaceId,
+    runId,
+    subject,
+    type,
+    epoch,
+    capabilityId = 'pf.subgraph.rollup',
+    verifierId = null,
+    childFacts = [],
+    requiredChildTypes = [],
+    artifacts = [],
+    payload = {},
+    store = null,
+    pfHome = null,
+  } = opts;
+  if (!isPlainObject(epoch)) throw makeRollupError('epoch must be a plain object');
+  if (!Array.isArray(requiredChildTypes) || requiredChildTypes.length === 0) {
+    throw makeRollupError('requiredChildTypes must be a non-empty array');
+  }
+  if (!Array.isArray(childFacts) || childFacts.length === 0) {
+    throw makeRollupError('childFacts must be a non-empty array');
+  }
+
+  const matchedIds = new Set();
+  for (let i = 0; i < requiredChildTypes.length; i += 1) {
+    const reqType = requiredChildTypes[i];
+    if (typeof reqType !== 'string' || reqType.length === 0) {
+      throw makeRollupError('requiredChildTypes entries must be non-empty strings');
+    }
+    const candidates = childFacts.filter((f) => f && f.type === reqType);
+    if (candidates.length === 0) {
+      throw makeRollupError(`Missing required child fact type "${reqType}"`);
+    }
+    const valid = candidates.find((f) => isChildFactVerified(f) && isEpochCompatibleForRollup(f, epoch));
+    if (!valid) {
+      const anyVerified = candidates.some((f) => isChildFactVerified(f));
+      throw makeRollupError(
+        anyVerified
+          ? `Child fact "${reqType}" does not match target epoch`
+          : `Child fact "${reqType}" is not verified`
+      );
+    }
+    if (typeof valid.factId !== 'string' || valid.factId.length === 0) {
+      throw makeRollupError(`Child fact "${reqType}" is missing factId`);
+    }
+    matchedIds.add(valid.factId);
+  }
+
+  const sortedChildIds = [...matchedIds].sort(compareUtf16);
+  const merkleRoot = sha256Hex(canonicalJson({ parentType: type, childFactIds: sortedChildIds }));
+  const factInput = {
+    workspaceId,
+    runId,
+    subject,
+    type,
+    verdict: 'verified',
+    lane: epoch.lane,
+    isolationMode: epoch.isolationMode,
+    scopeMode: epoch.scopeMode,
+    epoch,
+    payload: isPlainObject(payload) ? payload : {},
+    artifacts: Array.isArray(artifacts) ? artifacts : [],
+    proof: {
+      kind: 'merkle-rollup',
+      capabilityId,
+      verifierId,
+      childFacts: sortedChildIds,
+      requiredChildTypes: [...requiredChildTypes],
+      merkleRoot,
+    },
+  };
+  if (store) return emitFact(store, pfHome, factInput);
+  const valid = validateFactInput(factInput);
+  return { ...valid, factId: computeFactId(valid), createdAt: new Date().toISOString() };
+}
+
+export function verifyMerkleRollup(fact, factLookup, expectedEpoch = null) {
+  const missing = [];
+  const mismatchedEpoch = [];
+  const nonVerified = [];
+  if (!isPlainObject(fact) || !isPlainObject(fact.proof) || fact.proof.kind !== 'merkle-rollup') {
+    return { ok: false, missing: ['invalid_rollup_fact'], mismatchedEpoch, nonVerified, merkleRootValid: false };
+  }
+  const childIds = Array.isArray(fact.proof.childFacts) ? fact.proof.childFacts : [];
+  if (childIds.length === 0) {
+    return { ok: false, missing: ['empty_child_facts'], mismatchedEpoch, nonVerified, merkleRootValid: false };
+  }
+
+  const lookup = typeof factLookup === 'function'
+    ? factLookup
+    : factLookup instanceof Map
+      ? (id) => factLookup.get(id) ?? null
+      : Array.isArray(factLookup)
+        ? (id) => factLookup.find((f) => f && f.factId === id) ?? null
+        : () => null;
+
+  const targetEpoch = isPlainObject(expectedEpoch) ? expectedEpoch : fact.epoch;
+  const validTypes = new Set();
+  for (let i = 0; i < childIds.length; i += 1) {
+    const id = childIds[i];
+    const child = lookup(id);
+    if (!child) {
+      missing.push(id);
+      continue;
+    }
+    if (!isChildFactVerified(child)) {
+      nonVerified.push(id);
+      continue;
+    }
+    if (!isEpochCompatibleForRollup(child, targetEpoch)) {
+      mismatchedEpoch.push(id);
+      continue;
+    }
+    validTypes.add(child.type);
+  }
+
+  const reqTypes = Array.isArray(fact.proof.requiredChildTypes) ? fact.proof.requiredChildTypes : [];
+  for (let i = 0; i < reqTypes.length; i += 1) {
+    if (!validTypes.has(reqTypes[i])) {
+      missing.push(`type:${reqTypes[i]}`);
+    }
+  }
+
+  const sortedIds = [...childIds].sort(compareUtf16);
+  const expectedRoot = sha256Hex(canonicalJson({ parentType: fact.type, childFactIds: sortedIds }));
+  const merkleRootValid = !Object.hasOwn(fact.proof, 'merkleRoot') || fact.proof.merkleRoot === expectedRoot;
+  const ok = missing.length === 0 && mismatchedEpoch.length === 0 && nonVerified.length === 0 && merkleRootValid;
+  return { ok, missing, mismatchedEpoch, nonVerified, merkleRootValid };
 }

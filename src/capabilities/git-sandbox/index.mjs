@@ -26,27 +26,20 @@ import {
   toPosixPath,
 } from './git-inspect.mjs';
 import { createFullWorktree, removeWorktreeSafely } from './worktree.mjs';
+import { adoptDirtyIntoWorktree, adoptDirtyWorkspace } from './adopt-dirty.mjs';
+import { detectRunOverlaps, planSerialByOverlap, scanWorktreeConcurrency } from './concurrency-radar.mjs';
+import { checkDepPoisoning, inspectDependencyPoisoning, isJunctionOrSymlink, safeRemoveWorktree, unlinkLinksBeforeRemove } from './dep-guard.mjs';
 import { scanFilesFromDisk, scanSecrets } from '../verify-gates/secrets.mjs';
 
+export * from './adopt-dirty.mjs';
+export * from './concurrency-radar.mjs';
+export * from './dep-guard.mjs';
+
 export {
-  buildPushGuardEnv,
-  buildSanitizedExecEnv,
-  createFullWorktree,
-  getCurrentBranch,
-  getRepoSnapshot,
-  killProcessTree,
-  listBaseRefFiles,
-  listChangedFilesSinceBase,
-  listGitRemotes,
-  MAX_HEAD_BYTES,
-  MAX_TAIL_BYTES,
-  parsePorcelainV2Z,
-  PUSH_GUARD_DISABLED_URL,
-  removeWorktreeSafely,
-  resolveGitCommonDir,
-  runExecBounded,
-  SAFE_ENV_ALLOWLIST,
-  STRIPPED_ENV_KEYS,
+  buildPushGuardEnv, buildSanitizedExecEnv, createFullWorktree, getCurrentBranch, getRepoSnapshot,
+  killProcessTree, listBaseRefFiles, listChangedFilesSinceBase, listGitRemotes, MAX_HEAD_BYTES,
+  MAX_TAIL_BYTES, parsePorcelainV2Z, PUSH_GUARD_DISABLED_URL, removeWorktreeSafely,
+  resolveGitCommonDir, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS,
 };
 
 export const DEFAULT_NON_CODE_GLOBS = Object.freeze([
@@ -273,6 +266,16 @@ export function createGitSandboxProvider() {
     runExecBounded,
     createFullWorktree,
     removeWorktreeSafely,
+    adoptDirtyIntoWorktree,
+    adoptDirtyWorkspace,
+    scanWorktreeConcurrency,
+    detectRunOverlaps,
+    planSerialByOverlap,
+    inspectDependencyPoisoning,
+    checkDepPoisoning,
+    isJunctionOrSymlink,
+    unlinkLinksBeforeRemove,
+    safeRemoveWorktree,
 
     async prepare(opts) {
       const mode = opts.mode ?? 'in-place-draft';
@@ -345,5 +348,54 @@ export function registerGitSandboxCapabilities(registry) {
   });
   registry.registerCapability({ id: 'pf.workspace.edit', effect: 'write', emits: ['pf.draft.edited', 'pf.impl.edited'] });
   registry.registerCapability({ id: 'pf.git.land', effect: 'external', emits: ['pf.integrate.landed'] });
+  registry.registerCapability({
+    id: 'pf.git.adopt_dirty',
+    effect: 'write',
+    emits: ['pf.git.dirty_adopted'],
+    execute: async ({ workspaceRoot, pfHome, input }) => {
+      const repoRoot = input?.repoRoot || workspaceRoot;
+      const worktreePath = input?.worktreePath || null;
+      const backupDir = input?.backupDir || (pfHome ? path.join(pfHome, 'backups') : null);
+      if (!repoRoot || !worktreePath || !backupDir) {
+        return { exitCode: 1, verdict: 'failed', factType: 'pf.git.dirty_adopted', summary: 'repoRoot, worktreePath, and backupDir are required' };
+      }
+      const payload = await adoptDirtyIntoWorktree({ repoRoot, worktreePath, backupDir });
+      return { exitCode: 0, verdict: 'verified', factType: 'pf.git.dirty_adopted', payload };
+    },
+  });
+  registry.registerCapability({
+    id: 'pf.git.concurrency_radar',
+    effect: 'read',
+    emits: ['pf.git.concurrency_scanned'],
+    execute: async ({ workspaceRoot }) => {
+      const payload = await scanWorktreeConcurrency({ repoRoot: workspaceRoot });
+      return { exitCode: 0, verdict: 'verified', factType: 'pf.git.concurrency_scanned', payload };
+    },
+  });
+  registry.registerCapability({
+    id: 'pf.git.dep_guard',
+    effect: 'verify',
+    emits: ['pf.git.dep_checked'],
+    execute: async ({ workspaceRoot, input }) => {
+      const worktreeRoot = input?.worktreeRoot || input?.worktreePath || workspaceRoot;
+      let mainRoot = input?.mainRoot || input?.primaryRepoRoot || null;
+      if (!mainRoot && worktreeRoot) {
+        const resolved = await resolveGitCommonDir(worktreeRoot);
+        mainRoot = resolved.gitCommonDirRealpath && path.basename(resolved.gitCommonDirRealpath) === '.git'
+          ? path.dirname(resolved.gitCommonDirRealpath)
+          : workspaceRoot;
+      }
+      if (!worktreeRoot || !mainRoot) {
+        return { exitCode: 1, verdict: 'failed', factType: 'pf.git.dep_checked', summary: 'worktreeRoot and mainRoot are required' };
+      }
+      const payload = await inspectDependencyPoisoning({ worktreeRoot, mainRoot });
+      return {
+        exitCode: payload.safe ? 0 : 1,
+        verdict: payload.safe ? 'verified' : 'failed',
+        factType: 'pf.git.dep_checked',
+        payload,
+      };
+    },
+  });
   return gitProvider;
 }

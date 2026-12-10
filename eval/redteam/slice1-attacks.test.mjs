@@ -56,6 +56,7 @@ import {
 import {
   registerVerifyGatesCapabilities,
   runHermeticOrAuditedVerify,
+  runHygieneAndSecretsGate,
   runUntrackedHygieneGate,
   scanFilesFromDisk,
   scanSecrets,
@@ -771,7 +772,7 @@ describe('Slice 1 Red-Team Attack Suite (RT-01 through RT-14)', () => {
     const gitConfigPath = path.join(repoDir, '.git', 'config');
     const configBefore = fs.readFileSync(gitConfigPath);
 
-    // Zero-byte filename blocks + all 5 exact literal prefixes under 50ms.
+    // Zero-byte filename blocks + all 5 boundary-validated realistic secret prefixes under 50ms.
     const t0 = Date.now();
     const scan = scanSecrets([
       { path: '.env.local', content: '' },
@@ -779,14 +780,33 @@ describe('Slice 1 Red-Team Attack Suite (RT-01 through RT-14)', () => {
       { path: '.env.example', content: 'SAFE=1' },
       { path: 'a.txt', content: '-----BEGIN OPENSSH PRIVATE KEY-----' },
       { path: 'b.txt', content: 'aws=AKIAIOSFODNN7EXAMPLE' },
-      { path: 'c.txt', content: 'gh=ghp_1234567890abcdef' },
-      { path: 'd.txt', content: 'pat=github_pat_abcdef123456' },
-      { path: 'e.txt', content: 'ai=sk-proj-secret123' },
+      { path: 'c.txt', content: 'gh=ghp_1234567890abcdef1234' },
+      { path: 'd.txt', content: 'pat=github_pat_abcdef1234567890abcd' },
+      { path: 'e.txt', content: 'ai=sk-proj-secret1234567890abcdef' },
     ]);
     const elapsedMs = Date.now() - t0;
     assert.equal(scan.ok, false);
     assert.equal(scan.findings.length, 7);
     assert.ok(elapsedMs < 50, `Secret scan took ${elapsedMs}ms (>= 50ms)`);
+
+    // Anti-false-positive check: hyphenated words containing "sk-" (risk-tier, task-id, mask-url, disk-space)
+    // and package-lock.json must NEVER trigger false positives, while unmodified historical package-lock.json is not scanned.
+    const fpScan = scanSecrets([
+      { path: 'src/cfg.mjs', content: 'const fields = ["risk-tier", "task-id", "mask-url", "disk-space", "ask-human", "sk-short"];\n' },
+      { path: 'package-lock.json', content: '{"packages":{"node_modules/risk-tier-task-id-mask-url-disk-space":{"version":"1.0.0"}}}\n' },
+      { path: 'src/buf.mjs', content: Buffer.from('risk-tier-long-identifier-12345678901234567890', 'utf8') },
+    ]);
+    assert.equal(fpScan.ok, true);
+    assert.equal(fpScan.findings.length, 0);
+
+    const histRepo = makeTempDir('pf-s1-test-rt10-hist-');
+    initGitRepo(histRepo, {
+      'src/index.js': 'export const ok = 1;\n',
+      'package-lock.json': '{"packages":{"node_modules/risk-tier":{"resolved":"https://example.test/task-id-mask-url-disk-space.tgz"}}}\n',
+    });
+    const histGate = await runHygieneAndSecretsGate({ rootDir: histRepo });
+    assert.equal(histGate.ok, true);
+    assert.equal(histGate.scannedCount, 0, 'Unmodified historical files must not be scanned');
 
     // Check draft push floor blocks protected branch main.
     const floor = await checkDraftPushFloor({ rootDir: repoDir, targetRef: 'main', stagedOrChangedFiles: [] });
@@ -1206,7 +1226,7 @@ describe('Slice 1 Red-Team Attack Suite (RT-01 through RT-14)', () => {
         .run(JSON.stringify({ verifyCommand: { command: process.execPath, args: ['-e', 'process.exit(0)'] } }), ws.workspaceId);
 
       // 2d. pf.verify.hygiene_and_secrets catches secret in TRACKED file even with 0 untracked files!
-      fs.writeFileSync(path.join(repoDir, 'src/app.js'), 'export const tok = "ghp_1234567890abcdef";\n', 'utf8');
+      fs.writeFileSync(path.join(repoDir, 'src/app.js'), 'export const tok = "ghp_1234567890abcdef1234";\n', 'utf8');
       const secFail = await handler({
         jsonrpc: '2.0', id: 4, method: 'tools/call',
         params: { name: 'pf_run', arguments: { runId: 'r_probe2', capabilityId: 'pf.verify.hygiene_and_secrets', role: 'implementer' } },

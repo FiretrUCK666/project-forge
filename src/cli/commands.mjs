@@ -519,7 +519,7 @@ export async function runCli(argv, opts) {
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
     process.stdout.write(
       'project-forge (pf) v8.0.0-alpha.1\n' +
-      'Commands: attach, detach, setup, uninstall-host, promote, approve, diff, doctor, export-skill, orient, mcp, broker\n'
+      'Commands: attach, detach, setup, uninstall-host, promote, approve, diff, doctor, export-skill, orient, ui, mcp, broker\n'
     );
     return 0;
   }
@@ -538,6 +538,7 @@ export async function runCli(argv, opts) {
   if (cmd === 'doctor') return cmdDoctor(flags, ctx);
   if (cmd === 'export-skill') return cmdExportSkill(positionals, flags, ctx);
   if (cmd === 'orient') return cmdOrient(positionals, flags, ctx);
+  if (cmd === 'ui') return (await import('../workbench/server.mjs')).runUiCommand(argv.slice(1), ctx);
 
   process.stderr.write(`Unknown command: ${cmd}\n`);
   return 1;

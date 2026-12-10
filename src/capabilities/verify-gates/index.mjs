@@ -11,6 +11,7 @@ import {
   ALLOWED_ENV_TEMPLATES,
   FORBIDDEN_SECRET_BASENAMES,
   FORBIDDEN_SECRET_EXTENSIONS,
+  hasSecretPrefixToken,
   isForbiddenSecretFilename,
   MAX_SECRET_SCAN_BYTES,
   scanFilesFromDisk,
@@ -47,8 +48,8 @@ export * from './env-probe.mjs';
 
 export {
   ALLOWED_ENV_TEMPLATES, BLOCKER_NORMALIZERS, computeBlockerFingerprint, FORBIDDEN_SECRET_BASENAMES,
-  FORBIDDEN_SECRET_EXTENSIONS, isForbiddenSecretFilename, MAX_SECRET_SCAN_BYTES, normalizeBlockerString,
-  scanFilesFromDisk, scanSecrets, SECRET_PREFIXES,
+  FORBIDDEN_SECRET_EXTENSIONS, hasSecretPrefixToken, isForbiddenSecretFilename, MAX_SECRET_SCAN_BYTES,
+  normalizeBlockerString, scanFilesFromDisk, scanSecrets, SECRET_PREFIXES,
 };
 
 export const DEFAULT_TEST_FILE_GLOBS = Object.freeze([
@@ -147,28 +148,21 @@ function collectNonGitFiles(rootDir, baseDir = rootDir, out = []) {
   return out;
 }
 
-export async function runHygieneAndSecretsGate({ rootDir, allowlistGlobs = [] }) {
+export async function runHygieneAndSecretsGate({ rootDir, allowlistGlobs = [], baseRefOid = null }) {
   const snapshot = await getRepoSnapshot(rootDir);
   const cwd = snapshot.toplevelRealpath ?? snapshot.rootRealpath;
   const hygiene = await runUntrackedHygieneGate({ rootDir: cwd, allowlistGlobs });
 
   const fileSet = new Set();
   if (snapshot.isGitRepo) {
-    const lsRes = await runExecBounded({
-      command: 'git',
-      args: ['ls-files', '-z'],
-      cwd,
-      timeoutMs: 15_000,
-    });
-    if (lsRes.exitCode === 0 && lsRes.stdout) {
-      for (const rel of lsRes.stdout.split('\0')) {
-        if (rel) fileSet.add(toPosixPath(rel));
-      }
-    }
     for (const p of snapshot.trackedDirtyFiles) fileSet.add(p);
     for (const p of snapshot.stagedFiles) fileSet.add(p);
     for (const p of snapshot.untrackedFiles) fileSet.add(p);
     for (const p of snapshot.infoExcludeFiles) fileSet.add(p);
+    if (baseRefOid) {
+      const diffRes = await listChangedFilesSinceBase(cwd, baseRefOid);
+      if (diffRes.ok) for (const p of diffRes.files) fileSet.add(p);
+    }
   } else {
     for (const p of collectNonGitFiles(cwd)) fileSet.add(p);
   }
@@ -547,7 +541,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     id: 'pf.verify.hygiene_and_secrets',
     effect: 'verify',
     emits: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'],
-    execute: async ({ workspaceRoot, input }) => {
+    execute: async ({ run, workspaceRoot, input }) => {
       if (!workspaceRoot) {
         return {
           exitCode: 1,
@@ -559,6 +553,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
       const res = await vp.runHygieneAndSecretsGate({
         rootDir: workspaceRoot,
         allowlistGlobs: Array.isArray(input?.allowlistGlobs) ? input.allowlistGlobs : [],
+        baseRefOid: run?.base_ref_oid ?? input?.baseRefOid ?? null,
       });
       if (res.ok) {
         return {

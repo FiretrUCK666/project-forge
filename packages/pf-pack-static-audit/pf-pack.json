@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "@project-forge/pack-static-audit",
+  "name": "static-audit",
+  "version": "8.0.0",
+  "entry": "./src/index.mjs",
+  "description": "Zero-regex ES import graph Tarjan SCC, arch-rules boundary audit, native-linter-first hygiene, and zero-date symbol/tree-hash staleness verification",
+  "capabilities": [
+    {
+      "id": "pack://static-audit/scc",
+      "alias": "pack.static_audit.scc",
+      "effect": "verify",
+      "emits": ["pack.static_audit.scc_ok"],
+      "description": "Compute ES module import graph, Tarjan strongly connected components, and arch-rules boundary violations"
+    },
+    {
+      "id": "pack://static-audit/hygiene",
+      "alias": "pack.static_audit.hygiene",
+      "effect": "verify",
+      "emits": ["pack.static_audit.hygiene_ok"],
+      "description": "Delegate to native repo linters first; fall back to structural line cap, unanchored suppression token, and zero-byte secret checks"
+    },
+    {
+      "id": "pack://static-audit/staleness",
+      "alias": "pack.static_audit.staleness",
+      "effect": "verify",
+      "emits": ["pack.static_audit.staleness_ok"],
+      "description": "Zero-date tree-hash and exported-symbol-hash staleness check over overlay.json features"
+    }
+  ]
+}

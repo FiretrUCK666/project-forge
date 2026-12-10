@@ -1,0 +1,23 @@
+{
+  "name": "@project-forge/pack-static-audit",
+  "version": "8.0.0",
+  "description": "Optional static architecture, native-linter-first hygiene, and zero-date staleness audit pack for project-forge v8",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./tarjan-scc": "./src/tarjan-scc.mjs",
+    "./hygiene": "./src/hygiene.mjs",
+    "./staleness": "./src/staleness.mjs"
+  },
+  "files": [
+    "pf-pack.json",
+    "src/"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {},
+  "pfPack": "./pf-pack.json",
+  "license": "MIT"
+}

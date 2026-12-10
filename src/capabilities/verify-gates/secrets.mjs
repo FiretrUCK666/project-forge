@@ -61,6 +61,31 @@ export function isForbiddenSecretFilename(filePath) {
   return false;
 }
 
+function isUpperNum(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90); }
+function isWordChar(c) { return isUpperNum(c) || (c >= 97 && c <= 122) || c === 95; }
+function isSkChar(c) { return isWordChar(c) || c === 45; }
+
+export function hasSecretPrefixToken(content, prefix) {
+  const s = Buffer.isBuffer(content) ? content.toString('latin1') : String(content);
+  if (prefix === '-----BEGIN ') return s.includes(prefix);
+  const pLen = prefix.length;
+  const isSk = prefix === 'sk-';
+  const need = prefix === 'AKIA' ? 16 : 20;
+  const tailFn = prefix === 'AKIA' ? isUpperNum : (isSk ? isSkChar : isWordChar);
+  let pos = 0;
+  while ((pos = s.indexOf(prefix, pos)) !== -1) {
+    const prev = pos > 0 ? s.charCodeAt(pos - 1) : 0;
+    const prevBad = isSk ? isSkChar(prev) : isWordChar(prev);
+    if (!prevBad) {
+      let k = 0;
+      while (pos + pLen + k < s.length && k < need && tailFn(s.charCodeAt(pos + pLen + k))) k += 1;
+      if (k >= need) return true;
+    }
+    pos += 1;
+  }
+  return false;
+}
+
 export function scanSecrets(files) {
   const findings = [];
   if (!Array.isArray(files)) {
@@ -83,24 +108,10 @@ export function scanSecrets(files) {
     const content = typeof entry === 'object' && entry !== null ? entry.content : undefined;
     if (content === undefined || content === null) continue;
 
-    if (Buffer.isBuffer(content)) {
+    if (Buffer.isBuffer(content) || typeof content === 'string') {
       for (const prefix of SECRET_PREFIXES) {
-        if (content.includes(prefix)) {
-          findings.push({
-            path: filePath,
-            reason: 'secret_prefix',
-            match: prefix,
-          });
-        }
-      }
-    } else if (typeof content === 'string') {
-      for (const prefix of SECRET_PREFIXES) {
-        if (content.includes(prefix)) {
-          findings.push({
-            path: filePath,
-            reason: 'secret_prefix',
-            match: prefix,
-          });
+        if (hasSecretPrefixToken(content, prefix)) {
+          findings.push({ path: filePath, reason: 'secret_prefix', match: prefix });
         }
       }
     }

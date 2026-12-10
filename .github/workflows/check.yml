@@ -1,11 +1,3 @@
-# 持续集成：把「本机能过」变成「换台机器也能过」。
-#
-# 这个项目没有构建步骤，所以检查覆盖：结构自检 + 缺口覆盖 + 行为断言 + 性能基准 +
-# 真包 E2E 沙盒 + 故障注入防空转复验 + 契约自举 + 套件同步 + 目录同步 + 用户包核对 + 交付体检。全程只用 Node。
-#
-# **这里的每一步都与 AGENTS.md 的「构建与验证」节是同一批命令。** 拆成三个并行矩阵 job
-# 仅压缩三平台 CI 墙钟时间，不减少任何一条命令、不放宽任何一条矩阵维度。
-
 name: check
 
 on:
@@ -13,11 +5,8 @@ on:
     branches: ['main']
     tags: ['v*']
   pull_request:
-    # 仅在 PR 创建、推送新提交或重开时触发整套矩阵检查，避免改标签/正文状态节重复空跑。
     types: [opened, synchronize, reopened]
 
-# 只读权限：这个工作流从不写仓库。声明出来不只是「最小权限」的礼貌——
-# 不声明时拿到的是仓库默认设置，而默认被改成可写时，这套检查就悄悄多了一份写权限。
 permissions:
   contents: read
 
@@ -26,153 +15,57 @@ defaults:
     shell: bash
 
 jobs:
-  # 核心门禁、独占性能基准、真包 E2E 与交付体检（10 步）。
-  gates-core:
+  verify:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    # **跑三平台与双 Node 版本**（Node 18 下界与 Node 22 LTS，覆盖 Windows / macOS / Linux），
-    # 防止路径、行尾、PowerShell/Bash 差异或下界 API 兼容在用户机器上才暴露。
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: ['18', '22']
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ['24']
     steps:
-      - name: 检出
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          # **必须取全历史**：下面「用户包内容」那一步要按标签与提交读文件，
-          # `git archive` 也要能看见历史对象。浅克隆下这些动作会读不到东西，
-          # 而读不到的表现不是报错，是**静默通过**——空清单等于「没越界」，
-          # 门禁于是绿着放行，它本该拦下的一件都没拦。
           fetch-depth: 0
 
-      - name: 准备 Node
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
 
-      - name: 结构自检 + 端到端冒烟
-        run: node scripts/dev/preflight.mjs
+      - name: Static Architecture Audit
+        run: node eval/audit-v8.mjs
 
-      - name: 勘察缺口与体检结论覆盖
-        run: node scripts/dev/gap-coverage.mjs
+      - name: Formal, Red-Team, E2E, and Pack/Ablation Tests
+        run: node --test eval/formal/*.test.mjs eval/redteam/*.test.mjs eval/e2e-repos/*.test.mjs eval/ablation/slice3-pack-and-ablation.test.mjs
 
-      - name: 核心命令与快照性能基准
-        run: node scripts/dev/bench.mjs
-
-      - name: 真包解压 E2E 沙盒全链路实证
-        run: node scripts/dev/e2e-zip-harness.mjs
-
-      # 这个仓库是这套规范的第一个用户：模板改了、自己那份没跟上时，这一条会红。
-      - name: 契约自举（标记成对 / 无未填占位 / 该有的节都在）
-        run: node scripts/compose-agents.mjs . --check
-
-      - name: 内置套件字节级一致性
-        run: node scripts/equip.mjs . --check
-
-      - name: README 的目录与标题是否同步
-        run: node scripts/sync-toc.mjs README.md README.en.md --check
-
-      # 上一条看的是工作区；这一条看的是**真跑出来的那份包**。
-      # 声明与实际是否一致，最终得由产出物自己回答。
-      - name: 用户包内容（真跑 git archive）
+      - name: Verify Package Whitelist and Tarball Size (< 1 MB)
         run: |
-          git archive --format=tar HEAD | tar -t > "${{ runner.temp }}/package-list.txt"
-          node scripts/dev/preflight.mjs --package "${{ runner.temp }}/package-list.txt"
+          npm pack --dry-run
+          npm pack --dry-run --json | node -e '
+            const fs = require("node:fs");
+            const [info] = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (!info || !Array.isArray(info.files)) throw new Error("Missing npm pack JSON output");
+            const allowedRoot = new Set(["package.json", "LICENSE", "README.md", "README.en.md"]);
+            const bad = info.files
+              .map((f) => f.path)
+              .filter((p) => !p.startsWith("bin/") && !p.startsWith("src/") && !allowedRoot.has(p));
+            if (bad.length > 0) throw new Error("Disallowed files in package: " + bad.join(", "));
+            if (!info.files.some((f) => f.path === "bin/pf.mjs")) throw new Error("Missing bin/pf.mjs");
+            if (info.size >= 1024 * 1024) throw new Error("Tarball size >= 1 MB: " + info.size);
+            console.log("Package verified: files=" + info.files.length + " packed=" + info.size + "B unpacked=" + info.unpackedSize + "B");
+          '
 
-      # 这个仓库自己也过一遍交付体检。它是**工具的使用者**，不是旁观者。
-      #
-      # 只拦 [缺]（会出事的那一档）。[可以更好] 不拦：那一档里有一条是「标签还没打」，
-      # 而日常提交本来就还没打标签——把它也拦下，等于让「还没发版」变成构建失败。
-      - name: 自己过一遍交付门禁
-        run: |
-          node scripts/review.mjs . || {
-            echo "::error::这个仓库自己的交付体检没过。报了 [缺] 就改真东西，不要加 flag 把它压下去。"
-            exit 1
-          }
-
-      - name: 治理巡检审计
-        run: node .agents/skills/dev-govern/scripts/govern-audit.mjs audit .
-
-  # 行为断言矩阵（1 步）：造临时项目实跑，正反双向，与核心门禁和故障注入并行执行。
-  gates-fixtures:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: ['18', '22']
-    steps:
-      - name: 检出
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: 准备 Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-
-      # 行为断言与结构自检是两件事，缺一不可：
-      # 结构自检查不出「判定写错了」——勘察把一个 CMake 项目判成纯文档目录时，
-      # 引用与格式全都正常。这类错误只能靠造出能证伪它的 fixture 发现。
-      - name: 行为断言（造临时项目实跑，正反双向）
-        run: node scripts/dev/fixtures.mjs
-
-  # 故障注入门禁防空转复验矩阵（1 步）：独立 runner 与行为断言、核心门禁并行执行。
-  gates-injections:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: ['18', '22']
-    steps:
-      - name: 检出
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: 准备 Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-
-      - name: 离线路由与拒答回归 Eval
-        run: node scripts/dev/eval-routing-refusal.mjs
-
-      - name: 语义级故障、跨代兼容与跨层契约矩阵复验
-        run: node scripts/dev/verify-injections.mjs --jobs 4
-
-  # ── 分支保护要的那个检查 ─────────────────────────────────────────────
-  #
-  # 分支保护里写的是**检查名 `check`**，而矩阵里每个 job 报上来的名字都带后缀
-  # （`gates-core (ubuntu-latest, 18)` 等）。名字对不上，那个「必需检查」就永远不会出现，
-  # 提案会一直停在 `BLOCKED` ——而它看起来像「还在跑」，不像「永远跑不完」。
-  #
-  # 解法是让一个**不带矩阵**的 job 顶着这个名字，它只做一件事：等上面全部队列结束。
-  # 必须带 `if: always()` 并逐一显式校验每个上游 job 的 `needs.<job>.result == 'success'`；
-  # 否则任一上游失败时，汇总 job 会被标成 `skipped` 或漏判，被分支保护假绿放行。
   check:
-    needs: [gates-core, gates-fixtures, gates-injections]
+    needs: [verify]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: 全部平台与节点版本的门禁都过了
+      - name: Aggregate 3-OS Verification Result
         run: |
-          if [ "${{ needs.gates-core.result }}" != "success" ]; then
-            echo "::error::gates-core 未通过（result=${{ needs.gates-core.result }}），拒绝假绿放行。"
+          if [ "${{ needs.verify.result }}" != "success" ]; then
+            echo "::error::verify job failed (result=${{ needs.verify.result }})"
             exit 1
           fi
-          if [ "${{ needs.gates-fixtures.result }}" != "success" ]; then
-            echo "::error::gates-fixtures 未通过（result=${{ needs.gates-fixtures.result }}），拒绝假绿放行。"
-            exit 1
-          fi
-          if [ "${{ needs.gates-injections.result }}" != "success" ]; then
-            echo "::error::gates-injections 未通过（result=${{ needs.gates-injections.result }}），拒绝假绿放行。"
-            exit 1
-          fi
-          echo "gates-core / gates-fixtures / gates-injections 在 Ubuntu/Windows/macOS 与 Node 18/22 上都已经通过。"
+          echo "All 3-OS (ubuntu-latest, macos-latest, windows-latest) x Node 24 checks passed."

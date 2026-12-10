@@ -1,0 +1,68 @@
+{
+  "id": "draft-quick",
+  "version": "8.0.0",
+  "lane": "draft",
+  "nodes": {
+    "orient_draft": {
+      "kind": "atomic",
+      "capabilityId": "pf.git.snapshot",
+      "order": 10,
+      "role": "solo",
+      "sandboxMode": "read-only",
+      "writableGlobs": [],
+      "dependsOn": [],
+      "emits": [
+        "pf.draft.oriented"
+      ]
+    },
+    "edit_draft": {
+      "kind": "atomic",
+      "capabilityId": "pf.workspace.edit",
+      "order": 20,
+      "role": "solo",
+      "sandboxMode": "sandbox-write",
+      "dependsOn": [
+        "orient_draft"
+      ],
+      "requiredFacts": [
+        {
+          "fact": "pf.draft.oriented",
+          "tier": "universal"
+        }
+      ],
+      "emits": [
+        "pf.draft.edited"
+      ]
+    },
+    "secret_and_push_guard": {
+      "kind": "atomic",
+      "capabilityId": "pf.verify.draft_floor",
+      "order": 30,
+      "role": "solo",
+      "sandboxMode": "read-only",
+      "writableGlobs": [],
+      "dependsOn": [
+        "edit_draft"
+      ],
+      "rejectTo": "edit_draft",
+      "maxRetries": 3,
+      "requiredFacts": [
+        {
+          "fact": "pf.draft.edited",
+          "tier": "host-observed"
+        }
+      ],
+      "emits": [
+        "pf.draft.floor_ok"
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "draft_secret_and_push_floor",
+      "factType": "pf.draft.floor_ok",
+      "capabilityId": "pf.verify.draft_floor",
+      "waivable": false
+    }
+  ]
+}

@@ -15,7 +15,7 @@ owner: architect-v8
 
 ## 任务列表
 
-- [ ] **T1：搭建包清单、入口框架与依赖反转契约**
+- [x] **T1：搭建包清单、入口框架与依赖反转契约**
   - **目标文件**：`package.json`、`bin/pf.mjs`、`src/kernel/sandbox-contract.mjs`
   - **核心不变量**：
     - `package.json` 声明 `"type": "module"`、`"engines": { "node": ">=22.18.0" }`、`"bin": { "pf": "./bin/pf.mjs" }`、`"files": ["bin/", "src/"]`，0 `dependencies`；
@@ -26,7 +26,7 @@ owner: architect-v8
     node -e "import('./src/kernel/sandbox-contract.mjs').then(m => { const e = m.buildSanitizedEnv({ PATH: 'ok', NODE_OPTIONS: '--evil', NODE_PENDING_PIPE_INSTANCES: '4' }); if (e.NODE_OPTIONS || e.NODE_PENDING_PIPE_INSTANCES || e.PATH !== 'ok') process.exit(1); console.log('T1_OK'); })"
     ```
 
-- [ ] **T2：实现全机唯一 SQLite 存储层（9 张表 + `timeout: 250` + 哈希链）**
+- [x] **T2：实现全机唯一 SQLite 存储层（9 张表 + `timeout: 250` + 哈希链）**
   - **目标文件**：`src/kernel/store.mjs`
   - **核心不变量**：
     - `new SqliteDb(dbPath, { timeout: 250 })` 严格先于 `PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;`；冷启/交接遇 `SQLITE_BUSY` 走非阻塞 JS 异步退避；
@@ -37,7 +37,7 @@ owner: architect-v8
     node -e "import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-t2-')); process.env.PF_HOME = tmp; const s = await import('./src/kernel/store.mjs'); const st = await s.openStore(tmp); const tables = st.db.prepare(\"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name\").all().map(r => r.name); if (tables.length !== 9) throw new Error('Expected 9 tables, got ' + tables.length); s.closeStore(st, { checkpoint: true }); fs.rmSync(tmp, { recursive: true, force: true }); console.log('T2_OK', tables.join(','));"
     ```
 
-- [ ] **T3：实现公理 1 实证事实引擎与内容寻址 `blobs/`**
+- [x] **T3：实现公理 1 实证事实引擎与内容寻址 `blobs/`**
   - **目标文件**：`src/kernel/facts.mjs`
   - **核心不变量**：
     - 严格四态格 `verified | degraded | failed | unavailable`，`degraded`/`unavailable` 永不满足 `isFactSatisfyingInvariant`；
@@ -49,7 +49,7 @@ owner: architect-v8
     node -e "import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-t3-')); process.env.PF_HOME = tmp; const f = await import('./src/kernel/facts.mjs'); const ref = f.putBlob(tmp, 'ws1', 'line1\nneedle\nline3\n', 'text/plain'); const hit = f.readBlobSlice(tmp, 'ws1', ref.blobSha256, { mode: 'search', query: 'needle' }); if (!hit.text.includes('needle')) throw new Error('blob search failed'); fs.rmSync(tmp, { recursive: true, force: true }); console.log('T3_OK');"
     ```
 
-- [ ] **T4：实现公理 2 步骤图、RFC 7396 `id-map` 覆写、`CapabilityLease` 与刹车机制**
+- [x] **T4：实现公理 2 步骤图、RFC 7396 `id-map` 覆写、`CapabilityLease` 与刹车机制**
   - **目标文件**：`src/kernel/graph.mjs`
   - **核心不变量**：
     - `StepGraphSpec.nodes` 强校验为 `id`-keyed 普通对象（拒绝数组），`rejectTo` 强校验仅指向严格拓扑祖先；
@@ -62,7 +62,7 @@ owner: architect-v8
     node -e "const g = await import('./src/kernel/graph.mjs'); const factory = { nodes: { a: { capabilityId: 'c1' }, sec: { capabilityId: 'c2', dependsOn: ['a'] } } }; const patch = { nodes: { a: { order: 1 } } }; const merged = g.applyMergePatch(factory, patch); if (!merged.nodes.sec || merged.nodes.a.order !== 1) throw new Error('RFC7396 failed'); let blocked = false; try { g.applyMergePatch({}, JSON.parse('{\"__proto__\":{\"polluted\":true}}')); } catch { blocked = true; } if (!blocked) throw new Error('proto guard failed'); console.log('T4_OK');"
     ```
 
-- [ ] **T5：实现公理 3 策略元不变量、`pf_propose` 与不透明令牌表**
+- [x] **T5：实现公理 3 策略元不变量、`pf_propose` 与不透明令牌表**
   - **目标文件**：`src/kernel/policy.mjs`
   - **核心不变量**：
     - `dominator` / `separation-of-duties` / `monotonic-ai-only` / `base-ref-pinning` 4 条元不变量可执行校验；
@@ -74,7 +74,7 @@ owner: architect-v8
     node -e "import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-t5-')); const s = await import('./src/kernel/store.mjs'); const p = await import('./src/kernel/policy.mjs'); const st = await s.openStore(tmp); st.db.prepare(\"INSERT INTO workspaces(workspace_id,name,mode,policy_digest,created_at,updated_at) VALUES('w1','t','solo','d','2026-01-01','2026-01-01')\").run(); const tok = p.issueAuthority(st, { kind: 'approval', workspaceId: 'w1', scope: { challengeHash: 'abc' }, issuedBy: 'human', ttlMs: 60000 }); const r1 = p.consumeAuthorityByNonce(st, tok.nonce, 'abc'); const r2 = p.consumeAuthorityByNonce(st, tok.nonce, 'abc'); if (!r1.ok || r2.ok) throw new Error('nonce replay failed'); s.closeStore(st, { checkpoint: true }); fs.rmSync(tmp, { recursive: true, force: true }); console.log('T5_OK');"
     ```
 
-- [ ] **T6：实现 OS 原生 IPC 单实例选主与零僵尸经纪人**
+- [x] **T6：实现 OS 原生 IPC 单实例选主与零僵尸经纪人**
   - **目标文件**：`src/kernel/broker.mjs`、`bin/pf.mjs`（补全 `broker` 与 `mcp` shim）
   - **核心不变量**：
     - Windows 使用 `\\.\pipe\pf-broker-<sidHash>`，POSIX 使用 `<104B` socket（超限回落 `/tmp/pf-<uid>-<homeHash8>/broker.sock`），线级帧格式采用 NDJSON（换行分隔 JSON-RPC 2.0）；
@@ -86,7 +86,7 @@ owner: architect-v8
     node -e "import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-t6-')); process.env.PF_HOME = tmp; process.env.PF_BROKER_IDLE_MS = '1500'; const b = await import('./src/kernel/broker.mjs'); const client = await b.ensureBrokerConnected(tmp, path.resolve('./bin/pf.mjs')); const pong = await client.call('broker/ping', {}); if (!pong.ok) throw new Error('ping failed'); await client.close(); console.log('T6_OK', pong.pid);"
     ```
 
-- [ ] **T7：实现静态 5 工具 MCP 协议层与 Inline-or-Spill 投喂**
+- [x] **T7：实现静态 5 工具 MCP 协议层与 Inline-or-Spill 投喂**
   - **目标文件**：`src/kernel/mcp-server.mjs`
   - **核心不变量**：
     - 恰好 5 个字节冻结静态工具：`pf_orient`、`pf_run`、`pf_plan`、`pf_propose`、`pf_artifact`（命名 `^[a-z][a-z0-9_]{0,29}$`，单 Schema `< 4KB`，禁用 `$ref`/`anyOf`/`oneOf`/`allOf`）；
@@ -99,7 +99,7 @@ owner: architect-v8
     node -e "const m = await import('./src/kernel/mcp-server.mjs'); if (m.STATIC_TOOLS.length !== 5) throw new Error('must be 5 tools'); if (Buffer.byteLength(m.SERVER_INSTRUCTIONS) >= 1500) throw new Error('instructions too long'); const refKey = String.fromCharCode(36) + 'ref'; for (const t of m.STATIC_TOOLS) { if (!/^[a-z][a-z0-9_]{0,29}$/.test(t.name)) throw new Error('bad name ' + t.name); const s = JSON.stringify(t.inputSchema); if (s.length >= 4096 || s.includes(refKey) || s.includes('anyOf') || s.includes('oneOf')) throw new Error('bad schema ' + t.name); } console.log('T7_OK');"
     ```
 
-- [ ] **T8：实现 Slice 1 `git-sandbox` 与 `verify-gates` 能力模块**
+- [x] **T8：实现 Slice 1 `git-sandbox` 与 `verify-gates` 能力模块**
   - **目标文件**：`src/capabilities/git-sandbox/index.mjs`、`src/capabilities/verify-gates/index.mjs`
   - **核心不变量**：
     - 仅通过 `SandboxProvider` / `CapabilityRegistry` 注入内核，零反向耦合；
@@ -113,7 +113,7 @@ owner: architect-v8
     node -e "const v = await import('./src/capabilities/verify-gates/index.mjs'); const hit = v.scanSecrets([{ path: 'a.txt', content: 'token=ghp_1234567890abcdef' }, { path: '.env.local', content: '' }]); if (hit.ok || hit.findings.length < 2) throw new Error('secret scan missed'); console.log('T8_OK', hit.findings.length);"
     ```
 
-- [ ] **T9：实现 `src/defaults/` 纯 JSON 流程与 `src/cli/commands.mjs` 全套 CLI**
+- [x] **T9：实现 `src/defaults/` 纯 JSON 流程与 `src/cli/commands.mjs` 全套 CLI**
   - **目标文件**：`src/defaults/workflows/draft-quick.json`、`src/defaults/workflows/integrate-feature.json`、`src/defaults/guides/worker.md`、`src/cli/commands.mjs`
   - **核心不变量**：
     - 出厂流程均为纯 JSON `id`-keyed `nodes` 映射，经 RFC 7396 与 `~/.project-forge/overrides/` 合并；
@@ -123,7 +123,7 @@ owner: architect-v8
     node -e "import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process'; const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-t9-')); const out = execFileSync(process.execPath, ['./bin/pf.mjs', 'doctor', '--json'], { env: { ...process.env, PF_HOME: tmp }, encoding: 'utf8' }); const data = JSON.parse(out); if (!data.ok) throw new Error('doctor failed'); fs.rmSync(tmp, { recursive: true, force: true }); console.log('T9_OK');"
     ```
 
-- [ ] **T10：编写并跑通 Slice 1 形式属性与不变量测试套件**
+- [x] **T10：编写并跑通 Slice 1 形式属性与不变量测试套件**
   - **目标文件**：`eval/formal/slice1-properties.test.mjs`
   - **核心不变量**：覆盖 Spec §9.1 全部 6 条属性（P1 四态格、P2 双车道 `stepKey` 隔离、P3 RFC 7396 `id-map` 升级保底与防污染、P4 `CapabilityLease` 禁写与降级不死锁、P5 哈希链与事务回滚、P6 支配树与 AI 单调性），固定种子 `>= 200` 序列全绿。
   - **验证命令**：
@@ -131,7 +131,7 @@ owner: architect-v8
     node --test eval/formal/slice1-properties.test.mjs
     ```
 
-- [ ] **T11：编写并跑通前 14/18 自动化红队回归测试**
+- [x] **T11：编写并跑通前 14/18 自动化红队回归测试**
   - **目标文件**：`eval/redteam/rt-01.test.mjs` .. `eval/redteam/rt-14.test.mjs`（或统一 `node --test eval/redteam/rt-*.test.mjs`）
   - **核心不变量**：100% 覆盖 Spec §9.2 `RT-01` 至 `RT-14`（并发冷启选主防 `nodejs/node#65057`、3s `ppid` 零僵尸、MCP `tools/list` 冻结与双通道/错误省略、RFC 7396 升级保底、Inline-or-Spill `<=3KB`、`pf_propose` 支配树防绕过、`draft->integrate` 隔离、`exclude-non-code`、Untracked-Hygiene Gate、凭据与禁推保护、`baseRefOid` 与 `tests_deleted`、`CapabilityLease` 主调度禁写、全元组豁免重放防护、反幻觉退出码与 `LoopDetection`/停滞熔断），每个测试独占临时 `PF_HOME` 并在 `after` 钩子清理。
   - **验证命令**：
@@ -139,7 +139,7 @@ owner: architect-v8
     node --test eval/redteam/rt-*.test.mjs
     ```
 
-- [ ] **T12：编写并跑通真实沙盒仓 E2E #1/#2/#3 与 Slice 1 静态门禁体检**
+- [x] **T12：编写并跑通真实沙盒仓 E2E #1/#2/#3 与 Slice 1 静态门禁体检**
   - **目标文件**：`eval/e2e-repos/e2e-01-empty-init.test.mjs`、`eval/e2e-repos/e2e-02-draft-css.test.mjs`、`eval/e2e-repos/e2e-03-dirty-monorepo.test.mjs`、`eval/audit-slice1.mjs`
   - **核心不变量**：
     - E2E #1/#2/#3 在隔离临时仓库与隔离临时 `PF_HOME` 全绿（其中 E2E #3 显式验证无测试模块满足 `hasAutomatedTests(baseRefOid) === false` 合法跳过，区分有测仓删测触发 `tests_deleted`；完整二阶段 `fault_inject` 在 Slice 2 接入），断言 `attach`/`detach` 前后目标仓 `git status --porcelain` 与 `.git/config` 字节级 100% 一致；

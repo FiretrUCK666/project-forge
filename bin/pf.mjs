@@ -1,0 +1,184 @@
+#!/usr/bin/env node
+// Unique CLI entry point for project-forge v8: filters only Node 22 SQLite
+// ExperimentalWarning, routes subcommands via lazy dynamic import(), runs the
+// thin zero-zombie stdio MCP shim, and boots the single-instance local broker.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Suppress only Node 22 SQLite ExperimentalWarning before loading node:sqlite.
+const origEmitWarning = process.emitWarning.bind(process);
+process.emitWarning = (warning, ...args) => {
+  const name = typeof args[0] === 'string'
+    ? args[0]
+    : (args[0] && typeof args[0] === 'object' ? args[0].type : warning?.name);
+  const msg = typeof warning === 'string' ? warning : String(warning?.message ?? '');
+  if (name === 'ExperimentalWarning' && msg.includes('SQLite')) return;
+  return origEmitWarning(warning, ...args);
+};
+
+const BIN_PATH = fileURLToPath(import.meta.url);
+const PKG_ROOT = path.resolve(path.dirname(BIN_PATH), '..');
+const DEFAULTS_DIR = path.join(PKG_ROOT, 'src', 'defaults');
+
+async function loadOptionalCapabilities(registry) {
+  let gitProvider = null;
+  const gitPath = path.join(PKG_ROOT, 'src', 'capabilities', 'git-sandbox', 'index.mjs');
+  if (fs.existsSync(gitPath)) {
+    try {
+      const mod = await import(pathToFileURL(gitPath).href);
+      if (typeof mod.registerGitSandboxCapabilities === 'function') {
+        gitProvider = mod.registerGitSandboxCapabilities(registry);
+      }
+    } catch {
+      // Optional capability may be absent during standalone kernel checks.
+    }
+  }
+  const verifyPath = path.join(PKG_ROOT, 'src', 'capabilities', 'verify-gates', 'index.mjs');
+  if (fs.existsSync(verifyPath)) {
+    try {
+      const mod = await import(pathToFileURL(verifyPath).href);
+      if (typeof mod.registerVerifyGatesCapabilities === 'function') {
+        mod.registerVerifyGatesCapabilities(registry, gitProvider);
+      }
+    } catch {
+      // Optional capability may be absent during standalone kernel checks.
+    }
+  }
+}
+
+async function runMcpShim() {
+  const { resolvePfHome } = await import('../src/kernel/store.mjs');
+  const { ensureBrokerConnected, installShimWatchdog } = await import('../src/kernel/broker.mjs');
+
+  const pfHome = resolvePfHome();
+  let client = null;
+  let exiting = false;
+
+  const exitClean = () => {
+    if (exiting) return;
+    exiting = true;
+    const finish = () => process.exit(0);
+    if (client) {
+      client.close().then(finish, finish);
+      setTimeout(finish, 150).unref();
+    } else {
+      finish();
+    }
+  };
+
+  installShimWatchdog({ onShutdown: exitClean });
+  client = await ensureBrokerConnected(pfHome, BIN_PATH);
+
+  let buf = Buffer.alloc(0);
+  let queue = Promise.resolve();
+  const handleLine = async (raw) => {
+    let req;
+    try {
+      req = JSON.parse(raw);
+    } catch {
+      process.stdout.write(
+        JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n'
+      );
+      return;
+    }
+    if (!req || typeof req !== 'object' || Array.isArray(req)) {
+      process.stdout.write(
+        JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }) + '\n'
+      );
+      return;
+    }
+    try {
+      const res = await client.call('mcp/request', req);
+      if (res !== null && res !== undefined) {
+        process.stdout.write(JSON.stringify(res) + '\n');
+      }
+    } catch (err) {
+      if (Object.hasOwn(req, 'id')) {
+        process.stdout.write(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: req.id,
+            error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+          }) + '\n'
+        );
+      }
+    }
+  };
+  process.stdin.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (true) {
+      const nlIdx = buf.indexOf(0x0a);
+      if (nlIdx === -1) break;
+      const lineBuf = buf.subarray(0, nlIdx);
+      buf = buf.subarray(nlIdx + 1);
+      const raw = lineBuf.toString('utf8').trim();
+      if (!raw) continue;
+      queue = queue.then(() => handleLine(raw));
+    }
+  });
+  process.stdin.resume();
+}
+
+async function runBrokerCommand(args) {
+  const { openStore, resolvePfHome } = await import('../src/kernel/store.mjs');
+  const { getDefaultRegistry } = await import('../src/kernel/sandbox-contract.mjs');
+  const { runBrokerServer } = await import('../src/kernel/broker.mjs');
+  const { createBrokerRpcHandlers } = await import('../src/kernel/mcp-server.mjs');
+
+  let startupLockPath = null;
+  let idleTtlMs;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--startup-lock' && args[i + 1]) {
+      startupLockPath = args[i + 1];
+      i += 1;
+    } else if (args[i] === '--idle-ms' && args[i + 1]) {
+      idleTtlMs = Number(args[i + 1]);
+      i += 1;
+    }
+  }
+
+  const pfHome = resolvePfHome();
+  const store = await openStore(pfHome);
+  const registry = getDefaultRegistry();
+  await loadOptionalCapabilities(registry);
+
+  const handlers = createBrokerRpcHandlers({
+    store,
+    pfHome,
+    registry,
+    defaultsDir: DEFAULTS_DIR,
+  });
+
+  await runBrokerServer({
+    pfHome,
+    startupLockPath,
+    idleTtlMs,
+    handlers,
+    store,
+  });
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const sub = argv[0];
+
+  if (sub === 'mcp') {
+    await runMcpShim();
+    return;
+  }
+  if (sub === 'broker') {
+    await runBrokerCommand(argv.slice(1));
+    return;
+  }
+
+  const { runCli } = await import('../src/cli/commands.mjs');
+  process.exitCode = await runCli(argv, { binPath: BIN_PATH, pkgRoot: PKG_ROOT });
+}
+
+main().catch((err) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`pf error: ${msg}\n`);
+  process.exitCode = err?.exitCode || 1;
+});

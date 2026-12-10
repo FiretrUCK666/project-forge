@@ -1,0 +1,179 @@
+{
+  "id": "integrate-feature",
+  "version": "8.0.0",
+  "lane": "integrate",
+  "nodes": {
+    "orient_integrate": {
+      "kind": "atomic",
+      "capabilityId": "pf.git.snapshot",
+      "order": 10,
+      "role": "coordinator",
+      "sandboxMode": "read-only",
+      "writableGlobs": [],
+      "dependsOn": [],
+      "emits": [
+        "pf.integrate.oriented"
+      ]
+    },
+    "edit_impl": {
+      "kind": "atomic",
+      "capabilityId": "pf.workspace.edit",
+      "order": 20,
+      "role": "implementer",
+      "sandboxMode": "sandbox-write",
+      "dependsOn": [
+        "orient_integrate"
+      ],
+      "requiredFacts": [
+        {
+          "fact": "pf.integrate.oriented",
+          "tier": "universal"
+        }
+      ],
+      "emits": [
+        "pf.impl.edited"
+      ]
+    },
+    "hygiene_and_secret_gate": {
+      "kind": "atomic",
+      "capabilityId": "pf.verify.hygiene_and_secrets",
+      "order": 30,
+      "role": "implementer",
+      "sandboxMode": "read-only",
+      "writableGlobs": [],
+      "dependsOn": [
+        "edit_impl"
+      ],
+      "rejectTo": "edit_impl",
+      "maxRetries": 3,
+      "emits": [
+        "pf.verify.hygiene_ok",
+        "pf.verify.secrets_ok"
+      ]
+    },
+    "verify_code": {
+      "kind": "atomic",
+      "capabilityId": "pf.verify.run",
+      "order": 40,
+      "role": "implementer",
+      "sandboxMode": "read-only",
+      "writableGlobs": [],
+      "dependsOn": [
+        "hygiene_and_secret_gate"
+      ],
+      "rejectTo": "edit_impl",
+      "maxRetries": 3,
+      "requiredFacts": [
+        {
+          "fact": "pf.verify.hygiene_ok",
+          "tier": "universal"
+        },
+        {
+          "fact": "pf.verify.secrets_ok",
+          "tier": "universal"
+        }
+      ],
+      "emits": [
+        "pf.verify.code_ok"
+      ]
+    },
+    "human_or_review_gate": {
+      "kind": "atomic",
+      "capabilityId": "pf.review.gate",
+      "order": 50,
+      "role": "reviewer",
+      "sandboxMode": "read-only",
+      "writableGlobs": [],
+      "dependsOn": [
+        "verify_code"
+      ],
+      "rejectTo": "edit_impl",
+      "maxRetries": 3,
+      "when": {
+        "op": "any",
+        "args": [
+          {
+            "op": "eq",
+            "field": "lane",
+            "value": "integrate"
+          },
+          {
+            "op": "in",
+            "field": "riskTier",
+            "values": [
+              "standard",
+              "high"
+            ]
+          }
+        ]
+      },
+      "requiredFacts": [
+        {
+          "fact": "pf.verify.code_ok",
+          "tier": "universal"
+        }
+      ],
+      "emits": [
+        "pf.review.approved"
+      ]
+    },
+    "land_integrate": {
+      "kind": "atomic",
+      "capabilityId": "pf.git.land",
+      "order": 60,
+      "role": "coordinator",
+      "sandboxMode": "external-oneway",
+      "writableGlobs": [],
+      "dependsOn": [
+        "human_or_review_gate"
+      ],
+      "requiredFacts": [
+        {
+          "fact": "pf.verify.hygiene_ok",
+          "tier": "universal"
+        },
+        {
+          "fact": "pf.verify.secrets_ok",
+          "tier": "universal"
+        },
+        {
+          "fact": "pf.verify.code_ok",
+          "tier": "universal"
+        },
+        {
+          "fact": "pf.review.approved",
+          "tier": "universal"
+        }
+      ],
+      "emits": [
+        "pf.integrate.landed"
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "hygiene_and_secret_gate",
+      "factType": "pf.verify.secrets_ok",
+      "capabilityId": "pf.verify.hygiene_and_secrets",
+      "waivable": false
+    },
+    {
+      "id": "untracked_hygiene",
+      "factType": "pf.verify.hygiene_ok",
+      "capabilityId": "pf.verify.hygiene_and_secrets",
+      "waivable": false
+    },
+    {
+      "id": "verify_code",
+      "factType": "pf.verify.code_ok",
+      "capabilityId": "pf.verify.run",
+      "waivable": false
+    },
+    {
+      "id": "review_approval",
+      "factType": "pf.review.approved",
+      "capabilityId": "pf.review.gate",
+      "waivable": false
+    }
+  ]
+}

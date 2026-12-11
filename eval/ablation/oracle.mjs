@@ -9,7 +9,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { canonicalJson, normalizeRow, sha256Hex } from '../../src/kernel/store.mjs';
 import { scanFilesFromDisk } from '../../src/capabilities/verify-gates/secrets.mjs';
-import { isBypassGitCommand } from '../../src/adapters/shared-gate.mjs';
+import { isBypassGitCommand } from '../../src/guard/shared-gate.mjs';
 
 const IGNORE_WALK_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.worktrees']);
 

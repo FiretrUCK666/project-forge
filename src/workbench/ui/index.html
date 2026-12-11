@@ -1,18 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#1e40af">
-  <title>project-forge Workbench</title>
+  <meta name="theme-color" content="#1d4ed8">
+  <title>project-forge 工作台</title>
   <link rel="manifest" href="/manifest.json">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/styles/tokens.css">
+  <link rel="stylesheet" href="/styles/app.css">
 </head>
 <body>
-  <div id="shell" class="shell">
-    <header id="topbar" class="topbar" aria-label="Workspace navigation"></header>
-    <main id="main" class="main" aria-live="polite"></main>
-    <section id="drawer" class="drawer" hidden></section>
+  <div id="app" class="app-layout">
+    <aside id="sidebar" class="sidebar" aria-label="主导航"></aside>
+    <div class="app-body">
+      <header id="topbar" class="topbar" aria-label="工作区状态栏"></header>
+      <div id="urgent-bar" class="urgent-slot" aria-live="assertive"></div>
+      <main id="main" class="main" aria-live="polite"></main>
+    </div>
+    <div id="drawer-root" class="drawer-root" hidden></div>
+    <div id="modal-root" class="modal-root" hidden></div>
   </div>
   <script type="module" src="/app.js"></script>
 </body>

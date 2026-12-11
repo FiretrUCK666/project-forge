@@ -17,7 +17,7 @@ import { validateProofBundle } from '../../src/capabilities/verify-gates/index.m
 import {
   isBypassGitCommand,
   normalizeHostToolName,
-} from '../../src/adapters/index.mjs';
+} from '../../src/guard/shared-gate.mjs';
 
 const SEED = Number(process.env.SEED || 20261212);
 
@@ -326,8 +326,8 @@ describe(`Slice 2 Formal Property Suite (SEED=${SEED})`, () => {
       () => `$env:LEFTHOOK = 0; ${rng.pick(gitBins)} commit -m "ps"`,
       () => `${rng.pick(gitBins)} -c core.hooksPath=/dev/null commit -m "x"`,
       () => `${rng.pick(gitBins)} -c 'CORE.HOOKSPATH=NUL' push origin feat/x`,
-      () => `claude --dangerously-skip-permissions -p "do it"`,
-      () => `claude --settings ./evil.json`,
+      () => `agent --dangerously-skip-permissions -p "do it"`,
+      () => `pwsh -Command "${rng.pick(['git', 'git.exe'])} commit --no-verify -m ps"`,
     ];
 
     for (let i = 0; i < 220; i += 1) {

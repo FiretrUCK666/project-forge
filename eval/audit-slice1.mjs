@@ -283,7 +283,7 @@ if (layerTotals.capabilities > 6600) failures.push(`Capabilities LOC ${layerTota
 if (layerTotals.defaults > 1600) failures.push(`Defaults LOC ${layerTotals.defaults} exceeds 1600`);
 
 // 3. Kernel boundary + SCC=0 check.
-const forbiddenKernelTargets = ['src/capabilities/', 'src/cli/', 'src/workbench/', 'src/adapters/'];
+const forbiddenKernelTargets = ['src/capabilities/', 'src/cli/', 'src/workbench/', 'src/guard/'];
 const adj = new Map();
 const nodeSet = new Set(mjsFiles.map(toRel));
 

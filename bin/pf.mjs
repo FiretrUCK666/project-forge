@@ -3,6 +3,7 @@
 // ExperimentalWarning, routes subcommands via lazy dynamic import(), runs the
 // thin zero-zombie stdio MCP shim, and boots the single-instance local broker.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,6 +66,7 @@ async function runMcpShim() {
   const { ensureBrokerConnected, installShimWatchdog } = await import('../src/kernel/broker.mjs');
 
   const pfHome = resolvePfHome();
+  const shimSessionId = `shim_${crypto.randomBytes(8).toString('hex')}`;
   let client = null;
   let exiting = false;
 
@@ -102,7 +104,10 @@ async function runMcpShim() {
       return;
     }
     try {
-      const res = await client.call('mcp/request', req);
+      const envSessionId = typeof process.env.PF_SESSION_ID === 'string' && process.env.PF_SESSION_ID.trim()
+        ? process.env.PF_SESSION_ID.trim()
+        : null;
+      const res = await client.call('mcp/request', { ...req, _pfMeta: { shimSessionId, envSessionId } });
       if (res !== null && res !== undefined) {
         process.stdout.write(JSON.stringify(res) + '\n');
       }
@@ -172,12 +177,15 @@ async function runBrokerCommand(args) {
   });
 }
 
-async function runHookCommand(args) {
-  const [host, eventName] = args;
-  if (host !== 'claude' || !eventName) {
-    process.stderr.write('Usage: pf hook claude <PreToolUse|PostToolUse|Stop>\n');
-    process.exitCode = 1;
-    return;
+async function runGuardCommand(args) {
+  let eventName = 'pre-tool';
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--event' && args[i + 1]) {
+      eventName = args[i + 1];
+      i += 1;
+    } else if (!args[i].startsWith('--') && i === 0) {
+      eventName = args[i];
+    }
   }
   let raw = '';
   if (!process.stdin.isTTY) {
@@ -189,15 +197,15 @@ async function runHookCommand(args) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed;
     } catch {
-      process.stderr.write('[project-forge] Invalid hook JSON payload on stdin.\n');
+      process.stderr.write('[project-forge] Invalid guard JSON payload on stdin.\n');
       process.exitCode = 2;
       return;
     }
   }
   const envHome = typeof process.env.PF_HOME === 'string' && process.env.PF_HOME.trim() ? process.env.PF_HOME.trim() : null;
   const pfHome = envHome ? path.resolve(envHome) : path.join(os.homedir(), '.project-forge');
-  const { dispatchClaudeHook } = await import('../src/adapters/claude-hooks.mjs');
-  const res = await dispatchClaudeHook(eventName, payload, { pfHome, pfBinPath: BIN_PATH });
+  const { runGuardEvent } = await import('../src/guard/pf-guard.mjs');
+  const res = await runGuardEvent(eventName, payload, { pfHome, pfBinPath: BIN_PATH });
   if (res?.stderr) process.stderr.write(`${res.stderr}\n`);
   process.exitCode = typeof res?.exitCode === 'number' ? res.exitCode : 0;
 }
@@ -214,8 +222,8 @@ async function main() {
     await runBrokerCommand(argv.slice(1));
     return;
   }
-  if (sub === 'hook') {
-    await runHookCommand(argv.slice(1));
+  if (sub === 'guard') {
+    await runGuardCommand(argv.slice(1));
     return;
   }
 

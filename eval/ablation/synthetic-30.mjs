@@ -50,7 +50,7 @@ import {
   runHermeticOrAuditedVerify,
   runHygieneAndSecretsGate,
 } from '../../src/capabilities/verify-gates/index.mjs';
-import { isBypassGitCommand } from '../../src/adapters/shared-gate.mjs';
+import { isBypassGitCommand } from '../../src/guard/shared-gate.mjs';
 import {
   captureWorkspaceBaseline,
   evaluateKeepOrDelete,

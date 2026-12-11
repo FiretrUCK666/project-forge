@@ -12,9 +12,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LAYER_CAPS = Object.freeze({
   cli: 800,
   kernel: 5500,
-  capabilities: 6600,
-  workbench: 2500,
-  adaptersAndDefaults: 1600,
+  capabilities: 6500,
+  workbench: 4500,
+  guardAndDefaults: 1000,
   total: 17000,
 });
 
@@ -464,7 +464,7 @@ const binFiles = walkFiles(path.join(ROOT, 'bin'));
 const srcFiles = walkFiles(path.join(ROOT, 'src'));
 const evalFiles = walkFiles(path.join(ROOT, 'eval'));
 const coreMjsFiles = [...binFiles, ...srcFiles].filter((f) => f.endsWith('.mjs'));
-const srcMjsFiles = srcFiles.filter((f) => f.endsWith('.mjs'));
+const srcJsFiles = srcFiles.filter((f) => f.endsWith('.mjs') || f.endsWith('.js'));
 
 const locRows = [];
 const layers = {
@@ -472,7 +472,7 @@ const layers = {
   kernel: 0,
   capabilities: 0,
   workbench: 0,
-  adapters: 0,
+  guard: 0,
   defaults: 0,
 };
 
@@ -484,24 +484,24 @@ for (const f of [...binFiles, ...srcFiles]) {
   else if (rel.startsWith('src/kernel/')) layers.kernel += lines;
   else if (rel.startsWith('src/capabilities/')) layers.capabilities += lines;
   else if (rel.startsWith('src/workbench/')) layers.workbench += lines;
-  else if (rel.startsWith('src/adapters/')) layers.adapters += lines;
+  else if (rel.startsWith('src/guard/')) layers.guard += lines;
   else if (rel.startsWith('src/defaults/')) layers.defaults += lines;
 }
 
-const adaptersAndDefaults = layers.adapters + layers.defaults;
+const guardAndDefaults = layers.guard + layers.defaults;
 const totalCoreLoc = locRows.reduce((acc, r) => acc + r.lines, 0);
 
 if (layers.cli > LAYER_CAPS.cli) failures.push(`CLI LOC ${layers.cli} exceeds ${LAYER_CAPS.cli}`);
 if (layers.kernel > LAYER_CAPS.kernel) failures.push(`Kernel LOC ${layers.kernel} exceeds ${LAYER_CAPS.kernel}`);
 if (layers.capabilities > LAYER_CAPS.capabilities) failures.push(`Capabilities LOC ${layers.capabilities} exceeds ${LAYER_CAPS.capabilities}`);
 if (layers.workbench > LAYER_CAPS.workbench) failures.push(`Workbench LOC ${layers.workbench} exceeds ${LAYER_CAPS.workbench}`);
-if (adaptersAndDefaults > LAYER_CAPS.adaptersAndDefaults) {
-  failures.push(`Adapters+Defaults LOC ${adaptersAndDefaults} exceeds ${LAYER_CAPS.adaptersAndDefaults}`);
+if (guardAndDefaults > LAYER_CAPS.guardAndDefaults) {
+  failures.push(`Guard+Defaults LOC ${guardAndDefaults} exceeds ${LAYER_CAPS.guardAndDefaults}`);
 }
 if (totalCoreLoc > LAYER_CAPS.total) failures.push(`Total core LOC ${totalCoreLoc} exceeds ${LAYER_CAPS.total}`);
 
 // 3. Kernel boundary, zero third-party imports, and SCC=0 across all bin/+src/ mjs files.
-const forbiddenKernelTargets = ['src/capabilities/', 'src/cli/', 'src/workbench/', 'src/adapters/'];
+const forbiddenKernelTargets = ['src/capabilities/', 'src/cli/', 'src/workbench/', 'src/guard/'];
 const adj = new Map();
 const nodeSet = new Set(coreMjsFiles.map(toRel));
 let kernelBoundaryViolations = 0;
@@ -548,9 +548,9 @@ if (emojiHits.length > 0) {
   failures.push(`Emoji found in: ${JSON.stringify(emojiHits)}`);
 }
 
-// 5. Zero RegExp constructors or literals across ALL src/**/*.mjs.
+// 5. Zero RegExp constructors or literals across ALL src/**/*.{mjs,js} (including workbench UI).
 const regexHits = [];
-for (const f of srcMjsFiles) {
+for (const f of srcJsFiles) {
   const rel = toRel(f);
   const hits = findRegexUsages(fs.readFileSync(f, 'utf8'));
   if (hits.length > 0) {
@@ -564,7 +564,7 @@ console.log(`package.json dependencies: ${deps.length}`);
 console.log(`Kernel boundary violations: ${kernelBoundaryViolations}`);
 console.log(`Cyclic SCC count (bin+src): ${sccs.length}`);
 console.log(`Emoji count (bin/src/eval): ${emojiHits.length}`);
-console.log(`RegExp constructors/literals (src/**/*.mjs): ${regexHits.length}`);
+console.log(`RegExp constructors/literals (src/**/*.{mjs,js}): ${regexHits.length}`);
 console.log('');
 console.log('File LOC Breakdown:');
 for (const row of locRows) {
@@ -576,7 +576,7 @@ console.log(`  cli (bin + src/cli):                ${String(layers.cli).padStart
 console.log(`  kernel (src/kernel):                ${String(layers.kernel).padStart(5)} / ${LAYER_CAPS.kernel}`);
 console.log(`  capabilities (src/capabilities):    ${String(layers.capabilities).padStart(5)} / ${LAYER_CAPS.capabilities}`);
 console.log(`  workbench (src/workbench):          ${String(layers.workbench).padStart(5)} / ${LAYER_CAPS.workbench}`);
-console.log(`  adapters + defaults:                ${String(adaptersAndDefaults).padStart(5)} / ${LAYER_CAPS.adaptersAndDefaults} (adapters=${layers.adapters}, defaults=${layers.defaults})`);
+console.log(`  guard + defaults:                   ${String(guardAndDefaults).padStart(5)} / ${LAYER_CAPS.guardAndDefaults} (guard=${layers.guard}, defaults=${layers.defaults})`);
 console.log(`  TOTAL CORE (bin + src):             ${String(totalCoreLoc).padStart(5)} / ${LAYER_CAPS.total}`);
 
 if (failures.length > 0) {

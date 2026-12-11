@@ -1,3 +1,6 @@
+// Host-neutral <10ms fast workspace gate, tool-name normalization,
+// shell tokenizer, bypass-flag detector, and glob lease matcher. Zero regex.
+
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +13,6 @@ const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'sh.exe
 const PWSH_SHELLS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 const CMD_SHELLS = new Set(['cmd', 'cmd.exe']);
 const SHELL_SEPS = new Set([';', '&&', '||', '|', '&', '\n']);
-
 const toPosix = (p) => String(p ?? '').replaceAll('\\', '/');
 const normKey = (p) => (process.platform === 'win32' ? path.resolve(String(p)).toLowerCase() : path.resolve(String(p)));
 
@@ -21,19 +23,16 @@ function safeRealpathSync(p) {
 
 function collectAncestors(realDir) {
   const out = [];
-  let cur = realDir;
-  while (true) {
+  for (let cur = realDir; ; ) {
     out.push(cur);
     const parent = path.dirname(cur);
-    if (parent === cur) break;
+    if (parent === cur) return out;
     cur = parent;
   }
-  return out;
 }
 
 function resolveGitCommonDirFast(realCwd) {
-  let cur = realCwd;
-  while (true) {
+  for (let cur = realCwd; ; ) {
     const dotGit = path.join(cur, '.git');
     let stat = null;
     try { stat = fs.lstatSync(dotGit); } catch {}
@@ -51,9 +50,7 @@ function resolveGitCommonDirFast(realCwd) {
             }
             return gitDir;
           }
-        } catch {
-          return null;
-        }
+        } catch { return null; }
       }
       return null;
     }
@@ -66,20 +63,14 @@ function resolveGitCommonDirFast(realCwd) {
 function matchAttachedIndex(parsed, gitCommonDir, ancestors) {
   const gitKey = gitCommonDir ? normKey(gitCommonDir) : null;
   const ancKeys = new Set(ancestors.map(normKey));
-
   if (parsed && Array.isArray(parsed.roots)) {
     for (const e of parsed.roots) {
       if (!e || typeof e !== 'object') continue;
-      if (gitKey && e.gitCommonDirRealpath && normKey(e.gitCommonDirRealpath) === gitKey) {
-        return { workspaceId: e.workspaceId, matchedRoot: e.rootRealpath ?? null };
-      }
-      if (e.rootRealpath && ancKeys.has(normKey(e.rootRealpath))) {
-        return { workspaceId: e.workspaceId, matchedRoot: e.rootRealpath };
-      }
+      if (gitKey && e.gitCommonDirRealpath && normKey(e.gitCommonDirRealpath) === gitKey) return { workspaceId: e.workspaceId, matchedRoot: e.rootRealpath ?? null };
+      if (e.rootRealpath && ancKeys.has(normKey(e.rootRealpath))) return { workspaceId: e.workspaceId, matchedRoot: e.rootRealpath };
     }
     return null;
   }
-
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     for (const [rawPath, wsVal] of Object.entries(parsed)) {
       if (rawPath === 'version' || rawPath === 'updatedAt') continue;
@@ -97,24 +88,16 @@ function querySqliteFallback(dbPath, gitCommonDir, realCwd, ancestors) {
   let db = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true, timeout: 50 });
-    const row = db
-      .prepare('SELECT workspace_id, root_realpath FROM workspace_roots WHERE git_common_dir_realpath = ? OR root_realpath = ? LIMIT 1')
+    const row = db.prepare('SELECT workspace_id, root_realpath FROM workspace_roots WHERE git_common_dir_realpath = ? OR root_realpath = ? LIMIT 1')
       .get(gitCommonDir ?? '__none__', realCwd);
     if (row?.workspace_id) return { workspaceId: String(row.workspace_id), matchedRoot: row.root_realpath ?? realCwd };
-
-    if (ancestors.length > 1) {
-      const ancStmt = db.prepare('SELECT workspace_id, root_realpath FROM workspace_roots WHERE root_realpath = ? LIMIT 1');
-      for (let i = 1; i < ancestors.length; i += 1) {
-        const hit = ancStmt.get(ancestors[i]);
-        if (hit?.workspace_id) return { workspaceId: String(hit.workspace_id), matchedRoot: hit.root_realpath ?? ancestors[i] };
-      }
+    const ancStmt = db.prepare('SELECT workspace_id, root_realpath FROM workspace_roots WHERE root_realpath = ? LIMIT 1');
+    for (let i = 1; i < ancestors.length; i += 1) {
+      const hit = ancStmt.get(ancestors[i]);
+      if (hit?.workspace_id) return { workspaceId: String(hit.workspace_id), matchedRoot: hit.root_realpath ?? ancestors[i] };
     }
     return null;
-  } catch {
-    return null;
-  } finally {
-    if (db) { try { db.close(); } catch {} }
-  }
+  } catch { return null; } finally { if (db) { try { db.close(); } catch {} } }
 }
 
 export function fastWorkspaceGate(cwdOrOpts, maybeOpts = {}) {
@@ -124,10 +107,9 @@ export function fastWorkspaceGate(cwdOrOpts, maybeOpts = {}) {
   const opts = isObj ? cwdOrOpts : maybeOpts;
   const pfHome = opts.pfHome ?? opts.pfHomeDir ?? path.join(os.homedir(), '.project-forge');
   const pfBinPath = opts.pfBinPath ?? opts.pfEntryPath ?? null;
+  const elapsed = () => Number((performance.now() - t0).toFixed(3));
 
-  if (pfBinPath && !fs.existsSync(pfBinPath)) {
-    return { attached: false, exitCode: 0, reason: 'pf_not_installed', elapsedMs: Number((performance.now() - t0).toFixed(3)) };
-  }
+  if (pfBinPath && !fs.existsSync(pfBinPath)) return { attached: false, exitCode: 0, reason: 'pf_not_installed', elapsedMs: elapsed() };
 
   const realCwd = safeRealpathSync(cwd);
   const ancestors = collectAncestors(realCwd);
@@ -137,28 +119,11 @@ export function fastWorkspaceGate(cwdOrOpts, maybeOpts = {}) {
   if (fs.existsSync(indexPath)) {
     try {
       const hit = matchAttachedIndex(JSON.parse(fs.readFileSync(indexPath, 'utf8')), gitCommonDir, ancestors);
-      return {
-        attached: Boolean(hit),
-        workspaceId: hit?.workspaceId ?? null,
-        matchedRoot: hit?.matchedRoot ?? null,
-        source: 'index',
-        exitCode: 0,
-        elapsedMs: Number((performance.now() - t0).toFixed(3)),
-      };
-    } catch {
-      // Corrupt or mid-write index falls back to read-only SQLite.
-    }
+      return { attached: Boolean(hit), workspaceId: hit?.workspaceId ?? null, matchedRoot: hit?.matchedRoot ?? null, source: 'index', exitCode: 0, elapsedMs: elapsed() };
+    } catch {}
   }
-
   const dbHit = querySqliteFallback(path.join(pfHome, 'kernel.sqlite'), gitCommonDir, realCwd, ancestors);
-  return {
-    attached: Boolean(dbHit),
-    workspaceId: dbHit?.workspaceId ?? null,
-    matchedRoot: dbHit?.matchedRoot ?? null,
-    source: 'sqlite',
-    exitCode: 0,
-    elapsedMs: Number((performance.now() - t0).toFixed(3)),
-  };
+  return { attached: Boolean(dbHit), workspaceId: dbHit?.workspaceId ?? null, matchedRoot: dbHit?.matchedRoot ?? null, source: 'sqlite', exitCode: 0, elapsedMs: elapsed() };
 }
 
 export function normalizeHostToolName(rawName) {
@@ -188,7 +153,7 @@ export function mapObservedTool(host, rawToolName, args = {}, workspaceRoot = ''
     const rel = workspaceRoot ? toPosix(path.relative(workspaceRoot, abs)) : toPosix(fp);
     let digest = 'unreadable';
     try { digest = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex').slice(0, 16); } catch {}
-    return { factType, subject: `read:${rel}@${digest}`, host };
+    return { factType, subject: `read:${rel}@${digest}`, relPath: rel, host };
   }
   return { factType, subject: factType.slice(9), host };
 }
@@ -199,7 +164,6 @@ export function tokenizeCommandLine(cmdLine) {
   let cur = '';
   let quote = null;
   const flush = () => { if (cur.length > 0) { tokens.push(cur); cur = ''; } };
-
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
     if (quote) {
@@ -239,7 +203,6 @@ export function isBypassGitCommand(cmdLine, depth = 0) {
     if (SHELL_SEPS.has(tok)) segs.push([]);
     else segs[segs.length - 1].push(tok);
   }
-
   for (const seg of segs) {
     if (seg.length === 0) continue;
     for (let i = 0; i < seg.length; i += 1) {
@@ -248,46 +211,28 @@ export function isBypassGitCommand(cmdLine, depth = 0) {
       const low = tok.toLowerCase();
       if (upper === 'HUSKY=0' || upper === '$ENV:HUSKY=0') return { blocked: true, reason: 'husky_disabled', token: tok };
       if (upper === 'LEFTHOOK=0' || upper === '$ENV:LEFTHOOK=0') return { blocked: true, reason: 'lefthook_disabled', token: tok };
-      if ((upper === '$ENV:HUSKY' || upper === '$ENV:LEFTHOOK') && seg[i + 1] === '=' && seg[i + 2] === '0') {
-        return { blocked: true, reason: 'hook_env_disabled', token: `${tok}=0` };
-      }
+      if ((upper === '$ENV:HUSKY' || upper === '$ENV:LEFTHOOK') && seg[i + 1] === '=' && seg[i + 2] === '0') return { blocked: true, reason: 'hook_env_disabled', token: `${tok}=0` };
       if (tok === '--no-verify') return { blocked: true, reason: 'no_verify_flag', token: tok };
-      if (low.startsWith('core.hookspath=') || low.startsWith('-ccore.hookspath=') || low.startsWith('--config-env=core.hookspath=')) {
-        return { blocked: true, reason: 'hooks_path_override', token: tok };
-      }
-      if (upper.startsWith('GIT_CONFIG_COUNT=') || upper.startsWith('$ENV:GIT_CONFIG_COUNT=') || (upper === '$ENV:GIT_CONFIG_COUNT' && seg[i + 1] === '=')) {
-        return { blocked: true, reason: 'git_config_env_override', token: tok };
-      }
-      if ((upper.startsWith('GIT_CONFIG_KEY_') || upper.startsWith('$ENV:GIT_CONFIG_KEY_') || upper.startsWith('GIT_CONFIG_PARAMETERS=') || upper.startsWith('$ENV:GIT_CONFIG_PARAMETERS=')) && low.includes('core.hookspath')) {
-        return { blocked: true, reason: 'hooks_path_override', token: tok };
-      }
-      if (upper.startsWith('$ENV:GIT_CONFIG_KEY_') && seg[i + 1] === '=' && seg[i + 2]?.toLowerCase().includes('core.hookspath')) {
-        return { blocked: true, reason: 'hooks_path_override', token: `${tok}=${seg[i + 2]}` };
-      }
+      if (low.startsWith('core.hookspath=') || low.startsWith('-ccore.hookspath=') || low.startsWith('--config-env=core.hookspath=')) return { blocked: true, reason: 'hooks_path_override', token: tok };
+      if (upper.startsWith('GIT_CONFIG_COUNT=') || upper.startsWith('$ENV:GIT_CONFIG_COUNT=') || (upper === '$ENV:GIT_CONFIG_COUNT' && seg[i + 1] === '=')) return { blocked: true, reason: 'git_config_env_override', token: tok };
+      if ((upper.startsWith('GIT_CONFIG_KEY_') || upper.startsWith('$ENV:GIT_CONFIG_KEY_') || upper.startsWith('GIT_CONFIG_PARAMETERS=') || upper.startsWith('$ENV:GIT_CONFIG_PARAMETERS=')) && low.includes('core.hookspath')) return { blocked: true, reason: 'hooks_path_override', token: tok };
+      if (upper.startsWith('$ENV:GIT_CONFIG_KEY_') && seg[i + 1] === '=' && seg[i + 2]?.toLowerCase().includes('core.hookspath')) return { blocked: true, reason: 'hooks_path_override', token: `${tok}=${seg[i + 2]}` };
       if (low === '--dangerously-skip-permissions') return { blocked: true, reason: 'host_permission_bypass', token: tok };
     }
-
     let cmdIdx = -1;
     let cmdBase = '';
     for (let i = 0; i < seg.length; i += 1) {
       const base = path.basename(seg[i]).toLowerCase();
       if (base === 'env' || base === 'command' || base === 'cross-env' || seg[i].includes('=')) continue;
-      cmdIdx = i;
-      cmdBase = base;
-      break;
+      cmdIdx = i; cmdBase = base; break;
     }
-
     if (cmdIdx !== -1 && (cmdBase === 'git' || cmdBase === 'git.exe')) {
       let subcmd = null;
       for (let i = cmdIdx + 1; i < seg.length; i += 1) {
         const tok = seg[i];
         const low = tok.toLowerCase();
-        if (tok === '-c' && seg[i + 1]?.toLowerCase().startsWith('core.hookspath=')) {
-          return { blocked: true, reason: 'hooks_path_override', token: seg[i + 1] };
-        }
-        if (low.startsWith('-ccore.hookspath=') || low.startsWith('--config-env=core.hookspath=')) {
-          return { blocked: true, reason: 'hooks_path_override', token: tok };
-        }
+        if (tok === '-c' && seg[i + 1]?.toLowerCase().startsWith('core.hookspath=')) return { blocked: true, reason: 'hooks_path_override', token: seg[i + 1] };
+        if (low.startsWith('-ccore.hookspath=') || low.startsWith('--config-env=core.hookspath=')) return { blocked: true, reason: 'hooks_path_override', token: tok };
         if (!subcmd && GIT_OPTS_WITH_ARG.has(tok)) { i += 1; continue; }
         if (!subcmd && !tok.startsWith('-')) { subcmd = low; continue; }
         if (subcmd === 'commit') {
@@ -296,38 +241,18 @@ export function isBypassGitCommand(cmdLine, depth = 0) {
         }
       }
     }
-
-    if (cmdIdx !== -1 && POSIX_SHELLS.has(cmdBase)) {
+    if (cmdIdx !== -1 && (POSIX_SHELLS.has(cmdBase) || PWSH_SHELLS.has(cmdBase) || CMD_SHELLS.has(cmdBase))) {
       for (let i = cmdIdx + 1; i < seg.length - 1; i += 1) {
         const tok = seg[i];
-        if (tok === '-c' || (tok.startsWith('-') && !tok.startsWith('--') && tok.includes('c'))) {
+        const low = tok.toLowerCase();
+        const isExecFlag = POSIX_SHELLS.has(cmdBase) ? (tok === '-c' || (tok.startsWith('-') && !tok.startsWith('--') && tok.includes('c')))
+          : PWSH_SHELLS.has(cmdBase) ? (low === '-c' || low === '-command') : (low === '/c' || low === '/k');
+        if (isExecFlag) {
           const inner = isBypassGitCommand(seg.slice(i + 1).join(' '), depth + 1);
           if (inner.blocked) return inner;
           break;
         }
       }
-    } else if (cmdIdx !== -1 && PWSH_SHELLS.has(cmdBase)) {
-      for (let i = cmdIdx + 1; i < seg.length - 1; i += 1) {
-        const low = seg[i].toLowerCase();
-        if (low === '-c' || low === '-command') {
-          const inner = isBypassGitCommand(seg.slice(i + 1).join(' '), depth + 1);
-          if (inner.blocked) return inner;
-          break;
-        }
-      }
-    } else if (cmdIdx !== -1 && CMD_SHELLS.has(cmdBase)) {
-      for (let i = cmdIdx + 1; i < seg.length - 1; i += 1) {
-        const low = seg[i].toLowerCase();
-        if (low === '/c' || low === '/k') {
-          const inner = isBypassGitCommand(seg.slice(i + 1).join(' '), depth + 1);
-          if (inner.blocked) return inner;
-          break;
-        }
-      }
-    }
-
-    if (cmdIdx !== -1 && cmdBase === 'claude' && seg.includes('--settings')) {
-      return { blocked: true, reason: 'claude_settings_override', token: '--settings' };
     }
   }
   return { blocked: false, reason: null, token: null };
@@ -337,7 +262,6 @@ export function matchesWritableGlobs(targetPath, writableGlobs, workspaceRoot = 
   if (!Array.isArray(writableGlobs) || writableGlobs.length === 0) return false;
   const raw = String(targetPath ?? '').trim();
   if (!raw) return false;
-
   let rel = toPosix(raw);
   if (workspaceRoot && path.isAbsolute(raw)) {
     const computed = path.relative(workspaceRoot, raw);
@@ -345,7 +269,6 @@ export function matchesWritableGlobs(targetPath, writableGlobs, workspaceRoot = 
     rel = toPosix(computed);
   }
   while (rel.startsWith('./')) rel = rel.slice(2);
-
   for (const glob of writableGlobs) {
     if (typeof glob !== 'string' || glob.length === 0) continue;
     const g = toPosix(glob);

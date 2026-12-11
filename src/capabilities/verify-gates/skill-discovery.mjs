@@ -1,9 +1,9 @@
-// Read-only skill discovery (baseRefOid-anchored repo skills, global host skill dirs,
-// out-of-repo sidecars) and <=3KB Inline-or-Spill payload preparation. Zero regex.
+// Explicit read-only skill loading (baseRefOid-anchored repo skills, explicitly
+// registered paths / PF_SKILL_DIRS only — zero hidden home directory scanning)
+// and <=3KB Inline-or-Spill payload preparation. Zero regex.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { putBlob } from '../../kernel/facts.mjs';
 import { runExecBounded } from '../git-sandbox/index.mjs';
@@ -12,30 +12,10 @@ export const SKILL_INLINE_BUDGET_BYTES = 3072;
 export const SKILL_SPILL_PREVIEW_BYTES = 2048;
 
 const VALID_EFFECT_CLASSES = new Set(['read', 'sandbox-write', 'external-oneway']);
-
-function sha256Buf(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex');
-}
-
-function compareLex(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function isPlainObject(v) {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
-function isSafeSkillId(id) {
-  return (
-    typeof id === 'string' &&
-    id.length > 0 &&
-    id !== '.' &&
-    id !== '..' &&
-    !id.includes('/') &&
-    !id.includes('\\') &&
-    !id.includes('\0')
-  );
-}
+const sha256Buf = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const compareLex = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isSafeSkillId = (id) => typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..' && !id.includes('/') && !id.includes('\\') && !id.includes('\0');
 
 export function extractMarkdownTitle(rawText, fallbackId = '') {
   const str = Buffer.isBuffer(rawText) ? rawText.toString('utf8') : String(rawText ?? '');
@@ -51,15 +31,10 @@ export function extractMarkdownTitle(rawText, fallbackId = '') {
 
 export function parseSidecarSpec(rawText) {
   let parsed;
-  try {
-    parsed = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
-  } catch {
+  try { parsed = typeof rawText === 'string' ? JSON.parse(rawText) : rawText; } catch { return null; }
+  if (!isPlainObject(parsed) || parsed.schemaVersion !== 1 || !isSafeSkillId(parsed.skillId) || !VALID_EFFECT_CLASSES.has(parsed.effectClass)) {
     return null;
   }
-  if (!isPlainObject(parsed)) return null;
-  if (parsed.schemaVersion !== 1) return null;
-  if (!isSafeSkillId(parsed.skillId)) return null;
-  if (!VALID_EFFECT_CLASSES.has(parsed.effectClass)) return null;
   return {
     schemaVersion: 1,
     skillId: parsed.skillId,
@@ -71,6 +46,7 @@ export function parseSidecarSpec(rawText) {
   };
 }
 
+// Explicit registered directories only: never scan hidden vendor or user-home directories.
 export function resolveGlobalSkillDirs(opts = {}) {
   if (Array.isArray(opts.globalDirs)) {
     return opts.globalDirs.filter((d) => typeof d === 'string' && d.trim().length > 0);
@@ -81,38 +57,25 @@ export function resolveGlobalSkillDirs(opts = {}) {
   if (envRaw.trim().length > 0) {
     for (const part of envRaw.split(path.delimiter)) {
       const cleaned = part.trim();
-      if (cleaned.length > 0) dirs.push(cleaned);
+      if (cleaned.length > 0 && !dirs.includes(cleaned)) dirs.push(cleaned);
     }
   }
-  const configDirs = Array.isArray(opts.configSkillDirs)
-    ? opts.configSkillDirs
-    : Array.isArray(opts.config?.skillDirs)
-      ? opts.config.skillDirs
-      : [];
-  for (const d of configDirs) {
-    if (typeof d === 'string' && d.trim().length > 0 && !dirs.includes(d.trim())) {
-      dirs.push(d.trim());
-    }
-  }
-  if (dirs.length > 0) return dirs;
-  const home = opts.homeDir || os.homedir();
-  return [
-    path.join(home, '.agents', 'skills'),
-    path.join(home, '.claude', 'skills'),
-    path.join(home, '.config', 'opencode', 'skills'),
-    path.join(home, '.dsh', 'Skills'),
+  const explicitDirs = [
+    ...(Array.isArray(opts.registeredPaths) ? opts.registeredPaths : []),
+    ...(Array.isArray(opts.configSkillDirs) ? opts.configSkillDirs : []),
+    ...(Array.isArray(opts.config?.skillDirs) ? opts.config.skillDirs : []),
   ];
+  for (const d of explicitDirs) {
+    if (typeof d === 'string' && d.trim().length > 0 && !dirs.includes(d.trim())) dirs.push(d.trim());
+  }
+  return dirs;
 }
 
 function loadSidecarBinding(sidecarsDir, skillId) {
   if (!sidecarsDir || !isSafeSkillId(skillId)) return null;
   const filePath = path.join(sidecarsDir, `${skillId}.pf.json`);
   if (!fs.existsSync(filePath)) return null;
-  try {
-    return parseSidecarSpec(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
+  try { return parseSidecarSpec(fs.readFileSync(filePath, 'utf8')); } catch { return null; }
 }
 
 async function runGitBytes(repoRoot, args, gitExec) {
@@ -128,11 +91,7 @@ async function runGitBytes(repoRoot, args, gitExec) {
 function classifySkillTrust(localSpec, sidecarSpec) {
   const effective = sidecarSpec || localSpec || null;
   const hasBinding = Boolean(effective && (effective.verifierId || effective.subgraph));
-  return {
-    effectiveSpec: effective,
-    trustLevel: hasBinding ? 'verified' : 'advisory',
-    emitsFactVerdict: hasBinding ? 'verified' : 'advisory',
-  };
+  return { effectiveSpec: effective, trustLevel: hasBinding ? 'verified' : 'advisory', emitsFactVerdict: hasBinding ? 'verified' : 'advisory' };
 }
 
 export async function discoverSkills(opts = {}) {
@@ -165,28 +124,21 @@ export async function discoverSkills(opts = {}) {
           const pfRes = await runGitBytes(repoRoot, ['show', `${baseRefOid}:${pfJsonPath}`], gitExec);
           if (pfRes.exitCode === 0) localSpec = parseSidecarSpec(pfRes.bytes.toString('utf8'));
         }
-        const sidecar = loadSidecarBinding(sidecarsDir, skillId);
-        const trust = classifySkillTrust(localSpec, sidecar);
+        const trust = classifySkillTrust(localSpec, loadSidecarBinding(sidecarsDir, skillId));
         discovered.push({
           uri, skillId, source: 'repo', repoRoot, baseRefOid, gitPath: rel,
-          title: extractMarkdownTitle(mdRes.bytes, skillId),
-          sha256: sha256Buf(mdRes.bytes), bytes: mdRes.bytes.byteLength,
-          trustLevel: trust.trustLevel, emitsFactVerdict: trust.emitsFactVerdict,
-          sidecar: trust.effectiveSpec,
+          title: extractMarkdownTitle(mdRes.bytes, skillId), sha256: sha256Buf(mdRes.bytes), bytes: mdRes.bytes.byteLength,
+          trustLevel: trust.trustLevel, emitsFactVerdict: trust.emitsFactVerdict, sidecar: trust.effectiveSpec,
         });
       }
     }
   }
 
-  // 2. Host user global skill directories (read-only, priority order).
-  const globalDirs = resolveGlobalSkillDirs(opts);
-  for (const dir of globalDirs) {
+  // 2. Explicitly registered skill directories only (no ambient home scanning).
+  const explicitDirs = resolveGlobalSkillDirs(opts);
+  for (const dir of explicitDirs) {
     let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     const sorted = entries.filter((e) => e.isDirectory() && isSafeSkillId(e.name)).sort((a, b) => compareLex(a.name, b.name));
     for (const entry of sorted) {
       const skillId = entry.name;
@@ -194,11 +146,7 @@ export async function discoverSkills(opts = {}) {
       if (seenUris.has(uri)) continue;
       const skillMdPath = path.join(dir, skillId, 'SKILL.md');
       let stat;
-      try {
-        stat = fs.statSync(skillMdPath);
-      } catch {
-        continue;
-      }
+      try { stat = fs.statSync(skillMdPath); } catch { continue; }
       if (!stat.isFile()) continue;
       seenUris.add(uri);
       const bytes = fs.readFileSync(skillMdPath);
@@ -207,18 +155,14 @@ export async function discoverSkills(opts = {}) {
       if (fs.existsSync(localPfPath)) {
         try { localSpec = parseSidecarSpec(fs.readFileSync(localPfPath, 'utf8')); } catch { localSpec = null; }
       }
-      const sidecar = loadSidecarBinding(sidecarsDir, skillId);
-      const trust = classifySkillTrust(localSpec, sidecar);
+      const trust = classifySkillTrust(localSpec, loadSidecarBinding(sidecarsDir, skillId));
       discovered.push({
         uri, skillId, source: 'global', skillMdPath, rootDir: dir,
-        title: extractMarkdownTitle(bytes, skillId),
-        sha256: sha256Buf(bytes), bytes: bytes.byteLength,
-        trustLevel: trust.trustLevel, emitsFactVerdict: trust.emitsFactVerdict,
-        sidecar: trust.effectiveSpec,
+        title: extractMarkdownTitle(bytes, skillId), sha256: sha256Buf(bytes), bytes: bytes.byteLength,
+        trustLevel: trust.trustLevel, emitsFactVerdict: trust.emitsFactVerdict, sidecar: trust.effectiveSpec,
       });
     }
   }
-
   return discovered;
 }
 
@@ -259,45 +203,21 @@ function persistSkillBlob(blobStore, buf) {
   return sha256Buf(buf);
 }
 
-export function prepareSkillPayload(
-  skill,
-  contentBytes,
-  blobStore,
-  { inlineBudgetBytes = SKILL_INLINE_BUDGET_BYTES, spillPreviewBytes = SKILL_SPILL_PREVIEW_BYTES } = {}
-) {
+export function prepareSkillPayload(skill, contentBytes, blobStore, { inlineBudgetBytes = SKILL_INLINE_BUDGET_BYTES, spillPreviewBytes = SKILL_SPILL_PREVIEW_BYTES } = {}) {
   const buf = Buffer.isBuffer(contentBytes) ? contentBytes : Buffer.from(String(contentBytes ?? ''), 'utf8');
   const sha256 = sha256Buf(buf);
-  const base = {
-    skillId: skill?.skillId || 'unknown',
-    source: skill?.source || 'global',
-    trustLevel: skill?.trustLevel || 'advisory',
-    sha256,
-    totalBytes: buf.byteLength,
-  };
-  if (buf.byteLength <= inlineBudgetBytes) {
-    return { ...base, text: buf.toString('utf8'), truncated: false };
-  }
+  const base = { skillId: skill?.skillId || 'unknown', source: skill?.source || 'global', trustLevel: skill?.trustLevel || 'advisory', sha256, totalBytes: buf.byteLength };
+  if (buf.byteLength <= inlineBudgetBytes) return { ...base, text: buf.toString('utf8'), truncated: false };
 
   const blobSha256 = persistSkillBlob(blobStore, buf);
   const safePreviewLimit = Math.max(64, Math.min(spillPreviewBytes, buf.byteLength));
   const utf8Slice = sliceUtf8Boundary(buf, safePreviewLimit);
   const lastNl = utf8Slice.lastIndexOf(0x0a);
   const cutBuf = lastNl > 256 ? utf8Slice.subarray(0, lastNl) : (lastNl > 0 && safePreviewLimit <= 256 ? utf8Slice.subarray(0, lastNl) : utf8Slice);
-
-  return {
-    ...base,
-    text: cutBuf.toString('utf8'),
-    truncated: true,
-    artifactRef: blobSha256,
-    artifactMeta: { mediaType: 'text/markdown', bytes: buf.byteLength },
-  };
+  return { ...base, text: cutBuf.toString('utf8'), truncated: true, artifactRef: blobSha256, artifactMeta: { mediaType: 'text/markdown', bytes: buf.byteLength } };
 }
 
-export function prepareSkillBundlePayloads(
-  items,
-  blobStore,
-  { inlineBudgetBytes = SKILL_INLINE_BUDGET_BYTES, spillPreviewBytes = SKILL_SPILL_PREVIEW_BYTES } = {}
-) {
+export function prepareSkillBundlePayloads(items, blobStore, { inlineBudgetBytes = SKILL_INLINE_BUDGET_BYTES, spillPreviewBytes = SKILL_SPILL_PREVIEW_BYTES } = {}) {
   let remaining = inlineBudgetBytes;
   const out = [];
   for (const item of Array.isArray(items) ? items : []) {

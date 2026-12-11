@@ -1,6 +1,6 @@
 // Local Calm Web/PWA Workbench HTTP + SSE server (Zero third-party deps, zero cookies,
-// dual-stack 127.0.0.1 + ::1, strict Host/Origin, #token= exchange, 409 delete guard,
-// human-authenticated gate/approval mutations, and content-addressed blob serving).
+// dual-stack 127.0.0.1 + ::1, strict Host/Origin, #token= exchange, modular UI allowlist,
+// 409 delete guard, human-authenticated mutations, and content-addressed blob serving).
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -8,21 +8,19 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  canonicalJson, normalizeRow, openStore, resolvePfHome, sha256Hex, withImmediateTx, writeJsonAtomic,
-} from '../kernel/store.mjs';
+import { canonicalJson, normalizeRow, openStore, resolvePfHome, sha256Hex, withImmediateTx, writeJsonAtomic } from '../kernel/store.mjs';
 import { isFactSatisfyingInvariant, listRunFacts } from '../kernel/facts.mjs';
 import { applyMergePatch, validateAndSortGraph } from '../kernel/graph.mjs';
-import {
-  computeChallengeHash, issueAuthority, listPendingInterrupts, resolveInterruptWithApproval, verifyAuthorityToken,
-} from '../kernel/policy.mjs';
+import { computeChallengeHash, issueAuthority, listPendingInterrupts, resolveInterruptWithApproval, verifyAuthorityToken } from '../kernel/policy.mjs';
 import { planShortestPath } from '../kernel/mcp-server.mjs';
+import { deleteExplicitAsset } from '../kernel/rules.mjs';
 import { getDefaultRegistry } from '../kernel/sandbox-contract.mjs';
 import {
   createWebAuthnRegistrationOptions, getAllowedSignersPath, loadWebAuthnCredentials,
   probeHardwareAuthStatus, saveWebAuthnCredential, updateWebAuthnSignCount,
   verifySshFido2Approval, verifyWebAuthnAssertion, verifyWebAuthnRegistration,
 } from './auth-hardware.mjs';
+import { createStudioApiRouter } from './api-studio.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_UI_DIR = path.join(HERE, 'ui');
@@ -33,29 +31,19 @@ const CHALLENGE_TTL_MS = 120 * 1000;
 const HEARTBEAT_MS = 15_000;
 const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'";
 const BLOB_CSP = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:;";
-const STATIC_ASSETS = Object.freeze({
-  '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
-  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
-  '/app.js': { file: 'app.js', type: 'application/javascript; charset=utf-8' },
-  '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
-  '/manifest.json': { file: 'manifest.json', type: 'application/manifest+json; charset=utf-8' },
-});
+const STATIC_ROOT_FILES = new Set(['index.html', 'manifest.json', 'app.js', 'style.css']);
+const STATIC_SUBDIRS = new Set(['styles', 'core', 'components', 'views']);
+const STATIC_MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' });
 
-function isPlainObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isSafeId = (id) => typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..' && !id.includes('/') && !id.includes('\\') && !id.includes('\0');
 function isLowerHex64(s) {
   if (typeof s !== 'string' || s.length !== 64) return false;
-  for (let i = 0; i < 64; i += 1) {
-    const c = s.charCodeAt(i);
-    if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) return false;
-  }
+  for (let i = 0; i < 64; i += 1) { const c = s.charCodeAt(i); if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) return false; }
   return true;
 }
-function isSafeId(id) {
-  return typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..'
-    && !id.includes('/') && !id.includes('\\') && !id.includes('\0');
-}
 function safeUsername() {
-  try { const u = os.userInfo().username; if (u) return u; } catch { /* fallback */ }
+  try { const u = os.userInfo().username; if (u) return u; } catch {}
   return process.env.USERNAME || process.env.USER || 'user';
 }
 export function computePerUserPort(osIdentityString) {
@@ -70,22 +58,13 @@ function persistKernelPort(pfHome, port) {
   if (!pfHome) return;
   const kPath = path.join(pfHome, 'kernel.json');
   const existing = readJsonFile(kPath, {});
-  const next = isPlainObj(existing) ? { ...existing } : {};
-  next.workbenchPort = port;
-  next.workbenchOrigin = `http://localhost:${port}`;
-  next.updatedAt = new Date().toISOString();
-  writeJsonAtomic(kPath, next);
+  writeJsonAtomic(kPath, { ...(isPlainObj(existing) ? existing : {}), workbenchPort: port, workbenchOrigin: `http://localhost:${port}`, updatedAt: new Date().toISOString() });
 }
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body, 'utf8'),
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-  });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body, 'utf8'), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   res.end(body);
+  return true;
 }
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -93,25 +72,13 @@ function readJsonBody(req) {
     let total = 0;
     req.on('data', (chunk) => {
       total += chunk.byteLength;
-      if (total > MAX_BODY_BYTES) {
-        const err = new Error('Request body exceeds 1 MiB limit');
-        err.statusCode = 413;
-        reject(err);
-        req.destroy();
-        return;
-      }
+      if (total > MAX_BODY_BYTES) { const e = new Error('Request body exceeds 1 MiB limit'); e.statusCode = 413; reject(e); req.destroy(); return; }
       chunks.push(chunk);
     });
     req.on('end', () => {
       if (chunks.length === 0) return resolve({});
-      try {
-        const parsed = JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
-        resolve(isPlainObj(parsed) ? parsed : {});
-      } catch {
-        const err = new Error('Invalid JSON request body');
-        err.statusCode = 400;
-        reject(err);
-      }
+      try { const parsed = JSON.parse(Buffer.concat(chunks, total).toString('utf8')); resolve(isPlainObj(parsed) ? parsed : {}); }
+      catch { const e = new Error('Invalid JSON request body'); e.statusCode = 400; reject(e); }
     });
     req.on('error', reject);
   });
@@ -123,10 +90,24 @@ function extractBearer(req) {
   return tok.length > 0 ? tok : null;
 }
 
+function resolveModularUiAsset(uiDir, pathname) {
+  if (pathname === '/' || pathname === '/index.html') return { fullPath: path.join(uiDir, 'index.html'), type: STATIC_MIME['.html'] };
+  if (!pathname.startsWith('/') || pathname.includes('\\') || pathname.includes('\0') || pathname.includes('..')) return null;
+  const segs = pathname.slice(1).split('/');
+  if (segs.some((s) => !s || s === '.' || s === '..')) return null;
+  if (segs.length === 1 && !STATIC_ROOT_FILES.has(segs[0])) return null;
+  if (segs.length === 2 && !STATIC_SUBDIRS.has(segs[0])) return null;
+  if (segs.length > 2) return null;
+  const ext = path.extname(segs[segs.length - 1]).toLowerCase();
+  if (!Object.hasOwn(STATIC_MIME, ext)) return null;
+  const fullPath = path.resolve(uiDir, ...segs);
+  const rootPrefix = uiDir.endsWith(path.sep) ? uiDir : `${uiDir}${path.sep}`;
+  if (!fullPath.startsWith(rootPrefix)) return null;
+  return { fullPath, type: segs[segs.length - 1] === 'manifest.json' ? 'application/manifest+json; charset=utf-8' : STATIC_MIME[ext] };
+}
+
 export function mintBootstrapToken(store) {
-  const issued = issueAuthority(store, {
-    kind: 'session', workspaceId: null, ttlMs: BOOTSTRAP_TTL_MS, issuedBy: 'pf-ui', scope: { tokenType: 'bootstrap' },
-  });
+  const issued = issueAuthority(store, { kind: 'session', workspaceId: null, ttlMs: BOOTSTRAP_TTL_MS, issuedBy: 'pf-ui', scope: { tokenType: 'bootstrap' } });
   return { bootstrapToken: issued.rawToken, authorityId: issued.authorityId, nonce: issued.nonce, expiresAt: issued.expiresAt };
 }
 
@@ -140,44 +121,30 @@ function listWorkflowFiles(defaultsDir, pfHome) {
       if (!fs.statSync(full).isFile()) continue;
       const spec = readJsonFile(full);
       if (!spec || !isPlainObj(spec.nodes)) continue;
-      const fallbackId = name.endsWith('.loop.json') ? name.slice(0, -10) : name.slice(0, -5);
-      const id = String(spec.id || fallbackId);
+      const id = String(spec.id || (name.endsWith('.loop.json') ? name.slice(0, -10) : name.slice(0, -5)));
       if (source === 'user' && entries.has(id) && entries.get(id).source === 'factory') continue;
-      entries.set(id, {
-        id, source, factorySpec: spec,
-        factorySha256: source === 'factory' ? sha256Hex(fs.readFileSync(full, 'utf8')) : null,
-      });
+      entries.set(id, { id, source, factorySpec: spec, factorySha256: source === 'factory' ? sha256Hex(fs.readFileSync(full, 'utf8')) : null });
     }
   };
-  if (defaultsDir) {
-    scanDir(defaultsDir, 'factory');
-    scanDir(path.join(defaultsDir, 'workflows'), 'factory');
-  }
+  if (defaultsDir) { scanDir(defaultsDir, 'factory'); scanDir(path.join(defaultsDir, 'workflows'), 'factory'); }
   scanDir(path.join(pfHome, 'workflows'), 'user');
-  const out = [];
-  for (const item of entries.values()) {
+  return [...entries.values()].map((item) => {
     const patchPath = path.join(pfHome, 'overrides', `${item.id}.patch.json`);
     const metaPath = path.join(pfHome, 'overrides', `${item.id}.meta.json`);
     const patch = readJsonFile(patchPath, null);
     const meta = readJsonFile(metaPath, null);
     const merged = patch ? applyMergePatch(item.factorySpec, patch) : item.factorySpec;
     const baseSha256 = meta?.baseSha256 || item.factorySha256;
-    const upstreamChanged = Boolean(item.factorySha256 && patch && baseSha256 && baseSha256 !== item.factorySha256);
-    out.push({ ...item, patchPath, metaPath, patch, merged, baseSha256, upstreamChanged });
-  }
-  return out;
+    return { ...item, patchPath, metaPath, patch, merged, baseSha256, upstreamChanged: Boolean(item.factorySha256 && patch && baseSha256 && baseSha256 !== item.factorySha256) };
+  });
 }
 
 function loadWorkflowSpecForRun(defaultsDir, pfHome, run) {
   const wfId = run.workflow_id || (run.lane === 'integrate' ? 'integrate-feature' : 'draft-quick');
   const found = listWorkflowFiles(defaultsDir, pfHome).find((w) => w.id === wfId);
-  let spec = found ? found.merged : {
-    id: wfId, version: '1.0.0', lane: run.lane || 'draft',
-    nodes: { edit: { capabilityId: 'pf.workspace.edit', order: 10, emits: ['impl.completed'] } },
-    invariants: [],
-  };
+  const spec = found ? found.merged : { id: wfId, version: '1.0.0', lane: run.lane || 'draft', nodes: { edit: { capabilityId: 'pf.workspace.edit', order: 10, emits: ['impl.completed'] } }, invariants: [] };
   let runOverride = {};
-  try { runOverride = JSON.parse(run.graph_override_json || '{}') || {}; } catch { runOverride = {}; }
+  try { runOverride = JSON.parse(run.graph_override_json || '{}') || {}; } catch {}
   return Object.keys(runOverride).length > 0 ? applyMergePatch(spec, runOverride) : spec;
 }
 
@@ -205,14 +172,8 @@ function isPatchWeakeningGates(baseSpec, patch) {
       if (!isPlainObj(pNode)) continue;
       if (pNode.disabled === true || pNode.enabled === false || pNode.skip === true) return true;
       if (!bNode) continue;
-      if (Object.hasOwn(pNode, 'requiredFacts')) {
-        const nextReqs = Array.isArray(pNode.requiredFacts) ? pNode.requiredFacts : [];
-        if ((Array.isArray(bNode.requiredFacts) ? bNode.requiredFacts : []).some((br) => !nextReqs.some((nr) => nr?.fact === br.fact))) return true;
-      }
-      if (Object.hasOwn(pNode, 'dependsOn')) {
-        const nextDeps = Array.isArray(pNode.dependsOn) ? pNode.dependsOn : [];
-        if ((Array.isArray(bNode.dependsOn) ? bNode.dependsOn : []).some((bd) => !nextDeps.includes(bd))) return true;
-      }
+      if (Object.hasOwn(pNode, 'requiredFacts') && (Array.isArray(bNode.requiredFacts) ? bNode.requiredFacts : []).some((br) => !(Array.isArray(pNode.requiredFacts) ? pNode.requiredFacts : []).some((nr) => nr?.fact === br.fact))) return true;
+      if (Object.hasOwn(pNode, 'dependsOn') && (Array.isArray(bNode.dependsOn) ? bNode.dependsOn : []).some((bd) => !(Array.isArray(pNode.dependsOn) ? pNode.dependsOn : []).includes(bd))) return true;
       if (Object.hasOwn(pNode, 'capabilityId') && bNode.capabilityId && pNode.capabilityId !== bNode.capabilityId) return true;
       if (Object.hasOwn(pNode, 'when') && canonicalJson(pNode.when) !== canonicalJson(bNode.when ?? null)) return true;
     }
@@ -227,27 +188,16 @@ function findReferencingLoops(store, defaultsDir, pfHome, assetId) {
     if (isPlainObj(spec.nodes)) {
       for (const [nodeId, node] of Object.entries(spec.nodes)) {
         if (!isPlainObj(node)) continue;
-        if (
-          nodeId === assetId || node.capabilityId === assetId || node.skillId === assetId ||
-          node.skillUri === assetId || node.skillUri === `skill://global/${assetId}` || node.skillUri === `skill://repo/${assetId}` ||
-          node.toolId === assetId || node.subgraphRef === assetId || node.guideRef === assetId || node.guideRef === `${assetId}.md` ||
-          (Array.isArray(node.skills) && node.skills.includes(assetId)) ||
-          (Array.isArray(node.tools) && node.tools.includes(assetId)) ||
-          (Array.isArray(node.dependsOn) && node.dependsOn.includes(assetId))
-        ) refs.add(label);
+        if (nodeId === assetId || node.capabilityId === assetId || node.skillId === assetId || node.skillUri === assetId || node.skillUri === `skill://global/${assetId}` || node.skillUri === `skill://repo/${assetId}` || node.toolId === assetId || node.subgraphRef === assetId || node.guideRef === assetId || node.guideRef === `${assetId}.md` || (Array.isArray(node.skills) && node.skills.includes(assetId)) || (Array.isArray(node.tools) && node.tools.includes(assetId)) || (Array.isArray(node.dependsOn) && node.dependsOn.includes(assetId))) refs.add(label);
       }
     }
-    if (Array.isArray(spec.invariants) && spec.invariants.some((inv) => inv && (inv.id === assetId || inv.capabilityId === assetId))) {
-      refs.add(label);
-    }
+    if (Array.isArray(spec.invariants) && spec.invariants.some((inv) => inv && (inv.id === assetId || inv.capabilityId === assetId))) refs.add(label);
   };
   for (const wf of listWorkflowFiles(defaultsDir, pfHome)) checkSpec(wf.id, wf.merged);
-  const runs = store.db.prepare('SELECT run_id, workflow_id, graph_override_json FROM runs WHERE status IN (?, ?)').all('active', 'awaiting_human');
-  for (const raw of runs) {
+  for (const raw of store.db.prepare('SELECT run_id, workflow_id, graph_override_json FROM runs WHERE status IN (?, ?)').all('active', 'awaiting_human')) {
     const r = normalizeRow(raw);
     if (!r) continue;
-    let ov = null;
-    try { ov = JSON.parse(r.graph_override_json || '{}'); } catch { ov = null; }
+    let ov = null; try { ov = JSON.parse(r.graph_override_json || '{}'); } catch {}
     if (ov && Object.keys(ov).length > 0) checkSpec(`${r.workflow_id} (${r.run_id})`, ov);
   }
   return [...refs];
@@ -257,16 +207,11 @@ function buildFocusProjection(store, defaultsDir, pfHome, run) {
   if (!run) return null;
   const spec = loadWorkflowSpecForRun(defaultsDir, pfHome, run);
   const facts = listRunFacts(store, run.run_id);
-  const events = store.db
-    .prepare('SELECT seq, kind, payload_json, created_at FROM run_events WHERE run_id = ? ORDER BY seq DESC LIMIT 60')
-    .all(run.run_id)
-    .map((r) => {
-      const row = normalizeRow(r);
-      let payload = {};
-      try { payload = JSON.parse(row.payload_json || '{}'); } catch { payload = {}; }
-      return { seq: Number(row.seq), kind: row.kind, payload, createdAt: row.created_at };
-    })
-    .reverse();
+  const events = store.db.prepare('SELECT seq, kind, payload_json, created_at FROM run_events WHERE run_id = ? ORDER BY seq DESC LIMIT 60').all(run.run_id).map((r) => {
+    const row = normalizeRow(r);
+    let payload = {}; try { payload = JSON.parse(row.payload_json || '{}'); } catch {}
+    return { seq: Number(row.seq), kind: row.kind, payload, createdAt: row.created_at };
+  }).reverse();
   const verifiedTypes = new Set(facts.filter((f) => f.verdict === 'verified').map((f) => f.type));
   let sortedNodes = [];
   try { sortedNodes = validateAndSortGraph(spec); } catch { sortedNodes = Object.keys(spec.nodes || {}); }
@@ -277,20 +222,11 @@ function buildFocusProjection(store, defaultsDir, pfHome, run) {
     const failed = facts.some((f) => f.subject === nodeId && f.verdict === 'failed');
     return { nodeId, capabilityId: node?.capabilityId || '', role: node?.role || 'solo', rejectTo: node?.rejectTo || null, status: done ? 'done' : failed ? 'failed' : 'pending' };
   });
-  const slots = [];
-  for (const f of facts) {
-    for (const art of Array.isArray(f.artifacts) ? f.artifacts : []) {
-      if (isPlainObj(art) && art.slot === 'workbenchTab' && typeof art.blobSha256 === 'string') {
-        slots.push({ title: art.title || f.subject, blobSha256: art.blobSha256, workspaceId: run.workspace_id });
-      }
-    }
-  }
+  const slots = facts.flatMap((f) => (Array.isArray(f.artifacts) ? f.artifacts : []).filter((a) => isPlainObj(a) && a.slot === 'workbenchTab' && typeof a.blobSha256 === 'string').map((a) => ({ title: a.title || f.subject, blobSha256: a.blobSha256, workspaceId: run.workspace_id })));
   return {
-    runId: run.run_id, workspaceId: run.workspace_id, workflowId: run.workflow_id,
-    lane: run.lane, isolationMode: run.isolation_mode, riskTier: run.risk_tier, status: run.status,
-    activeStep: steps.find((s) => s.status !== 'done') || steps[steps.length - 1] || null,
-    steps, factsCount: facts.length, events,
-    pendingInterrupts: listPendingInterrupts(store, { runId: run.run_id }), slots,
+    runId: run.run_id, workspaceId: run.workspace_id, workflowId: run.workflow_id, lane: run.lane, isolationMode: run.isolation_mode,
+    riskTier: run.risk_tier, status: run.status, activeStep: steps.find((s) => s.status !== 'done') || steps[steps.length - 1] || null,
+    steps, factsCount: facts.length, events, pendingInterrupts: listPendingInterrupts(store, { runId: run.run_id }), slots,
   };
 }
 
@@ -298,23 +234,13 @@ function buildRuleTrace(store, defaultsDir, pfHome, run) {
   const spec = loadWorkflowSpecForRun(defaultsDir, pfHome, run);
   const ws = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
   const facts = listRunFacts(store, run.run_id);
-  const epoch = {
-    lane: run.lane, isolationMode: run.isolation_mode,
-    scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob',
-    scopeDigests: {}, policyDigest: ws?.policy_digest || 'default',
-    baseRefOid: run.base_ref_oid ?? null, policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null,
-  };
+  const epoch = { lane: run.lane, isolationMode: run.isolation_mode, scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob', scopeDigests: {}, policyDigest: ws?.policy_digest || 'default', baseRefOid: run.base_ref_oid ?? null, policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null };
   const scopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
   const invariants = (Array.isArray(spec.invariants) ? spec.invariants : []).map((inv) => {
     const m = facts.find((f) => isFactSatisfyingInvariant(f, { factType: inv.factType, capabilityId: inv.capabilityId, allowedScopeModes: scopes }, epoch));
-    return {
-      id: inv.id, factType: inv.factType, capabilityId: inv.capabilityId, waivable: Boolean(inv.waivable),
-      provenance: ws?.mode === 'team' && inv.waivable === false ? 'Layer 1' : 'Factory',
-      status: m ? 'passed' : 'missing', factId: m ? m.factId : null,
-    };
+    return { id: inv.id, factType: inv.factType, capabilityId: inv.capabilityId, waivable: Boolean(inv.waivable), provenance: ws?.mode === 'team' && inv.waivable === false ? 'Layer 1' : 'Factory', status: m ? 'passed' : 'missing', factId: m ? m.factId : null };
   });
-  const driftWarnings = ws?.policy_ref_oid && run.policy_ref_oid && ws.policy_ref_oid !== run.policy_ref_oid
-    ? [`policyRefOid drifted (${run.policy_ref_oid} -> ${ws.policy_ref_oid})`] : [];
+  const driftWarnings = ws?.policy_ref_oid && run.policy_ref_oid && ws.policy_ref_oid !== run.policy_ref_oid ? [`policyRefOid drifted (${run.policy_ref_oid} -> ${ws.policy_ref_oid})`] : [];
   return { runId: run.run_id, workflowId: run.workflow_id, lane: run.lane, invariants, driftWarnings };
 }
 
@@ -352,6 +278,7 @@ export function createWorkbenchServer(opts = {}) {
 
   const notifySse = () => { if (onSseCountChange) onSseCountChange(sseClients.size); };
   const expectedOrigin = () => `http://localhost:${actualPort}`;
+  const hasAnyTeamWorkspace = () => Boolean(normalizeRow(store.db.prepare('SELECT 1 AS hit FROM workspaces WHERE mode = ? LIMIT 1').get('team')));
 
   function publishEvent(eventType, data) {
     const frame = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -384,10 +311,6 @@ export function createWorkbenchServer(opts = {}) {
     return res.ok && res.authority.kind === 'session' && res.authority.scope?.tokenType === 'bearer' ? res.authority : null;
   }
 
-  function hasAnyTeamWorkspace() {
-    return Boolean(normalizeRow(store.db.prepare('SELECT 1 AS hit FROM workspaces WHERE mode = ? LIMIT 1').get('team')));
-  }
-
   async function verifyHumanAuthProof(body, context = {}) {
     if (isPlainObj(body.webauthn)) {
       const wa = body.webauthn;
@@ -395,10 +318,7 @@ export function createWorkbenchServer(opts = {}) {
       if (!chg) return { ok: false, error: 'Invalid or expired WebAuthn challengeId' };
       const cred = loadWebAuthnCredentials(pfHome).find((c) => c.credentialId === wa.credentialId);
       if (!cred) return { ok: false, error: 'Unknown WebAuthn credentialId' };
-      const v = verifyWebAuthnAssertion({
-        credentialRecord: cred, authenticatorDataB64: wa.authenticatorDataB64, clientDataJSONB64: wa.clientDataJSONB64,
-        signatureB64: wa.signatureB64, expectedChallenge: chg.challenge, expectedOrigin: expectedOrigin(), expectedRpId: 'localhost',
-      });
+      const v = verifyWebAuthnAssertion({ credentialRecord: cred, authenticatorDataB64: wa.authenticatorDataB64, clientDataJSONB64: wa.clientDataJSONB64, signatureB64: wa.signatureB64, expectedChallenge: chg.challenge, expectedOrigin: expectedOrigin(), expectedRpId: 'localhost' });
       if (!v.ok) return { ok: false, error: v.error };
       updateWebAuthnSignCount(pfHome, cred.credentialId, v.newSignCount);
       return { ok: true, mode: 'webauthn', actor: `human:webauthn:${cred.credentialId.slice(0, 12)}` };
@@ -419,18 +339,12 @@ export function createWorkbenchServer(opts = {}) {
       const verified = verifyAuthorityToken(store, body.authorityToken);
       if (!verified.ok) return { ok: false, error: verified.reason };
       const auth = verified.authority;
-      if ((auth.kind !== 'policy_edit' && auth.kind !== 'approval') || auth.consumedAt) {
-        return { ok: false, error: 'Invalid or already consumed human authority token' };
-      }
-      withImmediateTx(store, () => {
-        store.db.prepare('UPDATE authorities SET consumed_at = ? WHERE authority_id = ?').run(new Date().toISOString(), auth.authorityId);
-      });
+      if ((auth.kind !== 'policy_edit' && auth.kind !== 'approval') || auth.consumedAt) return { ok: false, error: 'Invalid or already consumed human authority token' };
+      withImmediateTx(store, () => { store.db.prepare('UPDATE authorities SET consumed_at = ? WHERE authority_id = ?').run(new Date().toISOString(), auth.authorityId); });
       return { ok: true, mode: 'authority', actor: auth.issuedBy || 'human' };
     }
     if (context.interrupt && typeof body.shortCode === 'string' && body.shortCode.trim() === context.interrupt.shortCode) {
-      if (body.challengeHash && body.challengeHash !== computeChallengeHash(context.interrupt.challengeTuple)) {
-        return { ok: false, error: 'Challenge tuple hash mismatch' };
-      }
+      if (body.challengeHash && body.challengeHash !== computeChallengeHash(context.interrupt.challengeTuple)) return { ok: false, error: 'Challenge tuple hash mismatch' };
       return { ok: true, mode: 'shortCode', actor: typeof body.actor === 'string' && body.actor.trim() ? body.actor.trim() : 'human-workbench' };
     }
     return { ok: false, error: 'Human authentication proof required' };
@@ -447,10 +361,7 @@ export function createWorkbenchServer(opts = {}) {
       const p = path.join(pfHome, 'workspaces', wsId, 'blobs', sha.slice(0, 2), sha);
       if (fs.existsSync(p) && fs.statSync(p).isFile()) {
         const bytes = fs.readFileSync(p);
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8', 'Content-Length': bytes.byteLength,
-          'Content-Security-Policy': BLOB_CSP, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
-        });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': bytes.byteLength, 'Content-Security-Policy': BLOB_CSP, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
         res.end(bytes);
         return;
       }
@@ -460,18 +371,14 @@ export function createWorkbenchServer(opts = {}) {
 
   async function handleApproval(res, intr, approved, body) {
     if (!intr) return sendJson(res, 404, { error: 'INTERRUPT_NOT_FOUND' });
-    const proof = await verifyHumanAuthProof(body, {
-      interrupt: intr, action: approved ? 'approve' : 'reject', targetId: intr.interruptId,
-    });
+    const proof = await verifyHumanAuthProof(body, { interrupt: intr, action: approved ? 'approve' : 'reject', targetId: intr.interruptId });
     if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
     try {
       const result = resolveInterruptWithApproval(store, intr.shortCode, { approved, actor: proof.actor, reason: String(body.reason || '') });
       publishEvent('interrupt', { interruptId: intr.interruptId, runId: intr.runId, status: result.interrupt.status });
       publishEvent('run', { runId: intr.runId, status: approved ? 'active' : 'awaiting_human' });
       return sendJson(res, 200, { ok: true, authMode: proof.mode, ...result });
-    } catch (err) {
-      return sendJson(res, 400, { error: err?.code || 'APPROVAL_ERROR', message: err.message });
-    }
+    } catch (err) { return sendJson(res, 400, { error: err?.code || 'APPROVAL_ERROR', message: err.message }); }
   }
 
   async function handleOverride(res, workflowId, body) {
@@ -494,56 +401,53 @@ export function createWorkbenchServer(opts = {}) {
       if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
     }
     let merged;
-    try { merged = applyMergePatch(baseSpec, patch); validateAndSortGraph(merged); } catch (err) {
-      return sendJson(res, 400, { error: err?.code || 'INVALID_PATCH', message: err.message });
-    }
+    try { merged = applyMergePatch(baseSpec, patch); validateAndSortGraph(merged); } catch (err) { return sendJson(res, 400, { error: err?.code || 'INVALID_PATCH', message: err.message }); }
     writeJsonAtomic(path.join(pfHome, 'overrides', `${workflowId}.patch.json`), patch);
     writeJsonAtomic(path.join(pfHome, 'overrides', `${workflowId}.meta.json`), { workflowId, baseSha256: existing?.factorySha256 || null, updatedAt: new Date().toISOString() });
     publishEvent('workspace', { kind: 'override_saved', workflowId, weakening });
     return sendJson(res, 200, { ok: true, workflowId, weakening, merged });
   }
 
+  const handleStudioApi = createStudioApiRouter({
+    store, pfHome, registry, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof, probeHardwareAuthStatus,
+    listWorkflowFiles: () => listWorkflowFiles(defaultsDir, pfHome),
+    loadWorkflowSpecForRun: (run) => loadWorkflowSpecForRun(defaultsDir, pfHome, run),
+    buildFocusProjection: (run) => buildFocusProjection(store, defaultsDir, pfHome, run),
+    listStudioSkills: () => listStudioSkills(pfHome),
+  });
+
   async function handleRequest(req, res) {
     const method = (req.method || 'GET').toUpperCase();
     const expectedHost = `localhost:${actualPort}`;
-    if (String(req.headers.host || '').toLowerCase() !== expectedHost) {
-      return sendJson(res, 403, { error: 'FORBIDDEN_HOST', message: `Host must be ${expectedHost}` });
-    }
+    if (String(req.headers.host || '').toLowerCase() !== expectedHost) return sendJson(res, 403, { error: 'FORBIDDEN_HOST', message: `Host must be ${expectedHost}` });
     const originHeader = req.headers.origin;
     const isMutating = method !== 'GET' && method !== 'HEAD';
-    if ((originHeader !== undefined && originHeader !== expectedOrigin()) || (isMutating && originHeader !== expectedOrigin())) {
-      return sendJson(res, 403, { error: 'FORBIDDEN_ORIGIN', message: 'Origin validation failed' });
-    }
+    if ((originHeader !== undefined && originHeader !== expectedOrigin()) || (isMutating && originHeader !== expectedOrigin())) return sendJson(res, 403, { error: 'FORBIDDEN_ORIGIN', message: 'Origin validation failed' });
     let urlObj;
     try { urlObj = new URL(req.url || '/', expectedOrigin()); } catch { return sendJson(res, 400, { error: 'BAD_URL' }); }
     const pathname = urlObj.pathname;
 
-    if ((method === 'GET' || method === 'HEAD') && Object.hasOwn(STATIC_ASSETS, pathname)) {
-      const asset = STATIC_ASSETS[pathname];
-      const fullPath = path.join(uiDir, asset.file);
-      if (!fs.existsSync(fullPath)) return sendJson(res, 404, { error: 'UI_ASSET_MISSING' });
-      const data = fs.readFileSync(fullPath);
-      res.writeHead(200, {
-        'Content-Type': asset.type, 'Content-Length': data.byteLength, 'Content-Security-Policy': UI_CSP,
-        'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache',
-      });
-      res.end(method === 'HEAD' ? undefined : data);
-      return;
+    if (method === 'GET' || method === 'HEAD') {
+      const staticAsset = resolveModularUiAsset(uiDir, pathname);
+      if (staticAsset) {
+        if (!fs.existsSync(staticAsset.fullPath) || !fs.statSync(staticAsset.fullPath).isFile()) return sendJson(res, 404, { error: 'UI_ASSET_MISSING' });
+        const data = fs.readFileSync(staticAsset.fullPath);
+        res.writeHead(200, { 'Content-Type': staticAsset.type, 'Content-Length': data.byteLength, 'Content-Security-Policy': UI_CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache' });
+        res.end(method === 'HEAD' ? undefined : data);
+        return;
+      }
     }
 
     if (method === 'POST' && pathname === '/api/auth/exchange') {
-      let body;
-      try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.statusCode || 400, { error: e.message }); }
+      let body; try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.statusCode || 400, { error: e.message }); }
       const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
       if (!rawToken) return sendJson(res, 401, { error: 'INVALID_BOOTSTRAP_TOKEN' });
       const exchanged = withImmediateTx(store, () => {
         const row = normalizeRow(store.db.prepare('SELECT authority_id, kind, scope_json, consumed_at, revoked_at, expires_at FROM authorities WHERE token_hash = ?').get(sha256Hex(rawToken)));
         if (!row || row.kind !== 'session' || row.revoked_at !== null || row.consumed_at !== null || Date.parse(String(row.expires_at)) <= Date.now()) return null;
-        let scope = {};
-        try { scope = JSON.parse(row.scope_json || '{}'); } catch { scope = {}; }
+        let scope = {}; try { scope = JSON.parse(row.scope_json || '{}'); } catch {}
         if (scope.tokenType !== 'bootstrap') return null;
-        const upd = store.db.prepare('UPDATE authorities SET consumed_at = ? WHERE authority_id = ? AND consumed_at IS NULL').run(new Date().toISOString(), row.authority_id);
-        if (Number(upd.changes) !== 1) return null;
+        if (Number(store.db.prepare('UPDATE authorities SET consumed_at = ? WHERE authority_id = ? AND consumed_at IS NULL').run(new Date().toISOString(), row.authority_id).changes) !== 1) return null;
         return issueAuthority(store, { kind: 'session', workspaceId: null, ttlMs: SESSION_TTL_MS, issuedBy: 'workbench-session', scope: { tokenType: 'bearer' } });
       });
       if (!exchanged) return sendJson(res, 401, { error: 'INVALID_OR_REPLAYED_TOKEN' });
@@ -555,27 +459,22 @@ export function createWorkbenchServer(opts = {}) {
 
     if (method === 'GET' && pathname === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
-      sseClients.add(res);
-      notifySse();
+      sseClients.add(res); notifySse();
       res.write(`event: connected\ndata: ${JSON.stringify({ port: actualPort, at: new Date().toISOString() })}\n\n`);
       req.on('close', () => { sseClients.delete(res); notifySse(); });
       return;
     }
 
     if (method === 'GET' && pathname === '/api/workspaces') {
-      const workspaces = store.db.prepare('SELECT r.root_id, r.workspace_id, r.root_realpath, r.is_git_repo, w.name, w.mode, w.maturity_level, w.default_lane FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC').all().map(normalizeRow);
-      return sendJson(res, 200, { workspaces });
-    }
-
-    if (method === 'GET' && pathname === '/api/state') {
-      const workspaces = store.db.prepare('SELECT w.workspace_id, w.name, w.mode, w.maturity_level, w.default_lane, r.root_realpath FROM workspaces w LEFT JOIN workspace_roots r ON r.workspace_id = w.workspace_id ORDER BY w.updated_at DESC').all().map(normalizeRow);
-      const runs = store.db.prepare('SELECT * FROM runs ORDER BY updated_at DESC LIMIT 20').all().map(normalizeRow);
-      const reqRunId = urlObj.searchParams.get('runId');
-      const activeRun = (reqRunId && runs.find((r) => r.run_id === reqRunId)) || runs.find((r) => r.status === 'awaiting_human' || r.status === 'active') || runs[0] || null;
-      return sendJson(res, 200, { workspaces, runs, activeRun, focus: buildFocusProjection(store, defaultsDir, pfHome, activeRun), interrupts: listPendingInterrupts(store, {}), hardwareStatus: probeHardwareAuthStatus(pfHome) });
+      return sendJson(res, 200, { workspaces: store.db.prepare('SELECT r.root_id, r.workspace_id, r.root_realpath, r.is_git_repo, w.name, w.mode, w.maturity_level, w.default_lane FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC').all().map(normalizeRow) });
     }
 
     const parts = pathname.split('/').filter(Boolean);
+    let body = {};
+    if (isMutating) { try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.statusCode || 400, { error: e.message }); } }
+
+    if ((await handleStudioApi({ method, pathname, urlObj, parts, body, res })) !== null) return;
+
     if (method === 'GET' && parts.length === 3 && parts[1] === 'blobs') return serveBlob(res, parts[2], urlObj.searchParams.get('workspaceId'));
     if (method === 'GET' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'focus') {
       const run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(parts[2]));
@@ -595,10 +494,7 @@ export function createWorkbenchServer(opts = {}) {
       const scopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
       const satisfied = new Set(listRunFacts(store, run.run_id).filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes }, epoch)).map((f) => f.type));
       const plan = planShortestPath(spec, registry, satisfied);
-      const steps = [
-        ...listPendingInterrupts(store, { runId }).map((it) => ({ actor: 'human', action: `Approve ${it.shortCode} (${it.kind})`, interruptId: it.interruptId })),
-        ...plan.shortestPath.map((s) => ({ actor: 'ai', nodeId: s.nodeId, capabilityId: s.capabilityId, emits: s.emits })),
-      ];
+      const steps = [...listPendingInterrupts(store, { runId }).map((it) => ({ actor: 'human', action: `Approve ${it.shortCode} (${it.kind})`, interruptId: it.interruptId })), ...plan.shortestPath.map((s) => ({ actor: 'ai', nodeId: s.nodeId, capabilityId: s.capabilityId, emits: s.emits }))];
       return sendJson(res, 200, { ok: true, runId, ...plan, steps });
     }
     if (method === 'GET' && pathname === '/api/studio/assets') {
@@ -607,9 +503,6 @@ export function createWorkbenchServer(opts = {}) {
       const mcpAllowlist = readJsonFile(path.join(pfHome, 'mcp-allowlist.json'), { allowed: [] }).allowed || [];
       return sendJson(res, 200, { skills: listStudioSkills(pfHome), tools, mcpAllowlist, loops });
     }
-
-    let body = {};
-    if (isMutating) { try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.statusCode || 400, { error: e.message }); } }
 
     if (method === 'POST' && parts.length === 4 && parts[1] === 'runs' && (parts[3] === 'approve' || parts[3] === 'reject')) {
       const pending = listPendingInterrupts(store, { runId: parts[2] });
@@ -635,9 +528,8 @@ export function createWorkbenchServer(opts = {}) {
       const assetId = parts[1] === 'assets' ? parts[2] : parts[4];
       if (!isSafeId(assetId)) return sendJson(res, 400, { error: 'INVALID_ASSET_ID' });
       const referencedBy = findReferencingLoops(store, defaultsDir, pfHome, assetId);
-      if (referencedBy.length > 0) {
-        return sendJson(res, 409, { error: 'ASSET_IN_USE', assetId, referencedBy, message: `Asset "${assetId}" is referenced by active loops: ${referencedBy.join(', ')}` });
-      }
+      if (referencedBy.length > 0) return sendJson(res, 409, { error: 'ASSET_IN_USE', assetId, referencedBy, message: `Asset "${assetId}" is referenced by active loops: ${referencedBy.join(', ')}` });
+      deleteExplicitAsset(store, assetId);
       for (const p of [path.join(pfHome, 'workflows', `${assetId}.loop.json`), path.join(pfHome, 'workflows', `${assetId}.json`), path.join(pfHome, 'overrides', `${assetId}.patch.json`), path.join(pfHome, 'overrides', `${assetId}.meta.json`), path.join(pfHome, 'sidecars', `${assetId}.pf.json`), path.join(pfHome, 'skills', assetId)]) {
         if (fs.existsSync(p)) fs.rmSync(p, { recursive: true, force: true });
       }
@@ -674,7 +566,6 @@ export function createWorkbenchServer(opts = {}) {
       options.challenge = chg.challenge;
       return sendJson(res, 200, { challengeId: chg.challengeId, challenge: chg.challenge, options, allowCredentials: loadWebAuthnCredentials(pfHome).map((c) => ({ type: 'public-key', id: c.credentialId })) });
     }
-
     if (method === 'POST' && (pathname === '/api/auth/webauthn/register' || pathname === '/api/auth/webauthn/register/verify')) {
       const credId = typeof body.credentialId === 'string' ? body.credentialId.trim() : '';
       const proof = await verifyHumanAuthProof(body, { action: 'webauthn_register', targetId: credId || null });
@@ -688,12 +579,10 @@ export function createWorkbenchServer(opts = {}) {
       saveWebAuthnCredential(pfHome, resReg.credentialRecord);
       return sendJson(res, 200, { ok: true, authMode: proof.mode, credential: resReg.credentialRecord });
     }
-
     if (method === 'POST' && pathname === '/api/auth/webauthn/assert/verify') {
       const proof = await verifyHumanAuthProof({ webauthn: body });
       return proof.ok ? sendJson(res, 200, { ok: true, verified: true, actor: proof.actor }) : sendJson(res, 403, { error: 'WEBAUTHN_ASSERT_FAILED', message: proof.error });
     }
-
     if (method === 'POST' && pathname === '/api/auth/ssh/challenge') {
       const action = typeof body.action === 'string' && body.action.trim() ? body.action.trim() : 'approve';
       const targetId = typeof body.targetId === 'string' && body.targetId.trim() ? body.targetId.trim() : null;
@@ -702,12 +591,10 @@ export function createWorkbenchServer(opts = {}) {
       chg.canonicalJson = canonicalJson({ challengeId: chg.challengeId, challenge: chg.challenge, ...challengePayload });
       return sendJson(res, 200, { challengeId: chg.challengeId, challenge: chg.challenge, action, targetId, challengeCanonicalJson: chg.canonicalJson, expiresAt: new Date(chg.expiresAtMs).toISOString() });
     }
-
     if (method === 'POST' && pathname === '/api/auth/ssh/verify') {
       const proof = await verifyHumanAuthProof({ ssh: body }, { action: typeof body.action === 'string' && body.action.trim() ? body.action.trim() : 'verify', targetId: body.targetId || null });
       return proof.ok ? sendJson(res, 200, { ok: true, verified: true, actor: proof.actor }) : sendJson(res, 403, { error: 'SSH_VERIFY_FAILED', message: proof.error });
     }
-
     return sendJson(res, 404, { error: 'NOT_FOUND' });
   }
 
@@ -716,10 +603,7 @@ export function createWorkbenchServer(opts = {}) {
     serverV4 = http.createServer(onReq);
     await new Promise((resolve, reject) => {
       serverV4.once('error', reject);
-      serverV4.listen(requestedPort, '127.0.0.1', () => {
-        actualPort = serverV4.address()?.port || requestedPort;
-        resolve();
-      });
+      serverV4.listen(requestedPort, '127.0.0.1', () => { actualPort = serverV4.address()?.port || requestedPort; resolve(); });
     });
     serverV6 = http.createServer(onReq);
     await new Promise((resolve) => {
@@ -736,13 +620,11 @@ export function createWorkbenchServer(opts = {}) {
 
   async function stop() {
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
-    for (const res of sseClients) { try { res.end(); } catch { /* ignore */ } }
-    sseClients.clear();
-    notifySse();
+    for (const res of sseClients) { try { res.end(); } catch {} }
+    sseClients.clear(); notifySse();
     const closeOne = (srv) => srv ? new Promise((r) => srv.close(() => r())) : Promise.resolve();
     await Promise.all([closeOne(serverV4), closeOne(serverV6)]);
-    serverV4 = null;
-    serverV6 = null;
+    serverV4 = null; serverV6 = null;
   }
 
   return { start, stop, publishEvent, mintBootstrapToken: () => mintBootstrapToken(store), activeSseCount: () => sseClients.size, getPort: () => actualPort };
@@ -759,10 +641,7 @@ export async function runUiCommand(args = [], ctx = {}) {
   }
   const pfHome = path.resolve(ctx.pfHome || resolvePfHome());
   const store = await openStore(pfHome);
-  const server = createWorkbenchServer({
-    store, pfHome, defaultsDir: ctx.pkgRoot ? path.join(ctx.pkgRoot, 'src', 'defaults') : undefined,
-    port: flags.port !== undefined ? Number(flags.port) : undefined,
-  });
+  const server = createWorkbenchServer({ store, pfHome, defaultsDir: ctx.pkgRoot ? path.join(ctx.pkgRoot, 'src', 'defaults') : undefined, port: flags.port !== undefined ? Number(flags.port) : undefined });
   const started = await server.start();
   const boot = server.mintBootstrapToken();
   const url = `http://localhost:${started.port}/#token=${boot.bootstrapToken}`;
@@ -770,7 +649,7 @@ export async function runUiCommand(args = [], ctx = {}) {
   else process.stdout.write(`project-forge Workbench listening on http://localhost:${started.port}\nOpen: ${url}\n`);
   if (flags.once === true || flags['print-only'] === true) { await server.stop(); store.db.close(); return 0; }
   await new Promise((resolve) => {
-    const done = async () => { await server.stop(); try { store.db.close(); } catch { /* ignore */ } resolve(); };
+    const done = async () => { await server.stop(); try { store.db.close(); } catch {} resolve(); };
     process.once('SIGINT', done);
     process.once('SIGTERM', done);
   });

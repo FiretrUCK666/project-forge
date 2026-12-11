@@ -34,13 +34,15 @@ import {
   resolveInterruptWithApproval,
   validateProposal,
 } from './policy.mjs';
+import { createDraftProposal, resolveEffectiveRules } from './rules.mjs';
 
 export const SERVER_INSTRUCTIONS =
-  'Before editing or executing tasks, call pf_orient to fetch your run ticket, active step guide, and capability lease. Stay strictly inside minimal change boundaries and active node permissions. Run registered capabilities via pf_run to produce verifiable facts. When blocked or failing, call pf_plan to inspect the shortest compliant path; never bypass gates. Use pf_propose only for typed escalations or waivers, and pf_artifact to page spilled blobs.';
+  'Before editing or executing tasks, call pf_orient to fetch your run ticket, active step guide, and capability lease. Stay strictly inside minimal change boundaries and active node permissions. Run registered capabilities via pf_run to produce verifiable facts. When blocked or failing, call pf_plan to inspect the shortest compliant path; never bypass gates. Use pf_propose only for typed escalations, waivers, or draft registrations, and pf_artifact to page spilled blobs.';
 
 const MAX_ORIENT_BYTES = 8192;
 const DEFAULT_INLINE_BUDGET = 3072;
 const DEFAULT_PREVIEW_BYTES = 2048;
+const POST_HOOK_TTL_MS = 10 * 60 * 1000;
 
 function deepFreeze(obj) {
   if (obj && typeof obj === 'object') {
@@ -59,8 +61,8 @@ export const STATIC_TOOLS = deepFreeze([
       properties: {
         workspacePath: { type: 'string' },
         runId: { type: 'string' },
+        sessionKey: { type: 'string' },
         role: { type: 'string', enum: ['coordinator', 'implementer', 'reviewer', 'solo'] },
-        hostHasPostHook: { type: 'boolean' },
       },
       additionalProperties: false,
     },
@@ -97,12 +99,12 @@ export const STATIC_TOOLS = deepFreeze([
   },
   {
     name: 'pf_propose',
-    description: 'Submit a typed workflow proposal (insert_before, escalate_risk, split_run, or waiver).',
+    description: 'Submit a typed workflow proposal (insert_before, escalate_risk, split_run, waiver, or propose_registration).',
     inputSchema: {
       type: 'object',
       properties: {
         runId: { type: 'string' },
-        action: { type: 'string', enum: ['insert_before', 'escalate_risk', 'split_run', 'waiver'] },
+        action: { type: 'string', enum: ['insert_before', 'escalate_risk', 'split_run', 'waiver', 'propose_registration'] },
         targetNodeId: { type: 'string' },
         nodeId: { type: 'string' },
         capabilityId: { type: 'string' },
@@ -111,6 +113,12 @@ export const STATIC_TOOLS = deepFreeze([
         invariantId: { type: 'string' },
         scopeDigest: { type: 'string' },
         reason: { type: 'string' },
+        proposalKind: { type: 'string', enum: ['rule', 'asset', 'team_config'] },
+        scope: { type: 'string', enum: ['global', 'workspace', 'run'] },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        sourceQuote: { type: 'string' },
+        payload: { type: 'object' },
       },
       required: ['runId', 'action', 'reason'],
       additionalProperties: false,
@@ -319,7 +327,76 @@ function loadStepGuideText(ctx, spec, activeNodeIds) {
   return 'Follow the active step lease, keep edits minimal, and run registered verification capabilities via pf_run.';
 }
 
-function enforceOrientSizeLimit(payload, pfHome, workspaceId) {
+function extractHeadingsPreview(rawText, maxItems = 6) {
+  const lines = String(rawText ?? '').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length && out.length < maxItems; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith('#')) out.push(trimmed.slice(0, 80));
+  }
+  return out;
+}
+
+function spillDocToStub(pfHome, workspaceId, docPath, rawText, spilledRegistry) {
+  const buf = Buffer.from(String(rawText ?? ''), 'utf8');
+  const blob = putBlob(pfHome, workspaceId, buf, 'text/markdown');
+  const cleanPath = String(docPath || 'doc.md').replaceAll('\\', '/');
+  if (spilledRegistry && typeof spilledRegistry === 'object') {
+    spilledRegistry[blob.blobSha256] = { docPath: cleanPath, sha256: blob.sha256, totalBytes: blob.bytes };
+  }
+  return {
+    docPath: cleanPath,
+    sha256: blob.sha256,
+    totalBytes: blob.bytes,
+    artifactRef: blob.blobSha256,
+    headingsPreview: extractHeadingsPreview(rawText),
+    deliveryStatus: 'spilled_receipt_required',
+  };
+}
+
+function preparePushedDocs(pfHome, workspaceId, rawDocs, spilledRegistry, inlineBudget = DEFAULT_INLINE_BUDGET) {
+  let remaining = inlineBudget;
+  const out = [];
+  for (const d of Array.isArray(rawDocs) ? rawDocs : []) {
+    if (!d) continue;
+    const docPath = String(d.docPath || d.sourceRef || d.label || 'doc.md').replaceAll('\\', '/');
+    const content = String(d.content ?? '');
+    const bytes = Buffer.byteLength(content, 'utf8');
+    if (bytes <= remaining) {
+      remaining -= bytes;
+      out.push({
+        docPath,
+        sha256: sha256Hex(content),
+        totalBytes: bytes,
+        deliveryStatus: 'inline_delivered',
+        fenced: fenceOrientUntrustedData(d.label || docPath, content, docPath),
+      });
+    } else {
+      out.push(spillDocToStub(pfHome, workspaceId, docPath, content, spilledRegistry));
+    }
+  }
+  return out;
+}
+
+function enforceOrientSizeLimit(payload, pfHome, workspaceId, spilledRegistry) {
+  const spillRemainingInlineDocs = () => {
+    if (Array.isArray(payload.pushedDocs)) {
+      payload.pushedDocs = payload.pushedDocs.map((d) => {
+        if (d && d.deliveryStatus === 'inline_delivered' && d.fenced?.content !== undefined) {
+          return spillDocToStub(pfHome, workspaceId, d.docPath, d.fenced.content, spilledRegistry);
+        }
+        return d;
+      });
+    }
+    if (Array.isArray(payload.fencedDocs)) {
+      payload.fencedDocs = payload.fencedDocs.map((d) => {
+        if (d && d.deliveryStatus === 'spilled_receipt_required') return d;
+        const content = typeof d?.content === 'string' ? d.content : '';
+        return spillDocToStub(pfHome, workspaceId, d?.sourceRef || d?.label || 'doc.md', content, spilledRegistry);
+      });
+    }
+  };
+
   if (Buffer.byteLength(JSON.stringify(payload), 'utf8') <= MAX_ORIENT_BYTES) return payload;
   if (payload.stepGuide && typeof payload.stepGuide.text === 'string' && payload.stepGuide.text.length > 512) {
     if (payload.stepGuide.truncated && payload.stepGuide.artifactRef) {
@@ -330,16 +407,40 @@ function enforceOrientSizeLimit(payload, pfHome, workspaceId) {
     }
   }
   if (Buffer.byteLength(JSON.stringify(payload), 'utf8') <= MAX_ORIENT_BYTES) return payload;
-  if (Array.isArray(payload.fencedDocs)) payload.fencedDocs = [];
+  // NEVER wipe fencedDocs/pushedDocs to []; spill inline bodies to content-addressed stubs instead!
+  spillRemainingInlineDocs();
   payload.deadEnds = Array.isArray(payload.deadEnds) ? payload.deadEnds.slice(-3) : [];
   payload.validFacts = Array.isArray(payload.validFacts) ? payload.validFacts.slice(-10) : [];
   payload.workerRules = Array.isArray(payload.workerRules) ? payload.workerRules.slice(0, 3) : [];
   if (Buffer.byteLength(JSON.stringify(payload), 'utf8') <= MAX_ORIENT_BYTES) return payload;
-  payload.stepGuide = { ...payload.stepGuide, text: payload.stepGuide.text.slice(0, 128), truncated: true };
+  payload.stepGuide = { ...payload.stepGuide, text: String(payload.stepGuide?.text ?? '').slice(0, 128), truncated: true };
+  if (Array.isArray(payload.pushedDocs)) {
+    payload.pushedDocs = payload.pushedDocs.map((d) => ({ ...d, headingsPreview: (d.headingsPreview || []).slice(0, 2) }));
+  }
+  if (Array.isArray(payload.fencedDocs)) {
+    payload.fencedDocs = payload.fencedDocs.map((d) => ({ ...d, headingsPreview: (d.headingsPreview || []).slice(0, 2) }));
+  }
   return payload;
 }
 
-function findOrCreateRun(store, args) {
+export function derivePostHookOnline(run) {
+  if (!run || typeof run.last_post_hook_at !== 'string' || !run.last_post_hook_at) return false;
+  const ts = Date.parse(run.last_post_hook_at);
+  return Number.isFinite(ts) && Date.now() - ts <= POST_HOOK_TTL_MS;
+}
+
+export function deriveEnforcementGrade(run) {
+  if (run?.isolation_mode === 'hermetic-worktree') return 'sandbox_lock';
+  if (derivePostHookOnline(run)) return 'hook_guard';
+  return 'mcp_advisory';
+}
+
+function resolveEffectiveSessionKey(args = {}, meta = {}) {
+  const raw = args.sessionKey ?? meta?.envSessionId ?? process.env.PF_SESSION_ID ?? meta?.shimSessionId ?? null;
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+function findOrCreateRun(store, args, meta = {}) {
   if (args.runId) {
     const row = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(args.runId));
     if (!row) return { error: ['PF_E_RUN_NOT_FOUND', `Run not found: ${args.runId}`, 'Call pf_orient with workspacePath to start a run.'] };
@@ -360,9 +461,21 @@ function findOrCreateRun(store, args) {
   }
   if (!wsRow) return { error: ['PF_E_WORKSPACE_NOT_ATTACHED', 'No attached workspace matches the request', 'Run `pf attach` first.'] };
 
-  const activeRun = normalizeRow(
-    store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human')
-  );
+  const sessionKey = resolveEffectiveSessionKey(args, meta);
+  let activeRun = null;
+  if (sessionKey) {
+    activeRun = normalizeRow(
+      store.db
+        .prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1')
+        .get(wsRow.workspace_id, sessionKey, 'active', 'awaiting_human')
+    );
+  } else {
+    activeRun = normalizeRow(
+      store.db
+        .prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key IS NULL AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1')
+        .get(wsRow.workspace_id, 'active', 'awaiting_human')
+    );
+  }
   if (activeRun) return { run: activeRun, workspace: wsRow };
 
   const runId = `run_${crypto.randomBytes(10).toString('hex')}`;
@@ -370,11 +483,16 @@ function findOrCreateRun(store, args) {
   const isolationMode = lane === 'integrate' ? 'in-place-audited' : 'in-place-draft';
   const workflowId = lane === 'integrate' ? 'integrate-feature' : 'draft-quick';
   const now = new Date().toISOString();
+  const frozenSnapshot = {
+    frozenAt: now,
+    rules: resolveEffectiveRules(store, { workspaceId: wsRow.workspace_id }),
+    spilledDocs: {},
+  };
   withImmediateTx(store, () => {
     store.db
-      .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, policy_ref_oid, created_at, updated_at) VALUES (?, ?, ?, ?, ?, \'standard\', \'standard\', \'active\', 1, ?, ?, ?)')
-      .run(runId, wsRow.workspace_id, workflowId, lane, isolationMode, wsRow.policy_ref_oid ?? null, now, now);
-    appendRunEvent(store, runId, 'run_created', { workspaceId: wsRow.workspace_id, lane, isolationMode, workflowId });
+      .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, policy_ref_oid, session_key, frozen_snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, \'standard\', \'standard\', \'active\', 1, ?, ?, ?, ?, ?)')
+      .run(runId, wsRow.workspace_id, workflowId, lane, isolationMode, wsRow.policy_ref_oid ?? null, sessionKey, canonicalJson(frozenSnapshot), now, now);
+    appendRunEvent(store, runId, 'run_created', { workspaceId: wsRow.workspace_id, lane, isolationMode, workflowId, sessionKey });
   });
   return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId)), workspace: wsRow };
 }
@@ -395,16 +513,19 @@ function buildCurrentEpoch(store, run) {
 export function createMcpHandler(ctx) {
   const { store, pfHome, registry } = ctx;
 
-  async function handleOrient(args = {}) {
-    const found = findOrCreateRun(store, args);
+  async function handleOrient(args = {}, meta = {}) {
+    const found = findOrCreateRun(store, args, meta);
     if (found.error) return toolError(...found.error);
     const { run } = found;
     const spec = loadWorkflowSpec(ctx, run);
     const facts = listRunFacts(store, run.run_id);
     const currentEpoch = buildCurrentEpoch(store, run);
+    // Derive postHookOnline strictly from server-side runs.last_post_hook_at (never trust AI input!).
+    const postHookOnline = derivePostHookOnline(run);
+    const enforcementGrade = deriveEnforcementGrade(run);
     const lease = projectCapabilityLease({
       run, spec, facts, role: args.role || 'solo',
-      hostCapabilities: { hasPostToolHook: Boolean(args.hostHasPostHook) },
+      hostCapabilities: { hasPostToolHook: postHookOnline },
       currentEpoch,
     });
     const stepGuide = formatSkillInlineOrSpill(pfHome, run.workspace_id, loadStepGuideText(ctx, spec, lease.activeNodeIds));
@@ -417,12 +538,41 @@ export function createMcpHandler(ctx) {
     const editCounts = JSON.parse(run.edit_counts_json || '{}');
     const loopedFiles = Object.keys(editCounts).filter((k) => Number(editCounts[k]) >= 4);
 
+    const parallelRow = normalizeRow(
+      store.db.prepare('SELECT COUNT(*) AS cnt FROM runs WHERE workspace_id = ? AND status IN (?, ?)').get(run.workspace_id, 'active', 'awaiting_human')
+    );
+    const parallelRunsCount = parallelRow ? Number(parallelRow.cnt) : 1;
+
+    let frozenSnap = {};
+    try { frozenSnap = JSON.parse(run.frozen_snapshot_json || '{}') || {}; } catch { frozenSnap = {}; }
+    const spilledRegistry = frozenSnap.spilledDocs && typeof frozenSnap.spilledDocs === 'object' ? { ...frozenSnap.spilledDocs } : {};
+
+    const rawPushedDocs = [];
+    const rootRow = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(run.workspace_id));
+    const wsRoot = rootRow?.root_realpath || null;
+    const effRules = resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId: run.run_id, frozenSnapshot: frozenSnap });
+    const seenDocPaths = new Set();
+    for (const r of effRules) {
+      if (r.kind !== 'require_read' || !r.requirement || !wsRoot) continue;
+      const rel = String(r.requirement).replaceAll('\\', '/').trim();
+      if (!rel || seenDocPaths.has(rel)) continue;
+      const abs = path.resolve(wsRoot, rel);
+      if (abs.startsWith(wsRoot) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+        seenDocPaths.add(rel);
+        rawPushedDocs.push({ docPath: rel, label: r.title || rel, content: fs.readFileSync(abs, 'utf8') });
+      }
+    }
+
     const payload = {
       workspaceId: run.workspace_id,
       runId: run.run_id,
+      sessionKey: run.session_key ?? null,
       lane: run.lane,
       isolationMode: run.isolation_mode,
       riskTier: run.risk_tier,
+      postHookOnline,
+      enforcementGrade,
+      parallelRunsCount,
       activeNodeIds: lease.activeNodeIds,
       stepGuide,
       lease,
@@ -436,14 +586,36 @@ export function createMcpHandler(ctx) {
       ],
       nextSteps: lease.activeNodeIds.length > 0 ? [`Execute active node "${lease.activeNodeIds[0]}" via pf_run`] : ['All active workflow nodes satisfied.'],
     };
+    if (parallelRunsCount > 1) {
+      payload.parallelRunsWarning = `Detected ${parallelRunsCount} concurrent active runs in this workspace; stay inside your assigned session/runId.`;
+    }
     if (loopedFiles.length > 0) payload.loopWarning = `Repeated edits without new verified fact on: ${loopedFiles.join(', ')}`;
+    if (rawPushedDocs.length > 0) {
+      payload.pushedDocs = preparePushedDocs(pfHome, run.workspace_id, rawPushedDocs, spilledRegistry, DEFAULT_INLINE_BUDGET);
+    }
     if (typeof ctx.resolveUntrustedDocs === 'function') {
       const docs = await ctx.resolveUntrustedDocs(run, lease);
       if (Array.isArray(docs) && docs.length > 0) {
-        payload.fencedDocs = docs.map((d) => fenceOrientUntrustedData(d?.label, d?.content, d?.sourceRef));
+        payload.fencedDocs = docs.map((d) => {
+          const content = String(d?.content ?? '');
+          const docPath = String(d?.sourceRef || d?.label || 'doc.md').replaceAll('\\', '/');
+          if (Buffer.byteLength(content, 'utf8') > DEFAULT_INLINE_BUDGET) {
+            return spillDocToStub(pfHome, run.workspace_id, docPath, content, spilledRegistry);
+          }
+          return fenceOrientUntrustedData(d?.label, content, d?.sourceRef);
+        });
       }
     }
-    return toolOk(enforceOrientSizeLimit(payload, pfHome, run.workspace_id));
+
+    const finalPayload = enforceOrientSizeLimit(payload, pfHome, run.workspace_id, spilledRegistry);
+    if (Object.keys(spilledRegistry).length > 0) {
+      const nextSnap = { ...frozenSnap, spilledDocs: spilledRegistry };
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
+          .run(canonicalJson(nextSnap), new Date().toISOString(), run.run_id);
+      });
+    }
+    return toolOk(finalPayload);
   }
 
   async function handleRun(args = {}) {
@@ -670,6 +842,24 @@ export function createMcpHandler(ctx) {
     const found = findOrCreateRun(store, { runId: args.runId });
     if (found.error) return toolError(...found.error);
     const { run } = found;
+    if (args.action === 'propose_registration') {
+      try {
+        const prop = createDraftProposal(store, {
+          kind: args.proposalKind || 'rule',
+          scope: args.scope || 'workspace',
+          workspaceId: run.workspace_id,
+          runId: run.run_id,
+          title: args.title || args.reason || 'Draft registration',
+          description: args.description || args.reason || '',
+          payload: args.payload && typeof args.payload === 'object' ? args.payload : {},
+          sourceQuote: args.sourceQuote || args.reason || '',
+        });
+        appendRunEvent(store, run.run_id, 'draft_proposal_created', { proposalId: prop.proposalId, kind: prop.kind, title: prop.title });
+        return toolOk({ accepted: true, status: 'draft', proposal: prop, message: 'Draft proposal queued for human approval.' });
+      } catch (err) {
+        return toolError(err?.code || 'PF_E_INVALID_PROPOSAL', err instanceof Error ? err.message : String(err), 'Provide valid registration proposal fields.');
+      }
+    }
     const decision = validateProposal(store, run, loadWorkflowSpec(ctx, run), args, registry);
     if (!decision.accepted && !decision.interrupt) {
       return toolError(decision.code || 'PF_E_PROPOSAL_REJECTED', decision.reason || 'Proposal rejected', 'Adjust proposal to comply with workflow invariants.');
@@ -679,15 +869,50 @@ export function createMcpHandler(ctx) {
 
   async function handleArtifact(args = {}) {
     let workspaceId = args.workspaceId;
-    if (!workspaceId && args.runId) {
-      const row = normalizeRow(store.db.prepare('SELECT workspace_id FROM runs WHERE run_id = ?').get(args.runId));
-      if (!row) return toolError('PF_E_RUN_NOT_FOUND', `Run not found: ${args.runId}`, 'Provide a valid workspaceId or runId.');
-      workspaceId = row.workspace_id;
+    let runRow = null;
+    if (args.runId) {
+      runRow = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(args.runId));
+      if (!runRow) return toolError('PF_E_RUN_NOT_FOUND', `Run not found: ${args.runId}`, 'Provide a valid workspaceId or runId.');
+      if (!workspaceId) workspaceId = runRow.workspace_id;
     }
     if (!workspaceId) return toolError('PF_E_WORKSPACE_REQUIRED', 'pf_artifact requires either workspaceId or runId', 'Pass workspaceId or runId.');
     try {
       const slice = readBlobSlice(pfHome, workspaceId, args.artifactRef, { mode: args.mode, offset: args.offset, limit: args.limit, query: args.query });
-      return toolOk({ artifactRef: args.artifactRef, mode: args.mode, ...slice });
+      let readReceipt = null;
+      if (runRow) {
+        let frozenSnap = {};
+        try { frozenSnap = JSON.parse(runRow.frozen_snapshot_json || '{}') || {}; } catch { frozenSnap = {}; }
+        const spilledMeta = frozenSnap.spilledDocs && frozenSnap.spilledDocs[args.artifactRef] ? frozenSnap.spilledDocs[args.artifactRef] : null;
+        if (spilledMeta && spilledMeta.docPath) {
+          const docSha = spilledMeta.sha256 || args.artifactRef;
+          const factType = `doc.read:${spilledMeta.docPath}@${docSha}`;
+          const currentEpoch = buildCurrentEpoch(store, runRow);
+          const emitted = emitFact(store, pfHome, {
+            workspaceId: runRow.workspace_id,
+            runId: runRow.run_id,
+            type: factType,
+            subject: spilledMeta.docPath,
+            verdict: 'verified',
+            lane: runRow.lane,
+            isolationMode: runRow.isolation_mode,
+            scopeMode: currentEpoch.scopeMode,
+            epoch: currentEpoch,
+            payload: { docPath: spilledMeta.docPath, sha256: docSha, artifactRef: args.artifactRef },
+            artifacts: [args.artifactRef],
+            proof: { kind: 'kernel-exec', tier: 'kernel-exec', capabilityId: 'pf_artifact', exitCode: 0, artifactRef: args.artifactRef },
+          });
+          withImmediateTx(store, () => {
+            let filesRead = [];
+            try { filesRead = JSON.parse(runRow.files_read_json || '[]'); } catch { filesRead = []; }
+            if (!filesRead.includes(spilledMeta.docPath)) filesRead.push(spilledMeta.docPath);
+            store.db.prepare('UPDATE runs SET files_read_json = ?, updated_at = ? WHERE run_id = ?')
+              .run(canonicalJson(filesRead), new Date().toISOString(), runRow.run_id);
+            appendRunEvent(store, runRow.run_id, 'doc_read_receipt', { docPath: spilledMeta.docPath, sha256: docSha, factId: emitted.factId });
+          });
+          readReceipt = { factId: emitted.factId, type: factType, docPath: spilledMeta.docPath, sha256: docSha, tier: 'kernel-exec' };
+        }
+      }
+      return toolOk(readReceipt ? { artifactRef: args.artifactRef, mode: args.mode, ...slice, readReceipt } : { artifactRef: args.artifactRef, mode: args.mode, ...slice });
     } catch (err) {
       return toolError(err?.code || 'PF_E_ARTIFACT', err instanceof Error ? err.message : String(err), 'Verify artifactRef and workspaceId.');
     }
@@ -700,6 +925,7 @@ export function createMcpHandler(ctx) {
     const id = Object.hasOwn(jsonRpcReq, 'id') ? jsonRpcReq.id : undefined;
     const method = jsonRpcReq?.method;
     const params = jsonRpcReq?.params || {};
+    const pfMeta = jsonRpcReq._pfMeta && typeof jsonRpcReq._pfMeta === 'object' ? jsonRpcReq._pfMeta : {};
     if (method === 'initialize') {
       return {
         jsonrpc: '2.0',
@@ -719,7 +945,7 @@ export function createMcpHandler(ctx) {
       const name = params?.name;
       const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
       let result;
-      if (name === 'pf_orient') result = await handleOrient(args);
+      if (name === 'pf_orient') result = await handleOrient(args, pfMeta);
       else if (name === 'pf_run') result = await handleRun(args);
       else if (name === 'pf_plan') result = await handlePlan(args);
       else if (name === 'pf_propose') result = await handlePropose(args);

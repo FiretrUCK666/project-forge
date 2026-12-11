@@ -58,12 +58,14 @@ import {
   createSqliteTaskStore,
 } from '../../src/capabilities/forge-core/index.mjs';
 import {
-  createOpenCodePlugin,
   fastWorkspaceGate,
-  handlePreToolUse,
   isBypassGitCommand,
-  renderClaudeHooksConfig,
-} from '../../src/adapters/index.mjs';
+} from '../../src/guard/shared-gate.mjs';
+import {
+  handlePostTool,
+  handlePreTool,
+  handleStop,
+} from '../../src/guard/pf-guard.mjs';
 
 const WORKTREE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BIN_PATH = path.join(WORKTREE_ROOT, 'bin', 'pf.mjs');
@@ -548,21 +550,23 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
     await shutdownBrokerForHome(pfHome);
   });
 
-  test('RT-18: <10ms fastWorkspaceGate, Claude PreToolUse exit 2, OpenCode Ed25519 JWT tamper rejection, host setup/uninstall isolation, and ControlledMcpSubBackend port block + stderr drain', async () => {
-    const pfHome = makeTempDir('pf-s2-test-rt18-home-');
-    const repoDir = makeTempDir('pf-s2-test-rt18-repo-');
-    const unattachedDir = makeTempDir('pf-s2-test-rt18-unattached-');
-    const fakeUserHome = makeTempDir('pf-s2-test-rt18-hostcfg-');
+  test('RT-18: <10ms fastWorkspaceGate, host-neutral pf guard pre/post/stop, init-mcp/export-config zero-host-mutation, and ControlledMcpSubBackend port block + stderr drain', async () => {
+    const pfHome = makeTempDir('pf-w7-rt18-home-');
+    const repoDir = makeTempDir('pf-w7-rt18-repo-');
+    const unattachedDir = makeTempDir('pf-w7-rt18-unattached-');
+    const exportOutDir = makeTempDir('pf-w7-rt18-export-');
     initGitRepo(repoDir, { 'src/app.mjs': 'export const x = 1;\n' });
 
     // 18a. <10ms fastWorkspaceGate: attached-roots.json + SQLite fallback + unattached/uninstalled exit 0.
     const store = await openStore(pfHome);
+    let attachedWsId = null;
     try {
       const ws = attachWorkspaceRoot(store, {
         rootRealpath: fs.realpathSync(repoDir),
         gitCommonDirRealpath: fs.realpathSync(path.join(repoDir, '.git')),
         isGitRepo: true,
       });
+      attachedWsId = ws.workspaceId;
 
       // Warm up & measure attached-roots.json fast path (<10ms).
       fastWorkspaceGate(repoDir, { pfHome });
@@ -592,12 +596,18 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
       assert.equal(gateSqlite.workspaceId, ws.workspaceId);
       assert.equal(gateSqlite.source, 'sqlite');
       assert.equal(gateSqlite.exitCode, 0);
+
+      // Seed an active run so post-tool heartbeat and stop guard can be exercised.
+      const now = new Date().toISOString();
+      store.db
+        .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, session_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)')
+        .run('run_rt18_guard', ws.workspaceId, 'integrate-feature', 'integrate', 'in-place-audited', 'standard', 'standard', 'active', 'sess_rt18', now, now);
     } finally {
       closeStore(store, { checkpoint: true });
     }
 
-    // 18b. Claude PreToolUse exit 2 blocking --no-verify, $env:HUSKY=0, and coordinator write.
-    const cNoVerify = handlePreToolUse(
+    // 18b. Host-neutral handlePreTool exit 2 blocking --no-verify, $env:HUSKY=0, protected paths, and outside-lease write.
+    const cNoVerify = handlePreTool(
       { cwd: repoDir, tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m "skip"' } },
       { pfHome }
     );
@@ -605,7 +615,7 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
     assert.equal(cNoVerify.allow, false);
     assert.equal(cNoVerify.code, 'PF_E_BYPASS_BLOCKED');
 
-    const cHusky = handlePreToolUse(
+    const cHusky = handlePreTool(
       { cwd: repoDir, tool_name: 'PowerShell', tool_input: { command: '$env:HUSKY=0; git commit -m "skip"' } },
       { pfHome }
     );
@@ -613,7 +623,15 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
     assert.equal(cHusky.allow, false);
     assert.equal(cHusky.code, 'PF_E_BYPASS_BLOCKED');
 
-    const cCoordWrite = handlePreToolUse(
+    const cProtected = handlePreTool(
+      { cwd: repoDir, tool_name: 'Edit', tool_input: { file_path: path.join(repoDir, '.git', 'config') } },
+      { pfHome }
+    );
+    assert.equal(cProtected.exitCode, 2);
+    assert.equal(cProtected.allow, false);
+    assert.equal(cProtected.code, 'PF_E_PROTECTED_PATH_BLOCKED');
+
+    const cCoordWrite = handlePreTool(
       { cwd: repoDir, tool_name: 'Edit', tool_input: { file_path: path.join(repoDir, 'src/app.mjs') } },
       { pfHome, lease: { writableGlobs: [] } }
     );
@@ -621,63 +639,47 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
     assert.equal(cCoordWrite.allow, false);
     assert.equal(cCoordWrite.code, 'PF_E_WRITE_OUTSIDE_LEASE');
 
-    // 18c. Isolated `pf setup --all` and `pf uninstall-host --all` targeting temp config-root only.
-    const setupRes = JSON.parse(runPfCli(pfHome, ['setup', '--all', '--config-root', fakeUserHome, '--json']));
-    assert.equal(setupRes.ok, true);
-    assert.equal(setupRes.hosts.length, 4);
-    assert.ok(fs.existsSync(path.join(fakeUserHome, '.config', 'opencode', 'plugins', 'project-forge.mjs')));
-    assert.ok(fs.existsSync(path.join(fakeUserHome, '.claude', 'settings.json')));
-    assert.ok(fs.existsSync(path.join(fakeUserHome, '.codex', 'project-forge.json')));
-    assert.ok(fs.existsSync(path.join(fakeUserHome, '.cursor', 'mcp.json')));
+    // 18c. Host-neutral `pf init-mcp --print` (prints standard MCP + optional hooks JSON, never mutates host files) and `pf export-config`.
+    const initMcpOut = JSON.parse(runPfCli(pfHome, ['init-mcp', '--print']));
+    assert.equal(initMcpOut.mcpServers['project-forge'].command, 'pf');
+    assert.deepEqual(initMcpOut.mcpServers['project-forge'].args, ['mcp']);
+    assert.equal(initMcpOut.optionalCommandHooks.preTool.command, 'pf guard --event pre-tool');
+    assert.equal(initMcpOut.optionalCommandHooks.postTool.command, 'pf guard --event post-tool');
 
-    const uninstallRes = JSON.parse(runPfCli(pfHome, ['uninstall-host', '--all', '--config-root', fakeUserHome, '--json']));
-    assert.equal(uninstallRes.ok, true);
-    assert.equal(fs.existsSync(path.join(fakeUserHome, '.config', 'opencode', 'plugins', 'project-forge.mjs')), false);
-    assert.equal(fs.existsSync(path.join(fakeUserHome, '.claude', 'settings.json')), false);
-    assert.equal(fs.existsSync(path.join(fakeUserHome, '.codex', 'project-forge.json')), false);
+    const exportFile = path.join(exportOutDir, '.project-forge.json');
+    const exportRes = JSON.parse(runPfCli(pfHome, ['export-config', repoDir, '--out', exportFile, '--json']));
+    assert.equal(exportRes.ok, true);
+    assert.ok(fs.existsSync(exportFile));
+    const exportedCfg = JSON.parse(fs.readFileSync(exportFile, 'utf8'));
+    assert.equal(exportedCfg.schemaVersion, 1);
+    assert.ok(Array.isArray(exportedCfg.rules));
 
-    // 18d. OpenCode RAM Ed25519 JWT signing & tamper rejection + env stripping.
-    let registeredKey = null;
-    const plugin = createOpenCodePlugin({
-      pfHome,
-      brokerClient: { registerAdapterPublicKey: (k) => { registeredKey = k; } },
-    });
-    assert.ok(registeredKey && registeredKey.publicKeyPem.includes('BEGIN PUBLIC KEY'));
+    // 18d. Host-neutral post-tool heartbeat stamping & stop gate blocking incomplete integrate runs.
+    const postRes = await handlePostTool(
+      { cwd: repoDir, session_id: 'sess_rt18', tool_name: 'Read', tool_input: { file_path: path.join(repoDir, 'src/app.mjs') } },
+      { pfHome }
+    );
+    assert.equal(postRes.exitCode, 0);
+    assert.equal(postRes.emitted, true);
+    assert.equal(postRes.stamped, true);
+    assert.equal(postRes.fact.workspaceId, attachedWsId);
+    assert.equal(postRes.fact.type, 'observed:read');
 
-    const shellBefore = plugin.hooks['shell.create.before']({
-      cwd: repoDir,
-      sessionId: 'sess_rt18',
-      role: 'implementer',
-      env: { GH_TOKEN: 'secret1', GITHUB_TOKEN: 'secret2', GITLAB_TOKEN: 'secret3', PATH: process.env.PATH || '' },
-    });
-    assert.equal(shellBefore.env.GH_TOKEN, undefined);
-    assert.equal(shellBefore.env.GITHUB_TOKEN, undefined);
-    assert.equal(shellBefore.env.GITLAB_TOKEN, undefined);
-    assert.equal(shellBefore.env.GIT_CONFIG_COUNT, '1');
-    assert.ok(typeof shellBefore.env.PF_ROLE_JWT === 'string' && shellBefore.env.PF_ROLE_JWT.split('.').length === 3);
+    const stopBlocked = await handleStop(
+      { cwd: repoDir },
+      { pfHome, checklist: { lane: 'integrate', status: 'active', missingFacts: ['pf.verify.code_ok'], proofMissing: true } }
+    );
+    assert.equal(stopBlocked.exitCode, 2);
+    assert.equal(stopBlocked.allow, false);
+    assert.equal(stopBlocked.code, 'PF_E_INCOMPLETE_INTEGRATE_RUN');
+    assert.deepEqual(stopBlocked.missingFacts, ['pf.verify.code_ok', 'proof.json']);
 
-    // Valid JWT passes.
-    const jwtOk = plugin.hooks['tool.execute.before']({
-      cwd: repoDir,
-      tool: 'Read',
-      args: { file_path: 'src/app.mjs' },
-      roleJwt: shellBefore.env.PF_ROLE_JWT,
-    });
-    assert.equal(jwtOk.allow, true);
-
-    // Tampered payload JWT (role escalated to coordinator/admin) MUST be rejected!
-    const parts = shellBefore.env.PF_ROLE_JWT.split('.');
-    const forgedPayload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-    forgedPayload.role = 'admin';
-    const tamperedJwt = `${parts[0]}.${Buffer.from(JSON.stringify(forgedPayload), 'utf8').toString('base64url')}.${parts[2]}`;
-    const jwtRejected = plugin.hooks['tool.execute.before']({
-      cwd: repoDir,
-      tool: 'Read',
-      args: { file_path: 'src/app.mjs' },
-      roleJwt: tamperedJwt,
-    });
-    assert.equal(jwtRejected.allow, false);
-    assert.equal(jwtRejected.code, 'PF_E_INVALID_ROLE_JWT');
+    const stopAllowed = await handleStop(
+      { cwd: repoDir },
+      { pfHome, checklist: { lane: 'integrate', status: 'awaiting_human', missingFacts: ['pf.verify.code_ok'] } }
+    );
+    assert.equal(stopAllowed.exitCode, 0);
+    assert.equal(stopAllowed.allow, true);
 
     // 18e. Live ControlledMcpSubBackend: hard-blocks localhost:<pfPort>, 127.0.0.1:<pfPort>, [::1]:<pfPort> + drains stderr ring buffer!
     const mockServerPath = path.join(pfHome, 'mock-verify-mcp.mjs');
@@ -1170,7 +1172,7 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
     assert.equal(missingLine.code, 'PF_E_OUT_OF_SCOPE_MUST_FIX');
   });
 
-  test('Probe 7 (MF-7): hardened isBypassGitCommand (-ccore.hooksPath, --config-env, GIT_CONFIG_*, --namespace, subshells, -n false-positive fix) and opencode-plugin relative .git/pfHome blocks', async () => {
+  test('Probe 7 (MF-7): hardened isBypassGitCommand (-ccore.hooksPath, --config-env, GIT_CONFIG_*, --namespace, subshells, -n false-positive fix) and pf-guard relative .git/pfHome blocks', async () => {
     const blockedCmds = [
       'git -ccore.hooksPath=/dev/null commit -m "bypass"',
       'git --config-env=core.hooksPath=EV commit -m "bypass"',
@@ -1211,28 +1213,40 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
       closeStore(store, { checkpoint: true });
     }
 
-    const plugin = createOpenCodePlugin({ pfHome });
     for (const relTarget of ['.git/config', './.git/config', '.git/hooks/pre-commit', './.git/hooks/pre-commit']) {
-      const res = plugin.hooks['tool.execute.before']({
-        cwd: repoDir,
-        tool: 'Write',
-        args: { file_path: relTarget },
-        lease: { writableGlobs: ['**/*'] },
-      });
+      const res = handlePreTool(
+        { cwd: repoDir, tool_name: 'Write', tool_input: { file_path: relTarget } },
+        { pfHome, lease: { writableGlobs: ['**/*'] } }
+      );
       assert.equal(res.allow, false, `Must block relative write to ${relTarget}`);
-      assert.equal(res.code, 'PF_E_PROTECTED_PATH');
+      assert.equal(res.exitCode, 2);
+      assert.equal(res.code, 'PF_E_PROTECTED_PATH_BLOCKED');
     }
 
-    const shellPfHome = plugin.hooks['tool.execute.before']({
-      cwd: repoDir,
-      tool: 'Bash',
-      args: { command: `sqlite3 "${path.join(pfHome, 'kernel.sqlite')}" "DELETE FROM facts;"` },
-    });
+    const shellPfHome = handlePreTool(
+      { cwd: repoDir, tool_name: 'Bash', tool_input: { command: `sqlite3 "${path.join(pfHome, 'kernel.sqlite')}" "DELETE FROM facts;"` } },
+      { pfHome }
+    );
     assert.equal(shellPfHome.allow, false);
-    assert.equal(shellPfHome.code, 'PF_E_PF_HOME_WRITE_BLOCKED');
+    assert.equal(shellPfHome.exitCode, 2);
+    assert.equal(shellPfHome.code, 'PF_E_PROTECTED_PATH_BLOCKED');
+
+    // Positive non-regression: normal workspace write and safe shell command remain allowed.
+    const safeWrite = handlePreTool(
+      { cwd: repoDir, tool_name: 'Write', tool_input: { file_path: 'src/a.mjs' } },
+      { pfHome, lease: { writableGlobs: ['**/*'] } }
+    );
+    assert.equal(safeWrite.allow, true);
+    assert.equal(safeWrite.exitCode, 0);
+    const safeShell = handlePreTool(
+      { cwd: repoDir, tool_name: 'Bash', tool_input: { command: 'git status' } },
+      { pfHome }
+    );
+    assert.equal(safeShell.allow, true);
+    assert.equal(safeShell.exitCode, 0);
   });
 
-  test('Probe 8 (MF-8 + Should-Fix): live `pf hook claude PreToolUse` CLI exit 0/2, quoted nodePath in renderClaudeHooksConfig, local-driver fail-closed mergePR, and buildWorkpadMarker delimiter guard', async () => {
+  test('Probe 8 (MF-8 + Should-Fix): live pf guard --event pre-tool CLI exit 0/2, host-neutral pf init-mcp --print, local-driver fail-closed mergePR, and buildWorkpadMarker delimiter guard', async () => {
     const pfHome = makeTempDir('pf-s2fix-p8-home-');
     const repoDir = makeTempDir('pf-s2fix-p8-repo-');
     const unattachedDir = makeTempDir('pf-s2fix-p8-unattached-');
@@ -1246,9 +1260,9 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
         isGitRepo: true,
       });
 
-      // 8a. Live CLI `pf hook claude PreToolUse`: blocked bypass exits 2, safe command exits 0, unattached exits 0.
+      // 8a. Live CLI `pf guard --event pre-tool`: blocked bypass exits 2, safe command exits 0, unattached exits 0.
       const env = { ...process.env, PF_HOME: pfHome };
-      const blocked = spawnSync(process.execPath, [BIN_PATH, 'hook', 'claude', 'PreToolUse'], {
+      const blocked = spawnSync(process.execPath, [BIN_PATH, 'guard', '--event', 'pre-tool'], {
         input: JSON.stringify({ cwd: repoDir, tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m x' } }),
         env,
         encoding: 'utf8',
@@ -1257,7 +1271,7 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
       assert.equal(blocked.status, 2);
       assert.ok(blocked.stderr.includes('Blocked'));
 
-      const allowed = spawnSync(process.execPath, [BIN_PATH, 'hook', 'claude', 'PreToolUse'], {
+      const allowed = spawnSync(process.execPath, [BIN_PATH, 'guard', '--event', 'pre-tool'], {
         input: JSON.stringify({ cwd: repoDir, tool_name: 'Bash', tool_input: { command: 'git status' } }),
         env,
         encoding: 'utf8',
@@ -1265,7 +1279,7 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
       });
       assert.equal(allowed.status, 0);
 
-      const unattached = spawnSync(process.execPath, [BIN_PATH, 'hook', 'claude', 'PreToolUse'], {
+      const unattached = spawnSync(process.execPath, [BIN_PATH, 'guard', '--event', 'pre-tool'], {
         input: JSON.stringify({ cwd: unattachedDir, tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m x' } }),
         env,
         encoding: 'utf8',
@@ -1273,13 +1287,42 @@ describe('Slice 2 Red-Team Attack Suite (RT-15 through RT-18)', () => {
       });
       assert.equal(unattached.status, 0);
 
-      // 8b. renderClaudeHooksConfig quotes Windows nodePath with spaces.
-      const cfg = renderClaudeHooksConfig({
-        nodePath: 'C:\\Program Files\\nodejs\\node.exe',
-        pfBinPath: 'C:\\Users\\Test User\\bin\\pf.mjs',
+      // 8b. Host-neutral `pf init-mcp --print` emits standard MCP + pf guard hooks (zero host-specific names)
+      // and live `pf guard --event pre-tool` works with space-containing repo/PF_HOME paths.
+      const initMcp = spawnSync(process.execPath, [BIN_PATH, 'init-mcp', '--print'], {
+        env,
+        encoding: 'utf8',
+        timeout: 10_000,
       });
-      const preCmd = cfg.hooks.PreToolUse[0].hooks[0].command;
-      assert.ok(preCmd.startsWith('"C:\\Program Files\\nodejs\\node.exe" '), `Expected quoted nodePath, got: ${preCmd}`);
+      assert.equal(initMcp.status, 0);
+      const mcpCfg = JSON.parse(initMcp.stdout);
+      assert.equal(mcpCfg.mcpServers['project-forge'].command, 'pf');
+      assert.deepEqual(mcpCfg.mcpServers['project-forge'].args, ['mcp']);
+      assert.equal(mcpCfg.optionalCommandHooks.preTool.command, 'pf guard --event pre-tool');
+      assert.equal(mcpCfg.optionalCommandHooks.preTool.onFailure, 'block');
+      assert.equal(mcpCfg.optionalCommandHooks.postTool.command, 'pf guard --event post-tool');
+      assert.equal(mcpCfg.optionalCommandHooks.stop.command, 'pf guard --event stop');
+      assert.equal(mcpCfg.optionalCommandHooks.stop.onFailure, 'block');
+      const loweredOut = initMcp.stdout.toLowerCase();
+      for (const hostName of ['claude', 'opencode', 'codex', 'cursor']) {
+        assert.equal(loweredOut.includes(hostName), false, `init-mcp output must stay host-neutral (found ${hostName})`);
+      }
+
+      const spacedDir = path.join(makeTempDir('pf-s2fix-p8-space-'), 'repo with spaces');
+      fs.mkdirSync(spacedDir, { recursive: true });
+      initGitRepo(spacedDir, { 'src/a.mjs': 'export const a = 1;\n' });
+      attachWorkspaceRoot(store, {
+        rootRealpath: fs.realpathSync(spacedDir),
+        gitCommonDirRealpath: fs.realpathSync(path.join(spacedDir, '.git')),
+        isGitRepo: true,
+      });
+      const spacedBlocked = spawnSync(process.execPath, [BIN_PATH, 'guard', '--event', 'pre-tool'], {
+        input: JSON.stringify({ cwd: spacedDir, tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m x' } }),
+        env,
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      assert.equal(spacedBlocked.status, 2);
 
       // 8c. Should-Fix: local-driver mergePR fails closed when expectedHeadSha given & head_sha is null, and forbids re-merging already-merged PR.
       for (const taskStore of [createSqliteTaskStore(store), createMemoryTaskStore()]) {

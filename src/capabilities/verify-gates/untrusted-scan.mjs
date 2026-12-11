@@ -14,8 +14,7 @@ const BIDI_SET = new Set(BIDI_CODEPOINTS);
 export const BUILTIN_PROTECTED_GLOBS = Object.freeze([
   '.github/workflows/**', '.gitlab-ci.yml',
   'package-lock.json', '**/package-lock.json', 'pnpm-lock.yaml', '**/pnpm-lock.yaml', 'yarn.lock', '**/yarn.lock',
-  '.project-forge.json', 'AGENTS.md', '**/AGENTS.md', 'CLAUDE.md', '**/CLAUDE.md',
-  '.agents/**', '.claude/**', '.cursor/**', '.opencode/**',
+  '.project-forge.json', 'AGENTS.md', '**/AGENTS.md', '.agents/**',
 ]);
 
 export const LIFECYCLE_SCRIPT_KEYS = Object.freeze([

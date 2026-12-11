@@ -1,689 +1,314 @@
-// Zero-build Calm Workbench frontend: 15L XSS-safe h() DOM builder, #token= bootstrap,
-// authenticated fetch SSE stream, 1-Card Focus View, 4 trace noise-reduction rules,
-// Machine-Truth Approvals, 3-Tab Studio, Rule Trace + Find a way, WebAuthn L2, and generic slots.
+// Entry point for Zero-Build 6-View Chinese-First Workbench UI.
+// Exports { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse } for unit test compatibility.
 
-const TOKEN_STORAGE_KEY = 'pf_session_token';
+import { clearAndAppend, h } from './core/dom.js';
+import { tr } from './core/i18n.js';
+import { foldCompletedTurn, formatTraceLine, resolveMeta, shouldPierceCollapse } from './core/display.js';
+import { TOKEN_STORAGE_KEY, apiFetch, bootstrapAuthFromHash, getWebAuthnAssertionPayload, registerWebAuthnKey, startSseLoop } from './core/api.js';
+import { renderSidebar, renderTopbar, renderUrgentBanner } from './components/shell.js';
+import { renderDrawer, renderModal } from './components/drawer.js';
+import { renderFocusView } from './views/view-focus.js';
+import { renderPipelineView } from './views/view-pipeline.js';
+import { renderDryrunView } from './views/view-dryrun.js';
+import { renderStudioView } from './views/view-studio.js';
+import { renderApprovalsView } from './views/view-approvals.js';
+import { renderAuditView } from './views/view-audit.js';
 
-export function h(tag, props, ...children) {
-  const el = document.createElement(tag);
-  if (props) {
-    for (const [k, v] of Object.entries(props)) {
-      if (v == null || v === false) continue;
-      if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
-      else if (k === 'class') el.className = v;
-      else if (k === 'dataset') Object.assign(el.dataset, v);
-      else if (v === true) el.setAttribute(k, '');
-      else el.setAttribute(k, String(v));
-    }
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child == null || child === false) continue;
-    el.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(String(child)) : child);
-  }
-  return el;
-}
+export { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse };
 
-const I18N = {
-  en: {
-    focus: 'Focus', studio: 'Studio', inspector: 'Inspector',
-    draftLane: 'Draft Fast-Lane', integrateLane: 'Integrate Guarded',
-    noActiveRun: 'No active task yet. Start a run from your editor or CLI.',
-    waitingDecision: 'Needs your confirmation before continuing.',
-    runningSmooth: 'Work is progressing within guardrails.',
-    doneSummary: 'All required checks passed.',
-    approve: 'Approve', reject: 'Reject',
-    hardwareApprove: 'Approve with Hardware Key',
-    shortCodePlaceholder: 'Type short code (e.g. PF-XXXXXX)',
-    aiQuarantine: 'AI Claim (Unverified)',
-    machineTruth: 'Verified Machine Facts',
-    findWay: 'Find a way',
-    ruleTrace: 'Rule Trace',
-    registerKey: 'Register Hardware Key (WebAuthn)',
-    saveLoop: 'Save run as .loop.json',
-    signInPrompt: 'Session required. Run `pf ui` in your terminal to open a verified link.',
-  },
-  zh: {
-    focus: '专注视图', studio: '管理台', inspector: '规则追踪',
-    draftLane: '草稿快车道', integrateLane: '集成门禁车道',
-    noActiveRun: '当前没有进行中的任务。请在编辑器或命令行启动任务。',
-    waitingDecision: '需要你的确认才能继续。',
-    runningSmooth: '任务正在规则护栏内推进。',
-    doneSummary: '所有必需检查已通过。',
-    approve: '批准继续', reject: '拒绝',
-    hardwareApprove: '使用硬件密钥批准',
-    shortCodePlaceholder: '输入确认码（如 PF-XXXXXX）',
-    aiQuarantine: 'AI 声明（未经验证，已隔离）',
-    machineTruth: '内核已核实事实',
-    findWay: '找一条可行路径',
-    ruleTrace: '规则追踪',
-    registerKey: '注册硬件密钥 (WebAuthn)',
-    saveLoop: '保存为 .loop.json',
-    signInPrompt: '需要会话令牌。请在终端运行 `pf ui` 打开验证链接。',
-  },
-};
+const VALID_VIEWS = new Set(['focus', 'approvals', 'pipeline', 'studio', 'dryrun', 'audit']);
+const extractList = (d, k) => (Array.isArray(d?.[k]) ? d[k] : Array.isArray(d?.items) ? d.items : Array.isArray(d) ? d : []);
 
 const state = {
   token: typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem(TOKEN_STORAGE_KEY) || '') : '',
-  lang: 'en',
-  theme: 'auto',
-  view: 'focus',
-  studioTab: 'loops',
-  snapshot: null,
-  studioAssets: null,
-  ruleTrace: null,
-  planResult: null,
-  upstreamPreview: null,
-  statusError: '',
-  selectedRunId: null,
-  sseConnected: false,
-  autoScrollPinned: true,
+  lang: 'zh', theme: 'light', view: 'focus', pipelineTab: 'causal', studioTab: 'rules', auditTab: 'objects', auditZoom: 'summary',
+  selectedWorkspaceId: '', selectedRunId: '', sseConnected: false, autoScrollPinned: true, statusError: '', statusToast: '',
+  snapshot: null, studioAssets: null, rules: [], proposals: [], assets: [], causalData: null, auditData: null,
+  dryrunResult: null, planResult: null, upstreamPreview: null, drawerItem: null, drawerTab: 'rules', modal: null,
+  dryrunForm: { actionId: 'edit_impl', targetPath: 'src/billing/refund.js', changedFiles: 2, mockReadDocs: [], mockChecks: [] },
+  ruleDraft: { matchTarget: 'src/billing/*', kind: 'require_read', requirement: 'docs/TDD.md', scope: 'workspace', outcome: 'deny', title: '' },
+  importDraft: { kind: 'skill', title: '', path: '' },
+  mcpDraft: { kind: 'script', id: '', command: '' },
 };
 
-function t(key) {
-  return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
-}
+const api = (urlPath, opts = {}) => apiFetch(state, urlPath, opts, () => render());
+const readHashView = () => { const r = (window.location.hash || '').slice(1).split('?')[0].trim(); return VALID_VIEWS.has(r) ? r : 'focus'; };
+const wsQuery = () => {
+  const qs = [];
+  if (state.selectedWorkspaceId) qs.push(`workspaceId=${encodeURIComponent(state.selectedWorkspaceId)}`);
+  if (state.selectedRunId) qs.push(`runId=${encodeURIComponent(state.selectedRunId)}`);
+  return qs.length > 0 ? `?${qs.join('&')}` : '';
+};
+const setFeedback = (err = '', toast = '') => { state.statusError = err; state.statusToast = toast; render(); };
 
-function clearNode(node) {
-  while (node.firstChild) node.removeChild(node.firstChild);
-}
-
-function stripTechnicalPrefix(raw) {
-  let s = String(raw || '').trim();
-  const prefixes = ['mcp__', 'pf_verify_', 'pf.verify.', 'pf.git.', 'pf.workspace.', 'pf.review.', 'pf_', 'pf.'];
-  for (const p of prefixes) {
-    if (s.startsWith(p)) s = s.slice(p.length);
-  }
-  return s.replaceAll('_', ' ').replaceAll('.', ' ').trim() || 'step';
-}
-
-// Rule 1: Verb + Single Subject plain-language trace formatting.
-export function formatTraceLine(ev) {
-  const kind = String(ev?.kind || '');
-  const p = ev?.payload || {};
-  if (kind === 'capability_executed') {
-    const cap = stripTechnicalPrefix(p.capabilityId || p.nodeId);
-    const subj = p.nodeId ? stripTechnicalPrefix(p.nodeId) : cap;
-    const verb = p.verdict === 'failed' ? 'Failed' : 'Checked';
-    return { verb, text: `${verb} ${subj}`, failed: p.verdict === 'failed', approval: false };
-  }
-  if (kind === 'interrupt_created') {
-    return { verb: 'Paused', text: `Waiting approval for ${p.kind || 'gate'} (${p.shortCode || ''})`, failed: false, approval: true };
-  }
-  if (kind === 'interrupt_approved') {
-    return { verb: 'Confirmed', text: `Approved ${p.shortCode || 'request'}`, failed: false, approval: false };
-  }
-  if (kind === 'interrupt_denied') {
-    return { verb: 'Rejected', text: `Rejected ${p.shortCode || 'request'}`, failed: true, approval: false };
-  }
-  if (kind === 'run_created' || kind === 'run_promoted') {
-    return { verb: 'Started', text: `Started ${p.lane || 'draft'} task`, failed: false, approval: false };
-  }
-  const clean = stripTechnicalPrefix(kind);
-  return { verb: 'Updated', text: `Updated ${clean}`, failed: false, approval: false };
-}
-
-// Rule 4: Errors and pending approvals pierce through collapsed trace containers.
-export function shouldPierceCollapse(ev) {
-  const line = formatTraceLine(ev);
-  return line.failed || line.approval;
-}
-
-// Rule 3: Completed turn collapses to 1 sentence with <= 3 deduplicated verbs.
-export function foldCompletedTurn(events) {
-  if (!Array.isArray(events) || events.length === 0) return 'No activity yet.';
-  const verbs = [];
-  const seen = new Set();
-  for (const ev of events) {
-    const info = formatTraceLine(ev);
-    const key = info.verb.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      verbs.push(info.text);
-      if (verbs.length === 3) break;
-    }
-  }
-  return verbs.join(', ');
-}
-
-// Rule 2: Smart auto-scroll pauses when user scrolls upward.
-function attachSmartScroll(el) {
-  el.addEventListener('scroll', () => {
-    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    state.autoScrollPinned = dist < 24;
-  });
-  queueMicrotask(() => {
-    if (state.autoScrollPinned) el.scrollTop = el.scrollHeight;
-  });
-}
-
-async function apiFetch(urlPath, opts = {}) {
-  const headers = { ...(opts.headers || {}) };
-  if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(urlPath, {
-    method: opts.method || 'GET',
-    headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    credentials: 'omit',
-  });
-  const text = await res.text();
-  let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
-  if (res.status === 401) {
-    state.token = '';
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    render();
-  }
-  return { ok: res.ok, status: res.status, data };
-}
-
-function bufferToBase64Url(buf) {
-  const bytes = new Uint8Array(buf);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
-function base64UrlToUint8Array(str) {
-  const norm = String(str || '').replaceAll('-', '+').replaceAll('_', '/');
-  const pad = norm.length % 4 === 0 ? norm : norm + '='.repeat(4 - (norm.length % 4));
-  const bin = atob(pad);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-async function bootstrapAuthFromHash() {
-  const hash = window.location.hash || '';
-  if (!hash.startsWith('#token=')) return;
-  const rawToken = decodeURIComponent(hash.slice('#token='.length));
-  // Strip #token= immediately so it never stays in browser history or referrer.
-  window.history.replaceState(null, '', window.location.pathname + window.location.search);
-  if (!rawToken) return;
-  const res = await fetch('/api/auth/exchange', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: rawToken }),
-    credentials: 'omit',
-  });
-  if (res.ok) {
-    const data = await res.json();
-    if (data.sessionToken) {
-      state.token = data.sessionToken;
-      sessionStorage.setItem(TOKEN_STORAGE_KEY, state.token);
-      state.statusError = '';
-    }
-  } else {
-    state.statusError = 'Bootstrap link expired or already used. Run `pf ui` again.';
-  }
-}
-
-async function refreshState() {
+async function refreshCore() {
   if (!state.token) return;
   const qs = state.selectedRunId ? `?runId=${encodeURIComponent(state.selectedRunId)}` : '';
-  const res = await apiFetch(`/api/state${qs}`);
-  if (res.ok) {
-    state.snapshot = res.data;
-    if (res.data.activeRun) state.selectedRunId = res.data.activeRun.run_id;
+  const [stRes, propRes, rulesRes] = await Promise.all([api(`/api/state${qs}`), api('/api/proposals'), api(`/api/rules${wsQuery()}`)]);
+  if (stRes.ok) {
+    state.snapshot = stRes.data;
+    if (!state.selectedRunId && stRes.data.activeRun) state.selectedRunId = stRes.data.activeRun.run_id;
+    if (!state.selectedWorkspaceId) state.selectedWorkspaceId = stRes.data.activeRun?.workspace_id || stRes.data.workspaces?.[0]?.workspace_id || '';
   }
+  if (propRes.ok) state.proposals = extractList(propRes.data, 'proposals');
+  if (rulesRes.ok) state.rules = extractList(rulesRes.data, 'rules');
+  await refreshViewData(state.view);
   render();
 }
 
-async function refreshStudio() {
-  const res = await apiFetch('/api/studio/assets');
-  if (res.ok) state.studioAssets = res.data;
-  render();
-}
-
-async function refreshRuleTrace() {
-  const runId = state.snapshot?.activeRun?.run_id;
-  if (!runId) return;
-  const res = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/rule-trace`);
-  if (res.ok) state.ruleTrace = res.data;
-  render();
-}
-
-async function connectSse() {
+async function refreshViewData(view) {
   if (!state.token) return;
-  try {
-    const res = await fetch('/api/events', {
-      headers: { Authorization: `Bearer ${state.token}`, Accept: 'text/event-stream' },
-      credentials: 'omit',
-    });
-    if (!res.ok || !res.body) return;
-    state.sseConnected = true;
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let sep = buf.indexOf('\n\n');
-      while (sep !== -1) {
-        const block = buf.slice(0, sep);
-        buf = buf.slice(sep + 2);
-        if (block.includes('event: ') && !block.includes('event: connected')) {
-          refreshState();
-        }
-        sep = buf.indexOf('\n\n');
-      }
-    }
-  } catch {
-    state.sseConnected = false;
+  if (view === 'pipeline') {
+    const [cRes, sRes] = await Promise.all([api(`/api/causal${wsQuery()}`), api('/api/studio/assets')]);
+    if (cRes.ok) state.causalData = cRes.data;
+    if (sRes.ok) state.studioAssets = sRes.data;
+  } else if (view === 'studio') {
+    const wsQs = state.selectedWorkspaceId ? `?workspaceId=${encodeURIComponent(state.selectedWorkspaceId)}` : '';
+    const [sRes, aRes, rRes, pRes] = await Promise.all([api('/api/studio/assets'), api(`/api/assets${wsQs}`), api(`/api/rules${wsQuery()}`), api('/api/proposals')]);
+    if (sRes.ok) state.studioAssets = sRes.data;
+    if (aRes.ok) state.assets = extractList(aRes.data, 'assets');
+    if (rRes.ok) state.rules = extractList(rRes.data, 'rules');
+    if (pRes.ok) state.proposals = extractList(pRes.data, 'proposals');
+  } else if (view === 'audit' || view === 'approvals') {
+    const aRes = await api(`/api/audit${wsQuery()}`);
+    if (aRes.ok) state.auditData = aRes.data;
   }
 }
 
-async function registerWebAuthnKey() {
-  if (!window.PublicKeyCredential || !navigator.credentials) {
-    state.statusError = 'WebAuthn is not available in this browser.';
-    return render();
-  }
-  const optRes = await apiFetch('/api/auth/webauthn/register/options', { method: 'POST', body: { purpose: 'register' } });
-  if (!optRes.ok) { state.statusError = optRes.data.error || 'Failed to get options'; return render(); }
-  const { challengeId, options } = optRes.data;
-  try {
-    const cred = await navigator.credentials.create({
-      publicKey: {
-        ...options,
-        challenge: base64UrlToUint8Array(options.challenge),
-        user: { ...options.user, id: base64UrlToUint8Array(options.user.id) },
-      },
-    });
-    const spkiBuf = cred.response.getPublicKey();
-    const alg = cred.response.getPublicKeyAlgorithm();
-    const regRes = await apiFetch('/api/auth/webauthn/register', {
+const actions = {
+  navigate(view) {
+    if (!VALID_VIEWS.has(view)) return;
+    state.view = view;
+    if (window.location.hash !== `#${view}`) window.location.hash = `#${view}`;
+    refreshViewData(view).then(() => render());
+    render();
+  },
+  selectWorkspace(wsId) {
+    state.selectedWorkspaceId = wsId;
+    state.selectedRunId = (state.snapshot?.runs || []).find((r) => r.workspace_id === wsId)?.run_id || '';
+    refreshCore();
+  },
+  selectRun(runId, goFocus = false) {
+    state.selectedRunId = runId;
+    if (goFocus) { state.view = 'focus'; window.location.hash = '#focus'; }
+    refreshCore();
+  },
+  toggleTheme() { state.theme = state.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = state.theme; render(); },
+  toggleLang() { state.lang = state.lang === 'zh' ? 'en' : 'zh'; document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en'; render(); },
+  openModal(name) { state.modal = name; render(); },
+  closeModal() { state.modal = null; render(); },
+  openDrawer(item) { state.drawerItem = item; state.drawerTab = 'rules'; render(); },
+  closeDrawer() { state.drawerItem = null; render(); },
+  setDrawerTab(t) { state.drawerTab = t; render(); },
+  setPipelineTab(t) { state.pipelineTab = t; render(); },
+  setStudioTab(t) { state.studioTab = t; render(); },
+  setAuditTab(t) { state.auditTab = t; render(); },
+  setAuditZoom(z) { state.auditZoom = z; render(); },
+  clearUpstreamPreview() { state.upstreamPreview = null; render(); },
+  updateDryrunForm(p, r = true) { Object.assign(state.dryrunForm, p); if (r) render(); },
+  updateRuleDraft(p, r = true) { Object.assign(state.ruleDraft, p); if (r) render(); },
+  updateImportDraft(p, r = true) { Object.assign(state.importDraft, p); if (r) render(); },
+  updateMcpDraft(p, r = true) { Object.assign(state.mcpDraft, p); if (r) render(); },
+  openInDryrun(item) {
+    state.drawerItem = null;
+    state.dryrunForm.actionId = item.id || item.nodeId || 'edit_impl';
+    if (item.targetPath) state.dryrunForm.targetPath = item.targetPath;
+    actions.navigate('dryrun');
+  },
+  startSampleDryrun() {
+    state.dryrunForm = { actionId: 'edit_impl', targetPath: 'src/billing/refund.js', changedFiles: 3, mockReadDocs: [], mockChecks: [] };
+    actions.navigate('dryrun');
+    actions.runDryrun();
+  },
+  async copyText(text) {
+    try { await navigator.clipboard.writeText(text); setFeedback('', state.lang === 'zh' ? '已复制到剪贴板。' : 'Copied.'); }
+    catch { setFeedback(state.lang === 'zh' ? '浏览器限制自动复制，请手动全选复制。' : 'Copy blocked by browser.'); }
+  },
+  async runDryrun() {
+    const res = await api('/api/explain', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, runId: state.selectedRunId || undefined, ...state.dryrunForm } });
+    if (res.ok) { state.dryrunResult = res.data; setFeedback('', ''); }
+    else setFeedback(res.data.message || res.data.error || 'Explain failed');
+  },
+  async runFindWay() {
+    if (!state.selectedRunId) {
+      state.planResult = {
+        steps: [
+          { actor: 'ai', nodeId: 'orient_integrate', capabilityId: 'pf.git.snapshot' },
+          { actor: 'ai', nodeId: 'hygiene_and_secret_gate', capabilityId: 'pf.verify.hygiene_and_secrets' },
+          { actor: 'ai', nodeId: 'verify_code', capabilityId: 'pf.verify.run' },
+          { actor: 'human', action: state.lang === 'zh' ? '在审批箱核实机器事实并拍板' : 'Approve verified machine facts' },
+        ],
+      };
+      return render();
+    }
+    const res = await api(`/api/plan/${encodeURIComponent(state.selectedRunId)}`);
+    if (res.ok) { state.planResult = res.data; setFeedback('', ''); }
+    else setFeedback(res.data.message || res.data.error || 'Plan failed');
+  },
+  async createRule() {
+    const f = state.ruleDraft;
+    const res = await api('/api/rules', {
       method: 'POST',
       body: {
-        challengeId,
-        credentialId: cred.id,
-        publicKeyBase64: bufferToBase64Url(spkiBuf),
-        alg,
-        clientDataJSONB64: bufferToBase64Url(cred.response.clientDataJSON),
+        workspaceId: state.selectedWorkspaceId || undefined, runId: f.scope === 'run' ? state.selectedRunId : undefined,
+        kind: f.kind, target: f.matchTarget.trim(), requirement: f.requirement.trim(), scope: f.scope, outcome: f.outcome,
+        title: f.title.trim() || resolveMeta(f.kind, state.lang).title, description: f.title.trim() || `${f.matchTarget} -> ${f.requirement}`,
       },
     });
-    state.statusError = regRes.ok ? '' : (regRes.data.message || 'Registration failed');
-    await refreshState();
-  } catch (err) {
-    state.statusError = err.message || 'Hardware registration cancelled';
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Failed to save rule');
+    state.ruleDraft.title = '';
+    setFeedback('', state.lang === 'zh' ? '规则已生效。' : 'Rule saved.');
+    await refreshViewData('studio');
     render();
-  }
-}
-
-async function getWebAuthnAssertionPayload() {
-  const chgRes = await apiFetch('/api/auth/webauthn/assert/options', { method: 'POST', body: { purpose: 'assert' } });
-  if (!chgRes.ok) throw new Error(chgRes.data.error || 'Failed to request challenge');
-  const { challengeId, challenge, allowCredentials } = chgRes.data;
-  const assertion = await navigator.credentials.get({
-    publicKey: {
-      challenge: base64UrlToUint8Array(challenge),
-      rpId: 'localhost',
-      userVerification: 'required',
-      allowCredentials: (allowCredentials || []).map((c) => ({ type: 'public-key', id: base64UrlToUint8Array(c.id) })),
-    },
-  });
-  return {
-    challengeId,
-    credentialId: assertion.id,
-    authenticatorDataB64: bufferToBase64Url(assertion.response.authenticatorData),
-    clientDataJSONB64: bufferToBase64Url(assertion.response.clientDataJSON),
-    signatureB64: bufferToBase64Url(assertion.response.signature),
-  };
-}
-
-function renderTopbar() {
-  const bar = document.getElementById('topbar');
-  clearNode(bar);
-  const wsList = state.snapshot?.workspaces || [];
-  const activeRun = state.snapshot?.activeRun;
-  const activeWs = wsList.find((w) => w.workspace_id === activeRun?.workspace_id) || wsList[0];
-
-  const left = h('div', { class: 'topbar-group' },
-    h('span', { class: 'brand' }, 'project-forge'),
-    activeWs ? h('span', { class: 'pill' }, activeWs.name || activeWs.workspace_id) : null,
-    activeRun ? h('span', { class: activeRun.lane === 'integrate' ? 'pill pill-accent' : 'pill' },
-      activeRun.lane === 'integrate' ? t('integrateLane') : t('draftLane')
-    ) : null,
-    activeWs ? h('span', { class: 'pill' }, `L${activeWs.maturity_level ?? 1}${activeWs.mode === 'team' ? ' [Team Lock]' : ''}`) : null
-  );
-
-  const navBtn = (id, label, onOpen) => h('button', {
-    class: state.view === id ? 'btn btn-primary' : 'btn',
-    onClick: () => { state.view = id; if (onOpen) onOpen(); render(); },
-  }, label);
-
-  const right = h('div', { class: 'topbar-group' },
-    navBtn('focus', t('focus')),
-    navBtn('studio', t('studio'), refreshStudio),
-    navBtn('inspector', t('inspector'), refreshRuleTrace),
-    h('button', {
-      class: 'btn',
-      onClick: () => { state.lang = state.lang === 'en' ? 'zh' : 'en'; render(); },
-    }, state.lang === 'en' ? 'ZH' : 'EN'),
-    h('button', {
-      class: 'btn',
-      onClick: () => {
-        state.theme = state.theme === 'dark' ? 'light' : 'dark';
-        document.documentElement.dataset.theme = state.theme;
-      },
-    }, state.theme === 'dark' ? 'Light' : 'Dark')
-  );
-
-  bar.appendChild(left);
-  bar.appendChild(right);
-}
-
-function renderApprovalBlock(intr) {
-  const truth = intr.machineTruth || {};
-  const proofComp = truth.humanComprehension || {};
-  let codeInputVal = '';
-
-  const cells = [
-    h('div', { class: 'truth-cell' }, h('strong', null, 'Code: '), intr.shortCode),
-    h('div', { class: 'truth-cell' }, h('strong', null, 'Reason: '), intr.kind),
-  ];
-  if (truth.diffSummary) cells.push(h('div', { class: 'truth-cell' }, h('strong', null, 'Diff: '), String(truth.diffSummary)));
-  if (truth.testSummary) cells.push(h('div', { class: 'truth-cell' }, h('strong', null, 'Tests: '), String(truth.testSummary)));
-  if (proofComp.propertyPlain) cells.push(h('div', { class: 'truth-cell' }, h('strong', null, 'Guarantee: '), String(proofComp.propertyPlain)));
-  if (proofComp.harmIfBroken) cells.push(h('div', { class: 'truth-cell' }, h('strong', null, 'Risk: '), String(proofComp.harmIfBroken)));
-  if (truth.canItFailWitness) cells.push(h('div', { class: 'truth-cell' }, h('strong', null, 'Witness: '), String(truth.canItFailWitness)));
-
-  const resolve = async (approved, useHardware) => {
-    const body = { interruptId: intr.interruptId, approved, shortCode: codeInputVal.trim() };
-    if (useHardware) {
-      try { body.webauthn = await getWebAuthnAssertionPayload(); } catch (e) { state.statusError = e.message; return render(); }
-    }
-    const endpoint = `/api/runs/${encodeURIComponent(intr.runId)}/${approved ? 'approve' : 'reject'}`;
-    const res = await apiFetch(endpoint, { method: 'POST', body });
-    state.statusError = res.ok ? '' : (res.data.message || res.data.error || 'Action failed');
-    await refreshState();
-  };
-
-  const inputEl = h('input', {
-    type: 'text',
-    placeholder: t('shortCodePlaceholder'),
-    onInput: (e) => { codeInputVal = e.target.value; },
-  });
-
-  const hwRegistered = Boolean(state.snapshot?.hardwareStatus?.webauthnRegistered);
-  return h('div', { class: 'approval-box' },
-    h('div', null, h('strong', null, t('machineTruth'))),
-    h('div', { class: 'truth-grid' }, ...cells),
-    h('details', { class: 'quarantined-claim' },
-      h('summary', null, t('aiQuarantine')),
-      h('pre', null, JSON.stringify(intr.aiClaim || {}, null, 2))
-    ),
-    h('div', { class: 'btn-row' },
-      inputEl,
-      h('button', { class: 'btn btn-primary', onClick: () => resolve(true, false) }, t('approve')),
-      hwRegistered ? h('button', { class: 'btn btn-primary', onClick: () => resolve(true, true) }, t('hardwareApprove')) : null,
-      h('button', { class: 'btn btn-danger', onClick: () => resolve(false, false) }, t('reject'))
-    )
-  );
-}
-
-function renderFocusView() {
-  const focus = state.snapshot?.focus;
-  if (!focus) {
-    return h('div', { class: 'card' },
-      h('h1', { class: 'card-title' }, 'Ready'),
-      h('p', { class: 'muted' }, t('noActiveRun'))
-    );
-  }
-
-  const stageNames = [
-    { key: 'edit', label: 'Edit' },
-    { key: 'verify', label: 'Verify' },
-    { key: 'confirm', label: 'Confirm' },
-    { key: 'land', label: 'Land' },
-  ];
-  const pills = (focus.steps && focus.steps.length > 0 ? focus.steps : stageNames.map((s) => ({ nodeId: s.label, status: 'pending' }))).map((s) => {
-    const cls = s.status === 'done' ? 'pill pill-ok' : s.status === 'failed' ? 'pill pill-err' : 'pill';
-    return h('span', { class: cls }, stripTechnicalPrefix(s.nodeId));
-  });
-
-  const summaryLine = focus.pendingInterrupts.length > 0
-    ? t('waitingDecision')
-    : focus.status === 'completed'
-      ? t('doneSummary')
-      : t('runningSmooth');
-
-  const pierced = (focus.events || []).filter(shouldPierceCollapse);
-  const foldedText = foldCompletedTurn(focus.events || []);
-
-  const traceBox = h('div', { class: 'trace-box' },
-    ...(focus.events || []).map((ev) => {
-      const info = formatTraceLine(ev);
-      return h('div', { class: 'trace-item' },
-        h('span', { class: info.failed ? 'pill pill-err' : '' }, info.text),
-        h('details', null, h('summary', { class: 'muted' }, 'Details'), h('pre', null, JSON.stringify(ev.payload, null, 2)))
-      );
-    })
-  );
-  attachSmartScroll(traceBox);
-
-  const slotNodes = (focus.slots || []).map((slot) => renderSlotFrame(slot));
-
-  return h('div', { class: 'card' },
-    h('h1', { class: 'card-title' }, `${stripTechnicalPrefix(focus.workflowId)}`),
-    h('p', { class: 'muted' }, summaryLine),
-    h('div', { class: 'pills' }, ...pills),
-    ...pierced.map((ev) => h('div', { class: 'banner-warn' }, formatTraceLine(ev).text)),
-    ...focus.pendingInterrupts.map((intr) => renderApprovalBlock(intr)),
-    h('details', null,
-      h('summary', { class: 'muted' }, `Recent: ${foldedText}`),
-      traceBox
-    ),
-    ...slotNodes
-  );
-}
-
-// Generic plugin slot: fetches /api/blobs/:sha256 with Bearer auth and mounts via revoked Blob URL.
-function renderSlotFrame(slot) {
-  const container = h('div', { class: 'list-item' },
-    h('strong', null, slot.title || 'Attached Artifact')
-  );
-  const qs = slot.workspaceId ? `?workspaceId=${encodeURIComponent(slot.workspaceId)}` : '';
-  fetch(`/api/blobs/${encodeURIComponent(slot.blobSha256)}${qs}`, {
-    headers: { Authorization: `Bearer ${state.token}` },
-    credentials: 'omit',
-  }).then(async (res) => {
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    const frame = h('iframe', {
-      class: 'slot-frame',
-      sandbox: 'allow-scripts',
-      src: blobUrl,
-      onLoad: () => URL.revokeObjectURL(blobUrl),
-    });
-    container.appendChild(frame);
-  }).catch(() => {});
-  return container;
-}
-
-function renderStudioView() {
-  const assets = state.studioAssets || { skills: [], tools: [], mcpAllowlist: [], loops: [] };
-  const tabBtn = (id, label) => h('button', {
-    class: state.studioTab === id ? 'btn btn-primary' : 'btn',
-    onClick: () => { state.studioTab = id; render(); },
-  }, label);
-
-  const deleteAsset = async (kind, id) => {
-    const res = await apiFetch(`/api/studio/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  async toggleRule(r) {
+    const res = await api(`/api/rules/${encodeURIComponent(r.id)}`, { method: 'PATCH', body: { enabled: r.enabled === false } });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Update failed');
+    await refreshViewData('studio');
+    render();
+  },
+  async deleteRule(id) {
+    const res = await api(`/api/rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Delete failed');
+    await refreshViewData('studio');
+    render();
+  },
+  async approveProposal(id, scope) {
+    const res = await api(`/api/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: { scope, workspaceId: state.selectedWorkspaceId || undefined } });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Approve failed');
+    setFeedback('', state.lang === 'zh' ? '提案已批准启用。' : 'Proposal approved.');
+    await refreshCore();
+  },
+  async discardProposal(id) {
+    const res = await api(`/api/proposals/${encodeURIComponent(id)}/discard`, { method: 'POST', body: {} });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Discard failed');
+    await refreshCore();
+  },
+  async importAsset(payload) {
+    const res = await api('/api/assets/import', { method: 'POST', body: { ...payload, workspaceId: state.selectedWorkspaceId || undefined } });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Import failed');
+    Object.assign(state.importDraft, { title: '', path: '' });
+    Object.assign(state.mcpDraft, { id: '', command: '' });
+    setFeedback('', state.lang === 'zh' ? '已成功接入。' : 'Registered.');
+    await refreshViewData('studio');
+    render();
+  },
+  async probeAsset(id) {
+    const res = await api(`/api/assets/${encodeURIComponent(id)}/probe`, { method: 'POST', body: {} });
+    setFeedback(res.ok ? '' : (res.data.message || res.data.error || 'Probe failed'), res.ok ? (state.lang === 'zh' ? `连通检测通过：${id}` : `Probe OK: ${id}`) : '');
+    await refreshViewData('studio');
+    render();
+  },
+  async deleteAsset(kind, id) {
+    let res = await api(`/api/assets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res.status === 404) res = await api(`/api/studio/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (res.status === 409) {
-      state.statusError = `Blocked (409): referenced by ${(res.data.referencedBy || []).join(', ')}`;
-    } else if (!res.ok) {
-      state.statusError = res.data.message || res.data.error || 'Delete failed';
-    } else {
-      state.statusError = '';
-      await refreshStudio();
-      return;
+      const refs = (res.data.referencedBy || []).join(', ');
+      return setFeedback(state.lang === 'zh' ? `已阻止误删（409）：该项正被流程引用（${refs}）。` : `Blocked (409): referenced by ${refs}`);
     }
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Delete failed');
+    setFeedback('', state.lang === 'zh' ? '已安全删除。' : 'Deleted.');
+    await refreshViewData('studio');
     render();
-  };
-
-  let body;
-  if (state.studioTab === 'skills') {
-    body = h('div', null,
-      assets.skills.length === 0 ? h('p', { class: 'muted' }, 'No local skills discovered yet.') : null,
-      ...assets.skills.map((s) => h('div', { class: 'list-item' },
-        h('div', null,
-          h('strong', null, s.id), ' ',
-          h('span', { class: s.trustLevel === 'verified' ? 'pill pill-ok' : 'pill' }, s.trustLevel)
-        ),
-        h('div', { class: 'muted' }, s.path),
-        h('div', { class: 'btn-row' },
-          h('button', { class: 'btn btn-danger', onClick: () => deleteAsset('skill', s.id) }, 'Delete')
-        )
-      ))
-    );
-  } else if (state.studioTab === 'tools') {
-    let mcpId = '';
-    let mcpCmd = '';
-    body = h('div', null,
-      h('h3', null, 'Registered Capabilities'),
-      ...assets.tools.map((tool) => h('div', { class: 'list-item' },
-        h('strong', null, tool.id), ' ', h('span', { class: 'pill' }, tool.effect)
-      )),
-      h('h3', null, 'MCP Allowlist (Human Auth Required)'),
-      ...assets.mcpAllowlist.map((m) => h('div', { class: 'list-item' }, h('strong', null, m.id), ' ', h('span', { class: 'muted' }, m.command || ''))),
-      h('div', { class: 'btn-row' },
-        h('input', { type: 'text', placeholder: 'MCP server id', onInput: (e) => { mcpId = e.target.value; } }),
-        h('input', { type: 'text', placeholder: 'Command', onInput: (e) => { mcpCmd = e.target.value; } }),
-        h('button', {
-          class: 'btn btn-primary',
-          onClick: async () => {
-            const res = await apiFetch('/api/mcp/allowlist', { method: 'POST', body: { id: mcpId, command: mcpCmd } });
-            state.statusError = res.ok ? '' : (res.data.message || 'Human Auth required');
-            await refreshStudio();
-          },
-        }, 'Allow')
-      )
-    );
-  } else {
-    body = h('div', null,
-      ...assets.loops.map((loop) => {
-        const nodes = Object.entries(loop.spec?.nodes || {}).filter(([, n]) => n);
-        const upstreamBanner = loop.upstreamChanged ? h('div', { class: 'banner-warn' },
-          'Upstream default changed. ',
-          h('button', { class: 'btn', onClick: async () => { await apiFetch(`/api/studio/templates/${encodeURIComponent(loop.id)}/upstream`, { method: 'POST', body: { action: 'keep_mine' } }); await refreshStudio(); } }, 'Keep mine'),
-          ' ',
-          h('button', { class: 'btn', onClick: async () => { await apiFetch(`/api/studio/templates/${encodeURIComponent(loop.id)}/upstream`, { method: 'POST', body: { action: 'reset_factory' } }); await refreshStudio(); } }, 'Reset to factory'),
-          ' ',
-          h('button', { class: 'btn', onClick: async () => {
-            const res = await apiFetch(`/api/studio/templates/${encodeURIComponent(loop.id)}/upstream`, { method: 'POST', body: { action: 'inspect' } });
-            if (res.ok) { state.upstreamPreview = { id: loop.id, ...res.data }; render(); }
-          } }, 'View side-by-side')
-        ) : null;
-
-        return h('div', { class: 'list-item' },
-          h('div', null, h('strong', null, loop.id), ' ', h('span', { class: 'pill' }, loop.source)),
-          upstreamBanner,
-          ...nodes.map(([nid, node]) => h('div', { class: 'muted' },
-            `${nid} -> ${node.capabilityId}`,
-            node.rejectTo ? h('span', { class: 'pill' }, ` rejectTo: ${node.rejectTo}`) : null
-          )),
-          h('div', { class: 'btn-row' },
-            h('button', {
-              class: 'btn',
-              onClick: async () => {
-                const res = await apiFetch(`/api/studio/loops/${encodeURIComponent(loop.id)}`, {
-                  method: 'PUT',
-                  body: { saveAsLoop: true, spec: loop.spec },
-                });
-                state.statusError = res.ok ? '' : (res.data.message || 'Save failed');
-                await refreshStudio();
-              },
-            }, t('saveLoop')),
-            h('button', { class: 'btn btn-danger', onClick: () => deleteAsset('loop', loop.id) }, 'Delete')
-          )
-        );
-      }),
-      state.upstreamPreview ? h('div', { class: 'pre-pair' },
-        h('div', null, h('strong', null, 'Factory Default'), h('pre', null, state.upstreamPreview.factoryText)),
-        h('div', null, h('strong', null, 'Your Override'), h('pre', null, state.upstreamPreview.userText))
-      ) : null
-    );
-  }
-
-  return h('div', { class: 'card' },
-    h('div', { class: 'tabs' },
-      tabBtn('skills', 'Skills'),
-      tabBtn('tools', 'Tools & MCP'),
-      tabBtn('loops', 'Loops')
-    ),
-    body
-  );
-}
-
-function renderInspectorView() {
-  const runId = state.snapshot?.activeRun?.run_id;
-  const rt = state.ruleTrace;
-  const plan = state.planResult;
-
-  return h('div', { class: 'card' },
-    h('h2', { class: 'card-title' }, t('ruleTrace')),
-    h('div', { class: 'btn-row' },
-      runId ? h('button', {
-        class: 'btn btn-primary',
-        onClick: async () => {
-          const res = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/plan`, { method: 'POST', body: {} });
-          if (res.ok) state.planResult = res.data;
-          render();
-        },
-      }, t('findWay')) : null,
-      h('button', { class: 'btn', onClick: registerWebAuthnKey }, t('registerKey'))
-    ),
-    rt && rt.driftWarnings && rt.driftWarnings.length > 0
-      ? h('div', { class: 'banner-warn' }, rt.driftWarnings.join('; '))
-      : null,
-    rt ? h('div', null,
-      ...(rt.invariants || []).map((inv) => h('div', { class: 'list-item' },
-        h('strong', null, inv.id), ' ',
-        h('span', { class: inv.status === 'passed' ? 'pill pill-ok' : 'pill pill-warn' }, inv.status), ' ',
-        h('span', { class: 'pill' }, inv.provenance),
-        h('div', { class: 'muted' }, `${inv.factType} via ${inv.capabilityId}`)
-      ))
-    ) : h('p', { class: 'muted' }, 'No run selected.'),
-    plan ? h('div', { class: 'list-item' },
-      h('strong', null, 'Shortest Compliant Path'),
-      ...(plan.steps || []).map((step) => h('div', { class: 'muted' },
-        `[${step.actor}] ${step.action || `${step.nodeId} (${step.capabilityId})`}`
-      ))
-    ) : null
-  );
-}
+  },
+  async allowMcp(id, command) {
+    const res = await api('/api/mcp/allowlist', { method: 'POST', body: { id, command } });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Human auth required');
+    setFeedback('', state.lang === 'zh' ? '已加入人工信任白名单。' : 'Added to allowlist.');
+    await refreshViewData('studio');
+    render();
+  },
+  async patchLoopNode(loopId, nodeId, patchObj) {
+    const res = await api(`/api/overrides/${encodeURIComponent(loopId)}`, { method: 'POST', body: { patch: { nodes: { [nodeId]: patchObj } } } });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Override rejected');
+    setFeedback('', state.lang === 'zh' ? '流程配置已更新。' : 'Loop updated.');
+    await refreshViewData('studio');
+    render();
+  },
+  async saveLoop(loopId, spec) {
+    const res = await api(`/api/studio/loops/${encodeURIComponent(loopId)}`, { method: 'PUT', body: { saveAsLoop: true, spec } });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Save failed');
+    setFeedback('', state.lang === 'zh' ? '已保存为 .loop.json。' : 'Saved .loop.json.');
+    await refreshViewData('studio');
+    render();
+  },
+  async upstreamAction(loopId, action) {
+    const res = await api(`/api/studio/templates/${encodeURIComponent(loopId)}/upstream`, { method: 'POST', body: { action } });
+    if (res.ok && action === 'inspect') { state.upstreamPreview = { id: loopId, ...res.data }; return render(); }
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Action failed');
+    state.upstreamPreview = null;
+    await refreshViewData('studio');
+    render();
+  },
+  async resolveInterrupt(intr, approved, opts = {}) {
+    const body = { interruptId: intr.interruptId, approved, reason: opts.reason || '' };
+    if (opts.shortCode) body.shortCode = opts.shortCode.trim();
+    if (opts.ssh) body.ssh = opts.ssh;
+    if (opts.useWebAuthn) { try { body.webauthn = await getWebAuthnAssertionPayload(api); } catch (e) { return setFeedback(e.message); } }
+    const res = await api(`/api/runs/${encodeURIComponent(intr.runId)}/${approved ? 'approve' : 'reject'}`, { method: 'POST', body });
+    if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Approval failed');
+    setFeedback('', approved ? (state.lang === 'zh' ? '已批准并恢复推进。' : 'Approved.') : (state.lang === 'zh' ? '已拒绝并记录。' : 'Rejected.'));
+    await refreshCore();
+  },
+  async registerHardwareKey() {
+    const res = await registerWebAuthnKey(state, api);
+    if (!res.ok) return setFeedback(res.error);
+    setFeedback('', state.lang === 'zh' ? '硬件密钥注册成功。' : 'Hardware key registered.');
+    await refreshCore();
+  },
+  async requestSshChallenge(action, targetId) {
+    const res = await api('/api/auth/ssh/challenge', { method: 'POST', body: { action, targetId } });
+    if (!res.ok) { setFeedback(res.data.message || res.data.error || 'SSH challenge failed'); return null; }
+    return res.data;
+  },
+  async inspectWhy(runId, factType) {
+    const res = await api(`/api/why?runId=${encodeURIComponent(runId || '')}&factType=${encodeURIComponent(factType || '')}`);
+    const data = res.ok ? res.data : { factType, note: res.data?.message || 'No provenance found' };
+    actions.openDrawer({ id: factType, status: data.verdict || 'verified', facts: Array.isArray(data.facts) ? data.facts : (data.fact ? [data.fact] : []), outputs: [factType], raw: data });
+  },
+};
 
 function render() {
-  renderTopbar();
+  renderSidebar(state, actions);
+  renderTopbar(state, actions);
+  renderUrgentBanner(state, actions);
+  renderDrawer(state, actions);
+  renderModal(state, actions);
   const main = document.getElementById('main');
-  clearNode(main);
+  if (!main) return;
   if (!state.token) {
-    main.appendChild(h('div', { class: 'card' },
-      h('h1', { class: 'card-title' }, 'project-forge Workbench'),
-      h('p', { class: 'muted' }, t('signInPrompt')),
-      state.statusError ? h('div', { class: 'banner-err' }, state.statusError) : null
+    return clearAndAppend(main, h('div', { class: 'card stack' },
+      h('h1', { class: 'page-title' }, tr(state.lang, 'signInTitle')),
+      h('p', { class: 'muted' }, tr(state.lang, 'signInDesc')),
+      state.statusError ? h('div', { class: 'banner banner-bad' }, state.statusError) : null
     ));
-    return;
   }
-  if (state.statusError) {
-    main.appendChild(h('div', { class: 'banner-err' }, state.statusError));
-  }
-  if (state.view === 'studio') main.appendChild(renderStudioView());
-  else if (state.view === 'inspector') main.appendChild(renderInspectorView());
-  else main.appendChild(renderFocusView());
+  const notices = [
+    state.statusError ? h('div', { class: 'banner banner-bad' }, h('span', null, state.statusError), h('button', { class: 'btn btn-sm', onClick: () => setFeedback('', '') }, '×')) : null,
+    state.statusToast ? h('div', { class: 'banner banner-good' }, h('span', null, state.statusToast), h('button', { class: 'btn btn-sm', onClick: () => setFeedback('', '') }, '×')) : null,
+  ].filter(Boolean);
+
+  const viewNode = state.view === 'pipeline' ? renderPipelineView(state, actions)
+    : state.view === 'dryrun' ? renderDryrunView(state, actions)
+      : state.view === 'studio' ? renderStudioView(state, actions)
+        : state.view === 'approvals' ? renderApprovalsView(state, actions)
+          : state.view === 'audit' ? renderAuditView(state, actions)
+            : renderFocusView(state, actions);
+  clearAndAppend(main, ...notices, viewNode);
 }
 
 async function init() {
-  await bootstrapAuthFromHash();
+  await bootstrapAuthFromHash(state);
+  state.view = readHashView();
+  window.addEventListener('hashchange', () => {
+    const next = readHashView();
+    if (next !== state.view) { state.view = next; refreshViewData(next).then(() => render()); render(); }
+  });
   render();
   if (state.token) {
-    await refreshState();
-    connectSse();
+    await refreshCore();
+    startSseLoop(state, { onEvent: () => refreshCore(), onStatusChange: () => renderTopbar(state, actions) });
   }
 }
 
-if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-  init();
-}
+if (typeof window !== 'undefined' && typeof document !== 'undefined') init();

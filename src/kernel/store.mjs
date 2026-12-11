@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS runs (
   hypothesis_reset_used INTEGER NOT NULL DEFAULT 0 CHECK (hypothesis_reset_used IN (0, 1)),
   active_hypothesis TEXT,
   graph_override_json TEXT NOT NULL DEFAULT '{}',
+  session_key TEXT,
+  last_post_hook_at TEXT,
+  frozen_snapshot_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -138,11 +141,58 @@ CREATE TABLE IF NOT EXISTS signals (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS rules (
+  rule_id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL CHECK (scope IN ('global', 'workspace', 'run')),
+  workspace_id TEXT,
+  run_id TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('require_read', 'require_check', 'require_skill', 'forbid_target', 'require_approval', 'warn_only', 'bounded_loop')),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '*',
+  requirement TEXT NOT NULL DEFAULT '',
+  outcome TEXT NOT NULL DEFAULT 'deny' CHECK (outcome IN ('deny', 'warn', 'require_approval')),
+  source_quote TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  origin TEXT NOT NULL DEFAULT 'local',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS explicit_assets (
+  asset_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('skill', 'mcp', 'script', 'doc')),
+  scope TEXT NOT NULL DEFAULT 'workspace' CHECK (scope IN ('global', 'workspace', 'run')),
+  workspace_id TEXT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS draft_proposals (
+  proposal_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('rule', 'asset', 'team_config')),
+  scope TEXT NOT NULL DEFAULT 'workspace' CHECK (scope IN ('global', 'workspace', 'run')),
+  workspace_id TEXT,
+  run_id TEXT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  source_quote TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved', 'discarded')),
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_workspace_roots_git ON workspace_roots(git_common_dir_realpath);
 CREATE INDEX IF NOT EXISTS idx_runs_workspace_status ON runs(workspace_id, status);
 CREATE INDEX IF NOT EXISTS idx_run_events_run_seq ON run_events(run_id, seq);
 CREATE INDEX IF NOT EXISTS idx_facts_run_type ON facts(run_id, type, lane);
 CREATE INDEX IF NOT EXISTS idx_interrupts_pending ON interrupts(run_id, status, dedup_key);
+CREATE INDEX IF NOT EXISTS idx_rules_scope_ws ON rules(scope, workspace_id, enabled);
+CREATE INDEX IF NOT EXISTS idx_assets_ws ON explicit_assets(workspace_id, kind);
+CREATE INDEX IF NOT EXISTS idx_proposals_status ON draft_proposals(status, workspace_id);
 `;
 
 const BACKOFF_SCHEDULE_MS = [25, 50, 100, 200];
@@ -251,6 +301,14 @@ export async function openDbWithBackoff(dbPath, opts = {}) {
   throw lastErr ?? new Error('Failed to open SQLite database');
 }
 
+function migrateStoreSchema(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(runs)').all().map((r) => String(r.name)));
+  if (!cols.has('session_key')) db.exec('ALTER TABLE runs ADD COLUMN session_key TEXT');
+  if (!cols.has('last_post_hook_at')) db.exec('ALTER TABLE runs ADD COLUMN last_post_hook_at TEXT');
+  if (!cols.has('frozen_snapshot_json')) db.exec("ALTER TABLE runs ADD COLUMN frozen_snapshot_json TEXT NOT NULL DEFAULT '{}'");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_runs_workspace_session ON runs(workspace_id, session_key, status)');
+}
+
 export async function openStore(pfHome) {
   const resolvedHome = pfHome ? path.resolve(pfHome) : resolvePfHome();
   fs.mkdirSync(resolvedHome, { recursive: true });
@@ -264,6 +322,7 @@ export async function openStore(pfHome) {
   };
   withImmediateTx(store, () => {
     db.exec(SCHEMA_SQL);
+    migrateStoreSchema(db);
   });
   return store;
 }

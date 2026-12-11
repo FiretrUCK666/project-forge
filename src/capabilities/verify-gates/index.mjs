@@ -61,7 +61,7 @@ const NON_TEST_DOC_GLOBS = Object.freeze(['**/*.md', '**/*.txt', '**/.gitkeep'])
 
 export const DEFAULT_PROTECTED_PATHS = Object.freeze([
   '.github/workflows/**', '.gitlab-ci.yml', '.project-forge.json',
-  'AGENTS.md', '**/AGENTS.md', 'CLAUDE.md', '**/CLAUDE.md',
+  'AGENTS.md', '**/AGENTS.md', '.agents/**',
 ]);
 
 export const DEFAULT_SKILL_ROOTS = Object.freeze(['.agents/skills/**']);

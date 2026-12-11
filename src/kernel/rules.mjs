@@ -1,0 +1,308 @@
+// 7-Primitive Zero-Regex Plain-Language Deterministic Rule Engine,
+// Monotonic Safety Union (Global U Team-Shared U Workspace-Local U Run),
+// Explicit Asset Registry, Draft Proposals, and Shadow Dry-Run Evaluator.
+
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
+
+export const RULE_KINDS = Object.freeze(['require_read', 'require_check', 'require_skill', 'forbid_target', 'require_approval', 'warn_only', 'bounded_loop']);
+export const RULE_OUTCOMES = Object.freeze(['deny', 'warn', 'require_approval']);
+export const RULE_SCOPES = Object.freeze(['global', 'workspace', 'run']);
+export const ASSET_KINDS = Object.freeze(['skill', 'mcp', 'script', 'doc']);
+export const PROPOSAL_KINDS = Object.freeze(['rule', 'asset', 'team_config']);
+
+const KIND_SET = new Set(RULE_KINDS);
+const OUTCOME_SET = new Set(RULE_OUTCOMES);
+const SCOPE_SET = new Set(RULE_SCOPES);
+const ASSET_SET = new Set(ASSET_KINDS);
+const PROPOSAL_SET = new Set(PROPOSAL_KINDS);
+const VERDICT_RANK = Object.freeze({ allow: 0, warn: 1, require_approval: 2, deny: 3 });
+const SCOPE_RANK = Object.freeze({ global: 0, team: 1, workspace: 2, run: 3 });
+
+const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const makeErr = (code, msg) => { const e = new Error(msg); e.code = code; return e; };
+const toPosix = (p) => String(p ?? '').replaceAll('\\', '/');
+
+export function matchesTargetPattern(targetValue, pattern) {
+  const pat = toPosix(String(pattern ?? '').trim());
+  const val = toPosix(String(targetValue ?? '').trim());
+  if (!pat) return false;
+  if (pat === '*' || pat === '**' || pat === '**/*') return true;
+  if (!val) return false;
+  let cleanVal = val; while (cleanVal.startsWith('./')) cleanVal = cleanVal.slice(2);
+  let cleanPat = pat; while (cleanPat.startsWith('./')) cleanPat = cleanPat.slice(2);
+  if (cleanVal === cleanPat || cleanVal.toLowerCase() === cleanPat.toLowerCase()) return true;
+  if (path.posix.matchesGlob(cleanVal, cleanPat) || (cleanPat.endsWith('/') && cleanVal.startsWith(cleanPat))) return true;
+  return !cleanPat.includes('*') && !cleanPat.includes('?') && cleanVal.startsWith(`${cleanPat}/`);
+}
+
+function hydrateRule(row) {
+  if (!row) return null;
+  return {
+    id: row.rule_id, ruleId: row.rule_id, scope: row.scope, workspaceId: row.workspace_id ?? null, runId: row.run_id ?? null,
+    kind: row.kind, title: row.title, description: row.description ?? '', target: row.target ?? '*', requirement: row.requirement ?? '',
+    outcome: row.outcome, sourceQuote: row.source_quote ?? '', enabled: Number(row.enabled) === 1, origin: row.origin ?? 'local', createdAt: row.created_at,
+  };
+}
+
+function hydrateAsset(row) {
+  if (!row) return null;
+  let metadata = {};
+  try { metadata = JSON.parse(row.metadata_json || '{}') || {}; } catch {}
+  return {
+    id: row.asset_id, assetId: row.asset_id, kind: row.kind, scope: row.scope, workspaceId: row.workspace_id ?? null,
+    title: row.title, description: row.description ?? '', target: row.target, metadata, createdAt: row.created_at,
+  };
+}
+
+function hydrateProposal(row) {
+  if (!row) return null;
+  let payload = {};
+  try { payload = JSON.parse(row.payload_json || '{}') || {}; } catch {}
+  return {
+    id: row.proposal_id, proposalId: row.proposal_id, kind: row.kind, scope: row.scope, workspaceId: row.workspace_id ?? null,
+    runId: row.run_id ?? null, title: row.title, description: row.description ?? '', payload, sourceQuote: row.source_quote ?? '',
+    status: row.status, createdAt: row.created_at, resolvedAt: row.resolved_at ?? null,
+  };
+}
+
+export function createRule(store, input) {
+  if (!isPlainObj(input)) throw makeErr('PF_E_INVALID_RULE', 'Rule input must be an object');
+  const kind = String(input.kind ?? '').trim();
+  const scope = String(input.scope ?? 'workspace').trim();
+  const defOut = kind === 'warn_only' ? 'warn' : (kind === 'require_approval' || kind === 'bounded_loop' ? 'require_approval' : 'deny');
+  const outcome = String(input.outcome ?? defOut).trim();
+  const title = String(input.title ?? '').trim();
+  if (!KIND_SET.has(kind)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule kind: ${kind}`);
+  if (!SCOPE_SET.has(scope)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule scope: ${scope}`);
+  if (!OUTCOME_SET.has(outcome)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule outcome: ${outcome}`);
+  if (!title) throw makeErr('PF_E_INVALID_RULE', 'Rule title is required');
+  const effOutcome = kind === 'forbid_target' ? 'deny' : (kind === 'warn_only' ? 'warn' : outcome);
+  const ruleId = typeof input.ruleId === 'string' && input.ruleId.trim() ? input.ruleId.trim() : `rule_${crypto.randomBytes(8).toString('hex')}`;
+  const createdAt = new Date().toISOString();
+  const workspaceId = scope === 'global' ? null : (input.workspaceId ?? null);
+  const runId = scope === 'run' ? (input.runId ?? null) : null;
+  const target = String(input.target ?? input.matchTarget ?? '*');
+  withImmediateTx(store, () => {
+    store.db.prepare('INSERT INTO rules(rule_id, scope, workspace_id, run_id, kind, title, description, target, requirement, outcome, source_quote, enabled, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(ruleId, scope, workspaceId, runId, kind, title, String(input.description ?? ''), target, String(input.requirement ?? ''), effOutcome, String(input.sourceQuote ?? ''), input.enabled === false ? 0 : 1, input.origin === 'team' ? 'team' : 'local', createdAt);
+  });
+  return hydrateRule(normalizeRow(store.db.prepare('SELECT * FROM rules WHERE rule_id = ?').get(ruleId)));
+}
+
+export function listRules(store, filter = {}) {
+  return store.db.prepare('SELECT * FROM rules ORDER BY created_at ASC').all().map((r) => hydrateRule(normalizeRow(r))).filter((r) => {
+    if (!r) return false;
+    if (filter.enabledOnly && !r.enabled) return false;
+    if (filter.scope && r.scope !== filter.scope) return false;
+    if (filter.workspaceId && ((r.scope === 'workspace' && r.workspaceId !== filter.workspaceId) || (r.scope === 'run' && r.workspaceId && r.workspaceId !== filter.workspaceId))) return false;
+    if (filter.runId && r.scope === 'run' && r.runId !== filter.runId) return false;
+    return true;
+  });
+}
+
+export const getRule = (store, ruleId) => hydrateRule(normalizeRow(store.db.prepare('SELECT * FROM rules WHERE rule_id = ?').get(ruleId)));
+
+export function updateRule(store, ruleId, patch = {}) {
+  const cur = getRule(store, ruleId);
+  if (!cur) throw makeErr('PF_E_RULE_NOT_FOUND', `Rule not found: ${ruleId}`);
+  let nextOut = patch.outcome !== undefined ? String(patch.outcome) : cur.outcome;
+  if (!OUTCOME_SET.has(nextOut)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule outcome: ${nextOut}`);
+  if (cur.kind === 'forbid_target') nextOut = 'deny';
+  const nextTarget = patch.target !== undefined ? String(patch.target) : (patch.matchTarget !== undefined ? String(patch.matchTarget) : cur.target);
+  withImmediateTx(store, () => {
+    store.db.prepare('UPDATE rules SET title = ?, description = ?, target = ?, requirement = ?, outcome = ?, source_quote = ?, enabled = ? WHERE rule_id = ?')
+      .run(typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim() : cur.title, patch.description !== undefined ? String(patch.description) : cur.description, nextTarget, patch.requirement !== undefined ? String(patch.requirement) : cur.requirement, nextOut, patch.sourceQuote !== undefined ? String(patch.sourceQuote) : cur.sourceQuote, patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : (cur.enabled ? 1 : 0), ruleId);
+  });
+  return getRule(store, ruleId);
+}
+
+export const deleteRule = (store, ruleId) => withImmediateTx(store, () => Number(store.db.prepare('DELETE FROM rules WHERE rule_id = ?').run(ruleId).changes) > 0);
+
+// Monotonic safety union: Global U Approved-Team-Shared U Workspace-Local U Run.
+export function resolveEffectiveRules(store, { workspaceId = null, runId = null, frozenSnapshot = null } = {}) {
+  const pool = Array.isArray(frozenSnapshot?.rules) && frozenSnapshot.rules.length > 0
+    ? frozenSnapshot.rules.filter((r) => r && r.enabled !== false)
+    : (store?.db ? listRules(store, { workspaceId, runId, enabledOnly: true }) : []);
+  const rankOf = (r) => (r.scope === 'global' ? SCOPE_RANK.global : r.scope === 'workspace' && r.origin === 'team' ? SCOPE_RANK.team : r.scope === 'workspace' ? SCOPE_RANK.workspace : SCOPE_RANK.run);
+  const byKey = new Map();
+  for (const r of [...pool].sort((a, b) => rankOf(a) - rankOf(b))) {
+    const key = `${r.kind}::${toPosix(r.target).toLowerCase()}::${String(r.requirement).toLowerCase()}`;
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key, r); continue; }
+    const prevHard = prev.outcome === 'deny' || prev.kind === 'forbid_target';
+    const nextRank = VERDICT_RANK[r.outcome] ?? 0;
+    const prevRank = VERDICT_RANK[prev.outcome] ?? 0;
+    if (prevHard && nextRank < prevRank) continue;
+    if (nextRank >= prevRank) byKey.set(key, r);
+  }
+  return [...byKey.values()];
+}
+
+export function registerExplicitAsset(store, input) {
+  if (!isPlainObj(input)) throw makeErr('PF_E_INVALID_ASSET', 'Asset input must be an object');
+  const kind = String(input.kind ?? '').trim();
+  const scope = String(input.scope ?? 'workspace').trim();
+  const title = String(input.title ?? '').trim();
+  const target = String(input.target ?? '').trim();
+  if (!ASSET_SET.has(kind) || !SCOPE_SET.has(scope) || !title || !target) throw makeErr('PF_E_INVALID_ASSET', 'Invalid asset kind, scope, title, or target');
+  const assetId = typeof input.assetId === 'string' && input.assetId.trim() ? input.assetId.trim() : `ast_${crypto.randomBytes(8).toString('hex')}`;
+  withImmediateTx(store, () => {
+    store.db.prepare('INSERT OR REPLACE INTO explicit_assets(asset_id, kind, scope, workspace_id, title, description, target, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(assetId, kind, scope, scope === 'global' ? null : (input.workspaceId ?? null), title, String(input.description ?? ''), target, canonicalJson(isPlainObj(input.metadata) ? input.metadata : {}), new Date().toISOString());
+  });
+  return hydrateAsset(normalizeRow(store.db.prepare('SELECT * FROM explicit_assets WHERE asset_id = ?').get(assetId)));
+}
+
+export function listExplicitAssets(store, filter = {}) {
+  return store.db.prepare('SELECT * FROM explicit_assets ORDER BY created_at DESC').all().map((r) => hydrateAsset(normalizeRow(r))).filter((a) => {
+    if (!a) return false;
+    if (filter.kind && a.kind !== filter.kind) return false;
+    if (filter.workspaceId && a.scope !== 'global' && a.workspaceId !== filter.workspaceId) return false;
+    return true;
+  });
+}
+
+export const getExplicitAsset = (store, assetId) => hydrateAsset(normalizeRow(store.db.prepare('SELECT * FROM explicit_assets WHERE asset_id = ?').get(assetId)));
+export const deleteExplicitAsset = (store, assetId) => withImmediateTx(store, () => Number(store.db.prepare('DELETE FROM explicit_assets WHERE asset_id = ?').run(assetId).changes) > 0);
+
+export function createDraftProposal(store, input) {
+  if (!isPlainObj(input)) throw makeErr('PF_E_INVALID_PROPOSAL', 'Proposal input must be an object');
+  const kind = String(input.kind ?? 'rule').trim();
+  const scope = String(input.scope ?? 'workspace').trim();
+  const title = String(input.title ?? '').trim();
+  if (!PROPOSAL_SET.has(kind) || !SCOPE_SET.has(scope) || !title) throw makeErr('PF_E_INVALID_PROPOSAL', 'Invalid proposal kind, scope, or title');
+  const proposalId = `prop_${crypto.randomBytes(8).toString('hex')}`;
+  withImmediateTx(store, () => {
+    store.db.prepare("INSERT INTO draft_proposals(proposal_id, kind, scope, workspace_id, run_id, title, description, payload_json, source_quote, status, created_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, NULL)")
+      .run(proposalId, kind, scope, input.workspaceId ?? null, input.runId ?? null, title, String(input.description ?? ''), canonicalJson(isPlainObj(input.payload) ? input.payload : {}), String(input.sourceQuote ?? ''), new Date().toISOString());
+  });
+  return hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId)));
+}
+
+export function listDraftProposals(store, filter = {}) {
+  return store.db.prepare('SELECT * FROM draft_proposals ORDER BY created_at DESC').all().map((r) => hydrateProposal(normalizeRow(r))).filter((p) => {
+    if (!p) return false;
+    if (filter.status && p.status !== filter.status) return false;
+    if (filter.workspaceId && p.workspaceId && p.workspaceId !== filter.workspaceId) return false;
+    return true;
+  });
+}
+
+export function approveDraftProposal(store, proposalId, opts = {}) {
+  return withImmediateTx(store, () => {
+    const prop = hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId)));
+    if (!prop) throw makeErr('PF_E_PROPOSAL_NOT_FOUND', `Proposal not found: ${proposalId}`);
+    if (prop.status !== 'draft') throw makeErr('PF_E_PROPOSAL_RESOLVED', `Proposal ${proposalId} is already ${prop.status}`);
+    const scope = SCOPE_SET.has(opts.scope) ? opts.scope : prop.scope;
+    const workspaceId = opts.workspaceId !== undefined ? opts.workspaceId : prop.workspaceId;
+    const runId = opts.runId !== undefined ? opts.runId : prop.runId;
+    const createdRules = [];
+    const createdAssets = [];
+    if (prop.kind === 'rule') {
+      createdRules.push(createRule(store, { ...prop.payload, title: prop.payload.title || prop.title, description: prop.payload.description ?? prop.description, sourceQuote: prop.payload.sourceQuote || prop.sourceQuote, scope, workspaceId, runId }));
+    } else if (prop.kind === 'asset') {
+      createdAssets.push(registerExplicitAsset(store, { ...prop.payload, title: prop.payload.title || prop.title, description: prop.payload.description ?? prop.description, scope, workspaceId }));
+    } else if (prop.kind === 'team_config') {
+      for (const r of Array.isArray(prop.payload.rules) ? prop.payload.rules : []) createdRules.push(createRule(store, { ...r, scope: 'workspace', workspaceId, origin: 'team' }));
+      for (const a of Array.isArray(prop.payload.assets) ? prop.payload.assets : []) createdAssets.push(registerExplicitAsset(store, { ...a, scope: 'workspace', workspaceId }));
+    }
+    store.db.prepare("UPDATE draft_proposals SET status = 'approved', scope = ?, resolved_at = ? WHERE proposal_id = ?").run(scope, new Date().toISOString(), proposalId);
+    return { proposal: hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId))), createdRules, createdAssets };
+  });
+}
+
+export function discardDraftProposal(store, proposalId) {
+  return withImmediateTx(store, () => {
+    const row = normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId));
+    if (!row) throw makeErr('PF_E_PROPOSAL_NOT_FOUND', `Proposal not found: ${proposalId}`);
+    if (row.status !== 'draft') throw makeErr('PF_E_PROPOSAL_RESOLVED', `Proposal ${proposalId} is already ${row.status}`);
+    store.db.prepare("UPDATE draft_proposals SET status = 'discarded', resolved_at = ? WHERE proposal_id = ?").run(new Date().toISOString(), proposalId);
+    return hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId)));
+  });
+}
+
+function parseIntThreshold(raw, fallback) {
+  const s = String(raw ?? '').trim();
+  const idx = s.indexOf('=');
+  const n = Number.parseInt(idx !== -1 ? s.slice(idx + 1).trim() : s, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function hasReadEvidence(facts, reqDoc) {
+  const clean = toPosix(reqDoc).trim();
+  if (!clean) return true;
+  return facts.some((f) => {
+    if (!f || f.verdict !== 'verified') return false;
+    const raw = typeof f.type === 'string' && f.type.startsWith('doc.read:') ? (f.subject || f.type.slice(9).split('@')[0])
+      : (f.type === 'observed:read' && typeof f.subject === 'string' ? (f.subject.startsWith('read:') ? f.subject.slice(5).split('@')[0] : f.subject) : '');
+    const doc = toPosix(raw);
+    return doc === clean || doc.endsWith(`/${clean}`);
+  });
+}
+
+function hasCheckEvidence(facts, reqCheck) {
+  const clean = String(reqCheck ?? '').trim();
+  if (!clean) return true;
+  return facts.some((f) => f && f.verdict === 'verified' && (f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean));
+}
+
+export function evaluateRulesShadow({ store = null, workspaceId = null, runId = null, action = 'edit', targetPaths = [], facts = [], changedFilesCount = 0, retryCount = 0, activeSkills = [], enforcementGrade = 'mcp_advisory', frozenSnapshot = null } = {}) {
+  const rules = resolveEffectiveRules(store, { workspaceId, runId, frozenSnapshot });
+  const paths = Array.isArray(targetPaths) ? targetPaths.filter(Boolean).map(toPosix) : [];
+  const factList = Array.isArray(facts) ? facts : [];
+  const skillSet = new Set(Array.isArray(activeSkills) ? activeSkills : []);
+  for (const f of factList) if (f?.verdict === 'verified' && typeof f.type === 'string' && f.type.startsWith('skill.loaded:')) skillSet.add(f.type.slice(13));
+
+  let verdict = 'allow';
+  const raise = (v) => { if ((VERDICT_RANK[v] ?? 0) > (VERDICT_RANK[verdict] ?? 0)) verdict = v; };
+  const ruleTrace = [];
+  const missingRequirements = [];
+  const matchesAny = (pat) => matchesTargetPattern(action, pat) || paths.some((p) => matchesTargetPattern(p, pat)) || (paths.length === 0 && (pat === '*' || pat === '**/*'));
+
+  for (const r of rules) {
+    let fired = false;
+    let outcome = r.outcome;
+    let message = '未命中或已满足';
+    const hit = matchesAny(r.target);
+    if (r.kind === 'forbid_target' && hit) {
+      fired = true; outcome = 'deny'; message = `禁止触碰目标「${r.target}」`;
+    } else if (r.kind === 'require_read' && hit && !hasReadEvidence(factList, r.requirement)) {
+      fired = true; message = `尚未阅读必读文档「${r.requirement}」`;
+      missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, actionHint: `先阅读 ${r.requirement} 并取得 doc.read 凭证` });
+    } else if (r.kind === 'require_check' && hit && !hasCheckEvidence(factList, r.requirement)) {
+      fired = true; message = `尚未通过必跑检查「${r.requirement}」`;
+      missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, actionHint: `执行已登记检查 ${r.requirement}` });
+    } else if (r.kind === 'require_skill' && hit && r.requirement && !skillSet.has(r.requirement)) {
+      fired = true; message = `尚未激活所需技能「${r.requirement}」`;
+      missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, actionHint: `激活技能 ${r.requirement}` });
+    } else if (r.kind === 'require_approval') {
+      const limit = parseIntThreshold(r.requirement, 0);
+      const overFiles = limit > 0 && Number(changedFilesCount) > limit;
+      if (hit && (limit === 0 || overFiles)) {
+        fired = true; outcome = r.outcome === 'deny' ? 'deny' : 'require_approval';
+        message = overFiles ? `改动文件数 (${changedFilesCount}) 超过阈值 (${limit})，需人类拍板` : `命中高危审批规则「${r.title}」，需人类拍板`;
+        missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement || 'human_approval', title: r.title, actionHint: '在工作台待我拍板箱完成人类确认' });
+      }
+    } else if (r.kind === 'warn_only' && hit) {
+      fired = true; outcome = 'warn'; message = r.description || `提示：命中注意规则「${r.title}」`;
+    } else if (r.kind === 'bounded_loop') {
+      const maxRetries = parseIntThreshold(r.requirement, 3);
+      if (Number(retryCount) >= maxRetries) {
+        fired = true; outcome = r.outcome === 'deny' ? 'deny' : 'require_approval';
+        message = `重试次数 (${retryCount}) 达到上限 (${maxRetries})，自动交人类接管`;
+        missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: `maxRetries=${maxRetries}`, title: r.title, actionHint: '暂停自动重试并提交人类排查' });
+      }
+    }
+    if (fired) raise(outcome);
+    const traceStatus = fired ? (outcome === 'deny' ? 'blocked' : outcome) : 'passed';
+    ruleTrace.push({ ruleId: r.ruleId, title: r.title, kind: r.kind, outcome, fired, passed: !fired, status: traceStatus, message, sourceQuote: r.sourceQuote, enforcementGrade });
+  }
+  const impact = [
+    { field: 'action', before: 'idle', after: verdict === 'allow' || verdict === 'warn' ? `execute:${action}` : `blocked:${action}` },
+    { field: 'verdict', before: 'pending', after: verdict },
+    { field: 'missingRequirements', before: '0', after: String(missingRequirements.length) },
+  ];
+  return { verdict, ruleTrace, impact, missingRequirements };
+}

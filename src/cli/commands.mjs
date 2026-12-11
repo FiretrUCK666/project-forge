@@ -1,5 +1,5 @@
 // CLI command suite for project-forge v8:
-// attach, detach, setup, uninstall-host, promote, approve, diff, doctor, export-skill, orient, status.
+// attach, detach, init-mcp, export-config, promote, approve, diff, doctor, export-skill, orient, ui, guard.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,9 +8,9 @@ import path from 'node:path';
 import { computeBrokerEndpoint, ensureBrokerConnected, tryConnectAndPing } from '../kernel/broker.mjs';
 import { applyMergePatch } from '../kernel/graph.mjs';
 import { buildSanitizedEnv } from '../kernel/sandbox-contract.mjs';
-import { resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
+import { closeStore, normalizeRow, openStore, resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
+import { listExplicitAssets, listRules } from '../kernel/rules.mjs';
 import { adoptDirtyIntoWorktree, createFullWorktree } from '../capabilities/git-sandbox/index.mjs';
-import { removeHostAdapterConfig, resolveHostAdapterPath, writeHostAdapterConfig } from '../adapters/index.mjs';
 
 const STATIC_MANIFEST_TABLE = Object.freeze([
   { file: 'package.json', ecosystem: 'node', json: true },
@@ -28,8 +28,6 @@ const STATIC_MANIFEST_TABLE = Object.freeze([
   { file: 'pubspec.yaml', ecosystem: 'dart', json: false },
   { file: 'CMakeLists.txt', ecosystem: 'cpp', json: false },
 ]);
-
-const SUPPORTED_HOSTS = Object.freeze(['opencode', 'claude', 'codex', 'cursor']);
 
 function parseArgs(argv) {
   const positionals = [];
@@ -103,22 +101,6 @@ function probeManifestsReadOnly(rootDir) {
   return { ecosystems, candidateScripts };
 }
 
-function resolveHostConfigPath(host, configRoot) {
-  const base = configRoot ? path.resolve(configRoot) : os.homedir();
-  if (host === 'opencode') return path.join(base, '.config', 'opencode', 'opencode.json');
-  if (host === 'claude') return path.join(base, '.claude.json');
-  if (host === 'codex') return path.join(base, '.codex', 'mcp.json');
-  if (host === 'cursor') return path.join(base, '.cursor', 'mcp.json');
-  throw new Error(`Unsupported host: ${host}`);
-}
-
-function selectHosts(positionals, flags) {
-  if (flags.all === true) return [...SUPPORTED_HOSTS];
-  const requested = positionals.slice(1).filter((h) => SUPPORTED_HOSTS.includes(h));
-  if (requested.length > 0) return requested;
-  return [...SUPPORTED_HOSTS];
-}
-
 function readJsonOrEmpty(filePath) {
   if (!fs.existsSync(filePath)) return {};
   try {
@@ -127,38 +109,6 @@ function readJsonOrEmpty(filePath) {
   } catch {
     return {};
   }
-}
-
-function applyHostMcpEntry(host, config) {
-  const next = { ...config };
-  if (host === 'opencode') {
-    const mcp = next.mcp && typeof next.mcp === 'object' ? { ...next.mcp } : {};
-    mcp['project-forge'] = { type: 'local', command: ['pf', 'mcp'], enabled: true };
-    next.mcp = mcp;
-    return next;
-  }
-  const servers = next.mcpServers && typeof next.mcpServers === 'object' ? { ...next.mcpServers } : {};
-  servers['project-forge'] = { command: 'pf', args: ['mcp'] };
-  next.mcpServers = servers;
-  return next;
-}
-
-function removeHostMcpEntry(host, config) {
-  const next = { ...config };
-  let removed = false;
-  if (host === 'opencode' && next.mcp && typeof next.mcp === 'object' && Object.hasOwn(next.mcp, 'project-forge')) {
-    const mcp = { ...next.mcp };
-    delete mcp['project-forge'];
-    next.mcp = mcp;
-    removed = true;
-  }
-  if (next.mcpServers && typeof next.mcpServers === 'object' && Object.hasOwn(next.mcpServers, 'project-forge')) {
-    const servers = { ...next.mcpServers };
-    delete servers['project-forge'];
-    next.mcpServers = servers;
-    removed = true;
-  }
-  return { next, removed };
 }
 
 function readConfirmationInput() {
@@ -237,48 +187,72 @@ async function cmdDetach(positionals, flags, ctx) {
   }
 }
 
-async function cmdSetup(positionals, flags, ctx) {
-  const hosts = selectHosts(positionals, flags);
-  const dryRun = Boolean(flags['dry-run']);
-  const configRoot = typeof flags['config-root'] === 'string' ? flags['config-root'] : (typeof flags['target-dir'] === 'string' ? flags['target-dir'] : null);
-  const results = [];
-
-  for (let i = 0; i < hosts.length; i += 1) {
-    const host = hosts[i];
-    const filePath = resolveHostConfigPath(host, configRoot);
-    const adapterPath = resolveHostAdapterPath(host, configRoot);
-    const updated = applyHostMcpEntry(host, readJsonOrEmpty(filePath));
-    let adapterConfigured = false;
-    if (!dryRun) {
-      writeJsonAtomic(filePath, updated);
-      adapterConfigured = writeHostAdapterConfig(host, adapterPath, ctx);
-    }
-    results.push({ host, filePath, adapterPath, adapterConfigured, dryRun, configured: true });
+async function cmdInitMcp(flags) {
+  const mcpConfig = {
+    mcpServers: {
+      'project-forge': {
+        command: 'pf',
+        args: ['mcp'],
+      },
+    },
+    optionalCommandHooks: {
+      preTool: { command: 'pf guard --event pre-tool', onFailure: 'block' },
+      postTool: { command: 'pf guard --event post-tool' },
+      stop: { command: 'pf guard --event stop', onFailure: 'block' },
+    },
+  };
+  if (flags.print === true || flags.json === true) {
+    process.stdout.write(JSON.stringify(mcpConfig, null, 2) + '\n');
+    return 0;
   }
-  output({ ok: true, hosts: results }, Boolean(flags.json), `Configured MCP entry for: ${hosts.join(', ')}`);
+  process.stdout.write(
+    '# Standard host-neutral MCP configuration (copy into your MCP client config; pf never mutates host files):\n' +
+    JSON.stringify(mcpConfig, null, 2) + '\n'
+  );
   return 0;
 }
 
-async function cmdUninstallHost(positionals, flags) {
-  const hosts = selectHosts(positionals, flags);
-  const configRoot = typeof flags['config-root'] === 'string' ? flags['config-root'] : (typeof flags['target-dir'] === 'string' ? flags['target-dir'] : null);
-  const results = [];
-
-  for (let i = 0; i < hosts.length; i += 1) {
-    const host = hosts[i];
-    const filePath = resolveHostConfigPath(host, configRoot);
-    const adapterPath = resolveHostAdapterPath(host, configRoot);
-    let removed = false;
-    if (fs.existsSync(filePath)) {
-      const res = removeHostMcpEntry(host, readJsonOrEmpty(filePath));
-      removed = res.removed;
-      if (removed) writeJsonAtomic(filePath, res.next);
-    }
-    const adapterRemoved = removeHostAdapterConfig(host, adapterPath);
-    results.push({ host, filePath, removed, adapterPath, adapterRemoved });
+async function cmdExportConfig(positionals, flags, ctx) {
+  const targetDir = path.resolve(positionals[1] || process.cwd());
+  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+    throw new Error(`Target directory does not exist: ${targetDir}`);
   }
-  output({ ok: true, hosts: results }, Boolean(flags.json), `Uninstalled MCP entry for: ${hosts.join(', ')}`);
-  return 0;
+  const rootRealpath = fs.realpathSync(targetDir);
+  const outPath = typeof flags.out === 'string'
+    ? path.resolve(flags.out)
+    : path.join(rootRealpath, '.project-forge.json');
+  const store = await openStore(ctx.pfHome);
+  try {
+    const rootRow = normalizeRow(
+      store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath)
+    );
+    if (!rootRow) {
+      output({ ok: false, code: 'PF_E_WORKSPACE_NOT_ATTACHED', rootRealpath }, Boolean(flags.json), 'Workspace is not attached; run `pf attach` first.');
+      return 1;
+    }
+    const ws = normalizeRow(store.db.prepare('SELECT workspace_id, name, mode, default_lane FROM workspaces WHERE workspace_id = ?').get(rootRow.workspace_id));
+    const rules = listRules(store, { workspaceId: rootRow.workspace_id, scope: 'workspace' });
+    const assets = listExplicitAssets(store, { workspaceId: rootRow.workspace_id });
+    const exported = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      workspace: { name: ws?.name || path.basename(rootRealpath), mode: ws?.mode || 'solo', defaultLane: ws?.default_lane || 'draft' },
+      rules: rules.map((r) => ({
+        kind: r.kind, title: r.title, description: r.description, target: r.target,
+        requirement: r.requirement, outcome: r.outcome, sourceQuote: r.sourceQuote, enabled: r.enabled,
+      })),
+      assets: assets.map((a) => ({
+        kind: a.kind, title: a.title, description: a.description, target: a.target, metadata: a.metadata,
+      })),
+    };
+    if (flags['dry-run'] !== true) {
+      writeJsonAtomic(outPath, exported);
+    }
+    output({ ok: true, outPath, dryRun: Boolean(flags['dry-run']), rulesCount: exported.rules.length, assetsCount: exported.assets.length }, Boolean(flags.json), `Exported .project-forge.json to ${outPath}`);
+    return 0;
+  } finally {
+    closeStore(store, { checkpoint: false });
+  }
 }
 
 async function cmdPromote(positionals, flags, ctx) {
@@ -519,7 +493,7 @@ export async function runCli(argv, opts) {
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
     process.stdout.write(
       'project-forge (pf) v8.0.0-alpha.1\n' +
-      'Commands: attach, detach, setup, uninstall-host, promote, approve, diff, doctor, export-skill, orient, ui, mcp, broker\n'
+      'Commands: attach, detach, init-mcp, export-config, guard, promote, approve, diff, doctor, export-skill, orient, ui, mcp, broker\n'
     );
     return 0;
   }
@@ -530,8 +504,8 @@ export async function runCli(argv, opts) {
 
   if (cmd === 'attach') return cmdAttach(positionals, flags, ctx);
   if (cmd === 'detach') return cmdDetach(positionals, flags, ctx);
-  if (cmd === 'setup') return cmdSetup(positionals, flags, ctx);
-  if (cmd === 'uninstall-host') return cmdUninstallHost(positionals, flags);
+  if (cmd === 'init-mcp') return cmdInitMcp(flags);
+  if (cmd === 'export-config') return cmdExportConfig(positionals, flags, ctx);
   if (cmd === 'promote') return cmdPromote(positionals, flags, ctx);
   if (cmd === 'approve') return cmdApprove(positionals, flags, ctx);
   if (cmd === 'diff') return cmdDiff(positionals, flags, ctx);

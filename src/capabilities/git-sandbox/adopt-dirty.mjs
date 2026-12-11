@@ -123,21 +123,21 @@ export function readZipEntries(zipBuf) {
   const centralOffset = zipBuf.readUInt32LE(eocdOffset + 16);
   const out = new Map();
 
-  let cursor = centralOffset;
+  let pos = centralOffset;
   for (let i = 0; i < totalEntries; i += 1) {
-    if (zipBuf.readUInt32LE(cursor) !== ZIP_CENTRAL_SIG) {
+    if (zipBuf.readUInt32LE(pos) !== ZIP_CENTRAL_SIG) {
       throw new Error('Invalid ZIP archive: corrupt central directory header');
     }
-    const method = zipBuf.readUInt16LE(cursor + 10);
-    const expectedCrc = zipBuf.readUInt32LE(cursor + 16);
-    const compSize = zipBuf.readUInt32LE(cursor + 20);
-    const uncompSize = zipBuf.readUInt32LE(cursor + 24);
-    const nameLen = zipBuf.readUInt16LE(cursor + 28);
-    const extraLen = zipBuf.readUInt16LE(cursor + 30);
-    const commentLen = zipBuf.readUInt16LE(cursor + 32);
-    const localOffset = zipBuf.readUInt32LE(cursor + 42);
-    const name = zipBuf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
-    cursor += 46 + nameLen + extraLen + commentLen;
+    const method = zipBuf.readUInt16LE(pos + 10);
+    const expectedCrc = zipBuf.readUInt32LE(pos + 16);
+    const compSize = zipBuf.readUInt32LE(pos + 20);
+    const uncompSize = zipBuf.readUInt32LE(pos + 24);
+    const nameLen = zipBuf.readUInt16LE(pos + 28);
+    const extraLen = zipBuf.readUInt16LE(pos + 30);
+    const commentLen = zipBuf.readUInt16LE(pos + 32);
+    const localOffset = zipBuf.readUInt32LE(pos + 42);
+    const name = zipBuf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+    pos += 46 + nameLen + extraLen + commentLen;
 
     if (zipBuf.readUInt32LE(localOffset) !== ZIP_LOCAL_SIG) {
       throw new Error(`Invalid ZIP archive: corrupt local header for ${name}`);

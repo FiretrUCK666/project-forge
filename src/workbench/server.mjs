@@ -10,7 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, normalizeRow, openStore, resolvePfHome, sha256Hex, withImmediateTx, writeJsonAtomic } from '../kernel/store.mjs';
 import { isFactSatisfyingInvariant, listRunFacts } from '../kernel/facts.mjs';
-import { applyMergePatch, validateAndSortGraph } from '../kernel/graph.mjs';
+import { applyMergePatch, getAllowedScopeModesForLane, validateAndSortGraph } from '../kernel/graph.mjs';
+import { ensureBrokerConnected } from '../kernel/broker.mjs';
 import { computeChallengeHash, issueAuthority, listPendingInterrupts, resolveInterruptWithApproval, verifyAuthorityToken } from '../kernel/policy.mjs';
 import { planShortestPath } from '../kernel/mcp-server.mjs';
 import { deleteExplicitAsset } from '../kernel/rules.mjs';
@@ -108,8 +109,38 @@ function resolveModularUiAsset(uiDir, pathname) {
 }
 
 export function mintBootstrapToken(store) {
-  const issued = issueAuthority(store, { kind: 'session', workspaceId: null, ttlMs: BOOTSTRAP_TTL_MS, issuedBy: 'pf-ui', scope: { tokenType: 'bootstrap' } });
-  return { bootstrapToken: issued.rawToken, authorityId: issued.authorityId, nonce: issued.nonce, expiresAt: issued.expiresAt };
+  const unlockCode = `PF-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+  const issued = issueAuthority(store, { kind: 'session', workspaceId: null, ttlMs: BOOTSTRAP_TTL_MS, issuedBy: 'pf-ui', scope: { tokenType: 'bootstrap', unlockCode } });
+  return { bootstrapToken: issued.rawToken, unlockCode, authorityId: issued.authorityId, nonce: issued.nonce, expiresAt: issued.expiresAt };
+}
+
+function mergePatchPreserveNulls(base, patch) {
+  if (!isPlainObj(patch)) return patch;
+  const out = isPlainObj(base) ? { ...base } : {};
+  for (const key of Object.keys(patch)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const val = patch[key];
+    out[key] = isPlainObj(val) && isPlainObj(out[key]) ? mergePatchPreserveNulls(out[key], val) : val;
+  }
+  return out;
+}
+
+export function buildWorkbenchEpoch(store, run, facts = []) {
+  const ws = normalizeRow(store.db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
+  let factEpochFloors = {};
+  try { factEpochFloors = JSON.parse(run.fact_epoch_floors_json || '{}') || {}; } catch {}
+  const lastScoped = [...facts].reverse().find((f) => isPlainObj(f?.epoch?.scopeDigests) && Object.keys(f.epoch.scopeDigests).length > 0);
+  return {
+    lane: run.lane,
+    isolationMode: run.isolation_mode,
+    scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob',
+    scopeDigests: lastScoped?.epoch?.scopeDigests || {},
+    policyDigest: ws?.policy_digest || 'default',
+    baseRefOid: run.base_ref_oid ?? null,
+    policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null,
+    rewindEpoch: Number(run.rewind_epoch ?? 0),
+    factEpochFloors,
+  };
 }
 
 const listWorkflowFiles = (defaultsDir, pfHome) => listWorkflowSpecs({ pfHome, defaultsDir });
@@ -181,7 +212,7 @@ function buildFocusProjection(store, defaultsDir, pfHome, run) {
     let payload = {}; try { payload = JSON.parse(row.payload_json || '{}'); } catch {}
     return { seq: Number(row.seq), kind: row.kind, payload, createdAt: row.created_at };
   }).reverse();
-  const verifiedTypes = new Set(facts.filter((f) => f.verdict === 'verified').map((f) => f.type));
+  const verifiedTypes = new Set(facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: getAllowedScopeModesForLane(run.lane) }, buildWorkbenchEpoch(store, run, facts))).map((f) => f.type));
   let sortedNodes = [];
   try { sortedNodes = validateAndSortGraph(spec); } catch { sortedNodes = Object.keys(spec.nodes || {}); }
   const steps = sortedNodes.map((nodeId) => {
@@ -203,8 +234,8 @@ function buildRuleTrace(store, defaultsDir, pfHome, run) {
   const spec = loadWorkflowSpecForRun(defaultsDir, pfHome, run);
   const ws = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
   const facts = listRunFacts(store, run.run_id);
-  const epoch = { lane: run.lane, isolationMode: run.isolation_mode, scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob', scopeDigests: {}, policyDigest: ws?.policy_digest || 'default', baseRefOid: run.base_ref_oid ?? null, policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null };
-  const scopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
+  const epoch = buildWorkbenchEpoch(store, run, facts);
+  const scopes = getAllowedScopeModesForLane(run.lane);
   const invariants = (Array.isArray(spec.invariants) ? spec.invariants : []).map((inv) => {
     const m = facts.find((f) => isFactSatisfyingInvariant(f, { factType: inv.factType, capabilityId: inv.capabilityId, allowedScopeModes: scopes }, epoch));
     return { id: inv.id, factType: inv.factType, capabilityId: inv.capabilityId, waivable: Boolean(inv.waivable), provenance: ws?.mode === 'team' && inv.waivable === false ? 'Layer 1' : 'Factory', status: m ? 'passed' : 'missing', factId: m ? m.factId : null };
@@ -239,6 +270,7 @@ export function createWorkbenchServer(opts = {}) {
 
   const sseClients = new Set();
   const activeChallenges = new Map();
+  const localUnlockHashes = new Map();
   let serverV4 = null;
   let serverV6 = null;
   let heartbeatTimer = null;
@@ -308,7 +340,10 @@ export function createWorkbenchServer(opts = {}) {
       const verified = verifyAuthorityToken(store, body.authorityToken);
       if (!verified.ok) return { ok: false, error: verified.reason };
       const auth = verified.authority;
-      if ((auth.kind !== 'policy_edit' && auth.kind !== 'approval') || auth.consumedAt) return { ok: false, error: 'Invalid or already consumed human authority token' };
+      const isGlobalUnlock = auth.kind === 'session' && auth.scope?.tokenType === 'policy_edit_global';
+      if ((auth.kind !== 'policy_edit' && auth.kind !== 'approval' && !isGlobalUnlock) || auth.consumedAt) {
+        return { ok: false, error: 'Invalid or already consumed human authority token' };
+      }
       withImmediateTx(store, () => { store.db.prepare('UPDATE authorities SET consumed_at = ? WHERE authority_id = ?').run(new Date().toISOString(), auth.authorityId); });
       return { ok: true, mode: 'authority', actor: auth.issuedBy || 'human' };
     }
@@ -362,23 +397,29 @@ export function createWorkbenchServer(opts = {}) {
       publishEvent('workspace', { kind: 'loop_saved', workflowId });
       return sendJson(res, 200, { ok: true, savedPath: outPath, workflowId });
     }
-    const patch = isPlainObj(body.patch) ? body.patch : body;
-    const weakening = isPatchWeakeningGates(baseSpec, patch);
+    const incomingPatch = isPlainObj(body.patch) ? body.patch : body;
+    const patchPath = path.join(pfHome, 'overrides', `${workflowId}.patch.json`);
+    const prevPatch = body.replace === true ? {} : readJsonFile(patchPath, {});
+    const combinedPatch = body.replace === true ? incomingPatch : mergePatchPreserveNulls(prevPatch, incomingPatch);
+    const weakening = isPatchWeakeningGates(baseSpec, combinedPatch);
     if (weakening) {
       if (hasAnyTeamWorkspace()) return sendJson(res, 403, { error: 'LAYER1_LOCKED', message: 'Cannot weaken Layer 1 rules while a team workspace is attached' });
-      const proof = await verifyHumanAuthProof(body, { action: 'override', targetId: workflowId, payload: patch });
+      const proof = await verifyHumanAuthProof(body, { action: 'override', targetId: workflowId, payload: incomingPatch });
       if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
     }
     let merged;
-    try { merged = applyMergePatch(baseSpec, patch); validateAndSortGraph(merged); } catch (err) { return sendJson(res, 400, { error: err?.code || 'INVALID_PATCH', message: err.message }); }
-    writeJsonAtomic(path.join(pfHome, 'overrides', `${workflowId}.patch.json`), patch);
+    try { merged = applyMergePatch(baseSpec, combinedPatch); validateAndSortGraph(merged); } catch (err) { return sendJson(res, 400, { error: err?.code || 'INVALID_PATCH', message: err.message }); }
+    writeJsonAtomic(patchPath, combinedPatch);
     writeJsonAtomic(path.join(pfHome, 'overrides', `${workflowId}.meta.json`), { workflowId, baseSha256: existing?.factorySha256 || null, updatedAt: new Date().toISOString() });
     publishEvent('workspace', { kind: 'override_saved', workflowId, weakening });
-    return sendJson(res, 200, { ok: true, workflowId, weakening, merged });
+    return sendJson(res, 200, { ok: true, workflowId, weakening, merged, patch: combinedPatch });
   }
 
   const handleStudioApi = createStudioApiRouter({
-    store, pfHome, registry, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof, probeHardwareAuthStatus,
+    store, pfHome, defaultsDir, registry, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof, probeHardwareAuthStatus,
+    isSafeId, writeJsonAtomic, readJsonFile,
+    findReferencingLoops: (assetId) => findReferencingLoops(store, defaultsDir, pfHome, assetId),
+    buildWorkbenchEpoch: (run, facts) => buildWorkbenchEpoch(store, run, facts),
     listWorkflowFiles: () => listWorkflowFiles(defaultsDir, pfHome),
     loadWorkflowSpecForRun: (run) => loadWorkflowSpecForRun(defaultsDir, pfHome, run),
     buildFocusProjection: (run) => buildFocusProjection(store, defaultsDir, pfHome, run),
@@ -417,10 +458,12 @@ export function createWorkbenchServer(opts = {}) {
         let scope = {}; try { scope = JSON.parse(row.scope_json || '{}'); } catch {}
         if (scope.tokenType !== 'bootstrap') return null;
         if (Number(store.db.prepare('UPDATE authorities SET consumed_at = ? WHERE authority_id = ? AND consumed_at IS NULL').run(new Date().toISOString(), row.authority_id).changes) !== 1) return null;
-        return issueAuthority(store, { kind: 'session', workspaceId: null, ttlMs: SESSION_TTL_MS, issuedBy: 'workbench-session', scope: { tokenType: 'bearer' } });
+        const issued = issueAuthority(store, { kind: 'session', workspaceId: null, ttlMs: SESSION_TTL_MS, issuedBy: 'workbench-session', scope: { tokenType: 'bearer' } });
+        return { ...issued, unlockCode: scope.unlockCode || null };
       });
       if (!exchanged) return sendJson(res, 401, { error: 'INVALID_OR_REPLAYED_TOKEN' });
-      return sendJson(res, 200, { sessionToken: exchanged.rawToken, expiresAt: exchanged.expiresAt, hardwareStatus: probeHardwareAuthStatus(pfHome) });
+      if (exchanged.unlockCode) localUnlockHashes.set(sha256Hex(exchanged.unlockCode), Date.now() + SESSION_TTL_MS);
+      return sendJson(res, 200, { sessionToken: exchanged.rawToken, expiresAt: exchanged.expiresAt, unlockCode: exchanged.unlockCode, hardwareStatus: probeHardwareAuthStatus(pfHome) });
     }
 
     if (!pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'NOT_FOUND' });
@@ -435,12 +478,38 @@ export function createWorkbenchServer(opts = {}) {
     }
 
     if (method === 'GET' && pathname === '/api/workspaces') {
-      return sendJson(res, 200, { workspaces: store.db.prepare('SELECT r.root_id, r.workspace_id, r.root_realpath, r.is_git_repo, w.name, w.mode, w.maturity_level, w.default_lane FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC').all().map(normalizeRow) });
+      return sendJson(res, 200, { workspaces: store.db.prepare('SELECT r.root_id, r.workspace_id, r.root_realpath, r.is_git_repo, w.name, w.mode, w.maturity_level, w.default_lane, w.config_json FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC').all().map((r) => { const n = normalizeRow(r); let cfg = {}; try { cfg = JSON.parse(n.config_json || '{}') || {}; } catch {} return { ...n, workflowId: cfg.workflowId || null, slots: cfg.slots || {} }; }) });
+    }
+    if (method === 'GET' && pathname === '/api/auth/status') {
+      return sendJson(res, 200, { ...probeHardwareAuthStatus(pfHome), localUnlockReady: localUnlockHashes.size > 0 });
     }
 
     const parts = pathname.split('/').filter(Boolean);
     let body = {};
     if (isMutating) { try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.statusCode || 400, { error: e.message }); } }
+
+    if (method === 'POST' && pathname === '/api/auth/unlock') {
+      const code = typeof body.unlockCode === 'string' ? body.unlockCode.trim() : '';
+      let verifiedMode = null;
+      let actor = 'human-workbench';
+      if (code) {
+        const exp = localUnlockHashes.get(sha256Hex(code));
+        if (exp && exp > Date.now()) verifiedMode = 'localUnlockCode';
+      }
+      if (!verifiedMode && (isPlainObj(body.webauthn) || isPlainObj(body.ssh))) {
+        const proof = await verifyHumanAuthProof(body, { action: 'unlock', targetId: null });
+        if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
+        verifiedMode = proof.mode; actor = proof.actor;
+      }
+      if (!verifiedMode) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: 'Valid unlockCode, WebAuthn, or SSH proof required' });
+      const wsId = (typeof body.workspaceId === 'string' && body.workspaceId.trim())
+        ? body.workspaceId.trim()
+        : (normalizeRow(store.db.prepare('SELECT workspace_id FROM workspaces ORDER BY updated_at DESC LIMIT 1').get())?.workspace_id || null);
+      const issued = wsId
+        ? issueAuthority(store, { kind: 'policy_edit', workspaceId: wsId, ttlMs: 15 * 60_000, issuedBy: actor, scope: { mode: verifiedMode } })
+        : issueAuthority(store, { kind: 'session', workspaceId: null, ttlMs: 15 * 60_000, issuedBy: actor, scope: { tokenType: 'policy_edit_global', mode: verifiedMode } });
+      return sendJson(res, 200, { ok: true, authorityToken: issued.rawToken, expiresAt: issued.expiresAt, mode: verifiedMode });
+    }
 
     if ((await handleStudioApi({ method, pathname, urlObj, parts, body, res })) !== null) return;
 
@@ -458,10 +527,10 @@ export function createWorkbenchServer(opts = {}) {
       const run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId));
       if (!run) return sendJson(res, 404, { error: 'RUN_NOT_FOUND' });
       const spec = loadWorkflowSpecForRun(defaultsDir, pfHome, run);
-      const ws = normalizeRow(store.db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
-      const epoch = { lane: run.lane, isolationMode: run.isolation_mode, scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob', scopeDigests: {}, policyDigest: ws?.policy_digest || 'default', baseRefOid: run.base_ref_oid ?? null, policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null };
-      const scopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
-      const satisfied = new Set(listRunFacts(store, run.run_id).filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes }, epoch)).map((f) => f.type));
+      const facts = listRunFacts(store, run.run_id);
+      const epoch = buildWorkbenchEpoch(store, run, facts);
+      const scopes = getAllowedScopeModesForLane(run.lane);
+      const satisfied = new Set(facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes }, epoch)).map((f) => f.type));
       const plan = planShortestPath(spec, registry, satisfied);
       const steps = [...listPendingInterrupts(store, { runId }).map((it) => ({ actor: 'human', action: `Approve ${it.shortCode} (${it.kind})`, interruptId: it.interruptId })), ...plan.shortestPath.map((s) => ({ actor: 'ai', nodeId: s.nodeId, capabilityId: s.capabilityId, emits: s.emits }))];
       return sendJson(res, 200, { ok: true, runId, ...plan, steps });
@@ -609,6 +678,21 @@ export async function runUiCommand(args = [], ctx = {}) {
     }
   }
   const pfHome = path.resolve(ctx.pfHome || resolvePfHome());
+  if (flags.once !== true && flags['print-only'] !== true && flags.standalone !== true && ctx.binPath) {
+    try {
+      const client = await ensureBrokerConnected(pfHome, ctx.binPath);
+      try {
+        const res = await client.call('workbench/ensure', { port: flags.port !== undefined ? Number(flags.port) : undefined });
+        if (flags.json) process.stdout.write(JSON.stringify({ ok: true, brokerHosted: true, ...res }) + '\n');
+        else process.stdout.write(`project-forge Workbench (broker-hosted) listening on http://localhost:${res.port}\nOpen: ${res.url}\n`);
+        await new Promise((resolve) => {
+          process.once('SIGINT', resolve);
+          process.once('SIGTERM', resolve);
+        });
+        return 0;
+      } finally { await client.close(); }
+    } catch {}
+  }
   const store = await openStore(pfHome);
   const server = createWorkbenchServer({ store, pfHome, defaultsDir: ctx.pkgRoot ? path.join(ctx.pkgRoot, 'src', 'defaults') : undefined, port: flags.port !== undefined ? Number(flags.port) : undefined });
   const started = await server.start();

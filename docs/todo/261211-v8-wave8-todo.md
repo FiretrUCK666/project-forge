@@ -53,14 +53,14 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
     - `split_run` enforces `scoped_paths_json` on child runs and honors approved `split_drop_failing` authorities; `escalate_risk` enforces elevated checks on `high` risk.
   - **Verify**: Deterministic formal & red-team tests proving ancestor preservation on rewind, `A->B->A->B` loop brake, diff-swap waiver replay rejection, and successful live waiver unlock.
 
-- [ ] **W8-T5: Cross-project Template Library, Check Slots, `pf attach` options, and `pf import-config`**
+- [x] **W8-T5: Cross-project Template Library, Check Slots, `pf attach` options, and `pf import-config`**
   - **Targets**: `src/kernel/{workflows,rules,mcp-server}.mjs`, `src/cli/commands.mjs`.
   - **Invariants**:
     - `loadWorkflowSpec` loads custom `~/.project-forge/workflows/*.loop.json` and workspace `workflowId` + logical check slots (`slot:test`, `slot:lint`, `slot:build`).
     - `pf attach [dir] [--workflow <id>] [--verify <cmd>]`; `pf export-config` (preserving `schemaVersion: 1` with additive `workflowId`/`slots`/`workflow`) & `pf import-config` round-trip `.project-forge.json` via trust-confirmed `team_config` draft proposal by default.
   - **Verify**: E2E test creating custom template in Workspace A, exporting `.project-forge.json`, importing into Workspace B with different check slot command, and running to `completed`.
 
-- [ ] **W8-T6: Broker-hosted Workbench (`pf ui`) + Auth & Patch Security Fixes**
+- [x] **W8-T6: Broker-hosted Workbench (`pf ui`) + Auth & Patch Security Fixes**
   - **Targets**: `bin/pf.mjs`, `src/kernel/{broker,mcp-server}.mjs`, `src/workbench/{server,api-studio}.mjs`, `src/cli/commands.mjs`.
   - **Invariants**:
     - `bin/pf.mjs` injects `ensureWorkbench` + `publishEvent` observer + `broker.setSseCount` into `createBrokerRpcHandlers` (`kernel -> upper = 0`, `SCC = 0`); `pf ui` routes through Broker `workbench/ensure` RPC (shared `store`, loaded capability `registry`, live SSE push on MCP/guard/rule mutations).
@@ -70,7 +70,7 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
     - New template CRUD + workspace slot-config routes (`/api/templates*`, `/api/workspaces/:id/config`).
   - **Verify**: E2E tests covering live Broker->SSE push, sequential multi-step override merge preservation, 403 enforcement on unauthenticated `asset` proposal approval, and template CRUD.
 
-- [ ] **W8-T7: Wave 8.1 Regression & Gate Verification**
+- [x] **W8-T7: Wave 8.1 Regression & Gate Verification**
   - **Verify**: `node eval/audit-v8.mjs` (0 violations), all `eval/{formal,redteam,e2e-repos,ablation}/*.test.mjs` passing with new Wave 8.1 positive + negative tests, `npm pack --dry-run` `< 1 MB`.
 
 ---

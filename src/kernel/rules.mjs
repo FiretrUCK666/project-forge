@@ -3,8 +3,9 @@
 // Explicit Asset Registry, Draft Proposals, and Shadow Dry-Run Evaluator.
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
-import { canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
+import { canonicalJson, normalizeRow, sha256Hex, withImmediateTx } from './store.mjs';
 
 export const RULE_KINDS = Object.freeze(['require_read', 'require_check', 'require_skill', 'forbid_target', 'require_approval', 'warn_only', 'bounded_loop']);
 export const RULE_OUTCOMES = Object.freeze(['deny', 'warn', 'require_approval']);
@@ -207,6 +208,18 @@ export function approveDraftProposal(store, proposalId, opts = {}) {
     } else if (prop.kind === 'team_config') {
       for (const r of Array.isArray(prop.payload.rules) ? prop.payload.rules : []) createdRules.push(createRule(store, { ...r, scope: 'workspace', workspaceId, origin: 'team' }));
       for (const a of Array.isArray(prop.payload.assets) ? prop.payload.assets : []) createdAssets.push(registerExplicitAsset(store, { ...a, scope: 'workspace', workspaceId }));
+      const wsCfgIn = prop.payload.workspace;
+      if (workspaceId && isPlainObj(wsCfgIn) && (wsCfgIn.workflowId || isPlainObj(wsCfgIn.slots))) {
+        const curWs = normalizeRow(store.db.prepare('SELECT config_json, mode, default_lane FROM workspaces WHERE workspace_id = ?').get(workspaceId));
+        if (curWs) {
+          let cur = {};
+          try { cur = JSON.parse(curWs.config_json || '{}') || {}; } catch {}
+          if (typeof wsCfgIn.workflowId === 'string' && wsCfgIn.workflowId.trim()) cur.workflowId = wsCfgIn.workflowId.trim();
+          if (isPlainObj(wsCfgIn.slots)) cur.slots = { ...(isPlainObj(cur.slots) ? cur.slots : {}), ...wsCfgIn.slots };
+          const pd = sha256Hex(canonicalJson({ mode: curWs.mode, defaultLane: curWs.default_lane, config: cur }));
+          store.db.prepare('UPDATE workspaces SET config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?').run(canonicalJson(cur), pd, new Date().toISOString(), workspaceId);
+        }
+      }
     }
     store.db.prepare("UPDATE draft_proposals SET status = 'approved', scope = ?, resolved_at = ? WHERE proposal_id = ?").run(scope, new Date().toISOString(), proposalId);
     return { proposal: hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId))), createdRules, createdAssets };
@@ -313,7 +326,7 @@ export function evaluateRules({ store = null, workspaceId = null, runId = null, 
 }
 export const evaluateRulesShadow = evaluateRules;
 
-export function exportWorkspaceConfig(store, rootRealpath) {
+export function exportWorkspaceConfig(store, rootRealpath, opts = {}) {
   const rootRow = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath));
   if (!rootRow) return null;
   const ws = normalizeRow(store.db.prepare('SELECT workspace_id, name, mode, default_lane, config_json FROM workspaces WHERE workspace_id = ?').get(rootRow.workspace_id));
@@ -324,11 +337,75 @@ export function exportWorkspaceConfig(store, rootRealpath) {
   const workspace = { name: ws?.name || path.basename(rootRealpath), mode: ws?.mode || 'solo', defaultLane: ws?.default_lane || 'draft' };
   if (typeof cfg.workflowId === 'string' && cfg.workflowId) workspace.workflowId = cfg.workflowId;
   if (isPlainObj(cfg.slots) && Object.keys(cfg.slots).length > 0) workspace.slots = cfg.slots;
-  return {
-    schemaVersion: 1,
-    exportedAt: new Date().toISOString(),
-    workspace,
+  let workflow;
+  if (opts?.pfHome && workspace.workflowId) {
+    const customPath = path.join(opts.pfHome, 'workflows', `${workspace.workflowId}.loop.json`);
+    if (fs.existsSync(customPath)) { try { workflow = JSON.parse(fs.readFileSync(customPath, 'utf8')); } catch {} }
+  }
+  const out = {
+    schemaVersion: 1, exportedAt: new Date().toISOString(), workspace,
     rules: rules.map((r) => ({ kind: r.kind, title: r.title, description: r.description, target: r.target, requirement: r.requirement, outcome: r.outcome, sourceQuote: r.sourceQuote, enabled: r.enabled })),
     assets: assets.map((a) => ({ kind: a.kind, title: a.title, description: a.description, target: a.target, metadata: a.metadata })),
   };
+  if (workflow) out.workflow = workflow;
+  return out;
+}
+
+const BAD_CMD_SEGS = [';', '|', '&', '`', '$(', '>', '<', '\n', '\r', '\0'];
+export function assertSafeSlotCmd(cmd) {
+  const txt = Array.isArray(cmd) ? cmd.join(' ') : (isPlainObj(cmd) ? [cmd.command, ...(cmd.args || [])].join(' ') : String(cmd ?? ''));
+  for (const s of BAD_CMD_SEGS) if (txt.includes(s)) throw makeErr('PF_E_INVALID_SLOT_CMD', `Unsafe shell token in slot command: ${s}`);
+}
+
+export function importWorkspaceConfig(store, rootRealpath, rawCfg, opts = {}) {
+  if (!isPlainObj(rawCfg) || Number(rawCfg.schemaVersion) !== 1) throw makeErr('PF_E_INVALID_CONFIG', 'Config must have schemaVersion: 1');
+  const rootRow = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath));
+  if (!rootRow) throw makeErr('PF_E_WORKSPACE_NOT_ATTACHED', `Workspace is not attached: ${rootRealpath}`);
+  const workspaceId = rootRow.workspace_id;
+  const wsMeta = isPlainObj(rawCfg.workspace) ? rawCfg.workspace : {};
+  if (isPlainObj(wsMeta.slots)) for (const v of Object.values(wsMeta.slots)) if (v) assertSafeSlotCmd(v);
+  const rulesIn = Array.isArray(rawCfg.rules) ? rawCfg.rules : [];
+  for (const r of rulesIn) {
+    if (!r || !KIND_SET.has(String(r.kind)) || !OUTCOME_SET.has(String(r.outcome || 'deny'))) throw makeErr('PF_E_INVALID_RULE', `Invalid imported rule: ${r?.title || r?.kind}`);
+  }
+  const assetsIn = Array.isArray(rawCfg.assets) ? rawCfg.assets : [];
+  for (const a of assetsIn) {
+    if (!a || !ASSET_SET.has(String(a.kind)) || !a.title || !a.target) throw makeErr('PF_E_INVALID_ASSET', `Invalid imported asset: ${a?.title || a?.kind}`);
+  }
+  const customWf = isPlainObj(rawCfg.workflow) && isPlainObj(rawCfg.workflow.nodes) ? rawCfg.workflow : null;
+  if (opts.directApply !== true) {
+    const proposal = createDraftProposal(store, {
+      kind: 'team_config', scope: 'workspace', workspaceId,
+      title: `导入配置 (${wsMeta.name || path.basename(rootRealpath)})`,
+      description: `Rules: ${rulesIn.length}, Assets: ${assetsIn.length}${wsMeta.workflowId ? `, Workflow: ${wsMeta.workflowId}` : ''}`,
+      payload: { workspace: wsMeta, rules: rulesIn, assets: assetsIn, workflow: customWf },
+      sourceQuote: String(opts.sourceQuote || '.project-forge.json import'),
+    });
+    return { mode: 'draft', workspaceId, proposal };
+  }
+  const createdRules = [];
+  const createdAssets = [];
+  withImmediateTx(store, () => {
+    const curWs = normalizeRow(store.db.prepare('SELECT config_json, mode, default_lane FROM workspaces WHERE workspace_id = ?').get(workspaceId));
+    let cur = {};
+    try { cur = JSON.parse(curWs?.config_json || '{}') || {}; } catch {}
+    if (typeof wsMeta.workflowId === 'string' && wsMeta.workflowId.trim()) cur.workflowId = wsMeta.workflowId.trim();
+    if (isPlainObj(wsMeta.slots)) cur.slots = { ...(isPlainObj(cur.slots) ? cur.slots : {}), ...wsMeta.slots };
+    const nextLane = wsMeta.defaultLane === 'integrate' || wsMeta.defaultLane === 'draft' ? wsMeta.defaultLane : (curWs?.default_lane || 'draft');
+    const nextMode = wsMeta.mode === 'team' || wsMeta.mode === 'solo' ? wsMeta.mode : (curWs?.mode || 'solo');
+    const pd = sha256Hex(canonicalJson({ mode: nextMode, defaultLane: nextLane, config: cur }));
+    store.db.prepare('UPDATE workspaces SET mode = ?, default_lane = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?')
+      .run(nextMode, nextLane, canonicalJson(cur), pd, new Date().toISOString(), workspaceId);
+    for (const r of rulesIn) createdRules.push(createRule(store, { ...r, scope: 'workspace', workspaceId, origin: 'team' }));
+    for (const a of assetsIn) createdAssets.push(registerExplicitAsset(store, { ...a, scope: 'workspace', workspaceId }));
+  });
+  if (customWf && opts.pfHome) {
+    const wfId = String(customWf.id || wsMeta.workflowId || 'imported').replaceAll('..', '').replaceAll('/', '').replaceAll('\\', '');
+    if (wfId) {
+      const wfDir = path.join(opts.pfHome, 'workflows');
+      fs.mkdirSync(wfDir, { recursive: true });
+      fs.writeFileSync(path.join(wfDir, `${wfId}.loop.json`), JSON.stringify({ ...customWf, id: wfId }, null, 2) + '\n', 'utf8');
+    }
+  }
+  return { mode: 'applied', workspaceId, createdRules, createdAssets };
 }

@@ -9,7 +9,7 @@ import { computeBrokerEndpoint, ensureBrokerConnected, tryConnectAndPing } from 
 import { applyMergePatch } from '../kernel/graph.mjs';
 import { buildSanitizedEnv } from '../kernel/sandbox-contract.mjs';
 import { closeStore, openStore, resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
-import { exportWorkspaceConfig } from '../kernel/rules.mjs';
+import { exportWorkspaceConfig, importWorkspaceConfig } from '../kernel/rules.mjs';
 import { resolveFactoryWorkflowPath } from '../kernel/workflows.mjs';
 import { adoptDirtyIntoWorktree, createFullWorktree } from '../capabilities/git-sandbox/index.mjs';
 
@@ -140,19 +140,21 @@ async function cmdAttach(positionals, flags, ctx) {
     gitCommonDirRealpath = fs.existsSync(resolvedGit) ? fs.realpathSync(resolvedGit) : resolvedGit;
   }
   const probe = probeManifestsReadOnly(rootRealpath);
+  const attachCfg = {
+    ecosystems: probe.ecosystems,
+    candidateScripts: probe.candidateScripts,
+    registeredProbesOnly: Boolean(flags['non-interactive']),
+  };
+  if (typeof flags.workflow === 'string' && flags.workflow.trim()) attachCfg.workflowId = flags.workflow.trim();
+  if (typeof flags.verify === 'string' && flags.verify.trim()) {
+    attachCfg.slots = { test: flags.verify.trim() };
+    attachCfg.verifyCommand = flags.verify.trim();
+  }
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
     const res = await client.call('workspace/attach', {
       workspaceId: typeof flags.workspace === 'string' ? flags.workspace : undefined,
-      rootRealpath,
-      gitCommonDirRealpath,
-      isGitRepo,
-      name: path.basename(rootRealpath),
-      config: {
-        ecosystems: probe.ecosystems,
-        candidateScripts: flags['non-interactive'] ? probe.candidateScripts : probe.candidateScripts,
-        registeredProbesOnly: Boolean(flags['non-interactive']),
-      },
+      rootRealpath, gitCommonDirRealpath, isGitRepo, name: path.basename(rootRealpath), config: attachCfg,
     });
     const out = { ...res, isGitRepo, ecosystems: probe.ecosystems, candidateScripts: probe.candidateScripts };
     output(out, Boolean(flags.json), `Attached workspace ${res.workspaceId} (${rootRealpath})`);
@@ -203,7 +205,7 @@ async function cmdExportConfig(positionals, flags, ctx) {
   const outPath = typeof flags.out === 'string' ? path.resolve(flags.out) : path.join(rootRealpath, '.project-forge.json');
   const store = await openStore(ctx.pfHome);
   try {
-    const exported = exportWorkspaceConfig(store, rootRealpath);
+    const exported = exportWorkspaceConfig(store, rootRealpath, { pfHome: ctx.pfHome });
     if (!exported) {
       output({ ok: false, code: 'PF_E_WORKSPACE_NOT_ATTACHED', rootRealpath }, Boolean(flags.json), 'Workspace is not attached; run `pf attach` first.');
       return 1;
@@ -213,6 +215,22 @@ async function cmdExportConfig(positionals, flags, ctx) {
     return 0;
   } finally {
     closeStore(store, { checkpoint: false });
+  }
+}
+
+async function cmdImportConfig(positionals, flags, ctx) {
+  const targetDir = path.resolve(positionals[1] || process.cwd());
+  const rootRealpath = fs.existsSync(targetDir) ? fs.realpathSync(targetDir) : targetDir;
+  const inPath = path.resolve(typeof flags.file === 'string' ? flags.file : path.join(rootRealpath, '.project-forge.json'));
+  if (!fs.existsSync(inPath)) throw new Error(`Config file not found: ${inPath}`);
+  const parsed = JSON.parse(fs.readFileSync(inPath, 'utf8'));
+  const store = await openStore(ctx.pfHome);
+  try {
+    const res = importWorkspaceConfig(store, rootRealpath, parsed, { directApply: Boolean(flags.apply || flags.yes), pfHome: ctx.pfHome });
+    output({ ok: true, ...res }, Boolean(flags.json), res.mode === 'draft' ? `Queued import proposal ${res.proposal.proposalId}` : `Applied config from ${inPath}`);
+    return 0;
+  } finally {
+    closeStore(store, { checkpoint: true });
   }
 }
 
@@ -447,7 +465,7 @@ export async function runCli(argv, opts) {
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
     process.stdout.write(
       'project-forge (pf) v8.0.0-alpha.1\n' +
-      'Commands: attach, detach, init-mcp, export-config, guard, promote, approve, diff, doctor, export-skill, orient, ui, mcp, broker\n'
+      'Commands: attach, detach, init-mcp, export-config, import-config, guard, promote, approve, diff, doctor, export-skill, orient, ui, mcp, broker\n'
     );
     return 0;
   }
@@ -460,6 +478,7 @@ export async function runCli(argv, opts) {
   if (cmd === 'detach') return cmdDetach(positionals, flags, ctx);
   if (cmd === 'init-mcp') return cmdInitMcp(flags);
   if (cmd === 'export-config') return cmdExportConfig(positionals, flags, ctx);
+  if (cmd === 'import-config') return cmdImportConfig(positionals, flags, ctx);
   if (cmd === 'promote') return cmdPromote(positionals, flags, ctx);
   if (cmd === 'approve') return cmdApprove(positionals, flags, ctx);
   if (cmd === 'diff') return cmdDiff(positionals, flags, ctx);

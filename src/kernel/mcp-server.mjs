@@ -429,7 +429,11 @@ function findOrCreateRun(store, args, meta = {}) {
   const runId = `run_${crypto.randomBytes(10).toString('hex')}`;
   const lane = wsRow.default_lane || 'draft';
   const isolationMode = lane === 'integrate' ? 'in-place-audited' : 'in-place-draft';
-  const workflowId = lane === 'integrate' ? 'integrate-feature' : 'draft-quick';
+  let wsCfg = {};
+  try { wsCfg = JSON.parse(wsRow.config_json || '{}') || {}; } catch {}
+  const workflowId = (typeof args.workflowId === 'string' && args.workflowId.trim())
+    ? args.workflowId.trim()
+    : (typeof wsCfg.workflowId === 'string' && wsCfg.workflowId.trim() ? wsCfg.workflowId.trim() : (lane === 'integrate' ? 'integrate-feature' : 'draft-quick'));
   const now = new Date().toISOString();
   const frozenSnapshot = {
     frozenAt: now,

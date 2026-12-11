@@ -12,7 +12,7 @@ import {
 import { applyMergePatch, validateAndSortGraph } from './graph.mjs';
 
 const RISK_ORDER = Object.freeze({ low: 0, standard: 1, high: 2 });
-const ALLOWED_PROPOSAL_ACTIONS = new Set(['insert_before', 'escalate_risk', 'split_run', 'waiver']);
+const ALLOWED_PROPOSAL_ACTIONS = new Set(['insert_before', 'escalate_risk', 'split_run', 'waiver', 'abort_run']);
 const VALID_AUTHORITY_KINDS = new Set(['waiver', 'approval', 'policy_edit', 'session']);
 const VALID_INTERRUPT_KINDS = new Set([
   'waiver', 'tests_deleted', 'verifier_modified', 'split_drop_failing', 'stagnation', 'approval',
@@ -551,6 +551,15 @@ export function validateProposal(store, run, spec, proposal, registry) {
       }
       throw err;
     }
+  }
+  if (action === 'abort_run') {
+    const reason = typeof proposal.reason === 'string' && proposal.reason.trim() ? proposal.reason.trim() : 'Aborted via pf_propose';
+    withImmediateTx(store, () => {
+      const now = new Date().toISOString();
+      store.db.prepare("UPDATE runs SET status = 'aborted', updated_at = ? WHERE run_id = ?").run(now, run.run_id);
+      appendRunEvent(store, run.run_id, 'run_aborted', { reason, source: 'pf_propose' });
+    });
+    return { accepted: true, status: 'aborted', runId: run.run_id, reason };
   }
   return { accepted: false, code: 'PF_E_PROPOSAL_FORBIDDEN', reason: 'Unsupported proposal action' };
 }

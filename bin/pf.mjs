@@ -150,12 +150,32 @@ async function runBrokerCommand(args) {
     defaultsDir: DEFAULTS_DIR,
   });
 
+  let wbServer = null;
+  const workbenchHost = {
+    async ensureStarted({ port, setSseCount }) {
+      if (!wbServer) {
+        const { createWorkbenchServer } = await import('../src/workbench/server.mjs');
+        wbServer = createWorkbenchServer({
+          store, pfHome, defaultsDir: DEFAULTS_DIR, registry, port, onSseCountChange: setSseCount,
+        });
+        await wbServer.start();
+      }
+      const boot = wbServer.mintBootstrapToken();
+      return { port: wbServer.getPort(), url: `http://localhost:${wbServer.getPort()}/#token=${boot.bootstrapToken}`, expiresAt: boot.expiresAt };
+    },
+    notifyMutation(method, params, result) {
+      if (wbServer) wbServer.publishEvent('mutation', { method, runId: result?.runId || params?.runId || null, at: new Date().toISOString() });
+    },
+    async stop() { if (wbServer) { await wbServer.stop(); wbServer = null; } },
+  };
+
   await runBrokerServer({
     pfHome,
     startupLockPath,
     idleTtlMs,
     handlers,
     store,
+    workbenchHost,
   });
 }
 

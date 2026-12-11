@@ -3,15 +3,15 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeRow, verifyRunEventChain } from '../kernel/store.mjs';
-import { listRunFacts } from '../kernel/facts.mjs';
-import { validateAndSortGraph } from '../kernel/graph.mjs';
+import { appendRunEvent, canonicalJson, normalizeRow, sha256Hex, verifyRunEventChain, withImmediateTx } from '../kernel/store.mjs';
+import { isFactSatisfyingInvariant, listRunFacts } from '../kernel/facts.mjs';
+import { getAllowedScopeModesForLane, validateAndSortGraph } from '../kernel/graph.mjs';
 import { listPendingInterrupts } from '../kernel/policy.mjs';
 import { deriveEnforcementGrade, derivePostHookOnline, planShortestPath } from '../kernel/mcp-server.mjs';
 import {
-  approveDraftProposal, createDraftProposal, createRule, deleteRule, discardDraftProposal,
-  evaluateRulesShadow, getExplicitAsset, getRule, listDraftProposals, listExplicitAssets,
-  listRules, registerExplicitAsset, resolveEffectiveRules, updateRule,
+  approveDraftProposal, assertSafeSlotCmd, createDraftProposal, createRule, deleteExplicitAsset, deleteRule,
+  discardDraftProposal, evaluateRulesShadow, getExplicitAsset, getRule, importWorkspaceConfig, listDraftProposals,
+  listExplicitAssets, listRules, registerExplicitAsset, resolveEffectiveRules, updateRule,
 } from '../kernel/rules.mjs';
 
 const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -52,7 +52,12 @@ function buildCausalGraph(store, ctx, workspaceId, run) {
   const spec = run ? ctx.loadWorkflowSpecForRun(run) : (ctx.listWorkflowFiles().find((w) => w.id === 'integrate-feature')?.merged || { id: 'integrate-feature', nodes: {}, invariants: [] });
   const facts = run ? listRunFacts(store, run.run_id) : [];
   const rules = resolveEffectiveRules(store, { workspaceId, runId: run?.run_id ?? null });
-  const verifiedSet = new Set(facts.filter((f) => f.verdict === 'verified').map((f) => f.type));
+  const epoch = run && ctx.buildWorkbenchEpoch ? ctx.buildWorkbenchEpoch(run, facts) : null;
+  const scopes = run ? getAllowedScopeModesForLane(run.lane) : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
+  const verifiedSet = new Set(
+    (epoch ? facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes }, epoch)) : facts.filter((f) => f.verdict === 'verified'))
+      .map((f) => f.type)
+  );
   const failedSet = new Set(facts.filter((f) => f.verdict === 'failed').map((f) => f.type));
   const grade = run ? deriveEnforcementGrade(run) : 'mcp_advisory';
   let sortedIds = [];
@@ -180,7 +185,11 @@ export function createStudioApiRouter(ctx) {
     if (method === 'GET' && pathname === '/api/state') {
       const wsFilter = urlObj.searchParams.get('workspaceId') || null;
       const reqRunId = urlObj.searchParams.get('runId') || null;
-      const workspaces = store.db.prepare('SELECT w.workspace_id, w.name, w.mode, w.maturity_level, w.default_lane, r.root_realpath FROM workspaces w LEFT JOIN workspace_roots r ON r.workspace_id = w.workspace_id ORDER BY w.updated_at DESC').all().map(normalizeRow);
+      const workspaces = store.db.prepare('SELECT w.workspace_id, w.name, w.mode, w.maturity_level, w.default_lane, w.config_json, r.root_realpath FROM workspaces w LEFT JOIN workspace_roots r ON r.workspace_id = w.workspace_id ORDER BY w.updated_at DESC').all().map((w) => {
+        const n = normalizeRow(w);
+        let cfg = {}; try { cfg = JSON.parse(n.config_json || '{}') || {}; } catch {}
+        return { ...n, workflowId: cfg.workflowId || null, slots: cfg.slots || {} };
+      });
       const rawRuns = (wsFilter
         ? store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 30').all(wsFilter)
         : store.db.prepare('SELECT * FROM runs ORDER BY updated_at DESC LIMIT 30').all()).map(normalizeRow);
@@ -263,6 +272,12 @@ export function createStudioApiRouter(ctx) {
       return sendJson(res, 200, { proposals: listDraftProposals(store, { status: urlObj.searchParams.get('status') || undefined, workspaceId: urlObj.searchParams.get('workspaceId') || undefined }) });
     }
     if (method === 'POST' && parts.length === 4 && parts[1] === 'proposals' && parts[3] === 'approve') {
+      const propRow = normalizeRow(store.db.prepare('SELECT kind, title FROM draft_proposals WHERE proposal_id = ?').get(parts[2]));
+      if (!propRow) return sendJson(res, 404, { error: 'PF_E_PROPOSAL_NOT_FOUND', message: `Proposal not found: ${parts[2]}` });
+      if (propRow.kind === 'asset' || propRow.kind === 'team_config') {
+        const proof = await verifyHumanAuthProof(body, { action: 'proposal_approve', targetId: parts[2] });
+        if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
+      }
       try { const out = approveDraftProposal(store, parts[2], { scope: body.scope, workspaceId: body.workspaceId, runId: body.runId }); publishEvent('proposal', { action: 'approved', proposalId: parts[2] }); return sendJson(res, 200, { ok: true, ...out }); }
       catch (err) { return sendJson(res, err?.code === 'PF_E_PROPOSAL_NOT_FOUND' ? 404 : 400, { error: err?.code || 'PROPOSAL_ERROR', message: err.message }); }
     }
@@ -337,6 +352,90 @@ export function createStudioApiRouter(ctx) {
         ...proposals.map((p) => ({ source: 'proposal', at: p.createdAt, proposalId: p.proposalId, kind: p.kind, status: p.status, title: p.title, sourceQuote: p.sourceQuote })),
       ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
       return sendJson(res, 200, { runId, factType, verdict: facts[0]?.verdict || 'verified', facts, history });
+    }
+    if (method === 'POST' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'abort') {
+      const runId = parts[2];
+      const run = normalizeRow(store.db.prepare('SELECT run_id, status FROM runs WHERE run_id = ?').get(runId));
+      if (!run) return sendJson(res, 404, { error: 'RUN_NOT_FOUND' });
+      withImmediateTx(store, () => {
+        store.db.prepare("UPDATE runs SET status = 'aborted', updated_at = ? WHERE run_id = ?").run(new Date().toISOString(), runId);
+        appendRunEvent(store, runId, 'run_aborted', { reason: String(body.reason || 'Aborted in Workbench'), source: 'workbench' });
+      });
+      publishEvent('run', { runId, status: 'aborted' });
+      return sendJson(res, 200, { ok: true, runId, status: 'aborted' });
+    }
+    if (method === 'GET' && pathname === '/api/templates') {
+      return sendJson(res, 200, { templates: ctx.listWorkflowFiles().map((w) => ({ id: w.id, source: w.source, hasOverride: Boolean(w.patch), upstreamChanged: w.upstreamChanged, spec: w.merged })) });
+    }
+    if ((method === 'POST' && pathname === '/api/templates') || (method === 'PUT' && parts.length === 3 && parts[1] === 'templates')) {
+      const tplId = String(parts[2] || body.id || body.spec?.id || '').trim();
+      if (!ctx.isSafeId(tplId)) return sendJson(res, 400, { error: 'INVALID_TEMPLATE_ID' });
+      const existing = ctx.listWorkflowFiles().find((w) => w.id === tplId);
+      if (existing?.source === 'factory') return sendJson(res, 403, { error: 'FACTORY_SHADOW_FORBIDDEN', message: 'Cannot overwrite factory template; save under a new ID' });
+      const spec = isPlainObj(body.spec) ? { ...body.spec, id: tplId } : null;
+      if (!spec || !isPlainObj(spec.nodes)) return sendJson(res, 400, { error: 'INVALID_TEMPLATE_SPEC', message: 'Template spec.nodes is required' });
+      try { validateAndSortGraph(spec); } catch (err) { return sendJson(res, 400, { error: err?.code || 'INVALID_GRAPH', message: err.message }); }
+      const outPath = path.join(pfHome, 'workflows', `${tplId}.loop.json`);
+      ctx.writeJsonAtomic(outPath, spec);
+      publishEvent('workspace', { kind: 'template_saved', templateId: tplId });
+      return sendJson(res, 200, { ok: true, id: tplId, savedPath: outPath, spec });
+    }
+    if (method === 'DELETE' && parts.length === 3 && parts[1] === 'templates') {
+      const tplId = parts[2];
+      if (!ctx.isSafeId(tplId)) return sendJson(res, 400, { error: 'INVALID_TEMPLATE_ID' });
+      const existing = ctx.listWorkflowFiles().find((w) => w.id === tplId);
+      if (!existing) return sendJson(res, 404, { error: 'TEMPLATE_NOT_FOUND' });
+      if (existing.source === 'factory') return sendJson(res, 403, { error: 'FACTORY_DELETE_FORBIDDEN' });
+      const refs = ctx.findReferencingLoops ? ctx.findReferencingLoops(tplId) : [];
+      if (refs.length > 0) return sendJson(res, 409, { error: 'TEMPLATE_IN_USE', referencedBy: refs });
+      for (const p of [path.join(pfHome, 'workflows', `${tplId}.loop.json`), path.join(pfHome, 'workflows', `${tplId}.json`), path.join(pfHome, 'overrides', `${tplId}.patch.json`), path.join(pfHome, 'overrides', `${tplId}.meta.json`)]) {
+        if (fs.existsSync(p)) fs.rmSync(p, { recursive: true, force: true });
+      }
+      publishEvent('workspace', { kind: 'template_deleted', templateId: tplId });
+      return sendJson(res, 200, { ok: true, deleted: tplId });
+    }
+    if (method === 'POST' && pathname === '/api/templates/import') {
+      try {
+        const wsId = typeof body.workspaceId === 'string' && body.workspaceId ? body.workspaceId : null;
+        let rootPath = typeof body.rootRealpath === 'string' && body.rootRealpath ? body.rootRealpath : null;
+        if (!rootPath && wsId) rootPath = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? LIMIT 1').get(wsId))?.root_realpath || null;
+        if (!rootPath) return sendJson(res, 400, { error: 'WORKSPACE_REQUIRED', message: 'workspaceId or rootRealpath is required' });
+        const cfgObj = isPlainObj(body.config) ? body.config : body;
+        if (body.direct === true) {
+          const proof = await verifyHumanAuthProof(body, { action: 'config_import', targetId: wsId || rootPath });
+          if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
+        }
+        const resImp = importWorkspaceConfig(store, rootPath, cfgObj, { directApply: body.direct === true, pfHome });
+        publishEvent(resImp.mode === 'draft' ? 'proposal' : 'workspace', { action: 'config_imported', workspaceId: resImp.workspaceId });
+        return sendJson(res, 200, { ok: true, ...resImp });
+      } catch (err) { return sendJson(res, 400, { error: err?.code || 'IMPORT_FAILED', message: err.message }); }
+    }
+    if ((method === 'GET' || method === 'PUT' || method === 'POST') && parts.length === 4 && parts[1] === 'workspaces' && parts[3] === 'config') {
+      const ws = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(parts[2]));
+      if (!ws) return sendJson(res, 404, { error: 'WORKSPACE_NOT_FOUND' });
+      let cur = {}; try { cur = JSON.parse(ws.config_json || '{}') || {}; } catch {}
+      if (method === 'GET') return sendJson(res, 200, { workspaceId: ws.workspace_id, name: ws.name, mode: ws.mode, defaultLane: ws.default_lane, config: cur, workflowId: cur.workflowId || null, slots: cur.slots || {} });
+      try {
+        if (isPlainObj(body.slots)) {
+          for (const v of Object.values(body.slots)) if (v) assertSafeSlotCmd(v);
+          cur.slots = { ...(isPlainObj(cur.slots) ? cur.slots : {}), ...body.slots };
+          for (const [k, v] of Object.entries(cur.slots)) if (v === null || v === '') delete cur.slots[k];
+        }
+        if (body.workflowId !== undefined) {
+          if (body.workflowId === null || body.workflowId === '') delete cur.workflowId;
+          else cur.workflowId = String(body.workflowId).trim();
+        }
+        const nextLane = body.defaultLane === 'integrate' || body.defaultLane === 'draft' ? body.defaultLane : ws.default_lane;
+        const nextMode = body.mode === 'team' || body.mode === 'solo' ? body.mode : ws.mode;
+        if (ws.mode === 'team' && nextMode === 'solo' && hasAnyTeamWorkspace()) return sendJson(res, 403, { error: 'LAYER1_LOCKED', message: 'Cannot downgrade team workspace mode' });
+        const pd = sha256Hex(canonicalJson({ mode: nextMode, defaultLane: nextLane, config: cur }));
+        withImmediateTx(store, () => {
+          store.db.prepare('UPDATE workspaces SET mode = ?, default_lane = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?')
+            .run(nextMode, nextLane, canonicalJson(cur), pd, new Date().toISOString(), ws.workspace_id);
+        });
+        publishEvent('workspace', { kind: 'config_updated', workspaceId: ws.workspace_id });
+        return sendJson(res, 200, { ok: true, workspaceId: ws.workspace_id, mode: nextMode, defaultLane: nextLane, config: cur, workflowId: cur.workflowId || null, slots: cur.slots || {} });
+      } catch (err) { return sendJson(res, 400, { error: err?.code || 'INVALID_CONFIG', message: err.message }); }
     }
     return null;
   };

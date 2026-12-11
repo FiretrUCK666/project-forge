@@ -376,6 +376,7 @@ export async function runBrokerServer(opts) {
   );
   const handlers = opts.handlers || {};
   const store = opts.store || null;
+  const workbenchHost = opts.workbenchHost || null;
   const { kind, endpoint } = computeBrokerEndpoint(resolvedHome);
   const startedAt = new Date().toISOString();
 
@@ -417,6 +418,9 @@ export async function runBrokerServer(opts) {
     if (shuttingDown) return;
     shuttingDown = true;
     if (idleTimer) clearInterval(idleTimer);
+    if (workbenchHost && typeof workbenchHost.stop === 'function') {
+      try { Promise.resolve(workbenchHost.stop()).catch(() => {}); } catch {}
+    }
     for (const sock of sockets) {
       try {
         sock.end();
@@ -514,6 +518,21 @@ export async function runBrokerServer(opts) {
         return;
       }
 
+      if (method === 'workbench/ensure') {
+        if (workbenchHost && typeof workbenchHost.ensureStarted === 'function') {
+          try {
+            const info = await workbenchHost.ensureStarted({
+              port: params?.port,
+              setSseCount: (n) => { activeSseClients = Math.max(0, Number(n) || 0); },
+            });
+            sendJsonRpc(socket, { jsonrpc: '2.0', id, result: info });
+          } catch (err) {
+            sendJsonRpc(socket, { jsonrpc: '2.0', id, error: { code: -32000, message: err instanceof Error ? err.message : String(err) } });
+          }
+          return;
+        }
+      }
+
       const handler = Object.hasOwn(handlers, method) ? handlers[method] : null;
       if (typeof handler !== 'function') {
         sendJsonRpc(socket, {
@@ -531,6 +550,9 @@ export async function runBrokerServer(opts) {
             activeSseClients = Math.max(0, Number(n) || 0);
           },
         });
+        if (workbenchHost && typeof workbenchHost.notifyMutation === 'function' && method !== 'run/status' && method !== 'workspace/list' && method !== 'interrupt/list' && method !== 'guard/stop-check') {
+          try { workbenchHost.notifyMutation(method, params, result); } catch {}
+        }
         sendJsonRpc(socket, { jsonrpc: '2.0', id, result });
       } catch (err) {
         sendJsonRpc(socket, {

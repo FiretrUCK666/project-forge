@@ -8,13 +8,17 @@ import { renderFlowTrack } from '../components/flow-track.js';
 
 function renderOnboarding(state, actions) {
   const lang = state.lang;
-  const ws = (state.snapshot?.workspaces || []).find((w) => w.workspace_id === state.selectedWorkspaceId) || (state.snapshot?.workspaces || [])[0];
-  const wsName = ws ? (ws.name || ws.root_realpath || ws.workspace_id) : 'pf attach';
+  const workspaces = state.snapshot?.workspaces || [];
+  const ws = workspaces.find((w) => w.workspace_id === state.selectedWorkspaceId) || workspaces[0];
+  const wsName = ws ? (ws.name || ws.root_realpath || ws.workspace_id) : (lang === 'zh' ? '选择本地目录并探测校验槽位' : 'Select a local folder to bind');
   const stepBox = (n, title, sub, btn) => h('div', { class: 'hero-step' }, h('span', { class: 'hero-num' }, String(n)), h('strong', null, title), h('div', { class: 'muted' }, sub), btn);
+  const step1Btn = workspaces.length === 0
+    ? h('button', { class: 'btn btn-sm btn-primary', onClick: () => actions.openAttachModal() }, lang === 'zh' ? '+ 绑定目录' : '+ Bind Folder')
+    : h('button', { class: 'btn btn-sm', onClick: () => actions.navigate('templates') }, lang === 'zh' ? '去配置' : 'Open Templates');
   return h('div', { class: 'module-card' },
     h('div', { class: 'module-head' }, h('h1', { class: 'page-title' }, lang === 'zh' ? 'project-forge 运行台' : 'project-forge Run Monitor'), gradePill(deriveProtectionGrade(state), lang)),
     h('div', { class: 'hero-steps' },
-      stepBox(1, lang === 'zh' ? '配置槽位与模板' : 'Configure Slots & Template', wsName, h('button', { class: 'btn btn-sm', onClick: () => actions.navigate('templates') }, lang === 'zh' ? '去配置' : 'Open Templates')),
+      stepBox(1, workspaces.length === 0 ? (lang === 'zh' ? '绑定本地项目目录' : 'Bind Local Folder') : (lang === 'zh' ? '配置槽位与模板' : 'Configure Slots & Template'), wsName, step1Btn),
       stepBox(2, lang === 'zh' ? '规则试跑判定' : 'Simulate Rules', lang === 'zh' ? '先看清命中与拦截结果' : 'Preview rule verdicts safely', h('button', { class: 'btn btn-sm btn-primary', onClick: () => actions.startSampleDryrun() }, icon('dryrun', 13), lang === 'zh' ? '试跑一条规则' : 'Try Dry-Run')),
       stepBox(3, lang === 'zh' ? '接入 AI 客户端' : 'Connect AI Client', 'MCP + pf guard', h('button', { class: 'btn btn-sm', onClick: () => actions.openModal('mcp-config') }, icon('copy', 13), lang === 'zh' ? '复制连接配置' : 'Copy MCP Config'))
     )

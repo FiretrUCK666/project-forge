@@ -161,6 +161,7 @@ export const STATUS_LABELS = {
 export const UI_TEXT = {
   zh: {
     brandSub: '工程流工作台', grpWs: '工作区', grpView: '视图', grpRuns: '运行任务',
+    attachBtn: '+ 绑定目录', noWsHint: '尚未绑定目录',
     navRun: '运行台', navBuilder: '流程与规则', navTemplates: '模板与资产',
     sseLive: '实时同步', sseOff: '重连中', hookGuideBtn: '挂载钩子', mcpBtn: 'MCP',
     themeDark: '深色', themeLight: '浅色', parallelWarn: '另有 {n} 个平行任务',
@@ -170,6 +171,7 @@ export const UI_TEXT = {
   },
   en: {
     brandSub: 'Engineering Workbench', grpWs: 'Workspaces', grpView: 'Views', grpRuns: 'Runs',
+    attachBtn: '+ Bind Folder', noWsHint: 'No folder bound',
     navRun: 'Run Monitor', navBuilder: 'Flow & Rules', navTemplates: 'Templates & Assets',
     sseLive: 'Live SSE', sseOff: 'Reconnecting', hookGuideBtn: 'Hook Setup', mcpBtn: 'MCP',
     themeDark: 'Dark', themeLight: 'Light', parallelWarn: '{n} parallel runs',

@@ -3,10 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertSafeSlotCmd, isPlainObj, isSafeId, parseJson, readJsonSafe } from '../kernel/primitives.mjs';
-import { appendRunEvent, canonicalJson, normalizeRow, updateWorkspaceConfig, withImmediateTx, writeJsonAtomic } from '../kernel/store.mjs';
+import { appendRunEvent, attachWorkspaceRoot, canonicalJson, detachWorkspaceRoot, normalizeRow, syncAttachedRootsIndex, updateWorkspaceConfig, withImmediateTx, writeJsonAtomic } from '../kernel/store.mjs';
 import { applyMergePatch, makeMergePatch, validateAndSortGraph } from '../kernel/graph.mjs';
 import { deleteExplicitAsset, getExplicitAsset, importWorkspaceConfig } from '../kernel/rules.mjs';
 import { loadWorkflowSpec } from '../kernel/workflows.mjs';
+import { probeWorkspaceDir, resolveAttachedWorkspaceId } from '../kernel/workspace-probe.mjs';
 
 function mergePatchPreserveNulls(base, patch) {
   if (!isPlainObj(patch)) return patch;
@@ -266,6 +267,58 @@ export function createOverridesRouter(ctx) {
         publishEvent('workspace', { kind: 'config_updated', workspaceId: ws.workspace_id });
         return sendJson(res, 200, { ok: true, workspaceId: ws.workspace_id, mode: updated.mode, defaultLane: updated.defaultLane, config: updated.config, workflowId: updated.config.workflowId || null, slots: updated.config.slots || {} });
       } catch (err) { return sendJson(res, 400, { error: err?.code || 'INVALID_CONFIG', message: err.message }); }
+    }
+    if (method === 'POST' && pathname === '/api/workspaces/probe') {
+      const rawPath = typeof body.path === 'string' ? body.path.trim() : '';
+      if (!rawPath) return sendJson(res, 400, { error: 'PATH_REQUIRED', message: 'Directory path is required' });
+      const probe = probeWorkspaceDir(rawPath);
+      if (!probe.ok) return sendJson(res, 400, { error: 'PF_E_DIR_NOT_FOUND', message: probe.error });
+      const hit = resolveAttachedWorkspaceId(store, probe.rootRealpath);
+      return sendJson(res, 200, { ...probe, alreadyAttachedWorkspaceId: hit?.workspaceId || null });
+    }
+    if (method === 'POST' && pathname === '/api/workspaces/attach') {
+      try {
+        const rawPath = typeof body.path === 'string' ? body.path.trim() : '';
+        if (!rawPath) return sendJson(res, 400, { error: 'PATH_REQUIRED', message: 'Directory path is required' });
+        const probe = probeWorkspaceDir(rawPath);
+        if (!probe.ok) return sendJson(res, 400, { error: 'PF_E_DIR_NOT_FOUND', message: probe.error });
+        if (body.slots !== undefined && !isPlainObj(body.slots)) return sendJson(res, 400, { error: 'INVALID_SLOTS', message: 'slots must be an object' });
+        if (isPlainObj(body.slots)) for (const v of Object.values(body.slots)) if (v) assertSafeSlotCmd(v);
+        if (typeof body.verifyCommand === 'string' && body.verifyCommand.trim()) assertSafeSlotCmd(body.verifyCommand.trim());
+        const wfId = typeof body.workflowId === 'string' && body.workflowId.trim() ? body.workflowId.trim() : '';
+        if (wfId && !isSafeId(wfId)) return sendJson(res, 400, { error: 'INVALID_WORKFLOW_ID', message: `Invalid workflowId: ${wfId}` });
+        const prevRoot = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(probe.rootRealpath));
+        const prevWs = prevRoot ? normalizeRow(store.db.prepare('SELECT default_lane, config_json FROM workspaces WHERE workspace_id = ?').get(prevRoot.workspace_id)) : null;
+        const prevCfg = prevWs ? parseJson(prevWs.config_json, {}) : {};
+        const wsName = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : probe.name;
+        const defaultLane = body.defaultLane === 'integrate' ? 'integrate' : (body.defaultLane === 'draft' ? 'draft' : (prevWs?.default_lane || 'draft'));
+        const baseCfg = { ...(isPlainObj(prevCfg) ? prevCfg : {}), ecosystems: probe.ecosystems, candidateScripts: probe.candidateScripts };
+        const att = attachWorkspaceRoot(store, { rootRealpath: probe.rootRealpath, gitCommonDirRealpath: probe.gitCommonDirRealpath, isGitRepo: probe.isGitRepo, name: wsName, defaultLane, config: baseCfg });
+        if (body.defaultLane !== undefined || body.workflowId !== undefined || body.slots !== undefined || body.verifyCommand !== undefined) {
+          updateWorkspaceConfig(store, att.workspaceId, ({ config }) => {
+            if (wfId) config.workflowId = wfId; else if (body.workflowId === null || body.workflowId === '') delete config.workflowId;
+            if (isPlainObj(body.slots)) {
+              config.slots = { ...(isPlainObj(config.slots) ? config.slots : {}) };
+              for (const [k, v] of Object.entries(body.slots)) { if (v === null || v === '') delete config.slots[k]; else config.slots[k] = String(v).trim(); }
+            }
+            if (typeof body.verifyCommand === 'string' && body.verifyCommand.trim()) config.verifyCommand = body.verifyCommand.trim();
+            return { defaultLane, config };
+          });
+        }
+        publishEvent('workspace', { kind: 'workspace_attached', workspaceId: att.workspaceId, rootRealpath: probe.rootRealpath });
+        return sendJson(res, 200, { ok: true, workspaceId: att.workspaceId, rootRealpath: probe.rootRealpath, name: wsName, isGitRepo: probe.isGitRepo, ecosystems: probe.ecosystems, candidateScripts: probe.candidateScripts, suggestedSlots: probe.suggestedSlots });
+      } catch (err) { return sendJson(res, 400, { error: err?.code || 'ATTACH_FAILED', message: err.message }); }
+    }
+    if (method === 'DELETE' && parts.length === 3 && parts[1] === 'workspaces') {
+      const workspaceId = parts[2];
+      if (!isSafeId(workspaceId)) return sendJson(res, 400, { error: 'INVALID_WORKSPACE_ID' });
+      const ws = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspaces WHERE workspace_id = ?').get(workspaceId));
+      const roots = store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ?').all(workspaceId).map(normalizeRow).filter(Boolean);
+      if (!ws && roots.length === 0) return sendJson(res, 404, { error: 'WORKSPACE_NOT_FOUND' });
+      for (const r of roots) detachWorkspaceRoot(store, r.root_realpath);
+      if (roots.length === 0 && ws) withImmediateTx(store, () => { store.db.prepare('DELETE FROM workspaces WHERE workspace_id = ?').run(workspaceId); syncAttachedRootsIndex(store); });
+      publishEvent('workspace', { kind: 'workspace_detached', workspaceId });
+      return sendJson(res, 200, { ok: true, workspaceId, detached: true });
     }
     return null;
   };

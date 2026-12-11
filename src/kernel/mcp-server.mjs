@@ -1,48 +1,19 @@
 // Static 5-tool MCP protocol layer: byte-frozen tool definitions, dual-channel
 // success mirroring (omitting structuredContent on isError), and facade exports.
-import { isPlainObj, parseJson, toPosix } from './primitives.mjs';
+import { assertSafeSlotCmd, isPlainObj, parseJson, toPosix } from './primitives.mjs';
 import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
 import { emitFact, isFactSatisfyingInvariant, listRunFacts, readBlobSlice } from './facts.mjs';
-import { getAllowedScopeModesForLane, projectCapabilityLease } from './graph.mjs';
+import { getAllowedScopeModesForLane, projectCapabilityLease, validateAndSortGraph } from './graph.mjs';
 import { validateProposal } from './policy.mjs';
-import { createDraftProposal, evaluateRules, PROPOSAL_ACTIONS } from './rules.mjs';
-import {
-  collectRequiredReadDocs,
-  collectRequiredSkills,
-  DEFAULT_INLINE_BUDGET,
-  enforceOrientSizeLimit,
-  fenceOrientUntrustedData,
-  formatSkillInlineOrSpill,
-  loadStepGuideText,
-  preparePushedDocs,
-  preparePushedSkills,
-  spillDocToStub,
-} from './doc-delivery.mjs';
-import {
-  buildCurrentEpoch,
-  deriveEnforcementGrade,
-  derivePostHookOnline,
-  executeCapabilityRun,
-  findOrCreateRun,
-  getEffectiveSnapshotRules,
-  planShortestPath,
-  resolveEffectiveRoot,
-  specForRun,
-  toolError,
-  toolOk,
-} from './run-engine.mjs';
+import { ASSET_KINDS, createDraftProposal, evaluateRules, PROPOSAL_ACTIONS, RULE_KINDS, RULE_OUTCOMES } from './rules.mjs';
+import { collectRequiredReadDocs, collectRequiredSkills, DEFAULT_INLINE_BUDGET, enforceOrientSizeLimit, fenceOrientUntrustedData, formatSkillInlineOrSpill, loadStepGuideText, preparePushedDocs, preparePushedSkills, spillDocToStub } from './doc-delivery.mjs';
+import { buildCurrentEpoch, deriveEnforcementGrade, derivePostHookOnline, executeCapabilityRun, findOrCreateRun, getEffectiveSnapshotRules, planShortestPath, resolveEffectiveRoot, specForRun, toolError, toolOk } from './run-engine.mjs';
 import { createBrokerRpcHandlers as buildBrokerRpcHandlers } from './broker-rpc.mjs';
 
-export {
-  deriveEnforcementGrade,
-  derivePostHookOnline,
-  fenceOrientUntrustedData,
-  formatSkillInlineOrSpill,
-  planShortestPath,
-};
+export { deriveEnforcementGrade, derivePostHookOnline, fenceOrientUntrustedData, formatSkillInlineOrSpill, planShortestPath };
 
 export const SERVER_INSTRUCTIONS =
-  'Before editing or executing tasks, call pf_orient to fetch your run ticket, active step guide, and capability lease. Stay strictly inside minimal change boundaries and active node permissions. Run registered capabilities via pf_run to produce verifiable facts. When blocked or failing, call pf_plan to inspect the shortest compliant path; never bypass gates. Use pf_propose only for typed escalations, waivers, or draft registrations, and pf_artifact to page spilled blobs.';
+  'Before editing or executing tasks, call pf_orient to fetch your run ticket, active step guide, and capability lease; pass pf_orient({ workspacePath, autoAttach: true }) to mount an unattached folder into Plane 1 read-only and receive runId + repo probe. Stay strictly inside minimal change boundaries and active node permissions. Run registered capabilities via pf_run to produce verifiable facts, call pf_plan when blocked or failing (never bypass gates), and call pf_artifact to page spilled blobs. When asked to configure or customize workflows, slots, rules, or skills/docs, call pf_propose({ runId, action: \'propose_registration\', proposalKind: \'team_config\', title, reason, payload: { workflow?, workspace?: { workflowId?, defaultLane?, slots? }, rules?, assets? } }) to queue a validated 1-click proposal for human approval in Workbench (#run).';
 
 function deepFreeze(obj) {
   if (obj && typeof obj === 'object') {
@@ -66,6 +37,7 @@ export const STATIC_TOOLS = deepFreeze([
         workflowId: { type: 'string' },
         lane: { type: 'string', enum: ['draft', 'integrate'] },
         forceNewRun: { type: 'boolean' },
+        autoAttach: { type: 'boolean' },
         activeSkills: { type: 'array', items: { type: 'string' } },
         targetPaths: { type: 'array', items: { type: 'string' } },
       },
@@ -101,7 +73,7 @@ export const STATIC_TOOLS = deepFreeze([
   },
   {
     name: 'pf_propose',
-    description: 'Submit a typed workflow proposal (insert_before, escalate_risk, split_run, waiver, abort_run, or propose_registration).',
+    description: 'Submit a typed workflow proposal (insert_before, escalate_risk, split_run, waiver, abort_run, or propose_registration; for team_config use payload.workspace.workflowId for template ID or payload.workflow for full graph spec).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -151,7 +123,7 @@ export function createMcpHandler(ctx) {
   async function handleOrient(args = {}, meta = {}) {
     const found = findOrCreateRun(store, args, meta, ctx);
     if (found.error) return toolError(...found.error);
-    const { run } = found;
+    const { run, workspaceProbe } = found;
     const spec = specForRun(ctx, run);
     const facts = listRunFacts(store, run.run_id);
     const wsRoot = resolveEffectiveRoot(store, run);
@@ -163,59 +135,36 @@ export function createMcpHandler(ctx) {
       hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch,
     });
     const stepGuide = formatSkillInlineOrSpill(pfHome, run.workspace_id, loadStepGuideText(ctx, spec, lease.activeNodeIds));
-    const allowedScopes = getAllowedScopeModesForLane(run.lane);
-    const editCounts = parseJson(run.edit_counts_json, {});
+    const allowedScopes = getAllowedScopeModesForLane(run.lane), editCounts = parseJson(run.edit_counts_json, {});
     const loopedFiles = Object.keys(editCounts).filter((k) => Number(editCounts[k]) >= 4);
-    const parallelRow = normalizeRow(
-      store.db.prepare('SELECT COUNT(*) AS cnt FROM runs WHERE workspace_id = ? AND status IN (?, ?)').get(run.workspace_id, 'active', 'awaiting_human')
-    );
+    const parallelRow = normalizeRow(store.db.prepare('SELECT COUNT(*) AS cnt FROM runs WHERE workspace_id = ? AND status IN (?, ?)').get(run.workspace_id, 'active', 'awaiting_human'));
     const parallelRunsCount = parallelRow ? Number(parallelRow.cnt) : 1;
     const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
     const spilledRegistry = isPlainObj(frozenSnap.spilledDocs) ? { ...frozenSnap.spilledDocs } : {};
     const spilledSkillRegistry = isPlainObj(frozenSnap.spilledSkills) ? { ...frozenSnap.spilledSkills } : {};
     const targetPaths = Array.isArray(args.targetPaths) ? args.targetPaths : [];
-    const evalOrientRules = (factArr) => evaluateRules({
-      store, workspaceId: run.workspace_id, runId: run.run_id, action: 'orient',
-      targetPaths, facts: factArr, changedFilesCount: Object.keys(editCounts).length,
-      activeSkills: [], enforcementGrade, frozenSnapshot: frozenSnap,
-    });
+    const evalOrientRules = (factArr) => evaluateRules({ store, workspaceId: run.workspace_id, runId: run.run_id, action: 'orient', targetPaths, facts: factArr, changedFilesCount: Object.keys(editCounts).length, activeSkills: [], enforcementGrade, frozenSnapshot: frozenSnap });
     const computeFactsView = (factArr) => {
-      const valid = factArr.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch))
-        .map((f) => ({ factId: f.factId, type: f.type, verdict: f.verdict }));
+      const valid = factArr.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch)).map((f) => ({ factId: f.factId, type: f.type, verdict: f.verdict }));
       const validTypes = new Set(valid.map((f) => f.type));
       return { validFacts: valid, missingFacts: lease.requiredFacts.filter((r) => !validTypes.has(r.fact)).map((r) => r.fact) };
     };
-    const initialEval = evalOrientRules(facts);
-    const initialView = computeFactsView(facts);
+    const initialEval = evalOrientRules(facts), initialView = computeFactsView(facts);
     const rawPushedDocs = collectRequiredReadDocs(effRules, wsRoot);
-    const skillBundle = collectRequiredSkills({
-      store, pfHome, wsRoot, workspaceId: run.workspace_id, spec, lease, effRules, activeSkillsHint: args.activeSkills,
-    });
+    const skillBundle = collectRequiredSkills({ store, pfHome, wsRoot, workspaceId: run.workspace_id, spec, lease, effRules, activeSkillsHint: args.activeSkills });
     const payload = {
       workspaceId: run.workspace_id, runId: run.run_id, workflowId: run.workflow_id, sessionKey: run.session_key ?? null,
-      lane: run.lane, isolationMode: run.isolation_mode, riskTier: run.risk_tier,
-      postHookOnline, enforcementGrade, parallelRunsCount,
-      activeNodeIds: lease.activeNodeIds, stepGuide, lease,
-      validFacts: initialView.validFacts, missingFacts: initialView.missingFacts,
-      ruleWarnings: initialEval.warnings, missingRuleRequirements: initialEval.missingRequirements,
-      deadEnds: parseJson(run.dead_ends_json, []),
-      workerRules: [
-        'Stay inside lease.writableGlobs and activeNodeIds.',
-        'Never bypass verification gates; use pf_run for registered checks.',
-        'Call pf_plan if blocked or unsure of next required fact.',
-      ],
+      lane: run.lane, isolationMode: run.isolation_mode, riskTier: run.risk_tier, postHookOnline, enforcementGrade, parallelRunsCount,
+      activeNodeIds: lease.activeNodeIds, stepGuide, lease, validFacts: initialView.validFacts, missingFacts: initialView.missingFacts,
+      ruleWarnings: initialEval.warnings, missingRuleRequirements: initialEval.missingRequirements, deadEnds: parseJson(run.dead_ends_json, []),
+      workerRules: ['Stay inside lease.writableGlobs and activeNodeIds.', 'Never bypass verification gates; use pf_run for registered checks.', 'Call pf_plan if blocked or unsure of next required fact.'],
       nextSteps: lease.activeNodeIds.length > 0 ? [`Execute active node "${lease.activeNodeIds[0]}" via pf_run`] : ['All active workflow nodes satisfied.'],
+      ...(workspaceProbe ? { workspaceProbe } : {}),
     };
-    if (parallelRunsCount > 1) {
-      payload.parallelRunsWarning = `Detected ${parallelRunsCount} concurrent active runs in this workspace; stay inside your assigned session/runId.`;
-    }
+    if (parallelRunsCount > 1) payload.parallelRunsWarning = `Detected ${parallelRunsCount} concurrent active runs in this workspace; stay inside your assigned session/runId.`;
     if (loopedFiles.length > 0) payload.loopWarning = `Repeated edits without new verified fact on: ${loopedFiles.join(', ')}`;
-    if (rawPushedDocs.length > 0) {
-      payload.pushedDocs = preparePushedDocs(pfHome, run.workspace_id, rawPushedDocs, spilledRegistry, DEFAULT_INLINE_BUDGET);
-    }
-    if (skillBundle.resolved.length > 0) {
-      payload.pushedSkills = preparePushedSkills(pfHome, run.workspace_id, skillBundle.resolved, spilledSkillRegistry, DEFAULT_INLINE_BUDGET);
-    }
+    if (rawPushedDocs.length > 0) payload.pushedDocs = preparePushedDocs(pfHome, run.workspace_id, rawPushedDocs, spilledRegistry, DEFAULT_INLINE_BUDGET);
+    if (skillBundle.resolved.length > 0) payload.pushedSkills = preparePushedSkills(pfHome, run.workspace_id, skillBundle.resolved, spilledSkillRegistry, DEFAULT_INLINE_BUDGET);
     if (typeof ctx.resolveUntrustedDocs === 'function') {
       const docs = await ctx.resolveUntrustedDocs(run, lease);
       if (Array.isArray(docs) && docs.length > 0) {
@@ -282,16 +231,53 @@ export function createMcpHandler(ctx) {
     const { run } = found;
     if (args.action === 'propose_registration') {
       try {
+        if (args.payload !== undefined && !isPlainObj(args.payload)) {
+          return toolError('PF_E_INVALID_PROPOSAL', 'Proposal payload must be a plain object', 'Pass payload as an object.');
+        }
+        const payloadIn = isPlainObj(args.payload) ? args.payload : {};
+        if (payloadIn.workflow !== undefined && payloadIn.workflow !== null) validateAndSortGraph(payloadIn.workflow);
+        if (payloadIn.workspace !== undefined) {
+          if (!isPlainObj(payloadIn.workspace)) return toolError('PF_E_INVALID_PROPOSAL', 'payload.workspace must be an object', 'Provide a plain object for payload.workspace.');
+          if (payloadIn.workspace.slots !== undefined) {
+            if (!isPlainObj(payloadIn.workspace.slots)) return toolError('PF_E_INVALID_PROPOSAL', 'payload.workspace.slots must be an object', 'Map slot names to command strings.');
+            for (const v of Object.values(payloadIn.workspace.slots)) if (v) assertSafeSlotCmd(v);
+          }
+          if (payloadIn.workspace.defaultLane !== undefined && payloadIn.workspace.defaultLane !== 'draft' && payloadIn.workspace.defaultLane !== 'integrate') {
+            return toolError('PF_E_INVALID_PROPOSAL', `Invalid defaultLane: ${payloadIn.workspace.defaultLane}`, 'Use "draft" or "integrate".');
+          }
+        }
+        if (payloadIn.rules !== undefined) {
+          if (!Array.isArray(payloadIn.rules)) return toolError('PF_E_INVALID_PROPOSAL', 'payload.rules must be an array', 'Provide an array of rule definitions.');
+          const kindSet = new Set(RULE_KINDS), outSet = new Set(RULE_OUTCOMES);
+          for (const r of payloadIn.rules) {
+            if (!isPlainObj(r) || !kindSet.has(String(r.kind ?? '').trim())) return toolError('PF_E_INVALID_PROPOSAL', `Invalid rule kind: ${r?.kind}`, `Use one of: ${RULE_KINDS.join(', ')}`);
+            if (r.outcome !== undefined && !outSet.has(String(r.outcome).trim())) return toolError('PF_E_INVALID_PROPOSAL', `Invalid rule outcome: ${r.outcome}`, `Use one of: ${RULE_OUTCOMES.join(', ')}`);
+            if (!String(r.title ?? '').trim()) return toolError('PF_E_INVALID_PROPOSAL', 'Each rule entry requires a non-empty title', 'Add title to each rule.');
+          }
+        }
+        if (payloadIn.assets !== undefined) {
+          if (!Array.isArray(payloadIn.assets)) return toolError('PF_E_INVALID_PROPOSAL', 'payload.assets must be an array', 'Provide an array of asset definitions.');
+          const astSet = new Set(ASSET_KINDS);
+          for (const a of payloadIn.assets) {
+            if (!isPlainObj(a) || !astSet.has(String(a.kind ?? '').trim()) || !String(a.title ?? '').trim() || !String(a.target ?? '').trim()) {
+              return toolError('PF_E_INVALID_PROPOSAL', `Invalid asset entry: ${a?.title || a?.kind}`, `Use kind in [${ASSET_KINDS.join(', ')}] with title and target.`);
+            }
+          }
+        }
         const prop = createDraftProposal(store, {
           kind: args.proposalKind || 'rule', scope: args.scope || 'workspace',
           workspaceId: run.workspace_id, runId: run.run_id,
           title: args.title || args.reason || 'Draft registration', description: args.description || args.reason || '',
-          payload: isPlainObj(args.payload) ? args.payload : {}, sourceQuote: args.sourceQuote || args.reason || '',
+          payload: payloadIn, sourceQuote: args.sourceQuote || args.reason || '',
         });
         appendRunEvent(store, run.run_id, 'draft_proposal_created', { proposalId: prop.proposalId, kind: prop.kind, title: prop.title });
-        return toolOk({ accepted: true, status: 'draft', proposal: prop, message: 'Draft proposal queued for human approval.' });
+        return toolOk({
+          accepted: true, status: 'draft', proposal: prop, message: 'Draft proposal queued for human approval.',
+          nextSteps: ['Approve in Workbench (#run -> Proposals) or via `pf approve` / POST /api/proposals/:id/approve.'],
+        });
       } catch (err) {
-        return toolError(err?.code || 'PF_E_INVALID_PROPOSAL', err instanceof Error ? err.message : String(err), 'Provide valid registration proposal fields.');
+        const msg = err instanceof Error ? err.message : String(err);
+        return toolError('PF_E_INVALID_PROPOSAL', err?.code ? `${err.code}: ${msg}` : msg, 'Fix invalid workflow, slot commands, or rule fields and retry pf_propose.');
       }
     }
     const decision = validateProposal(store, run, specForRun(ctx, run), args, registry);

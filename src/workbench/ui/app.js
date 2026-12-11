@@ -24,8 +24,9 @@ const state = {
   sseConnected: false, statusError: '', statusToast: '', snapshot: null, templates: [], studioAssets: null,
   capabilities: [], capabilityGroups: [],
   rules: [], proposals: [], assets: [], causalData: null, auditData: null, dryrunResult: null, planResult: null,
-  preflightResult: null, confirmAbort: false, drawerItem: null, drawerTab: 'rules', modal: null, shortCodeDrafts: {},
+  preflightResult: null, confirmAbort: false, confirmDetachWsId: '', drawerItem: null, drawerTab: 'rules', modal: null, shortCodeDrafts: {},
   jsonModalDraft: '', jsonModalError: '',
+  attachDraft: { path: '', name: '', workflowId: '', defaultLane: 'draft', slotsList: [], probing: false, error: '', probe: null },
   builderSourceId: 'integrate-feature', builderTemplateId: 'custom-team-flow', builderLane: 'integrate', builderBlocks: [],
   builderSpecExtra: {}, builderInvariants: [], builderInvariantsCustom: false, builderDirty: false, builderInitialized: false,
   selectedBuilderIdx: 0, editingRuleId: null, ruleEditDraft: null, creatingRule: false,
@@ -139,7 +140,10 @@ async function refreshCore() {
   if (stRes.ok) {
     state.snapshot = stRes.data;
     const wss = stRes.data.workspaces || [];
-    if (!state.selectedWorkspaceId && wss.length > 0) state.selectedWorkspaceId = stRes.data.activeRun?.workspace_id || wss[0].workspace_id || '';
+    if (wss.length > 0 && (!state.selectedWorkspaceId || !wss.some((w) => w.workspace_id === state.selectedWorkspaceId))) {
+      state.selectedWorkspaceId = stRes.data.activeRun?.workspace_id || wss[0].workspace_id || '';
+      state.selectedRunId = '';
+    } else if (wss.length === 0) { state.selectedWorkspaceId = ''; state.selectedRunId = ''; }
     hydrateWsConfig(wss.find((w) => w.workspace_id === state.selectedWorkspaceId) || wss[0]);
     const wsRuns = (stRes.data.runs || []).filter((r) => !state.selectedWorkspaceId || r.workspace_id === state.selectedWorkspaceId);
     if (wsRuns.length > 0 && (!state.selectedRunId || !wsRuns.some((r) => r.run_id === state.selectedRunId))) {
@@ -190,7 +194,42 @@ const actions = {
   toggleTheme() { state.theme = state.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = state.theme; render(); },
   toggleLang() { state.lang = state.lang === 'zh' ? 'en' : 'zh'; document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en'; render(); },
   openModal(name) { state.modal = name; render(); },
+  openAttachModal() { state.attachDraft = { path: '', name: '', workflowId: '', defaultLane: 'draft', slotsList: [], probing: false, error: '', probe: null }; state.modal = 'attach-workspace'; render(); },
   closeModal() { state.modal = null; render(); },
+  async probeAttachDir() {
+    const d = state.attachDraft;
+    if (!String(d.path || '').trim()) { d.error = state.lang === 'zh' ? '请填写本地项目目录路径。' : 'Path required.'; return render(); }
+    d.probing = true; d.error = ''; render();
+    const res = await api('/api/workspaces/probe', { method: 'POST', body: { path: d.path.trim() } });
+    d.probing = false;
+    if (!res.ok) { d.probe = null; d.error = res.data?.message || res.data?.error || 'Probe failed'; return render(); }
+    d.probe = res.data;
+    if (!d.name) d.name = res.data.name || '';
+    d.slotsList = Object.entries(res.data.suggestedSlots || {}).map(([name, command]) => ({ name, command: String(command || '') }));
+    render();
+  },
+  addAttachSlot(name, command) {
+    const list = state.attachDraft.slotsList;
+    if (!list.some((s) => s.name === name)) { list.push({ name, command }); render(); }
+  },
+  removeAttachSlot(idx) { state.attachDraft.slotsList.splice(idx, 1); render(); },
+  async attachWorkspaceFromModal() {
+    const d = state.attachDraft;
+    if (!String(d.path || '').trim()) { d.error = state.lang === 'zh' ? '请填写本地项目目录路径。' : 'Path required.'; return render(); }
+    const slots = {};
+    for (const s of d.slotsList || []) if (String(s.name || '').trim() && String(s.command || '').trim()) slots[String(s.name).trim()] = String(s.command).trim();
+    const res = await api('/api/workspaces/attach', { method: 'POST', body: { path: d.path.trim(), name: d.name?.trim() || undefined, defaultLane: d.defaultLane, workflowId: d.workflowId || undefined, slots } });
+    if (!res.ok) { d.error = res.data?.message || res.data?.error || 'Attach failed'; return render(); }
+    state.modal = null; state.selectedWorkspaceId = res.data.workspaceId; state.selectedRunId = ''; state.wsConfigDirty = false;
+    setFeedback('', state.lang === 'zh' ? `已绑定项目目录 ${res.data.name}` : `Bound ${res.data.name}`);
+    await refreshCore();
+  },
+  toggleDetachConfirm(wsId) { state.confirmDetachWsId = wsId || ''; render(); },
+  async detachWorkspace(wsId) {
+    state.confirmDetachWsId = '';
+    const out = await runMutation(`/api/workspaces/${encodeURIComponent(wsId)}`, { method: 'DELETE' }, state.lang === 'zh' ? '已解除项目目录绑定。' : 'Workspace detached.');
+    if (out && state.selectedWorkspaceId === wsId) { state.selectedWorkspaceId = ''; state.selectedRunId = ''; state.wsConfigDirty = false; await refreshCore(); }
+  },
   openDrawer(item) { state.drawerItem = item; state.drawerTab = 'rules'; render(); },
   closeDrawer() { state.drawerItem = null; render(); },
   setDrawerTab(t) { state.drawerTab = t; render(); },
@@ -251,10 +290,7 @@ const actions = {
     blk.dependsOn = state.builderBlocks.length > 0 ? [state.builderBlocks[state.builderBlocks.length - 1].nodeId] : [];
     state.builderBlocks.push(blk); state.selectedBuilderIdx = state.builderBlocks.length - 1; touchBlocks();
   },
-  insertBuilderBlock(idx, type = 'verify') {
-    state.builderBlocks.splice(idx, 0, makeBlockFromType(type, state.builderBlocks));
-    state.selectedBuilderIdx = idx; touchBlocks(true);
-  },
+  insertBuilderBlock(idx, type = 'verify') { state.builderBlocks.splice(idx, 0, makeBlockFromType(type, state.builderBlocks)); state.selectedBuilderIdx = idx; touchBlocks(true); },
   moveBuilderBlock(idx, delta) {
     const arr = state.builderBlocks, j = idx + delta;
     if (j < 0 || j >= arr.length) return;
@@ -276,9 +312,7 @@ const actions = {
     state.selectedBuilderIdx = Math.max(0, Math.min(state.selectedBuilderIdx, state.builderBlocks.length - 1));
     touchBlocks();
   },
-  updateBuilderBlock(idx, patch, rerender = false) {
-    if (state.builderBlocks[idx]) { Object.assign(state.builderBlocks[idx], patch); state.builderDirty = true; if (rerender) render(); }
-  },
+  updateBuilderBlock(idx, patch, rerender = false) { if (state.builderBlocks[idx]) { Object.assign(state.builderBlocks[idx], patch); state.builderDirty = true; if (rerender) render(); } },
   renameBuilderNodeId(idx, rawId) {
     const blk = state.builderBlocks[idx], nextId = String(rawId || '').trim();
     if (!blk || !nextId || nextId === blk.nodeId || state.builderBlocks.some((b, i) => i !== idx && b.nodeId === nextId)) return;
@@ -390,23 +424,14 @@ const actions = {
     actions.navigate('templates');
   },
   async importAsset(kind) {
-    const d = state.assetImportDraft;
-    const rawPath = String(kind === 'skill' ? d.skillPath : d.docPath).trim();
+    const d = state.assetImportDraft, rawPath = String(kind === 'skill' ? d.skillPath : d.docPath).trim();
     if (!rawPath) return setFeedback(state.lang === 'zh' ? '请填写本地目录或文件路径。' : 'Path required.');
     const unlock = await unlockHumanAuth(state, api);
-    const body = {
-      kind, path: rawPath, workspaceId: state.selectedWorkspaceId || undefined,
-      scope: kind === 'skill' ? (d.skillScope || 'workspace') : 'workspace',
-      ...(kind === 'doc' && d.docTitle?.trim() ? { title: d.docTitle.trim() } : {}),
-      ...(unlock.ok ? { direct: true, authorityToken: unlock.authorityToken, copyToPfHome: kind === 'skill' } : {}),
-    };
+    const body = { kind, path: rawPath, workspaceId: state.selectedWorkspaceId || undefined, scope: kind === 'skill' ? (d.skillScope || 'workspace') : 'workspace', ...(kind === 'doc' && d.docTitle?.trim() ? { title: d.docTitle.trim() } : {}), ...(unlock.ok ? { direct: true, authorityToken: unlock.authorityToken, copyToPfHome: kind === 'skill' } : {}) };
     const res = await api('/api/assets/import', { method: 'POST', body });
     if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Import failed');
     if (kind === 'skill') d.skillPath = ''; else { d.docPath = ''; d.docTitle = ''; }
-    const msg = res.data.mode === 'saved'
-      ? (state.lang === 'zh' ? `已导入 ${res.data.count || 1} 项${kind === 'skill' ? '技能' : '文档'}。` : `Imported ${res.data.count || 1}.`)
-      : (state.lang === 'zh' ? '已提交为待确认提案。' : 'Queued import proposal.');
-    setFeedback('', msg);
+    setFeedback('', res.data.mode === 'saved' ? (state.lang === 'zh' ? `已导入 ${res.data.count || 1} 项${kind === 'skill' ? '技能' : '文档'}。` : `Imported ${res.data.count || 1}.`) : (state.lang === 'zh' ? '已提交为待确认提案。' : 'Queued import proposal.'));
     await refreshCore();
   },
   markWsConfigDirty() { state.wsConfigDirty = true; },
@@ -429,7 +454,7 @@ const actions = {
     setFeedback('', '');
   },
   async saveWorkspaceConfig(wsId) {
-    const d = state.wsConfigDraft; const slots = {};
+    const d = state.wsConfigDraft, slots = {};
     for (const orig of d.originalSlotNames || []) slots[orig] = null;
     for (const row of d.slotsList || []) if (String(row.name || '').trim()) slots[String(row.name).trim()] = String(row.command || '').trim();
     const ok = await runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'PUT', body: { workflowId: d.workflowId, defaultLane: d.defaultLane, slots } }, state.lang === 'zh' ? '项目配置与检查槽位已保存。' : 'Workspace config saved.');
@@ -446,10 +471,7 @@ const actions = {
   applyRulePreset(pr) { Object.assign(state.ruleDraft, { kind: pr.kind, matchTarget: pr.matchTarget, requirement: pr.requirement, outcome: pr.outcome, scope: pr.scope, title: pr.title }); state.creatingRule = true; render(); },
   async createRule() {
     const f = state.ruleDraft;
-    const out = await runMutation('/api/rules', {
-      method: 'POST',
-      body: { workspaceId: state.selectedWorkspaceId || undefined, runId: f.scope === 'run' ? state.selectedRunId : undefined, kind: f.kind, target: f.matchTarget.trim(), requirement: f.requirement.trim(), scope: f.scope, outcome: f.outcome, title: f.title.trim() || resolveMeta(f.kind, state.lang).title, description: f.title.trim() || `${f.matchTarget} -> ${f.requirement}` },
-    }, state.lang === 'zh' ? '规则已生效。' : 'Rule saved.');
+    const out = await runMutation('/api/rules', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, runId: f.scope === 'run' ? state.selectedRunId : undefined, kind: f.kind, target: f.matchTarget.trim(), requirement: f.requirement.trim(), scope: f.scope, outcome: f.outcome, title: f.title.trim() || resolveMeta(f.kind, state.lang).title, description: f.title.trim() || `${f.matchTarget} -> ${f.requirement}` } }, state.lang === 'zh' ? '规则已生效。' : 'Rule saved.');
     if (out) { state.ruleDraft.title = ''; state.creatingRule = false; render(); }
   },
   startEditRule(rule) {
@@ -461,8 +483,7 @@ const actions = {
   cancelEditRule() { state.editingRuleId = null; state.ruleEditDraft = null; render(); },
   updateRuleEditDraft(patch) { if (state.ruleEditDraft) Object.assign(state.ruleEditDraft, patch); },
   async saveRuleEdit(ruleId) {
-    const ed = state.ruleEditDraft;
-    if (!ed) return;
+    const ed = state.ruleEditDraft; if (!ed) return;
     const out = await runMutation(`/api/rules/${encodeURIComponent(ruleId)}`, { method: 'PATCH', body: { title: ed.title.trim(), target: ed.target.trim(), requirement: ed.requirement.trim(), outcome: ed.outcome, description: ed.description } }, state.lang === 'zh' ? '规则已更新。' : 'Rule updated.');
     if (out) { state.editingRuleId = null; state.ruleEditDraft = null; render(); }
   },
@@ -478,18 +499,15 @@ const actions = {
   },
   discardProposal: (id) => runMutation(`/api/proposals/${encodeURIComponent(id)}/discard`, { method: 'POST', body: {} }),
   async probeAsset(id) {
-    const res = await api(`/api/assets/${encodeURIComponent(id)}/probe`, { method: 'POST', body: {} });
-    const okProbe = res.ok && res.data?.ok === true;
+    const res = await api(`/api/assets/${encodeURIComponent(id)}/probe`, { method: 'POST', body: {} }), okProbe = res.ok && res.data?.ok === true;
     setFeedback(okProbe ? '' : (res.data?.summary || res.data?.message || 'Probe failed'), okProbe ? (state.lang === 'zh' ? `连通通过：${res.data.summary || id}` : `Probe OK: ${id}`) : '');
   },
   deleteAsset: (kind, id) => runMutation(`/api/assets/${encodeURIComponent(id)}`, { method: 'DELETE' }, state.lang === 'zh' ? '已删除。' : 'Deleted.'),
   async allowMcp(id, command) {
-    const unlock = await unlockHumanAuth(state, api);
-    if (!unlock.ok) return setFeedback(unlock.error);
+    const unlock = await unlockHumanAuth(state, api); if (!unlock.ok) return setFeedback(unlock.error);
     const res = await api('/api/mcp/allowlist', { method: 'POST', body: { id, command, authorityToken: unlock.authorityToken } });
     if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Allowlist update failed');
-    Object.assign(state.mcpDraft, { id: '', command: '' });
-    setFeedback('', state.lang === 'zh' ? '已加入白名单。' : 'Added to allowlist.');
+    Object.assign(state.mcpDraft, { id: '', command: '' }); setFeedback('', state.lang === 'zh' ? '已加入白名单。' : 'Added to allowlist.');
     await refreshViewData('templates'); render();
   },
   async resolveInterrupt(intr, approved, opts = {}) {
@@ -500,8 +518,7 @@ const actions = {
     if (out) delete state.shortCodeDrafts[intr.interruptId];
   },
   async registerHardwareKey() {
-    const res = await registerWebAuthnKey(state, api);
-    if (!res.ok) return setFeedback(res.error);
+    const res = await registerWebAuthnKey(state, api); if (!res.ok) return setFeedback(res.error);
     setFeedback('', state.lang === 'zh' ? '硬件密钥已注册。' : 'Key registered.'); await refreshCore();
   },
   async inspectWhy(runId, factType) {

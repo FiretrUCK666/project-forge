@@ -4,30 +4,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPlainObj, isSafeId, parseJson, sha256Hex } from './primitives.mjs';
-import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
+import { appendRunEvent, attachWorkspaceRoot, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
 import { emitFact, isFactSatisfyingInvariant, listRunFacts } from './facts.mjs';
-import {
-  computeDownstreamClosure,
-  computeStepKey,
-  evaluatePredicate,
-  getAllowedScopeModesForLane,
-  projectCapabilityLease,
-  recordFailureAndCheckStagnation,
-  resetStagnationWithHypothesis,
-  validateAndSortGraph,
-} from './graph.mjs';
-import {
-  checkBaseRefPinning,
-  checkDominatorInvariant,
-  checkSeparationOfDuties,
-  computeChallengeHash,
-  consumeAuthorityByNonce,
-  createInterrupt,
-  listActiveApprovals,
-  listPendingInterrupts,
-} from './policy.mjs';
+import { computeDownstreamClosure, computeStepKey, evaluatePredicate, getAllowedScopeModesForLane, projectCapabilityLease, recordFailureAndCheckStagnation, resetStagnationWithHypothesis, validateAndSortGraph } from './graph.mjs';
+import { checkBaseRefPinning, checkDominatorInvariant, checkSeparationOfDuties, computeChallengeHash, consumeAuthorityByNonce, createInterrupt, listActiveApprovals, listPendingInterrupts } from './policy.mjs';
 import { evaluateRules, resolveEffectiveRules } from './rules.mjs';
 import { loadWorkflowSpec, workflowExists } from './workflows.mjs';
+import { probeWorkspaceDir, resolveAttachedWorkspaceId } from './workspace-probe.mjs';
 const POST_HOOK_TTL_MS = 10 * 60 * 1000;
 
 export function toolOk(payload) {
@@ -47,20 +30,14 @@ export function planShortestPath(spec, registry, satisfiedFacts, targetNodeId) {
   const sortedIds = validateAndSortGraph(spec);
   const satisfied = satisfiedFacts instanceof Set ? satisfiedFacts : new Set(satisfiedFacts ?? []);
   const producers = new Map();
-  for (let i = 0; i < sortedIds.length; i += 1) {
-    const id = sortedIds[i];
-    const emits = Array.isArray(spec.nodes[id]?.emits) ? spec.nodes[id].emits : [];
-    for (let j = 0; j < emits.length; j += 1) {
-      if (!producers.has(emits[j])) producers.set(emits[j], []);
-      producers.get(emits[j]).push(id);
+  for (const id of sortedIds) {
+    for (const ft of Array.isArray(spec.nodes[id]?.emits) ? spec.nodes[id].emits : []) {
+      if (!producers.has(ft)) producers.set(ft, []);
+      producers.get(ft).push(id);
     }
   }
-  const targets = targetNodeId
-    ? [targetNodeId]
-    : sortedIds.filter((id) => !sortedIds.some((other) => (spec.nodes[other]?.dependsOn ?? []).includes(id)));
-  const visited = new Set();
-  const ordered = [];
-  const blockedBy = new Set();
+  const targets = targetNodeId ? [targetNodeId] : sortedIds.filter((id) => !sortedIds.some((other) => (spec.nodes[other]?.dependsOn ?? []).includes(id)));
+  const visited = new Set(), ordered = [], blockedBy = new Set();
   function visit(nodeId) {
     if (visited.has(nodeId)) return;
     const node = spec.nodes[nodeId];
@@ -72,20 +49,12 @@ export function planShortestPath(spec, registry, satisfiedFacts, targetNodeId) {
     for (const req of node.requiredFacts ?? []) {
       if (satisfied.has(req.fact)) continue;
       const prod = producers.get(req.fact);
-      if (prod && prod.length > 0) visit(prod[0]);
-      else blockedBy.add(`missing_producer:${req.fact}`);
+      if (prod && prod.length > 0) visit(prod[0]); else blockedBy.add(`missing_producer:${req.fact}`);
     }
-    if (registry && typeof registry.hasCapability === 'function' && node.capabilityId && !registry.hasCapability(node.capabilityId)) {
-      blockedBy.add(`unregistered_capability:${node.capabilityId}`);
-    }
-    ordered.push({
-      nodeId,
-      capabilityId: node.capabilityId ?? null,
-      emits,
-      requires: (node.requiredFacts ?? []).map((r) => r.fact),
-    });
+    if (registry && typeof registry.hasCapability === 'function' && node.capabilityId && !registry.hasCapability(node.capabilityId)) blockedBy.add(`unregistered_capability:${node.capabilityId}`);
+    ordered.push({ nodeId, capabilityId: node.capabilityId ?? null, emits, requires: (node.requiredFacts ?? []).map((r) => r.fact) });
   }
-  for (let i = 0; i < targets.length; i += 1) visit(targets[i]);
+  for (const t of targets) visit(t);
   return { satisfied: ordered.length === 0 && blockedBy.size === 0, shortestPath: ordered, blockedBy: [...blockedBy] };
 }
 
@@ -112,16 +81,21 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
     if (!row) return { error: ['PF_E_RUN_NOT_FOUND', `Run not found: ${args.runId}`, 'Call pf_orient with workspacePath to start a run.'] };
     return { run: row };
   }
-  let wsRow = null;
+  let wsRow = null, workspaceProbe = null;
   if (args.workspacePath) {
-    let realTarget;
-    try { realTarget = fs.realpathSync(args.workspacePath); } catch { realTarget = path.resolve(args.workspacePath); }
-    const rootRow = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(realTarget));
-    if (rootRow) wsRow = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(rootRow.workspace_id));
+    const hit = resolveAttachedWorkspaceId(store, args.workspacePath);
+    if (hit) wsRow = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(hit.workspaceId));
+    else if (args.autoAttach === true) {
+      const probe = probeWorkspaceDir(args.workspacePath);
+      if (!probe.ok) return { error: ['PF_E_DIR_NOT_FOUND', probe.error || `Directory not found: ${args.workspacePath}`, 'Pass an existing local directory as workspacePath.'] };
+      const att = attachWorkspaceRoot(store, { rootRealpath: probe.rootRealpath, gitCommonDirRealpath: probe.gitCommonDirRealpath, isGitRepo: probe.isGitRepo, name: probe.name, config: { ecosystems: probe.ecosystems, candidateScripts: probe.candidateScripts } });
+      wsRow = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(att.workspaceId));
+      workspaceProbe = { newlyAttached: true, workspaceId: att.workspaceId, rootRealpath: probe.rootRealpath, name: probe.name, isGitRepo: probe.isGitRepo, ecosystems: probe.ecosystems, candidateScripts: probe.candidateScripts.slice(0, 12), suggestedSlots: probe.suggestedSlots };
+    }
   } else {
     wsRow = normalizeRow(store.db.prepare('SELECT * FROM workspaces ORDER BY updated_at DESC LIMIT 1').get());
   }
-  if (!wsRow) return { error: ['PF_E_WORKSPACE_NOT_ATTACHED', 'No attached workspace matches the request', 'Run `pf attach` first.'] };
+  if (!wsRow) return { error: ['PF_E_WORKSPACE_NOT_ATTACHED', 'No attached workspace matches the request', 'Run `pf attach` or pass `autoAttach: true` to pf_orient.'] };
   const sessionKey = resolveEffectiveSessionKey(args, meta);
   const reqWf = typeof args.workflowId === 'string' && args.workflowId.trim() ? args.workflowId.trim() : null;
   const reqLane = args.lane === 'integrate' || args.lane === 'draft' ? args.lane : null;
@@ -147,9 +121,9 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
           store.db.prepare('UPDATE runs SET workflow_id = ?, updated_at = ? WHERE run_id = ?').run(reqWf, new Date().toISOString(), activeRun.run_id);
           appendRunEvent(store, activeRun.run_id, 'run_workflow_switched', { from: activeRun.workflow_id, to: reqWf });
         });
-        return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(activeRun.run_id)), workspace: wsRow };
+        return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(activeRun.run_id)), workspace: wsRow, ...(workspaceProbe ? { workspaceProbe } : {}) };
       }
-      return { run: activeRun, workspace: wsRow };
+      return { run: activeRun, workspace: wsRow, ...(workspaceProbe ? { workspaceProbe } : {}) };
     }
   }
   const runId = `run_${crypto.randomBytes(10).toString('hex')}`;
@@ -173,7 +147,7 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
       .run(runId, wsRow.workspace_id, workflowId, lane, isolationMode, wsRow.policy_ref_oid ?? null, sessionKey, canonicalJson(frozenSnapshot), now, now);
     appendRunEvent(store, runId, 'run_created', { workspaceId: wsRow.workspace_id, lane, isolationMode, workflowId, sessionKey });
   });
-  return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId)), workspace: wsRow };
+  return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId)), workspace: wsRow, ...(workspaceProbe ? { workspaceProbe } : {}) };
 }
 
 export function resolveEffectiveRoot(store, run) {
@@ -198,14 +172,9 @@ export async function buildCurrentEpoch(store, run, registry = null, workspaceRo
     }
   }
   return {
-    lane: run.lane,
-    isolationMode: run.isolation_mode,
-    scopeMode,
-    scopeDigests,
-    policyDigest: ws?.policy_digest || 'default',
-    baseRefOid: run.base_ref_oid ?? null,
-    policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null,
-    rewindEpoch: Number(run.rewind_epoch ?? 0),
+    lane: run.lane, isolationMode: run.isolation_mode, scopeMode, scopeDigests,
+    policyDigest: ws?.policy_digest || 'default', baseRefOid: run.base_ref_oid ?? null,
+    policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null, rewindEpoch: Number(run.rewind_epoch ?? 0),
     factEpochFloors: isPlainObj(factEpochFloors) ? factEpochFloors : {},
   };
 }

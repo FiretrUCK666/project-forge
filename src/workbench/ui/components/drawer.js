@@ -1,7 +1,28 @@
-// Proposal Card (clean plain-Chinese preview), On-Demand 3-Tab Step/Fact Drawer, and Hook/MCP Modals.
-import { clearAndAppend, h, icon } from '../core/dom.js';
+// Proposal Card (clean plain-Chinese preview), On-Demand 3-Tab Step/Fact Drawer, and Hook/MCP/Attach Modals.
+import { clearAndAppend, fld, h, icon, selOpts } from '../core/dom.js';
 import { formatRuleSentence, resolveMeta, scopeLabel, statusPill } from '../core/display.js';
 import { RULE_KINDS } from '../core/i18n.js';
+
+function renderTeamConfigPreview(payload, lang) {
+  const wf = payload.workflow && typeof payload.workflow === 'object' ? payload.workflow : null;
+  const ws = payload.workspace && typeof payload.workspace === 'object' ? payload.workspace : {};
+  const wfId = wf?.id || ws.workflowId || '';
+  const wfSteps = wf?.nodes && typeof wf.nodes === 'object' ? Object.keys(wf.nodes).length : 0;
+  const slots = Object.entries(ws.slots || {}).filter(([, v]) => Boolean(v));
+  const rules = Array.isArray(payload.rules) ? payload.rules : [];
+  const assets = Array.isArray(payload.assets) ? payload.assets : [];
+  const pills = [];
+  if (wfId || wfSteps > 0) pills.push(h('span', { class: 'pill pill-accent' }, wfSteps > 0 ? (lang === 'zh' ? `流程: ${wfId || '自定义'} (${wfSteps} 步)` : `Flow: ${wfId || 'custom'} (${wfSteps})`) : (lang === 'zh' ? `模板: ${wfId}` : `Template: ${wfId}`)));
+  if (ws.defaultLane) pills.push(h('span', { class: 'pill' }, lang === 'zh' ? `车道: ${ws.defaultLane === 'integrate' ? '正式合入' : '草稿探索'}` : `Lane: ${ws.defaultLane}`));
+  if (slots.length > 0) pills.push(h('span', { class: 'pill pill-good' }, lang === 'zh' ? `槽位 ${slots.length} 个 (${slots.map(([k]) => `slot:${k}`).join(', ')})` : `${slots.length} slots`));
+  if (rules.length > 0) pills.push(h('span', { class: 'pill pill-warn' }, lang === 'zh' ? `规则 ${rules.length} 条` : `${rules.length} rules`));
+  if (assets.length > 0) pills.push(h('span', { class: 'pill' }, lang === 'zh' ? `资产 ${assets.length} 项` : `${assets.length} assets`));
+  if (pills.length === 0) return null;
+  return h('div', { class: 'stack', style: { gap: '6px' } },
+    h('div', { class: 'row proposal-meta' }, ...pills),
+    rules.length > 0 ? h('div', { class: 'muted' }, rules.map((r) => r.title || r.kind).filter(Boolean).slice(0, 3).join(' · ')) : null
+  );
+}
 
 export function renderProposalCard(proposal, state, actions) {
   const lang = state.lang;
@@ -12,11 +33,13 @@ export function renderProposalCard(proposal, state, actions) {
   const needsAuth = proposal.kind === 'asset' || proposal.kind === 'team_config';
   const payload = proposal.payload || {};
   const ruleLike = payload.kind && payload.target ? formatRuleSentence({ kind: payload.kind, target: payload.target, requirement: payload.requirement, outcome: payload.outcome }, lang) : null;
+  const teamPreview = proposal.kind === 'team_config' ? renderTeamConfigPreview(payload, lang) : null;
   return h('div', { class: 'proposal-item' },
     h('div', { class: 'row-between' },
       h('h3', { class: 'sub-title' }, title),
-      h('span', { class: 'pill' }, proposal.kind === 'team_config' ? (lang === 'zh' ? '配置导入' : 'Team Config') : (lang === 'zh' ? '规则提案' : 'Proposal'))
+      h('span', { class: 'pill' }, proposal.kind === 'team_config' ? (lang === 'zh' ? '团队配置' : 'Team Config') : (lang === 'zh' ? '规则提案' : 'Proposal'))
     ),
+    teamPreview,
     ruleLike ? h('div', { class: 'rule-sentence' },
       h('span', null, lang === 'zh' ? '当' : 'When'), h('span', { class: 'inline-token' }, ruleLike.cond),
       h('span', null, lang === 'zh' ? '，先' : ', First'), h('span', { class: 'inline-token' }, ruleLike.req),
@@ -118,6 +141,58 @@ export function renderModal(state, actions) {
         h('div', { class: 'row' },
           h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, lang === 'zh' ? '取消' : 'Cancel'),
           h('button', { class: 'btn btn-primary btn-sm', onClick: () => actions.applyJsonModal() }, lang === 'zh' ? '应用 JSON' : 'Apply JSON')
+        )
+      )
+    ));
+  }
+  if (state.modal === 'attach-workspace') {
+    const d = state.attachDraft || { path: '', name: '', workflowId: '', defaultLane: 'draft', slotsList: [], probing: false, error: '', probe: null };
+    const tpls = state.templates || state.snapshot?.workflows || [];
+    root.onclick = () => actions.closeModal();
+    return clearAndAppend(root, h('div', { class: 'modal-card', onClick: (e) => e.stopPropagation() },
+      h('div', { class: 'row-between' },
+        h('h3', { class: 'page-title' }, lang === 'zh' ? '绑定本地项目目录' : 'Bind Local Folder'),
+        h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, icon('close', 14))
+      ),
+      d.error ? h('div', { class: 'banner banner-bad' }, d.error) : null,
+      h('div', { class: 'attach-probe-row' },
+        h('input', { type: 'text', class: 'mono', value: d.path || '', dataset: { focusKey: 'attach-path' }, placeholder: lang === 'zh' ? '本地项目路径，如 D:\\repo\\my-app' : 'Local folder path', onInput: (e) => { d.path = e.target.value; } }),
+        h('button', { class: 'btn btn-sm', disabled: d.probing, onClick: () => actions.probeAttachDir() }, d.probing ? (lang === 'zh' ? '探测中...' : 'Probing...') : (lang === 'zh' ? '探测目录' : 'Probe'))
+      ),
+      d.probe ? h('div', { class: 'card-soft stack', style: { gap: '6px' } },
+        h('div', { class: 'row' },
+          h('span', { class: d.probe.isGitRepo ? 'pill pill-good' : 'pill' }, d.probe.isGitRepo ? (lang === 'zh' ? 'Git 仓库' : 'Git Repo') : (lang === 'zh' ? '普通目录' : 'Plain Folder')),
+          ...(d.probe.ecosystems?.length ? d.probe.ecosystems.map((ec) => h('span', { class: 'inline-token' }, ec)) : [h('span', { class: 'muted' }, lang === 'zh' ? '未检测到项目清单' : 'No manifest')]),
+          d.probe.alreadyAttachedWorkspaceId ? h('span', { class: 'pill pill-warn' }, lang === 'zh' ? '已绑定，提交将更新' : 'Already bound') : null
+        ),
+        h('div', { class: 'tech-id' }, d.probe.rootRealpath)
+      ) : null,
+      fld(lang === 'zh' ? '工作区名称' : 'Workspace Name', h('input', { type: 'text', value: d.name || '', placeholder: d.probe?.name || (lang === 'zh' ? '留空自动使用目录名' : 'Auto from directory'), onInput: (e) => { d.name = e.target.value; } })),
+      h('div', { class: 'form-2col' },
+        fld(lang === 'zh' ? '默认流程模板' : 'Workflow Template', h('select', { value: d.workflowId || '', onChange: (e) => { d.workflowId = e.target.value; } },
+          h('option', { value: '' }, lang === 'zh' ? '按车道默认' : 'Lane Default'),
+          ...tpls.map((t) => h('option', { value: t.id, selected: d.workflowId === t.id }, resolveMeta(t.id, lang, { title: t.spec?.title }).title)))),
+        fld(lang === 'zh' ? '默认车道' : 'Default Lane', h('select', { value: d.defaultLane || 'draft', onChange: (e) => { d.defaultLane = e.target.value; } },
+          ...selOpts([['draft', lang === 'zh' ? '草稿探索 (draft)' : 'draft'], ['integrate', lang === 'zh' ? '正式合入 (integrate)' : 'integrate']], d.defaultLane || 'draft')))
+      ),
+      h('div', { class: 'stack', style: { gap: '6px' } },
+        h('div', { class: 'row-between' },
+          h('span', { class: 'muted' }, lang === 'zh' ? '检查槽位（可编辑）' : 'Check Slots (editable)'),
+          h('div', { class: 'row' }, ...['test', 'lint', 'build'].filter((n) => !(d.slotsList || []).some((s) => s.name === n)).map((n) =>
+            h('button', { class: 'preset-chip', onClick: () => actions.addAttachSlot(n, n === 'test' ? 'npm test' : `npm run ${n}`) }, `+ slot:${n}`)))
+        ),
+        (d.slotsList || []).length === 0 ? h('div', { class: 'muted' }, lang === 'zh' ? '暂未检测到脚本，可点击上方标签或探测目录自动识别。' : 'No detected slots yet.')
+          : h('div', { class: 'stack', style: { gap: '6px' } }, ...(d.slotsList || []).map((sl, idx) => h('div', { class: 'attach-slot-row' },
+            h('span', { class: 'slot-inline' }, `slot:${sl.name}`),
+            h('input', { type: 'text', class: 'mono', value: sl.command || '', onInput: (e) => { sl.command = e.target.value; } }),
+            h('button', { class: 'icon-btn', onClick: () => actions.removeAttachSlot(idx) }, icon('trash', 14))
+          )))
+      ),
+      h('div', { class: 'row-between' },
+        h('span', { class: 'muted' }, lang === 'zh' ? '只读探测，零仓库写入' : 'Read-only probe'),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, lang === 'zh' ? '取消' : 'Cancel'),
+          h('button', { class: 'btn btn-primary btn-sm', onClick: () => actions.attachWorkspaceFromModal() }, lang === 'zh' ? '绑定项目目录' : 'Bind Folder')
         )
       )
     ));

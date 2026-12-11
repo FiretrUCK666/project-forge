@@ -120,7 +120,14 @@ export function renderTemplatesView(state, actions) {
     h('section', { class: 'module-card' },
       h('div', { class: 'module-head' },
         h('div', { class: 'row' }, h('h2', { class: 'module-title' }, lang === 'zh' ? '资产与检查槽位架' : 'Unified Asset Shelf'), ws ? h('span', { class: 'pill' }, ws.name || ws.workspace_id) : null),
-        ws ? h('span', { class: 'tech-id' }, ws.root_realpath || '') : null
+        ws ? h('div', { class: 'row' },
+          h('span', { class: 'tech-id' }, ws.root_realpath || ''),
+          state.confirmDetachWsId === ws.workspace_id
+            ? h('div', { class: 'row' },
+              h('button', { class: 'btn btn-sm', onClick: () => actions.toggleDetachConfirm('') }, lang === 'zh' ? '取消' : 'Cancel'),
+              h('button', { class: 'btn btn-sm btn-danger', onClick: () => actions.detachWorkspace(ws.workspace_id) }, lang === 'zh' ? '确认解绑' : 'Confirm Detach'))
+            : h('button', { class: 'btn btn-sm btn-ghost', onClick: () => actions.toggleDetachConfirm(ws.workspace_id) }, lang === 'zh' ? '解除绑定' : 'Detach')
+        ) : null
       ),
       state.wsConfigDirty ? h('div', { class: 'dirty-bar' },
         h('span', null, state.wsConfigServerChanged ? (lang === 'zh' ? '服务器配置已变更，且存在未保存编辑（已拦截 SSE 覆盖）。' : 'Server config changed while editing.') : (lang === 'zh' ? '存在未保存的项目配置更改（已开启 SSE 防覆盖保护）。' : 'Unsaved edits protected from SSE overwrite.')),

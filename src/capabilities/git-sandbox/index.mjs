@@ -1,34 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  buildPushGuardEnv,
-  buildSanitizedExecEnv,
-  killProcessTree,
-  MAX_HEAD_BYTES,
-  MAX_TAIL_BYTES,
-  PUSH_GUARD_DISABLED_URL,
-  resolveWindowsCmdShim,
-  runExecBounded,
-  SAFE_ENV_ALLOWLIST,
-  STRIPPED_ENV_KEYS,
-  validateNonShellArgv,
-} from './exec-bounded.mjs';
-import {
-  compareLex,
-  getCurrentBranch,
-  getRepoSnapshot,
-  isPathInside,
-  listBaseRefFiles,
-  listChangedFilesSinceBase,
-  listGitRemotes,
-  matchesPatternList,
-  parsePorcelainV2Z,
-  resolveGitCommonDir,
-  runGit,
-  splitNul,
-  toPosixPath,
-} from './git-inspect.mjs';
+import { buildPushGuardEnv, buildSanitizedExecEnv, killProcessTree, MAX_HEAD_BYTES, MAX_TAIL_BYTES, PUSH_GUARD_DISABLED_URL, resolveWindowsCmdShim, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS, validateNonShellArgv } from './exec-bounded.mjs';
+import { compareLex, getCurrentBranch, getRepoSnapshot, isPathInside, listBaseRefFiles, listChangedFilesSinceBase, listGitRemotes, matchesPatternList, parsePorcelainV2Z, resolveGitCommonDir, runGit, splitNul, toPosixPath } from './git-inspect.mjs';
 import { listRunFacts } from '../../kernel/facts.mjs';
 import { recordFileEdit } from '../../kernel/graph.mjs';
 import { createInterrupt, listActiveApprovals } from '../../kernel/policy.mjs';

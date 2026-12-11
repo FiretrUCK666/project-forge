@@ -1,144 +1,52 @@
 // CLI command suite for project-forge v8:
 // attach, detach, init-mcp, export-config, promote, approve, diff, doctor, export-skill, orient, ui, guard.
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isPlainObj, readJsonSafe } from '../kernel/primitives.mjs';
 import { computeBrokerEndpoint, ensureBrokerConnected, tryConnectAndPing } from '../kernel/broker.mjs';
 import { applyMergePatch } from '../kernel/graph.mjs';
-import { buildSanitizedEnv } from '../kernel/sandbox-contract.mjs';
 import { closeStore, openStore, resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
 import { exportWorkspaceConfig, importWorkspaceConfig } from '../kernel/rules.mjs';
 import { resolveFactoryWorkflowPath } from '../kernel/workflows.mjs';
+import { probeWorkspaceDir, runGitReadOnly } from '../kernel/workspace-probe.mjs';
 import { adoptDirtyIntoWorktree, createFullWorktree } from '../capabilities/git-sandbox/index.mjs';
-const STATIC_MANIFEST_TABLE = Object.freeze([
-  ['package.json', 'node', true], ['deno.json', 'deno', true], ['composer.json', 'php', true],
-  ['Cargo.toml', 'rust', false], ['pyproject.toml', 'python', false], ['go.mod', 'go', false],
-  ['Makefile', 'make', false], ['pom.xml', 'java', false], ['build.gradle', 'java', false],
-  ['Gemfile', 'ruby', false], ['Package.swift', 'swift', false], ['mix.exs', 'elixir', false],
-  ['pubspec.yaml', 'dart', false], ['CMakeLists.txt', 'cpp', false],
-].map(([file, ecosystem, json]) => ({ file, ecosystem, json })));
 
 function parseArgs(argv) {
-  const positionals = [];
-  const flags = {};
+  const positionals = [], flags = {};
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token.startsWith('--')) {
-      const key = token.slice(2);
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith('--')) {
-        flags[key] = next;
-        i += 1;
-      } else {
-        flags[key] = true;
-      }
-    } else {
-      positionals.push(token);
-    }
+      const key = token.slice(2), next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) { flags[key] = next; i += 1; } else flags[key] = true;
+    } else positionals.push(token);
   }
   return { positionals, flags };
 }
 
-function output(data, asJson, humanText) {
-  if (asJson) {
-    process.stdout.write(JSON.stringify(data, null, 2) + '\n');
-  } else {
-    process.stdout.write(humanText + '\n');
-  }
-}
-
-function runGitReadOnly(cwd, args) {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      env: buildSanitizedEnv(process.env),
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 10_000,
-    }).trim();
-  } catch {
-    return null;
-  }
-}
-
-function probeManifestsReadOnly(rootDir) {
-  const ecosystems = [];
-  const candidateScripts = [];
-  for (let i = 0; i < STATIC_MANIFEST_TABLE.length; i += 1) {
-    const entry = STATIC_MANIFEST_TABLE[i];
-    const fullPath = path.join(rootDir, entry.file);
-    if (!fs.existsSync(fullPath)) continue;
-    ecosystems.push(entry.ecosystem);
-    if (entry.json) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-        const scripts = parsed && typeof parsed === 'object'
-          ? (parsed.scripts || parsed.tasks || null)
-          : null;
-        if (scripts && typeof scripts === 'object') {
-          for (const name of Object.keys(scripts)) {
-            if (typeof scripts[name] === 'string') {
-              candidateScripts.push({ source: entry.file, name, command: scripts[name] });
-            }
-          }
-        }
-      } catch {
-        // Ignore malformed JSON manifest during read-only survey.
-      }
-    }
-  }
-  return { ecosystems, candidateScripts };
-}
-
-function readJsonOrEmpty(filePath) {
-  const parsed = readJsonSafe(filePath, {});
-  return isPlainObj(parsed) ? parsed : {};
-}
+const output = (data, asJson, humanText) => process.stdout.write((asJson ? JSON.stringify(data, null, 2) : humanText) + '\n');
+const readJsonOrEmpty = (filePath) => { const p = readJsonSafe(filePath, {}); return isPlainObj(p) ? p : {}; };
 
 function readConfirmationInput() {
-  const ttyPath = process.platform === 'win32' ? 'CONIN$' : '/dev/tty';
-  const fd = fs.openSync(ttyPath, 'r');
+  const fd = fs.openSync(process.platform === 'win32' ? 'CONIN$' : '/dev/tty', 'r');
   try {
-    const buf = Buffer.alloc(256);
-    const bytes = fs.readSync(fd, buf, 0, buf.length, null);
+    const buf = Buffer.alloc(256), bytes = fs.readSync(fd, buf, 0, buf.length, null);
     return buf.subarray(0, bytes).toString('utf8').split('\n')[0].trim();
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-function parseNodeVersion(v) {
-  const cleaned = String(v || '').startsWith('v') ? String(v).slice(1) : String(v || '');
-  const parts = cleaned.split('.').map((n) => Number(n) || 0);
-  return { major: parts[0] || 0, minor: parts[1] || 0, patch: parts[2] || 0 };
+  } finally { fs.closeSync(fd); }
 }
 
 function isNodeSupported(versionStr) {
-  const { major, minor } = parseNodeVersion(versionStr);
+  const cleaned = String(versionStr || '').startsWith('v') ? String(versionStr).slice(1) : String(versionStr || '');
+  const [major = 0, minor = 0] = cleaned.split('.').map((n) => Number(n) || 0);
   return major > 22 || (major === 22 && minor >= 18);
 }
 
 async function cmdAttach(positionals, flags, ctx) {
   const target = path.resolve(positionals[1] || process.cwd());
-  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
-    throw new Error(`Target directory does not exist: ${target}`);
-  }
-  const rootRealpath = fs.realpathSync(target);
-  const gitCommonRaw = runGitReadOnly(rootRealpath, ['rev-parse', '--git-common-dir']);
-  const isGitRepo = Boolean(gitCommonRaw);
-  let gitCommonDirRealpath = null;
-  if (gitCommonRaw) {
-    const resolvedGit = path.resolve(rootRealpath, gitCommonRaw);
-    gitCommonDirRealpath = fs.existsSync(resolvedGit) ? fs.realpathSync(resolvedGit) : resolvedGit;
-  }
-  const probe = probeManifestsReadOnly(rootRealpath);
-  const attachCfg = {
-    ecosystems: probe.ecosystems,
-    candidateScripts: probe.candidateScripts,
-    registeredProbesOnly: Boolean(flags['non-interactive']),
-  };
+  const probe = probeWorkspaceDir(target);
+  if (!probe.ok) throw new Error(probe.error || `Target directory does not exist: ${target}`);
+  const { rootRealpath, gitCommonDirRealpath, isGitRepo, name, ecosystems, candidateScripts } = probe;
+  const attachCfg = { ecosystems, candidateScripts, registeredProbesOnly: Boolean(flags['non-interactive']) };
   if (typeof flags.workflow === 'string' && flags.workflow.trim()) attachCfg.workflowId = flags.workflow.trim();
   if (typeof flags.verify === 'string' && flags.verify.trim()) {
     attachCfg.slots = { test: flags.verify.trim() };
@@ -148,14 +56,11 @@ async function cmdAttach(positionals, flags, ctx) {
   try {
     const res = await client.call('workspace/attach', {
       workspaceId: typeof flags.workspace === 'string' ? flags.workspace : undefined,
-      rootRealpath, gitCommonDirRealpath, isGitRepo, name: path.basename(rootRealpath), config: attachCfg,
+      rootRealpath, gitCommonDirRealpath, isGitRepo, name, config: attachCfg,
     });
-    const out = { ...res, isGitRepo, ecosystems: probe.ecosystems, candidateScripts: probe.candidateScripts };
-    output(out, Boolean(flags.json), `Attached workspace ${res.workspaceId} (${rootRealpath})`);
+    output({ ...res, isGitRepo, ecosystems, candidateScripts }, Boolean(flags.json), `Attached workspace ${res.workspaceId} (${rootRealpath})`);
     return 0;
-  } finally {
-    await client.close();
-  }
+  } finally { await client.close(); }
 }
 
 async function cmdDetach(positionals, flags, ctx) {
@@ -164,52 +69,35 @@ async function cmdDetach(positionals, flags, ctx) {
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
     const res = await client.call('workspace/detach', { rootRealpath });
-    if (!res.detached) {
-      output(res, Boolean(flags.json), res.reason || 'Workspace was not attached');
-      return 1;
-    }
+    if (!res.detached) { output(res, Boolean(flags.json), res.reason || 'Workspace was not attached'); return 1; }
     output(res, Boolean(flags.json), `Detached workspace ${res.workspaceId} (${rootRealpath})`);
     return 0;
-  } finally {
-    await client.close();
-  }
+  } finally { await client.close(); }
 }
 
 async function cmdInitMcp(flags) {
   const mcpConfig = {
     mcpServers: { 'project-forge': { command: 'pf', args: ['mcp'] } },
-    optionalCommandHooks: {
-      preTool: { command: 'pf guard --event pre-tool', onFailure: 'block' },
-      postTool: { command: 'pf guard --event post-tool' },
-      stop: { command: 'pf guard --event stop', onFailure: 'block' },
-    },
+    optionalCommandHooks: { preTool: { command: 'pf guard --event pre-tool', onFailure: 'block' }, postTool: { command: 'pf guard --event post-tool' }, stop: { command: 'pf guard --event stop', onFailure: 'block' } },
   };
   const jsonText = JSON.stringify(mcpConfig, null, 2) + '\n';
-  if (flags.print === true || flags.json === true) { process.stdout.write(jsonText); return 0; }
-  process.stdout.write('# Standard host-neutral MCP configuration (copy into your MCP client config; pf never mutates host files):\n' + jsonText);
+  process.stdout.write((flags.print === true || flags.json === true ? '' : '# Standard host-neutral MCP configuration (copy into your MCP client config; pf never mutates host files):\n') + jsonText);
   return 0;
 }
 
 async function cmdExportConfig(positionals, flags, ctx) {
   const targetDir = path.resolve(positionals[1] || process.cwd());
-  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
-    throw new Error(`Target directory does not exist: ${targetDir}`);
-  }
+  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) throw new Error(`Target directory does not exist: ${targetDir}`);
   const rootRealpath = fs.realpathSync(targetDir);
   const outPath = typeof flags.out === 'string' ? path.resolve(flags.out) : path.join(rootRealpath, '.project-forge.json');
   const store = await openStore(ctx.pfHome);
   try {
     const exported = exportWorkspaceConfig(store, rootRealpath, { pfHome: ctx.pfHome });
-    if (!exported) {
-      output({ ok: false, code: 'PF_E_WORKSPACE_NOT_ATTACHED', rootRealpath }, Boolean(flags.json), 'Workspace is not attached; run `pf attach` first.');
-      return 1;
-    }
+    if (!exported) { output({ ok: false, code: 'PF_E_WORKSPACE_NOT_ATTACHED', rootRealpath }, Boolean(flags.json), 'Workspace is not attached; run `pf attach` first.'); return 1; }
     if (flags['dry-run'] !== true) writeJsonAtomic(outPath, exported);
     output({ ok: true, outPath, dryRun: Boolean(flags['dry-run']), rulesCount: exported.rules.length, assetsCount: exported.assets.length }, Boolean(flags.json), `Exported .project-forge.json to ${outPath}`);
     return 0;
-  } finally {
-    closeStore(store, { checkpoint: false });
-  }
+  } finally { closeStore(store, { checkpoint: false }); }
 }
 
 async function cmdImportConfig(positionals, flags, ctx) {
@@ -223,9 +111,7 @@ async function cmdImportConfig(positionals, flags, ctx) {
     const res = importWorkspaceConfig(store, rootRealpath, parsed, { directApply: Boolean(flags.apply || flags.yes), pfHome: ctx.pfHome });
     output({ ok: true, ...res }, Boolean(flags.json), res.mode === 'draft' ? `Queued import proposal ${res.proposal.proposalId}` : `Applied config from ${inPath}`);
     return 0;
-  } finally {
-    closeStore(store, { checkpoint: true });
-  }
+  } finally { closeStore(store, { checkpoint: true }); }
 }
 
 async function cmdPromote(positionals, flags, ctx) {
@@ -234,47 +120,26 @@ async function cmdPromote(positionals, flags, ctx) {
   const rootRealpath = fs.existsSync(targetDir) ? fs.realpathSync(targetDir) : targetDir;
   const adoptDirty = Boolean(flags['adopt-dirty']);
   const isolationMode = typeof flags.isolation === 'string' ? flags.isolation : (adoptDirty ? 'hermetic-worktree' : 'in-place-audited');
-  const baseRefOid = runGitReadOnly(rootRealpath, ['rev-parse', 'HEAD']);
-  const statusOut = runGitReadOnly(rootRealpath, ['status', '--porcelain=v2']);
+  const baseRefOid = runGitReadOnly(rootRealpath, ['rev-parse', 'HEAD']), statusOut = runGitReadOnly(rootRealpath, ['status', '--porcelain=v2']);
   const isDirty = Boolean(statusOut && statusOut.length > 0);
   if (isDirty && isolationMode === 'hermetic-worktree' && !adoptDirty) {
     const warn = { ok: false, code: 'PF_E_DIRTY_TREE', message: 'Working tree has uncommitted changes; use --isolation in-place-audited or --adopt-dirty' };
     output(warn, Boolean(flags.json), warn.message);
     return 2;
   }
-  let worktreePath = null;
-  let adoptResult = null;
+  let worktreePath = null, adoptResult = null;
   if (isolationMode === 'hermetic-worktree' && adoptDirty) {
-    const slotDir = typeof flags['worktree-dir'] === 'string'
-      ? path.resolve(flags['worktree-dir'])
-      : path.join(ctx.pfHome, 'worktrees', `${path.basename(rootRealpath)}-${Date.now()}`);
-    if (!fs.existsSync(path.join(slotDir, '.git'))) {
-      const wt = await createFullWorktree({ repoRoot: rootRealpath, slotDir, commitOid: baseRefOid || 'HEAD' });
-      worktreePath = wt.worktreePath;
-    } else {
-      worktreePath = fs.realpathSync(slotDir);
-    }
-    adoptResult = await adoptDirtyIntoWorktree({
-      repoRoot: rootRealpath,
-      worktreePath,
-      backupDir: path.join(ctx.pfHome, 'backups'),
-    });
+    const slotDir = typeof flags['worktree-dir'] === 'string' ? path.resolve(flags['worktree-dir']) : path.join(ctx.pfHome, 'worktrees', `${path.basename(rootRealpath)}-${Date.now()}`);
+    if (!fs.existsSync(path.join(slotDir, '.git'))) worktreePath = (await createFullWorktree({ repoRoot: rootRealpath, slotDir, commitOid: baseRefOid || 'HEAD' })).worktreePath;
+    else worktreePath = fs.realpathSync(slotDir);
+    adoptResult = await adoptDirtyIntoWorktree({ repoRoot: rootRealpath, worktreePath, backupDir: path.join(ctx.pfHome, 'backups') });
   }
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
-    const res = await client.call('run/promote', {
-      runId, rootRealpath, isolationMode, baseRefOid, worktreePath,
-      ...(typeof flags.workflow === 'string' && flags.workflow.trim() ? { workflowId: flags.workflow.trim() } : {}),
-    });
-    output(
-      { ok: true, ...res, dirtyTree: isDirty, worktreePath, adopt: adoptResult },
-      Boolean(flags.json),
-      `Promoted to integrate lane: run ${res.runId} (${res.isolationMode}, baseRefOid=${res.baseRefOid || 'none'})`
-    );
+    const res = await client.call('run/promote', { runId, rootRealpath, isolationMode, baseRefOid, worktreePath, ...(typeof flags.workflow === 'string' && flags.workflow.trim() ? { workflowId: flags.workflow.trim() } : {}) });
+    output({ ok: true, ...res, dirtyTree: isDirty, worktreePath, adopt: adoptResult }, Boolean(flags.json), `Promoted to integrate lane: run ${res.runId} (${res.isolationMode}, baseRefOid=${res.baseRefOid || 'none'})`);
     return 0;
-  } finally {
-    await client.close();
-  }
+  } finally { await client.close(); }
 }
 
 async function cmdApprove(positionals, flags, ctx) {
@@ -284,132 +149,74 @@ async function cmdApprove(positionals, flags, ctx) {
     return 2;
   }
   const shortCode = positionals[1];
-  if (!shortCode) {
-    throw new Error('Usage: pf approve <shortCode> [--deny] [--reason <text>]');
-  }
+  if (!shortCode) throw new Error('Usage: pf approve <shortCode> [--deny] [--reason <text>]');
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
-    const listRes = await client.call('interrupt/list', {});
-    const target = (listRes.interrupts || []).find((it) => it.shortCode === shortCode);
-    if (!target) {
-      output({ ok: false, code: 'PF_E_INTERRUPT_NOT_FOUND', shortCode }, Boolean(flags.json), `Interrupt not found: ${shortCode}`);
-      return 1;
-    }
+    const target = ((await client.call('interrupt/list', {})).interrupts || []).find((it) => it.shortCode === shortCode);
+    if (!target) { output({ ok: false, code: 'PF_E_INTERRUPT_NOT_FOUND', shortCode }, Boolean(flags.json), `Interrupt not found: ${shortCode}`); return 1; }
     if (!flags.json) {
-      process.stdout.write(`=== MACHINE TRUTH (kernel-verified) ===\n${JSON.stringify(target.machineTruth, null, 2)}\n`);
-      process.stdout.write(`=== AI CLAIM (untrusted) ===\n${JSON.stringify(target.aiClaim, null, 2)}\n`);
-      process.stdout.write(`Confirm short code (${shortCode}): `);
+      process.stdout.write(`=== MACHINE TRUTH (kernel-verified) ===\n${JSON.stringify(target.machineTruth, null, 2)}\n=== AI CLAIM (untrusted) ===\n${JSON.stringify(target.aiClaim, null, 2)}\nConfirm short code (${shortCode}): `);
     }
     const readFn = typeof ctx.readConfirmation === 'function' ? ctx.readConfirmation : readConfirmationInput;
-    const entered = String((await readFn(shortCode, target)) ?? '').trim();
-    if (entered !== shortCode) {
+    if (String((await readFn(shortCode, target)) ?? '').trim() !== shortCode) {
       output({ ok: false, code: 'PF_E_CONFIRMATION_MISMATCH', expected: shortCode }, Boolean(flags.json), 'Confirmation mismatch; aborted.');
       return 2;
     }
     const approved = !Boolean(flags.deny);
-    const res = await client.call('interrupt/resolve', {
-      shortCode,
-      approved,
-      actor: os.userInfo().username || 'human-cli',
-      reason: typeof flags.reason === 'string' ? flags.reason : '',
-    });
+    const res = await client.call('interrupt/resolve', { shortCode, approved, actor: os.userInfo().username || 'human-cli', reason: typeof flags.reason === 'string' ? flags.reason : '' });
     output({ ok: true, ...res }, Boolean(flags.json), `${approved ? 'Approved' : 'Denied'} interrupt ${shortCode}`);
     return 0;
-  } finally {
-    await client.close();
-  }
+  } finally { await client.close(); }
 }
 
 async function cmdDiff(positionals, flags, ctx) {
   const workflowId = positionals[1] || 'integrate-feature';
   const factoryPath = resolveFactoryWorkflowPath(path.join(ctx.pkgRoot, 'src', 'defaults'), workflowId);
   const overridePath = path.join(ctx.pfHome, 'overrides', `${workflowId}.patch.json`);
-  const hasFactory = Boolean(factoryPath && fs.existsSync(factoryPath));
-  const hasOverride = fs.existsSync(overridePath);
-  const factoryText = hasFactory ? fs.readFileSync(factoryPath, 'utf8') : null;
-  const factorySha = factoryText ? sha256Hex(factoryText) : null;
+  const hasFactory = Boolean(factoryPath && fs.existsSync(factoryPath)), hasOverride = fs.existsSync(overridePath);
+  const factoryText = hasFactory ? fs.readFileSync(factoryPath, 'utf8') : null, factorySha = factoryText ? sha256Hex(factoryText) : null;
   const patch = hasOverride ? JSON.parse(fs.readFileSync(overridePath, 'utf8')) : null;
   const merged = hasFactory && hasOverride ? applyMergePatch(JSON.parse(factoryText), patch) : null;
-  const data = {
-    ok: true,
-    workflowId,
-    hasFactory,
-    factorySha256: factorySha,
-    hasOverride,
-    patch,
-    mergedNodeIds: merged && merged.nodes ? Object.keys(merged.nodes) : [],
-  };
-  output(
-    data,
-    Boolean(flags.json),
-    hasOverride
-      ? `Workflow "${workflowId}" has user override (${Object.keys(patch || {}).join(', ')})`
-      : `Workflow "${workflowId}" matches factory defaults (sha256=${factorySha || 'none'})`
-  );
+  const data = { ok: true, workflowId, hasFactory, factorySha256: factorySha, hasOverride, patch, mergedNodeIds: merged?.nodes ? Object.keys(merged.nodes) : [] };
+  output(data, Boolean(flags.json), hasOverride ? `Workflow "${workflowId}" has user override (${Object.keys(patch || {}).join(', ')})` : `Workflow "${workflowId}" matches factory defaults (sha256=${factorySha || 'none'})`);
   return 0;
 }
 
 async function cmdDoctor(flags, ctx) {
-  const checks = [];
-  const nodeOk = isNodeSupported(process.version);
-  checks.push({ id: 'node-version', ok: nodeOk, detail: process.version });
+  const checks = [{ id: 'node-version', ok: isNodeSupported(process.version), detail: process.version }];
   let sqliteOk = false;
-  try {
-    const mod = await import('node:sqlite');
-    sqliteOk = typeof (mod.Database ?? mod.DatabaseSync) === 'function';
-  } catch {
-    sqliteOk = false;
-  }
+  try { const mod = await import('node:sqlite'); sqliteOk = typeof (mod.Database ?? mod.DatabaseSync) === 'function'; } catch {}
   checks.push({ id: 'node-sqlite', ok: sqliteOk, detail: sqliteOk ? 'available' : 'missing' });
-  const ep = computeBrokerEndpoint(ctx.pfHome);
-  const endpointBytes = Buffer.byteLength(ep.endpoint, 'utf8');
-  const sockOk = ep.kind === 'pipe' || endpointBytes < 104;
-  checks.push({ id: 'ipc-endpoint', ok: sockOk, detail: `${ep.kind}:${ep.endpoint} (${endpointBytes}B)` });
+  const ep = computeBrokerEndpoint(ctx.pfHome), endpointBytes = Buffer.byteLength(ep.endpoint, 'utf8');
+  checks.push({ id: 'ipc-endpoint', ok: ep.kind === 'pipe' || endpointBytes < 104, detail: `${ep.kind}:${ep.endpoint} (${endpointBytes}B)` });
   const live = await tryConnectAndPing(ep.endpoint, 300);
   let brokerStatus = 'stopped';
-  if (live) {
-    brokerStatus = `running (pid=${live.pong.pid})`;
-    await live.client.close();
-  }
+  if (live) { brokerStatus = `running (pid=${live.pong.pid})`; await live.client.close(); }
   checks.push({ id: 'broker-ipc', ok: true, detail: brokerStatus });
   const rootsPath = path.join(ctx.pfHome, 'attached-roots.json');
-  const attachedCount = fs.existsSync(rootsPath)
-    ? (readJsonOrEmpty(rootsPath).roots || []).length
-    : 0;
+  const attachedCount = fs.existsSync(rootsPath) ? (readJsonOrEmpty(rootsPath).roots || []).length : 0;
   checks.push({ id: 'attached-roots', ok: true, detail: `${attachedCount} attached` });
   const ok = checks.every((c) => c.ok);
-  output(
-    { ok, pfHome: ctx.pfHome, checks },
-    Boolean(flags.json),
-    checks.map((c) => `[${c.ok ? 'OK' : 'FAIL'}] ${c.id}: ${c.detail}`).join('\n')
-  );
+  output({ ok, pfHome: ctx.pfHome, checks }, Boolean(flags.json), checks.map((c) => `[${c.ok ? 'OK' : 'FAIL'}] ${c.id}: ${c.detail}`).join('\n'));
   return ok ? 0 : 1;
 }
 
 async function cmdExportSkill(positionals, flags, ctx) {
-  const id = positionals[1];
-  const outDir = typeof flags.out === 'string' ? path.resolve(flags.out) : null;
-  if (!id || !outDir) {
-    throw new Error('Usage: pf export-skill <id> --out <dir>');
-  }
+  const id = positionals[1], outDir = typeof flags.out === 'string' ? path.resolve(flags.out) : null;
+  if (!id || !outDir) throw new Error('Usage: pf export-skill <id> --out <dir>');
   fs.mkdirSync(outDir, { recursive: true });
   const factoryWf = resolveFactoryWorkflowPath(path.join(ctx.pkgRoot, 'src', 'defaults'), id);
-  const overrideWf = path.join(ctx.pfHome, 'overrides', `${id}.patch.json`);
-  const userGuide = path.join(ctx.pfHome, 'templates', `${id}.md`);
+  const overrideWf = path.join(ctx.pfHome, 'overrides', `${id}.patch.json`), userGuide = path.join(ctx.pfHome, 'templates', `${id}.md`);
   const exported = [];
   if (factoryWf && fs.existsSync(factoryWf)) {
     let spec = JSON.parse(fs.readFileSync(factoryWf, 'utf8'));
-    if (fs.existsSync(overrideWf)) {
-      spec = applyMergePatch(spec, JSON.parse(fs.readFileSync(overrideWf, 'utf8')));
-    }
+    if (fs.existsSync(overrideWf)) spec = applyMergePatch(spec, JSON.parse(fs.readFileSync(overrideWf, 'utf8')));
     const wfOut = path.join(outDir, 'workflow.json');
     fs.writeFileSync(wfOut, JSON.stringify(spec, null, 2) + '\n', 'utf8');
     exported.push(wfOut);
   }
-  let guideBody = `# ${id}\n\nExported from project-forge v8.\n`;
-  if (fs.existsSync(userGuide)) guideBody = fs.readFileSync(userGuide, 'utf8');
   const skillOut = path.join(outDir, 'SKILL.md');
-  fs.writeFileSync(skillOut, guideBody, 'utf8');
+  fs.writeFileSync(skillOut, fs.existsSync(userGuide) ? fs.readFileSync(userGuide, 'utf8') : `# ${id}\n\nExported from project-forge v8.\n`, 'utf8');
   exported.push(skillOut);
   output({ ok: true, id, outDir, files: exported }, Boolean(flags.json), `Exported skill "${id}" to ${outDir}`);
   return 0;
@@ -419,10 +226,7 @@ async function cmdOrient(positionals, flags, ctx) {
   const workspacePath = path.resolve(positionals[1] || process.cwd());
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
-    const req = {
-      workspacePath,
-      role: typeof flags.role === 'string' ? flags.role : 'solo',
-    };
+    const req = { workspacePath, role: typeof flags.role === 'string' ? flags.role : 'solo' };
     if (typeof flags.workflow === 'string' && flags.workflow.trim()) req.workflowId = flags.workflow.trim();
     if (flags.lane === 'draft' || flags.lane === 'integrate') req.lane = flags.lane;
     if (flags['new-run'] === true || flags.new === true) req.forceNewRun = true;
@@ -431,9 +235,7 @@ async function cmdOrient(positionals, flags, ctx) {
     const payload = res?.structuredContent || res;
     output(payload, Boolean(flags.json), JSON.stringify(payload, null, 2));
     return res?.isError ? 1 : 0;
-  } finally {
-    await client.close();
-  }
+  } finally { await client.close(); }
 }
 
 export async function runCli(argv, opts) {

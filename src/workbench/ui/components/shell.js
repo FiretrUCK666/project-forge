@@ -33,8 +33,11 @@ export function renderSidebar(state, actions) {
   clearAndAppend(host,
     h('div', { class: 'brand-row' }, h('div', { class: 'brand-mark' }, 'pf'), h('div', null, h('div', { class: 'brand-title' }, 'project-forge'), h('div', { class: 'brand-sub' }, tr(lang, 'brandSub')))),
     h('div', { class: 'nav-group' },
-      h('div', { class: 'nav-group-label' }, tr(lang, 'grpWs')),
-      workspaces.length === 0 ? h('div', { class: 'muted', style: { padding: '4px 8px' } }, 'pf attach')
+      h('div', { class: 'nav-group-head' },
+        h('span', { class: 'nav-group-label' }, tr(lang, 'grpWs')),
+        h('button', { class: 'btn-inline-link', onClick: () => actions.openAttachModal() }, tr(lang, 'attachBtn'))
+      ),
+      workspaces.length === 0 ? h('div', { class: 'muted', style: { padding: '4px 8px' } }, tr(lang, 'noWsHint'))
         : workspaces.map((w) => h('button', { class: w.workspace_id === wsId ? 'nav-item active' : 'nav-item', onClick: () => actions.selectWorkspace(w.workspace_id) },
           h('span', { class: 'nav-item-left' }, icon('folder', 14), h('span', { class: 'nav-item-text' }, w.name || w.workspace_id)),
           h('span', { class: `dot dot-${interrupts.some((it) => it.workspaceId === w.workspace_id) ? 'warn' : 'good'}` })))

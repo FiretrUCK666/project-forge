@@ -97,7 +97,7 @@ export function createBrokerRpcHandlers(ctx) {
       const now = new Date().toISOString();
       const observed = params?.observed || null;
       const filesRead = parseJson(run.files_read_json, []);
-      if (observed?.factType === 'observed:read' && observed.relPath && !filesRead.includes(observed.relPath)) {
+      if (observed?.factType === 'observed:read' && observed.relPath && !observed.relPath.startsWith('..') && !observed.relPath.startsWith('/') && !filesRead.includes(observed.relPath)) {
         filesRead.push(observed.relPath);
       }
       withImmediateTx(store, () => {

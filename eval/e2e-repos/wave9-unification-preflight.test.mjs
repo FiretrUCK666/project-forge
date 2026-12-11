@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { attachWorkspaceRoot, closeStore, normalizeRow, openStore } from '../../src/kernel/store.mjs';
 import { ensureBrokerConnected, tryBrokerCall } from '../../src/kernel/broker.mjs';
 import { parseSkillFrontmatter, resolvePortableSkill } from '../../src/kernel/doc-delivery.mjs';
-import { createMcpHandler, STATIC_TOOLS } from '../../src/kernel/mcp-server.mjs';
+import { createMcpHandler, SERVER_INSTRUCTIONS, STATIC_TOOLS } from '../../src/kernel/mcp-server.mjs';
 import { createInterrupt, issueAuthority, listActiveApprovals, resolveInterruptWithApproval } from '../../src/kernel/policy.mjs';
 import { createRule, deleteExplicitAsset, evaluateRules, listExplicitAssets, registerExplicitAsset } from '../../src/kernel/rules.mjs';
 import { createCapabilityRegistry } from '../../src/kernel/sandbox-contract.mjs';
@@ -614,6 +614,200 @@ describe('Wave 9.1 Fixes + Wave 9.2 Skill Delivery, Per-Run Templates & Prefligh
       });
       assert.equal(expSlot.status, 200);
       assert.equal(expSlot.json.verdict, 'allow');
+    } finally {
+      await wb.srv.stop();
+      closeStore(store, { checkpoint: false });
+    }
+  });
+
+  test('W10-LIFECYCLE: Direct folder probe/attach/detach + MCP autoAttach + validated team_config proposal approval', async () => {
+    assert.equal(STATIC_TOOLS.length, 5);
+    assert.equal(STATIC_TOOLS[0].inputSchema.properties.autoAttach.type, 'boolean');
+    assert.ok(SERVER_INSTRUCTIONS.includes('autoAttach') && SERVER_INSTRUCTIONS.includes('propose_registration'));
+
+    const pfHome = makeTempDir('pf-w10-home-');
+    const repoA = makeTempDir('pf-w10-repoA-');
+    const repoB = makeTempDir('pf-w10-repoB-');
+    initGitRepo(repoA);
+    fs.writeFileSync(path.join(repoA, 'package.json'), JSON.stringify({ name: 'alpha-app', scripts: { test: 'node --test', lint: 'eslint .', build: 'tsc' } }, null, 2), 'utf8');
+    execFileSync('git', ['add', '-A'], { cwd: repoA, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore: pkg'], { cwd: repoA, stdio: 'pipe' });
+
+    initGitRepo(repoB);
+    fs.writeFileSync(path.join(repoB, 'package.json'), JSON.stringify({ name: 'beta-app', scripts: { test: 'node --test', lint: 'echo lint' } }, null, 2), 'utf8');
+    fs.writeFileSync(path.join(repoB, 'docs', 'SPEC.md'), '# Beta Spec\nFollow strict rules.\n', 'utf8');
+    fs.mkdirSync(path.join(repoB, '.agents', 'skills', 'team-guide'), { recursive: true });
+    fs.writeFileSync(path.join(repoB, '.agents', 'skills', 'team-guide', 'SKILL.md'), '---\nname: team-guide\ndescription: Team guide\n---\n# Team Guide\nAlways test.\n', 'utf8');
+    execFileSync('git', ['add', '-A'], { cwd: repoB, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore: init beta'], { cwd: repoB, stdio: 'pipe' });
+    const repoBStatusBefore = execFileSync('git', ['status', '--porcelain'], { cwd: repoB, encoding: 'utf8' });
+
+    const store = await openStore(pfHome);
+    const reg = createCapabilityRegistry();
+    const gp = registerGitSandboxCapabilities(reg);
+    registerVerifyGatesCapabilities(reg, gp);
+    const wb = await startAuthedWorkbench(store, pfHome, reg);
+    try {
+      // 1. Workbench API: probe -> attach -> delete
+      const badProbe = await rawHttpRequest({ port: wb.port, method: 'POST', path: '/api/workspaces/probe', headers: wb.auth, body: { path: path.join(repoA, 'nope') } });
+      assert.equal(badProbe.status, 400);
+      assert.equal(badProbe.json.error, 'PF_E_DIR_NOT_FOUND');
+
+      const probeA = await rawHttpRequest({ port: wb.port, method: 'POST', path: '/api/workspaces/probe', headers: wb.auth, body: { path: repoA } });
+      assert.equal(probeA.status, 200);
+      assert.equal(probeA.json.ok, true);
+      assert.equal(probeA.json.isGitRepo, true);
+      assert.deepEqual(probeA.json.ecosystems, ['node']);
+      assert.equal(probeA.json.suggestedSlots.test, 'npm test');
+      assert.equal(probeA.json.suggestedSlots.lint, 'npm run lint');
+      assert.equal(probeA.json.suggestedSlots.build, 'npm run build');
+      assert.equal(probeA.json.alreadyAttachedWorkspaceId, null);
+
+      const unsafeAttach = await rawHttpRequest({ port: wb.port, method: 'POST', path: '/api/workspaces/attach', headers: wb.auth, body: { path: repoA, slots: { test: 'npm test; rm -rf /' } } });
+      assert.equal(unsafeAttach.status, 400);
+
+      const attA = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: '/api/workspaces/attach', headers: wb.auth,
+        body: { path: repoA, name: 'alpha-custom', defaultLane: 'integrate', workflowId: 'integrate-feature', slots: { test: 'npm test', lint: 'npm run lint' } },
+      });
+      assert.equal(attA.status, 200);
+      assert.equal(attA.json.ok, true);
+      assert.equal(attA.json.name, 'alpha-custom');
+      assert.equal(attA.json.isGitRepo, true);
+      const wsA = attA.json.workspaceId;
+
+      const probeA2 = await rawHttpRequest({ port: wb.port, method: 'POST', path: '/api/workspaces/probe', headers: wb.auth, body: { path: repoA } });
+      assert.equal(probeA2.json.alreadyAttachedWorkspaceId, wsA);
+
+      const cfgA = await rawHttpRequest({ port: wb.port, method: 'GET', path: `/api/workspaces/${wsA}/config`, headers: wb.auth });
+      assert.equal(cfgA.status, 200);
+      assert.equal(cfgA.json.defaultLane, 'integrate');
+      assert.equal(cfgA.json.workflowId, 'integrate-feature');
+      assert.deepEqual(cfgA.json.slots, { test: 'npm test', lint: 'npm run lint' });
+
+      const delA = await rawHttpRequest({ port: wb.port, method: 'DELETE', path: `/api/workspaces/${wsA}`, headers: wb.auth });
+      assert.equal(delA.status, 200);
+      assert.equal(delA.json.detached, true);
+      const listAfterDel = await rawHttpRequest({ port: wb.port, method: 'GET', path: '/api/workspaces', headers: wb.auth });
+      assert.equal(listAfterDel.json.workspaces.some((w) => w.workspace_id === wsA), false);
+
+      // 2. Conversational AI MCP autoAttach + validated team_config proposal -> approve
+      const mcp = createMcpHandler({ store, pfHome, registry: reg, defaultsDir: DEFAULTS_DIR });
+      const missOrient = await callMcp(mcp, 'pf_orient', { workspacePath: path.join(repoB, 'missing-folder'), autoAttach: true });
+      assert.equal(missOrient.result.isError, true);
+      assert.ok(missOrient.result.content[0].text.includes('PF_E_DIR_NOT_FOUND'));
+
+      const oB = await callMcp(mcp, 'pf_orient', { workspacePath: repoB, autoAttach: true, sessionKey: 'w10-conv-1', role: 'solo' });
+      assert.equal(oB.result.isError, undefined);
+      const scB = oB.result.structuredContent;
+      assert.ok(scB.runId && scB.workspaceId);
+      assert.equal(scB.workspaceProbe.newlyAttached, true);
+      assert.equal(scB.workspaceProbe.isGitRepo, true);
+      assert.deepEqual(scB.workspaceProbe.ecosystems, ['node']);
+      assert.equal(scB.workspaceProbe.suggestedSlots.test, 'npm test');
+      assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: repoB, encoding: 'utf8' }), repoBStatusBefore);
+
+      // Reject invalid workflow graph & unsafe slot commands & invalid rule kind
+      const badGraphProp = await callMcp(mcp, 'pf_propose', {
+        runId: scB.runId, action: 'propose_registration', proposalKind: 'team_config', title: 'Bad flow', reason: 'Cycle test',
+        payload: { workflow: { id: 'bad-cycle', lane: 'integrate', nodes: { a: { kind: 'atomic', capabilityId: 'pf.git.snapshot', dependsOn: ['b'] }, b: { kind: 'atomic', capabilityId: 'pf.verify.run', dependsOn: ['a'] } } } },
+      });
+      assert.equal(badGraphProp.result.isError, true);
+      assert.equal(JSON.parse(badGraphProp.result.content[0].text).code, 'PF_E_INVALID_PROPOSAL');
+
+      const badSlotProp = await callMcp(mcp, 'pf_propose', {
+        runId: scB.runId, action: 'propose_registration', proposalKind: 'team_config', title: 'Bad slot', reason: 'Injection test',
+        payload: { workspace: { slots: { test: 'npm test && echo pwn' } } },
+      });
+      assert.equal(badSlotProp.result.isError, true);
+      assert.equal(JSON.parse(badSlotProp.result.content[0].text).code, 'PF_E_INVALID_PROPOSAL');
+
+      const badRuleProp = await callMcp(mcp, 'pf_propose', {
+        runId: scB.runId, action: 'propose_registration', proposalKind: 'team_config', title: 'Bad rule', reason: 'Rule kind test',
+        payload: { rules: [{ kind: 'invalid_kind', title: 'Nope' }] },
+      });
+      assert.equal(badRuleProp.result.isError, true);
+      assert.equal(JSON.parse(badRuleProp.result.content[0].text).code, 'PF_E_INVALID_PROPOSAL');
+
+      // Valid team_config proposal -> queued -> approved via Workbench API
+      const validProp = await callMcp(mcp, 'pf_propose', {
+        runId: scB.runId, action: 'propose_registration', proposalKind: 'team_config',
+        title: 'Beta Team Workflow & Guardrails', reason: 'User requested integrate flow with SPEC and team-guide',
+        payload: {
+          workflow: {
+            id: 'w10-custom-flow', version: '8.0.0', lane: 'integrate',
+            nodes: {
+              orient: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'coordinator', emits: ['pf.integrate.oriented'] },
+              edit_code: { kind: 'atomic', capabilityId: 'pf.workspace.edit', order: 20, role: 'implementer', dependsOn: ['orient'], emits: ['pf.impl.edited'] },
+              verify_code: { kind: 'atomic', capabilityId: 'pf.verify.run', order: 30, role: 'implementer', dependsOn: ['edit_code'], input: { slot: 'slot:test' }, emits: ['pf.verify.code_ok'] },
+            },
+            invariants: [{ id: 'inv_w10', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false }],
+          },
+          workspace: { workflowId: 'w10-custom-flow', defaultLane: 'integrate', slots: { test: `${process.execPath} -e process.exit(0)`, lint: `${process.execPath} -e process.exit(0)` } },
+          rules: [
+            { kind: 'require_read', target: 'src/**', requirement: 'docs/SPEC.md', outcome: 'deny', title: 'Read SPEC before editing src' },
+            { kind: 'require_skill', target: 'src/**', requirement: 'team-guide', outcome: 'deny', title: 'Load team-guide skill' },
+          ],
+          assets: [
+            { kind: 'skill', title: 'Team Guide', target: path.join(repoB, '.agents', 'skills', 'team-guide') },
+            { kind: 'doc', title: 'Beta Spec', target: 'docs/SPEC.md' },
+          ],
+        },
+      });
+      assert.equal(validProp.result.isError, undefined);
+      const propOut = validProp.result.structuredContent;
+      assert.equal(propOut.accepted, true);
+      assert.ok(Array.isArray(propOut.nextSteps) && propOut.nextSteps.length > 0);
+
+      const unlockRes = await rawHttpRequest({ port: wb.port, method: 'POST', path: '/api/auth/unlock', headers: wb.auth, body: { unlockCode: wb.unlockCode, workspaceId: scB.workspaceId } });
+      assert.equal(unlockRes.status, 200);
+      const appRes = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: `/api/proposals/${propOut.proposal.proposalId}/approve`,
+        headers: wb.auth, body: { authorityToken: unlockRes.json.authorityToken, workspaceId: scB.workspaceId },
+      });
+      assert.equal(appRes.status, 200);
+      assert.equal(appRes.json.proposal.status, 'approved');
+      assert.equal(appRes.json.createdRules.length, 2);
+      assert.equal(appRes.json.createdAssets.length, 2);
+      assert.ok(fs.existsSync(path.join(pfHome, 'workflows', 'w10-custom-flow.loop.json')));
+      const skillAsset = appRes.json.createdAssets.find((a) => a.kind === 'skill');
+      assert.equal(skillAsset.metadata.skillId, 'team-guide');
+      assert.ok(skillAsset.metadata.skillMdPath.endsWith('SKILL.md'));
+      assert.equal(skillAsset.metadata.sha256.length, 64);
+
+      const wsRowB = normalizeRow(store.db.prepare('SELECT default_lane, config_json FROM workspaces WHERE workspace_id = ?').get(scB.workspaceId));
+      assert.equal(wsRowB.default_lane, 'integrate');
+      const wsCfgB = JSON.parse(wsRowB.config_json);
+      assert.equal(wsCfgB.workflowId, 'w10-custom-flow');
+      assert.ok(wsCfgB.slots.test && wsCfgB.slots.lint);
+
+      // Next pf_orient picks up approved custom workflow, integrate lane, rules, and inline skill/doc!
+      const oB2 = await callMcp(mcp, 'pf_orient', { workspacePath: repoB, sessionKey: 'w10-conv-2', forceNewRun: true, role: 'coordinator', targetPaths: ['src/app.mjs'] });
+      assert.equal(oB2.result.isError, undefined);
+      const scB2 = oB2.result.structuredContent;
+      assert.equal(scB2.workflowId, 'w10-custom-flow');
+      assert.equal(scB2.lane, 'integrate');
+      assert.ok(scB2.pushedDocs.some((d) => d.docPath === 'docs/SPEC.md' && d.deliveryStatus === 'inline_delivered'));
+      assert.ok(scB2.pushedSkills.some((s) => s.skillId === 'team-guide' && s.deliveryStatus === 'inline_delivered'));
+
+      // 3. Subdirectory & sibling git worktree sessions resolve cleanly to parent workspace without creating duplicates, while keeping sessions isolated
+      const subDir = path.join(repoB, 'packages', 'subpkg');
+      fs.mkdirSync(subDir, { recursive: true });
+      const oSub = await callMcp(mcp, 'pf_orient', { workspacePath: subDir, autoAttach: true, sessionKey: 'w10-sub-conv', role: 'coordinator' });
+      assert.equal(oSub.result.isError, undefined);
+      assert.equal(oSub.result.structuredContent.workspaceId, scB.workspaceId);
+      assert.notEqual(oSub.result.structuredContent.runId, scB2.runId);
+      assert.equal(oSub.result.structuredContent.workspaceProbe, undefined);
+
+      const wtDir = path.join(makeTempDir('pf-w10-wt-'), 'wt-feat');
+      execFileSync('git', ['worktree', 'add', '-b', 'feat/wt-route', wtDir], { cwd: repoB, stdio: 'pipe' });
+      const oWt = await callMcp(mcp, 'pf_orient', { workspacePath: wtDir, autoAttach: true, sessionKey: 'w10-wt-conv', role: 'coordinator' });
+      assert.equal(oWt.result.isError, undefined);
+      assert.equal(oWt.result.structuredContent.workspaceId, scB.workspaceId);
+      assert.notEqual(oWt.result.structuredContent.runId, oSub.result.structuredContent.runId);
+      execFileSync('git', ['worktree', 'remove', '--force', wtDir], { cwd: repoB, stdio: 'pipe' });
+      const wsCnt = store.db.prepare('SELECT COUNT(*) AS n FROM workspaces').get().n;
+      assert.equal(wsCnt, 1);
     } finally {
       await wb.srv.stop();
       closeStore(store, { checkpoint: false });

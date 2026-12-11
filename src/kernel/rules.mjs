@@ -5,8 +5,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertSafeSlotCmd, isPlainObj, makeErr, parseJson, sha256Hex, toPosix } from './primitives.mjs';
+import { assertSafeSlotCmd, isPlainObj, isSafeId, makeErr, parseJson, sha256Hex, toPosix } from './primitives.mjs';
 import { canonicalJson, normalizeRow, updateWorkspaceConfig, withImmediateTx } from './store.mjs';
+import { validateAndSortGraph } from './graph.mjs';
 
 export { assertSafeSlotCmd };
 
@@ -204,9 +205,33 @@ function persistCustomWorkflow(pfHome, customWf, fallbackId) {
   fs.writeFileSync(path.join(wfDir, `${wfId}.loop.json`), JSON.stringify({ ...customWf, id: wfId }, null, 2) + '\n', 'utf8');
 }
 
+function normalizeProposalAsset(a, store, workspaceId) {
+  if (!a || a.kind !== 'skill') return a;
+  const rawTarget = String(a.target ?? '').trim();
+  if (!rawTarget) return a;
+  let absTarget = path.isAbsolute(rawTarget) ? rawTarget : null;
+  if (!absTarget && workspaceId && store?.db) {
+    const rootRow = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(workspaceId));
+    if (rootRow?.root_realpath) absTarget = path.resolve(rootRow.root_realpath, rawTarget);
+  }
+  if (!absTarget) absTarget = path.resolve(rawTarget);
+  if (!fs.existsSync(absTarget)) return a;
+  let mdPath = null;
+  try {
+    const st = fs.statSync(absTarget);
+    if (st.isDirectory()) { const cand = path.join(absTarget, 'SKILL.md'); if (fs.existsSync(cand) && fs.statSync(cand).isFile()) mdPath = cand; }
+    else if (st.isFile() && path.basename(absTarget) === 'SKILL.md') mdPath = absTarget;
+  } catch { return a; }
+  if (!mdPath) return a;
+  const meta = isPlainObj(a.metadata) ? { ...a.metadata } : {};
+  const skillId = String(meta.skillId || a.skillId || path.basename(path.dirname(mdPath)) || a.title || '').trim();
+  if (!isSafeId(skillId)) throw makeErr('PF_E_INVALID_SKILL_ID', `Unsafe or empty skillId: ${skillId}`);
+  const buf = fs.readFileSync(mdPath);
+  return { ...a, target: absTarget, metadata: { ...meta, skillId, skillMdPath: mdPath, sha256: sha256Hex(buf), bytes: buf.byteLength } };
+}
+
 export function approveDraftProposal(store, proposalId, opts = {}) {
-  let pendingWorkflow = null;
-  let fallbackWfId = null;
+  let pendingWorkflow = null, fallbackWfId = null;
   const res = withImmediateTx(store, () => {
     const prop = hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId)));
     if (!prop) throw makeErr('PF_E_PROPOSAL_NOT_FOUND', `Proposal not found: ${proposalId}`);
@@ -214,26 +239,32 @@ export function approveDraftProposal(store, proposalId, opts = {}) {
     const scope = SCOPE_SET.has(opts.scope) ? opts.scope : prop.scope;
     const workspaceId = opts.workspaceId !== undefined ? opts.workspaceId : prop.workspaceId;
     const runId = opts.runId !== undefined ? opts.runId : prop.runId;
-    const createdRules = [];
-    const createdAssets = [];
+    const createdRules = [], createdAssets = [];
     if (prop.kind === 'rule') {
       createdRules.push(createRule(store, { ...prop.payload, title: prop.payload.title || prop.title, description: prop.payload.description ?? prop.description, sourceQuote: prop.payload.sourceQuote || prop.sourceQuote, scope, workspaceId, runId }));
     } else if (prop.kind === 'asset') {
-      createdAssets.push(registerExplicitAsset(store, { ...prop.payload, title: prop.payload.title || prop.title, description: prop.payload.description ?? prop.description, scope, workspaceId }));
+      createdAssets.push(registerExplicitAsset(store, normalizeProposalAsset({ ...prop.payload, title: prop.payload.title || prop.title, description: prop.payload.description ?? prop.description, scope, workspaceId }, store, workspaceId)));
     } else if (prop.kind === 'team_config') {
-      for (const r of Array.isArray(prop.payload.rules) ? prop.payload.rules : []) createdRules.push(createRule(store, { ...r, scope: 'workspace', workspaceId, origin: 'team' }));
-      for (const a of Array.isArray(prop.payload.assets) ? prop.payload.assets : []) createdAssets.push(registerExplicitAsset(store, { ...a, scope: a.scope || scope, workspaceId }));
-      const wsCfgIn = prop.payload.workspace;
-      if (workspaceId && isPlainObj(wsCfgIn) && (wsCfgIn.workflowId || isPlainObj(wsCfgIn.slots))) {
-        updateWorkspaceConfig(store, workspaceId, ({ config }) => {
-          if (typeof wsCfgIn.workflowId === 'string' && wsCfgIn.workflowId.trim()) config.workflowId = wsCfgIn.workflowId.trim();
-          if (isPlainObj(wsCfgIn.slots)) config.slots = { ...(isPlainObj(config.slots) ? config.slots : {}), ...wsCfgIn.slots };
-          return { config };
-        });
-      }
-      if (isPlainObj(prop.payload.workflow)) {
+      if (prop.payload.workflow !== undefined && prop.payload.workflow !== null) {
+        validateAndSortGraph(prop.payload.workflow);
         pendingWorkflow = prop.payload.workflow;
-        fallbackWfId = wsCfgIn?.workflowId ?? null;
+        fallbackWfId = prop.payload.workspace?.workflowId ?? null;
+      }
+      for (const r of Array.isArray(prop.payload.rules) ? prop.payload.rules : []) createdRules.push(createRule(store, { ...r, scope: 'workspace', workspaceId, origin: 'team' }));
+      for (const a of Array.isArray(prop.payload.assets) ? prop.payload.assets : []) createdAssets.push(registerExplicitAsset(store, normalizeProposalAsset({ ...a, scope: a.scope || scope, workspaceId }, store, workspaceId)));
+      const wsCfgIn = prop.payload.workspace;
+      if (workspaceId && isPlainObj(wsCfgIn)) {
+        const hasLane = wsCfgIn.defaultLane === 'draft' || wsCfgIn.defaultLane === 'integrate';
+        if (hasLane || wsCfgIn.workflowId || isPlainObj(wsCfgIn.slots)) {
+          updateWorkspaceConfig(store, workspaceId, ({ ws, config }) => {
+            if (typeof wsCfgIn.workflowId === 'string' && wsCfgIn.workflowId.trim()) config.workflowId = wsCfgIn.workflowId.trim();
+            if (isPlainObj(wsCfgIn.slots)) {
+              for (const v of Object.values(wsCfgIn.slots)) if (v) assertSafeSlotCmd(v);
+              config.slots = { ...(isPlainObj(config.slots) ? config.slots : {}), ...wsCfgIn.slots };
+            }
+            return { defaultLane: hasLane ? wsCfgIn.defaultLane : ws.default_lane, config };
+          });
+        }
       }
     }
     store.db.prepare("UPDATE draft_proposals SET status = 'approved', scope = ?, resolved_at = ? WHERE proposal_id = ?").run(scope, new Date().toISOString(), proposalId);

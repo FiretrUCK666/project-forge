@@ -8,13 +8,16 @@ import { listRunFacts } from '../kernel/facts.mjs';
 import { listPendingInterrupts } from '../kernel/policy.mjs';
 import { collectRequiredReadDocs, collectRequiredSkills, DEFAULT_INLINE_BUDGET, parseSkillFrontmatter } from '../kernel/doc-delivery.mjs';
 import { evaluatePredicate, projectCapabilityLease, validateAndSortGraph } from '../kernel/graph.mjs';
-import { deriveEnforcementGrade, planShortestPath } from '../kernel/mcp-server.mjs';
+import { deriveEnforcementGrade, derivePostHookOnline, planShortestPath } from '../kernel/mcp-server.mjs';
+import { createBrokerRpcHandlers } from '../kernel/broker-rpc.mjs';
+import { findOrCreateRun } from '../kernel/run-engine.mjs';
+import { runGuardEvent } from '../guard/pf-guard.mjs';
 import {
   approveDraftProposal, createDraftProposal, createRule, deleteRule,
-  discardDraftProposal, evaluateRulesShadow, getExplicitAsset, getRule,
+  discardDraftProposal, evaluateRulesShadow, exportWorkspaceConfig, getExplicitAsset, getRule,
   listDraftProposals, listExplicitAssets, listRules, registerExplicitAsset, resolveEffectiveRules, updateRule,
 } from '../kernel/rules.mjs';
-import { buildCausalGraph, enrichRuns } from './projections.mjs';
+import { enrichRuns } from './projections.mjs';
 import { createOverridesRouter } from './api-overrides.mjs';
 import { runWorkspacePreflight } from './preflight.mjs';
 
@@ -153,7 +156,7 @@ function probeAssetOnDisk(asset) {
 }
 
 export function createStudioApiRouter(ctx) {
-  const { store, pfHome, registry, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof, probeHardwareAuthStatus } = ctx;
+  const { store, pfHome, defaultsDir, registry, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof, probeHardwareAuthStatus } = ctx;
   const handleOverridesApi = createOverridesRouter(ctx);
   return async function handleStudioApi({ method, pathname, urlObj, parts, body, res }) {
     if (method === 'GET' && pathname === '/api/state') {
@@ -174,13 +177,6 @@ export function createStudioApiRouter(ctx) {
         assets: listExplicitAssets(store, { workspaceId: activeWsId }), workflows: ctx.listWorkflowFiles().map((w) => ({ id: w.id, source: w.source, hasOverride: Boolean(w.patch), upstreamChanged: w.upstreamChanged, spec: w.merged })),
         hardwareAuth: hw, hardwareStatus: hw, sseConnected: true,
       });
-    }
-    if (method === 'GET' && pathname === '/api/causal') {
-      const wsId = urlObj.searchParams.get('workspaceId') || null;
-      const runId = urlObj.searchParams.get('runId') || null;
-      const run = runId ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId))
-        : (wsId ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 1').get(wsId)) : null);
-      return sendJson(res, 200, buildCausalGraph(store, ctx, wsId || run?.workspace_id || null, run));
     }
     if (method === 'POST' && pathname === '/api/explain') {
       const wsIdIn = typeof body.workspaceId === 'string' && body.workspaceId ? body.workspaceId : null;
@@ -232,7 +228,7 @@ export function createStudioApiRouter(ctx) {
         const emits = Array.isArray(n.emits) ? n.emits : [];
         const done = emits.length > 0 && emits.every((ft) => verifiedSet.has(ft));
         const missDeps = (Array.isArray(n.dependsOn) ? n.dependsOn : []).filter((d) => { const de = effSpec.nodes?.[d]?.emits || []; return de.length === 0 || !de.every((ft) => verifiedSet.has(ft)); });
-        const missFacts = (Array.isArray(n.requiredFacts) ? n.requiredFacts : []).filter((rf) => rf?.tier === 'universal' && !verifiedSet.has(rf.fact)).map((rf) => rf.fact);
+        const missFacts = (Array.isArray(n.requiredFacts) ? n.requiredFacts : []).filter((rf) => (rf?.minKind ? rf.minKind !== 'host-observed' : rf?.tier === 'universal') && !verifiedSet.has(rf.fact)).map((rf) => rf.fact);
         const status = !whenOk ? 'skipped_when' : done ? 'done' : (missDeps.length === 0 && missFacts.length === 0 ? 'active' : 'blocked');
         const reason = !whenOk ? 'when 条件未满足（跳过）' : done ? '已满足签发事实' : missDeps.length > 0 ? `等待前置步骤: ${missDeps.join(', ')}` : missFacts.length > 0 ? `缺少前置事实: ${missFacts.join(', ')}` : '当前允许执行';
         return { nodeId: nid, title: n.title || nid, capabilityId: n.capabilityId || '', status, reason };
@@ -396,6 +392,72 @@ export function createStudioApiRouter(ctx) {
       });
       publishEvent('run', { runId, status: 'aborted' });
       return sendJson(res, 200, { ok: true, runId, status: 'aborted' });
+    }
+    if (method === 'POST' && pathname === '/api/guard/probe') {
+      const wsId = body.workspaceId || null;
+      const ws = normalizeRow(wsId
+        ? store.db.prepare('SELECT w.workspace_id, r.root_realpath FROM workspaces w LEFT JOIN workspace_roots r ON r.workspace_id = w.workspace_id WHERE w.workspace_id = ?').get(wsId)
+        : store.db.prepare('SELECT w.workspace_id, r.root_realpath FROM workspaces w LEFT JOIN workspace_roots r ON r.workspace_id = w.workspace_id ORDER BY w.updated_at DESC LIMIT 1').get());
+      if (!ws?.root_realpath) return sendJson(res, 404, { error: 'WORKSPACE_NOT_FOUND', message: 'No attached workspace to probe' });
+      const resProbe = await runGuardEvent('pre-tool', { cwd: ws.root_realpath }, { pfHome, probe: true });
+      const activeRun = normalizeRow(store.db.prepare("SELECT * FROM runs WHERE workspace_id = ? AND status IN ('active', 'awaiting_human') ORDER BY updated_at DESC LIMIT 1").get(ws.workspace_id));
+      return sendJson(res, 200, {
+        ok: resProbe.code === 'PF_PROBE_BLOCK_OK' && resProbe.exitCode === 2, exitCode: resProbe.exitCode, code: resProbe.code,
+        postHookOnline: activeRun ? derivePostHookOnline(activeRun) : Boolean(resProbe.gate?.attached && resProbe.code === 'PF_PROBE_BLOCK_OK'),
+        enforcementGrade: activeRun ? deriveEnforcementGrade(activeRun) : 'hook_guard', workspaceId: ws.workspace_id,
+      });
+    }
+    if (method === 'GET' && parts.length === 4 && parts[1] === 'workspaces' && parts[3] === 'export') {
+      const ws = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? LIMIT 1').get(parts[2]));
+      if (!ws?.root_realpath) return sendJson(res, 404, { error: 'WORKSPACE_NOT_FOUND' });
+      return sendJson(res, 200, exportWorkspaceConfig(store, ws.root_realpath, { pfHome }));
+    }
+    if (method === 'POST' && pathname === '/api/runs/start') {
+      let wsPath = typeof body.workspacePath === 'string' ? body.workspacePath.trim() : '';
+      if (!wsPath && body.workspaceId) {
+        const ws = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? LIMIT 1').get(body.workspaceId));
+        wsPath = ws?.root_realpath || '';
+      }
+      const started = findOrCreateRun(store, {
+        workspacePath: wsPath || undefined, workflowId: body.workflowId || undefined, lane: body.lane || undefined,
+        role: body.role || 'coordinator', sessionKey: body.sessionKey || undefined, forceNewRun: body.forceNewRun !== false,
+      }, {}, { pfHome, defaultsDir, registry });
+      if (started.error) return sendJson(res, 400, { error: started.error[0], message: started.error[1] });
+      publishEvent('run', { runId: started.run.run_id, status: started.run.status });
+      return sendJson(res, 200, { ok: true, runId: started.run.run_id, run: started.run });
+    }
+    if (method === 'POST' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'promote') {
+      try {
+        const rpc = createBrokerRpcHandlers({ store, pfHome, defaultsDir, registry });
+        const promoted = await rpc['run/promote']({ runId: parts[2], isolationMode: body.isolationMode, workflowId: body.workflowId, _trustedChannel: true });
+        publishEvent('run', { runId: promoted.runId, status: 'active', promotedFrom: parts[2] });
+        return sendJson(res, 200, { ok: true, ...promoted });
+      } catch (err) { return sendJson(res, 400, { error: err?.code || 'PROMOTE_FAILED', message: err.message }); }
+    }
+    if (method === 'GET' && pathname === '/api/authorities') {
+      const wsId = urlObj.searchParams.get('workspaceId'), runId = urlObj.searchParams.get('runId');
+      const cols = 'authority_id, kind, workspace_id, run_id, scope_json, issued_by, consumed_at, expires_at, created_at';
+      const nowIso = new Date().toISOString();
+      const rows = (wsId
+        ? store.db.prepare(`SELECT ${cols} FROM authorities WHERE workspace_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`).all(wsId, nowIso)
+        : runId
+          ? store.db.prepare(`SELECT ${cols} FROM authorities WHERE run_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`).all(runId, nowIso)
+          : store.db.prepare(`SELECT ${cols} FROM authorities WHERE revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`).all(nowIso)
+      ).map(normalizeRow).map((a) => ({ ...a, authorityId: a.authority_id, scope: parseJson(a.scope_json, {}) }));
+      return sendJson(res, 200, { authorities: rows });
+    }
+    if (method === 'POST' && parts.length === 4 && parts[1] === 'authorities' && parts[3] === 'revoke') {
+      const authId = parts[2];
+      const existing = normalizeRow(store.db.prepare('SELECT * FROM authorities WHERE authority_id = ?').get(authId));
+      if (!existing) return sendJson(res, 404, { error: 'AUTHORITY_NOT_FOUND' });
+      const now = new Date().toISOString();
+      const info = withImmediateTx(store, () => {
+        const resUpd = store.db.prepare('UPDATE authorities SET revoked_at = ? WHERE authority_id = ? AND revoked_at IS NULL').run(now, authId);
+        if (existing.run_id) appendRunEvent(store, existing.run_id, 'authority_revoked', { authorityId: authId, kind: existing.kind });
+        return resUpd;
+      });
+      publishEvent('authority', { authorityId: authId, revoked: true });
+      return sendJson(res, 200, { ok: true, authorityId: authId, revoked: Number(info.changes) > 0 });
     }
     return handleOverridesApi({ method, pathname, urlObj, parts, body, res });
   };

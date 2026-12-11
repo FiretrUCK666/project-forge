@@ -76,19 +76,20 @@ pf ui
 3. **执行与回卷（`pf_run` · `rejectTo`）**：每步操作按当前活跃节点租约执行并签发事实凭证；测试或安全门禁未通过时自动 `rejectTo` 打回编辑节点并要求修复重验，阻塞时可通过 `pf_plan` 反向计算最短合规路径。
 4. **逃生与模板（`pf_propose` · 复用）**：真实异常或超限动作交由人类拍板；通过 `pf export-config` 导出脱敏后的工作流、槽位与规则包，在新仓库运行 `pf import-config --file <路径> --apply` 一键复现。
 
-### 双平面隔离与三视图流程工作台
+### 双平面隔离与四视图流程工作台
 
 <p align="center">
-  <img src="assets/readme/architecture.svg" alt="双平面与隔离拓扑：Plane 1 控制面与 Plane 2 业务仓库零侵入，左侧 5 工具 MCP 与 pf guard，右侧 .worktrees 隔离与独立门禁，底部由 #run、#builder、#templates 流程工作台驱动" width="100%">
+  <img src="assets/readme/architecture.svg" alt="双平面与隔离拓扑：Plane 1 控制面与 Plane 2 业务仓库零侵入，左侧 5 工具 MCP 与 pf guard，右侧 .worktrees 隔离与独立门禁，底部由四视图流程工作台驱动" width="100%">
 </p>
 
-草稿车道（`draft`）可轻量审计原地试改，正式合入车道（`integrate`）或通过 `pf promote --adopt-dirty` 将未提交改动无损迁移至独立 `.worktrees` 隔离工作树，过独立门禁后再合入主干。运行 `pf ui` 打开本地流程工作台，三个视图各司其职：
+草稿车道（`draft`）可轻量审计原地试改，正式合入车道（`integrate`）或通过 `pf promote --adopt-dirty` 将未提交改动无损迁移至独立 `.worktrees` 隔离工作树，过独立门禁后再合入主干。运行 `pf ui` 打开本地流程工作台，四个视图各司其职（由 `/api/manifest` 动态驱动）：
 
 | 视图 | 核心功能 | 关键保护 |
 | --- | --- | --- |
-| **`#run`（运行台）** | 实时执行链、因果图、事实账本与哈希完整性校验、待你拍板与待确认提案审批 | 隔离展示机器实证与 AI 自述，支持一键批准/打回、中止失控任务及可选 WebAuthn / OpenSSH FIDO2 / 解锁码核验 |
-| **`#builder`（流程与规则）** | 拖拽/增删/排序流程步骤、4 大分组共 **22** 种可执行能力、6 套预设与空白画布、检查槽位与 `skillId` 绑定、高级参数与完整 JSON 无损编辑 | 一键**设为项目默认**或**仅用于当前会话**，内置兼容性预检清单与 7 类白话规则试跑模拟 |
-| **`#templates`（模板与资产）** | **`检查槽位 \| 技能库 \| 文档库 \| MCP 与硬件密钥`** 四标签统一资产架、跨项目模板库与配置导入导出 | 支持单技能或父目录批量导入技能并探测脚本绑定完整性；被活跃流程引用的模板与敏感提案受删除/审批保护 |
+| **`#run`（运行台）** | 三步接入引导、实时执行步骤轨、车道升格（`Promote`）、停滞诊断与机器事实账本 | 隔离展示 `machineTruth` 与 AI 申诉，支持人工审批放行、打回及中止失控任务 |
+| **`#rules`（规则与试跑）** | `Skill -> Doc -> Check` 一键联动向导、按作用域分组且支持 `phase` 时机约束的规则编辑器与试跑模拟器 | 编辑前与合入前分阶段拦截，改码后自动令旧校验凭证失效并防空检刷证 |
+| **`#flows`（流程编排）** | 按清单渲染的能力预设、拖拽排序步骤轨、全量节点参数面板与毫秒级兼容性预检条 | 一键**设为项目默认**、**仅用于当前会话**或**保存为模板**，支持上游漂移核对与恢复 |
+| **`#workspace`（项目与凭证）** | 工作区绑定/解绑与导入导出、**`skill \| doc \| script \| mcp`** 四类资产库、钩子探针自检与活跃授权凭证吊销 | 人类确认、硬件密钥绑定、活跃审批/豁免凭证即时吊销与敏感注册门卫 |
 
 ### 能力闭环与日常对话
 
@@ -103,16 +104,16 @@ pf ui
 | 「帮我用 project-forge 配置这个项目的研发流程、测试检查和规则」 | `pf_orient` 自动挂载并探测清单，AI 通过 `pf_propose` 提交流程、检查槽位和规则提案，你在 `#run` 确认启用 |
 | 「先按 TDD 流程修好这个空参数报错，跑通测试再收尾」 | `pf_orient` 领取租约与步骤指引 → `pf_run` 改码并执行 `slot:test` → 失败自动 `rejectTo` 打回重改，全绿后通过门禁 |
 | 「把这个草稿改动迁到隔离工作树再走独立审查」 | 运行 `pf promote --adopt-dirty` 把未提交改动迁入隔离 `.worktrees`，进入 `integrate` 车道执行扫描、实证与独立审查 |
-| 「改代码前必须先读设计文档，严禁触碰 .env」 | AI 提出规则提案或在 `#builder` 启用 `require_read` 与 `forbid_target`，试跑确认后由 `pf guard` 物理拦截 |
+| 「改代码前必须先读设计文档，严禁触碰 .env」 | AI 提出规则提案或在 `#rules` 启用 `require_read` 与 `forbid_target`，试跑确认后由 `pf guard` 物理拦截 |
 
 ### 可自定义规则与资产分层
 
 <p align="center">
-  <img src="assets/readme/docs-layers.svg" alt="四层可定制规则与资产分层：工作流编排（#builder）、7 类门禁规则（rules）、检查槽位与技能（slots · skills）、人类确认与模板（proposals · templates）" width="100%">
+  <img src="assets/readme/docs-layers.svg" alt="四层可定制规则与资产分层：工作流编排（#flows）、门禁规则（#rules）、检查槽位与技能（slots · skills）、人类确认与模板（proposals · #workspace）" width="100%">
 </p>
 
-1. **工作流编排（`#builder`）**：纯 JSON 有向无环图，支持从预设起步或空白搭建，自定义节点能力、角色、`rejectTo` 回卷目标、条件谓词与 `docRefs`；通过 `pf diff` 随时核对自定义覆写与出厂基线的差异。
-2. **7 类门禁规则（`rules`）**：用白话配置 `先读文档`（`require_read`）、`必过检查`（`require_check`）、`必用技能`（`require_skill`）、`严禁触碰`（`forbid_target`）、`暂停问人`（`require_approval`）、`温和提醒`（`warn_only`）与 `有界重试`（`bounded_loop`），支持全局、项目与单次运行作用域单调叠加。
+1. **工作流编排（`#flows`）**：纯 JSON 有向无环图，支持从预设起步或空白搭建，自定义节点能力、角色、`rejectTo` 回卷目标、条件谓词与 `docRefs`；通过 `pf diff` 随时核对自定义覆写与出厂基线的差异。
+2. **门禁规则与阶段链（`#rules`）**：支持 `先读文档`（`require_read`）、`必过检查`（`require_check`）、`必用技能`（`require_skill`）、`严禁触碰`（`forbid_target`）、`暂停问人`（`require_approval`）、`温和提醒`（`warn_only`）与 `有界重试`（`bounded_loop`），并可按阶段与 `Skill -> Doc -> Check` 联动向导配置。
 3. **检查槽位与技能（`slots` · `skills` · `docs`）**：用 `slot:test` 等抽象槽位解耦具体仓库命令，统一管理跨宿主技能（支持 `pf export-skill` 导出可移植 `SKILL.md` 包）与参考文档，由内核按需内联或分页投递。
 4. **人类确认与模板（`proposals` · `templates`）**：所有规则新增、外部资产注册与导入团队配置都经过提案队列或人类审批把关，确认后可沉淀为跨项目通用模板。
 
@@ -123,7 +124,7 @@ pf ui
 | 仓库或宿主情况 | 支持方式 |
 | --- | --- |
 | **常见清单自动识别** | 只读探测 `Node.js`、`Deno`、`Python`、`Rust`、`Go`、`Java`、`Ruby`、`PHP`、`Swift`、`Elixir`、`Dart`、`C/C++` 与 `Makefile` 等清单中的候选脚本 |
-| **任意其他语言与纯文档仓** | 可在 `pf attach --verify "<命令>"` 或工作台 **`#templates` → 检查槽位** 直接绑定任何构建、测试、Lint 或自定义脚本命令 |
+| **任意其他语言与纯文档仓** | 可在 `pf attach --verify "<命令>"` 或工作台 **`#workspace` → 命令槽位** 直接绑定任何构建、测试、Lint 或自定义脚本命令 |
 | **任意支持 MCP 的 AI 宿主** | 提供标准 stdio MCP 接入（`pf init-mcp --print`）与主机中立命令钩子（`pf guard`），兼容 Claude Code、OpenCode、Codex、Cursor、Antigravity 等客户端 |
 
 ## CLI 命令速查
@@ -135,7 +136,7 @@ pf ui
 
 | 命令 | 用途 |
 | --- | --- |
-| `pf ui` | 启动本地 `#run` / `#builder` / `#templates` 流程工作台 |
+| `pf ui` | 启动本地 `#run` / `#rules` / `#flows` / `#workspace` 四视图工作台 |
 | `pf attach [dir] [--workflow <id>] [--verify <cmd>] [--non-interactive]` | 将本地目录只读绑定到控制平面，并可选指定默认流程与检查槽位 |
 | `pf detach [dir]` | 解除目录与控制平面的绑定（原仓库零残留） |
 | `pf init-mcp [--print]` | 输出主机中立的 `mcpServers` 与可选 `pf guard` 钩子配置片段 |

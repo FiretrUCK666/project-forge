@@ -8,8 +8,8 @@ export function deriveProtectionGrade(state) {
   const run = snap.activeRun || {};
   const mode = String(run.enforcementGrade || snap.enforcementGrade || snap.protectionGrade || run.enforcement_grade || '');
   if (mode === 'sandbox_lock' || run.isolation_mode === 'hermetic-worktree' || run.isolation_mode === 'stage-sandbox') return 'sandbox_lock';
-  if (mode === 'hook_enforced' || mode === 'hook_guard' || run.postHookOnline === true || snap.postHookOnline === true || snap.guardOnline === true) return 'hook_enforced';
-  return 'tool_guardrail';
+  if (mode === 'hook_enforced' || mode === 'hook_guard' || run.postHookOnline === true || snap.postHookOnline === true || snap.guardOnline === true) return 'hook_guard';
+  return 'mcp_advisory';
 }
 const runDotTone = (s) => (s === 'awaiting_human' ? 'warn' : s === 'done' || s === 'completed' ? 'good' : s === 'aborted' || s === 'failed' ? 'bad' : 'accent');
 
@@ -46,8 +46,9 @@ export function renderSidebar(state, actions) {
     h('div', { class: 'nav-group' },
       h('div', { class: 'nav-group-label' }, tr(lang, 'grpView')),
       navBtn('run', 'navRun', 'terminal', inboxCount, pendingCount > 0 ? 'bad' : 'warn'),
-      navBtn('builder', 'navBuilder', 'builder', rulesCount, 'accent'),
-      navBtn('templates', 'navTemplates', 'templates', slotCount, 'accent')
+      navBtn('rules', 'navRules', 'shield', rulesCount, 'accent'),
+      navBtn('flows', 'navFlows', 'builder', null, 'accent'),
+      navBtn('workspace', 'navWorkspace', 'folder', slotCount, 'accent')
     ),
     wsRuns.length > 0 ? h('div', { class: 'side-divider' }) : null,
     wsRuns.length > 0 ? h('div', { class: 'nav-group' },
@@ -72,11 +73,12 @@ export function renderTopbar(state, actions) {
   const wsRuns = wsId ? allRuns.filter((r) => r.workspace_id === wsId) : allRuns;
   const activeRun = wsRuns.find((r) => r.run_id === state.selectedRunId) || state.snapshot?.activeRun || null;
   const parallelCount = Number(state.snapshot?.parallelRunsCount || wsRuns.filter((r) => r.status === 'active' || r.status === 'awaiting_human').length || 0);
-  const viewTitle = state.view === 'builder' ? tr(lang, 'navBuilder')
-    : state.view === 'templates' ? tr(lang, 'navTemplates')
-      : (activeRun ? humanizeRunTitle(activeRun, Math.max(0, wsRuns.findIndex((r) => r.run_id === activeRun.run_id)), lang) : tr(lang, 'navRun'));
+  const viewTitle = state.view === 'rules' ? tr(lang, 'navRules')
+    : state.view === 'flows' ? tr(lang, 'navFlows')
+      : state.view === 'workspace' ? tr(lang, 'navWorkspace')
+        : (activeRun ? humanizeRunTitle(activeRun, Math.max(0, wsRuns.findIndex((r) => r.run_id === activeRun.run_id)), lang) : tr(lang, 'navRun'));
   const gradeKey = deriveProtectionGrade(state);
-  const gInfo = ENFORCEMENT_GRADES[gradeKey] || ENFORCEMENT_GRADES.tool_guardrail;
+  const gInfo = ENFORCEMENT_GRADES[gradeKey] || ENFORCEMENT_GRADES.mcp_advisory;
   clearAndAppend(bar,
     h('div', { class: 'topbar-group' },
       h('span', { class: 'crumb-ws' }, wsObj?.name || 'project-forge'),
@@ -89,7 +91,7 @@ export function renderTopbar(state, actions) {
     ),
     h('div', { class: 'topbar-group' },
       h('span', { class: `status-text tone-${gInfo.tone}`, title: lang === 'en' ? gInfo.descEn : gInfo.descZh }, lang === 'en' ? gInfo.en : gInfo.zh),
-      gradeKey === 'tool_guardrail' ? h('button', { class: 'btn btn-sm btn-warn', onClick: () => actions.openModal('hook-guide') }, tr(lang, 'hookGuideBtn')) : null,
+      gradeKey === 'mcp_advisory' ? h('button', { class: 'btn btn-sm btn-warn', onClick: () => actions.openModal('hook-guide') }, tr(lang, 'hookGuideBtn')) : null,
       h('button', { class: 'btn btn-sm', onClick: () => actions.openModal('mcp-config') }, tr(lang, 'mcpBtn')),
       h('span', { class: 'sse-pill', title: 'SSE' }, state.sseConnected ? tr(lang, 'sseLive') : tr(lang, 'sseOff')),
       h('button', { class: 'btn btn-sm', onClick: () => actions.toggleTheme() }, state.theme === 'dark' ? tr(lang, 'themeLight') : tr(lang, 'themeDark')),

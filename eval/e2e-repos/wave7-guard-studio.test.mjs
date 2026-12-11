@@ -2,7 +2,7 @@
 // - Concurrent session isolation + parallelRunsCount
 // - pf_artifact automatic doc.read receipt unlocking require_read rules
 // - Live CLI `pf guard --event pre-tool|post-tool|stop`, `pf init-mcp --print`, `pf export-config`
-// - Full Workbench Studio APIs (/api/state, /api/causal, /api/explain, /api/rules,
+// - Full Workbench Studio APIs (/api/state, /api/explain, /api/rules,
 //   /api/proposals, /api/assets, /api/audit, /api/why) + Wave 7B UI contract compatibility.
 
 import assert from 'node:assert/strict';
@@ -304,7 +304,7 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
     assert.equal(cfg.assets[0].kind, 'script');
   });
 
-  test('W7-E2E-3: Live Workbench Studio APIs (/api/state, /api/causal, /api/explain, /api/rules, /api/proposals, /api/assets, /api/audit, /api/why) + UI contract wiring', async () => {
+  test('W7-E2E-3: Live Workbench Studio APIs (/api/state, /api/explain, /api/rules, /api/proposals, /api/assets, /api/audit, /api/why) + UI contract wiring', async () => {
     const pfHome = makeTempDir('pf-w7-e2e-wb-home-');
     const repoDir = makeTempDir('pf-w7-e2e-wb-repo-');
     fs.mkdirSync(path.join(repoDir, 'docs'), { recursive: true });
@@ -367,7 +367,7 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
       assert.equal(stRes.json.postHookOnline, true);
       assert.equal(stRes.json.enforcementGrade, 'hook_guard');
       assert.equal(stRes.json.activeRun.parallelRunsCount, 2);
-      assert.equal(deriveProtectionGrade({ snapshot: stRes.json }), 'hook_enforced');
+      assert.equal(deriveProtectionGrade({ snapshot: stRes.json }), 'hook_guard');
       assert.equal(stRes.json.draftProposals.length, 1);
 
       // 2. POST /api/rules using UI's `matchTarget` field + PATCH + GET
@@ -438,14 +438,14 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
       assert.equal(expApprove.json.ruleTrace.find((t) => t.kind === 'require_check').passed, true);
       assert.equal(expApprove.json.ruleTrace.find((t) => t.kind === 'require_approval').status, 'require_approval');
 
-      // 5. GET /api/causal -> 4 columns + edges + drift
-      const causalRes = await rawHttpRequest({ port, method: 'GET', path: `/api/causal?workspaceId=${ws.workspaceId}&runId=${r2.runId}`, headers: auth });
-      assert.equal(causalRes.status, 200);
-      assert.ok(Array.isArray(causalRes.json.columns?.actions) && causalRes.json.columns.actions.length > 0);
-      assert.ok(Array.isArray(causalRes.json.columns?.facts));
-      assert.ok(Array.isArray(causalRes.json.columns?.mechanisms) && causalRes.json.columns.mechanisms.length > 0);
-      assert.ok(Array.isArray(causalRes.json.columns?.rules) && causalRes.json.columns.rules.length >= 3);
-      assert.ok(Array.isArray(causalRes.json.edges) && causalRes.json.edges.length > 0);
+      // 5. GET /api/state (focus invariants/steps) + GET /api/runs/:id/rule-trace
+      const stateWithFocus = await rawHttpRequest({ port, method: 'GET', path: `/api/state?workspaceId=${ws.workspaceId}&runId=${r2.runId}`, headers: auth });
+      assert.equal(stateWithFocus.status, 200);
+      assert.ok(Array.isArray(stateWithFocus.json.focus?.steps) && stateWithFocus.json.focus.steps.length > 0);
+      assert.ok(Array.isArray(stateWithFocus.json.focus?.invariants) && stateWithFocus.json.focus.invariants.length >= 3);
+      const traceRes = await rawHttpRequest({ port, method: 'GET', path: `/api/runs/${r2.runId}/rule-trace`, headers: auth });
+      assert.equal(traceRes.status, 200);
+      assert.ok(Array.isArray(traceRes.json.invariants));
 
       // 6. POST /api/assets/import (draft + direct with human auth) -> GET /api/assets -> POST /api/assets/:id/probe
       const docPath = path.join(repoDir, 'docs', 'TDD.md');

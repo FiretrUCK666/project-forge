@@ -29,8 +29,8 @@ export function statusPill(status, lang = 'zh') {
 }
 
 export function gradePill(grade, lang = 'zh') {
-  const norm = grade === 'hook_guard' ? 'hook_enforced' : grade === 'mcp_advisory' ? 'tool_guardrail' : grade;
-  const info = ENFORCEMENT_GRADES[norm] || ENFORCEMENT_GRADES.tool_guardrail;
+  const norm = grade === 'hook_enforced' ? 'hook_guard' : grade === 'tool_guardrail' ? 'mcp_advisory' : grade;
+  const info = ENFORCEMENT_GRADES[norm] || ENFORCEMENT_GRADES.mcp_advisory;
   return h('span', { class: `status-text tone-${info.tone}`, title: lang === 'en' ? info.descEn : info.descZh },
     lang === 'en' ? info.en : info.zh);
 }

@@ -9,8 +9,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { tryBrokerCall } from '../kernel/broker.mjs';
 import { isFactSatisfyingInvariant } from '../kernel/facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease } from '../kernel/graph.mjs';
-import { parseJson, toPosix } from '../kernel/primitives.mjs';
+import { parseJson, tokenizeArgs, toPosix } from '../kernel/primitives.mjs';
 import { evaluateRules, resolveEffectiveRules } from '../kernel/rules.mjs';
+import { findActiveRunBySession, requiresCoordinatorIsolation } from '../kernel/session-guard.mjs';
 import { canonicalJson, normalizeRow } from '../kernel/store.mjs';
 import { loadWorkflowSpec } from '../kernel/workflows.mjs';
 import { extractNormalizedToolCall, fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs } from './shared-gate.mjs';
@@ -82,18 +83,36 @@ function resolveSessionKey(payload, opts, norm = null) {
   return typeof cand === 'string' && cand.trim().length > 0 ? cand.trim() : null;
 }
 
-function findRunRow(db, workspaceId, sessionKey) {
-  if (sessionKey) {
-    const hit = normalizeRow(
-      db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1')
-        .get(workspaceId, sessionKey, 'active', 'awaiting_human')
-    );
-    if (hit) return { run: hit, ambiguous: false };
+const LAND_GIT_SUBS = new Set(['commit', 'push', 'tag']);
+const MUTATING_GIT_SUBS = new Set(['commit', 'push', 'tag', 'reset', 'checkout', 'switch', 'merge', 'rebase', 'cherry-pick', 'clean', 'rm', 'mv', 'revert', 'am', 'apply']);
+const READONLY_GIT_SUBS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'branch', 'remote', 'ls-files', 'describe']);
+
+function classifyShellCommand(shellCmd) {
+  const toks = tokenizeArgs(shellCmd).filter((t) => {
+    const eq = t.indexOf('=');
+    return !(eq > 0 && !t.startsWith('-') && !t.includes('/'));
+  });
+  if (toks.length === 0) return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false };
+  const cmd = path.posix.basename(toPosix(toks[0])).toLowerCase();
+  if (cmd === 'git' || cmd === 'git.exe') {
+    let sub = '';
+    for (let i = 1; i < toks.length; i += 1) {
+      const a = toks[i];
+      if (a === '-C' || a === '--git-dir' || a === '--work-tree' || a === '-c' || a === '--namespace') { i += 1; continue; }
+      if (a.startsWith('-')) continue;
+      sub = a.toLowerCase();
+      break;
+    }
+    return {
+      isLand: LAND_GIT_SUBS.has(sub),
+      isMutatingVcs: MUTATING_GIT_SUBS.has(sub),
+      isReadOnlyGit: READONLY_GIT_SUBS.has(sub),
+    };
   }
-  const rows = db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 2')
-    .all(workspaceId, 'active', 'awaiting_human');
-  if (rows.length > 1) return { run: null, ambiguous: true };
-  return { run: rows.length === 1 ? normalizeRow(rows[0]) : null, ambiguous: false };
+  if (cmd === 'gh' && toks[1] === 'pr' && (toks[2] === 'create' || toks[2] === 'merge')) {
+    return { isLand: true, isMutatingVcs: true, isReadOnlyGit: false };
+  }
+  return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false };
 }
 
 function hydrateFacts(db, run) {
@@ -116,11 +135,11 @@ function hydrateFacts(db, run) {
 
 function loadActiveGuardState(pfHome, workspaceId, sessionKey, defaultsDir = null) {
   const dbPath = path.join(pfHome, 'kernel.sqlite');
-  if (!fs.existsSync(dbPath)) return { run: null, ambiguous: false, facts: [], spec: null, leaseEpoch: null, frozenSnap: null, dbWrap: null };
+  if (!fs.existsSync(dbPath)) return { run: null, boundRole: null, ambiguous: false, facts: [], spec: null, leaseEpoch: null, frozenSnap: null, pendingShortCodes: [], resolvedRules: [], changedFilesCount: 0, maxRetry: 0 };
   let db = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true, timeout: 60 });
-    const { run, ambiguous } = findRunRow(db, workspaceId, sessionKey);
+    const { run, boundRole, ambiguous } = findActiveRunBySession(db, workspaceId, sessionKey);
     const facts = hydrateFacts(db, run);
     const frozenSnap = run ? parseJson(run.frozen_snapshot_json, {}) : null;
     const editCounts = run ? parseJson(run.edit_counts_json, {}) : {};
@@ -129,6 +148,7 @@ function loadActiveGuardState(pfHome, workspaceId, sessionKey, defaultsDir = nul
     const resolvedRules = resolveEffectiveRules({ db }, { workspaceId, runId: run?.run_id ?? null, frozenSnapshot: frozenSnap });
     const ws = normalizeRow(db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(workspaceId));
     const hasActiveApproval = run ? Boolean(db.prepare("SELECT 1 FROM authorities WHERE run_id = ? AND kind = 'approval' AND revoked_at IS NULL AND expires_at > ? LIMIT 1").get(run.run_id, new Date().toISOString())) : false;
+    const pendingShortCodes = run ? db.prepare("SELECT short_code FROM interrupts WHERE run_id = ? AND status = 'pending'").all(run.run_id).map((r) => r.short_code).filter(Boolean) : [];
     let spec = null;
     let leaseEpoch = null;
     if (run) {
@@ -144,35 +164,49 @@ function loadActiveGuardState(pfHome, workspaceId, sessionKey, defaultsDir = nul
       };
     }
     return {
-      run, ambiguous, facts, spec, leaseEpoch, frozenSnap, resolvedRules, hasActiveApproval,
-      changedFilesCount: Object.keys(editCounts).length, maxRetry,
+      run, boundRole, ambiguous, facts, spec, leaseEpoch, frozenSnap, resolvedRules, hasActiveApproval, pendingShortCodes,
+      changedFilesCount: Object.keys(editCounts).length, editedFiles: Object.keys(editCounts), maxRetry,
     };
   } catch {
-    return { run: null, ambiguous: false, facts: [], spec: null, leaseEpoch: null, frozenSnap: null, resolvedRules: [], changedFilesCount: 0, maxRetry: 0 };
+    return { run: null, boundRole: null, ambiguous: false, facts: [], spec: null, leaseEpoch: null, frozenSnap: null, resolvedRules: [], pendingShortCodes: [], changedFilesCount: 0, editedFiles: [], maxRetry: 0 };
   } finally {
     if (db) { try { db.close(); } catch {} }
   }
 }
 
-function stampPostHookHeartbeat(pfHome, workspaceId, sessionKey, readRelPath) {
+function stampPostHookHeartbeat(pfHome, workspaceId, sessionKey, readRelPath, extra = {}) {
   const dbPath = path.join(pfHome, 'kernel.sqlite');
   if (!fs.existsSync(dbPath)) return false;
   let db = null;
   try {
     db = new DatabaseSync(dbPath, { timeout: 150 });
-    const { run } = findRunRow(db, workspaceId, sessionKey);
+    const { run } = findActiveRunBySession(db, workspaceId, sessionKey);
     if (!run) return false;
     const now = new Date().toISOString();
     const filesRead = parseJson(run.files_read_json, []);
     if (readRelPath && !filesRead.includes(readRelPath)) filesRead.push(readRelPath);
-    db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?')
-      .run(now, canonicalJson(filesRead), now, run.run_id);
+    if (extra.isHostWrite || extra.compact) {
+      const snap = parseJson(run.frozen_snapshot_json, {});
+      const nextSnap = {
+        ...snap,
+        ...(extra.isHostWrite ? { lastHostWriteAt: now } : {}),
+        ...(extra.compact ? { compactionEpoch: Number(snap.compactionEpoch || 0) + 1 } : {}),
+      };
+      db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
+        .run(now, canonicalJson(filesRead), canonicalJson(nextSnap), now, run.run_id);
+    } else {
+      db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?')
+        .run(now, canonicalJson(filesRead), now, run.run_id);
+    }
     return true;
   } catch { return false; } finally { if (db) { try { db.close(); } catch {} } }
 }
-const block = (code, zh, en, gate) => ({ exitCode: 2, allow: false, code, stderr: `[project-forge] ${zh} / ${en}`, gate });
+const block = (code, zh, en, gate, state = null) => {
+  const ctxTag = state?.run ? ` [run=${state.run.run_id} status=${state.run.status}${state.pendingShortCodes?.length ? ` pending=${state.pendingShortCodes.join(',')}` : ''}]` : '';
+  return { exitCode: 2, allow: false, code, stderr: `[project-forge] ${zh} / ${en}${ctxTag}`, gate };
+};
 
-function checkRulesFromState(state, action, targetPaths, gate, rawCommand = null) {
+function checkRulesFromState(state, action, targetPaths, gate, rawCommand = null, phase = null, currentEpochOverride = null) {
   const rulesList = Array.isArray(state?.resolvedRules) ? state.resolvedRules : [];
   if (rulesList.length === 0) return null;
   const ev = evaluateRules({
@@ -186,25 +220,29 @@ function checkRulesFromState(state, action, targetPaths, gate, rawCommand = null
     retryCount: state.maxRetry ?? 0,
     enforcementGrade: 'hook_guard',
     frozenSnapshot: { rules: rulesList },
+    phase,
+    currentEpoch: currentEpochOverride ?? state?.leaseEpoch ?? null,
+    lastHostWriteAt: state?.frozenSnap?.lastHostWriteAt ?? null,
+    lastCheckAt: state?.frozenSnap?.lastCheckAt ?? null,
   });
   if (ev.verdict === 'deny' || (ev.verdict === 'require_approval' && !state?.hasActiveApproval)) {
     const firstReq = ev.missingRequirements[0];
     const hitTrace = ev.ruleTrace.find((t) => t.fired && (t.outcome === 'deny' || t.outcome === 'require_approval'));
     const code = firstReq?.kind === 'require_read' ? 'PF_E_REQUIRE_READ'
       : firstReq?.kind === 'require_skill' ? 'PF_E_REQUIRE_SKILL'
-        : firstReq?.kind === 'require_check' ? 'PF_E_REQUIRE_CHECK'
+        : firstReq?.kind === 'require_check' ? (firstReq.stale ? 'PF_E_STALE_CHECK' : 'PF_E_REQUIRE_CHECK')
           : hitTrace?.kind === 'forbid_target' ? 'PF_E_RULE_FORBID_TARGET'
             : 'PF_E_RULE_DENIED';
     const baseDetail = `${firstReq?.actionHint || hitTrace?.title || code}`;
     const detail = !state?.run && firstReq
       ? `${baseDetail}（请先调用 pf_orient 启动当前任务） / Call pf_orient first to initialize run and load receipts`
       : baseDetail;
-    return block(code, hitTrace?.message || firstReq?.title || '规则拦截', detail, gate);
+    return block(code, hitTrace?.message || firstReq?.title || '规则拦截', detail, gate, state);
   }
   if (rawCommand) {
     for (const r of rulesList) {
       if (r.kind === 'forbid_target' && r.target && rawCommand.includes(r.target)) {
-        return block('PF_E_RULE_FORBID_TARGET', `规则「${r.title}」禁止执行 ${r.target}`, `Blocked by rule "${r.title}"`, gate);
+        return block('PF_E_RULE_FORBID_TARGET', `规则「${r.title}」禁止执行 ${r.target}`, `Blocked by rule "${r.title}"`, gate, state);
       }
     }
   }
@@ -232,36 +270,54 @@ export function handlePreTool(payload = {}, opts = {}) {
     return block('PF_E_AMBIGUOUS_SESSION', '发现多个并发活跃任务且当前会话未绑定 sessionKey', 'Multiple active runs without matching sessionKey; call pf_orient first.', gate);
   }
   let lease = opts.lease ?? opts.leaseProvider?.({ cwd, workspaceId: gate.workspaceId, sessionKey }) ?? null;
+  const effectiveRole = state.boundRole === 'reviewer'
+    ? 'reviewer'
+    : (state.boundRole === 'coordinator'
+      ? (requiresCoordinatorIsolation(state.spec, state.frozenSnap) ? 'coordinator' : 'implementer')
+      : (payload.role || opts.role || (state.run?.lane === 'integrate' ? 'implementer' : 'solo')));
   if (!lease && state.run && state.spec) {
     const scoped = parseJson(state.run.scoped_paths_json, []);
     if (state.run.status === 'awaiting_human') lease = { writableGlobs: [] };
-    else if (state.run.lane === 'integrate' || (Array.isArray(scoped) && scoped.length > 0)) {
+    else if (state.run.lane === 'integrate' || effectiveRole === 'reviewer' || effectiveRole === 'coordinator' || (Array.isArray(scoped) && scoped.length > 0)) {
       lease = projectCapabilityLease({
-        run: state.run, spec: state.spec, facts: state.facts,
-        role: payload.role || opts.role || (state.run.lane === 'integrate' ? 'implementer' : 'solo'),
+        run: state.run, spec: state.spec, facts: state.facts, role: effectiveRole,
         hostCapabilities: { hasPostToolHook: true }, currentEpoch: state.leaseEpoch,
       });
     }
   }
   if (isShellCall) {
     const bypass = isBypassGitCommand(shellCmd);
-    if (bypass.blocked) return block('PF_E_BYPASS_BLOCKED', `禁止绕过 Git 门禁 (${bypass.token})`, `Blocked ${rawTool} (${bypass.reason}: ${bypass.token})`, gate);
+    if (bypass.blocked) return block('PF_E_BYPASS_BLOCKED', `禁止绕过 Git 门禁 (${bypass.token})`, `Blocked ${rawTool} (${bypass.reason}: ${bypass.token})`, gate, state);
     const prot = targetsProtected(shellCmd, pfHome);
-    if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止命令行访问受保护路径 (${prot})`, `Blocked shell access to protected path (${prot})`, gate);
-    const denied = checkRulesFromState(state, rawTool, [shellCmd], gate, shellCmd);
+    if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止命令行访问受保护路径 (${prot})`, `Blocked shell access to protected path (${prot})`, gate, state);
+    const sc = classifyShellCommand(shellCmd);
+    if (sc.isMutatingVcs && state.run?.status === 'awaiting_human') {
+      return block('PF_E_AWAITING_HUMAN', '当前任务正等待人类拍板，禁止提交或推送', 'Run is awaiting_human; resolve pending interrupt first.', gate, state);
+    }
+    const denied = sc.isLand
+      ? checkRulesFromState(state, 'land', ['land', shellCmd, ...(state.editedFiles || [])], gate, shellCmd, 'before_land')
+      : (sc.isReadOnlyGit
+        ? checkRulesFromState({ ...state, resolvedRules: (state.resolvedRules || []).filter((r) => r?.kind === 'forbid_target') }, rawTool, [shellCmd], gate, shellCmd, null)
+        : checkRulesFromState(state, rawTool, [shellCmd], gate, shellCmd, 'before_edit'));
     if (denied) return denied;
+    if (gate.attached && !state.run && !state.ambiguous && !opts.lease && !opts.leaseProvider && sc.isMutatingVcs) {
+      return block('PF_E_RUN_NOT_ORIENTED', '已挂载工作区尚未建立运行上下文，请先调用 pf_orient', 'Attached workspace has no active run; call pf_orient({ workspacePath }) first.', gate);
+    }
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
   if (isWriteCall) {
     const candidates = norm.profileKind === 'write' && norm.profilePaths.length > 0 ? norm.profilePaths : (patchTargets.length > 0 ? patchTargets : [directPath]);
     for (const filePath of candidates) {
       const prot = targetsProtected(filePath, pfHome);
-      if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止直接修改受保护路径 (${prot})`, `Blocked ${rawTool} on protected path (${prot})`, gate);
+      if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止直接修改受保护路径 (${prot})`, `Blocked ${rawTool} on protected path (${prot})`, gate, state);
       const relPath = normalizeRel(filePath, gate.matchedRoot ?? cwd);
-      const denied = checkRulesFromState(state, 'edit', [relPath, rawTool].filter(Boolean), gate);
+      const denied = checkRulesFromState(state, 'edit', [relPath, rawTool].filter(Boolean), gate, null, 'before_edit');
       if (denied) return denied;
+      if (gate.attached && !state.run && !state.ambiguous && !opts.lease && !opts.leaseProvider) {
+        return block('PF_E_RUN_NOT_ORIENTED', '已挂载工作区尚未建立运行上下文，请先调用 pf_orient', 'Attached workspace has no active run; call pf_orient({ workspacePath }) before editing.', gate);
+      }
       if (lease && !matchesWritableGlobs(filePath, lease.writableGlobs ?? [], gate.matchedRoot ?? cwd)) {
-        return block('PF_E_WRITE_OUTSIDE_LEASE', `路径 ${relPath || filePath} 不在当前步骤可写范围内`, `Blocked ${rawTool}: outside lease writableGlobs`, gate);
+        return block('PF_E_WRITE_OUTSIDE_LEASE', `路径 ${relPath || filePath} 不在当前步骤可写范围内`, `Blocked ${rawTool}: outside lease writableGlobs`, gate, state);
       }
     }
     return { exitCode: 0, allow: true, stderr: '', gate };
@@ -284,14 +340,16 @@ export async function handlePostTool(payload = {}, opts = {}) {
   const gate = fastWorkspaceGate(cwd, { pfHome, pfBinPath: opts.pfBinPath ?? null });
   if (!gate.attached) return { exitCode: 0, emitted: false, gate };
   const rawTool = norm.rawTool || (norm.profileKind ? `profile:${norm.profileKind}` : '');
+  const toolLower = rawTool.toLowerCase();
   const toolInput = norm.profileKind === 'read' && norm.profilePaths[0] ? { file_path: norm.profilePaths[0] } : norm.toolInput;
+  const isHostWrite = norm.profileKind === 'write' || WRITE_TOOLS.has(toolLower) || (hasWritePayload(toolInput) && Boolean(extractFilePath(toolInput) || extractPatchTargets(toolInput.patchText ?? toolInput.patch_text).length > 0));
   const sessionKey = resolveSessionKey(payload, opts, norm);
   const observed = mapObservedTool('generic', norm.profileKind === 'read' ? 'read' : rawTool, toolInput, gate.matchedRoot ?? cwd);
   const readRel = observed?.factType === 'observed:read' ? (observed.relPath || null) : null;
   const rpcRes = await tryBrokerCall(pfHome, 'guard/post-tool', {
-    workspaceId: gate.workspaceId, sessionKey, toolName: rawTool, observed,
+    workspaceId: gate.workspaceId, sessionKey, toolName: rawTool, observed, isHostWrite,
   }, 150);
-  const stamped = rpcRes?.ok === true ? true : stampPostHookHeartbeat(pfHome, gate.workspaceId, sessionKey, readRel);
+  const stamped = rpcRes?.ok === true ? true : stampPostHookHeartbeat(pfHome, gate.workspaceId, sessionKey, readRel, { isHostWrite });
   const fact = observed ? { tier: 'host-observed', workspaceId: gate.workspaceId, type: observed.factType, subject: observed.subject, verdict: 'verified', observedAt: new Date().toISOString() } : null;
   if (fact) { try { await opts.factEmitter?.(fact); } catch {} }
   return { exitCode: 0, emitted: Boolean(fact), stamped, fact, gate };
@@ -303,11 +361,15 @@ export async function handleStop(payload = {}, opts = {}) {
   const gate = fastWorkspaceGate(cwd, { pfHome, pfBinPath: opts.pfBinPath ?? null });
   if (!gate.attached) return { exitCode: 0, allow: true, stderr: '', gate };
   let checklist = typeof opts.checklistProvider === 'function' ? await opts.checklistProvider({ cwd, workspaceId: gate.workspaceId }) : (opts.checklist ?? null);
+  let stopRuleBlock = null;
   if (!checklist) {
     const sessionKey = resolveSessionKey(payload, opts);
     const state = loadActiveGuardState(pfHome, gate.workspaceId, sessionKey, opts.defaultsDir ?? null);
     if (state.run) {
       const rpcStop = await tryBrokerCall(pfHome, 'guard/stop-check', { runId: state.run.run_id }, 180);
+      if (state.run.status !== 'awaiting_human' && state.run.status !== 'completed') {
+        stopRuleBlock = checkRulesFromState(state, 'land', ['land', ...(state.editedFiles || [])], gate, null, 'on_stop', rpcStop?.currentEpoch || state.leaseEpoch);
+      }
       if (rpcStop?.found) checklist = rpcStop;
       else if (state.run.lane === 'integrate' && state.run.status === 'active' && state.spec) {
         const allowedScopes = getAllowedScopeModesForLane(state.run.lane);
@@ -317,6 +379,7 @@ export async function handleStop(payload = {}, opts = {}) {
       }
     }
   }
+  if (stopRuleBlock) return stopRuleBlock;
   if (!checklist || checklist.lane !== 'integrate' || checklist.status === 'awaiting_human' || checklist.status === 'completed') {
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
@@ -341,6 +404,18 @@ export async function runGuardEvent(eventName = 'pre-tool', payload = {}, opts =
     return block('PF_PROBE_BLOCK_OK', '钩子自检拦截成功', 'Hook probe block verified', gate);
   }
   const ev = String(eventName || 'pre-tool').trim().toLowerCase();
+  if (ev === 'compact' || ev === 'precompact' || ev === 'session.compact') {
+    const norm = extractNormalizedToolCall(payload);
+    const cwd = norm.cwd ?? opts.cwd ?? process.cwd();
+    const pfHome = opts.pfHome ?? path.join(os.homedir(), '.project-forge');
+    const gate = fastWorkspaceGate(cwd, { pfHome, pfBinPath: opts.pfBinPath ?? null });
+    if (gate.attached) {
+      const sk = resolveSessionKey(payload, opts, norm);
+      const hb = await tryBrokerCall(pfHome, 'guard/heartbeat', { workspaceId: gate.workspaceId, sessionKey: sk, compact: true }, 150);
+      if (hb?.ok !== true) stampPostHookHeartbeat(pfHome, gate.workspaceId, sk, null, { compact: true });
+    }
+    return { exitCode: 0, allow: true, compacted: true, stderr: '', gate };
+  }
   if (ev === 'post-tool' || ev === 'posttooluse') return handlePostTool(payload, opts);
   if (ev === 'stop') return handleStop(payload, opts);
   return handlePreTool(payload, opts);

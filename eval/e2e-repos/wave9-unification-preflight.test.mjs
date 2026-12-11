@@ -23,7 +23,7 @@ import { registerGitSandboxCapabilities } from '../../src/capabilities/git-sandb
 import { registerVerifyGatesCapabilities } from '../../src/capabilities/verify-gates/index.mjs';
 import { mapObservedTool, matchesWritableGlobs } from '../../src/guard/shared-gate.mjs';
 import { createWorkbenchServer } from '../../src/workbench/server.mjs';
-import { buildSpecFromBlocks } from '../../src/workbench/ui/views/view-builder.js';
+import { buildSpecFromBlocks } from '../../src/workbench/ui/views/view-flows.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BIN_PATH = path.join(ROOT, 'bin', 'pf.mjs');

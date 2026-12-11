@@ -3,7 +3,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPlainObj, isSafeId, sha256Hex, toPosix } from './primitives.mjs';
+import { FORBIDDEN_KEYS, isPathInside, isPlainObj, isSafeId, makeErr, parseJson, sha256Hex, toPosix } from './primitives.mjs';
+import { normalizeRow } from './store.mjs';
 import { putBlob } from './facts.mjs';
 import { listExplicitAssets, matchesTargetPattern } from './rules.mjs';
 
@@ -157,7 +158,6 @@ export function enforceOrientSizeLimit(payload, pfHome, workspaceId, spilledRegi
   return payload;
 }
 
-const YAML_FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
 const BLOCK_SCALARS = new Set(['|', '|-', '|+', '>', '>-', '>+']);
 const stripCr = (s) => (s.endsWith('\r') ? s.slice(0, -1) : s);
 const countIndent = (s) => { let n = 0; while (n < s.length && (s[n] === ' ' || s[n] === '\t')) n += 1; return n; };
@@ -226,7 +226,7 @@ function parseYamlNode(lines, startIdx, minIndent) {
       const item = nxt.trimmed.slice(1).trim(), cPos = item ? findColon(item) : -1;
       if (cPos !== -1) {
         const obj = {}, k = unquoteKey(item.slice(0, cPos)), r = item.slice(cPos + 1).trim();
-        if (!YAML_FORBIDDEN.has(k)) obj[k] = r ? parseYamlScalar(r) : '';
+        if (!FORBIDDEN_KEYS.has(k)) obj[k] = r ? parseYamlScalar(r) : '';
         const child = nextContentLine(lines, i);
         if (child && child.indent > baseIndent) { const sub = parseYamlNode(lines, child.idx, child.indent); if (isPlainObj(sub.value)) Object.assign(obj, sub.value); i = sub.nextIdx; }
         target.push(obj);
@@ -238,7 +238,7 @@ function parseYamlNode(lines, startIdx, minIndent) {
       const cPos = findColon(nxt.trimmed);
       if (cPos === -1) continue;
       const key = unquoteKey(nxt.trimmed.slice(0, cPos)), rest = nxt.trimmed.slice(cPos + 1).trim();
-      if (YAML_FORBIDDEN.has(key)) continue;
+      if (FORBIDDEN_KEYS.has(key)) continue;
       if (BLOCK_SCALARS.has(rest)) { const blk = consumeBlockScalar(lines, i, nxt.indent, rest); target[key] = blk.value; i = blk.nextIdx; }
       else if (rest === '') {
         const child = nextContentLine(lines, i);
@@ -287,13 +287,29 @@ export const extractMarkdownTitle = (rawText, fallbackId = '') => parseSkillFron
 
 export function normalizeSkillRef(rawRef) {
   let s = String(rawRef ?? '').trim();
+  const fullRequired = s.endsWith('#full');
+  if (fullRequired) s = s.slice(0, -5).trim();
   if (s.startsWith('skill://global/')) s = s.slice(15);
   else if (s.startsWith('skill://repo/')) s = s.slice(13);
+  else if (s.startsWith('skill://')) s = s.slice(8);
+  const slash = s.indexOf('/');
+  if (slash !== -1) s = s.slice(0, slash);
   const at = s.indexOf('@');
-  return { skillId: (at === -1 ? s : s.slice(0, at)).trim(), expectedSha: at === -1 ? '' : s.slice(at + 1).trim().toLowerCase() };
+  return { skillId: (at === -1 ? s : s.slice(0, at)).trim(), expectedSha: at === -1 ? '' : s.slice(at + 1).trim().toLowerCase(), fullRequired };
 }
 
-export function resolvePortableSkill(store, pfHome, wsRoot, rawRef, workspaceId = null) {
+function getSkillSearchDirs(store, pfHome, wsRoot, workspaceId = null, skillDirs = []) {
+  let cfgDirs = [];
+  if (store?.db && workspaceId) {
+    const ws = normalizeRow(store.db.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(workspaceId));
+    const cfg = parseJson(ws?.config_json, {});
+    if (Array.isArray(cfg?.skillDirs)) cfgDirs = cfg.skillDirs.map((s) => String(s || '').trim()).filter(Boolean);
+  }
+  const extraDirs = [...(Array.isArray(skillDirs) ? skillDirs : []), ...cfgDirs, ...String(process.env.PF_SKILL_DIRS || '').split(path.delimiter).map((s) => s.trim()).filter(Boolean)];
+  return [pfHome ? path.join(pfHome, 'skills') : '', wsRoot ? path.join(wsRoot, '.agents', 'skills') : '', ...extraDirs].filter(Boolean);
+}
+
+export function resolvePortableSkill(store, pfHome, wsRoot, rawRef, workspaceId = null, skillDirs = []) {
   const { skillId, expectedSha } = normalizeSkillRef(rawRef);
   if (!isSafeId(skillId)) return null;
   const build = (buf, source, skillMdPath, extra = {}) => {
@@ -315,13 +331,46 @@ export function resolvePortableSkill(store, pfHome, wsRoot, rawRef, workspaceId 
       if (inline !== null) return build(Buffer.from(inline, 'utf8'), 'explicit_asset', hit.target, { assetId: hit.assetId, asset: hit });
     }
   }
-  const pfPath = pfHome ? path.join(pfHome, 'skills', skillId, 'SKILL.md') : '';
-  if (pfPath && fs.existsSync(pfPath) && fs.statSync(pfPath).isFile()) return build(fs.readFileSync(pfPath), 'pf_home', pfPath);
-  if (wsRoot) {
-    const base = path.resolve(wsRoot, '.agents', 'skills'), wsPath = path.resolve(base, skillId, 'SKILL.md');
-    if (wsPath.startsWith(base + path.sep) && fs.existsSync(wsPath) && fs.statSync(wsPath).isFile()) return build(fs.readFileSync(wsPath), 'workspace', wsPath);
+  for (const dir of getSkillSearchDirs(store, pfHome, wsRoot, workspaceId, skillDirs)) {
+    const base = path.resolve(dir), cand = path.resolve(base, skillId, 'SKILL.md');
+    if (isPathInside(base, cand) && fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+      const src = pfHome && base === path.resolve(pfHome, 'skills') ? 'pf_home' : (wsRoot && base === path.resolve(wsRoot, '.agents', 'skills') ? 'workspace' : 'env_skill_dir');
+      return build(fs.readFileSync(cand), src, cand);
+    }
   }
   return null;
+}
+
+export function resolveSkillDocRef({ rawRef, store = null, pfHome = null, wsRoot = null, workspaceId = null, skillDirs = [] } = {}) {
+  const fullRef = String(rawRef ?? '').trim();
+  const cleanRef = fullRef.endsWith('#full') ? fullRef.slice(0, -5).trim() : fullRef;
+  if (!cleanRef.startsWith('skill://')) return null;
+  const lower = cleanRef.toLowerCase();
+  if (cleanRef.includes('\0') || cleanRef.includes('\\') || lower.includes('%2e') || lower.includes('%2f') || lower.includes('%5c')) {
+    throw makeErr('PF_E_PATH_TRAVERSAL', `Unsafe skill:// doc ref: ${cleanRef}`);
+  }
+  let rest = cleanRef.slice(8);
+  if (rest.startsWith('global/')) rest = rest.slice(7);
+  else if (rest.startsWith('repo/')) rest = rest.slice(5);
+  if (!rest || rest.startsWith('/') || rest.includes(':')) {
+    throw makeErr('PF_E_PATH_TRAVERSAL', `Invalid skill:// doc ref format: ${cleanRef}`);
+  }
+  const slash = rest.indexOf('/');
+  if (slash <= 0 || slash === rest.length - 1) throw makeErr('PF_E_PATH_TRAVERSAL', `skill:// ref must include skillId/relPath: ${cleanRef}`);
+  const skillId = rest.slice(0, slash);
+  const relPath = rest.slice(slash + 1);
+  if (!isSafeId(skillId)) throw makeErr('PF_E_PATH_TRAVERSAL', `Invalid skillId in skill:// ref: ${skillId}`);
+  const segs = toPosix(relPath).split('/');
+  if (segs.some((seg) => !seg || seg === '.' || seg === '..')) throw makeErr('PF_E_PATH_TRAVERSAL', `Traversal segment forbidden in skill:// ref: ${relPath}`);
+  const sk = resolvePortableSkill(store, pfHome, wsRoot, skillId, workspaceId, skillDirs);
+  if (!sk?.skillMdPath) return null;
+  const rootReal = fs.realpathSync(path.dirname(sk.skillMdPath));
+  const candAbs = path.resolve(rootReal, relPath);
+  if (!fs.existsSync(candAbs)) return null;
+  const targetReal = fs.realpathSync(candAbs);
+  if (!isPathInside(rootReal, targetReal)) throw makeErr('PF_E_PATH_TRAVERSAL', `Resolved skill:// path escapes skill root: ${cleanRef}`);
+  if (!fs.statSync(targetReal).isFile()) return null;
+  return { docPath: toPosix(cleanRef), absPath: targetReal, content: fs.readFileSync(targetReal, 'utf8'), fullRequired: fullRef.endsWith('#full') };
 }
 
 export function spillSkillToStub(pfHome, workspaceId, skillInfo, spilledSkillRegistry) {
@@ -377,15 +426,28 @@ export function preparePushedSkills(pfHome, workspaceId, resolvedSkills, spilled
 export function collectRequiredReadDocs(effRules, wsRoot, opts = {}) {
   const rawPushedDocs = [];
   const seenDocPaths = new Set();
-  if (!wsRoot) return rawPushedDocs;
-  const wsRootNorm = wsRoot.endsWith(path.sep) ? wsRoot.slice(0, -1) : wsRoot;
+  const wsRootNorm = wsRoot ? (wsRoot.endsWith(path.sep) ? wsRoot.slice(0, -1) : wsRoot) : '';
   const addDoc = (rawPath, label) => {
-    const rel = toPosix(rawPath).trim();
+    const trimmed = String(rawPath ?? '').trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith('skill://')) {
+      try {
+        const skDoc = resolveSkillDocRef({ rawRef: trimmed, store: opts.store, pfHome: opts.pfHome, wsRoot, workspaceId: opts.workspaceId, skillDirs: opts.skillDirs });
+        if (skDoc && !seenDocPaths.has(skDoc.docPath)) {
+          seenDocPaths.add(skDoc.docPath);
+          rawPushedDocs.push({ docPath: skDoc.docPath, label: label || skDoc.docPath, content: skDoc.content, fullRequired: skDoc.fullRequired });
+        }
+      } catch (err) { if (opts.strict) throw err; }
+      return;
+    }
+    if (!wsRoot) return;
+    const fullRequired = trimmed.endsWith('#full');
+    const rel = toPosix(fullRequired ? trimmed.slice(0, -5) : trimmed).trim();
     if (!rel || seenDocPaths.has(rel)) return;
     const abs = path.resolve(wsRoot, rel);
     if ((abs === wsRootNorm || abs.startsWith(wsRootNorm + path.sep)) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       seenDocPaths.add(rel);
-      rawPushedDocs.push({ docPath: rel, label: label || rel, content: fs.readFileSync(abs, 'utf8') });
+      rawPushedDocs.push({ docPath: rel, label: label || rel, content: fs.readFileSync(abs, 'utf8'), fullRequired });
     }
   };
   for (const nid of opts.lease?.activeNodeIds || []) {

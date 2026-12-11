@@ -17,70 +17,10 @@ export const RULE_PRESETS = [
   { labelZh: '+ 超 5 文件拍板', labelEn: '+ >5 Files Approval', kind: 'require_approval', matchTarget: 'src/**', requirement: '5', outcome: 'require_approval', scope: 'workspace', title: '单次修改超 5 个文件需人工拍板' },
 ];
 
-export const CAPABILITY_OPTIONS = [
-  { type: 'snapshot', capabilityId: 'pf.git.snapshot', role: 'coordinator', sandboxMode: 'read-only', emits: ['pf.integrate.oriented'], zh: '核对快照', en: 'Git Snapshot', defaultTitleZh: '核对项目现状与分工', defaultTitleEn: 'Orient & Snapshot' },
-  { type: 'edit', capabilityId: 'pf.workspace.edit', role: 'implementer', sandboxMode: 'sandbox-write', emits: ['pf.impl.edited'], zh: '受控改码', en: 'Controlled Edit', defaultTitleZh: '受控修改代码', defaultTitleEn: 'Controlled Edit' },
-  { type: 'hygiene', capabilityId: 'pf.verify.hygiene_and_secrets', role: 'implementer', sandboxMode: 'read-only', emits: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], zh: '密钥扫描', en: 'Secret & Hygiene Scan', defaultTitleZh: '密钥与目录卫士', defaultTitleEn: 'Hygiene & Secret Gate' },
-  { type: 'verify', capabilityId: 'pf.verify.run', role: 'implementer', sandboxMode: 'read-only', emits: ['pf.verify.code_ok'], zh: '检查槽位', en: 'Check Slot', defaultTitleZh: '运行验证', defaultTitleEn: 'Run Check Slot', defaultSlot: 'slot:test' },
-  { type: 'review', capabilityId: 'pf.review.gate', role: 'reviewer', sandboxMode: 'read-only', emits: ['pf.review.approved'], zh: '审查拍板', en: 'Review & Gate', defaultTitleZh: '独立审查与拍板', defaultTitleEn: 'Review & Gate' },
-  { type: 'land', capabilityId: 'pf.git.land', role: 'coordinator', sandboxMode: 'external-oneway', emits: ['pf.integrate.landed'], zh: '安全合入', en: 'Safe Land', defaultTitleZh: '安全合入目标分支', defaultTitleEn: 'Safe Land' },
-];
-const pNode = (title, capabilityId, order, role, sandboxMode, emits, extra = {}) => ({ kind: 'atomic', title, capabilityId, order, role, sandboxMode, emits, ...extra });
-
-export const EXTRA_WORKFLOW_PRESETS = [
-  {
-    id: 'preset:tdd-loop', zh: 'TDD 红绿测试闭环（预设）', en: 'TDD Red-Green Loop (Preset)', lane: 'integrate',
-    spec: {
-      id: 'tdd-red-green', version: '8.0.0', lane: 'integrate',
-      nodes: {
-        orient_tdd: pNode('核对现状与边界', 'pf.git.snapshot', 10, 'coordinator', 'read-only', ['pf.integrate.oriented']),
-        edit_impl: pNode('Red-Green 编码实现', 'pf.workspace.edit', 20, 'implementer', 'sandbox-write', ['pf.impl.edited'], { dependsOn: ['orient_tdd'] }),
-        verify_test: pNode('运行测试槽位', 'pf.verify.run', 30, 'implementer', 'read-only', ['pf.verify.code_ok'], { dependsOn: ['edit_impl'], rejectTo: 'edit_impl', maxRetries: 3, input: { slot: 'slot:test' } }),
-        review_gate: pNode('独立审查把关', 'pf.review.gate', 40, 'reviewer', 'read-only', ['pf.review.approved'], { dependsOn: ['verify_test'], rejectTo: 'edit_impl', maxRetries: 3 }),
-        safe_land: pNode('安全合入主分支', 'pf.git.land', 50, 'coordinator', 'external-oneway', ['pf.integrate.landed'], { dependsOn: ['review_gate'] }),
-      },
-      invariants: [{ id: 'inv_tdd_code', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false }],
-    },
-  },
-  {
-    id: 'preset:high-risk-fault', zh: '高风险故障注入闭环（预设）', en: 'High-Risk Fault Gate (Preset)', lane: 'integrate',
-    spec: {
-      id: 'high-risk-fault-loop', version: '8.0.0', lane: 'integrate',
-      nodes: {
-        orient: pNode('基线核对', 'pf.git.snapshot', 10, 'coordinator', 'read-only', ['pf.integrate.oriented']),
-        edit_code: pNode('受控改码', 'pf.workspace.edit', 20, 'implementer', 'sandbox-write', ['pf.impl.edited'], { dependsOn: ['orient'] }),
-        hygiene: pNode('密钥与整洁扫描', 'pf.verify.hygiene_and_secrets', 30, 'implementer', 'read-only', ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], { dependsOn: ['edit_code'], rejectTo: 'edit_code', maxRetries: 3 }),
-        fault_probe: pNode('故障注入验证', 'pf.verify.fault_inject', 40, 'reviewer', 'read-only', ['pf.verify.fault_inject_ok'], { dependsOn: ['hygiene'], rejectTo: 'edit_code', maxRetries: 2 }),
-        review: pNode('独立审查与拍板', 'pf.review.gate', 50, 'reviewer', 'read-only', ['pf.review.approved'], { dependsOn: ['fault_probe'], rejectTo: 'edit_code', maxRetries: 3 }),
-        land: pNode('安全合入', 'pf.git.land', 60, 'coordinator', 'external-oneway', ['pf.integrate.landed'], { dependsOn: ['review'] }),
-      },
-      invariants: [{ id: 'inv_fault', factType: 'pf.verify.fault_inject_ok', capabilityId: 'pf.verify.fault_inject', waivable: false }],
-    },
-  },
-  {
-    id: 'preset:forge-pr', zh: 'Forge 协同发 PR 流（预设）', en: 'Forge PR Delivery (Preset)', lane: 'integrate',
-    spec: {
-      id: 'forge-pr-delivery', version: '8.0.0', lane: 'integrate',
-      nodes: {
-        orient: pNode('仓库基线快照', 'pf.git.snapshot', 10, 'coordinator', 'read-only', ['pf.integrate.oriented']),
-        forge_id: pNode('核对 Forge 远端身份', 'pf.forge.identity', 15, 'coordinator', 'read-only', ['pf.forge.identity'], { dependsOn: ['orient'] }),
-        edit_impl: pNode('受控改码', 'pf.workspace.edit', 20, 'implementer', 'sandbox-write', ['pf.impl.edited'], { dependsOn: ['forge_id'] }),
-        verify_test: pNode('运行验证槽位', 'pf.verify.run', 30, 'implementer', 'read-only', ['pf.verify.code_ok'], { dependsOn: ['edit_impl'], rejectTo: 'edit_impl', maxRetries: 3, input: { slot: 'slot:test' } }),
-        post_workpad: pNode('回写 Workpad 证据', 'pf.forge.post_workpad', 40, 'coordinator', 'external-oneway', ['pf.forge.workpad_posted'], { dependsOn: ['verify_test'] }),
-        open_pr: pNode('发起 Pull Request', 'pf.forge.open_pr', 50, 'coordinator', 'external-oneway', ['pf.forge.pr_opened'], { dependsOn: ['post_workpad'] }),
-      },
-      invariants: [{ id: 'inv_pr_verify', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false }],
-    },
-  },
-];
-
-export const BLOCK_PRESET_TYPES = ['snapshot', 'edit', 'hygiene', 'verify', 'review', 'land'];
-
 export const ENFORCEMENT_GRADES = {
   sandbox_lock: { zh: '物理沙盒锁', en: 'Sandbox Lock', tone: 'good', descZh: '隔离阶段沙盒运行，不可绕过。', descEn: 'Isolated sandbox with non-bypassable exits.' },
-  hook_enforced: { zh: '钩子硬拦截', en: 'Hook Enforced', tone: 'accent', descZh: 'pf guard 钩子心跳在线。', descEn: 'pf guard hook active.' },
-  tool_guardrail: { zh: '仅工具护栏', en: 'Tool Guardrail', tone: 'warn', descZh: '纯 MCP 护栏；挂载钩子可升级硬拦截。', descEn: 'MCP guardrail active; add hook for hard blocks.' },
-  advisory: { zh: '推送提醒', en: 'Advisory', tone: 'warn', descZh: '提醒并记入审计账本。', descEn: 'Advisory push and audit recording.' },
+  hook_guard: { zh: '钩子硬拦截', en: 'Hook Guard', tone: 'accent', descZh: 'pf guard 钩子心跳在线。', descEn: 'pf guard hook active.' },
+  mcp_advisory: { zh: '仅工具护栏', en: 'MCP Advisory', tone: 'warn', descZh: '纯 MCP 护栏；挂载钩子可升级硬拦截。', descEn: 'MCP guardrail active; add hook for hard blocks.' },
 };
 
 export const ITEM_CATALOG = {
@@ -129,6 +69,44 @@ export const ITEM_CATALOG = {
   'pf.forge.open_pr': { zh: '发起 Pull Request', en: 'Open PR', descZh: '按门禁证据创建远端 Pull Request。', descEn: 'Opens pull request.' },
   'pf.forge.merge_pr': { zh: '合并 Pull Request', en: 'Merge PR', descZh: '校验检查与 HEAD 一致性后合并 PR。', descEn: 'Merges pull request safely.' },
   skipped_when: { zh: '条件跳过', en: 'Skipped', tone: 'muted' },
+  tests_deleted: { zh: '测试删改拦截', en: 'Tests Deleted', descZh: '检测到受保护测试被删改，需人类审查确认。', descEn: 'Protected tests deleted or reduced.' },
+  verifier_modified: { zh: '验证器被修改', en: 'Verifier Modified', descZh: '检测到校验器脚本变化，需人类确认。', descEn: 'Verifier modified after pinning.' },
+  split_drop_failing: { zh: '拆分舍弃失败路径', en: 'Split Drop Failing', descZh: '任务拆分会忽略失败路径，需人类确认。', descEn: 'Splitting run drops failing paths.' },
+  stagnation: { zh: '连续停滞熔断', en: 'Stagnation Breaker', descZh: '连续多次命中同一失败指纹，已暂停待确认。', descEn: 'Repeated failure fingerprint escalated.' },
+  rule: { zh: '规则变更提案', en: 'Rule Proposal', descZh: '请求新增或修改项目拦截规则。', descEn: 'Proposed rule creation or edit.' },
+  asset: { zh: '资产导入提案', en: 'Asset Proposal', descZh: '导入或绑定技能、文档或工具资产。', descEn: 'Proposed asset import.' },
+  team_config: { zh: '团队配置提案', en: 'Team Config Proposal', descZh: '导入或变更项目流程与约束快照。', descEn: 'Proposed team configuration.' },
+  'phase:any': { zh: '全阶段', en: 'Any Phase' },
+  'phase:before_edit': { zh: '编辑前', en: 'Before Edit' },
+  'phase:before_verify': { zh: '校验前', en: 'Before Verify' },
+  'phase:before_land': { zh: '合入前', en: 'Before Land' },
+  'phase:on_stop': { zh: '收工检查', en: 'On Stop' },
+  'kernel-exec': { zh: '内核直跑实证', en: 'Kernel Exec' },
+  'kernel-static': { zh: '静态扫描实证', en: 'Kernel Static' },
+  'kernel-delivered': { zh: '内核投递凭证', en: 'Kernel Delivered' },
+  'host-observed': { zh: '宿主行为观测', en: 'Host Observed' },
+  'human-signed': { zh: '人类签名凭证', en: 'Human Signed' },
+  'merkle-rollup': { zh: 'Merkle 汇总凭证', en: 'Merkle Rollup' },
+  'unverified-claim': { zh: '未核验声明', en: 'Unverified Claim' },
+  'field:kind': { zh: '节点类型 (kind)', en: 'Kind' },
+  'field:title': { zh: '步骤标题 (title)', en: 'Title' },
+  'field:capabilityId': { zh: '执行能力 (capabilityId)', en: 'Capability ID' },
+  'field:order': { zh: '执行排序 (order)', en: 'Order' },
+  'field:role': { zh: '执行角色 (role)', en: 'Role' },
+  'field:sandboxMode': { zh: '沙盒模式 (sandboxMode)', en: 'Sandbox Mode' },
+  'field:dependsOn': { zh: '前置依赖 (dependsOn)', en: 'Depends On' },
+  'field:emits': { zh: '签发事实 (emits)', en: 'Emits' },
+  'field:rejectTo': { zh: '打回目标 (rejectTo)', en: 'Reject To' },
+  'field:maxRetries': { zh: '最大重试 (maxRetries)', en: 'Max Retries' },
+  'field:input': { zh: '默认输入 (input)', en: 'Input' },
+  'field:skillId': { zh: '绑定技能 (skillId)', en: 'Skill ID' },
+  'field:docRefs': { zh: '必读文档 (docRefs)', en: 'Doc Refs' },
+  'field:when': { zh: '条件谓词 (when)', en: 'When JSON' },
+  'field:outputs': { zh: '输出映射 (outputs)', en: 'Outputs JSON' },
+  'field:onFail': { zh: '失败策略 (onFail)', en: 'On Fail JSON' },
+  'field:writableGlobs': { zh: '可写路径 (writableGlobs)', en: 'Writable Globs' },
+  'field:requiredFacts': { zh: '所需事实 (requiredFacts)', en: 'Required Facts JSON' },
+  'field:requireDistinctSession': { zh: '强制独立会话 (requireDistinctSession)', en: 'Require Distinct Session' },
 };
 
 export const STATUS_LABELS = {
@@ -162,7 +140,8 @@ export const UI_TEXT = {
   zh: {
     brandSub: '工程流工作台', grpWs: '工作区', grpView: '视图', grpRuns: '运行任务',
     attachBtn: '+ 绑定目录', noWsHint: '尚未绑定目录',
-    navRun: '运行台', navBuilder: '流程与规则', navTemplates: '模板与资产',
+    navRun: '运行台', navRules: '规则与试跑', navFlows: '流程编排', navWorkspace: '项目与凭证',
+    navBuilder: '流程编排', navTemplates: '项目与凭证',
     sseLive: '实时同步', sseOff: '重连中', hookGuideBtn: '挂载钩子', mcpBtn: 'MCP',
     themeDark: '深色', themeLight: '浅色', parallelWarn: '另有 {n} 个平行任务',
     signInTitle: '需要通过终端链接进入工作台',
@@ -172,7 +151,8 @@ export const UI_TEXT = {
   en: {
     brandSub: 'Engineering Workbench', grpWs: 'Workspaces', grpView: 'Views', grpRuns: 'Runs',
     attachBtn: '+ Bind Folder', noWsHint: 'No folder bound',
-    navRun: 'Run Monitor', navBuilder: 'Flow & Rules', navTemplates: 'Templates & Assets',
+    navRun: 'Run Monitor', navRules: 'Rules & Dry-Run', navFlows: 'Workflows', navWorkspace: 'Workspace & Trust',
+    navBuilder: 'Workflows', navTemplates: 'Workspace & Trust',
     sseLive: 'Live SSE', sseOff: 'Reconnecting', hookGuideBtn: 'Hook Setup', mcpBtn: 'MCP',
     themeDark: 'Dark', themeLight: 'Light', parallelWarn: '{n} parallel runs',
     signInTitle: 'Terminal link required',

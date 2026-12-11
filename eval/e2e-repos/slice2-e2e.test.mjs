@@ -33,10 +33,11 @@ import {
 import { runCli } from '../../src/cli/commands.mjs';
 import {
   ControlledMcpSubBackend,
-  discoverSkills,
-  prepareSkillPayload,
-  readSkillContent,
 } from '../../src/capabilities/verify-gates/index.mjs';
+import {
+  resolvePortableSkill,
+  spillSkillToStub,
+} from '../../src/kernel/doc-delivery.mjs';
 import {
   createLocalForgeDriver,
   createSqliteTaskStore,
@@ -238,20 +239,20 @@ describe('Slice 2 Real Sandbox Repo E2E Suite (E2E #4 & E2E #5)', () => {
     assert.ok(Buffer.byteLength(skillBody, 'utf8') > 3072, 'SKILL.md must exceed 3KB inline budget');
     fs.writeFileSync(path.join(skillDir, 'SKILL.md'), skillBody, 'utf8');
 
-    const discovered = await discoverSkills({
-      repoRoot: apiRepo,
-      baseRefOid: apiHead,
-      env: { PF_SKILL_DIRS: globalSkillsRoot },
-    });
-    const targetSkill = discovered.find((s) => s.skillId === 'multi-service-check');
-    assert.ok(targetSkill, 'Global zero-YAML SKILL.md must be discovered via PF_SKILL_DIRS');
-    assert.equal(targetSkill.title, 'Multi-Service Verification Guide');
-    assert.equal(targetSkill.trustLevel, 'advisory');
+    const prevSkillDirs = process.env.PF_SKILL_DIRS;
+    process.env.PF_SKILL_DIRS = globalSkillsRoot;
+    let targetSkill;
+    try {
+      targetSkill = resolvePortableSkill(null, pfHome, apiRepo, 'multi-service-check', attApi.workspaceId);
+    } finally {
+      if (prevSkillDirs === undefined) delete process.env.PF_SKILL_DIRS;
+      else process.env.PF_SKILL_DIRS = prevSkillDirs;
+    }
+    assert.ok(targetSkill, 'Global zero-YAML SKILL.md must be resolved via PF_SKILL_DIRS');
+    assert.equal(targetSkill.fm.title, 'Multi-Service Verification Guide');
 
-    const rawSkill = await readSkillContent(targetSkill);
-    const spilled = prepareSkillPayload(targetSkill, rawSkill.bytes, { pfHome, workspaceId: attApi.workspaceId });
-    assert.equal(spilled.truncated, true);
-    assert.ok(Buffer.byteLength(spilled.text, 'utf8') <= 2048);
+    const spilled = spillSkillToStub(pfHome, attApi.workspaceId, targetSkill);
+    assert.ok(spilled.totalBytes > 3072);
     assert.equal(spilled.artifactRef.length, 64);
 
     // Verify lossless retrieval of spilled SKILL.md via live pf_artifact MCP tool!

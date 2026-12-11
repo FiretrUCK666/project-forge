@@ -16,7 +16,7 @@ import { getDefaultRegistry } from '../kernel/sandbox-contract.mjs';
 import { probeHardwareAuthStatus } from './auth-hardware.mjs';
 import { computePerUserPort, createAuthSessionManager, mintBootstrapToken } from './auth-session.mjs';
 import {
-  buildFocusProjection, buildRuleTrace, buildWorkbenchEpoch, CAPABILITY_GROUPS, findReferencingLoops,
+  buildFocusProjection, buildRuleTrace, buildWorkbenchEpoch, buildWorkbenchManifest, CAPABILITY_GROUPS, findReferencingLoops,
   listExecutableCapabilities, listStudioSkills, listWorkflowFiles, loadWorkflowSpecForRun,
 } from './projections.mjs';
 import { createStudioApiRouter } from './api-studio.mjs';
@@ -205,6 +205,9 @@ export function createWorkbenchServer(opts = {}) {
       const plan = planShortestPath(spec, registry, satisfied);
       const steps = [...listPendingInterrupts(store, { runId }).map((it) => ({ actor: 'human', action: `Approve ${it.shortCode} (${it.kind})`, interruptId: it.interruptId })), ...plan.shortestPath.map((s) => ({ actor: 'ai', nodeId: s.nodeId, capabilityId: s.capabilityId, emits: s.emits }))];
       return sendJson(res, 200, { ok: true, runId, ...plan, steps });
+    }
+    if (method === 'GET' && pathname === '/api/manifest') {
+      return sendJson(res, 200, buildWorkbenchManifest(registry));
     }
     if (method === 'GET' && pathname === '/api/capabilities') {
       return sendJson(res, 200, { groups: CAPABILITY_GROUPS, capabilities: listExecutableCapabilities(registry) });

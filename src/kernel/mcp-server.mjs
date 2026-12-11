@@ -2,12 +2,13 @@
 // success mirroring (omitting structuredContent on isError), and facade exports.
 import { assertSafeSlotCmd, isPlainObj, parseJson, sha256Hex, toPosix } from './primitives.mjs';
 import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
-import { emitFact, isFactSatisfyingInvariant, listRunFacts, readBlobSlice } from './facts.mjs';
+import { emitFact, isFactSatisfyingInvariant, listRunFacts, readBlobSlice, VALID_LANES } from './facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease, validateAndSortGraph } from './graph.mjs';
-import { validateProposal } from './policy.mjs';
-import { ASSET_KINDS, computeWorkflowGuarantee, createDraftProposal, evaluateRules, PROPOSAL_ACTIONS, resolveEffectiveRules, RULE_KINDS, RULE_OUTCOMES } from './rules.mjs';
+import { listPendingInterrupts, validateProposal } from './policy.mjs';
+import { ASSET_KINDS, computeWorkflowGuarantee, createDraftProposal, evaluateRules, PROPOSAL_ACTIONS, PROPOSAL_KINDS, resolveEffectiveRules, RULE_KINDS, RULE_OUTCOMES, RULE_SCOPES } from './rules.mjs';
 import { collectRequiredReadDocs, collectRequiredSkills, DEFAULT_INLINE_BUDGET, enforceOrientSizeLimit, fenceOrientUntrustedData, formatSkillInlineOrSpill, loadStepGuideText, preparePushedDocs, preparePushedSkills, spillDocToStub } from './doc-delivery.mjs';
 import { buildCurrentEpoch, deriveEnforcementGrade, derivePostHookOnline, executeCapabilityRun, findOrCreateRun, getEffectiveSnapshotRules, planShortestPath, resolveEffectiveRoot, specForRun, toolError, toolOk } from './run-engine.mjs';
+import { canEmitCompactOrient, expandFrontmatterChains, mergeReadIntervals } from './session-guard.mjs';
 import { createBrokerRpcHandlers as buildBrokerRpcHandlers } from './broker-rpc.mjs';
 
 export { deriveEnforcementGrade, derivePostHookOnline, fenceOrientUntrustedData, formatSkillInlineOrSpill, planShortestPath };
@@ -35,7 +36,7 @@ export const STATIC_TOOLS = deepFreeze([
         sessionKey: { type: 'string' },
         role: { type: 'string', enum: ['coordinator', 'implementer', 'reviewer', 'solo'] },
         workflowId: { type: 'string' },
-        lane: { type: 'string', enum: ['draft', 'integrate'] },
+        lane: { type: 'string', enum: [...VALID_LANES] },
         forceNewRun: { type: 'boolean' },
         autoAttach: { type: 'boolean' },
         activeSkills: { type: 'array', items: { type: 'string' } },
@@ -87,8 +88,8 @@ export const STATIC_TOOLS = deepFreeze([
         invariantId: { type: 'string' },
         scopeDigest: { type: 'string' },
         reason: { type: 'string' },
-        proposalKind: { type: 'string', enum: ['rule', 'asset', 'team_config'] },
-        scope: { type: 'string', enum: ['global', 'workspace', 'run'] },
+        proposalKind: { type: 'string', enum: [...PROPOSAL_KINDS] },
+        scope: { type: 'string', enum: [...RULE_SCOPES] },
         title: { type: 'string' },
         description: { type: 'string' },
         sourceQuote: { type: 'string' },
@@ -149,34 +150,54 @@ export function createMcpHandler(ctx) {
     const loopedFiles = Object.keys(editCounts).filter((k) => Number(editCounts[k]) >= 4);
     const parallelRow = normalizeRow(store.db.prepare('SELECT COUNT(*) AS cnt FROM runs WHERE workspace_id = ? AND status IN (?, ?)').get(run.workspace_id, 'active', 'awaiting_human'));
     const parallelRunsCount = parallelRow ? Number(parallelRow.cnt) : 1;
-    const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
+    const { frozenSnap, rules: baseRules } = getEffectiveSnapshotRules(store, run);
     const liveRules = resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId: run.run_id });
     const rulesDrifted = Array.isArray(frozenSnap.rules) ? sha256Hex(canonicalJson(frozenSnap.rules)) !== sha256Hex(canonicalJson(liveRules)) : false;
     const guarantee = computeWorkflowGuarantee(spec);
     const spilledRegistry = isPlainObj(frozenSnap.spilledDocs) ? { ...frozenSnap.spilledDocs } : {};
     const spilledSkillRegistry = isPlainObj(frozenSnap.spilledSkills) ? { ...frozenSnap.spilledSkills } : {};
-    const evalOrientRules = (factArr) => evaluateRules({ store, workspaceId: run.workspace_id, runId: run.run_id, action: 'orient', targetPaths, facts: factArr, changedFilesCount: Object.keys(editCounts).length, activeSkills: [], enforcementGrade, frozenSnapshot: frozenSnap });
+    const pendingInts = listPendingInterrupts(store, { runId: run.run_id }).map((it) => ({ interruptId: it.interruptId, shortCode: it.shortCode, kind: it.kind }));
+    const initialSkillBundle = collectRequiredSkills({ store, pfHome, wsRoot, workspaceId: run.workspace_id, spec, lease, effRules: baseRules, activeSkillsHint: args.activeSkills });
+    const chain = expandFrontmatterChains({ store, pfHome, wsRoot, workspaceId: run.workspace_id, resolvedSkills: initialSkillBundle.resolved });
+    const nextSnapWithDerived = chain.derivedRules.length > 0 ? { ...frozenSnap, derivedRules: chain.derivedRules } : frozenSnap;
+    const effRules = resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId: run.run_id, frozenSnapshot: nextSnapWithDerived });
+    const skillBundle = chain.extraSkillIds.length > 0
+      ? collectRequiredSkills({ store, pfHome, wsRoot, workspaceId: run.workspace_id, spec, lease, effRules, activeSkillsHint: [...(args.activeSkills || []), ...chain.extraSkillIds] })
+      : initialSkillBundle;
+    const evalOrientRules = (factArr) => evaluateRules({ store, workspaceId: run.workspace_id, runId: run.run_id, action: 'orient', targetPaths, facts: factArr, changedFilesCount: Object.keys(editCounts).length, activeSkills: [], enforcementGrade, frozenSnapshot: nextSnapWithDerived });
     const computeFactsView = (factArr) => {
       const valid = factArr.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes, minKind: f.type?.startsWith('observed:') ? 'host-observed' : 'kernel-delivered' }, currentEpoch)).map((f) => ({ factId: f.factId, type: f.type, verdict: f.verdict }));
       const validTypes = new Set(valid.map((f) => f.type));
       return { validFacts: valid, missingFacts: lease.requiredFacts.filter((r) => !validTypes.has(r.fact)).map((r) => r.fact) };
     };
     const initialEval = evalOrientRules(facts), initialView = computeFactsView(facts);
-    const rawPushedDocs = collectRequiredReadDocs(effRules, wsRoot, { spec, lease, targetPaths });
-    const skillBundle = collectRequiredSkills({ store, pfHome, wsRoot, workspaceId: run.workspace_id, spec, lease, effRules, activeSkillsHint: args.activeSkills });
+    const rawPushedDocs = collectRequiredReadDocs(effRules, wsRoot, { store, pfHome, workspaceId: run.workspace_id, spec, lease, targetPaths });
     const payload = {
       workspaceId: run.workspace_id, runId: run.run_id, workflowId: run.workflow_id, sessionKey: run.session_key ?? null,
       lane: run.lane, isolationMode: run.isolation_mode, riskTier: run.risk_tier, postHookOnline, enforcementGrade, guarantee, rulesDrifted, parallelRunsCount,
       activeNodeIds: lease.activeNodeIds, stepGuide, lease, validFacts: initialView.validFacts, missingFacts: initialView.missingFacts,
       ruleWarnings: initialEval.warnings, missingRuleRequirements: initialEval.missingRequirements, deadEnds: parseJson(run.dead_ends_json, []),
+      pendingInterrupts: pendingInts,
+      ...(chain.violations.length > 0 ? { derivedChainViolations: chain.violations } : {}),
       workerRules: ['Stay inside lease.writableGlobs; run registered checks via pf_run; call pf_plan if blocked.'],
       nextSteps: lease.activeNodeIds.length > 0 ? [`Execute active node "${lease.activeNodeIds[0]}" via pf_run`] : ['All active workflow nodes satisfied.'],
       ...(workspaceProbe ? { workspaceProbe } : {}),
     };
     if (parallelRunsCount > 1) payload.parallelRunsWarning = `Detected ${parallelRunsCount} concurrent active runs in this workspace; stay inside your assigned session/runId.`;
     if (loopedFiles.length > 0) payload.loopWarning = `Repeated edits without new verified fact on: ${loopedFiles.join(', ')}`;
-    if (rawPushedDocs.length > 0) payload.pushedDocs = preparePushedDocs(pfHome, run.workspace_id, rawPushedDocs, spilledRegistry, DEFAULT_INLINE_BUDGET);
-    if (skillBundle.resolved.length > 0) payload.pushedSkills = preparePushedSkills(pfHome, run.workspace_id, skillBundle.resolved, spilledSkillRegistry, DEFAULT_INLINE_BUDGET);
+    const orientSessKey = String(args.sessionKey || meta?.mcpMetaSessionId || meta?.envSessionId || '_default');
+    const curSeqRow = normalizeRow(store.db.prepare('SELECT MAX(seq) AS max_seq FROM run_events WHERE run_id = ?').get(run.run_id));
+    const curSeq = Number(curSeqRow?.max_seq ?? 0), nowMs = Date.now();
+    const docDigest = sha256Hex(canonicalJson({ docs: rawPushedDocs.map((d) => [d.docPath, sha256Hex(d.content)]), skills: skillBundle.resolved.map((s) => [s.skillId, s.sha256]), derived: chain.derivedRules.map((r) => r.ruleId) }));
+    const compactAllowed = canEmitCompactOrient(frozenSnap, orientSessKey, docDigest, curSeq, nowMs, run.rewind_epoch, run.stagnation_count);
+    let inlineDocs = [], inlineSkills = [];
+    if (compactAllowed) {
+      if (rawPushedDocs.length > 0) payload.pushedDocs = rawPushedDocs.map((d) => ({ docPath: d.docPath, label: d.label, sha256: sha256Hex(d.content), deliveryStatus: 'already_delivered_compact' }));
+      if (skillBundle.resolved.length > 0) payload.pushedSkills = skillBundle.resolved.map((s) => ({ skillId: s.skillId, title: s.fm?.title || s.skillId, sha256: s.sha256, deliveryStatus: 'already_delivered_compact' }));
+    } else {
+      if (rawPushedDocs.length > 0) payload.pushedDocs = preparePushedDocs(pfHome, run.workspace_id, rawPushedDocs, spilledRegistry, DEFAULT_INLINE_BUDGET);
+      if (skillBundle.resolved.length > 0) payload.pushedSkills = preparePushedSkills(pfHome, run.workspace_id, skillBundle.resolved, spilledSkillRegistry, DEFAULT_INLINE_BUDGET);
+    }
     if (typeof ctx.resolveUntrustedDocs === 'function') {
       const docs = await ctx.resolveUntrustedDocs(run, lease);
       if (Array.isArray(docs) && docs.length > 0) {
@@ -191,17 +212,17 @@ export function createMcpHandler(ctx) {
       }
     }
     const finalPayload = enforceOrientSizeLimit(payload, pfHome, run.workspace_id, spilledRegistry, spilledSkillRegistry);
-    const inlineDocs = (Array.isArray(finalPayload.pushedDocs) ? finalPayload.pushedDocs : []).filter(
+    inlineDocs = (Array.isArray(finalPayload.pushedDocs) ? finalPayload.pushedDocs : []).filter(
       (d) => d && d.deliveryStatus === 'inline_delivered' && d.docPath && d.sha256
     );
-    const inlineSkills = (Array.isArray(finalPayload.pushedSkills) ? finalPayload.pushedSkills : []).filter(
+    inlineSkills = (Array.isArray(finalPayload.pushedSkills) ? finalPayload.pushedSkills : []).filter(
       (s) => s && s.deliveryStatus === 'inline_delivered' && s.skillId && s.sha256
     );
     const filesRead = parseJson(run.files_read_json, []);
     let emittedInline = false;
     const emitInline = (subject, type, capId, pl) => {
       if (facts.some((f) => f && f.verdict === 'verified' && f.type === type)) return;
-      facts.push(emitFact(store, pfHome, { workspaceId: run.workspace_id, runId: run.run_id, subject, type, verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode, epoch: currentEpoch, payload: pl, proof: { kind: 'kernel-delivered', capabilityId: capId, actor: args.role || 'solo' } }));
+      facts.push(emitFact(store, pfHome, { workspaceId: run.workspace_id, runId: run.run_id, subject, type, verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode, epoch: currentEpoch, payload: { ...pl, fullRead: true }, proof: { kind: 'kernel-delivered', capabilityId: capId, actor: args.role || 'solo' } }));
       emittedInline = true;
     };
     for (const doc of inlineDocs) { emitInline(doc.docPath, `doc.read:${doc.docPath}@${doc.sha256}`, 'pf.doc.inline_push', { docPath: doc.docPath, sha256: doc.sha256, inlinePush: true }); if (!filesRead.includes(doc.docPath)) filesRead.push(doc.docPath); }
@@ -214,8 +235,12 @@ export function createMcpHandler(ctx) {
       finalPayload.missingRuleRequirements = postEval.missingRequirements;
       if (Buffer.byteLength(JSON.stringify(finalPayload), 'utf8') > 8192) finalPayload.validFacts = postView.validFacts.slice(-6);
     }
-    if (Object.keys(spilledRegistry).length > 0 || Object.keys(spilledSkillRegistry).length > 0 || inlineDocs.length > 0 || inlineSkills.length > 0) {
-      const nextSnap = { ...frozenSnap, spilledDocs: spilledRegistry, spilledSkills: spilledSkillRegistry };
+    const nextDelivered = isPlainObj(frozenSnap.orientDelivered) ? { ...frozenSnap.orientDelivered } : {};
+    if (!compactAllowed) {
+      nextDelivered[orientSessKey] = { docDigest, atSeq: curSeq, atMs: nowMs, rewindEpoch: Number(run.rewind_epoch || 0), compactionEpoch: Number(frozenSnap.compactionEpoch || 0) };
+    }
+    if (Object.keys(spilledRegistry).length > 0 || Object.keys(spilledSkillRegistry).length > 0 || inlineDocs.length > 0 || inlineSkills.length > 0 || chain.derivedRules.length > 0 || !compactAllowed) {
+      const nextSnap = { ...nextSnapWithDerived, spilledDocs: spilledRegistry, spilledSkills: spilledSkillRegistry, orientDelivered: nextDelivered };
       withImmediateTx(store, () => {
         store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?')
           .run(canonicalJson(nextSnap), canonicalJson(filesRead), new Date().toISOString(), run.run_id);
@@ -313,39 +338,59 @@ export function createMcpHandler(ctx) {
     if (!workspaceId) return toolError('PF_E_WORKSPACE_REQUIRED', 'pf_artifact requires either workspaceId or runId', 'Pass workspaceId or runId.');
     try {
       const slice = readBlobSlice(pfHome, workspaceId, args.artifactRef, { mode: args.mode, offset: args.offset, limit: args.limit, query: args.query });
-      let readReceipt = null, skillReceipt = null;
+      let readReceipt = null, skillReceipt = null, coverage = null, receiptPendingReason = null;
       if (runRow) {
         const frozenSnap = parseJson(runRow.frozen_snapshot_json, {});
         const spilledMeta = frozenSnap.spilledDocs?.[args.artifactRef] || null;
         const spilledSkillMeta = frozenSnap.spilledSkills?.[args.artifactRef] || null;
         if (spilledMeta?.docPath || spilledSkillMeta?.skillId) {
-          const currentEpoch = await buildCurrentEpoch(store, runRow, registry, resolveEffectiveRoot(store, runRow), specForRun(ctx, runRow));
-          const emitReceipt = (type, subject, payload) => emitFact(store, pfHome, {
-            workspaceId: runRow.workspace_id, runId: runRow.run_id, type, subject, verdict: 'verified',
-            lane: runRow.lane, isolationMode: runRow.isolation_mode, scopeMode: currentEpoch.scopeMode, epoch: currentEpoch,
-            payload: { ...payload, artifactRef: args.artifactRef }, artifacts: [args.artifactRef],
-            proof: { kind: 'kernel-delivered', tier: 'kernel-delivered', capabilityId: 'pf_artifact', exitCode: 0, artifactRef: args.artifactRef },
-          });
-          if (spilledMeta?.docPath) {
-            const docSha = spilledMeta.sha256 || args.artifactRef, factType = `doc.read:${spilledMeta.docPath}@${docSha}`;
-            const emitted = emitReceipt(factType, spilledMeta.docPath, { docPath: spilledMeta.docPath, sha256: docSha });
-            withImmediateTx(store, () => {
-              const filesRead = parseJson(runRow.files_read_json, []);
-              if (!filesRead.includes(spilledMeta.docPath)) filesRead.push(spilledMeta.docPath);
-              store.db.prepare('UPDATE runs SET files_read_json = ?, updated_at = ? WHERE run_id = ?').run(canonicalJson(filesRead), new Date().toISOString(), runRow.run_id);
-              appendRunEvent(store, runRow.run_id, 'doc_read_receipt', { docPath: spilledMeta.docPath, sha256: docSha, factId: emitted.factId });
-            });
-            readReceipt = { factId: emitted.factId, type: factType, docPath: spilledMeta.docPath, sha256: docSha, tier: 'kernel-delivered' };
+          let receiptAllowed = false, fullRead = false, nextSnap = frozenSnap;
+          if (args.mode === 'search') {
+            if (typeof slice.text === 'string' && slice.text.trim().length > 0) receiptAllowed = true;
+            else receiptPendingReason = 'empty_search_result';
+          } else {
+            const prevRanges = frozenSnap.artifactReadRanges?.[args.artifactRef] || [];
+            const cov = mergeReadIntervals(prevRanges, slice.startByte ?? 0, slice.endByte ?? 0, slice.totalBytes ?? 0);
+            nextSnap = { ...frozenSnap, artifactReadRanges: { ...(isPlainObj(frozenSnap.artifactReadRanges) ? frozenSnap.artifactReadRanges : {}), [args.artifactRef]: cov.ranges } };
+            withImmediateTx(store, () => { store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?').run(canonicalJson(nextSnap), new Date().toISOString(), runRow.run_id); });
+            coverage = { bytesRead: cov.coveredBytes, totalBytes: cov.totalBytes, coverageRatio: cov.coverageRatio, fullRead: cov.fullRead };
+            fullRead = cov.fullRead;
+            const threshold = Math.min(cov.totalBytes, 256);
+            if (cov.coveredBytes >= threshold) receiptAllowed = true;
+            else receiptPendingReason = `insufficient_bytes_read (${cov.coveredBytes}/${threshold})`;
           }
-          if (spilledSkillMeta?.skillId) {
-            const skillSha = spilledSkillMeta.sha256 || args.artifactRef, factType = `skill.loaded:${spilledSkillMeta.skillId}@${skillSha}`;
-            const emitted = emitReceipt(factType, spilledSkillMeta.skillId, { skillId: spilledSkillMeta.skillId, sha256: skillSha, source: spilledSkillMeta.source || 'spilled' });
-            appendRunEvent(store, runRow.run_id, 'skill_loaded_receipt', { skillId: spilledSkillMeta.skillId, sha256: skillSha, factId: emitted.factId });
-            skillReceipt = { factId: emitted.factId, type: factType, skillId: spilledSkillMeta.skillId, sha256: skillSha, tier: 'kernel-delivered' };
+          if (receiptAllowed) {
+            const currentEpoch = await buildCurrentEpoch(store, runRow, registry, resolveEffectiveRoot(store, runRow), specForRun(ctx, runRow));
+            const emitReceipt = (type, subject, payload) => emitFact(store, pfHome, {
+              workspaceId: runRow.workspace_id, runId: runRow.run_id, type, subject, verdict: 'verified',
+              lane: runRow.lane, isolationMode: runRow.isolation_mode, scopeMode: currentEpoch.scopeMode, epoch: currentEpoch,
+              payload: { ...payload, artifactRef: args.artifactRef, fullRead, ...(coverage ? { bytesRead: coverage.bytesRead, totalBytes: coverage.totalBytes, coverageRatio: coverage.coverageRatio } : {}) },
+              artifacts: [args.artifactRef],
+              proof: { kind: 'kernel-delivered', tier: 'kernel-delivered', capabilityId: 'pf_artifact', exitCode: 0, artifactRef: args.artifactRef },
+            });
+            if (spilledMeta?.docPath) {
+              const docSha = spilledMeta.sha256 || args.artifactRef, factType = `doc.read:${spilledMeta.docPath}@${docSha}`;
+              const emitted = emitReceipt(factType, spilledMeta.docPath, { docPath: spilledMeta.docPath, sha256: docSha });
+              withImmediateTx(store, () => {
+                const filesRead = parseJson(runRow.files_read_json, []);
+                if (!filesRead.includes(spilledMeta.docPath)) filesRead.push(spilledMeta.docPath);
+                store.db.prepare('UPDATE runs SET files_read_json = ?, updated_at = ? WHERE run_id = ?').run(canonicalJson(filesRead), new Date().toISOString(), runRow.run_id);
+                appendRunEvent(store, runRow.run_id, 'doc_read_receipt', { docPath: spilledMeta.docPath, sha256: docSha, factId: emitted.factId, fullRead });
+              });
+              readReceipt = { factId: emitted.factId, type: factType, docPath: spilledMeta.docPath, sha256: docSha, tier: 'kernel-delivered', fullRead };
+            }
+            if (spilledSkillMeta?.skillId) {
+              const skillSha = spilledSkillMeta.sha256 || args.artifactRef, factType = `skill.loaded:${spilledSkillMeta.skillId}@${skillSha}`;
+              const emitted = emitReceipt(factType, spilledSkillMeta.skillId, { skillId: spilledSkillMeta.skillId, sha256: skillSha, source: spilledSkillMeta.source || 'spilled' });
+              appendRunEvent(store, runRow.run_id, 'skill_loaded_receipt', { skillId: spilledSkillMeta.skillId, sha256: skillSha, factId: emitted.factId, fullRead });
+              skillReceipt = { factId: emitted.factId, type: factType, skillId: spilledSkillMeta.skillId, sha256: skillSha, tier: 'kernel-delivered', fullRead };
+            }
           }
         }
       }
       const out = { artifactRef: args.artifactRef, mode: args.mode, ...slice };
+      if (coverage) out.coverage = coverage;
+      if (receiptPendingReason) out.receiptPendingReason = receiptPendingReason;
       if (readReceipt) out.readReceipt = readReceipt;
       if (skillReceipt) out.skillReceipt = skillReceipt;
       return toolOk(out);

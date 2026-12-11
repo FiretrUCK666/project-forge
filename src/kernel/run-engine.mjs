@@ -11,6 +11,7 @@ import { checkBaseRefPinning, checkDominatorInvariant, checkSeparationOfDuties, 
 import { evaluateRules, resolveEffectiveRules } from './rules.mjs';
 import { loadWorkflowSpec, workflowExists } from './workflows.mjs';
 import { probeWorkspaceDir, resolveAttachedWorkspaceId, runGitReadOnly } from './workspace-probe.mjs';
+import { applySessionBinding, findActiveRunBySession } from './session-guard.mjs';
 const POST_HOOK_TTL_MS = 10 * 60 * 1000;
 
 export function toolOk(payload) { return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload }; }
@@ -74,6 +75,19 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
   if (args.runId) {
     const row = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(args.runId));
     if (!row) return { error: ['PF_E_RUN_NOT_FOUND', `Run not found: ${args.runId}`, 'Call pf_orient with workspacePath to start a run.'] };
+    const reqKey = resolveEffectiveSessionKey(args, meta);
+    if (reqKey && args.role) {
+      const snap = parseJson(row.frozen_snapshot_json, {});
+      const bound = applySessionBinding(snap, reqKey, args.role);
+      if (!bound.ok) return { error: bound.error };
+      if (bound.changed) {
+        withImmediateTx(store, () => {
+          store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
+            .run(canonicalJson(bound.frozenSnap), new Date().toISOString(), row.run_id);
+        });
+        row.frozen_snapshot_json = canonicalJson(bound.frozenSnap);
+      }
+    }
     return { run: row };
   }
   let wsRow = null, workspaceProbe = null;
@@ -101,12 +115,33 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
   if (reqWf && ctx && !workflowExists({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: reqWf })) return { error: ['PF_E_WORKFLOW_NOT_FOUND', `Workflow not found: ${reqWf}`, 'Choose an installed factory or user workflow template.'] };
   const probedWf = effectiveWf && ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: effectiveWf, lane: wsRow.default_lane || 'draft' }) : null;
   if (args.forceNewRun !== true) {
+    const activeRuns = store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC').all(wsRow.workspace_id, 'active', 'awaiting_human').map(normalizeRow);
     let activeRun = sessionKey
-      ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, sessionKey, 'active', 'awaiting_human'))
-      : normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key IS NULL AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
-    if (!activeRun && args.role === 'reviewer') {
-      activeRun = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
-      if (!activeRun) return { waiting: true, workspace: wsRow, ...(workspaceProbe ? { workspaceProbe } : {}) };
+      ? activeRuns.find((r) => r.session_key === sessionKey || Object.hasOwn(parseJson(r.frozen_snapshot_json, {})?.sessionBindings || {}, sessionKey))
+      : activeRuns.find((r) => r.session_key === null);
+    if (!activeRun && (args.role === 'reviewer' || args.role === 'implementer')) {
+      if (activeRuns.length === 0) {
+        if (args.role === 'reviewer') return { waiting: true, workspace: wsRow, ...(workspaceProbe ? { workspaceProbe } : {}) };
+      } else if (activeRuns.length === 1) {
+        const cand = activeRuns[0];
+        const candSpec = ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: cand.workflow_id, lane: cand.lane, graphOverrideJson: cand.graph_override_json }) : null;
+        const hasRole = args.role === 'reviewer' || cand.lane === 'integrate' || Object.values(candSpec?.nodes || {}).some((n) => n?.role === args.role);
+        if (hasRole) activeRun = cand;
+      } else {
+        return { error: ['PF_E_AMBIGUOUS_SESSION', 'Multiple active runs in workspace; pass explicit runId to join as subagent.', 'Inspect runs via pf doctor or pass runId.'] };
+      }
+    }
+    if (activeRun && sessionKey && args.role) {
+      const snap = parseJson(activeRun.frozen_snapshot_json, {});
+      const bound = applySessionBinding(snap, sessionKey, args.role);
+      if (!bound.ok) return { error: bound.error };
+      if (bound.changed) {
+        withImmediateTx(store, () => {
+          store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
+            .run(canonicalJson(bound.frozenSnap), new Date().toISOString(), activeRun.run_id);
+        });
+        activeRun.frozen_snapshot_json = canonicalJson(bound.frozenSnap);
+      }
     }
     if (activeRun && (!reqLane || reqLane === activeRun.lane)) {
       if (reqWf && reqWf !== activeRun.workflow_id) {
@@ -141,7 +176,8 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
   const specObj = probedWf || (ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId, lane }) : null);
   const specDigest = specObj ? sha256Hex(canonicalJson(specObj)) : null;
   const frozenRules = resolveEffectiveRules(store, { workspaceId: wsRow.workspace_id });
-  const frozenSnapshot = { frozenAt: now, rules: frozenRules, rulesDigest: sha256Hex(canonicalJson(frozenRules)), ...(specDigest ? { specDigest } : {}), spilledDocs: {} };
+  const initBindings = sessionKey && args.role ? { [sessionKey]: { role: args.role, boundAt: now } } : {};
+  const frozenSnapshot = { frozenAt: now, rules: frozenRules, rulesDigest: sha256Hex(canonicalJson(frozenRules)), ...(specDigest ? { specDigest } : {}), spilledDocs: {}, ...(Object.keys(initBindings).length > 0 ? { sessionBindings: initBindings } : {}) };
   withImmediateTx(store, () => {
     store.db
       .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, policy_ref_oid, session_key, frozen_snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, \'standard\', \'standard\', \'active\', 1, ?, ?, ?, ?, ?, ?)')
@@ -330,11 +366,10 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   const mergedInput = { ...(isPlainObj(activeNode?.input) ? activeNode.input : {}), ...(isPlainObj(args.input) ? args.input : {}) };
   const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
   const nodeRetries = parseJson(run.node_retries_json, {});
-  if (activeNode?.requireDistinctSession === true && isReviewCap) {
-    const implF = facts.find((f) => f && f.verdict === 'verified' && (f.type === 'pf.impl.edited' || f.type === 'pf.verify.code_ok' || f.type === 'impl.completed'));
-    const implSess = implF?.proof?.sessionKey || null;
-    if (implSess && callerSessionKey && implSess === callerSessionKey) {
-      return toolError('PF_E_SOD_SAME_SESSION', 'This node requires a distinct subagent sessionKey from the implementer', 'Delegate review to an independent subagent session.');
+  if (activeNode?.requireDistinctSession === true) {
+    const priorDiffFacts = facts.filter((f) => f && f.verdict === 'verified' && f.proof?.sessionKey && f.proof?.actor && f.proof.actor !== role);
+    if (priorDiffFacts.length > 0 && (!callerSessionKey || priorDiffFacts.some((f) => f.proof.sessionKey === callerSessionKey))) {
+      return toolError('PF_E_SOD_SAME_SESSION', 'This node requires a distinct subagent sessionKey from prior role execution', 'Delegate execution to an independent subagent session.');
     }
   }
   const collectChangedRepoPaths = async () => {
@@ -357,17 +392,19 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
     : (mergedInput.path ? [mergedInput.path] : (Array.isArray(mergedInput.paths) ? [...mergedInput.paths] : []));
   if (cap.id === 'pf.git.land' && workspaceRoot) targetPaths = [...new Set([...targetPaths, ...(await collectChangedRepoPaths())])];
   const ruleAction = cap.id === 'pf.git.land' ? 'land' : cap.id === 'pf.workspace.edit' ? 'edit' : cap.id;
+  const rulePhase = cap.id === 'pf.workspace.edit' ? 'before_edit' : cap.id.startsWith('pf.verify.') ? 'before_verify' : (cap.id === 'pf.git.land' || cap.effect === 'external') ? 'before_land' : null;
   const ruleEval = evaluateRules({
     store, workspaceId: run.workspace_id, runId: run.run_id, action: ruleAction,
     targetPaths, facts, changedFilesCount: Object.keys(editCounts).length,
-    retryCount: Number(nodeRetries[nodeId] ?? 0),
-    activeSkills: [],
+    retryCount: Number(nodeRetries[nodeId] ?? 0), activeSkills: [],
     enforcementGrade: deriveEnforcementGrade(run), frozenSnapshot: frozenSnap,
+    phase: rulePhase, currentEpoch, lastHostWriteAt: frozenSnap.lastHostWriteAt ?? null, lastCheckAt: frozenSnap.lastCheckAt ?? null,
   });
   if (ruleEval.verdict === 'deny') {
     const firstReq = ruleEval.missingRequirements[0];
+    const code = firstReq?.stale ? 'PF_E_STALE_CHECK' : 'PF_E_RULE_DENIED';
     const msg = firstReq ? `${firstReq.title}: ${firstReq.actionHint}` : (ruleEval.ruleTrace.find((t) => t.fired && t.outcome === 'deny')?.message || 'Blocked by workspace rule');
-    return toolError('PF_E_RULE_DENIED', msg, firstReq?.actionHint || 'Satisfy workspace rules before invoking pf_run.');
+    return toolError(code, msg, firstReq?.actionHint || 'Satisfy workspace rules before invoking pf_run.');
   }
   if (ruleEval.verdict === 'require_approval' && listActiveApprovals(store, run.run_id).length === 0) {
     const hint = ruleEval.missingRequirements[0]?.title || ruleAction;
@@ -444,6 +481,15 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
     envFingerprint: execRes?.envFingerprint || process.platform, rewindEpoch: currentEpoch.rewindEpoch,
   });
   withImmediateTx(store, () => {
+    if (emitted.verdict === 'verified' && (cap.effect === 'verify' || cap.id.startsWith('pf.verify.'))) {
+      const nextCheckAt = { ...(isPlainObj(frozenSnap.lastCheckAt) ? frozenSnap.lastCheckAt : {}) };
+      nextCheckAt[cap.id] = emitted.createdAt;
+      if (mergedInput.slot) nextCheckAt[String(mergedInput.slot).startsWith('slot:') ? mergedInput.slot : `slot:${mergedInput.slot}`] = emitted.createdAt;
+      for (const e of emittedList) nextCheckAt[e.type] = emitted.createdAt;
+      const updatedSnap = { ...frozenSnap, lastCheckAt: nextCheckAt };
+      store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
+        .run(canonicalJson(updatedSnap), emitted.createdAt, run.run_id);
+    }
     store.db.prepare('INSERT OR REPLACE INTO step_receipts(step_key, run_id, node_id, fact_id, verdict, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(stepKey, run.run_id, nodeId, emitted.factId, emitted.verdict, emitted.createdAt);
     appendRunEvent(store, run.run_id, 'capability_executed', {

@@ -108,128 +108,46 @@ export function validateFactInput(input) {
 
 export function emitFact(store, pfHome, input) {
   const valid = validateFactInput(input);
-  const factId = computeFactId({
-    workspaceId: valid.workspaceId,
-    runId: valid.runId,
-    type: valid.type,
-    subject: valid.subject,
-    verdict: valid.verdict,
-    lane: valid.lane,
-    isolationMode: valid.isolationMode,
-    scopeMode: valid.scopeMode,
-    epoch: valid.epoch,
-    payload: valid.payload,
-    artifacts: valid.artifacts,
-    proof: valid.proof,
-  });
-
+  const factId = computeFactId({ workspaceId: valid.workspaceId, runId: valid.runId, type: valid.type, subject: valid.subject, verdict: valid.verdict, lane: valid.lane, isolationMode: valid.isolationMode, scopeMode: valid.scopeMode, epoch: valid.epoch, payload: valid.payload, artifacts: valid.artifacts, proof: valid.proof });
   const createdAt = new Date().toISOString();
   const stored = withImmediateTx(store, () => {
-    const existing = normalizeRow(
-      store.db.prepare('SELECT created_at FROM facts WHERE fact_id = ?').get(factId)
-    );
-    if (existing && Object.hasOwn(existing, 'created_at')) {
-      return { ...valid, factId, createdAt: String(existing.created_at) };
-    }
-    store.db
-      .prepare(
-        `INSERT INTO facts(
-          fact_id, workspace_id, run_id, type, subject, verdict, lane,
-          isolation_mode, scope_mode, epoch_json, payload_json, artifacts_json, proof_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        factId,
-        valid.workspaceId,
-        valid.runId,
-        valid.type,
-        valid.subject,
-        valid.verdict,
-        valid.lane,
-        valid.isolationMode,
-        valid.scopeMode,
-        canonicalJson(valid.epoch),
-        canonicalJson(valid.payload),
-        canonicalJson(valid.artifacts),
-        canonicalJson(valid.proof),
-        createdAt
-      );
+    const existing = normalizeRow(store.db.prepare('SELECT created_at FROM facts WHERE fact_id = ?').get(factId));
+    if (existing && Object.hasOwn(existing, 'created_at')) return { ...valid, factId, createdAt: String(existing.created_at) };
+    store.db.prepare('INSERT INTO facts(fact_id, workspace_id, run_id, type, subject, verdict, lane, isolation_mode, scope_mode, epoch_json, payload_json, artifacts_json, proof_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(factId, valid.workspaceId, valid.runId, valid.type, valid.subject, valid.verdict, valid.lane, valid.isolationMode, valid.scopeMode, canonicalJson(valid.epoch), canonicalJson(valid.payload), canonicalJson(valid.artifacts), canonicalJson(valid.proof), createdAt);
     return { ...valid, factId, createdAt };
   });
-
-  if (pfHome && valid.proof.kind === 'kernel-exec') {
-    putBlob(pfHome, valid.workspaceId, canonicalJson(valid.proof), 'application/json');
-  }
+  if (pfHome && valid.proof.kind === 'kernel-exec') putBlob(pfHome, valid.workspaceId, canonicalJson(valid.proof), 'application/json');
   return stored;
 }
 
 export function listRunFacts(store, runId) {
-  const rows = store.db
-    .prepare(
-      `SELECT fact_id, workspace_id, run_id, type, subject, verdict, lane,
-              isolation_mode, scope_mode, epoch_json, payload_json, artifacts_json, proof_json, created_at
-       FROM facts WHERE run_id = ? ORDER BY created_at ASC, fact_id ASC`
-    )
-    .all(runId);
-
-  return rows.map((raw) => {
+  return store.db.prepare('SELECT fact_id, workspace_id, run_id, type, subject, verdict, lane, isolation_mode, scope_mode, epoch_json, payload_json, artifacts_json, proof_json, created_at FROM facts WHERE run_id = ? ORDER BY created_at ASC, fact_id ASC').all(runId).map((raw) => {
     const row = normalizeRow(raw);
-    return {
-      factId: row.fact_id,
-      workspaceId: row.workspace_id,
-      runId: row.run_id,
-      type: row.type,
-      subject: row.subject,
-      verdict: row.verdict,
-      lane: row.lane,
-      isolationMode: row.isolation_mode,
-      scopeMode: row.scope_mode,
-      epoch: JSON.parse(row.epoch_json),
-      payload: JSON.parse(row.payload_json),
-      artifacts: JSON.parse(row.artifacts_json),
-      proof: JSON.parse(row.proof_json),
-      createdAt: row.created_at,
-    };
+    return { factId: row.fact_id, workspaceId: row.workspace_id, runId: row.run_id, type: row.type, subject: row.subject, verdict: row.verdict, lane: row.lane, isolationMode: row.isolation_mode, scopeMode: row.scope_mode, epoch: JSON.parse(row.epoch_json), payload: JSON.parse(row.payload_json), artifacts: JSON.parse(row.artifacts_json), proof: JSON.parse(row.proof_json), createdAt: row.created_at };
   });
 }
 
 function resolveBlobPath(pfHome, workspaceId, blobSha256) {
   assertSafeSegment(workspaceId, 'workspaceId');
-  if (!isLowerHex64(blobSha256)) {
-    throw makeError('PF_E_INVALID_BLOB_REF', 'Invalid blob SHA-256 reference');
-  }
+  if (!isLowerHex64(blobSha256)) throw makeError('PF_E_INVALID_BLOB_REF', 'Invalid blob SHA-256 reference');
   return path.join(pfHome, 'workspaces', workspaceId, 'blobs', blobSha256.slice(0, 2), blobSha256);
 }
 
 export function putBlob(pfHome, workspaceId, content, mediaType = 'application/octet-stream') {
   assertSafeSegment(workspaceId, 'workspaceId');
   const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
-  if (buf.byteLength > MAX_BLOB_BYTES) {
-    throw makeError('PF_E_BLOB_TOO_LARGE', `Blob exceeds ${MAX_BLOB_BYTES} bytes limit`);
-  }
+  if (buf.byteLength > MAX_BLOB_BYTES) throw makeError('PF_E_BLOB_TOO_LARGE', `Blob exceeds ${MAX_BLOB_BYTES} bytes limit`);
   const blobSha256 = sha256Hex(buf);
   const blobPath = resolveBlobPath(pfHome, workspaceId, blobSha256);
   fs.mkdirSync(path.dirname(blobPath), { recursive: true });
-
   if (!fs.existsSync(blobPath)) {
     try {
       const fd = fs.openSync(blobPath, 'wx', 0o600);
-      try {
-        fs.writeFileSync(fd, buf);
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch (err) {
-      if (!err || err.code !== 'EEXIST') throw err;
-    }
+      try { fs.writeFileSync(fd, buf); } finally { fs.closeSync(fd); }
+    } catch (err) { if (!err || err.code !== 'EEXIST') throw err; }
   }
-
-  return {
-    blobSha256,
-    sha256: blobSha256,
-    bytes: buf.byteLength,
-    mediaType: String(mediaType || 'application/octet-stream'),
-  };
+  return { blobSha256, sha256: blobSha256, bytes: buf.byteLength, mediaType: String(mediaType || 'application/octet-stream') };
 }
 
 function decodeUtf8Slice(buf, start, end) {
@@ -255,6 +173,8 @@ export function readBlobSlice(pfHome, workspaceId, sha256, opts = {}) {
     return {
       text: decodeUtf8Slice(buf, offset, end),
       totalBytes,
+      startByte: Math.min(totalBytes, offset),
+      endByte: end,
       truncated: end < totalBytes,
     };
   }
@@ -265,6 +185,8 @@ export function readBlobSlice(pfHome, workspaceId, sha256, opts = {}) {
     return {
       text: decodeUtf8Slice(buf, start, end),
       totalBytes,
+      startByte: start,
+      endByte: end,
       truncated: start > 0,
     };
   }
@@ -334,7 +256,8 @@ export function isFactSatisfyingInvariant(fact, expected, currentEpoch) {
   if (isPlainObject(currentEpoch.factEpochFloors) && Object.hasOwn(currentEpoch.factEpochFloors, fact.type)) {
     if (Number(fact.epoch.rewindEpoch ?? 0) < Number(currentEpoch.factEpochFloors[fact.type] ?? 0)) return false;
   }
-  if (!PRE_EDIT_ORIENT_FACTS.has(fact.type)) {
+  const isDocOrSkillFact = typeof fact.type === 'string' && (fact.type.startsWith('doc.read:') || fact.type.startsWith('skill.loaded:'));
+  if (!PRE_EDIT_ORIENT_FACTS.has(fact.type) && !isDocOrSkillFact) {
     if (!isPlainObject(fact.epoch.scopeDigests) || !isPlainObject(currentEpoch.scopeDigests)) return false;
     if (canonicalJson(fact.epoch.scopeDigests) !== canonicalJson(currentEpoch.scopeDigests)) return false;
   }

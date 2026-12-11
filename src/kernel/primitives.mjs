@@ -4,13 +4,33 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 export const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 export const isPlainObject = isPlainObj;
 export const toPosix = (p) => String(p ?? '').replaceAll('\\', '/');
 export const compareLex = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-export const delayMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const delayMs = (ms, opts = {}) => new Promise((resolve) => {
+  const t = setTimeout(resolve, Math.max(0, Number(ms) || 0));
+  if (opts?.unref && typeof t.unref === 'function') t.unref();
+});
+export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export const SHELL_META_TOKENS = Object.freeze([';', '|', '&', '`', '$(', '>', '<', '\n', '\r', '\0']);
+
+export function isPathInside(rootDir, targetPath, opts = {}) {
+  let cand = String(targetPath ?? '');
+  let base = String(rootDir ?? '');
+  if (opts?.realpath) {
+    const safeReal = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+    cand = safeReal(cand);
+    base = safeReal(base);
+    if (process.platform === 'win32') { cand = cand.toLowerCase(); base = base.toLowerCase(); }
+  }
+  if (cand === base) return true;
+  const rel = path.relative(base, cand);
+  if (!rel) return true;
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel);
+}
 
 export function makeError(code, message) {
   const err = new Error(message);

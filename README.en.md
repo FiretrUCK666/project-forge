@@ -76,19 +76,20 @@ From initial onboarding to cross-project reuse, work flows through four clear st
 3. **Run & Rewind (`pf_run` · `rejectTo`)**: Execute bound steps to emit epoch-pinned facts; failed checks automatically rewind to `rejectTo` so fixes re-run downstream gates, while `pf_plan` computes the shortest compliant path whenever blocked.
 4. **Escape & Reuse (`pf_propose` · reuse)**: Escalate genuine blocks or risk changes to human decision; package sanitized workflows, slots, and rules via `pf export-config` and apply them in new repositories with `pf import-config --file <path> --apply`.
 
-### Dual-Plane Isolation and Three-View Workbench
+### Dual-Plane Isolation and Four-View Workbench
 
 <p align="center">
-  <img src="assets/readme/architecture-en.svg" alt="Dual-plane and isolation topology: Plane 1 control plane and Plane 2 zero-intrusion repo, 5-tool MCP + pf guard on the left, .worktrees isolation and independent gate on the right, powered by Workbench #run, #builder, #templates" width="100%">
+  <img src="assets/readme/architecture-en.svg" alt="Dual-plane and isolation topology: Plane 1 control plane and Plane 2 zero-intrusion repo, 5-tool MCP + pf guard on the left, .worktrees isolation and independent gate on the right, powered by the four-view Workbench" width="100%">
 </p>
 
-The `draft` lane allows lightweight audited iteration in place, while the `integrate` lane (or `pf promote --adopt-dirty`) cleanly migrates uncommitted edits into an isolated `.worktrees` worktree gated by independent checks and review before landing. Launch the local Workbench with `pf ui`:
+The `draft` lane allows lightweight audited iteration in place, while the `integrate` lane (or `pf promote --adopt-dirty`) cleanly migrates uncommitted edits into an isolated `.worktrees` worktree gated by independent checks and review before landing. Launch the local Workbench with `pf ui` (driven live by `/api/manifest`):
 
 | View | Purpose | Key Safeguards |
 | --- | --- | --- |
-| **`#run` (Run Monitor)** | Live step progress, causal graph, hash-verified ledger, pending approvals, and draft proposals | Separates machine truth from untrusted AI claims; supports one-click approve/reject, run abort, and optional WebAuthn / OpenSSH FIDO2 / unlock-code checks |
-| **`#builder` (Flow & Rules)** | Drag, add, and reorder steps across all **22** executable capabilities in 4 groups, 6 starter presets + Blank canvas, slot/skill binding, advanced parameters, and lossless full JSON modal | Apply as **project default** or **session only**, run structural compatibility preflight, and simulate all 7 rule kinds in dry-run |
-| **`#templates` (Templates & Assets)** | Unified 4-tab Asset Shelf (**`Check Slots \| Skills \| Docs \| MCP & Hardware`**), cross-project template library, and config import/export | Supports single-skill or parent-directory bulk skill import with script binding probes; protects active workflows and sensitive proposals |
+| **`#run` (Run Monitor)** | Three-step onboarding, live SVG step track, lane promotion (`Promote`), stagnation/dead-end diagnostics, and hash-verified ledger | Displays machine truth (`machineTruth`) separately from AI claims; one-click approve/reject and run abort |
+| **`#rules` (Rules & Dry-Run)** | Guided `Skill -> Doc -> Check` chain wizard, phase-aware rule editor grouped by scope, and workspace-preloaded Dry-Run simulator | Enforces `before_edit` and `before_land` phases, invalidates stale checks after edits, and blocks empty-search gaming |
+| **`#flows` (Workflows)** | Manifest-driven preset chips, drag-and-drop flow track, dynamic `NODE_FIELD_SCHEMA` inspector, and fast preflight checks | Apply as **workspace default**, **session only**, or **save template** with upstream diff sync |
+| **`#workspace` (Workspace & Trust)** | Folder attach/detach, config export/import, **`skill \| doc \| script \| mcp`** asset library, hook probe button, and active authority revocation | Hardware key binding, live hook probe verification, and instant revocation of active approvals/waivers |
 
 ### Execution Loop and Everyday Prompts
 
@@ -103,16 +104,16 @@ You do not need to memorize commands—plain requests in chat drive the loop aut
 | "Use project-forge to configure workflows, test checks, and rules for this project" | `pf_orient` attaches and inspects manifests read-only; the AI submits a `pf_propose` configuration draft for one-click approval in `#run` |
 | "Fix the empty-input crash using the TDD loop and verify tests pass" | `pf_orient` issues the step lease → `pf_run` edits code and runs `slot:test` → failures rewind via `rejectTo` until green |
 | "Promote these draft edits to an isolated worktree for full review" | `pf promote --adopt-dirty` moves uncommitted edits into an isolated `.worktrees` checkout under `integrate` gates |
-| "Require reading the design doc before editing code and block .env access" | Enable `require_read` and `forbid_target` in `#builder` (or via AI proposal), test in dry-run, and enforce via `pf guard` |
+| "Require reading the design doc before editing code and block .env access" | Enable `require_read` and `forbid_target` in `#rules` (or via AI proposal), test in dry-run, and enforce via `pf guard` |
 
 ### Customizable Rules and Asset Layers
 
 <p align="center">
-  <img src="assets/readme/docs-layers-en.svg" alt="4 customizability and asset layers: Workflow Graph (#builder), 7-Primitive Rules (rules), Slots & Skills (slots · skills), and Approvals & Reuse (proposals · templates)" width="100%">
+  <img src="assets/readme/docs-layers-en.svg" alt="4 customizability and asset layers: Workflow Graph (#flows), Rules & Phases (#rules), Slots & Skills (slots · skills), and Approvals & Reuse (proposals · #workspace)" width="100%">
 </p>
 
-1. **Workflow Graph (`#builder`)**: Pure JSON DAGs assembled from presets or a blank canvas with custom capabilities, roles, `rejectTo` rewind targets, conditions, and `docRefs`; compare overrides against factory defaults anytime with `pf diff`.
-2. **7-Primitive Rules (`rules`)**: Plain-language policies covering `require_read`, `require_check`, `require_skill`, `forbid_target`, `require_approval`, `warn_only`, and `bounded_loop`, composed monotonically across global, workspace, and run scopes.
+1. **Workflow Graph (`#flows`)**: Pure JSON DAGs assembled from manifest presets or a blank canvas with custom capabilities, roles, `rejectTo` rewind targets, conditions, and `docRefs`; compare overrides against factory defaults anytime with `pf diff`.
+2. **Rules & Execution Phases (`#rules`)**: Policies covering `require_read`, `require_check`, `require_skill`, `forbid_target`, `require_approval`, `warn_only`, and `bounded_loop` with `phase` targeting and 1-click `Skill -> Doc -> Check` chains across global, workspace, and run scopes.
 3. **Slots & Skills (`slots` · `skills` · `docs`)**: Decouple concrete commands behind `slot:*` check slots and manage portable skills (exportable via `pf export-skill`) and reference docs for on-demand inline or paged delivery.
 4. **Approvals & Reuse (`proposals` · `templates`)**: New rules, external assets, and imported team configurations queue safely as proposals for human review before becoming active or shared across repositories.
 
@@ -123,7 +124,7 @@ You do not need to memorize commands—plain requests in chat drive the loop aut
 | Setup | How it works |
 | --- | --- |
 | **Auto-probed manifests** | Read-only discovery of scripts from `Node.js`, `Deno`, `Python`, `Rust`, `Go`, `Java`, `Ruby`, `PHP`, `Swift`, `Elixir`, `Dart`, `C/C++`, and `Makefile` projects |
-| **Any other language or docs repo** | Bind any build, test, lint, or custom verification command via `pf attach --verify "<cmd>"` or **`#templates` → Check Slots** in the Workbench |
+| **Any other language or docs repo** | Bind any build, test, lint, or custom verification command via `pf attach --verify "<cmd>"` or **`#workspace` → Command Slots** in the Workbench |
 | **Any MCP-capable AI host** | Standard stdio MCP (`pf init-mcp --print`) and host-neutral command hooks (`pf guard`) compatible with Claude Code, OpenCode, Codex, Cursor, Antigravity, and other MCP clients |
 
 ## CLI Reference
@@ -135,7 +136,7 @@ Everyday tasks work directly through the Workbench and chat; expand below for al
 
 | Command | Purpose |
 | --- | --- |
-| `pf ui` | Launch the local `#run` / `#builder` / `#templates` Workbench |
+| `pf ui` | Launch the local four-view (`#run` / `#rules` / `#flows` / `#workspace`) Workbench |
 | `pf attach [dir] [--workflow <id>] [--verify <cmd>] [--non-interactive]` | Attach a local directory read-only and optionally bind default workflow and check slot |
 | `pf detach [dir]` | Detach a workspace from the control plane with zero repository residue |
 | `pf init-mcp [--print]` | Print host-neutral `mcpServers` and optional `pf guard` hook snippets |

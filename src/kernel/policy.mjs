@@ -10,8 +10,9 @@ import {
   withImmediateTx,
 } from './store.mjs';
 import { applyMergePatch, validateAndSortGraph } from './graph.mjs';
+import { PROPOSAL_ACTIONS } from './rules.mjs';
 const RISK_ORDER = Object.freeze({ low: 0, standard: 1, high: 2 });
-const ALLOWED_PROPOSAL_ACTIONS = new Set(['insert_before', 'escalate_risk', 'split_run', 'waiver', 'abort_run']);
+const ALLOWED_PROPOSAL_ACTIONS = new Set(PROPOSAL_ACTIONS.filter((a) => a !== 'propose_registration'));
 const VALID_AUTHORITY_KINDS = new Set(['waiver', 'approval', 'policy_edit', 'session']);
 const VALID_INTERRUPT_KINDS = new Set([
   'waiver', 'tests_deleted', 'verifier_modified', 'split_drop_failing', 'stagnation', 'approval',
@@ -455,13 +456,15 @@ export function validateProposal(store, run, spec, proposal, registry) {
       }
     }
     const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
+    const childSnap = parseJson(run.frozen_snapshot_json, {});
+    if (isPlainObject(childSnap)) delete childSnap.sessionBindings;
     withImmediateTx(store, () => {
       const now = new Date().toISOString();
       store.db
         .prepare(
           'INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, policy_ref_oid, parent_run_id, graph_override_json, frozen_snapshot_json, scoped_paths_json, worktree_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
-        .run(newRunId, run.workspace_id, run.workflow_id, run.lane, run.isolation_mode, run.peak_risk_tier, run.peak_risk_tier, run.base_ref_oid, run.policy_ref_oid, run.run_id, run.graph_override_json || '{}', run.frozen_snapshot_json || '{}', canonicalJson(paths), run.worktree_path ?? null, now, now);
+        .run(newRunId, run.workspace_id, run.workflow_id, run.lane, run.isolation_mode, run.peak_risk_tier, run.peak_risk_tier, run.base_ref_oid, run.policy_ref_oid, run.run_id, run.graph_override_json || '{}', canonicalJson(childSnap), canonicalJson(paths), run.worktree_path ?? null, now, now);
       appendRunEvent(store, run.run_id, 'proposal_split_run', { newRunId, paths, inheritedPeakRiskTier: run.peak_risk_tier });
       appendRunEvent(store, newRunId, 'run_split_created', { parentRunId: run.run_id, paths, peakRiskTier: run.peak_risk_tier });
     });

@@ -204,13 +204,14 @@ describe('Wave 8.1b Templates, Check Slots, Import-Config & Broker Workbench DI'
       const or1 = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pf_orient', arguments: { workspacePath: repoDir, role: 'coordinator' } } });
       const runId = or1.result.structuredContent.runId;
       await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pf_run', arguments: { runId, capabilityId: 'pf.git.snapshot', role: 'coordinator' } } });
-      // Fail verify -> triggers rejectTo: 'orient' -> rewindEpoch=1 & pf.integrate.oriented invalidated in focus + causal + plan!
+      // Fail verify -> triggers rejectTo: 'orient' -> rewindEpoch=1 & pf.integrate.oriented invalidated in focus + plan!
       await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'pf_run', arguments: { runId, capabilityId: 'pf.verify.run', role: 'implementer', nodeId: 'check' } } });
 
       const focusRes = await rawHttpRequest({ port, method: 'GET', path: `/api/runs/${runId}/focus`, headers: auth });
       assert.equal(focusRes.json.steps.find((s) => s.nodeId === 'orient').status, 'pending');
-      const causalRes = await rawHttpRequest({ port, method: 'GET', path: `/api/causal?workspaceId=${ws.workspaceId}&runId=${runId}`, headers: auth });
-      assert.equal(causalRes.json.columns.actions.find((a) => a.nodeId === 'orient').status, 'pending');
+      const planRes = await rawHttpRequest({ port, method: 'GET', path: `/api/plan/${runId}`, headers: auth });
+      assert.equal(planRes.status, 200);
+      assert.ok(planRes.json.steps.some((s) => s.nodeId === 'orient'));
 
       const abortRes = await rawHttpRequest({ port, method: 'POST', path: `/api/runs/${runId}/abort`, headers: auth, body: { reason: 'done testing' } });
       assert.equal(abortRes.status, 200);

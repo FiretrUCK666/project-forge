@@ -14,6 +14,7 @@ export { assertSafeSlotCmd };
 export const RULE_KINDS = Object.freeze(['require_read', 'require_check', 'require_skill', 'forbid_target', 'require_approval', 'warn_only', 'bounded_loop']);
 export const RULE_OUTCOMES = Object.freeze(['deny', 'warn', 'require_approval']);
 export const RULE_SCOPES = Object.freeze(['global', 'workspace', 'run']);
+export const RULE_PHASES = Object.freeze(['any', 'before_edit', 'before_verify', 'before_land', 'on_stop']);
 export const ASSET_KINDS = Object.freeze(['skill', 'mcp', 'script', 'doc']);
 export const PROPOSAL_KINDS = Object.freeze(['rule', 'asset', 'team_config']);
 export const PROPOSAL_ACTIONS = Object.freeze(['insert_before', 'escalate_risk', 'split_run', 'waiver', 'propose_registration', 'abort_run']);
@@ -21,6 +22,7 @@ export const PROPOSAL_ACTIONS = Object.freeze(['insert_before', 'escalate_risk',
 const KIND_SET = new Set(RULE_KINDS);
 const OUTCOME_SET = new Set(RULE_OUTCOMES);
 const SCOPE_SET = new Set(RULE_SCOPES);
+const PHASE_SET = new Set(RULE_PHASES);
 const ASSET_SET = new Set(ASSET_KINDS);
 const PROPOSAL_SET = new Set(PROPOSAL_KINDS);
 const VERDICT_RANK = Object.freeze({ allow: 0, warn: 1, require_approval: 2, deny: 3 });
@@ -44,7 +46,7 @@ function hydrateRule(row) {
   return {
     id: row.rule_id, ruleId: row.rule_id, scope: row.scope, workspaceId: row.workspace_id ?? null, runId: row.run_id ?? null,
     kind: row.kind, title: row.title, description: row.description ?? '', target: row.target ?? '*', requirement: row.requirement ?? '',
-    outcome: row.outcome, sourceQuote: row.source_quote ?? '', enabled: Number(row.enabled) === 1, origin: row.origin ?? 'local', createdAt: row.created_at,
+    outcome: row.outcome, phase: row.phase ?? null, sourceQuote: row.source_quote ?? '', enabled: Number(row.enabled) === 1, origin: row.origin ?? 'local', createdAt: row.created_at,
   };
 }
 
@@ -75,10 +77,12 @@ export function createRule(store, input) {
   const scope = String(input.scope ?? 'workspace').trim();
   const defOut = kind === 'warn_only' ? 'warn' : (kind === 'require_approval' || kind === 'bounded_loop' ? 'require_approval' : 'deny');
   const outcome = String(input.outcome ?? defOut).trim();
+  const rawPhase = input.phase === undefined || input.phase === null || input.phase === '' ? null : String(input.phase).trim();
   const title = String(input.title ?? '').trim();
   if (!KIND_SET.has(kind)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule kind: ${kind}`);
   if (!SCOPE_SET.has(scope)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule scope: ${scope}`);
   if (!OUTCOME_SET.has(outcome)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule outcome: ${outcome}`);
+  if (rawPhase !== null && !PHASE_SET.has(rawPhase)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule phase: ${rawPhase}`);
   if (!title) throw makeErr('PF_E_INVALID_RULE', 'Rule title is required');
   const effOutcome = kind === 'forbid_target' ? 'deny' : (kind === 'warn_only' ? 'warn' : outcome);
   const ruleId = typeof input.ruleId === 'string' && input.ruleId.trim() ? input.ruleId.trim() : `rule_${crypto.randomBytes(8).toString('hex')}`;
@@ -87,8 +91,8 @@ export function createRule(store, input) {
   const runId = scope === 'run' ? (input.runId ?? null) : null;
   const target = String(input.target ?? input.matchTarget ?? '*');
   withImmediateTx(store, () => {
-    store.db.prepare('INSERT INTO rules(rule_id, scope, workspace_id, run_id, kind, title, description, target, requirement, outcome, source_quote, enabled, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(ruleId, scope, workspaceId, runId, kind, title, String(input.description ?? ''), target, String(input.requirement ?? ''), effOutcome, String(input.sourceQuote ?? ''), input.enabled === false ? 0 : 1, input.origin === 'team' ? 'team' : 'local', createdAt);
+    store.db.prepare('INSERT INTO rules(rule_id, scope, workspace_id, run_id, kind, title, description, target, requirement, outcome, phase, source_quote, enabled, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(ruleId, scope, workspaceId, runId, kind, title, String(input.description ?? ''), target, String(input.requirement ?? ''), effOutcome, rawPhase, String(input.sourceQuote ?? ''), input.enabled === false ? 0 : 1, input.origin === 'team' ? 'team' : 'local', createdAt);
   });
   return hydrateRule(normalizeRow(store.db.prepare('SELECT * FROM rules WHERE rule_id = ?').get(ruleId)));
 }
@@ -111,11 +115,13 @@ export function updateRule(store, ruleId, patch = {}) {
   if (!cur) throw makeErr('PF_E_RULE_NOT_FOUND', `Rule not found: ${ruleId}`);
   let nextOut = patch.outcome !== undefined ? String(patch.outcome) : cur.outcome;
   if (!OUTCOME_SET.has(nextOut)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule outcome: ${nextOut}`);
+  const nextPhase = patch.phase !== undefined ? (patch.phase === null || patch.phase === '' ? null : String(patch.phase).trim()) : cur.phase;
+  if (nextPhase !== null && !PHASE_SET.has(nextPhase)) throw makeErr('PF_E_INVALID_RULE', `Unsupported rule phase: ${nextPhase}`);
   if (cur.kind === 'forbid_target') nextOut = 'deny';
   const nextTarget = patch.target !== undefined ? String(patch.target) : (patch.matchTarget !== undefined ? String(patch.matchTarget) : cur.target);
   withImmediateTx(store, () => {
-    store.db.prepare('UPDATE rules SET title = ?, description = ?, target = ?, requirement = ?, outcome = ?, source_quote = ?, enabled = ? WHERE rule_id = ?')
-      .run(typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim() : cur.title, patch.description !== undefined ? String(patch.description) : cur.description, nextTarget, patch.requirement !== undefined ? String(patch.requirement) : cur.requirement, nextOut, patch.sourceQuote !== undefined ? String(patch.sourceQuote) : cur.sourceQuote, patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : (cur.enabled ? 1 : 0), ruleId);
+    store.db.prepare('UPDATE rules SET title = ?, description = ?, target = ?, requirement = ?, outcome = ?, phase = ?, source_quote = ?, enabled = ? WHERE rule_id = ?')
+      .run(typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim() : cur.title, patch.description !== undefined ? String(patch.description) : cur.description, nextTarget, patch.requirement !== undefined ? String(patch.requirement) : cur.requirement, nextOut, nextPhase, patch.sourceQuote !== undefined ? String(patch.sourceQuote) : cur.sourceQuote, patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : (cur.enabled ? 1 : 0), ruleId);
   });
   return getRule(store, ruleId);
 }
@@ -124,9 +130,13 @@ export const deleteRule = (store, ruleId) => withImmediateTx(store, () => Number
 
 // Monotonic safety union: Global U Approved-Team-Shared U Workspace-Local U Run.
 export function resolveEffectiveRules(store, { workspaceId = null, runId = null, frozenSnapshot = null } = {}) {
-  const pool = frozenSnapshot != null && Array.isArray(frozenSnapshot.rules)
+  const basePool = frozenSnapshot != null && Array.isArray(frozenSnapshot.rules)
     ? frozenSnapshot.rules.filter((r) => r && r.enabled !== false)
     : (store?.db ? listRules(store, { workspaceId, runId, enabledOnly: true }) : []);
+  const derivedPool = Array.isArray(frozenSnapshot?.derivedRules)
+    ? frozenSnapshot.derivedRules.filter((r) => r && r.enabled !== false)
+    : [];
+  const pool = [...basePool, ...derivedPool];
   const rankOf = (r) => (r.scope === 'global' ? SCOPE_RANK.global : r.scope === 'workspace' && r.origin === 'team' ? SCOPE_RANK.team : r.scope === 'workspace' ? SCOPE_RANK.workspace : SCOPE_RANK.run);
   const byKey = new Map();
   for (const r of [...pool].sort((a, b) => rankOf(a) - rankOf(b))) {
@@ -291,11 +301,28 @@ function parseIntThreshold(raw, fallback) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+function defaultPhaseForRuleKind(kind) {
+  if (kind === 'require_read' || kind === 'require_skill') return 'before_edit';
+  if (kind === 'require_check') return 'before_land';
+  return 'any';
+}
+
+function ruleMatchesPhase(rule, callerPhase) {
+  if (!callerPhase) return true;
+  const eff = rule.phase || defaultPhaseForRuleKind(rule.kind);
+  if (eff === 'any') return true;
+  if (callerPhase === 'on_stop') return eff === 'on_stop' || eff === 'before_land';
+  return eff === callerPhase;
+}
+
 function hasReadEvidence(facts, reqDoc) {
-  const clean = toPosix(reqDoc).trim();
+  const rawReq = String(reqDoc ?? '').trim();
+  const fullRequired = rawReq.endsWith('#full');
+  const clean = toPosix(fullRequired ? rawReq.slice(0, -5) : rawReq).trim();
   if (!clean) return true;
   return facts.some((f) => {
     if (!f || f.verdict !== 'verified') return false;
+    if (fullRequired && f.payload?.fullRead !== true) return false;
     const raw = typeof f.type === 'string' && f.type.startsWith('doc.read:') ? (f.subject || f.type.slice(9).split('@')[0])
       : (f.type === 'observed:read' && typeof f.subject === 'string' ? (f.subject.startsWith('read:') ? f.subject.slice(5).split('@')[0] : f.subject) : '');
     const doc = toPosix(raw);
@@ -333,41 +360,71 @@ export function computeWorkflowGuarantee(spec) {
   return { weakestKind, byNode };
 }
 
-function hasCheckEvidence(facts, reqCheck) {
-  const clean = String(reqCheck ?? '').trim();
-  if (!clean) return true;
-  const okCheck = (f) => {
-    if (!f || f.verdict !== 'verified') return false;
-    let proof = isPlainObj(f.proof) ? f.proof : null;
-    if (!proof && typeof f.proof_json === 'string') {
-      try { proof = JSON.parse(f.proof_json); } catch { proof = null; }
-    }
-    return Boolean(proof && CHECK_PRODUCERS.has(proof.kind));
-  };
+function checkFactMatchesReq(f, clean) {
   if (clean.startsWith('slot:')) {
     const slotName = clean.slice(5).trim();
-    return facts.some((f) => okCheck(f) && (f.payload?.slot ? f.payload.slot === slotName : slotName === 'test' && (f.type === 'pf.verify.code_ok' || f.type === 'pf.verify.run')));
+    return Boolean(f.payload?.slot ? f.payload.slot === slotName : slotName === 'test' && (f.type === 'pf.verify.code_ok' || f.type === 'pf.verify.run'));
   }
-  return facts.some((f) => okCheck(f) && (f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean));
+  return f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean;
+}
+
+function isFreshCheckFact(f, clean, currentEpoch, lastHostWriteAt, lastCheckAt) {
+  if (currentEpoch && f.proof?.kind !== 'human-signed') {
+    if (currentEpoch.lane && f.epoch?.lane && f.epoch.lane !== currentEpoch.lane) return false;
+    if (currentEpoch.policyDigest && f.epoch?.policyDigest && f.epoch.policyDigest !== currentEpoch.policyDigest) return false;
+    if (currentEpoch.baseRefOid && f.epoch?.baseRefOid && f.epoch.baseRefOid !== currentEpoch.baseRefOid) return false;
+    if (Number(f.epoch?.rewindEpoch ?? 0) < Number(currentEpoch.rewindEpoch ?? 0)) return false;
+    if (isPlainObj(currentEpoch.scopeDigests) && Object.keys(currentEpoch.scopeDigests).length > 0) {
+      if (!isPlainObj(f.epoch?.scopeDigests) || canonicalJson(f.epoch.scopeDigests) !== canonicalJson(currentEpoch.scopeDigests)) return false;
+    }
+  }
+  if (lastHostWriteAt) {
+    const writeTs = Date.parse(String(lastHostWriteAt)) || 0;
+    const factTs = Date.parse(String(f.createdAt || f.created_at || '')) || 0;
+    const stampedTs = Math.max(Date.parse(String(lastCheckAt?.[clean] || '')) || 0, Date.parse(String(lastCheckAt?.[f.type] || '')) || 0);
+    if (writeTs > 0 && Math.max(factTs, stampedTs) < writeTs) return false;
+  }
+  return true;
+}
+
+function evalCheckEvidence(facts, reqCheck, currentEpoch = null, lastHostWriteAt = null, lastCheckAt = null) {
+  const clean = String(reqCheck ?? '').trim();
+  if (!clean) return { ok: true, stale: false };
+  let hadPriorCheck = false;
+  for (const f of facts) {
+    if (!f || f.verdict !== 'verified') continue;
+    let proof = isPlainObj(f.proof) ? f.proof : null;
+    if (!proof && typeof f.proof_json === 'string') { try { proof = JSON.parse(f.proof_json); } catch { proof = null; } }
+    if (!proof || !CHECK_PRODUCERS.has(proof.kind)) continue;
+    if (!checkFactMatchesReq(f, clean)) continue;
+    hadPriorCheck = true;
+    if (isFreshCheckFact(f, clean, currentEpoch, lastHostWriteAt, lastCheckAt)) return { ok: true, stale: false };
+  }
+  return { ok: false, stale: hadPriorCheck };
 }
 
 function hasSkillEvidence(facts, activeSkills, reqSkill) {
-  const raw = String(reqSkill ?? '').trim();
+  const rawIn = String(reqSkill ?? '').trim();
+  const fullRequired = rawIn.endsWith('#full');
+  const raw = (fullRequired ? rawIn.slice(0, -5) : rawIn).trim();
   if (!raw) return true;
   const at = raw.indexOf('@');
   const reqId = (at === -1 ? raw : raw.slice(0, at)).trim();
   const reqSha = at === -1 ? '' : raw.slice(at + 1).trim().toLowerCase();
   const matchSha = (sha) => Boolean(sha) && (sha === reqSha || (reqSha.length >= 8 && sha.startsWith(reqSha)));
-  for (const s of Array.isArray(activeSkills) ? activeSkills : []) {
-    const sv = String(s ?? '').trim();
-    if (!sv) continue;
-    const sat = sv.indexOf('@');
-    const sId = (sat === -1 ? sv : sv.slice(0, sat)).trim();
-    const sSha = sat === -1 ? '' : sv.slice(sat + 1).trim().toLowerCase();
-    if (reqSha ? (reqId ? sId === reqId : true) && matchSha(sSha) : sId === reqId) return true;
+  if (!fullRequired) {
+    for (const s of Array.isArray(activeSkills) ? activeSkills : []) {
+      const sv = String(s ?? '').trim();
+      if (!sv) continue;
+      const sat = sv.indexOf('@');
+      const sId = (sat === -1 ? sv : sv.slice(0, sat)).trim();
+      const sSha = sat === -1 ? '' : sv.slice(sat + 1).trim().toLowerCase();
+      if (reqSha ? (reqId ? sId === reqId : true) && matchSha(sSha) : sId === reqId) return true;
+    }
   }
   return facts.some((f) => {
     if (!f || f.verdict !== 'verified' || typeof f.type !== 'string' || !f.type.startsWith('skill.loaded:')) return false;
+    if (fullRequired && f.payload?.fullRead !== true) return false;
     const rest = f.type.slice(13);
     const fat = rest.indexOf('@');
     const fId = (fat === -1 ? rest : rest.slice(0, fat)).trim() || String(f.subject || f.payload?.skillId || '').trim();
@@ -377,10 +434,12 @@ function hasSkillEvidence(facts, activeSkills, reqSkill) {
   });
 }
 
-export function evaluateRules({ store = null, workspaceId = null, runId = null, action = 'edit', targetPaths = [], facts = [], changedFilesCount = 0, retryCount = 0, activeSkills = [], enforcementGrade = 'mcp_advisory', frozenSnapshot = null } = {}) {
+export function evaluateRules({ store = null, workspaceId = null, runId = null, action = 'edit', targetPaths = [], facts = [], changedFilesCount = 0, retryCount = 0, activeSkills = [], enforcementGrade = 'mcp_advisory', frozenSnapshot = null, phase = null, currentEpoch = null, lastHostWriteAt = null, lastCheckAt = null } = {}) {
   const rules = resolveEffectiveRules(store, { workspaceId, runId, frozenSnapshot });
   const paths = Array.isArray(targetPaths) ? targetPaths.filter(Boolean).map(toPosix) : [];
   const factList = Array.isArray(facts) ? facts : [];
+  const effLastWrite = lastHostWriteAt ?? frozenSnapshot?.lastHostWriteAt ?? null;
+  const effLastCheck = lastCheckAt ?? frozenSnapshot?.lastCheckAt ?? null;
 
   let verdict = 'allow';
   const raise = (v) => { if ((VERDICT_RANK[v] ?? 0) > (VERDICT_RANK[verdict] ?? 0)) verdict = v; };
@@ -389,6 +448,7 @@ export function evaluateRules({ store = null, workspaceId = null, runId = null, 
   const matchesAny = (pat) => matchesTargetPattern(action, pat) || paths.some((p) => matchesTargetPattern(p, pat)) || (paths.length === 0 && (pat === '*' || pat === '**/*'));
 
   for (const r of rules) {
+    if (!ruleMatchesPhase(r, phase)) continue;
     let fired = false;
     let outcome = r.outcome;
     let message = '未命中或已满足';
@@ -398,9 +458,13 @@ export function evaluateRules({ store = null, workspaceId = null, runId = null, 
     } else if (r.kind === 'require_read' && hit && !hasReadEvidence(factList, r.requirement)) {
       fired = true; message = `尚未阅读必读文档「${r.requirement}」`;
       missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, actionHint: `先阅读 ${r.requirement} 并取得 doc.read 凭证` });
-    } else if (r.kind === 'require_check' && hit && !hasCheckEvidence(factList, r.requirement)) {
-      fired = true; message = `尚未通过必跑检查「${r.requirement}」`;
-      missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, actionHint: `执行已登记检查 ${r.requirement}` });
+    } else if (r.kind === 'require_check' && hit) {
+      const chk = evalCheckEvidence(factList, r.requirement, currentEpoch, effLastWrite, effLastCheck);
+      if (!chk.ok) {
+        fired = true;
+        message = chk.stale ? `代码修改后检查「${r.requirement}」已过期，需重跑` : `尚未通过必跑检查「${r.requirement}」`;
+        missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, stale: chk.stale, actionHint: `${chk.stale ? '代码改动后重跑' : '执行'}已登记检查 ${r.requirement}` });
+      }
     } else if (r.kind === 'require_skill' && hit && (r.requirement || r.args?.skillId || r.skillId) && !hasSkillEvidence(factList, activeSkills, r.requirement || r.args?.skillId || r.skillId)) {
       const reqSkill = r.requirement || r.args?.skillId || r.skillId;
       fired = true; message = `尚未激活所需技能「${reqSkill}」`;
@@ -455,7 +519,7 @@ export function exportWorkspaceConfig(store, rootRealpath, opts = {}) {
   }
   const out = {
     schemaVersion: 1, exportedAt: new Date().toISOString(), workspace,
-    rules: rules.map((r) => ({ kind: r.kind, title: r.title, description: r.description, target: r.target, requirement: r.requirement, outcome: r.outcome, sourceQuote: r.sourceQuote, enabled: r.enabled })),
+    rules: rules.map((r) => ({ kind: r.kind, title: r.title, description: r.description, target: r.target, requirement: r.requirement, outcome: r.outcome, ...(r.phase ? { phase: r.phase } : {}), sourceQuote: r.sourceQuote, enabled: r.enabled })),
     assets: assets.map((a) => ({ kind: a.kind, title: a.title, description: a.description, target: a.target, metadata: a.metadata })),
   };
   if (workflow) out.workflow = workflow;

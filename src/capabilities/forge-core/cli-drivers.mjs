@@ -2,7 +2,7 @@ import { buildWorkpadMarker, embedWorkpadMarker, execCli, sleepMs } from './tran
 const MERGE_RETRY_DELAYS = [1500, 3000];
 const itemNum = (ref) => (typeof ref === 'object' && ref !== null ? String(ref.number ?? ref.id ?? '') : String(ref ?? ''));
 
-function parseJson(text, ctx) {
+function parseCliJson(text, ctx) {
   try { return JSON.parse(text); } catch { throw new Error(`${ctx}: expected JSON output`); }
 }
 
@@ -22,7 +22,7 @@ async function runCliJson(execFn, bin, args, opts, ctx) {
     err.code = 'PF_E_FORGE_CLI';
     throw err;
   }
-  return res.stdout.trim() ? parseJson(res.stdout, `${bin} ${ctx}`) : null;
+  return res.stdout.trim() ? parseCliJson(res.stdout, `${bin} ${ctx}`) : null;
 }
 
 async function runMergeRetry(execFn, bin, args, opts, retryDelaysMs) {

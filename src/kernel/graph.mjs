@@ -8,11 +8,16 @@ import { applyMergePatch, assertSafeKeys, evaluatePredicate, makeMergePatch } fr
 import { createSubgraphExecutor, MAX_SUBGRAPH_DEPTH } from './subgraph.mjs';
 
 export { applyMergePatch, evaluatePredicate, makeMergePatch, MAX_SUBGRAPH_DEPTH };
-export const NODE_SCHEMA_FIELDS = Object.freeze([
-  'kind', 'title', 'capabilityId', 'order', 'role', 'sandboxMode', 'dependsOn', 'emits',
-  'rejectTo', 'maxRetries', 'input', 'skillId', 'docRefs', 'when', 'outputs', 'onFail',
-  'writableGlobs', 'requiredFacts', 'requireDistinctSession',
+export const NODE_FIELD_SCHEMA = Object.freeze([
+  ['kind', 'select', 'primary', 'atomic'], ['title', 'string', 'primary', ''], ['capabilityId', 'select', 'primary', ''],
+  ['order', 'number', 'advanced', 50], ['role', 'select', 'primary', 'implementer'], ['sandboxMode', 'select', 'primary', 'read-only'],
+  ['dependsOn', 'csv', 'advanced', []], ['emits', 'csv', 'advanced', []], ['rejectTo', 'select', 'primary', ''],
+  ['maxRetries', 'number', 'advanced', 3], ['input', 'json', 'primary', {}], ['skillId', 'string', 'advanced', ''],
+  ['docRefs', 'csv', 'advanced', []], ['when', 'json', 'advanced', null], ['outputs', 'json', 'advanced', null],
+  ['onFail', 'json', 'advanced', null], ['writableGlobs', 'csv', 'advanced', null], ['requiredFacts', 'json', 'advanced', []],
+  ['requireDistinctSession', 'boolean', 'advanced', false],
 ]);
+export const NODE_SCHEMA_FIELDS = Object.freeze(NODE_FIELD_SCHEMA.map((f) => f[0]));
 const MAX_DEAD_ENDS = 20;
 
 export function validateAndSortGraph(spec) {

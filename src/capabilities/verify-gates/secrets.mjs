@@ -1,18 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeError, toPosix as normalizePosixPath } from '../../kernel/primitives.mjs';
+import { isPathInside, makeError, toPosix as normalizePosixPath } from '../../kernel/primitives.mjs';
 
 export const SECRET_PREFIXES = Object.freeze(['-----BEGIN ', 'AKIA', 'ghp_', 'github_pat_', 'sk-']);
 export const ALLOWED_ENV_TEMPLATES = Object.freeze(['.env.example', '.env.sample', '.env.template']);
 export const FORBIDDEN_SECRET_EXTENSIONS = Object.freeze(['.pem', '.key', '.p12', '.pfx']);
 export const FORBIDDEN_SECRET_BASENAMES = Object.freeze(['id_rsa', 'id_ed25519']);
 export const MAX_SECRET_SCAN_BYTES = 8 * 1024 * 1024;
-
-function isPathContained(realRoot, targetPath) {
-  const rel = path.relative(realRoot, targetPath);
-  if (rel === '' || rel === '.') return true;
-  return !(rel === '..' || rel.startsWith(`..${path.sep}`) || rel.startsWith('../') || path.isAbsolute(rel));
-}
 
 export function isForbiddenSecretFilename(filePath) {
   const normalized = normalizePosixPath(filePath);
@@ -74,12 +68,12 @@ export function scanFilesFromDisk(rootDir, relPaths, opts = {}) {
     if (typeof rawRel !== 'string' || rawRel.length === 0) continue;
     if (rawRel.includes('\0')) throw makeError('PF_E_PATH_TRAVERSAL', 'Null byte in path is forbidden');
     const fullPath = path.resolve(realRoot, rawRel);
-    if (!isPathContained(realRoot, fullPath)) throw makeError('PF_E_PATH_TRAVERSAL', `Path escapes workspace root: ${rawRel}`);
+    if (!isPathInside(realRoot, fullPath)) throw makeError('PF_E_PATH_TRAVERSAL', `Path escapes workspace root: ${rawRel}`);
     let stat = null; try { stat = fs.lstatSync(fullPath); } catch { stat = null; }
     if (stat) {
       let canonicalTarget = null;
       try { canonicalTarget = fs.realpathSync(fullPath); } catch { if (stat.isSymbolicLink()) try { canonicalTarget = path.resolve(path.dirname(fullPath), fs.readlinkSync(fullPath)); } catch { canonicalTarget = null; } }
-      if (canonicalTarget && !isPathContained(realRoot, canonicalTarget)) throw makeError('PF_E_PATH_TRAVERSAL', `Canonical path escapes workspace root: ${rawRel}`);
+      if (canonicalTarget && !isPathInside(realRoot, canonicalTarget)) throw makeError('PF_E_PATH_TRAVERSAL', `Canonical path escapes workspace root: ${rawRel}`);
     }
     const relPath = normalizePosixPath(path.relative(realRoot, fullPath));
     // Block forbidden filenames before reading file bodies so private keys/.env contents are never read.

@@ -3,44 +3,16 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { applyMergePatch } from './graph.mjs';
 import { isPlainObj, readJsonSafe, sha256Hex } from './primitives.mjs';
 
-export function defaultSpecForLane(lane) {
-  if (lane === 'integrate') {
-    return {
-      id: 'integrate-feature',
-      version: '1.0.0',
-      lane: 'integrate',
-      nodes: {
-        orient_integrate: { capabilityId: 'pf.orient', order: 10, sandboxMode: 'read-only', emits: ['orient.done'] },
-        edit_impl: { capabilityId: 'pf.edit', dependsOn: ['orient_integrate'], order: 20, sandboxMode: 'sandbox-write', writableGlobs: ['**/*'], emits: ['impl.completed'] },
-        hygiene_and_secret_gate: { capabilityId: 'verify.hygiene', dependsOn: ['edit_impl'], order: 30, sandboxMode: 'read-only', emits: ['hygiene.passed'] },
-        verify_code: { capabilityId: 'verify.code', dependsOn: ['hygiene_and_secret_gate'], order: 40, sandboxMode: 'read-only', emits: ['verify.passed'] },
-        land_integrate: { capabilityId: 'git.land', dependsOn: ['verify_code'], order: 50, sandboxMode: 'external-oneway', emits: ['land.completed'] },
-      },
-      invariants: [
-        { id: 'inv_hygiene', factType: 'hygiene.passed', capabilityId: 'verify.hygiene', waivable: false },
-        { id: 'inv_verify', factType: 'verify.passed', capabilityId: 'verify.code', waivable: false },
-      ],
-    };
-  }
-  return {
-    id: 'draft-quick',
-    version: '1.0.0',
-    lane: 'draft',
-    nodes: {
-      orient_draft: { capabilityId: 'pf.orient', order: 10, sandboxMode: 'read-only', emits: ['orient.done'] },
-      edit_draft: { capabilityId: 'pf.edit', dependsOn: ['orient_draft'], order: 20, sandboxMode: 'sandbox-write', writableGlobs: ['**/*'], emits: ['draft.edited'] },
-      secret_and_push_guard: { capabilityId: 'verify.secrets', dependsOn: ['edit_draft'], order: 30, sandboxMode: 'read-only', emits: ['secrets.clean'] },
-    },
-    invariants: [{ id: 'inv_secrets', factType: 'secrets.clean', capabilityId: 'verify.secrets', waivable: false }],
-  };
-}
+const DEFAULT_DEFAULTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'defaults');
 
 export function resolveFactoryWorkflowPath(defaultsDir, workflowId) {
-  if (!defaultsDir || !workflowId) return null;
-  for (const p of [path.join(defaultsDir, 'workflows', `${workflowId}.json`), path.join(defaultsDir, `${workflowId}.json`)]) {
+  const effDir = defaultsDir || DEFAULT_DEFAULTS_DIR;
+  if (!effDir || !workflowId) return null;
+  for (const p of [path.join(effDir, 'workflows', `${workflowId}.json`), path.join(effDir, `${workflowId}.json`)]) {
     if (fs.existsSync(p)) return p;
   }
   return null;
@@ -71,9 +43,10 @@ export function listWorkflowSpecs({ pfHome, defaultsDir } = {}) {
       });
     }
   };
-  if (defaultsDir) {
-    scanDir(defaultsDir, 'factory');
-    scanDir(path.join(defaultsDir, 'workflows'), 'factory');
+  const effDir = defaultsDir || DEFAULT_DEFAULTS_DIR;
+  if (effDir) {
+    scanDir(effDir, 'factory');
+    scanDir(path.join(effDir, 'workflows'), 'factory');
   }
   if (pfHome) scanDir(path.join(pfHome, 'workflows'), 'user');
   return [...entries.values()].map((item) => {
@@ -100,7 +73,7 @@ export function loadWorkflowSpec({ pfHome, defaultsDir, workflowId, lane = 'draf
       if (baseSpec) break;
     }
   }
-  if (!baseSpec) baseSpec = defaultSpecForLane(lane);
+  if (!baseSpec) baseSpec = readJsonSafe(resolveFactoryWorkflowPath(DEFAULT_DEFAULTS_DIR, lane === 'integrate' ? 'integrate-feature' : 'draft-quick'), null);
   if (pfHome) {
     const patch = readJsonSafe(path.join(pfHome, 'overrides', `${wfId}.patch.json`), null);
     if (patch) baseSpec = applyMergePatch(baseSpec, patch);

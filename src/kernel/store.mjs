@@ -160,6 +160,7 @@ CREATE TABLE IF NOT EXISTS rules (
   target TEXT NOT NULL DEFAULT '*',
   requirement TEXT NOT NULL DEFAULT '',
   outcome TEXT NOT NULL DEFAULT 'deny' CHECK (outcome IN ('deny', 'warn', 'require_approval')),
+  phase TEXT DEFAULT NULL CHECK (phase IS NULL OR phase IN ('any', 'before_edit', 'before_verify', 'before_land', 'on_stop')),
   source_quote TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   origin TEXT NOT NULL DEFAULT 'local',
@@ -291,6 +292,8 @@ function migrateStoreSchema(db) {
   if (!cols.has('scoped_paths_json')) db.exec("ALTER TABLE runs ADD COLUMN scoped_paths_json TEXT NOT NULL DEFAULT '[]'");
   if (!cols.has('worktree_path')) db.exec('ALTER TABLE runs ADD COLUMN worktree_path TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_runs_workspace_session ON runs(workspace_id, session_key, status)');
+  const rCols = new Set(db.prepare('PRAGMA table_info(rules)').all().map((r) => String(r.name)));
+  if (!rCols.has('phase')) db.exec('ALTER TABLE rules ADD COLUMN phase TEXT DEFAULT NULL');
 }
 
 export async function openStore(pfHome) {
@@ -412,39 +415,6 @@ export function verifyRunEventChain(store, runId) {
   return { ok: true };
 }
 
-export function recordSignal(store, workspaceId, signalKey, category, runId, payload = {}) {
-  return withImmediateTx(store, () => {
-    const now = new Date().toISOString();
-    const payloadJson = canonicalJson(payload ?? {});
-    const existing = normalizeRow(
-      store.db
-        .prepare('SELECT count, promoted_at FROM signals WHERE signal_key = ?')
-        .get(signalKey)
-    );
-    if (existing && Object.hasOwn(existing, 'count')) {
-      const nextCount = Number(existing.count) + 1;
-      store.db
-        .prepare(
-          'UPDATE signals SET count = ?, category = ?, last_run_id = ?, payload_json = ?, updated_at = ? WHERE signal_key = ?'
-        )
-        .run(nextCount, category, runId ?? null, payloadJson, now, signalKey);
-      return {
-        count: nextCount,
-        shouldPromote: nextCount >= 2 && existing.promoted_at === null,
-      };
-    }
-    store.db
-      .prepare(
-        'INSERT INTO signals(signal_key, workspace_id, category, count, last_run_id, promoted_at, payload_json, updated_at) VALUES (?, ?, ?, 1, ?, NULL, ?, ?)'
-      )
-      .run(signalKey, workspaceId, category, runId ?? null, payloadJson, now);
-    return {
-      count: 1,
-      shouldPromote: false,
-    };
-  });
-}
-
 export function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
@@ -453,38 +423,13 @@ export function writeJsonAtomic(filePath, data) {
 }
 
 export function syncAttachedRootsIndex(store) {
-  const rows = store.db
-    .prepare(
-      `SELECT r.root_id, r.workspace_id, r.root_realpath, r.git_common_dir_realpath, r.is_git_repo,
-              r.protected_branches_json, w.name, w.mode, w.maturity_level, w.default_lane
-       FROM workspace_roots r
-       JOIN workspaces w ON w.workspace_id = r.workspace_id
-       ORDER BY r.root_realpath ASC`
-    )
-    .all();
-
+  const rows = store.db.prepare(`SELECT r.root_id, r.workspace_id, r.root_realpath, r.git_common_dir_realpath, r.is_git_repo, r.protected_branches_json, w.name, w.mode, w.maturity_level, w.default_lane FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC`).all();
   const roots = rows.map((raw) => {
     const r = normalizeRow(raw);
-    return {
-      rootId: r.root_id,
-      workspaceId: r.workspace_id,
-      rootRealpath: r.root_realpath,
-      gitCommonDirRealpath: r.git_common_dir_realpath,
-      isGitRepo: Number(r.is_git_repo) === 1,
-      protectedBranches: JSON.parse(r.protected_branches_json || '["main","master"]'),
-      name: r.name,
-      mode: r.mode,
-      maturityLevel: Number(r.maturity_level),
-      defaultLane: r.default_lane,
-    };
+    return { rootId: r.root_id, workspaceId: r.workspace_id, rootRealpath: r.root_realpath, gitCommonDirRealpath: r.git_common_dir_realpath, isGitRepo: Number(r.is_git_repo) === 1, protectedBranches: JSON.parse(r.protected_branches_json || '["main","master"]'), name: r.name, mode: r.mode, maturityLevel: Number(r.maturity_level), defaultLane: r.default_lane };
   });
-
   const indexPath = path.join(store.pfHome, 'attached-roots.json');
-  writeJsonAtomic(indexPath, {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    roots,
-  });
+  writeJsonAtomic(indexPath, { version: 1, updatedAt: new Date().toISOString(), roots });
   return indexPath;
 }
 
@@ -494,9 +439,7 @@ export function computePolicyDigest({ mode, defaultLane, protectedBranches = ['m
 }
 
 export function getWorkspaceProtectedBranches(store, workspaceId) {
-  const row = normalizeRow(
-    store.db.prepare('SELECT protected_branches_json FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(workspaceId)
-  );
+  const row = normalizeRow(store.db.prepare('SELECT protected_branches_json FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(workspaceId));
   const parsed = parseJson(row?.protected_branches_json, null);
   return Array.isArray(parsed) && parsed.length > 0 ? parsed : ['main', 'master'];
 }
@@ -505,21 +448,15 @@ export function updateWorkspaceConfig(store, workspaceId, patchFnOrObj) {
   return withImmediateTx(store, () => {
     const ws = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(workspaceId));
     if (!ws) return null;
-    const rawCfg = parseJson(ws.config_json, {});
-    const baseCfg = isPlainObj(rawCfg) ? { ...rawCfg } : {};
-    const patchRes = typeof patchFnOrObj === 'function'
-      ? patchFnOrObj({ ws, config: baseCfg })
-      : (patchFnOrObj || {});
+    const rawCfg = parseJson(ws.config_json, {}), baseCfg = isPlainObj(rawCfg) ? { ...rawCfg } : {};
+    const patchRes = typeof patchFnOrObj === 'function' ? patchFnOrObj({ ws, config: baseCfg }) : (patchFnOrObj || {});
     const nextCfg = isPlainObj(patchRes?.config) ? patchRes.config : baseCfg;
     const nextMode = patchRes?.mode === 'team' || patchRes?.mode === 'solo' ? patchRes.mode : ws.mode;
     const nextLane = patchRes?.defaultLane === 'integrate' || patchRes?.defaultLane === 'draft' ? patchRes.defaultLane : ws.default_lane;
-    const protectedBranches = Array.isArray(patchRes?.protectedBranches) && patchRes.protectedBranches.length > 0
-      ? patchRes.protectedBranches
-      : getWorkspaceProtectedBranches(store, workspaceId);
+    const protectedBranches = Array.isArray(patchRes?.protectedBranches) && patchRes.protectedBranches.length > 0 ? patchRes.protectedBranches : getWorkspaceProtectedBranches(store, workspaceId);
     const policyDigest = computePolicyDigest({ mode: nextMode, defaultLane: nextLane, protectedBranches, config: nextCfg });
     const now = new Date().toISOString();
-    store.db.prepare('UPDATE workspaces SET mode = ?, default_lane = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?')
-      .run(nextMode, nextLane, canonicalJson(nextCfg), policyDigest, now, workspaceId);
+    store.db.prepare('UPDATE workspaces SET mode = ?, default_lane = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?').run(nextMode, nextLane, canonicalJson(nextCfg), policyDigest, now, workspaceId);
     return { workspaceId, mode: nextMode, defaultLane: nextLane, config: nextCfg, policyDigest };
   });
 }
@@ -527,53 +464,25 @@ export function updateWorkspaceConfig(store, workspaceId, patchFnOrObj) {
 export function attachWorkspaceRoot(store, params) {
   const rootRealpath = String(params?.rootRealpath || '');
   if (!rootRealpath) throw new Error('rootRealpath is required');
-  const name = String(params.name || path.basename(rootRealpath) || 'workspace');
-  const gitCommonDir = params.gitCommonDirRealpath || null;
-  const isGitRepo = params.isGitRepo ? 1 : 0;
-  const mode = params.mode === 'team' ? 'team' : 'solo';
-  const defaultLane = params.defaultLane === 'integrate' ? 'integrate' : 'draft';
+  const name = String(params.name || path.basename(rootRealpath) || 'workspace'), gitCommonDir = params.gitCommonDirRealpath || null;
+  const isGitRepo = params.isGitRepo ? 1 : 0, mode = params.mode === 'team' ? 'team' : 'solo', defaultLane = params.defaultLane === 'integrate' ? 'integrate' : 'draft';
   const config = params.config && typeof params.config === 'object' ? params.config : {};
-  const protectedBranches = Array.isArray(params.protectedBranches) && params.protectedBranches.length > 0
-    ? params.protectedBranches
-    : ['main', 'master'];
-
+  const protectedBranches = Array.isArray(params.protectedBranches) && params.protectedBranches.length > 0 ? params.protectedBranches : ['main', 'master'];
   return withImmediateTx(store, () => {
-    const existingRoot = normalizeRow(
-      store.db.prepare('SELECT root_id, workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath)
-    );
-    const now = new Date().toISOString();
-    const policyDigest = computePolicyDigest({ mode, defaultLane, protectedBranches, config });
-
+    const existingRoot = normalizeRow(store.db.prepare('SELECT root_id, workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath));
+    const now = new Date().toISOString(), policyDigest = computePolicyDigest({ mode, defaultLane, protectedBranches, config });
     if (existingRoot) {
-      store.db
-        .prepare('UPDATE workspaces SET name = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?')
-        .run(name, canonicalJson(config), policyDigest, now, existingRoot.workspace_id);
-      store.db
-        .prepare('UPDATE workspace_roots SET git_common_dir_realpath = ?, is_git_repo = ? WHERE root_id = ?')
-        .run(gitCommonDir, isGitRepo, existingRoot.root_id);
+      store.db.prepare('UPDATE workspaces SET name = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?').run(name, canonicalJson(config), policyDigest, now, existingRoot.workspace_id);
+      store.db.prepare('UPDATE workspace_roots SET git_common_dir_realpath = ?, is_git_repo = ? WHERE root_id = ?').run(gitCommonDir, isGitRepo, existingRoot.root_id);
       syncAttachedRootsIndex(store);
       return { workspaceId: existingRoot.workspace_id, rootId: existingRoot.root_id, rootRealpath, attached: true, existing: true };
     }
-
-    const workspaceId = typeof params.workspaceId === 'string' && params.workspaceId.trim().length > 0
-      ? params.workspaceId.trim()
-      : `ws_${sha256Hex(gitCommonDir || rootRealpath).slice(0, 16)}`;
+    const workspaceId = typeof params.workspaceId === 'string' && params.workspaceId.trim().length > 0 ? params.workspaceId.trim() : `ws_${sha256Hex(gitCommonDir || rootRealpath).slice(0, 16)}`;
     const rootId = `rt_${sha256Hex(rootRealpath).slice(0, 16)}`;
-    const existingWs = normalizeRow(
-      store.db.prepare('SELECT workspace_id FROM workspaces WHERE workspace_id = ?').get(workspaceId)
-    );
-    if (!existingWs) {
-      store.db
-        .prepare(
-          'INSERT INTO workspaces(workspace_id, name, mode, maturity_level, default_lane, policy_ref_oid, policy_digest, config_json, created_at, updated_at) VALUES (?, ?, ?, 1, ?, NULL, ?, ?, ?, ?)'
-        )
-        .run(workspaceId, name, mode, defaultLane, policyDigest, canonicalJson(config), now, now);
+    if (!normalizeRow(store.db.prepare('SELECT workspace_id FROM workspaces WHERE workspace_id = ?').get(workspaceId))) {
+      store.db.prepare('INSERT INTO workspaces(workspace_id, name, mode, maturity_level, default_lane, policy_ref_oid, policy_digest, config_json, created_at, updated_at) VALUES (?, ?, ?, 1, ?, NULL, ?, ?, ?, ?)').run(workspaceId, name, mode, defaultLane, policyDigest, canonicalJson(config), now, now);
     }
-    store.db
-      .prepare(
-        'INSERT INTO workspace_roots(root_id, workspace_id, root_realpath, git_common_dir_realpath, is_git_repo, protected_branches_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      )
-      .run(rootId, workspaceId, rootRealpath, gitCommonDir, isGitRepo, canonicalJson(protectedBranches), now);
+    store.db.prepare('INSERT INTO workspace_roots(root_id, workspace_id, root_realpath, git_common_dir_realpath, is_git_repo, protected_branches_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(rootId, workspaceId, rootRealpath, gitCommonDir, isGitRepo, canonicalJson(protectedBranches), now);
     syncAttachedRootsIndex(store);
     return { workspaceId, rootId, rootRealpath, attached: true, existing: false };
   });
@@ -582,54 +491,25 @@ export function attachWorkspaceRoot(store, params) {
 export function detachWorkspaceRoot(store, rootRealpath) {
   const target = String(rootRealpath || '');
   const result = withImmediateTx(store, () => {
-    const rootRow = normalizeRow(
-      store.db.prepare('SELECT root_id, workspace_id FROM workspace_roots WHERE root_realpath = ?').get(target)
-    );
+    const rootRow = normalizeRow(store.db.prepare('SELECT root_id, workspace_id FROM workspace_roots WHERE root_realpath = ?').get(target));
     if (!rootRow) return { detached: false, reason: 'Workspace root not attached' };
     store.db.prepare('DELETE FROM workspace_roots WHERE root_id = ?').run(rootRow.root_id);
-    const remaining = normalizeRow(
-      store.db.prepare('SELECT COUNT(*) AS cnt FROM workspace_roots WHERE workspace_id = ?').get(rootRow.workspace_id)
-    );
+    const remaining = normalizeRow(store.db.prepare('SELECT COUNT(*) AS cnt FROM workspace_roots WHERE workspace_id = ?').get(rootRow.workspace_id));
     if (!remaining || Number(remaining.cnt) === 0) {
       store.db.prepare('DELETE FROM workspaces WHERE workspace_id = ?').run(rootRow.workspace_id);
-      try {
-        fs.rmSync(path.join(store.pfHome, 'workspaces', rootRow.workspace_id), { recursive: true, force: true });
-      } catch {
-        // Ignore absent workspace directory.
-      }
+      try { fs.rmSync(path.join(store.pfHome, 'workspaces', rootRow.workspace_id), { recursive: true, force: true }); } catch {}
     }
     syncAttachedRootsIndex(store);
     return { detached: true, workspaceId: rootRow.workspace_id, rootRealpath: target };
   });
-  try {
-    store.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-  } catch {
-    // Ignore checkpoint error.
-  }
+  try { store.db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch {}
   return result;
 }
 
-export function listWorkspaces(store) {
-  const rows = store.db
-    .prepare(
-      'SELECT r.root_id, r.workspace_id, r.root_realpath, r.is_git_repo, w.name, w.mode, w.default_lane FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC'
-    )
-    .all();
-  return rows.map((r) => normalizeRow(r));
-}
+export const listWorkspaces = (store) => store.db.prepare('SELECT r.root_id, r.workspace_id, r.root_realpath, r.is_git_repo, w.name, w.mode, w.default_lane FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC').all().map((r) => normalizeRow(r));
 
 export function closeStore(store, opts = {}) {
   if (!store || !store.db) return;
-  if (opts && opts.checkpoint === true) {
-    try {
-      store.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    } catch {
-      // Ignore checkpoint error if already closed or read-only.
-    }
-  }
-  try {
-    store.db.close();
-  } catch {
-    // Ignore double-close.
-  }
+  if (opts?.checkpoint === true) { try { store.db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch {} }
+  try { store.db.close(); } catch {}
 }

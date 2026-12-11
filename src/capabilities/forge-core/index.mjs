@@ -98,6 +98,7 @@ export function registerForgeCoreCapabilities(registry, { store = null } = {}) {
     id: 'pf.forge.identity',
     effect: 'read',
     emits: ['pf.forge.identity'],
+    metadata: { group: 'forge', defaultRole: 'coordinator', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ input }) => ({
       exitCode: 0,
       verdict: 'verified',
@@ -109,6 +110,7 @@ export function registerForgeCoreCapabilities(registry, { store = null } = {}) {
     id: 'pf.forge.post_workpad',
     effect: 'external',
     emits: ['pf.forge.workpad_posted'],
+    metadata: { group: 'forge', defaultRole: 'coordinator', defaultSandbox: 'external-oneway', preset: false, supportsSlot: false },
     execute: async ({ input }) => ({
       exitCode: 0,
       verdict: 'verified',
@@ -120,6 +122,7 @@ export function registerForgeCoreCapabilities(registry, { store = null } = {}) {
     id: 'pf.forge.open_pr',
     effect: 'external',
     emits: ['pf.forge.pr_opened'],
+    metadata: { group: 'forge', defaultRole: 'coordinator', defaultSandbox: 'external-oneway', preset: false, supportsSlot: false },
     execute: async ({ input }) => ({
       exitCode: 0,
       verdict: 'verified',
@@ -131,6 +134,7 @@ export function registerForgeCoreCapabilities(registry, { store = null } = {}) {
     id: 'pf.forge.merge_pr',
     effect: 'external',
     emits: ['pf.forge.pr_merged'],
+    metadata: { group: 'forge', defaultRole: 'coordinator', defaultSandbox: 'external-oneway', preset: false, supportsSlot: false },
     execute: async ({ input }) => ({
       exitCode: 0,
       verdict: 'verified',

@@ -1,10 +1,10 @@
 // RFC 7396 JSON Merge Patch with prototype pollution guard and zero-regex predicate AST evaluator.
 
 import path from 'node:path';
-import { isPlainObject, makeError, toPosix } from './primitives.mjs';
+import { FORBIDDEN_KEYS, isPlainObject, makeError, toPosix } from './primitives.mjs';
 import { canonicalJson } from './store.mjs';
 
-export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+export { FORBIDDEN_KEYS };
 
 export function assertSafeKeys(obj) {
   if (!isPlainObject(obj)) return;

@@ -1,159 +1,146 @@
-# project-forge v8 — Technical Design & Architecture (TDD)
+# project-forge 技术设计与架构说明
 
-## 1. Overview & Runtime Baseline
+本文档说明 `project-forge` 仓库当前的技术架构、模块边界、核心数据模型、协议契约与静态门禁。全文仅描述当前实际实现，不记录历史变更流水。
 
-`project-forge` (`8.0.0-alpha.1`) is a standalone, zero-dependency engineering kernel, local IPC broker, static 5-tool MCP server, and local Web/PWA Workbench exposed through a single CLI binary (`pf`).
+## 文档信息
 
-| Dimension | Contract |
+| 项目 | 内容 |
 | --- | --- |
-| Runtime | Node.js 24 LTS (compatible with `>=22.18.0`), pure ESM (`.mjs`), `0` third-party npm dependencies |
-| Platforms | Linux, macOS, Windows (3-OS CI matrix) |
-| Core Package Whitelist | `bin/` and `src/` (`npm pack` tarball `< 1 MB`) |
-| State Isolation | All runtime state lives in Plane 1 (`~/.project-forge/`, overridable via `PF_HOME`); Plane 2 target repositories receive `0` engine files and `0` `.git/config` mutations |
-| Static Gates | `0` npm deps, `0` RegExp constructors/literals in `src/**/*.{mjs,js}`, `kernel -> upper = 0`, `SCC = 0`, `0` emoji, single file `<= 650L`, total core LOC `<= 17,000L`, and 6 anti-entropy/drift gates in `eval/audit-v8.mjs` |
+| 运行环境与生态栈 | Node.js（原生内置模块与 `node:sqlite`，纯 ESM，零第三方依赖） |
+| 跨平台基线 | Windows（PowerShell）、macOS（APFS / POSIX）、Linux |
+| 宿主兼容模式 | 主机中立 stdio MCP 控制面与标准命令行钩子协议 |
+| 核心状态位置 | 仓库外置目录（默认 `~/.project-forge/`，支持 `PF_HOME` 重定向） |
+| 关联工程契约 | `AGENTS.md`、`README.md`、`README.en.md` |
 
----
+## 目录
 
-## 2. Two-Plane Architecture & Layer Boundaries
+- [文档信息](#文档信息)
+- [1. 背景、定位与非目标](#1-背景定位与非目标)
+- [2. 系统架构全景与模块边界](#2-系统架构全景与模块边界)
+- [3. 内核公理与存储表结构清单](#3-内核公理与存储表结构清单)
+- [4. 可执行能力提供者与沙盒契约](#4-可执行能力提供者与沙盒契约)
+- [5. 静态 MCP 控制面、会话治理与宿主门禁](#5-静态-mcp-控制面会话治理与宿主门禁)
+- [6. 流程工作台与清单驱动界面](#6-流程工作台与清单驱动界面)
+- [7. 核心运行流转闭环](#7-核心运行流转闭环)
+- [8. 核心不变量、安全红线与门禁体系](#8-核心不变量安全红线与门禁体系)
 
-```text
-Plane 1: Local Control Plane (~/.project-forge/ via PF_HOME)
-  kernel.sqlite (WAL, single-writer pf broker) | blobs/ (sha256) | overrides/ | templates/ | sidecars/
-        ^                                              ^
-        | OS Native IPC (Pipe / <104B Unix Socket)     | HTTP/SSE (127.0.0.1 + ::1)
-        |                                              |
-  [pf mcp shim (stdio)]                         [pf ui Workbench (Web/PWA)]
-   5 byte-frozen MCP tools                       #run / #builder / #templates + HW auth
-        |
-  Host-Agnostic Guard CLI (pf guard --event pre-tool|post-tool|stop, <10ms Workspace Gate)
+## 1. 背景、定位与非目标
 
-Plane 2: Target Repositories (Zero Engine Pollution)
-  Read-only workspace mapping via realpath(gitCommonDir) / realpath(rootDir)
-  Isolated worktrees (integrate lane) or audited in-place execution (draft lane)
+`project-forge`（命令入口 `pf`）为 AI 辅助软件交付提供仓外确定性工程内核：通过外置状态账本、静态 MCP 工具集、宿主无关命令行拦截钩子与本地 Web/PWA 工作台，让代码修改、命令验证、独立审查、异常回退与人类审批都基于可核验的机器证据执行，而非依赖长上下文记忆或口头约束。
+
+### 核心目标与非目标
+
+- **核心目标**：对目标业务仓库保持零侵入（不写入引擎脚本，不修改 `.git/config`）；将全部执行状态、规则、凭证与事实账本外置到 `PF_HOME`；支持多会话角色绑定隔离、技能到文档再到检查的联动约束链、上下文压缩恢复以及单次不可重放的人类逃生舱审批。
+- **明确非目标**：不生成业务应用源码，不替用户仓库决定技术选型或发布策略，不依赖第三方包管理器或外部数据库服务，不在内核与能力层硬编码特定 AI 宿主的私有工具名或目录约定。
+
+## 2. 系统架构全景与模块边界
+
+系统采用**控制面（Control Plane）与仓库面（Repo Plane）物理分离**、**严格单向分层依赖**的设计：
+
+```mermaid
+flowchart LR
+  Host["AI 宿主客户端"] -->|"stdio MCP"| MCP["静态五工具服务 mcp-server"]
+  Host -->|"pre-tool / post-tool / stop / compact"| Guard["命令守卫 pf-guard"]
+  User["操作者浏览器"] <-->|"Bearer + SSE"| WB["本地工作台 workbench"]
+  CLI["CLI 入口 bin/pf"] --> Kernel["核心引擎 src/kernel"]
+  MCP --> Broker["单写者守护进程 broker"]
+  Guard -->|"IPC / SQLite 降级"| Broker
+  WB <-->|"DI 挂载"| Broker
+  Broker --> Kernel
+  Kernel --> Store["外置 SQLite 与证据区 PF_HOME"]
+  Broker --> Caps["能力提供者 src/capabilities"]
+  Caps -->|"只读绑定或 .worktrees"| Repo["目标业务仓库"]
 ```
 
-### Layer Dependency & LOC Budget
+### 目录与职责分层
 
-| Layer | Path | LOC Cap | Import Boundary |
-| --- | --- | ---: | --- |
-| CLI & Entry | `bin/pf.mjs`, `src/cli/` | `<= 800L` | Lazy `import()` routing to kernel, capabilities, guard, workbench |
-| Kernel | `src/kernel/` | `<= 5,500L` | `node:*` and intra-kernel only (`primitives.mjs` single source, `workflows.mjs` single source, `run-engine.mjs`, `doc-delivery.mjs`, `broker-rpc.mjs`, `broker-client.mjs`, `merge-patch.mjs`, `subgraph.mjs`, etc.); forbidden from importing `capabilities/`, `cli/`, `workbench/`, `guard/` |
-| Capabilities | `src/capabilities/` | `<= 6,500L` | Implements capability contracts (`git-sandbox/`, `verify-gates/`, `forge-core/`) registered into kernel at broker startup |
-| Workbench | `src/workbench/` | `<= 4,500L` | Local HTTP/SSE server (`server.mjs`, `auth-session.mjs`, `projections.mjs`, `api-studio.mjs`, `api-overrides.mjs`, `preflight.mjs`), optional hardware auth, Broker DI mount, modular zero-build 3-workspace `ui/` (`core/`, `components/`, `views/`, `styles/`) |
-| Guard & Defaults | `src/guard/`, `src/defaults/` | `<= 1,000L` | Host-neutral pre/post/stop guard (`pf-guard.mjs`, `shared-gate.mjs`, `apply_patch` target scan) + factory JSON workflow graphs |
-| **Core Total** | `bin/` + `src/` | **`<= 17,000L`** | Enforced by `eval/audit-v8.mjs` (`SCC = 0`, `MAX_FILE_LOC = 650`) |
-
-Optional capability packs (such as `packages/pf-pack-static-audit/`) live outside `bin/` and `src/` and are installed into `~/.project-forge/packs/`.
-
----
-
-## 3. Four Kernel Axioms
-
-### Axiom 1: `Fact` (Four-State Lattice Evidence)
-
-Every verification or execution result is stored as a content-addressed `Fact` (`sha256` payload in `blobs/`, indexed in SQLite) using a strict four-state lattice:
-
-- `verified`: machine-verified pass bound to current epoch
-- `degraded`: partial or fallback check; never promoted to `verified`
-- `failed`: deterministic failure with normalized blocker output
-- `unavailable`: environment or sandbox lacks prerequisite capability; never promoted to `verified`
-
-Each fact `epoch` cryptographically binds `lane` (`draft | integrate`), `isolationMode`, `scopeMode`, `scopeDigests`, `baseRefOid`, `policyRefOid`, `policyDigest`, and `verifierDigest`. A `draft` fact can never satisfy an `integrate` invariant. Unified verification artifacts are emitted as content-addressed `proof.json` bundles.
-
-### Axiom 2: `StepGraph` & `CapabilityLease`
-
-Workflows (`src/defaults/*.json`, loaded via single source `src/kernel/workflows.mjs`) are pure JSON DAGs with pure JSON condition ASTs (zero regex) and abstract check slots (`slot:test`, `slot:lint`, `slot:*`):
-
-- `nodes` are keyed `id`-maps (`Record<string, NodeSpec | null>`), enabling lossless cumulative RFC 7396 JSON Merge Patch composition between factory defaults and user `overrides/*.patch.json`.
-- Real loop closure: `pf.workspace.edit` recomputes live `scopeDigests`, `pf.verify.run` executes repo-bound slot commands directly (`execFile`, Windows `.cmd` safe), and verification failures trigger append-only `rejectTo` epoch rewinds (`rewind_epoch`, `fact_epoch_floors_json`).
-- Active frontier nodes project a `CapabilityLease` enforced both at MCP call-time (`pf_run`) and by `pf guard` hooks (`integrate` `role='coordinator'` enforces `writableGlobs: []`).
-- Execution tracks `stepKey` idempotency, `filesRead` (including inline `pushedDocs` auto-receipt & `post-tool` host read heartbeat), `filesModified`, `deadEnds[]`, `abort_run`, loop detection, and stagnation breakers (`PF_E_HYPOTHESIS_REQUIRED` -> single explicit hypothesis reset).
-
-### Axiom 3: `Policy & Authority`
-
-Four meta-invariants govern every state transition:
-
-1. `dominator`: binds required gates to trusted `capabilityId + verifierDigest` and protects referenced `factType` namespaces.
-2. `separation-of-duties`: prevents the same actor/role from both authoring and approving protected transitions.
-3. `monotonic-ai-only`: restricts AI `pf_propose` actions to six typed operations (`insert_before`, `escalate_risk`, `split_run`, `waiver`, `abort_run`, `propose_registration`) and never weakens human-configured gates or locks out human operators.
-4. `base-ref-pinning`: prevents stale or rebased base commits from reusing prior verification receipts.
-
-Human approvals issue 32-byte random opaque authority tokens stored as SHA-256 hashes in the `authorities` table with O(1) revocation and atomic single-use `nonce` consumption.
-
-### Axiom 4: `Store, Broker & Sandbox`
-
-- **Single-Writer SQLite**: `~/.project-forge/kernel.sqlite` (12 tables: `workspaces`, `workspace_roots`, `runs`, `run_events`, `facts`, `step_receipts`, `authorities`, `interrupts`, `signals`, `rules`, `explicit_assets`, `draft_proposals`) uses Node's built-in `node:sqlite`. Only `pf broker` holds the RW connection, configuring `timeout: 250` before enabling `WAL` mode, using `withImmediateTx` SAVEPOINTs and `Object.hasOwn` lookups.
-- **Zero-Zombie Broker IPC**: Multiple `pf mcp` stdio shims connect to one `pf broker` over OS-native IPC (Windows named pipe `\\.\pipe\pf-broker-<sidHash>` or POSIX Unix socket strictly `< 104B` with `/tmp` fallback).
-- **Race-Free Startup & Teardown**: Exclusive `startup.lock` is removed exclusively inside `server.listen()` callback; broker spawn clears `NODE_PENDING_PIPE_INSTANCES`. Each `pf mcp` shim runs a 3-second `process.kill(initialPpid, 0)` watchdog so orphaned shims exit cleanly with zero zombie processes across Windows, macOS, and Linux.
-
----
-
-## 4. Static 5-Tool MCP Contract
-
-To preserve LLM KV prefix caches across hosts, tool definitions are deeply frozen at startup with `0` mid-session `tools/list_changed` notifications and `server.instructions < 1,500` characters:
-
-| Tool | Role | Key Guarantees |
+| 路径 | 职责边界 | 依赖约束 |
 | --- | --- | --- |
-| `pf_orient` | Fetch run ticket, active step guide, `CapabilityLease`, valid/missing facts, loop warnings (accepts `workflowId`, `lane`, `forceNewRun`, `activeSkills`, `targetPaths`) | Hard `<= 8 KB` response cap; unified cross-host skill & doc delivery (`explicit_assets` -> `PF_HOME/skills/` -> `.agents/skills/`), Inline-or-Spill (`<= 3 KB` inline emits `doc.read`/`skill.loaded`; oversized triggers `artifactRef` spill) |
-| `pf_run` | Execute registered capability under call-time `CapabilityLease` | Produces epoch-bound `Fact`; verifies exit codes directly |
-| `pf_plan` | Read-only backward search from target node | Computes shortest compliant fact path and active blockers |
-| `pf_propose` | Submit typed workflow proposal | Restricted to `PROPOSAL_ACTIONS` (`insert_before`, `escalate_risk`, `split_run`, `waiver`, `propose_registration`, `abort_run`) |
-| `pf_artifact` | Page content-addressed blobs | Lossless chunked retrieval for spilled skill docs, diffs, and logs; auto-emits `kernel-exec` `doc.read` and `skill.loaded` receipts |
+| `bin/pf.mjs` 与 `src/cli/` | 统一命令行入口与参数路由 | 可调用内核、能力与工作台启动逻辑 |
+| `src/kernel/` | 状态存储、事实账本、图调度、规则引擎、会话守卫、守护进程、文档投递与 MCP 服务 | 仅导入 `node:*` 与 `src/kernel/` 同层模块，禁止反向导入任何上层目录 |
+| `src/capabilities/` | `git-sandbox/`（工作树与脏树迁移）、`verify-gates/`（校验槽位、秘密与供应链扫描、审查门）、`forge-core/`（远端 PR 驱动） | 实现内核能力契约，保持宿主无关 |
+| `src/workbench/` | 双栈本地 HTTP/SSE 服务、会话/硬件密钥认证、清单聚合与零构建四视图前端 | 通过依赖注入与内核交互，接口字段由清单自动同步 |
+| `src/guard/` 与 `src/defaults/` | 毫秒级工作区门槛检验、命令与补丁边界守卫、出厂默认工作流模板 | 只读读取内核状态或通过受控 IPC 上报心跳 |
 
-Wire-level dual-channel rule: all successful responses mirror payload in both `content` (text JSON) and `structuredContent`; all error responses (`isError: true`) omit `structuredContent`.
+## 3. 内核公理与存储表结构清单
 
----
+### 四项核心公理
 
-## 5. Dual Lanes & Capabilities
+1. **真实根目录归一化**：通过文件系统真实路径解析绑定目标工作区（兼容普通目录与 Git 仓库工作树），拒绝路径穿越与符号链接逃逸。
+2. **证据信任分级与内容寻址**：所有验证结论携带 `producerKind`（区分 `kernel-exec`、`kernel-static`、`kernel-delivered`、`host-observed`、`human-signed`、`merkle-rollup` 与不可用于满足门禁的 `unverified-claim`），并通过 `stepKey` 与作用域摘要绑定当前代码状态。
+3. **单一权限真源与防重放**：高风险操作或豁免请求必须生成结构化挑战元组与人类短码/硬件认证授权，单次核销即失效并支持即时吊销。
+4. **单调规则叠加与无损图覆写**：规则按全局、工作区、单次运行三层作用域叠加，AI 提案仅可增强门禁、拆分范围或申请豁免，禁止在运行期削弱风控或删除节点。
 
-### Dual Lanes (`draft` vs `integrate`)
+### SQLite 数据表清单
 
-- **`draft` lane**: Lightweight audited in-place flow (`draft-quick.json`) for fast local edits with minimal overhead (`<= 15%`), still tracking touched files and credential hygiene.
-- **`integrate` lane**: Protected branch integration (`integrate-feature.json`) requiring isolated worktrees, epoch-pinned verification (`proof.json`), blind diff review (Stage A green before read-only Stage B review), and human approval for high-risk or waiver transitions.
-- **`pf promote --adopt-dirty`**: Cleanly migrates dirty working tree changes from `draft` into an isolated `integrate` worktree without polluting the primary checkout.
+全部持久化状态均写入 `PF_HOME/kernel.sqlite`（由 `src/kernel/store.mjs` 统一维护 DDL 与幂等迁移）：
 
-### Capability Providers (`src/capabilities/`)
+| 数据表名 | 核心用途与约束 |
+| --- | --- |
+| `workspaces` | 存储已挂载工作区元数据、模式（`solo` / `team`）、默认车道、策略摘要与配置 JSON |
+| `workspace_roots` | 维护工作区与磁盘真实路径、`gitCommonDir` 的多根映射及快速路径索引 |
+| `runs` | 记录运行实例、车道（`draft` / `integrate`）、隔离模式、风险等级、`session_key`、回卷纪元、停滞计数与冻结快照 |
+| `facts` | 记录各能力产出的事实验证、断言结论、作用域摘要、`producerKind`、时间与证据载荷 |
+| `step_receipts` | 绑定运行步序、内容寻址 `stepKey`、命令槽位指纹与校验可复用凭据 |
+| `authorities` | 存储人类审批、单次豁免、策略修改与会话授权令牌哈希、作用域、`issued_by`、失效与吊销时间戳 |
+| `interrupts` | 管理挂起等待人类拍板的中断请求、机器真实证据、AI 申诉摘要、短码与过期状态 |
+| `run_events` | 采用单调递增序列与 SHA-256 前驱哈希链保存不可篡改运行事件流水 |
+| `rules` | 存储七类规则（含作用域、`kind`、`phase` 执行阶段、`outcome` 与启用状态） |
+| `explicit_assets` | 管理显式导入的 `skill`、`doc`、`script`、`mcp` 四类受控资产与来源摘要 |
+| `draft_proposals` | 排队记录 AI 提交的配置、规则或资产导入提案，经工作台批准后生效 |
+| `signals` | 记录工作区与运行级状态信号与诊断指标（硬件密钥公钥持久化在 `PF_HOME` 独立安全配置中） |
 
-1. **`git-sandbox/`**: Hermetic worktree creation/teardown (including `sparse-checkout`, `.pth` anti-escape guard, Windows Junction safe unlinking), `adopt-dirty`, bounded process execution, git inspection, dependency guard, and `concurrency-radar`.
-2. **`verify-gates/`**: `proof-bundle`, Stage B blind diff & `range-diff` (`review-gate`), conditional fault injection (`fault-inject`), zero-regex credential gate (`secrets`), zero-regex `untrusted_scan` (BiDi Trojan Source + protected paths + `package.json` `postinstall`), read-only `skill-discovery`, baseline-diff `env-probe`, blocker normalization, and controlled `mcp-subbackend` with ring-buffered `stderr` and `< 5s` circuit breaker.
-3. **`forge-core/` (6-Method `ForgeDriver`)**:
-   - Unified interface: `identity`, `getItem`, `postWorkpad`, `openPR`, `getPRStatus`, `mergePR`.
-   - Transport hierarchy: native CLI drivers (`gh`, `glab`, `tea`), zero-dep REST fallback with host dialect resolution + SSH config resolution, and SQLite-backed `local-driver` for offline or git-only repositories.
+## 4. 可执行能力提供者与沙盒契约
 
----
+所有可执行能力均在启动时向 `CapabilityRegistry` 注册，携带自描述元信息（所属分组、默认角色、默认沙盒级别、预设标记、槽位支持标记与规范化的 `execute` 执行函数）：
 
-## 6. Calm Web/PWA Workbench & Hardware Auth
+- **工作区与 Git 沙盒（`workspace` 分组）**：包含仓库快照采集、隔离工作树建立、差异摘要、Cherry-Pick 校验、脏工作区无损迁移、工作区并发冲突雷达、依赖目录投毒防护与受控编辑校验。
+- **验证与安全扫描（`verify` 分组）**：包含环境差异基线探测、抽象槽位测试执行（`pf.verify.run`）、密钥与未追踪污点扫描、供应链恶意脚本扫描、受控子 MCP 后端探测、草稿底线检查以及单次豁免核销。
+- **审查与合入出口（`review` 分组）**：包含独立审查门卫（`pf.review.gate`）与安全合入出口（`pf.git.land`），强制校验前置事实与未失效审查证据。
+- **远端协作驱动（`forge` 分组）**：通过六方法 `ForgeDriver` 统一本地与远端 PR 元数据读取、进展摘要发布、状态上报、评议解决、Checks 查询与安全合并，所有命令行/HTTP 调用均经过域边界与零配置篡改校验。
 
-`pf ui` (also hostable directly by `pf broker` via DI `workbenchHost`) launches a local dual-stack (`127.0.0.1` + `::1`) HTTP + SSE server (`server.mjs`, `auth-session.mjs`, `projections.mjs`, `api-studio.mjs`, `api-overrides.mjs`, `preflight.mjs`) on a deterministic per-user port (`4810..5809`), with zero-build modular ESM assets across three workspaces (`#run`, `#builder`, `#templates`):
+每次执行前由 `projectCapabilityLease` 根据节点拓扑、`dependsOn` 依赖、生效规则、`role` 与当前纪元投影最小权限租约 `CapabilityLease`，决定允许工具、沙盒模式与精确到 glob 的可写路径边界 `writableGlobs`。
 
-- **Session Security**: Zero cookies; strict `Host`/`Origin` validation; one-time `#token=` URL fragment bootstrap immediately erased from browser history and exchanged for an in-memory `Authorization: Bearer` session token; strict CSP headers (`frame-ancestors 'none'`).
-- **Workbench Workspaces**:
-  - `#run`: live epoch projections, causal graph, one-click interrupt approve/deny, `abort_run`, and read-only detail drawer.
-  - `#builder`: full 22 executable capabilities across 4 groups (`workspace`, `verify`, `review`, `forge`, dynamically fetched via `GET /api/capabilities`), 6 presets + Blank canvas, lossless 2-tier Step Inspector & JSON modal, dual-scope apply (workspace default via `PUT /api/workspaces/:id/config` or per-session override via `PATCH /api/runs/:runId/workflow` and `PUT /api/runs/:runId/override`, matching `pf orient --workflow --lane --session --new-run`), `<15ms` pure-structural preflight (`POST /api/workspaces/:workspaceId/preflight`), 7-rule policy editor, and enhanced shadow dry-run (`POST /api/explain`).
-  - `#templates`: Unified 4-tab Asset Shelf (`slots`, `skills`, `docs`, `mcp`) supporting single or parent-directory bulk skill/doc import (`POST /api/assets/import`, e.g. `kit/skills/`, with YAML frontmatter parsing and `POST /api/assets/:id/probe`), cross-project workflow library (`/api/templates*`), `slot:*` check slot bindings, and portable config export/import.
-- **Safe Mutations & Proposal Auth**: Template/workflow graph deletion enforces `409 Conflict` when referenced by active runs or graphs. Approving sensitive `asset` / `team_config` proposals requires `verifyHumanAuthProof` (`/api/auth/status`, `/api/auth/unlock` with exchange `unlockCode`, or hardware FIDO2/WebAuthn).
-- **Three-Tier Approval Ladder**:
-  1. Optional local hardware authentication (`src/workbench/auth-hardware.mjs`): zero-CBOR WebAuthn Level 2 SPKI DER (`ES256 -7`, `RS256 -257`) or OpenSSH FIDO2 detached signature verification via `ssh-keygen -Y verify` (argv-only, zero shell).
-  2. Independent terminal confirmation (`pf approve <shortCode>`) displaying kernel-verified `MACHINE TRUTH` separated from untrusted `AI CLAIM`.
-  3. Remote forge PR approval and protected branch Rulesets.
+## 5. 静态 MCP 控制面、会话治理与宿主门禁
 
----
+### 字节冻结的五工具 MCP
 
-## 7. Honest Three-Tier Threat Model
+服务端仅暴露固定工具集合：`pf_orient`、`pf_run`、`pf_plan`、`pf_propose` 与 `pf_artifact`。工具定义与简明指令在握手阶段即冻结，运行期间不触发动态工具列表变更，避免客户端提示词缓存失效。
 
-| Threat Model | Real Physical Protection | Explicit Boundary |
-| --- | --- | --- |
-| **Model A: Drifting / Non-Malicious LLM** | Frozen 5-tool MCP, call-time `CapabilityLease`, Tier-1 host hooks blocking `--no-verify`/`HUSKY=0`/`LEFTHOOK=0`, kernel-executed verification, Stage B read-only review, authenticated Workbench | Does not rely on prompt compliance or self-reported CLI status |
-| **Model B-Sandboxed: Prompt-Injected Agent in OS Sandbox** | `~/.project-forge/` and `.git/` remain outside sandbox write roots; agent acts solely through stdio MCP bridge; hardware public keys stay outside sandbox | No state is written inside target repo or shared writable pools |
-| **Model B-Unsandboxed: Compromised Same-UID Unsandboxed Shell** | Remote branch Rulesets, remote CI re-verification, and remote maintainer PR approval; unsandboxed external PR test execution is refused locally (`unavailable`) | Local same-UID files, hooks, or PTY sessions cannot defend against a same-UID malicious process |
+- **冷启动与多会话角色绑定**：当工作区已挂载但尚无活跃运行上下文时，任何非只读写入或变更性版本控制命令都会触发 `PF_E_RUN_NOT_ORIENTED` 引导先执行 `pf_orient`。跨多智能体并发协作时，`sessionBindings` 将会话键与角色（`coordinator`、`implementer`、`reviewer`、`solo`）持久化绑定；禁止 `reviewer` 反向重绑为写角色（`PF_E_ROLE_REBIND_DENIED`），当工作流开启隔离条件时物理锁定协调者与审查者可写边界为空集，并在任意标记 `requireDistinctSession` 的节点上执行通用职责分离校验（`PF_E_SOD_SAME_SESSION`）。
+- **压缩恢复与反刷证防线**：`pf_orient` 按 `(runId, sessionKey)` 追踪投递记录与事件序号、`compactionEpoch` 及停滞状态；仅在未发生压缩/回卷的短时连续调用返回紧凑摘要，一旦跨子会话、超期或收到 `--event compact` 信号即自动重发完整必读上下文。溢写的大体积文档与技能须通过 `pf_artifact` 分页检索，内核合并连续原始字节区间并阻止极小字节窥探及空检索结果欺骗，`#full` 标记强制校验全量字节读取覆盖率。
+- **确定性规则阶段与联动链扩展**：规则支持 `any`、`before_edit`、`before_verify`、`before_land`、`on_stop` 阶段语义，支持从技能前置头或侧车描述经有界广度优先遍历安全展开 `requiresDocs` 与 `requiresChecks` 联动链（`skill://` 引用严格校验字符白名单与真实路径越界隔离），并在代码被修改（`lastHostWriteAt` 推进）或范围摘要变更后判定下游测试与审查凭证失效（`PF_E_STALE_CHECK`）。
 
----
+### 宿主无关命令守卫（`pf guard`）
 
-## 8. Three-Layer Evaluation & CI Verification
+`pf guard --event pre-tool|post-tool|stop|compact` 兼容退出码标准（拦截退出码 2）与 JSON 决策协议：在毫秒级 `fastWorkspaceGate` 命中已挂载工作区后，拦截敏感路径（`.git/config`、`.git/hooks/`、`PF_HOME`）、Git 跳过钩子参数、超出租约的补丁修改、满足条件缺失阶段检查的提交或停机操作，并在读取与写入动作后通过 Broker IPC 或 SQLite 同步更新心跳与写入时间戳。
 
-1. **Static Architecture Audit (`eval/audit-v8.mjs`)**: Verifies `0` npm deps, `0` kernel boundary violations, `SCC = 0`, `0` emoji, `0` regex in `src/**/*.{mjs,js}`, per-layer + `<= 17,000L` LOC budgets, plus 6 anti-entropy/drift gates (`MAX_FILE_LOC <= 650`, single-source `primitives.mjs`, `pf_propose`/`PROPOSAL_ACTIONS` parity, SQLite 12-table parity against `docs/TDD.md`, CLI subcommand parity across router/`--help`/`README*.md`, and 22-capability Workbench exposure parity).
-2. **Formal, Red-Team & E2E Test Suites (`npm test`, `node --test`)**:
-   - `npm test` runs all 12 core suites across `eval/formal/` (3 suites), `eval/redteam/` (2 suites), and `eval/e2e-repos/` (7 suites, including `slice3-workbench.test.mjs`, `wave7-guard-studio.test.mjs`, `wave8-loop-closure.test.mjs`, `wave8-templates-workbench.test.mjs`, and `wave9-unification-preflight.test.mjs`).
-   - `npm run test:ablation` (`eval/ablation/`): Pack integration & deterministic `oracle.mjs` ablation harness (`synthetic-30` and `enterprise-15` suites).
-   - `eval/live-opencode/`: Zero-pollution live OpenCode v2 real-repo honeypot & stress harness (`opencode/muse-ember-1.1-free#max` across shallow-cloned OSS repos; report at `docs/v8-research/eval-reports/wave8-live-opencode-report.md`).
-3. **Package Integrity (`npm pack --dry-run`)**: Verifies whitelist (`bin/` + `src/` + package metadata) and tarball size `< 1 MB` across Ubuntu, macOS, and Windows on Node 24.
+## 6. 流程工作台与清单驱动界面
+
+本地工作台监听双栈回环地址，采用一次性引导令牌交换会话凭证（无 Cookie、严格校验 `Host`/`Origin` 与安全策略头），并通过 SSE 实时向浏览器推送状态变更事件。
+
+- **结构化清单驱动前后端同源**：内核通过 `NODE_FIELD_SCHEMA` 与规则/能力注册表暴露完整结构元数据；工作台通过 `GET /api/manifest` 向前端下发全部能力分组、节点字段模式、规则类型/阶段/作用域、资产类型与强制等级枚举，避免前后端硬编码漂移。
+- **全生命周期接口**：提供 `POST /api/guard/probe`（本地钩子探针自检）、`POST /api/runs/start`（启动新会话）、`POST /api/runs/:id/promote`（车道升格）、`GET /api/workspaces/:id/export`（便携配置导出）、`GET /api/authorities` 与 `POST /api/authorities/:id/revoke`（授权凭证检视与吊销）。
+- **四视图控制台架构**：
+  1. **`#run`（运行总览与人类收件箱）**：展示三步接入向导、当前运行状态、车道升格、垂直 SVG 步骤拓扑、停滞与死路诊断、带信任来源标注的机器账本以及公开展示 `machineTruth` 的人工审批收件箱。
+  2. **`#rules`（规则与试跑判定）**：提供带执行阶段与类型感知输入的句式编辑器、一键生成 `Skill -> Doc -> Check` 联动链向导、按作用域分组的规则列表及实时工作区预置试跑模拟器。
+  3. **`#flows`（流程编排器）**：支持出厂模板加载与上游漂移处置、按清单动态渲染的预设芯片与拖拽步骤轨道、基于 `NODE_FIELD_SCHEMA` 的完整步骤检查器、毫秒级兼容性预检条及三作用域发布（会话级 / 工作区默认 / 模板保存）。
+  4. **`#workspace`（项目配置、资产库与授权凭证）**：负责绑定目录、检查命令槽位管理、JSON 导入导出、四标签资产架（`skill`、`doc`、`script`、`mcp`）、钩子探针自检与活跃人类授权凭证即时吊销。
+
+## 7. 核心运行流转闭环
+
+1. **轻重车道无损过渡**：`draft` 车道支持低摩擦原地审计与底线密钥/禁止直推检查；需要正式合入时，经工作台或 `pf promote --adopt-dirty` 将未提交改动迁移到独立 `.worktrees` 工作树中进入 `integrate` 车道执行全量校验与审查。
+2. **自动回卷与停滞熔断**：当下游校验或审查节点失败且配置 `rejectTo` 时，引擎自动把活跃指针回退到目标修复节点并递增 `rewind_epoch` 使旧编辑/验证凭证自然失效；若连续命中相同失败指纹，引擎暂停执行并要求提交根因假设或升级至人类中断裁决。
+3. **跨项目配置复用**：通过导出工作区配置脱敏生成可移植工作流、槽位、规则与资产清单包，导入任意新目录即可复现同款确定性工程约束。
+
+## 8. 核心不变量、安全红线与门禁体系
+
+以下架构红线由仓内静态审计工具与自动化测试套件机械保障，任何违反即视为构建失败：
+
+- **零第三方依赖与纯内置运行时**：生产包仅包含 `bin/` 与 `src/` 及基础元数据，无任何外部运行时包，打包体积严格受控。
+- **源码零正则表达式**：`src/` 全部源码禁止构造 `RegExp` 对象或正则字面量，统一使用分词器、字符扫描、`path.matchesGlob()` 与 JSON 解析。
+- **单向依赖与文件规模边界**：核心内核不得反向依赖上层模块，文件模块依赖图必须无环（`SCC = 0`），并严格执行单文件与分层的代码行数上限。
+- **零表情符号与文档一致性**：代码、测试与文档严禁出现 Emoji；所有静态与集成门禁协同校验以下跨层一致性：
+  - **边界、单源与契约门禁（A–E）**：核验零依赖、跨层无环、共享原语唯一源 `primitives.mjs`、`pf_propose` 动作集合、SQLite 表清单与 CLI 帮助/文档对齐。
+  - **工作台与中立性门禁（F–I）**：核验可执行能力全量曝光、节点字段模型对齐、规则/资产/阶段/提案枚举一致性、`minKind` 事实信任校验及内核与能力层对宿主名称完全中立。
+  - **纵深防漂移门禁（J–M）**：核验 SQLite `CHECK` 约束与内核枚举全等、出厂默认流程 DAG 与能力可执行性、静态五工具与清单双向集合对齐、包版本号一致以及全仓文档无 Emoji。

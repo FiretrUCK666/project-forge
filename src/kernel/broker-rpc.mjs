@@ -22,6 +22,7 @@ import {
   resolveEffectiveRoot,
   specForRun,
 } from './run-engine.mjs';
+import { findActiveRunBySession } from './session-guard.mjs';
 
 export function createBrokerRpcHandlers(ctx) {
   const { store, pfHome, registry, mcpHandler } = ctx;
@@ -67,9 +68,11 @@ export function createBrokerRpcHandlers(ctx) {
           : (prev?.graph_override_json && prev.graph_override_json !== '{}' && workflowId === prev.workflow_id ? prev.graph_override_json : '{}');
         const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
         const now = new Date().toISOString();
+        const promotedSession = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : (prev?.session_key ?? null);
+        const initSnap = promotedSession ? canonicalJson({ frozenAt: now, rules: [], spilledDocs: {}, sessionBindings: { [promotedSession]: { role: 'coordinator', boundAt: now } } }) : '{}';
         store.db
-          .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, graph_override_json, worktree_path, created_at, updated_at) VALUES (?, ?, ?, \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?, ?)')
-          .run(newRunId, workspaceId, workflowId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, graphOverrideJson, params?.worktreePath ?? null, now, now);
+          .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, session_key, graph_override_json, frozen_snapshot_json, worktree_path, created_at, updated_at) VALUES (?, ?, ?, \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(newRunId, workspaceId, workflowId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, promotedSession, graphOverrideJson, initSnap, params?.worktreePath ?? null, now, now);
         appendRunEvent(store, newRunId, 'run_promoted', { workspaceId, parentRunId, workflowId, lane: 'integrate', isolationMode, baseRefOid, worktreePath: params?.worktreePath ?? null });
         return { runId: newRunId, workspaceId, workflowId, lane: 'integrate', isolationMode, baseRefOid, parentRunId, worktreePath: params?.worktreePath ?? null };
       });
@@ -88,16 +91,19 @@ export function createBrokerRpcHandlers(ctx) {
       const workspaceId = String(params?.workspaceId || '');
       if (!workspaceId) return { ok: false };
       const sk = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : null;
-      const run = sk
-        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(workspaceId, sk, 'active', 'awaiting_human'))
-        : (() => {
-            const rows = store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 2').all(workspaceId, 'active', 'awaiting_human');
-            return rows.length === 1 ? normalizeRow(rows[0]) : null;
-          })();
+      const { run } = findActiveRunBySession(store, workspaceId, sk);
       if (!run) return { ok: false };
       const now = new Date().toISOString();
       withImmediateTx(store, () => {
-        store.db.prepare('UPDATE runs SET last_post_hook_at = ?, updated_at = ? WHERE run_id = ?').run(now, now, run.run_id);
+        if (params?.compact === true) {
+          const snap = parseJson(run.frozen_snapshot_json, {});
+          const nextSnap = { ...snap, compactionEpoch: Number(snap.compactionEpoch || 0) + 1 };
+          store.db.prepare('UPDATE runs SET last_post_hook_at = ?, frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
+            .run(now, canonicalJson(nextSnap), now, run.run_id);
+          appendRunEvent(store, run.run_id, 'session_compacted', { sessionKey: sk, compactionEpoch: nextSnap.compactionEpoch });
+        } else {
+          store.db.prepare('UPDATE runs SET last_post_hook_at = ?, updated_at = ? WHERE run_id = ?').run(now, now, run.run_id);
+        }
         if (params?.probe === true) appendRunEvent(store, run.run_id, 'hook_probe_verified', { sessionKey: sk, tool: params?.toolName || null });
       });
       return { ok: true, runId: run.run_id, stampedAt: now };
@@ -110,12 +116,7 @@ export function createBrokerRpcHandlers(ctx) {
         return { ok: false, code: 'PF_E_FORBIDDEN_FACT_TYPE' };
       }
       const sk = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : null;
-      const run = sk
-        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(workspaceId, sk, 'active', 'awaiting_human'))
-        : (() => {
-            const rows = store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 2').all(workspaceId, 'active', 'awaiting_human');
-            return rows.length === 1 ? normalizeRow(rows[0]) : null;
-          })();
+      const { run } = findActiveRunBySession(store, workspaceId, sk);
       if (!run) return { ok: false };
       const now = new Date().toISOString();
       const filesRead = parseJson(run.files_read_json, []);
@@ -123,8 +124,15 @@ export function createBrokerRpcHandlers(ctx) {
         filesRead.push(observed.relPath);
       }
       withImmediateTx(store, () => {
-        store.db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?')
-          .run(now, canonicalJson(filesRead), now, run.run_id);
+        if (params?.isHostWrite === true) {
+          const snap = parseJson(run.frozen_snapshot_json, {});
+          const nextSnap = { ...snap, lastHostWriteAt: now };
+          store.db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
+            .run(now, canonicalJson(filesRead), canonicalJson(nextSnap), now, run.run_id);
+        } else {
+          store.db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?')
+            .run(now, canonicalJson(filesRead), now, run.run_id);
+        }
       });
       if (observed?.factType && observed?.subject) {
         const ep = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run), specForRun(ctx, run));
@@ -154,7 +162,7 @@ export function createBrokerRpcHandlers(ctx) {
         const ok = capId ? facts.some((f) => isFactSatisfyingInvariant(f, { factType: r.fact, allowedScopeModes: allowedScopes, minKind: r.minKind || 'kernel-delivered', capabilityId: capId }, currentEpoch)) : validTypes.has(r?.fact);
         if (r?.fact && !ok && !missingFacts.includes(r.fact)) missingFacts.push(r.fact);
       }
-      return { found: true, lane: run.lane, status: run.status, missingFacts, activeNodeIds: lease.activeNodeIds };
+      return { found: true, lane: run.lane, status: run.status, missingFacts, activeNodeIds: lease.activeNodeIds, currentEpoch };
     },
     'run/status': async (params) => {
       const row = params?.runId

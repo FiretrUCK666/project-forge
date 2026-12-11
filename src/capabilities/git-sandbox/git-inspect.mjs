@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { compareLex, toPosix as toPosixPath } from '../../kernel/primitives.mjs';
+import { compareLex, isPathInside, toPosix as toPosixPath } from '../../kernel/primitives.mjs';
 import { runExecBounded } from './exec-bounded.mjs';
 
-export { compareLex, toPosixPath };
+export { compareLex, isPathInside, toPosixPath };
 
 export function matchesPatternList(relPath, patterns) {
   if (!Array.isArray(patterns) || patterns.length === 0) return false;
@@ -16,11 +16,6 @@ export function matchesPatternList(relPath, patterns) {
     if (!pat.includes('*') && !pat.includes('?') && norm.startsWith(`${pat}/`)) return true;
   }
   return false;
-}
-
-export function isPathInside(rootDir, targetPath) {
-  const rel = path.relative(rootDir, targetPath);
-  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel);
 }
 
 export function splitNul(text) {

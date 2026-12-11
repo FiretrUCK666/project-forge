@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { delayMs } from '../../kernel/primitives.mjs';
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TOKEN_PREFIXES = ['ghp_', 'github_pat_', 'glpat-', 'sk-', 'Bearer ', 'token '];
 const TOKEN_DELIMS = ' \t\r\n"\'`,;)}]>';
@@ -152,10 +153,6 @@ export async function forgeFetch(url, opts = {}) {
   }
 }
 
-export async function sleepMs(ms) {
-  if (!(ms > 0)) return;
-  await new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
-    t.unref();
-  });
+export function sleepMs(ms) {
+  return ms > 0 ? delayMs(ms, { unref: true }) : Promise.resolve();
 }

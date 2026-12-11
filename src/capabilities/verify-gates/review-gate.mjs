@@ -65,7 +65,7 @@ export function buildPhaseB1Context({ runState = {}, acceptanceCriteria = [], fe
   }
   return {
     phase: 'review_behavior', runId: runState?.runId ?? runState?.run_id ?? null, headSha: runState?.headSha ?? null,
-    diffLocked: true, diffHunks: null, allowedTools: ['Read', 'Grep', 'Glob'], forbiddenCommands: ['git diff', 'git show', 'git format-patch'],
+    diffLocked: true, diffHunks: null, allowedTools: ['read', 'search'], forbiddenCommands: ['git diff', 'git show', 'git format-patch'],
     acceptanceCriteria: Array.isArray(acceptanceCriteria) ? acceptanceCriteria : [], featureMapSlice: featureSlice,
     proofBundle: proofBundle || null, changedPaths: normPaths, fencedRepoDocs: docs,
   };
@@ -337,20 +337,20 @@ export async function executeReviewGate({ store, run, workspaceRoot, input = {},
       payload: { code: 'PF_E_PHASE_A_INCOMPLETE', missing: phaseA.missing },
     };
   }
-  const hasReviewEvidence = Boolean(input?.reviewVerdict || (typeof input?.summary === 'string' && input.summary.trim().length > 0) || (Array.isArray(input?.diffFiles) && input.diffFiles.length > 0));
+  const hasReviewEvidence = Boolean(input?.reviewVerdict || (Array.isArray(input?.diffFiles) && input.diffFiles.length > 0));
   if (!hasReviewEvidence) {
     return {
       exitCode: 1, verdict: 'failed', factType, scopeDigests: epoch?.scopeDigests || {},
-      summary: 'Review gate requires explicit reviewVerdict, summary, or non-empty diffFiles',
+      summary: 'Review gate requires explicit reviewVerdict or non-empty diffFiles',
       payload: { code: 'PF_E_REVIEW_VERDICT_REQUIRED' },
     };
   }
-  if (input?.reviewVerdict) {
+  if (input?.reviewVerdict !== undefined && input?.reviewVerdict !== null) {
     const v = validateReviewVerdict(input.reviewVerdict);
     if (!v.ok) {
       return {
         exitCode: 1, verdict: 'failed', factType, scopeDigests: epoch?.scopeDigests || {},
-        summary: `Review verdict rejected: ${v.code || 'invalid'}`, payload: v,
+        summary: `Review verdict rejected: ${Array.isArray(v.codes) && v.codes.length > 0 ? v.codes.join(', ') : (v.code || 'invalid')}`, payload: v,
       };
     }
   }

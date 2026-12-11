@@ -57,11 +57,10 @@ export function createCapabilityRegistry() {
     return provider;
   };
   const registerCapability = (capSpec) => { const n = validateCapabilitySpec(capSpec); capabilities.set(n.id, n); return n; };
-  const registerCapabilityExecutor = (idOrSpec, executeFn, meta = {}) => registerCapability(isPlainObject(idOrSpec) ? idOrSpec : { ...meta, id: idOrSpec, execute: executeFn });
   return Object.freeze({
     registerSandboxProvider, getSandboxProvider: (m) => sandboxProviders.get(m) ?? null, listSandboxModes: () => [...sandboxProviders.keys()],
     registerVerifierProvider, getVerifierProvider: (id) => verifierProviders.get(id) ?? null, listVerifierProviders: () => [...verifierProviders.keys()],
-    registerCapability, registerCapabilityExecutor, getCapability: (id) => capabilities.get(id) ?? null, hasCapability: (id) => capabilities.has(id), listCapabilities: () => [...capabilities.values()],
+    registerCapability, getCapability: (id) => capabilities.get(id) ?? null, hasCapability: (id) => capabilities.has(id), listCapabilities: () => [...capabilities.values()],
   });
 }
 
@@ -81,8 +80,4 @@ export function registerVerifierProvider(id, provider) {
 
 export function registerCapability(capSpec) {
   return defaultRegistry.registerCapability(capSpec);
-}
-
-export function registerCapabilityExecutor(idOrSpec, executeFn, meta = {}) {
-  return defaultRegistry.registerCapabilityExecutor(idOrSpec, executeFn, meta);
 }

@@ -115,7 +115,7 @@ export function runWorkspacePreflight({ store, pfHome, defaultsDir, registry = n
   }
   for (const r of effRules) {
     if (r.kind === 'require_skill') addSkillCheck(r.requirement || r.args?.skillId || r.skillId, null, r.ruleId);
-    else if (r.kind === 'require_read' || r.kind === 'require_doc') addDocCheck(r.requirement || r.args?.docPath || r.docPath, null, r.ruleId);
+    else if (r.kind === 'require_read') addDocCheck(r.requirement || r.args?.docPath || r.docPath, null, r.ruleId);
     else if (r.kind === 'require_check' && String(r.requirement || '').startsWith('slot:')) addSlotCheck(String(r.requirement).slice(5).trim(), null, r.ruleId);
   }
   const requiresHardware = Boolean(wsCfg.requireHardwareAuth || policyGates.requireHardwareAuth);

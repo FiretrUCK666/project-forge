@@ -260,11 +260,11 @@ export function registerGitSandboxCapabilities(registry) {
   for (const mode of gitProvider.modes || ['in-place-draft', 'in-place-audited', 'hermetic-worktree']) {
     registry.registerSandboxProvider(mode, gitProvider);
   }
-  registry.registerCapability({ id: gitProvider.id || 'pf.sandbox.git', effect: 'write', emits: ['sandbox.ready'] });
   registry.registerCapability({
     id: 'pf.git.snapshot',
     effect: 'read',
     emits: ['pf.draft.oriented', 'pf.integrate.oriented'],
+    metadata: { group: 'workspace', defaultRole: 'coordinator', defaultSandbox: 'read-only', preset: true, supportsSlot: false },
     execute: async ({ run, workspaceRoot }) => {
       const snap = workspaceRoot ? await gitProvider.getRepoSnapshot(workspaceRoot) : { isGitRepo: false };
       return {
@@ -279,6 +279,7 @@ export function registerGitSandboxCapabilities(registry) {
     id: 'pf.workspace.edit',
     effect: 'write',
     emits: ['pf.draft.edited', 'pf.impl.edited'],
+    metadata: { group: 'workspace', defaultRole: 'implementer', defaultSandbox: 'sandbox-write', preset: true, supportsSlot: false },
     execute: async ({ store, run, lease, workspaceRoot, input, epoch }) => {
       const effectiveRoot = run?.worktree_path || workspaceRoot;
       const factType = run?.lane === 'integrate' ? 'pf.impl.edited' : 'pf.draft.edited';
@@ -352,6 +353,7 @@ export function registerGitSandboxCapabilities(registry) {
     id: 'pf.git.land',
     effect: 'external',
     emits: ['pf.integrate.landed'],
+    metadata: { group: 'workspace', defaultRole: 'coordinator', defaultSandbox: 'external-oneway', preset: true, supportsSlot: false },
     execute: async ({ store, run, workspaceRoot, input, epoch }) => {
       const effectiveRoot = run?.worktree_path || workspaceRoot;
       if (!effectiveRoot) return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', summary: 'workspaceRoot unavailable' };
@@ -400,6 +402,7 @@ export function registerGitSandboxCapabilities(registry) {
     id: 'pf.git.adopt_dirty',
     effect: 'write',
     emits: ['pf.git.dirty_adopted'],
+    metadata: { group: 'workspace', defaultRole: 'coordinator', defaultSandbox: 'sandbox-write', preset: false, supportsSlot: false },
     execute: async ({ workspaceRoot, pfHome, input }) => {
       const repoRoot = input?.repoRoot || workspaceRoot;
       const worktreePath = input?.worktreePath || null;
@@ -415,6 +418,7 @@ export function registerGitSandboxCapabilities(registry) {
     id: 'pf.git.concurrency_radar',
     effect: 'read',
     emits: ['pf.git.concurrency_scanned'],
+    metadata: { group: 'workspace', defaultRole: 'coordinator', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ workspaceRoot }) => {
       const payload = await scanWorktreeConcurrency({ repoRoot: workspaceRoot });
       return { exitCode: 0, verdict: 'verified', factType: 'pf.git.concurrency_scanned', payload };
@@ -424,6 +428,7 @@ export function registerGitSandboxCapabilities(registry) {
     id: 'pf.git.dep_guard',
     effect: 'verify',
     emits: ['pf.git.dep_checked'],
+    metadata: { group: 'workspace', defaultRole: 'implementer', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ workspaceRoot, input }) => {
       const worktreeRoot = input?.worktreeRoot || input?.worktreePath || workspaceRoot;
       let mainRoot = input?.mainRoot || input?.primaryRepoRoot || null;

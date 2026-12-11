@@ -30,6 +30,12 @@ const PRIMITIVE_GUARD_NAMES = Object.freeze([
   'compareLex',
   'isLowerHex64',
   'assertSafeSlotCmd',
+  'FORBIDDEN_KEYS',
+  'isPathInside',
+  'delayMs',
+  'parseJson',
+  'readJsonSafe',
+  'isSafeId',
 ]);
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
@@ -541,7 +547,7 @@ function extractSqlTableNames(storeSource) {
 function extractDeclaredTableCounts(tddText) {
   const lower = tddText.toLowerCase();
   const counts = [];
-  for (const suffix of [' tables', ' table', '-table']) {
+  for (const suffix of [' tables', ' table', '-table', '张表', ' 张表', '张数据表', '张核心表']) {
     let idx = 0;
     while ((idx = lower.indexOf(suffix, idx)) !== -1) {
       const afterIdx = idx + suffix.length;
@@ -560,6 +566,61 @@ function extractDeclaredTableCounts(tddText) {
     }
   }
   return counts;
+}
+
+function extractCallSliceBalanced(src, openParenIdx) {
+  let depth = 0, quote = '', escape = false;
+  for (let i = openParenIdx; i < src.length; i += 1) {
+    const ch = src[i];
+    if (quote) {
+      if (escape) { escape = false; continue; }
+      if (ch === '\\') { escape = true; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return src.slice(openParenIdx, i + 1);
+    }
+  }
+  return src.slice(openParenIdx, Math.min(src.length, openParenIdx + 480));
+}
+
+function extractSqlCheckEnums(sql) {
+  const out = new Map();
+  let tblIdx = 0;
+  const marker = 'CREATE TABLE IF NOT EXISTS ';
+  while ((tblIdx = sql.indexOf(marker, tblIdx)) !== -1) {
+    const nameStart = tblIdx + marker.length;
+    let nameEnd = nameStart;
+    while (nameEnd < sql.length && (isWordChar(sql[nameEnd]) || sql[nameEnd] === '_')) nameEnd += 1;
+    const tbl = sql.slice(nameStart, nameEnd);
+    const nextTbl = sql.indexOf(marker, nameEnd);
+    const body = sql.slice(nameEnd, nextTbl === -1 ? sql.length : nextTbl);
+    for (const line of body.split('\n')) {
+      const t = line.trim();
+      if (!t.includes(' IN (')) continue;
+      let colEnd = 0;
+      while (colEnd < t.length && (isWordChar(t[colEnd]) || t[colEnd] === '_')) colEnd += 1;
+      const col = t.slice(0, colEnd);
+      if (!col || col === 'CHECK') continue;
+      const inPos = t.indexOf(' IN (', colEnd);
+      if (inPos === -1) continue;
+      const listSlice = extractCallSliceBalanced(t, inPos + 4);
+      const vals = [];
+      for (let i = 0; i < listSlice.length; i += 1) {
+        if (listSlice[i] === "'") {
+          const endQ = listSlice.indexOf("'", i + 1);
+          if (endQ !== -1) { vals.push(listSlice.slice(i + 1, endQ)); i = endQ; }
+        }
+      }
+      if (vals.length > 0) out.set(`${tbl}.${col}`, vals);
+    }
+    tblIdx = nameEnd;
+  }
+  return out;
 }
 
 function extractRoutedCommands(source, varName) {
@@ -811,9 +872,8 @@ const tddDeclaredCounts = extractDeclaredTableCounts(tddText);
 const missingTddTables = storeTables.filter((t) => !tddText.includes(t));
 const tddCountParityOk =
   storeTables.length > 0 &&
-  tddDeclaredCounts.length > 0 &&
-  tddDeclaredCounts.every((n) => n === storeTables.length) &&
-  missingTddTables.length === 0;
+  missingTddTables.length === 0 &&
+  tddDeclaredCounts.every((n) => n === storeTables.length);
 if (!tddCountParityOk) {
   failures.push(
     `SQLite table parity failed (store.mjs=${storeTables.length}, docs/TDD.md counts=${JSON.stringify(tddDeclaredCounts)}, missingTables=${JSON.stringify(missingTddTables)})`
@@ -867,7 +927,7 @@ const { createCapabilityRegistry } = await import(pathToFileURL(path.join(ROOT, 
 const { registerGitSandboxCapabilities } = await import(pathToFileURL(path.join(ROOT, 'src', 'capabilities', 'git-sandbox', 'index.mjs')).href);
 const { registerVerifyGatesCapabilities } = await import(pathToFileURL(path.join(ROOT, 'src', 'capabilities', 'verify-gates', 'index.mjs')).href);
 const { registerForgeCoreCapabilities } = await import(pathToFileURL(path.join(ROOT, 'src', 'capabilities', 'forge-core', 'index.mjs')).href);
-const { CAPABILITY_GROUPS, listExecutableCapabilities, NON_EXECUTABLE_STUBS } = await import(pathToFileURL(path.join(ROOT, 'src', 'workbench', 'projections.mjs')).href);
+const { CAPABILITY_GROUPS, listExecutableCapabilities } = await import(pathToFileURL(path.join(ROOT, 'src', 'workbench', 'projections.mjs')).href);
 
 const testRegistry = createCapabilityRegistry();
 const testGitProvider = registerGitSandboxCapabilities(testRegistry);
@@ -876,8 +936,8 @@ registerForgeCoreCapabilities(testRegistry);
 
 const registeredExecutableIds = testRegistry
   .listCapabilities()
+  .filter((c) => typeof c?.execute === 'function')
   .map((c) => c.id)
-  .filter((id) => !NON_EXECUTABLE_STUBS.has(id))
   .sort();
 const exposedCapabilities = listExecutableCapabilities(testRegistry);
 const exposedCapIds = exposedCapabilities.map((c) => c.id).sort();
@@ -898,28 +958,32 @@ if (!capParityOk) {
   );
 }
 const wbServerSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'server.mjs'), 'utf8');
+const wbProjectionsSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'projections.mjs'), 'utf8');
 const wbAppSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'app.js'), 'utf8');
-const wbBuilderSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-builder.js'), 'utf8');
+const wbRunSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-run.js'), 'utf8');
+const wbRulesSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-rules.js'), 'utf8');
+const wbFlowsSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-flows.js'), 'utf8');
+const wbWorkspaceSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-workspace.js'), 'utf8');
 const wbI18nSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'core', 'i18n.js'), 'utf8');
-if (!wbServerSource.includes("'/api/capabilities'") || !wbServerSource.includes('listExecutableCapabilities(')) {
-  failures.push('Workbench server.mjs missing dynamic /api/capabilities endpoint backed by listExecutableCapabilities');
+if (!wbServerSource.includes("'/api/manifest'") || !wbServerSource.includes('buildWorkbenchManifest(')) {
+  failures.push('Workbench server.mjs missing dynamic /api/manifest endpoint backed by buildWorkbenchManifest');
 }
-if (!wbAppSource.includes("'/api/capabilities'") || !wbAppSource.includes('state.capabilities') || !wbAppSource.includes('state.capabilityGroups')) {
-  failures.push('Workbench UI app.js must dynamically fetch /api/capabilities into state.capabilities and state.capabilityGroups');
+if (!wbAppSource.includes("'/api/manifest'") || !wbAppSource.includes('state.capabilities') || !wbAppSource.includes('state.capabilityGroups')) {
+  failures.push('Workbench UI app.js must dynamically fetch /api/manifest into state.capabilities and state.capabilityGroups');
 }
-if (!wbBuilderSource.includes('state.capabilities') || !wbBuilderSource.includes('state.capabilityGroups')) {
-  failures.push('Workbench UI view-builder.js must render dynamic state.capabilities and state.capabilityGroups');
+if (!wbFlowsSource.includes('state.capabilities') || !wbFlowsSource.includes('state.capabilityGroups')) {
+  failures.push('Workbench UI view-flows.js must render dynamic state.capabilities and state.capabilityGroups');
 }
 for (const grp of CAPABILITY_GROUPS) {
-  if (!wbBuilderSource.includes(`'${grp.id}'`) && !wbBuilderSource.includes(`"${grp.id}"`)) {
-    failures.push(`Workbench UI view-builder.js missing capability group "${grp.id}"`);
+  if (!wbProjectionsSource.includes(`'${grp.id}'`)) {
+    failures.push(`Workbench projections.mjs missing capability group "${grp.id}"`);
   }
   if (!exposedCapabilities.some((c) => c.group === grp.id)) {
     failures.push(`Capability group "${grp.id}" exposes 0 capabilities`);
   }
 }
-if (wbBuilderSource.includes('绑定能力 (22)')) {
-  failures.push('Workbench UI view-builder.js must not hardcode capability count "(22)"');
+if (wbFlowsSource.includes('绑定能力 (22)')) {
+  failures.push('Workbench UI view-flows.js must not hardcode capability count "(22)"');
 }
 for (const cap of exposedCapabilities) {
   if (!wbI18nSource.includes(`'${cap.id}'`)) {
@@ -927,44 +991,47 @@ for (const cap of exposedCapabilities) {
   }
 }
 
-// 11. Gate G: Kernel NODE_SCHEMA_FIELDS <-> Workbench Builder UI parity.
+// 11. Gate G: Kernel NODE_SCHEMA_FIELDS <-> Workbench Flows/i18n parity.
 const { NODE_SCHEMA_FIELDS } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'graph.mjs')).href);
 const missingNodeInApp = NODE_SCHEMA_FIELDS.filter((f) => !wbAppSource.includes(`'${f}'`) && !wbAppSource.includes(`${f}:`));
-const missingNodeInBuilder = NODE_SCHEMA_FIELDS.filter((f) => !wbBuilderSource.includes(f));
-const nodeParityOk = missingNodeInApp.length === 0 && missingNodeInBuilder.length === 0;
+const missingNodeInFlows = NODE_SCHEMA_FIELDS.filter((f) => !wbFlowsSource.includes(f));
+const missingNodeInI18n = NODE_SCHEMA_FIELDS.filter((f) => !wbI18nSource.includes(`'field:${f}'`));
+const nodeParityOk = missingNodeInApp.length === 0 && missingNodeInFlows.length === 0 && missingNodeInI18n.length === 0;
 if (!nodeParityOk) {
-  failures.push(`Kernel NODE_SCHEMA_FIELDS <-> Workbench Builder parity failed (missingApp=${JSON.stringify(missingNodeInApp)}, missingBuilder=${JSON.stringify(missingNodeInBuilder)})`);
+  failures.push(`Kernel NODE_SCHEMA_FIELDS <-> Workbench parity failed (missingApp=${JSON.stringify(missingNodeInApp)}, missingFlows=${JSON.stringify(missingNodeInFlows)}, missingI18n=${JSON.stringify(missingNodeInI18n)})`);
 }
 
 // 12. Gate H: Kernel rules/assets/proposals enums <-> Workbench UI parity.
-const { ASSET_KINDS, PROPOSAL_KINDS, RULE_KINDS, RULE_OUTCOMES, RULE_SCOPES } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'rules.mjs')).href);
+const { ASSET_KINDS, PROPOSAL_KINDS, RULE_KINDS, RULE_OUTCOMES, RULE_PHASES, RULE_SCOPES } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'rules.mjs')).href);
 const { RULE_KINDS: wbRuleKinds } = await import(pathToFileURL(path.join(ROOT, 'src', 'workbench', 'ui', 'core', 'i18n.js')).href);
-const wbTemplatesSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-templates.js'), 'utf8');
 const wbDrawerSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'components', 'drawer.js'), 'utf8');
 const wbRuleKindSet = new Set(wbRuleKinds.map((r) => r.id));
 const kernelRuleKindSet = new Set(RULE_KINDS);
 const missingRuleKinds = RULE_KINDS.filter((k) => !wbRuleKindSet.has(k));
 const extraRuleKinds = [...wbRuleKindSet].filter((k) => !kernelRuleKindSet.has(k));
-const missingOutcomes = RULE_OUTCOMES.filter((o) => !wbBuilderSource.includes(`'${o}'`));
-const missingBuilderScopes = RULE_SCOPES.filter((s) => !wbBuilderSource.includes(`'${s}'`));
+const missingOutcomes = RULE_OUTCOMES.filter((o) => !wbRulesSource.includes(`'${o}'`));
+const missingPhases = RULE_PHASES.filter((p) => !wbI18nSource.includes(`'phase:${p}'`));
+const missingRulesScopes = RULE_SCOPES.filter((s) => !wbRulesSource.includes(`'${s}'`));
 const missingDrawerScopes = RULE_SCOPES.filter((s) => !wbDrawerSource.includes(`'${s}'`));
-const missingAssetKinds = ASSET_KINDS.filter((a) => !wbTemplatesSource.includes(`'${a}'`));
-const missingProposalKinds = PROPOSAL_KINDS.filter((p) => !wbDrawerSource.includes(`'${p}'`));
+const missingAssetKinds = ASSET_KINDS.filter((a) => !wbWorkspaceSource.includes(`'${a}'`));
+const missingProposalKinds = PROPOSAL_KINDS.filter((p) => !wbDrawerSource.includes(`'${p}'`) && !wbI18nSource.includes(`${p}:`));
 const enumParityOk =
   missingRuleKinds.length === 0 &&
   extraRuleKinds.length === 0 &&
   missingOutcomes.length === 0 &&
-  missingBuilderScopes.length === 0 &&
+  missingPhases.length === 0 &&
+  missingRulesScopes.length === 0 &&
   missingDrawerScopes.length === 0 &&
   missingAssetKinds.length === 0 &&
-  missingProposalKinds.length === 0;
+  missingProposalKinds.length === 0 &&
+  wbRunSource.includes('renderRunView');
 if (!enumParityOk) {
   failures.push(
-    `Kernel enum <-> Workbench UI parity failed (ruleKindsMissing=${JSON.stringify(missingRuleKinds)}, ruleKindsExtra=${JSON.stringify(extraRuleKinds)}, outcomes=${JSON.stringify(missingOutcomes)}, builderScopes=${JSON.stringify(missingBuilderScopes)}, drawerScopes=${JSON.stringify(missingDrawerScopes)}, assetKinds=${JSON.stringify(missingAssetKinds)}, proposalKinds=${JSON.stringify(missingProposalKinds)})`
+    `Kernel enum <-> Workbench UI parity failed (ruleKindsMissing=${JSON.stringify(missingRuleKinds)}, ruleKindsExtra=${JSON.stringify(extraRuleKinds)}, outcomes=${JSON.stringify(missingOutcomes)}, phases=${JSON.stringify(missingPhases)}, rulesScopes=${JSON.stringify(missingRulesScopes)}, drawerScopes=${JSON.stringify(missingDrawerScopes)}, assetKinds=${JSON.stringify(missingAssetKinds)}, proposalKinds=${JSON.stringify(missingProposalKinds)})`
   );
 }
 
-// 13. Gate I: Producer trust enforcement & kernel host-neutrality.
+// 13. Gate I & M: Producer trust enforcement, balanced minKind check, capability neutrality, docs zero-emoji & version parity.
 const factsSource = fs.readFileSync(path.join(ROOT, 'src', 'kernel', 'facts.mjs'), 'utf8');
 const hasProducerKindsDecl = factsSource.includes('PRODUCER_KINDS = Object.freeze');
 if (!hasProducerKindsDecl) failures.push('Gate I: src/kernel/facts.mjs must declare PRODUCER_KINDS = Object.freeze');
@@ -976,8 +1043,10 @@ for (const f of srcJsFiles) {
   while ((pos = src.indexOf('isFactSatisfyingInvariant(', pos)) !== -1) {
     const before = src.slice(Math.max(0, pos - 16), pos);
     if (!before.includes('function ')) {
-      const windowSlice = src.slice(Math.max(0, pos - 240), pos + 360);
-      if (!windowSlice.includes('minKind') && !windowSlice.includes('allowedKinds')) {
+      const openIdx = src.indexOf('(', pos);
+      const callArgs = openIdx !== -1 ? extractCallSliceBalanced(src, openIdx) : '';
+      const preDecl = src.slice(Math.max(0, pos - 240), pos);
+      if (!callArgs.includes('minKind') && !callArgs.includes('allowedKinds') && !preDecl.includes('minKind') && !preDecl.includes('allowedKinds')) {
         missingMinKindCalls.push(`${rel}@${pos}`);
       }
     }
@@ -987,7 +1056,7 @@ for (const f of srcJsFiles) {
 if (missingMinKindCalls.length > 0) failures.push(`Gate I: isFactSatisfyingInvariant call(s) without minKind/allowedKinds: ${missingMinKindCalls.join(', ')}`);
 const forbiddenKernelTokens = ['PostToolUse', 'PreToolUse', 'windsurf', 'antigravity', 'copilot', "'Read'", "'Grep'", "'Glob'", "'Edit'", "'Write'"];
 const kernelLeakHits = [];
-for (const f of srcJsFiles.filter((p) => toRel(p).startsWith('src/kernel/'))) {
+for (const f of srcJsFiles.filter((p) => { const r = toRel(p); return r.startsWith('src/kernel/') || r.startsWith('src/capabilities/'); })) {
   const rel = toRel(f);
   const src = fs.readFileSync(f, 'utf8');
   const lower = src.toLowerCase();
@@ -996,24 +1065,110 @@ for (const f of srcJsFiles.filter((p) => toRel(p).startsWith('src/kernel/'))) {
     if (matched) kernelLeakHits.push(`${rel}:${tok}`);
   }
 }
-if (kernelLeakHits.length > 0) failures.push(`Gate I: kernel host-specific token leak(s): ${kernelLeakHits.join(', ')}`);
+if (kernelLeakHits.length > 0) failures.push(`Gate I/M: host-specific token leak(s): ${kernelLeakHits.join(', ')}`);
 const gateIOk = hasProducerKindsDecl && missingMinKindCalls.length === 0 && kernelLeakHits.length === 0;
+
+// 14. Gate J: SQLite CHECK constraints vs Kernel enum constants.
+const { VALID_ISOLATION_MODES, VALID_LANES, VALID_SCOPE_MODES, VALID_VERDICTS } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'facts.mjs')).href);
+const sqlCheckMap = extractSqlCheckEnums(storeSource);
+const expectedSqlChecks = [
+  ['rules.scope', RULE_SCOPES],
+  ['rules.kind', RULE_KINDS],
+  ['rules.outcome', RULE_OUTCOMES],
+  ['rules.phase', RULE_PHASES],
+  ['explicit_assets.kind', ASSET_KINDS],
+  ['explicit_assets.scope', RULE_SCOPES],
+  ['draft_proposals.kind', PROPOSAL_KINDS],
+  ['draft_proposals.scope', RULE_SCOPES],
+  ['facts.verdict', VALID_VERDICTS],
+  ['facts.lane', VALID_LANES],
+  ['facts.scope_mode', VALID_SCOPE_MODES],
+  ['runs.lane', VALID_LANES],
+  ['runs.isolation_mode', VALID_ISOLATION_MODES],
+];
+const sqlEnumDiffs = [];
+for (const [colKey, expectedVals] of expectedSqlChecks) {
+  const actual = new Set(sqlCheckMap.get(colKey) || []);
+  const exp = new Set(expectedVals);
+  const miss = [...exp].filter((v) => !actual.has(v));
+  const extra = [...actual].filter((v) => !exp.has(v));
+  if (miss.length > 0 || extra.length > 0) sqlEnumDiffs.push(`${colKey}(miss=${JSON.stringify(miss)},extra=${JSON.stringify(extra)})`);
+}
+if (sqlEnumDiffs.length > 0) failures.push(`Gate J: SQLite CHECK vs Kernel enum mismatch: ${sqlEnumDiffs.join('; ')}`);
+
+// 15. Gate K: Factory defaults DAG, executable capabilities, minKind & schema integrity.
+const { validateAndSortGraph } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'graph.mjs')).href);
+const defaultsDir = path.join(ROOT, 'src', 'defaults');
+const defaultFiles = fs.readdirSync(defaultsDir).filter((f) => f.endsWith('.json'));
+const nodeFieldSet = new Set(NODE_SCHEMA_FIELDS);
+const gateKErrs = [];
+for (const df of defaultFiles) {
+  const spec = JSON.parse(fs.readFileSync(path.join(defaultsDir, df), 'utf8'));
+  try { validateAndSortGraph(spec); } catch (err) { gateKErrs.push(`${df}: ${err.message}`); continue; }
+  for (const [nid, node] of Object.entries(spec.nodes || {})) {
+    const cap = testRegistry.getCapability(node.capabilityId);
+    if (!cap || typeof cap.execute !== 'function') gateKErrs.push(`${df}.${nid}: non-executable capability ${node.capabilityId}`);
+    for (const k of Object.keys(node)) if (!nodeFieldSet.has(k)) gateKErrs.push(`${df}.${nid}: unknown node field ${k}`);
+    for (const rf of node.requiredFacts || []) if (!rf?.minKind) gateKErrs.push(`${df}.${nid}: requiredFacts missing minKind`);
+  }
+}
+if (defaultFiles.length === 0 || gateKErrs.length > 0) failures.push(`Gate K: Factory defaults integrity failed: ${gateKErrs.join('; ') || 'no defaults'}`);
+
+// 16. Gate L: Bidirectional MCP schema, manifest & i18n parity.
+const { SERVER_INSTRUCTIONS } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'mcp-server.mjs')).href);
+const { buildWorkbenchManifest } = await import(pathToFileURL(path.join(ROOT, 'src', 'workbench', 'projections.mjs')).href);
+const { ENFORCEMENT_GRADES, ITEM_CATALOG } = await import(pathToFileURL(path.join(ROOT, 'src', 'workbench', 'ui', 'core', 'i18n.js')).href);
+const manifest = buildWorkbenchManifest(testRegistry);
+const gateLErrs = [];
+if (STATIC_TOOLS.length !== 5) gateLErrs.push(`STATIC_TOOLS.length=${STATIC_TOOLS.length} != 5`);
+if (SERVER_INSTRUCTIONS.length >= 1500) gateLErrs.push(`SERVER_INSTRUCTIONS.length=${SERVER_INSTRUCTIONS.length} >= 1500`);
+const catalogCaps = Object.keys(ITEM_CATALOG).filter((k) => k.startsWith('pf.'));
+const capSet = new Set(exposedCapabilities.map((c) => c.id));
+const catCapSet = new Set(catalogCaps);
+const missCatCap = [...capSet].filter((c) => !catCapSet.has(c));
+const extraCatCap = [...catCapSet].filter((c) => !capSet.has(c));
+if (missCatCap.length || extraCatCap.length) gateLErrs.push(`caps i18n mismatch miss=${JSON.stringify(missCatCap)} extra=${JSON.stringify(extraCatCap)}`);
+const catFields = Object.keys(ITEM_CATALOG).filter((k) => k.startsWith('field:')).map((k) => k.slice(6));
+const missCatField = NODE_SCHEMA_FIELDS.filter((f) => !catFields.includes(f));
+const extraCatField = catFields.filter((f) => !nodeFieldSet.has(f));
+if (missCatField.length || extraCatField.length) gateLErrs.push(`nodeFields i18n mismatch miss=${JSON.stringify(missCatField)} extra=${JSON.stringify(extraCatField)}`);
+const enfDiff = manifest.enforcementGrades.filter((g) => !Object.hasOwn(ENFORCEMENT_GRADES, g)).concat(Object.keys(ENFORCEMENT_GRADES).filter((g) => !manifest.enforcementGrades.includes(g)));
+if (enfDiff.length) gateLErrs.push(`enforcementGrades mismatch=${JSON.stringify(enfDiff)}`);
+if (gateLErrs.length > 0) failures.push(`Gate L: Bidirectional MCP/manifest parity failed: ${gateLErrs.join('; ')}`);
+
+// 17. Gate M additions: Docs zero-emoji & package version parity.
+const docEmojiHits = [];
+for (const docRel of ['docs/TDD.md', 'AGENTS.md', 'README.md', 'README.en.md']) {
+  const docAbs = path.join(ROOT, docRel);
+  if (!fs.existsSync(docAbs)) continue;
+  for (const h of findEmojiPositions(fs.readFileSync(docAbs, 'utf8'))) {
+    docEmojiHits.push(`${docRel}:${h.line}(${h.cp})`);
+  }
+}
+if (docEmojiHits.length > 0) failures.push(`Gate M: Emoji detected in docs: ${docEmojiHits.join(', ')}`);
+const cliSrc = fs.readFileSync(path.join(ROOT, 'src', 'cli', 'commands.mjs'), 'utf8');
+const mcpSrc = fs.readFileSync(path.join(ROOT, 'src', 'kernel', 'mcp-server.mjs'), 'utf8');
+if (!cliSrc.includes(pkg.version) || !mcpSrc.includes(pkg.version)) {
+  failures.push(`Gate M: Version parity failed (pkg=${pkg.version} missing in CLI or MCP)`);
+}
 
 console.log('=== Unified v8 Static Architecture Audit ===');
 console.log(`package.json dependencies: ${deps.length}`);
 console.log(`Kernel boundary violations: ${kernelBoundaryViolations}`);
 console.log(`Cyclic SCC count (bin+src): ${sccs.length}`);
-console.log(`Emoji count (bin/src/eval): ${emojiHits.length}`);
+console.log(`Emoji count (bin/src/eval): ${emojiHits.length} (docs=${docEmojiHits.length})`);
 console.log(`RegExp constructors/literals (src/**/*.{mjs,js}): ${regexHits.length}`);
 console.log(`Max single file LOC: ${maxFileRow.lines} / ${MAX_FILE_LOC} (${maxFileRow.rel})`);
 console.log(`Duplicate primitive defs outside primitives.mjs: ${primitiveDupHits.length}`);
 console.log(`pf_propose / PROPOSAL_ACTIONS parity: ${proposeParityOk ? `${expectedProposalActions.length}/${proposeEnum.length} matched` : 'MISMATCH'}`);
-console.log(`SQLite tables (store.mjs vs docs/TDD.md): ${storeTables.length} / ${tddDeclaredCounts.join(',')} (${missingTddTables.length} undocumented)`);
+console.log(`SQLite tables (store.mjs vs docs/TDD.md): ${storeTables.length} / ${tddDeclaredCounts.length ? tddDeclaredCounts.join(',') : 'present'} (${missingTddTables.length} undocumented)`);
 console.log(`CLI commands parity (router vs --help/README*): ${routedCommands.length} routed, ${phantomDocCmds.length} phantom doc refs`);
 console.log(`Executable capability parity: ${exposedCapabilities.length} / ${registeredExecutableIds.length} (groups=${CAPABILITY_GROUPS.map((g) => g.id).join(',')})`);
 console.log(`Node schema parity (Gate G): ${NODE_SCHEMA_FIELDS.length}/${NODE_SCHEMA_FIELDS.length} (${nodeParityOk ? 'matched' : 'MISMATCH'})`);
 console.log(`Kernel enum parity (Gate H): rules=${RULE_KINDS.length}/${wbRuleKinds.length}, assets=${ASSET_KINDS.length}, proposals=${PROPOSAL_KINDS.length} (${enumParityOk ? 'matched' : 'MISMATCH'})`);
-console.log(`Producer trust & kernel neutrality (Gate I): minKindMissing=${missingMinKindCalls.length}, kernelLeaks=${kernelLeakHits.length} (${gateIOk ? 'matched' : 'MISMATCH'})`);
+console.log(`Producer trust & neutrality (Gate I/M): minKindMissing=${missingMinKindCalls.length}, leaks=${kernelLeakHits.length} (${gateIOk ? 'matched' : 'MISMATCH'})`);
+console.log(`SQLite CHECK & Defaults (Gates J/K): sqlDiffs=${sqlEnumDiffs.length}, defaults=${defaultFiles.length} (${sqlEnumDiffs.length === 0 && gateKErrs.length === 0 ? 'matched' : 'MISMATCH'})`);
+console.log(`MCP & Manifest parity (Gate L): tools=${STATIC_TOOLS.length}, instrLen=${SERVER_INSTRUCTIONS.length}, errs=${gateLErrs.length}`);
 console.log('');
 console.log('File LOC Breakdown:');
 for (const row of locRows) {

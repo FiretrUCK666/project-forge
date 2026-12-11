@@ -1,24 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPathInside as isPathInsideKernel } from '../../kernel/primitives.mjs';
 import { runGit, safeRealpath, splitLines } from './git-inspect.mjs';
 
-function normalizeComparePath(p) {
-  const resolved = safeRealpath(p);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-export function isPathInside(candidatePath, baseDir) {
-  const cand = normalizeComparePath(candidatePath);
-  const base = normalizeComparePath(baseDir);
-  if (cand === base) return true;
-  const rel = path.relative(base, cand);
-  if (!rel) return true;
-  return !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
 function pointsToMainOutsideWorktree(targetPath, mainRoot, worktreeRoot) {
-  return isPathInside(targetPath, mainRoot) && !isPathInside(targetPath, worktreeRoot);
+  return isPathInsideKernel(mainRoot, targetPath, { realpath: true }) && !isPathInsideKernel(worktreeRoot, targetPath, { realpath: true });
 }
 
 function inspectNodeModulesDir(nmDir, mainRoot, worktreeRoot, findings) {

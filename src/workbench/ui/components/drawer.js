@@ -1,7 +1,7 @@
 // Proposal Card (clean plain-Chinese preview), On-Demand 3-Tab Step/Fact Drawer, and Hook/MCP/Attach Modals.
 import { clearAndAppend, fld, h, icon, selOpts } from '../core/dom.js';
-import { formatRuleSentence, resolveMeta, scopeLabel, statusPill } from '../core/display.js';
-import { RULE_KINDS } from '../core/i18n.js';
+import { scopeLabel, statusPill } from '../core/display.js';
+import { formatRuleSentence, resolveMeta } from '../core/display.js';
 
 function renderTeamConfigPreview(payload, lang) {
   const wf = payload.workflow && typeof payload.workflow === 'object' ? payload.workflow : null;
@@ -27,9 +27,15 @@ function renderTeamConfigPreview(payload, lang) {
 export function renderProposalCard(proposal, state, actions) {
   const lang = state.lang;
   const pid = proposal.proposalId || proposal.id;
-  let chosenScope = proposal.scope || 'workspace';
-  const kindMeta = RULE_KINDS.find((k) => k.id === proposal.kind);
-  const title = proposal.title || (kindMeta ? (lang === 'en' ? kindMeta.en : kindMeta.zh) : (proposal.assetId || (lang === 'zh' ? '待确认提案' : 'Draft Proposal')));
+  if (!state.proposalScopes) state.proposalScopes = {};
+  const chosenScope = state.proposalScopes[pid] || proposal.scope || 'workspace';
+  state.proposalScopes[pid] = chosenScope;
+  const kindLabelMap = {
+    rule: lang === 'en' ? 'Rule Proposal' : '规则提案',
+    asset: lang === 'en' ? 'Asset Proposal' : '资产提案',
+    team_config: lang === 'en' ? 'Team Config' : '团队配置',
+  };
+  const title = proposal.title || proposal.assetId || kindLabelMap[proposal.kind] || (lang === 'zh' ? '待确认提案' : 'Draft Proposal');
   const needsAuth = proposal.kind === 'asset' || proposal.kind === 'team_config';
   const payload = proposal.payload || {};
   const ruleLike = payload.kind && payload.target ? formatRuleSentence({ kind: payload.kind, target: payload.target, requirement: payload.requirement, outcome: payload.outcome }, lang) : null;
@@ -47,10 +53,10 @@ export function renderProposalCard(proposal, state, actions) {
       : (proposal.description || proposal.summary ? h('div', { class: 'muted' }, proposal.description || proposal.summary) : null),
     proposal.sourceQuote ? h('div', { class: 'muted' }, `“${proposal.sourceQuote}”`) : null,
     h('div', { class: 'row-between' },
-      h('select', { value: chosenScope, 'aria-label': lang === 'zh' ? '作用域' : 'Scope', onChange: (e) => { chosenScope = e.target.value; } },
+      h('select', { value: chosenScope, 'aria-label': lang === 'zh' ? '作用域' : 'Scope', onChange: (e) => { state.proposalScopes[pid] = e.target.value; } },
         ...['run', 'workspace', 'global'].map((sc) => h('option', { value: sc, selected: chosenScope === sc }, scopeLabel(sc, lang)))),
       h('div', { class: 'row' },
-        h('button', { class: 'btn btn-sm btn-primary', onClick: () => actions.approveProposal(pid, chosenScope, needsAuth) }, lang === 'zh' ? (needsAuth ? '确认启用' : '批准启用') : 'Approve'),
+        h('button', { class: 'btn btn-sm btn-primary', onClick: () => actions.approveProposal(pid, state.proposalScopes[pid] || chosenScope, needsAuth) }, lang === 'zh' ? (needsAuth ? '确认启用' : '批准启用') : 'Approve'),
         h('button', { class: 'btn btn-sm btn-ghost', onClick: () => actions.discardProposal(pid) }, lang === 'zh' ? '暂不采纳' : 'Dismiss')
       )
     )
@@ -120,11 +126,14 @@ export function renderModal(state, actions) {
   if (!state.modal) { root.hidden = true; return clearAndAppend(root); }
   root.hidden = false;
   const lang = state.lang;
-  const isJson = state.modal === 'json-node' || state.modal === 'json-spec';
+  const isJson = state.modal === 'json-node' || state.modal === 'json-spec' || state.modal === 'json-export';
   if (isJson) {
-    const title = state.modal === 'json-node'
-      ? (lang === 'zh' ? '编辑步骤原始 JSON（无损保留自定义键）' : 'Edit Node JSON (Lossless)')
-      : (lang === 'zh' ? '编辑完整流程 Spec JSON（无损双向编辑）' : 'Edit Full Workflow Spec JSON');
+    const isExport = state.modal === 'json-export';
+    const title = isExport
+      ? (lang === 'zh' ? '工作区配置导出 (.project-forge.json)' : 'Workspace Export JSON')
+      : state.modal === 'json-node'
+        ? (lang === 'zh' ? '编辑步骤原始 JSON（无损保留自定义键）' : 'Edit Node JSON (Lossless)')
+        : (lang === 'zh' ? '编辑完整流程 Spec JSON（无损双向编辑）' : 'Edit Full Workflow Spec JSON');
     root.onclick = () => actions.closeModal();
     return clearAndAppend(root, h('div', { class: 'modal-card modal-wide', onClick: (e) => e.stopPropagation() },
       h('div', { class: 'row-between' },
@@ -133,14 +142,16 @@ export function renderModal(state, actions) {
       ),
       state.jsonModalError ? h('div', { class: 'banner banner-bad' }, state.jsonModalError) : null,
       h('textarea', {
-        class: 'mono json-textarea', value: state.jsonModalDraft || '', dataset: { focusKey: 'json-modal-editor' },
-        onInput: (e) => { state.jsonModalDraft = e.target.value; },
+        class: 'mono json-textarea', value: state.jsonModalDraft || '', dataset: { focusKey: 'json-modal-editor' }, readOnly: isExport,
+        onInput: (e) => { if (!isExport) state.jsonModalDraft = e.target.value; },
       }),
       h('div', { class: 'row-between' },
-        h('span', { class: 'muted' }, lang === 'zh' ? '支持任意自定义字段、when 谓词、docRefs、onFail 与 outputs。' : 'Preserves arbitrary custom fields.'),
+        h('span', { class: 'muted' }, isExport ? (lang === 'zh' ? '可直接复制保存为项目便携配置文件。' : 'Portable workspace config JSON.') : (lang === 'zh' ? '支持任意自定义字段、when 谓词、docRefs、onFail 与 outputs。' : 'Preserves arbitrary custom fields.')),
         h('div', { class: 'row' },
-          h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, lang === 'zh' ? '取消' : 'Cancel'),
-          h('button', { class: 'btn btn-primary btn-sm', onClick: () => actions.applyJsonModal() }, lang === 'zh' ? '应用 JSON' : 'Apply JSON')
+          h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, lang === 'zh' ? '关闭' : 'Close'),
+          isExport
+            ? h('button', { class: 'btn btn-primary btn-sm', onClick: () => actions.copyText(state.jsonModalDraft || '') }, icon('copy', 13), lang === 'zh' ? '复制 JSON' : 'Copy JSON')
+            : h('button', { class: 'btn btn-primary btn-sm', onClick: () => actions.applyJsonModal() }, lang === 'zh' ? '应用 JSON' : 'Apply JSON')
         )
       )
     ));

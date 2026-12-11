@@ -6,14 +6,12 @@ import { listActiveApprovals } from '../../kernel/policy.mjs';
 import { listExplicitAssets } from '../../kernel/rules.mjs';
 import { ALLOWED_ENV_TEMPLATES, FORBIDDEN_SECRET_BASENAMES, FORBIDDEN_SECRET_EXTENSIONS, hasSecretPrefixToken, isForbiddenSecretFilename, MAX_SECRET_SCAN_BYTES, scanFilesFromDisk, scanSecrets, SECRET_PREFIXES } from './secrets.mjs';
 import { BLOCKER_NORMALIZERS, computeBlockerFingerprint, normalizeBlockerString } from './blocker-normalizer.mjs';
-import { discoverSkills, prepareSkillPayload, readSkillContent } from './skill-discovery.mjs';
 import { assertValidProofBundle, validateProofBundle } from './proof-bundle.mjs';
 import { assertPhaseAGreen, buildPhaseB1Context, buildPhaseB2Context, canUnlockPhaseB2, executeReviewGate, interrogateFindings, validateReviewVerdict } from './review-gate.mjs';
 import { DEFAULT_TEST_FILE_GLOBS, hasAutomatedTests, isAutomatedTestPath, listCurrentTestFiles, runFaultInjection } from './fault-inject.mjs';
 import { fenceUntrustedAdvisoryText, hasVerifiedOsSandbox, runUntrustedScan } from './untrusted-scan.mjs';
 import { ControlledMcpSubBackend, findBlockedPortInArgs, isBlockedLocalhostPortUrl } from './mcp-subbackend.mjs';
 import { runBaselineDifferentialProbe } from './env-probe.mjs';
-export * from './skill-discovery.mjs';
 export * from './proof-bundle.mjs';
 export * from './review-gate.mjs';
 export * from './fault-inject.mjs';
@@ -339,7 +337,7 @@ export function createVerifyGatesProvider() {
     SECRET_PREFIXES, BLOCKER_NORMALIZERS, scanSecrets, scanFilesFromDisk, isForbiddenSecretFilename,
     runUntrackedHygieneGate, runHygieneAndSecretsGate, hasAutomatedTestsAtBase, detectTestsDeleted,
     detectVerifierModified, runHermeticOrAuditedVerify, normalizeBlockerString, computeBlockerFingerprint,
-    discoverSkills, readSkillContent, prepareSkillPayload, validateProofBundle, assertValidProofBundle,
+    validateProofBundle, assertValidProofBundle,
     assertPhaseAGreen, buildPhaseB1Context, buildPhaseB2Context, canUnlockPhaseB2, validateReviewVerdict,
     interrogateFindings, runFaultInjection, runUntrustedScan, fenceUntrustedAdvisoryText, hasVerifiedOsSandbox,
     ControlledMcpSubBackend, isBlockedLocalhostPortUrl, findBlockedPortInArgs, runBaselineDifferentialProbe,
@@ -354,13 +352,11 @@ function loadWorkspaceConfigJson(store, workspaceId) {
 export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   const vp = createVerifyGatesProvider();
   registry.registerVerifierProvider(vp.id || 'pf.verifier.gates', vp);
-  registry.registerCapability({ id: 'verify.secrets', effect: 'verify', emits: ['secrets.clean'] });
-  registry.registerCapability({ id: 'verify.hygiene', effect: 'verify', emits: ['hygiene.passed'] });
-  registry.registerCapability({ id: 'verify.code', effect: 'verify', emits: ['verify.passed'] });
   registry.registerCapability({
     id: 'pf.verify.draft_floor',
     effect: 'verify',
     emits: ['pf.draft.floor_ok'],
+    metadata: { group: 'verify', defaultRole: 'solo', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ run, workspaceRoot, epoch }) => {
       const root = run?.worktree_path || workspaceRoot;
       if (!gitProvider || !root) return { exitCode: 1, verdict: 'failed', factType: 'pf.draft.floor_ok', summary: 'workspaceRoot unavailable' };
@@ -374,6 +370,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     id: 'pf.verify.hygiene_and_secrets',
     effect: 'verify',
     emits: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'],
+    metadata: { group: 'verify', defaultRole: 'implementer', defaultSandbox: 'read-only', preset: true, supportsSlot: false },
     execute: async ({ run, workspaceRoot, input, epoch }) => {
       const root = run?.worktree_path || workspaceRoot;
       if (!root) return { exitCode: 1, verdict: 'failed', factTypes: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], summary: 'workspaceRoot unavailable' };
@@ -392,6 +389,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     id: 'pf.verify.run',
     effect: 'verify',
     emits: ['pf.verify.code_ok'],
+    metadata: { group: 'verify', defaultRole: 'implementer', defaultSandbox: 'read-only', preset: true, supportsSlot: true },
     execute: async ({ store, run, workspaceRoot, input, epoch }) => {
       const root = run?.worktree_path || workspaceRoot;
       if (!root) return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok', summary: 'workspaceRoot unavailable' };
@@ -461,6 +459,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   });
   registry.registerCapability({
     id: 'pf.review.gate', effect: 'verify', emits: ['pf.review.approved'],
+    metadata: { group: 'review', defaultRole: 'reviewer', defaultSandbox: 'read-only', preset: true, supportsSlot: false },
     execute: (args) => {
       const defaults = ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok', 'pf.verify.code_ok'];
       let reqTypes = defaults;
@@ -476,12 +475,14 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   });
   registry.registerCapability({
     id: 'pf.verify.external_check', effect: 'verify', emits: ['pf.verify.external_check_ok'],
+    metadata: { group: 'verify', defaultRole: 'reviewer', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ epoch }) => hasVerifiedOsSandbox()
       ? { exitCode: 0, verdict: 'verified', factType: 'pf.verify.external_check_ok', scopeDigests: epoch?.scopeDigests || {}, payload: { sandboxed: true } }
       : { exitCode: 0, verdict: 'unavailable', factType: 'pf.verify.external_check_ok', scopeDigests: epoch?.scopeDigests || {}, payload: { reason: 'no_os_sandbox_for_untrusted_pr' } },
   });
   registry.registerCapability({
     id: 'pf.review.maintainer_decision', effect: 'external', emits: ['pf.external_pr.decided'],
+    metadata: { group: 'review', defaultRole: 'coordinator', defaultSandbox: 'external-oneway', preset: false, supportsSlot: false },
     execute: async ({ store, run, epoch }) => {
       const approved = store && run && listActiveApprovals(store, run.run_id).length > 0;
       return approved
@@ -493,6 +494,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     id: 'pf.verify.untrusted_scan',
     effect: 'verify',
     emits: ['pf.verify.untrusted_scan_ok'],
+    metadata: { group: 'verify', defaultRole: 'reviewer', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ store, run, workspaceRoot, input, epoch }) => {
       if (!workspaceRoot) return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.untrusted_scan_ok', summary: 'workspaceRoot unavailable' };
       const cfg = loadWorkspaceConfigJson(store, run.workspace_id);
@@ -510,6 +512,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   });
   registry.registerCapability({
     id: 'pf.verify.proof_bundle', effect: 'verify', emits: ['pf.verify.proof_ok'],
+    metadata: { group: 'verify', defaultRole: 'reviewer', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ input }) => {
       const r = validateProofBundle(input?.proof, input?.ctx || {});
       return { exitCode: r.ok ? 0 : 1, verdict: r.ok ? 'verified' : 'failed', factType: 'pf.verify.proof_ok', payload: r };
@@ -517,6 +520,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   });
   registry.registerCapability({
     id: 'pf.verify.fault_inject', effect: 'verify', emits: ['pf.verify.fault_inject_ok'],
+    metadata: { group: 'verify', defaultRole: 'reviewer', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ run, workspaceRoot, input }) => {
       const r = await runFaultInjection({
         worktreePath: input?.worktreePath || workspaceRoot, repoRoot: workspaceRoot,
@@ -528,6 +532,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   });
   registry.registerCapability({
     id: 'pf.verify.env_probe', effect: 'read', emits: ['pf.verify.env_probe_ok'],
+    metadata: { group: 'verify', defaultRole: 'coordinator', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: async ({ run, workspaceRoot, input }) => {
       const r = await runBaselineDifferentialProbe({
         probeSpec: input?.probeSpec, repoRoot: workspaceRoot, worktreePath: input?.worktreePath || null,
@@ -538,10 +543,12 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   });
   registry.registerCapability({
     id: 'pf.review.behavior', effect: 'verify', emits: ['pf.review.behavior'],
+    metadata: { group: 'review', defaultRole: 'reviewer', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: (args) => executeReviewGate({ ...args, gitProvider, factType: 'pf.review.behavior', requiredPhaseATypes: ['pf.verify.untrusted_scan_ok'] }),
   });
   registry.registerCapability({
     id: 'pf.review.structure', effect: 'verify', emits: ['pf.review.structure'],
+    metadata: { group: 'review', defaultRole: 'reviewer', defaultSandbox: 'read-only', preset: false, supportsSlot: false },
     execute: (args) => executeReviewGate({ ...args, gitProvider, factType: 'pf.review.structure', requiredPhaseATypes: ['pf.verify.untrusted_scan_ok', 'pf.review.behavior'] }),
   });
   return vp;

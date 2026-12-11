@@ -1,18 +1,19 @@
 // Entry point for Zero-Build 3-Workspace Workbench UI (#run, #builder, #templates).
 // Preserves { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse } exports.
 import { clearAndAppend, h } from './core/dom.js';
-import { CAPABILITY_OPTIONS, EXTRA_WORKFLOW_PRESETS, tr } from './core/i18n.js';
+import { tr } from './core/i18n.js';
 import { foldCompletedTurn, formatTraceLine, resolveMeta, shouldPierceCollapse } from './core/display.js';
 import { TOKEN_STORAGE_KEY, UNLOCK_STORAGE_KEY, apiFetch, bootstrapAuthFromHash, getWebAuthnAssertionPayload, registerWebAuthnKey, startSseLoop, unlockHumanAuth } from './core/api.js';
 import { renderSidebar, renderTopbar } from './components/shell.js';
 import { renderDrawer, renderModal } from './components/drawer.js';
 import { drawAllFlowSvgs } from './components/flow-track.js';
 import { renderRunView } from './views/view-run.js';
-import { buildSpecFromBlocks, renderBuilderView } from './views/view-builder.js';
-import { renderTemplatesView } from './views/view-templates.js';
+import { renderRulesView } from './views/view-rules.js';
+import { buildSpecFromBlocks, renderFlowsView } from './views/view-flows.js';
+import { renderWorkspaceView } from './views/view-workspace.js';
 
 export { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse };
-const VIEW_ALIASES = { run: 'run', focus: 'run', approvals: 'run', audit: 'run', builder: 'builder', pipeline: 'builder', studio: 'builder', dryrun: 'builder', templates: 'templates', assets: 'templates' };
+const VIEW_ALIASES = { run: 'run', focus: 'run', approvals: 'run', audit: 'run', rules: 'rules', dryrun: 'rules', flows: 'flows', builder: 'flows', pipeline: 'flows', studio: 'flows', workspace: 'workspace', templates: 'workspace', assets: 'workspace' };
 const urlTheme = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('theme') : '';
 const initialDark = urlTheme === 'dark' ? true : urlTheme === 'light' ? false : (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false);
 const KNOWN_NODE_KEYS = new Set(['kind', 'title', 'capabilityId', 'order', 'role', 'sandboxMode', 'dependsOn', 'emits', 'rejectTo', 'maxRetries', 'input', 'skillId', 'docRefs', 'when', 'outputs', 'onFail', 'writableGlobs', 'requiredFacts', 'requireDistinctSession']);
@@ -22,20 +23,22 @@ const state = {
   unlockCode: typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem(UNLOCK_STORAGE_KEY) || '') : '',
   lang: 'zh', theme: initialDark ? 'dark' : 'light', view: 'run', selectedWorkspaceId: '', selectedRunId: '',
   sseConnected: false, statusError: '', statusToast: '', snapshot: null, templates: [], studioAssets: null,
-  capabilities: [], capabilityGroups: [],
-  rules: [], proposals: [], assets: [], causalData: null, auditData: null, dryrunResult: null, planResult: null,
+  capabilities: [], capabilityGroups: [], manifest: null, nodeFields: [], authorities: [], hookProbeResult: null,
+  chainWizardOpen: false, chainWizardDraft: { target: 'src/**', scope: 'workspace', skillId: '', docPath: 'docs/TDD.md', checkRef: 'slot:test', titlePrefix: '' },
+  nodeJsonErrors: {},
+  rules: [], proposals: [], assets: [], proposalScopes: {}, auditData: null, dryrunResult: null, planResult: null,
   preflightResult: null, confirmAbort: false, confirmDetachWsId: '', drawerItem: null, drawerTab: 'rules', modal: null, shortCodeDrafts: {},
   jsonModalDraft: '', jsonModalError: '',
   attachDraft: { path: '', name: '', workflowId: '', defaultLane: 'draft', slotsList: [], probing: false, error: '', probe: null },
   builderSourceId: 'integrate-feature', builderTemplateId: 'custom-team-flow', builderLane: 'integrate', builderBlocks: [],
   builderSpecExtra: {}, builderInvariants: [], builderInvariantsCustom: false, builderDirty: false, builderInitialized: false,
   selectedBuilderIdx: 0, editingRuleId: null, ruleEditDraft: null, creatingRule: false,
-  assetTab: 'slots', assetImportDraft: { skillPath: '', skillScope: 'workspace', docPath: '', docTitle: '' },
+  assetTab: 'skill', assetImportDraft: { skillPath: '', skillScope: 'workspace', docPath: '', docTitle: '' },
   wsConfigDraft: { workflowId: '', defaultLane: 'draft', slotsList: [], originalSlotNames: [], newSlotName: '', newSlotCmd: '' },
   wsConfigDirty: false, wsConfigServerChanged: false, wsConfigLoadedSig: '',
   importConfigText: '',
   dryrunForm: { actionId: 'edit_impl', lane: '', targetPath: 'src/billing/refund.js', changedFiles: 2, activeSkills: '', mockReadDocs: [], mockChecks: [], useDraftSpec: true },
-  ruleDraft: { matchTarget: 'src/**', kind: 'require_read', requirement: 'docs/TDD.md', scope: 'workspace', outcome: 'deny', title: '' },
+  ruleDraft: { matchTarget: 'src/**', kind: 'require_read', phase: 'before_edit', requirement: 'docs/TDD.md', scope: 'workspace', outcome: 'deny', title: '' },
   mcpDraft: { id: '', command: '' },
 };
 if (typeof document !== 'undefined') document.documentElement.dataset.theme = state.theme;
@@ -63,79 +66,56 @@ const touchBlocks = (resetDeps = false) => {
 };
 const setMsg = (ok, errMsg, okMsg) => (ok ? setFeedback('', okMsg) : setFeedback(errMsg));
 
-const findCap = (capId) => state.capabilities.find((c) => c.id === capId) || CAPABILITY_OPTIONS.find((c) => c.capabilityId === capId) || CAPABILITY_OPTIONS[3];
+const findCap = (capId) => state.capabilities.find((c) => c.id === capId) || state.capabilities[0] || { id: capId || 'pf.verify.run', group: 'verify', role: 'solo', sandboxMode: 'read-only', emits: ['pf.verify.code_ok'] };
 function specToBuilderBlocks(spec) {
-  state.builderSpecExtra = pickExtra(spec, KNOWN_SPEC_KEYS);
-  state.builderInvariants = Array.isArray(spec?.invariants) ? spec.invariants : [];
-  state.builderInvariantsCustom = false;
+  state.builderSpecExtra = pickExtra(spec, KNOWN_SPEC_KEYS); state.builderInvariants = Array.isArray(spec?.invariants) ? spec.invariants : []; state.builderInvariantsCustom = false;
   return Object.entries(spec?.nodes || {}).sort((a, b) => Number(a[1]?.order ?? 999) - Number(b[1]?.order ?? 999)).map(([nodeId, n]) => {
-    const capId = String(n?.capabilityId || 'pf.verify.run'), cap = findCap(capId);
-    const inputObj = n?.input && typeof n.input === 'object' ? { ...n.input } : {};
-    const slot = inputObj.slot || (capId === 'pf.verify.run' ? 'slot:test' : '');
-    delete inputObj.slot;
+    const capId = String(n?.capabilityId || 'pf.verify.run'), cap = findCap(capId), inp = n?.input && typeof n.input === 'object' ? { ...n.input } : {};
+    const slot = inp.slot || (capId === 'pf.verify.run' ? 'slot:test' : ''); delete inp.slot;
     return {
-      nodeId, customTitle: n?.title || '', type: cap.type || cap.group || 'verify', capabilityId: capId,
-      role: n?.role || cap.role || 'solo', sandboxMode: n?.sandboxMode || cap.sandboxMode || 'read-only',
-      emits: Array.isArray(n?.emits) ? [...n.emits] : [...(cap.emits || [])],
-      rejectTo: n?.rejectTo || '', maxRetries: n?.maxRetries ?? 3, slot, skillId: n?.skillId || '',
-      docRefs: Array.isArray(n?.docRefs) ? [...n.docRefs] : [], when: n?.when ?? null,
-      inputExtra: Object.keys(inputObj).length > 0 ? inputObj : null, outputs: n?.outputs ?? null, onFail: n?.onFail ?? null,
-      writableGlobs: Array.isArray(n?.writableGlobs) ? [...n.writableGlobs] : null,
-      requiredFacts: Array.isArray(n?.requiredFacts) ? [...n.requiredFacts] : null,
+      nodeId, customTitle: n?.title || '', type: cap.type || cap.group || 'verify', capabilityId: capId, role: n?.role || cap.role || 'solo', sandboxMode: n?.sandboxMode || cap.sandboxMode || 'read-only',
+      emits: Array.isArray(n?.emits) ? [...n.emits] : [...(cap.emits || [])], rejectTo: n?.rejectTo || '', maxRetries: n?.maxRetries ?? 3, slot, skillId: n?.skillId || '',
+      docRefs: Array.isArray(n?.docRefs) ? [...n.docRefs] : [], when: n?.when ?? null, inputExtra: Object.keys(inp).length > 0 ? inp : null, outputs: n?.outputs ?? null, onFail: n?.onFail ?? null,
+      writableGlobs: Array.isArray(n?.writableGlobs) ? [...n.writableGlobs] : null, requiredFacts: Array.isArray(n?.requiredFacts) ? [...n.requiredFacts] : null,
       dependsOn: Array.isArray(n?.dependsOn) ? [...n.dependsOn] : null, requireDistinctSession: Boolean(n?.requireDistinctSession), extra: pickExtra(n, KNOWN_NODE_KEYS),
     };
   });
 }
-
 function sanitizeBlockRewinds(blocks) {
   const validIds = new Set(blocks.map((b) => b.nodeId));
   blocks.forEach((b, i) => {
     if (Array.isArray(b.dependsOn)) b.dependsOn = b.dependsOn.filter((d) => validIds.has(d) && blocks.findIndex((x) => x.nodeId === d) < i);
-    if (!b.rejectTo) return;
-    const ti = blocks.findIndex((x) => x.nodeId === b.rejectTo);
-    if (ti < 0 || ti >= i) b.rejectTo = '';
+    if (b.rejectTo) { const ti = blocks.findIndex((x) => x.nodeId === b.rejectTo); if (ti < 0 || ti >= i) b.rejectTo = ''; }
   });
 }
-
-function makeBlockFromType(type, blocks) {
-  const cap = CAPABILITY_OPTIONS.find((c) => c.type === type) || CAPABILITY_OPTIONS[3];
-  let n = blocks.length + 1;
-  while (blocks.some((b) => b.nodeId === `${type}_step_${n}`)) n += 1;
+function makeBlockFromType(capOrId, blocks) {
+  const cap = typeof capOrId === 'object' && capOrId ? capOrId : (state.capabilities.find((c) => c.id === capOrId || c.group === capOrId) || { id: 'pf.verify.run', group: 'verify', role: 'implementer', sandboxMode: 'read-only', emits: ['pf.verify.code_ok'], supportsSlot: true });
+  const base = String(cap.group || 'step'); let n = blocks.length + 1; while (blocks.some((b) => b.nodeId === `${base}_step_${n}`)) n += 1;
   return {
-    nodeId: `${type}_step_${n}`, customTitle: state.lang === 'en' ? cap.defaultTitleEn : cap.defaultTitleZh,
-    type: cap.type, capabilityId: cap.capabilityId, role: cap.role, sandboxMode: cap.sandboxMode,
-    emits: [...cap.emits], rejectTo: '', maxRetries: 3, slot: cap.defaultSlot || '',
+    nodeId: `${base}_step_${n}`, customTitle: resolveMeta(cap.id, state.lang).title || cap.id, type: cap.group || 'verify', capabilityId: cap.id, role: cap.defaultRole || cap.role || 'solo',
+    sandboxMode: cap.defaultSandbox || cap.sandboxMode || 'read-only', emits: [...(cap.emits || [])], rejectTo: '', maxRetries: 3, slot: cap.supportsSlot ? 'slot:test' : '',
     skillId: '', docRefs: [], when: null, inputExtra: null, outputs: null, onFail: null, writableGlobs: null, requiredFacts: null, dependsOn: null, requireDistinctSession: false, extra: {},
   };
 }
-
 function hydrateWsConfig(activeWs, force = false) {
   if (!activeWs) return;
-  const slotsSorted = Object.entries(activeWs.slots || {}).sort((a, b) => a[0].localeCompare(b[0]));
-  const sig = JSON.stringify({ w: activeWs.workflowId || '', l: activeWs.default_lane || 'draft', s: slotsSorted });
-  if (!force && state.wsConfigDirty) {
-    if (state.wsConfigLoadedSig && state.wsConfigLoadedSig !== sig) state.wsConfigServerChanged = true;
-    return;
-  }
-  state.wsConfigDraft = {
-    workflowId: activeWs.workflowId || '', defaultLane: activeWs.default_lane || 'draft',
-    slotsList: slotsSorted.map(([name, command]) => ({ name, command: String(command || '') })),
-    originalSlotNames: slotsSorted.map(([name]) => name), newSlotName: '', newSlotCmd: '',
-  };
-  state.wsConfigDirty = false;
-  state.wsConfigServerChanged = false;
-  state.wsConfigLoadedSig = sig;
+  const slotsSorted = Object.entries(activeWs.slots || {}).sort((a, b) => a[0].localeCompare(b[0])), sig = JSON.stringify({ w: activeWs.workflowId || '', l: activeWs.default_lane || 'draft', s: slotsSorted });
+  if (!force && state.wsConfigDirty) { if (state.wsConfigLoadedSig && state.wsConfigLoadedSig !== sig) state.wsConfigServerChanged = true; return; }
+  state.wsConfigDraft = { workflowId: activeWs.workflowId || '', defaultLane: activeWs.default_lane || 'draft', slotsList: slotsSorted.map(([name, command]) => ({ name, command: String(command || '') })), originalSlotNames: slotsSorted.map(([name]) => name), newSlotName: '', newSlotCmd: '' };
+  state.wsConfigDirty = false; state.wsConfigServerChanged = false; state.wsConfigLoadedSig = sig;
 }
 
 async function refreshCore() {
   if (!state.token) return;
   const qs = wsQuery();
   const reqs = [api(`/api/state${qs}`), api('/api/proposals'), api(`/api/rules${qs}`), api('/api/templates')];
-  if (state.capabilities.length === 0) reqs.push(api('/api/capabilities'));
-  const [stRes, propRes, rulesRes, tplRes, capRes] = await Promise.all(reqs);
-  if (capRes?.ok && Array.isArray(capRes.data?.capabilities)) {
-    state.capabilities = capRes.data.capabilities;
-    state.capabilityGroups = Array.isArray(capRes.data.groups) ? capRes.data.groups : [];
+  if (!state.manifest) reqs.push(api('/api/manifest'));
+  const [stRes, propRes, rulesRes, tplRes, manRes] = await Promise.all(reqs);
+  if (manRes?.ok && Array.isArray(manRes.data?.capabilities)) {
+    state.manifest = manRes.data;
+    state.capabilities = manRes.data.capabilities;
+    state.capabilityGroups = Array.isArray(manRes.data.capabilityGroups) ? manRes.data.capabilityGroups : [];
+    state.nodeFields = Array.isArray(manRes.data.nodeFields) ? manRes.data.nodeFields : [];
   }
   if (stRes.ok) {
     state.snapshot = stRes.data;
@@ -167,14 +147,16 @@ async function refreshCore() {
 async function refreshViewData(view) {
   if (!state.token) return;
   if (view === 'run') {
-    const [cRes, aRes] = await Promise.all([api(`/api/causal${wsQuery()}`), api(`/api/audit${wsQuery()}`)]);
-    if (cRes.ok) state.causalData = cRes.data;
+    const aRes = await api(`/api/audit${wsQuery()}`);
     if (aRes.ok) state.auditData = aRes.data;
-  } else if (view === 'templates' || view === 'builder') {
+  } else {
     const wsQs = state.selectedWorkspaceId ? `?workspaceId=${encodeURIComponent(state.selectedWorkspaceId)}` : '';
-    const [sRes, aRes] = await Promise.all([api('/api/studio/assets'), api(`/api/assets${wsQs}`)]);
+    const extraReqs = [api('/api/studio/assets'), api(`/api/assets${wsQs}`)];
+    if (view === 'workspace') extraReqs.push(api(`/api/authorities${wsQs}`));
+    const [sRes, aRes, authRes] = await Promise.all(extraReqs);
     if (sRes.ok) state.studioAssets = sRes.data;
     if (aRes.ok) state.assets = Array.isArray(aRes.data?.assets) ? aRes.data.assets : [];
+    if (authRes?.ok) state.authorities = Array.isArray(authRes.data?.authorities) ? authRes.data.authorities : [];
   }
 }
 const actions = {
@@ -238,24 +220,63 @@ const actions = {
   updateMcpDraft(p, r = true) { Object.assign(state.mcpDraft, p); if (r) render(); },
   fillShortCode(intrId, code) { state.shortCodeDrafts[intrId] = code || ''; render(); },
   toggleAbortConfirm(v) { state.confirmAbort = v !== undefined ? Boolean(v) : !state.confirmAbort; render(); },
-  openInDryrun(item) { state.drawerItem = null; state.dryrunForm.actionId = item.id || item.nodeId || 'edit_impl'; if (item.targetPath) state.dryrunForm.targetPath = item.targetPath; actions.navigate('builder'); },
-  startSampleDryrun() { Object.assign(state.dryrunForm, { actionId: 'edit_impl', targetPath: 'src/billing/refund.js', changedFiles: 3, mockReadDocs: [], mockChecks: [] }); actions.navigate('builder'); actions.runDryrun(); },
+  openInDryrun(item) { state.drawerItem = null; state.dryrunForm.actionId = item.id || item.nodeId || 'edit_impl'; if (item.targetPath) state.dryrunForm.targetPath = item.targetPath; actions.navigate('rules'); },
+  startSampleDryrun() { Object.assign(state.dryrunForm, { actionId: 'edit_impl', targetPath: 'src/billing/refund.js', changedFiles: 3, mockReadDocs: [], mockChecks: [] }); actions.navigate('rules'); actions.runDryrun(); },
+  refreshRender() { render(); },
+  loadTemplateToBuilder(tplId) { actions.loadTemplateIntoBuilder(tplId); },
+  resolveTemplateDrift: (tplId, action) => runMutation(`/api/studio/templates/${encodeURIComponent(tplId)}/upstream`, { method: 'POST', body: { action } }, state.lang === 'zh' ? '已处理模板同步。' : 'Template sync updated.'),
+  async probeGuardHook() {
+    const res = await api('/api/guard/probe', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined } });
+    if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Probe failed');
+    state.hookProbeResult = res.data;
+    setFeedback('', state.lang === 'zh' ? `钩子自检通过：${res.data.code} (${res.data.enforcementGrade})` : `Probe OK: ${res.data.code}`);
+    await refreshCore();
+  },
+  async startNewRun() {
+    const res = await api('/api/runs/start', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, workflowId: state.wsConfigDraft?.workflowId || undefined, lane: state.wsConfigDraft?.defaultLane || undefined } });
+    if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Start run failed');
+    state.selectedRunId = res.data.runId || '';
+    setFeedback('', state.lang === 'zh' ? `已启动新任务 ${state.selectedRunId}` : `Started ${state.selectedRunId}`);
+    await refreshCore();
+  },
+  async promoteRun(runId) {
+    const res = await api(`/api/runs/${encodeURIComponent(runId)}/promote`, { method: 'POST', body: { isolationMode: 'in-place-audited' } });
+    if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Promote failed');
+    state.selectedRunId = res.data.runId || '';
+    setFeedback('', state.lang === 'zh' ? `已升格为正式合入 ${state.selectedRunId}` : `Promoted ${state.selectedRunId}`);
+    await refreshCore();
+  },
+  async exportWorkspaceJson(wsId) {
+    const res = await api(`/api/workspaces/${encodeURIComponent(wsId)}/export`);
+    if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Export failed');
+    state.jsonModalDraft = JSON.stringify(res.data, null, 2); state.jsonModalError = ''; state.modal = 'json-export'; render();
+  },
+  async revokeAuthority(authId) {
+    const out = await runMutation(`/api/authorities/${encodeURIComponent(authId)}/revoke`, { method: 'POST', body: {} }, state.lang === 'zh' ? '凭证已吊销。' : 'Authority revoked.');
+    if (out) { await refreshViewData('workspace'); render(); }
+  },
+  toggleChainWizard(open) { state.chainWizardOpen = open; render(); },
+  async createChainRuleWizard(cw) {
+    const base = String(cw.titlePrefix || cw.target || 'chain').trim(), tgt = String(cw.target || 'src/**').trim() || 'src/**', sc = cw.scope || 'workspace';
+    const items = [];
+    if (String(cw.skillId || '').trim()) items.push({ kind: 'require_skill', phase: 'before_edit', requirement: cw.skillId.trim(), title: `${base}: 载入技能` });
+    if (String(cw.docPath || '').trim()) items.push({ kind: 'require_read', phase: 'before_edit', requirement: cw.docPath.trim(), title: `${base}: 必读文档` });
+    if (String(cw.checkRef || '').trim()) items.push({ kind: 'require_check', phase: 'before_land', requirement: cw.checkRef.trim(), title: `${base}: 必过检查` });
+    if (items.length === 0) return setFeedback(state.lang === 'zh' ? '请至少填写一项技能、文档或检查。' : 'Fill at least one step.');
+    for (const it of items) {
+      const res = await api('/api/rules', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, runId: sc === 'run' ? state.selectedRunId : undefined, ...it, target: tgt, scope: sc, outcome: 'deny' } });
+      if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Chain rule failed');
+    }
+    state.chainWizardOpen = false;
+    setFeedback('', state.lang === 'zh' ? `已生成 ${items.length} 条联动规则。` : `Created ${items.length} chain rules.`);
+    await refreshCore();
+  },
   async copyText(text) {
-    try { await navigator.clipboard.writeText(text); setFeedback('', state.lang === 'zh' ? '已复制到剪贴板。' : 'Copied.'); }
-    catch { setFeedback(state.lang === 'zh' ? '请手动复制。' : 'Copy blocked.'); }
+    try { await navigator.clipboard.writeText(text); setFeedback('', state.lang === 'zh' ? '已复制到剪贴板。' : 'Copied.'); } catch { setFeedback(state.lang === 'zh' ? '请手动复制。' : 'Copy blocked.'); }
   },
   async runDryrun() {
-    const f = state.dryrunForm;
-    const targetPaths = String(f.targetPath || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const activeSkills = String(f.activeSkills || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const body = {
-      workspaceId: state.selectedWorkspaceId || undefined, runId: state.selectedRunId || undefined,
-      actionId: f.actionId, changedFiles: Number(f.changedFiles) || 0,
-      targetPath: targetPaths[0] || '', targetPaths, activeSkills,
-      mockReadDocs: f.mockReadDocs || [], mockChecks: f.mockChecks || [],
-      ...(f.lane ? { lane: f.lane } : {}),
-      ...(f.useDraftSpec && state.builderBlocks.length > 0 ? { spec: buildSpecFromBlocks(state) } : {}),
-    };
+    const f = state.dryrunForm, tps = String(f.targetPath || '').split(',').map((s) => s.trim()).filter(Boolean), sks = String(f.activeSkills || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const body = { workspaceId: state.selectedWorkspaceId || undefined, runId: state.selectedRunId || undefined, actionId: f.actionId, changedFiles: Number(f.changedFiles) || 0, targetPath: tps[0] || '', targetPaths: tps, activeSkills: sks, mockReadDocs: f.mockReadDocs || [], mockChecks: f.mockChecks || [], ...(f.lane ? { lane: f.lane } : {}), ...(f.useDraftSpec && state.builderBlocks.length > 0 ? { spec: buildSpecFromBlocks(state) } : {}) };
     const res = await api('/api/explain', { method: 'POST', body });
     if (res.ok) { state.dryrunResult = res.data; setFeedback('', ''); } else setFeedback(res.data.message || res.data.error || 'Explain failed');
   },
@@ -268,37 +289,16 @@ const actions = {
   abortRun(runId) { state.confirmAbort = false; return runMutation(`/api/runs/${encodeURIComponent(runId)}/abort`, { method: 'POST', body: { reason: 'Stopped from Workbench' } }, state.lang === 'zh' ? '任务已中止。' : 'Run aborted.'); },
   refreshRunRules(runId) { return runMutation(`/api/runs/${encodeURIComponent(runId)}/refresh-rules`, { method: 'POST', body: {} }, state.lang === 'zh' ? '最新规则已应用到当前任务。' : 'Applied latest rules to run.'); },
   loadTemplateIntoBuilder(tplId) {
-    const preset = EXTRA_WORKFLOW_PRESETS.find((p) => p.id === tplId);
-    const tpl = preset ? { id: preset.id, source: 'preset', spec: preset.spec } : state.templates.find((t) => t.id === tplId);
-    if (!tpl) return;
-    state.builderSourceId = tpl.id;
-    state.builderTemplateId = tpl.source === 'factory' ? `${tpl.id}-custom` : (tpl.spec?.id || tpl.id);
-    state.builderLane = tpl.spec?.lane || 'integrate';
-    state.builderBlocks = specToBuilderBlocks(tpl.spec);
-    state.builderDirty = tpl.source === 'preset';
-    state.builderInitialized = true;
-    state.selectedBuilderIdx = 0; state.preflightResult = null; render();
+    const tpl = state.templates.find((t) => t.id === tplId); if (!tpl) return;
+    state.builderSourceId = tpl.id; state.builderTemplateId = tpl.source === 'factory' ? `${tpl.id}-custom` : (tpl.spec?.id || tpl.id); state.builderLane = tpl.spec?.lane || 'integrate';
+    state.builderBlocks = specToBuilderBlocks(tpl.spec); state.builderDirty = false; state.builderInitialized = true; state.selectedBuilderIdx = 0; state.preflightResult = null; render();
   },
-  startBlankWorkflow() {
-    state.builderSourceId = ''; state.builderTemplateId = 'custom-workflow'; state.builderLane = 'draft';
-    state.builderBlocks = []; state.builderSpecExtra = {}; state.builderInvariants = []; state.builderInvariantsCustom = false;
-    state.builderDirty = true; state.builderInitialized = true; state.selectedBuilderIdx = 0; state.preflightResult = null; render();
-  },
+  startBlankWorkflow() { state.builderSourceId = ''; state.builderTemplateId = 'custom-workflow'; state.builderLane = 'draft'; state.builderBlocks = []; state.builderSpecExtra = {}; state.builderInvariants = []; state.builderInvariantsCustom = false; state.builderDirty = true; state.builderInitialized = true; state.selectedBuilderIdx = 0; state.preflightResult = null; render(); },
   selectBuilderBlock(idx) { state.selectedBuilderIdx = idx; render(); },
   refreshBuilderView() { render(); },
-  addBuilderBlock(type) {
-    const blk = makeBlockFromType(type, state.builderBlocks);
-    blk.dependsOn = state.builderBlocks.length > 0 ? [state.builderBlocks[state.builderBlocks.length - 1].nodeId] : [];
-    state.builderBlocks.push(blk); state.selectedBuilderIdx = state.builderBlocks.length - 1; touchBlocks();
-  },
+  addBuilderBlock(type) { const blk = makeBlockFromType(type, state.builderBlocks); blk.dependsOn = state.builderBlocks.length > 0 ? [state.builderBlocks[state.builderBlocks.length - 1].nodeId] : []; state.builderBlocks.push(blk); state.selectedBuilderIdx = state.builderBlocks.length - 1; touchBlocks(); },
   insertBuilderBlock(idx, type = 'verify') { state.builderBlocks.splice(idx, 0, makeBlockFromType(type, state.builderBlocks)); state.selectedBuilderIdx = idx; touchBlocks(true); },
-  moveBuilderBlock(idx, delta) {
-    const arr = state.builderBlocks, j = idx + delta;
-    if (j < 0 || j >= arr.length) return;
-    [arr[idx], arr[j]] = [arr[j], arr[idx]];
-    if (state.selectedBuilderIdx === idx) state.selectedBuilderIdx = j; else if (state.selectedBuilderIdx === j) state.selectedBuilderIdx = idx;
-    touchBlocks(true);
-  },
+  moveBuilderBlock(idx, delta) { const arr = state.builderBlocks, j = idx + delta; if (j < 0 || j >= arr.length) return; [arr[idx], arr[j]] = [arr[j], arr[idx]]; if (state.selectedBuilderIdx === idx) state.selectedBuilderIdx = j; else if (state.selectedBuilderIdx === j) state.selectedBuilderIdx = idx; touchBlocks(true); },
   reorderBuilderBlock(fromIdx, toIdx) {
     const arr = state.builderBlocks;
     if (fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length || fromIdx === toIdx) return;
@@ -405,8 +405,9 @@ const actions = {
   },
   async applyTemplateToRun(tplId) {
     if (!state.selectedRunId) return setFeedback(state.lang === 'zh' ? '请先选择一个运行会话。' : 'Select a run first.');
-    const tpl = (state.snapshot?.templates || []).find((t) => t.id === tplId);
-    return runMutation(`/api/runs/${encodeURIComponent(state.selectedRunId)}/workflow`, { method: 'PATCH', body: { workflowId: tplId, ...(tpl?.lane ? { lane: tpl.lane } : {}), resetOverride: true } }, state.lang === 'zh' ? `当前会话已切换为 ${tplId}` : `Session switched to ${tplId}`);
+    const tpl = (state.templates || []).find((t) => t.id === tplId);
+    const nextLane = tpl?.spec?.lane || tpl?.lane;
+    return runMutation(`/api/runs/${encodeURIComponent(state.selectedRunId)}/workflow`, { method: 'PATCH', body: { workflowId: tplId, ...(nextLane ? { lane: nextLane } : {}), resetOverride: true } }, state.lang === 'zh' ? `当前会话已切换为 ${tplId}` : `Session switched to ${tplId}`);
   },
   async runPreflight(useDraft = true) {
     if (!state.selectedWorkspaceId) return setFeedback(state.lang === 'zh' ? '请先选择项目工作区。' : 'Workspace required.');
@@ -418,11 +419,11 @@ const actions = {
   },
   setAssetTab(tab) { state.assetTab = tab; render(); },
   openAssetTab(tab, prefill = {}) {
-    state.assetTab = tab;
+    state.assetTab = tab === 'slots' ? 'script' : (tab === 'skills' ? 'skill' : (tab === 'docs' ? 'doc' : tab));
     if (prefill.newSlotName) { state.wsConfigDraft.newSlotName = prefill.newSlotName; state.wsConfigDirty = true; }
     if (prefill.docPath) state.assetImportDraft.docPath = prefill.docPath;
     if (prefill.skillPath) state.assetImportDraft.skillPath = prefill.skillPath;
-    actions.navigate('templates');
+    actions.navigate('workspace');
   },
   async importAsset(kind) {
     const d = state.assetImportDraft, rawPath = String(kind === 'skill' ? d.skillPath : d.docPath).trim();
@@ -472,20 +473,20 @@ const actions = {
   applyRulePreset(pr) { Object.assign(state.ruleDraft, { kind: pr.kind, matchTarget: pr.matchTarget, requirement: pr.requirement, outcome: pr.outcome, scope: pr.scope, title: pr.title }); state.creatingRule = true; render(); },
   async createRule() {
     const f = state.ruleDraft;
-    const out = await runMutation('/api/rules', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, runId: f.scope === 'run' ? state.selectedRunId : undefined, kind: f.kind, target: f.matchTarget.trim(), requirement: f.requirement.trim(), scope: f.scope, outcome: f.outcome, title: f.title.trim() || resolveMeta(f.kind, state.lang).title, description: f.title.trim() || `${f.matchTarget} -> ${f.requirement}` } }, state.lang === 'zh' ? '规则已生效。' : 'Rule saved.');
+    const out = await runMutation('/api/rules', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, runId: f.scope === 'run' ? state.selectedRunId : undefined, kind: f.kind, phase: f.phase || 'any', target: f.matchTarget.trim(), requirement: f.requirement.trim(), scope: f.scope, outcome: f.outcome, title: f.title.trim() || resolveMeta(f.kind, state.lang).title, description: f.title.trim() || `${f.matchTarget} -> ${f.requirement}` } }, state.lang === 'zh' ? '规则已生效。' : 'Rule saved.');
     if (out) { state.ruleDraft.title = ''; state.creatingRule = false; render(); }
   },
   startEditRule(rule) {
     if (state.editingRuleId === rule.id) { state.editingRuleId = null; state.ruleEditDraft = null; return render(); }
     state.editingRuleId = rule.id;
-    state.ruleEditDraft = { title: rule.title || '', target: rule.target || '*', requirement: rule.requirement || '', outcome: rule.outcome || 'deny', description: rule.description || '' };
+    state.ruleEditDraft = { title: rule.title || '', target: rule.target || '*', requirement: rule.requirement || '', phase: rule.phase || 'any', outcome: rule.outcome || 'deny', description: rule.description || '' };
     render();
   },
   cancelEditRule() { state.editingRuleId = null; state.ruleEditDraft = null; render(); },
   updateRuleEditDraft(patch) { if (state.ruleEditDraft) Object.assign(state.ruleEditDraft, patch); },
   async saveRuleEdit(ruleId) {
     const ed = state.ruleEditDraft; if (!ed) return;
-    const out = await runMutation(`/api/rules/${encodeURIComponent(ruleId)}`, { method: 'PATCH', body: { title: ed.title.trim(), target: ed.target.trim(), requirement: ed.requirement.trim(), outcome: ed.outcome, description: ed.description } }, state.lang === 'zh' ? '规则已更新。' : 'Rule updated.');
+    const out = await runMutation(`/api/rules/${encodeURIComponent(ruleId)}`, { method: 'PATCH', body: { title: ed.title.trim(), target: ed.target.trim(), requirement: ed.requirement.trim(), phase: ed.phase || 'any', outcome: ed.outcome, description: ed.description } }, state.lang === 'zh' ? '规则已更新。' : 'Rule updated.');
     if (out) { state.editingRuleId = null; state.ruleEditDraft = null; render(); }
   },
   toggleRule: (r) => runMutation(`/api/rules/${encodeURIComponent(r.id)}`, { method: 'PATCH', body: { enabled: r.enabled === false } }),
@@ -509,7 +510,7 @@ const actions = {
     const res = await api('/api/mcp/allowlist', { method: 'POST', body: { id, command, authorityToken: unlock.authorityToken } });
     if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Allowlist update failed');
     Object.assign(state.mcpDraft, { id: '', command: '' }); setFeedback('', state.lang === 'zh' ? '已加入白名单。' : 'Added to allowlist.');
-    await refreshViewData('templates'); render();
+    await refreshViewData('workspace'); render();
   },
   async resolveInterrupt(intr, approved, opts = {}) {
     const body = { interruptId: intr.interruptId, approved, reason: opts.reason || '' };
@@ -544,7 +545,7 @@ function render() {
     state.statusError ? h('div', { class: 'banner banner-bad' }, h('span', null, state.statusError), h('button', { class: 'btn btn-sm', onClick: () => setFeedback('', '') }, '×')) : null,
     state.statusToast ? h('div', { class: 'banner banner-good' }, h('span', null, state.statusToast), h('button', { class: 'btn btn-sm', onClick: () => setFeedback('', '') }, '×')) : null,
   ].filter(Boolean);
-  const viewNode = state.view === 'builder' ? renderBuilderView(state, actions) : state.view === 'templates' ? renderTemplatesView(state, actions) : renderRunView(state, actions);
+  const viewNode = state.view === 'rules' ? renderRulesView(state, actions) : state.view === 'flows' ? renderFlowsView(state, actions) : state.view === 'workspace' ? renderWorkspaceView(state, actions) : renderRunView(state, actions);
   clearAndAppend(main, ...notices, viewNode);
   drawAllFlowSvgs();
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(drawAllFlowSvgs);

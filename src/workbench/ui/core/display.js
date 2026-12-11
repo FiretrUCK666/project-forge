@@ -1,4 +1,4 @@
-// 3-Part Plain-Chinese Identity Card renderer + trace noise-reduction helpers.
+// Plain-Chinese metadata resolver, natural-language rule formatter, and trace noise-reduction helpers.
 
 import { h } from './dom.js';
 import { ENFORCEMENT_GRADES, ITEM_CATALOG, RULE_KINDS, STATUS_LABELS } from './i18n.js';
@@ -14,11 +14,11 @@ export function stripTechnicalPrefix(raw) {
 export function resolveMeta(id, lang = 'zh', fallback = {}) {
   const key = String(id || '').trim();
   const hit = ITEM_CATALOG[key] || RULE_KINDS.find((r) => r.id === key);
-  if (hit) return { title: lang === 'en' ? hit.en : hit.zh, desc: lang === 'en' ? hit.descEn : hit.descZh, id: key };
+  if (hit) return { title: fallback.title || (lang === 'en' ? hit.en : hit.zh), desc: fallback.desc || (lang === 'en' ? hit.descEn : hit.descZh), id: key };
   const clean = stripTechnicalPrefix(key);
   return {
-    title: fallback.title || (lang === 'en' ? clean : `步骤：${clean}`),
-    desc: fallback.desc || (lang === 'en' ? 'Kernel-tracked step or asset.' : '内核跟踪的工程步骤或受管对象。'),
+    title: fallback.title || clean,
+    desc: fallback.desc || (lang === 'en' ? 'Kernel-tracked step or rule.' : '内核跟踪的工程步骤或规则。'),
     id: key,
   };
 }
@@ -26,52 +26,67 @@ export function resolveMeta(id, lang = 'zh', fallback = {}) {
 export function statusPill(status, lang = 'zh') {
   const key = String(status || 'pending').toLowerCase();
   const meta = STATUS_LABELS[key] || { zh: key, en: key, tone: 'muted' };
-  const cls = meta.tone === 'muted' ? 'pill' : `pill pill-${meta.tone}`;
-  return h('span', { class: cls }, h('span', { class: `dot dot-${meta.tone}` }), lang === 'en' ? meta.en : meta.zh);
+  return h('span', { class: `status-text tone-${meta.tone}` }, lang === 'en' ? meta.en : meta.zh);
 }
 
 export function gradePill(grade, lang = 'zh') {
   const norm = grade === 'hook_guard' ? 'hook_enforced' : grade === 'mcp_advisory' ? 'tool_guardrail' : grade;
   const info = ENFORCEMENT_GRADES[norm] || ENFORCEMENT_GRADES.tool_guardrail;
-  return h('span', { class: `pill pill-${info.tone}`, title: lang === 'en' ? info.descEn : info.descZh },
-    h('span', { class: `dot dot-${info.tone}` }), lang === 'en' ? info.en : info.zh);
+  return h('span', { class: `status-text tone-${info.tone}`, title: lang === 'en' ? info.descEn : info.descZh },
+    lang === 'en' ? info.en : info.zh);
 }
 
 export function scopeLabel(scope, lang = 'zh') {
   const s = String(scope || 'workspace').toLowerCase();
-  if (s === 'run') return lang === 'en' ? 'This Run' : '仅本次对话';
+  if (s === 'run') return lang === 'en' ? 'This Run' : '仅本次';
   if (s === 'global') return lang === 'en' ? 'Global' : '全局';
-  return lang === 'en' ? 'This Project' : '本项目';
+  return lang === 'en' ? 'Project' : '本项目';
 }
 
-// 3-Part Identity Card: (1) Plain-Chinese headline, (2) 1-sentence explanation, (3) bound tag + status + muted tech ID.
-export function displayItem(item, opts = {}) {
-  const lang = opts.lang || 'zh';
-  const meta = resolveMeta(item.id || item.nodeId || item.workflowId || item.capabilityId, lang, { title: item.title, desc: item.description || item.desc });
-  const tags = [
-    item.tool ? h('span', { class: 'bind-tag' }, `${lang === 'en' ? 'Tool' : '工具'}: ${item.tool}`) : null,
-    item.doc ? h('span', { class: 'bind-tag' }, `${lang === 'en' ? 'Doc' : '文档'}: ${item.doc}`) : null,
-    item.command ? h('span', { class: 'bind-tag' }, `${lang === 'en' ? 'Cmd' : '命令'}: ${item.command}`) : null,
-    item.scope ? h('span', { class: 'bind-tag' }, `${lang === 'en' ? 'Scope' : '范围'}: ${scopeLabel(item.scope, lang)}`) : null,
-    ...(item.extraTags || []),
-  ].filter(Boolean);
+export function outcomeLabel(outcome, lang = 'zh') {
+  if (outcome === 'require_approval') return lang === 'en' ? 'Require Approval' : '暂停问人';
+  if (outcome === 'warn') return lang === 'en' ? 'Warn Only' : '只提醒';
+  return lang === 'en' ? 'Hard Block' : '硬拦截';
+}
 
-  const cls = ['id-card', opts.clickable ? 'clickable' : '', opts.selected ? 'selected' : '', opts.className || ''].filter(Boolean).join(' ');
-  return h('div', { class: cls, dataset: opts.dataset, onClick: opts.onClick, onMouseenter: opts.onMouseenter, onMouseleave: opts.onMouseleave },
-    h('div', { class: 'row-between' },
-      h('div', { class: 'id-card-title' }, item.title || meta.title),
-      h('div', { class: 'row' }, item.grade ? gradePill(item.grade, lang) : null, item.status ? statusPill(item.status, lang) : null)
-    ),
-    h('div', { class: 'id-card-desc' }, item.description || item.desc || meta.desc),
-    h('div', { class: 'id-card-meta' }, ...tags, meta.id ? h('span', { class: 'tech-id' }, meta.id) : null),
-    opts.footer || null
-  );
+export function roleLabel(role, lang = 'zh') {
+  const map = {
+    coordinator: lang === 'en' ? 'Coordinator' : '主控',
+    implementer: lang === 'en' ? 'Implementer' : '实施者',
+    reviewer: lang === 'en' ? 'Reviewer' : '审查者',
+    solo: lang === 'en' ? 'Solo' : '单兵',
+  };
+  return map[role] || role;
+}
+
+export function formatRuleSentence(rule, lang = 'zh') {
+  const target = rule.target || '*';
+  const req = rule.requirement || '';
+  const out = outcomeLabel(rule.outcome, lang);
+  if (lang === 'en') {
+    const verb = rule.kind === 'require_read' ? `Read ${req}`
+      : rule.kind === 'require_check' ? `Pass ${req}`
+        : rule.kind === 'require_skill' ? `Use skill ${req}`
+          : rule.kind === 'forbid_target' ? 'Forbid access'
+            : rule.kind === 'require_approval' ? (req ? `Over ${req} files` : 'Human confirm')
+              : rule.kind === 'bounded_loop' ? `Max ${req || 3} retries`
+                : (req || 'Notify');
+    return { cond: target, req: verb, act: out };
+  }
+  const verb = rule.kind === 'require_read' ? `读 ${req}`
+    : rule.kind === 'require_check' ? `过 ${req}`
+      : rule.kind === 'require_skill' ? `用 ${req}`
+        : rule.kind === 'forbid_target' ? '严禁触碰'
+          : rule.kind === 'require_approval' ? (req ? `超 ${req} 个文件` : '人工核验')
+            : rule.kind === 'bounded_loop' ? `最多重试 ${req || 3} 次`
+              : (req || '推送提醒');
+  return { cond: target, req: verb, act: out };
 }
 
 export function humanizeRunTitle(run, idx = 0, lang = 'zh') {
-  if (!run) return lang === 'en' ? 'No Run' : '暂无对话';
+  if (!run) return lang === 'en' ? 'No Run' : '暂无任务';
   const label = run.title || run.summary || resolveMeta(run.workflow_id || run.workflowId || 'integrate-feature', lang).title;
-  return lang === 'en' ? `Run #${idx + 1} · ${label}` : `对话 #${idx + 1} · ${label}`;
+  return lang === 'en' ? `#${idx + 1} · ${label}` : `#${idx + 1} · ${label}`;
 }
 
 export function formatTime(iso) {
@@ -92,7 +107,7 @@ export function formatTraceLine(ev, lang = 'en') {
     }
     if (kind === 'interrupt_created') return { verb: '等你拍板', text: `暂停等待确认（${p.shortCode || '门禁'}）`, failed: false, approval: true };
     if (kind === 'interrupt_approved') return { verb: '已批准', text: `已批准放行 ${p.shortCode || ''}`.trim(), failed: false, approval: false };
-    if (kind === 'interrupt_denied') return { verb: '已拒绝', text: `已拒绝继续 ${p.shortCode || ''}`.trim(), failed: true, approval: false };
+    if (kind === 'interrupt_denied') return { verb: '已拒绝', text: `已打回 ${p.shortCode || ''}`.trim(), failed: true, approval: false };
     if (kind === 'run_created' || kind === 'run_promoted') return { verb: '已启动', text: `启动任务（${p.lane === 'integrate' ? '正式合入' : '草稿试改'}）`, failed: false, approval: false };
     return { verb: '已更新', text: `状态更新：${resolveMeta(kind, 'zh').title}`, failed: false, approval: false };
   }

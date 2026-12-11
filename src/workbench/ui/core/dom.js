@@ -42,17 +42,25 @@ export function svg(tag, props, ...children) {
 
 const ICON_PATHS = {
   run: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18Zm0 5a4 4 0 1 0 0 8a4 4 0 0 0 0-8Z',
+  terminal: 'M4 17l6-6-6-6M12 19h8',
   builder: 'M4 7h16M4 12h16M4 17h16M9 5v4M15 10v4M11 15v4',
-  templates: 'M5 4h14v16H5V4Zm3 4h8M8 12h8M8 16h5',
+  templates: 'M12 2L2 7l10 5 10-5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5',
+  folder: 'M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9c-4-1.5-7-4.5-7-9V6l7-3Z',
   dryrun: 'M8 5v14l11-7L8 5Z',
   close: 'M6 6l12 12M18 6L6 18',
   copy: 'M9 9h10v11H9V9ZM5 5h10v2M5 5v11h2',
   plus: 'M12 5v14M5 12h14',
-  up: 'M12 19V5M6 11l6-6 6 6',
-  down: 'M12 5v14M6 13l6 6 6-6',
+  up: 'M18 15l-6-6-6 6',
+  down: 'M6 9l6 6 6-6',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   check: 'M5 13l4 4L19 7',
+  checkCircle: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM9 12l2 2 4-4',
+  alert: 'M10.3 3.9 2.3 18a2 2 0 0 0 1.7 3h16a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4M12 17h.01',
+  rewind: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+  grip: 'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
   abort: 'M6 6h12v12H6z',
 };
 
@@ -60,7 +68,7 @@ export function icon(name, size = 15) {
   const d = ICON_PATHS[name] || ICON_PATHS.run;
   return svg('svg', {
     width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-    stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    stroke: 'currentColor', 'stroke-width': '1.85', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
     'aria-hidden': 'true',
   }, svg('path', { d }));
 }

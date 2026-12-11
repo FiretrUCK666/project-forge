@@ -131,11 +131,39 @@ export function normalizeHostToolName(rawName) {
     const sep = rest.indexOf('__');
     if (sep > 0 && sep < rest.length - 2) return `observed:mcp:${rest.slice(0, sep).toLowerCase()}/${rest.slice(sep + 2)}`;
   }
-  for (const d of ['/', '.', '_']) {
+  if (lower.startsWith('mcp_') && !lower.startsWith('mcp__')) {
+    const rest = raw.slice(4);
+    const sep = rest.indexOf('_');
+    if (sep > 0 && sep < rest.length - 1) return `observed:mcp:${rest.slice(0, sep).toLowerCase()}/${rest.slice(sep + 1)}`;
+  }
+  if (lower.startsWith('mcp:')) {
+    const rest = raw.slice(4);
+    const sep = rest.indexOf(':');
+    if (sep > 0 && sep < rest.length - 1) return `observed:mcp:${rest.slice(0, sep).toLowerCase()}/${rest.slice(sep + 1)}`;
+  }
+  for (const d of ['/', '.']) {
     const idx = raw.indexOf(d);
     if (idx > 0 && idx < raw.length - 1) return `observed:mcp:${raw.slice(0, idx).toLowerCase()}/${raw.slice(idx + 1)}`;
   }
   return `observed:tool:${lower}`;
+}
+
+export function extractNormalizedToolCall(payload = {}) {
+  const pre = payload?.preToolUse || payload?.tool_call || payload?.toolCall || null;
+  const rawTool = String(payload?.tool_name ?? payload?.toolName ?? payload?.tool ?? pre?.toolName ?? pre?.name ?? '').trim();
+  const toolInput = payload?.tool_input ?? payload?.toolInput ?? payload?.args ?? payload?.input ?? pre?.parameters ?? pre?.input ?? pre?.args ?? {};
+  const sessionId = payload?.session_id ?? payload?.sessionId ?? payload?.conversation_id ?? payload?.conversationId ?? payload?.taskId ?? null;
+  const tp = payload?.tool_profile;
+  let profileKind = null, profileCmd = '', profilePaths = [];
+  if (tp && typeof tp === 'object') {
+    if (tp.kind === 'shell') { profileKind = 'shell'; profileCmd = String(tp.command ?? ''); }
+    else if (tp.kind === 'file.read') { profileKind = 'read'; if (tp.path) profilePaths = [String(tp.path)]; }
+    else if (tp.kind === 'file.modify') {
+      profileKind = 'write';
+      profilePaths = (Array.isArray(tp.operations) ? tp.operations : []).flatMap((op) => [op?.path, op?.from, op?.to].filter(Boolean).map(String));
+    } else if (tp.kind === 'mcp') { profileKind = 'mcp'; }
+  }
+  return { rawTool, toolInput, sessionId, cwd: payload?.cwd ?? null, profileKind, profileCmd, profilePaths };
 }
 
 export function mapObservedTool(host, rawToolName, args = {}, workspaceRoot = '') {

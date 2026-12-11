@@ -85,9 +85,13 @@ export function renderRunView(state, actions) {
   const leftCol = h('div', { class: 'col-stack' },
     h('section', { class: 'module-card' },
       h('div', { class: 'module-head' },
-        h('div', { class: 'row' }, h('h2', { class: 'module-title' }, lang === 'zh' ? '执行链路' : 'Execution Pipeline'), h('span', { class: 'pill' }, lang === 'zh' ? `${doneCount} / ${steps.length} 步` : `${doneCount} / ${steps.length}`)),
+        h('div', { class: 'row' }, h('h2', { class: 'module-title' }, lang === 'zh' ? '执行链路' : 'Execution Pipeline'), h('span', { class: 'pill' }, lang === 'zh' ? `${doneCount} / ${steps.length} 步` : `${doneCount} / ${steps.length}`), focus.guarantee?.weakestKind ? h('span', { class: 'pill' }, focus.guarantee.weakestKind) : null),
         h('button', { class: state.planResult ? 'btn btn-sm btn-primary' : 'btn btn-sm', onClick: () => actions.toggleFindWay() }, lang === 'zh' ? '最短路径' : 'Shortest Path')
       ),
+      focus.rulesDrifted ? h('div', { class: 'banner banner-warn row-between' },
+        h('span', null, lang === 'zh' ? `工作区规则已变更（冻结 ${focus.frozenRulesCount ?? 0} 条 / 最新 ${focus.liveRulesCount ?? 0} 条），默认沿用启动快照。` : `Workspace rules changed (${focus.frozenRulesCount ?? 0} frozen / ${focus.liveRulesCount ?? 0} live).`),
+        h('button', { class: 'btn btn-sm btn-primary', onClick: () => actions.refreshRunRules(focus.runId) }, lang === 'zh' ? '应用最新规则到当前任务' : 'Apply Latest Rules')
+      ) : null,
       state.planResult ? h('div', { class: 'card-soft stack' },
         h('div', { class: 'row-between' }, h('strong', null, lang === 'zh' ? '最短合规路径' : 'Shortest Path'), h('button', { class: 'btn btn-sm btn-ghost', onClick: () => actions.toggleFindWay(true) }, icon('close', 13))),
         ...(state.planResult.steps || []).map((st, idx) => h('div', { class: 'row' },
@@ -108,7 +112,7 @@ export function renderRunView(state, actions) {
           ...invariants.slice(0, 6).map((inv) => {
             const okInv = inv.status === 'satisfied' || inv.status === 'passed' || inv.status === 'verified';
             return h('div', { class: 'ledger-row clickable', onClick: () => actions.inspectWhy(focus.runId, inv.ruleId) },
-              h('span', { class: 'row' }, icon(okInv ? 'checkCircle' : 'alert', 14), h('span', null, resolveMeta(inv.ruleId, lang, { title: inv.title && inv.title !== inv.ruleId ? inv.title : '' }).title)),
+              h('span', { class: 'row' }, icon(okInv ? 'checkCircle' : 'alert', 14), h('span', null, resolveMeta(inv.ruleId, lang, { title: inv.title && inv.title !== inv.ruleId ? inv.title : '' }).title), inv.guaranteeKind ? h('span', { class: 'pill' }, inv.guaranteeKind) : null),
               statusPill(inv.status === 'active' ? 'missing' : inv.status, lang));
           }),
           h('div', { class: 'card-soft' }, foldCompletedTurn(events, lang)),

@@ -1,11 +1,11 @@
 // Static 5-tool MCP protocol layer: byte-frozen tool definitions, dual-channel
 // success mirroring (omitting structuredContent on isError), and facade exports.
-import { assertSafeSlotCmd, isPlainObj, parseJson, toPosix } from './primitives.mjs';
+import { assertSafeSlotCmd, isPlainObj, parseJson, sha256Hex, toPosix } from './primitives.mjs';
 import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
 import { emitFact, isFactSatisfyingInvariant, listRunFacts, readBlobSlice } from './facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease, validateAndSortGraph } from './graph.mjs';
 import { validateProposal } from './policy.mjs';
-import { ASSET_KINDS, createDraftProposal, evaluateRules, PROPOSAL_ACTIONS, RULE_KINDS, RULE_OUTCOMES } from './rules.mjs';
+import { ASSET_KINDS, computeWorkflowGuarantee, createDraftProposal, evaluateRules, PROPOSAL_ACTIONS, resolveEffectiveRules, RULE_KINDS, RULE_OUTCOMES } from './rules.mjs';
 import { collectRequiredReadDocs, collectRequiredSkills, DEFAULT_INLINE_BUDGET, enforceOrientSizeLimit, fenceOrientUntrustedData, formatSkillInlineOrSpill, loadStepGuideText, preparePushedDocs, preparePushedSkills, spillDocToStub } from './doc-delivery.mjs';
 import { buildCurrentEpoch, deriveEnforcementGrade, derivePostHookOnline, executeCapabilityRun, findOrCreateRun, getEffectiveSnapshotRules, planShortestPath, resolveEffectiveRoot, specForRun, toolError, toolOk } from './run-engine.mjs';
 import { createBrokerRpcHandlers as buildBrokerRpcHandlers } from './broker-rpc.mjs';
@@ -123,11 +123,19 @@ export function createMcpHandler(ctx) {
   async function handleOrient(args = {}, meta = {}) {
     const found = findOrCreateRun(store, args, meta, ctx);
     if (found.error) return toolError(...found.error);
+    if (found.waiting === true) {
+      return toolOk({
+        waitingForImplementer: true,
+        status: 'waiting_for_implementer',
+        workspaceId: found.workspace.workspace_id,
+        nextSteps: ['No active implementer run in this workspace yet; retry pf_orient after implementer starts.'],
+      });
+    }
     const { run, workspaceProbe } = found;
     const spec = specForRun(ctx, run);
     const facts = listRunFacts(store, run.run_id);
     const wsRoot = resolveEffectiveRoot(store, run);
-    const currentEpoch = await buildCurrentEpoch(store, run, registry, wsRoot);
+    const currentEpoch = await buildCurrentEpoch(store, run, registry, wsRoot, spec);
     const postHookOnline = derivePostHookOnline(run);
     const enforcementGrade = deriveEnforcementGrade(run);
     const allowedScopes = getAllowedScopeModesForLane(run.lane), editCounts = parseJson(run.edit_counts_json, {});
@@ -142,11 +150,14 @@ export function createMcpHandler(ctx) {
     const parallelRow = normalizeRow(store.db.prepare('SELECT COUNT(*) AS cnt FROM runs WHERE workspace_id = ? AND status IN (?, ?)').get(run.workspace_id, 'active', 'awaiting_human'));
     const parallelRunsCount = parallelRow ? Number(parallelRow.cnt) : 1;
     const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
+    const liveRules = resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId: run.run_id });
+    const rulesDrifted = Array.isArray(frozenSnap.rules) ? sha256Hex(canonicalJson(frozenSnap.rules)) !== sha256Hex(canonicalJson(liveRules)) : false;
+    const guarantee = computeWorkflowGuarantee(spec);
     const spilledRegistry = isPlainObj(frozenSnap.spilledDocs) ? { ...frozenSnap.spilledDocs } : {};
     const spilledSkillRegistry = isPlainObj(frozenSnap.spilledSkills) ? { ...frozenSnap.spilledSkills } : {};
     const evalOrientRules = (factArr) => evaluateRules({ store, workspaceId: run.workspace_id, runId: run.run_id, action: 'orient', targetPaths, facts: factArr, changedFilesCount: Object.keys(editCounts).length, activeSkills: [], enforcementGrade, frozenSnapshot: frozenSnap });
     const computeFactsView = (factArr) => {
-      const valid = factArr.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch)).map((f) => ({ factId: f.factId, type: f.type, verdict: f.verdict }));
+      const valid = factArr.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes, minKind: f.type?.startsWith('observed:') ? 'host-observed' : 'kernel-delivered' }, currentEpoch)).map((f) => ({ factId: f.factId, type: f.type, verdict: f.verdict }));
       const validTypes = new Set(valid.map((f) => f.type));
       return { validFacts: valid, missingFacts: lease.requiredFacts.filter((r) => !validTypes.has(r.fact)).map((r) => r.fact) };
     };
@@ -155,10 +166,10 @@ export function createMcpHandler(ctx) {
     const skillBundle = collectRequiredSkills({ store, pfHome, wsRoot, workspaceId: run.workspace_id, spec, lease, effRules, activeSkillsHint: args.activeSkills });
     const payload = {
       workspaceId: run.workspace_id, runId: run.run_id, workflowId: run.workflow_id, sessionKey: run.session_key ?? null,
-      lane: run.lane, isolationMode: run.isolation_mode, riskTier: run.risk_tier, postHookOnline, enforcementGrade, parallelRunsCount,
+      lane: run.lane, isolationMode: run.isolation_mode, riskTier: run.risk_tier, postHookOnline, enforcementGrade, guarantee, rulesDrifted, parallelRunsCount,
       activeNodeIds: lease.activeNodeIds, stepGuide, lease, validFacts: initialView.validFacts, missingFacts: initialView.missingFacts,
       ruleWarnings: initialEval.warnings, missingRuleRequirements: initialEval.missingRequirements, deadEnds: parseJson(run.dead_ends_json, []),
-      workerRules: ['Stay inside lease.writableGlobs and activeNodeIds.', 'Never bypass verification gates; use pf_run for registered checks.', 'Call pf_plan if blocked or unsure of next required fact.'],
+      workerRules: ['Stay inside lease.writableGlobs; run registered checks via pf_run; call pf_plan if blocked.'],
       nextSteps: lease.activeNodeIds.length > 0 ? [`Execute active node "${lease.activeNodeIds[0]}" via pf_run`] : ['All active workflow nodes satisfied.'],
       ...(workspaceProbe ? { workspaceProbe } : {}),
     };
@@ -190,7 +201,7 @@ export function createMcpHandler(ctx) {
     let emittedInline = false;
     const emitInline = (subject, type, capId, pl) => {
       if (facts.some((f) => f && f.verdict === 'verified' && f.type === type)) return;
-      facts.push(emitFact(store, pfHome, { workspaceId: run.workspace_id, runId: run.run_id, subject, type, verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode, epoch: currentEpoch, payload: pl, proof: { kind: 'inline-push', capabilityId: capId, actor: args.role || 'solo' } }));
+      facts.push(emitFact(store, pfHome, { workspaceId: run.workspace_id, runId: run.run_id, subject, type, verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode, epoch: currentEpoch, payload: pl, proof: { kind: 'kernel-delivered', capabilityId: capId, actor: args.role || 'solo' } }));
       emittedInline = true;
     };
     for (const doc of inlineDocs) { emitInline(doc.docPath, `doc.read:${doc.docPath}@${doc.sha256}`, 'pf.doc.inline_push', { docPath: doc.docPath, sha256: doc.sha256, inlinePush: true }); if (!filesRead.includes(doc.docPath)) filesRead.push(doc.docPath); }
@@ -217,11 +228,11 @@ export function createMcpHandler(ctx) {
     if (found.error) return toolError(...found.error);
     const { run } = found;
     const spec = specForRun(ctx, run);
-    const currentEpoch = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+    const currentEpoch = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run), spec);
     const allowedScopes = getAllowedScopeModesForLane(run.lane);
     const satisfied = new Set(
       listRunFacts(store, run.run_id)
-        .filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch))
+        .filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes, minKind: 'kernel-delivered' }, currentEpoch))
         .map((f) => f.type)
     );
     return toolOk(planShortestPath(spec, registry, satisfied, args.targetNodeId));
@@ -308,12 +319,12 @@ export function createMcpHandler(ctx) {
         const spilledMeta = frozenSnap.spilledDocs?.[args.artifactRef] || null;
         const spilledSkillMeta = frozenSnap.spilledSkills?.[args.artifactRef] || null;
         if (spilledMeta?.docPath || spilledSkillMeta?.skillId) {
-          const currentEpoch = await buildCurrentEpoch(store, runRow, registry, resolveEffectiveRoot(store, runRow));
+          const currentEpoch = await buildCurrentEpoch(store, runRow, registry, resolveEffectiveRoot(store, runRow), specForRun(ctx, runRow));
           const emitReceipt = (type, subject, payload) => emitFact(store, pfHome, {
             workspaceId: runRow.workspace_id, runId: runRow.run_id, type, subject, verdict: 'verified',
             lane: runRow.lane, isolationMode: runRow.isolation_mode, scopeMode: currentEpoch.scopeMode, epoch: currentEpoch,
             payload: { ...payload, artifactRef: args.artifactRef }, artifacts: [args.artifactRef],
-            proof: { kind: 'kernel-exec', tier: 'kernel-exec', capabilityId: 'pf_artifact', exitCode: 0, artifactRef: args.artifactRef },
+            proof: { kind: 'kernel-delivered', tier: 'kernel-delivered', capabilityId: 'pf_artifact', exitCode: 0, artifactRef: args.artifactRef },
           });
           if (spilledMeta?.docPath) {
             const docSha = spilledMeta.sha256 || args.artifactRef, factType = `doc.read:${spilledMeta.docPath}@${docSha}`;
@@ -324,13 +335,13 @@ export function createMcpHandler(ctx) {
               store.db.prepare('UPDATE runs SET files_read_json = ?, updated_at = ? WHERE run_id = ?').run(canonicalJson(filesRead), new Date().toISOString(), runRow.run_id);
               appendRunEvent(store, runRow.run_id, 'doc_read_receipt', { docPath: spilledMeta.docPath, sha256: docSha, factId: emitted.factId });
             });
-            readReceipt = { factId: emitted.factId, type: factType, docPath: spilledMeta.docPath, sha256: docSha, tier: 'kernel-exec' };
+            readReceipt = { factId: emitted.factId, type: factType, docPath: spilledMeta.docPath, sha256: docSha, tier: 'kernel-delivered' };
           }
           if (spilledSkillMeta?.skillId) {
             const skillSha = spilledSkillMeta.sha256 || args.artifactRef, factType = `skill.loaded:${spilledSkillMeta.skillId}@${skillSha}`;
             const emitted = emitReceipt(factType, spilledSkillMeta.skillId, { skillId: spilledSkillMeta.skillId, sha256: skillSha, source: spilledSkillMeta.source || 'spilled' });
             appendRunEvent(store, runRow.run_id, 'skill_loaded_receipt', { skillId: spilledSkillMeta.skillId, sha256: skillSha, factId: emitted.factId });
-            skillReceipt = { factId: emitted.factId, type: factType, skillId: spilledSkillMeta.skillId, sha256: skillSha, tier: 'kernel-exec' };
+            skillReceipt = { factId: emitted.factId, type: factType, skillId: spilledSkillMeta.skillId, sha256: skillSha, tier: 'kernel-delivered' };
           }
         }
       }
@@ -348,12 +359,24 @@ export function createMcpHandler(ctx) {
     const method = jsonRpcReq?.method;
     const params = jsonRpcReq?.params || {};
     const pfMeta = isPlainObj(jsonRpcReq._pfMeta) ? jsonRpcReq._pfMeta : {};
+    const rawMeta = isPlainObj(params?._meta) ? params._meta : {};
+    const mcpMetaSessionId = rawMeta['ai.opencode/sessionID'] ?? rawMeta.sessionId ?? rawMeta.session_id ?? null;
+    const effectiveMeta = { ...pfMeta, ...(typeof mcpMetaSessionId === 'string' && mcpMetaSessionId.trim() ? { mcpMetaSessionId: mcpMetaSessionId.trim() } : {}) };
     if (method === 'initialize') {
       return {
         jsonrpc: '2.0', id,
         result: {
           protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-03-26',
           capabilities: { tools: {} }, serverInfo: { name: 'project-forge', version: '8.0.0-alpha.1' }, instructions: SERVER_INSTRUCTIONS,
+        },
+      };
+    }
+    if (method === 'server/discover') {
+      return {
+        jsonrpc: '2.0', id,
+        result: {
+          protocolVersion: '2026-07-28', capabilities: { tools: {} },
+          serverInfo: { name: 'project-forge', version: '8.0.0-alpha.1' }, instructions: SERVER_INSTRUCTIONS, tools: STATIC_TOOLS,
         },
       };
     }
@@ -364,8 +387,8 @@ export function createMcpHandler(ctx) {
       const name = params?.name;
       const args = isPlainObj(params?.arguments) ? params.arguments : {};
       let result;
-      if (name === 'pf_orient') result = await handleOrient(args, pfMeta);
-      else if (name === 'pf_run') result = await executeCapabilityRun(ctx, args, pfMeta);
+      if (name === 'pf_orient') result = await handleOrient(args, effectiveMeta);
+      else if (name === 'pf_run') result = await executeCapabilityRun(ctx, args, effectiveMeta);
       else if (name === 'pf_plan') result = await handlePlan(args);
       else if (name === 'pf_propose') result = await handlePropose(args);
       else if (name === 'pf_artifact') result = await handleArtifact(args);

@@ -124,7 +124,7 @@ export const deleteRule = (store, ruleId) => withImmediateTx(store, () => Number
 
 // Monotonic safety union: Global U Approved-Team-Shared U Workspace-Local U Run.
 export function resolveEffectiveRules(store, { workspaceId = null, runId = null, frozenSnapshot = null } = {}) {
-  const pool = Array.isArray(frozenSnapshot?.rules) && frozenSnapshot.rules.length > 0
+  const pool = frozenSnapshot != null && Array.isArray(frozenSnapshot.rules)
     ? frozenSnapshot.rules.filter((r) => r && r.enabled !== false)
     : (store?.db ? listRules(store, { workspaceId, runId, enabledOnly: true }) : []);
   const rankOf = (r) => (r.scope === 'global' ? SCOPE_RANK.global : r.scope === 'workspace' && r.origin === 'team' ? SCOPE_RANK.team : r.scope === 'workspace' ? SCOPE_RANK.workspace : SCOPE_RANK.run);
@@ -303,18 +303,52 @@ function hasReadEvidence(facts, reqDoc) {
   });
 }
 
+const CHECK_PRODUCERS = new Set(['kernel-exec', 'kernel-static', 'merkle-rollup', 'human-signed']);
+export function computeRuleGuarantee(rule) {
+  const kind = rule?.kind;
+  if (kind === 'require_check') return 'kernel-exec';
+  if (kind === 'require_approval') return 'human-signed';
+  if (kind === 'bounded_loop') return 'kernel-static';
+  if (kind === 'require_read' || kind === 'require_skill') return 'kernel-delivered';
+  if (kind === 'forbid_target') {
+    const t = String(rule?.target ?? '');
+    return (t.includes('/') || t.includes('.') || t.includes('*')) ? 'kernel-static' : 'host-observed';
+  }
+  return 'advisory';
+}
+export function computeWorkflowGuarantee(spec) {
+  const rank = { advisory: 0, 'host-observed': 1, 'kernel-delivered': 2, 'kernel-static': 3, 'kernel-exec': 4, 'merkle-rollup': 4, 'human-signed': 5 };
+  let weakestKind = 'kernel-exec';
+  const byNode = {};
+  for (const [id, n] of Object.entries(spec?.nodes || {})) {
+    if (!n) continue;
+    let w = n.sandboxMode === 'read-only' || n.sandboxMode === 'external-oneway' || n.capabilityId ? 'kernel-exec' : 'host-observed';
+    for (const req of Array.isArray(n.requiredFacts) ? n.requiredFacts : []) {
+      const k = req?.minKind || (req?.tier === 'host-observed' ? 'host-observed' : 'kernel-delivered');
+      if ((rank[k] ?? 0) < (rank[w] ?? 4)) w = k;
+    }
+    byNode[id] = w;
+    if ((rank[w] ?? 0) < (rank[weakestKind] ?? 4)) weakestKind = w;
+  }
+  return { weakestKind, byNode };
+}
+
 function hasCheckEvidence(facts, reqCheck) {
   const clean = String(reqCheck ?? '').trim();
   if (!clean) return true;
+  const okCheck = (f) => {
+    if (!f || f.verdict !== 'verified') return false;
+    let proof = isPlainObj(f.proof) ? f.proof : null;
+    if (!proof && typeof f.proof_json === 'string') {
+      try { proof = JSON.parse(f.proof_json); } catch { proof = null; }
+    }
+    return Boolean(proof && CHECK_PRODUCERS.has(proof.kind));
+  };
   if (clean.startsWith('slot:')) {
     const slotName = clean.slice(5).trim();
-    return facts.some((f) => {
-      if (!f || f.verdict !== 'verified') return false;
-      if (f.payload?.slot) return f.payload.slot === slotName;
-      return slotName === 'test' && (f.type === 'pf.verify.code_ok' || f.type === 'pf.verify.run');
-    });
+    return facts.some((f) => okCheck(f) && (f.payload?.slot ? f.payload.slot === slotName : slotName === 'test' && (f.type === 'pf.verify.code_ok' || f.type === 'pf.verify.run')));
   }
-  return facts.some((f) => f && f.verdict === 'verified' && (f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean));
+  return facts.some((f) => okCheck(f) && (f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean));
 }
 
 function hasSkillEvidence(facts, activeSkills, reqSkill) {

@@ -180,7 +180,7 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
       });
       assert.equal(preBypass.status, 2);
 
-      // Calling pf_artifact on the spilled docRef for sess-alpha auto-issues a kernel-exec doc.read receipt!
+      // Calling pf_artifact on the spilled docRef for sess-alpha auto-issues a kernel-delivered doc.read receipt!
       const artRpc = await mcp({
         jsonrpc: '2.0', id: 4, method: 'tools/call',
         params: { name: 'pf_artifact', arguments: { runId: pA1.runId, artifactRef: docArtifactRef, mode: 'head', limit: 256 } },
@@ -190,7 +190,7 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
       assert.ok(typeof artData.text === 'string' && artData.text.includes('Billing Architecture TDD'));
       assert.ok(artData.readReceipt);
       assert.equal(artData.readReceipt.docPath, 'docs/TDD.md');
-      assert.equal(artData.readReceipt.tier, 'kernel-exec');
+      assert.equal(artData.readReceipt.tier, 'kernel-delivered');
       assert.ok(artData.readReceipt.type.startsWith('doc.read:docs/TDD.md@'));
 
       // Now sess-alpha IS allowed to edit src/billing/refund.js via BOTH pf guard pre-tool AND evaluateRulesShadow,

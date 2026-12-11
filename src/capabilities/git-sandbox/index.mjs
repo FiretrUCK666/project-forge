@@ -366,11 +366,23 @@ export function registerGitSandboxCapabilities(registry) {
       const snap = await gitProvider.getRepoSnapshot(effectiveRoot);
       const cwd = snap.toplevelRealpath ?? snap.rootRealpath ?? effectiveRoot;
       let protectedBranches = DEFAULT_PROTECTED_BRANCHES;
+      let allowProtectedPush = false;
       if (store && run) {
         const rootRow = normalizeRow(store.db.prepare('SELECT protected_branches_json FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(run.workspace_id));
+        const wsRow = normalizeRow(store.db.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
         try { const parsed = JSON.parse(rootRow?.protected_branches_json || '[]'); if (Array.isArray(parsed) && parsed.length > 0) protectedBranches = parsed; } catch {}
+        try { allowProtectedPush = JSON.parse(wsRow?.config_json || '{}')?.allowProtectedPush === true; } catch {}
       }
-      if (snap.isGitRepo && snap.branch && matchesPatternList(snap.branch, protectedBranches) && input?.allowProtectedPush !== true && (snap.trackedDirty || snap.untrackedFiles.length > 0)) {
+      const scanCandidates = new Set([...(snap.trackedDirtyFiles || []), ...(snap.stagedFiles || []), ...(snap.untrackedFiles || [])]);
+      if (snap.isGitRepo && run?.base_ref_oid) {
+        const diffSinceBase = await listChangedFilesSinceBase(cwd, run.base_ref_oid);
+        if (diffSinceBase?.ok && Array.isArray(diffSinceBase.files)) for (const p of diffSinceBase.files) scanCandidates.add(p);
+      }
+      const fullSecretCheck = scanFilesFromDisk(cwd, [...scanCandidates]);
+      if (!fullSecretCheck.ok) {
+        return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', scopeDigests: epoch?.scopeDigests || {}, summary: 'Full-tree secret scan failed before landing', payload: { code: 'PF_E_SECRETS_DETECTED', findings: fullSecretCheck.findings } };
+      }
+      if (snap.isGitRepo && snap.branch && matchesPatternList(snap.branch, protectedBranches) && !allowProtectedPush && (snap.trackedDirty || snap.untrackedFiles.length > 0)) {
         return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', scopeDigests: epoch?.scopeDigests || {}, summary: `Direct dirty landing on protected branch "${snap.branch}" is blocked`, payload: { code: 'PF_E_PROTECTED_BRANCH', branch: snap.branch } };
       }
       let headSha = snap.headSha ?? null;

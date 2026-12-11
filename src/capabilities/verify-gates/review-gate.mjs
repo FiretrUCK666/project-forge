@@ -327,7 +327,7 @@ export async function interrogateFindings({
 export async function executeReviewGate({ store, run, workspaceRoot, input = {}, epoch, factType = 'pf.review.approved', requiredPhaseATypes = ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok', 'pf.verify.code_ok'], gitProvider = null } = {}) {
   const allFacts = store && run ? listRunFacts(store, run.run_id) : [];
   const validFacts = epoch
-    ? allFacts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: ['exclude-non-code', 'transitive-cone', 'narrow-glob'] }, epoch))
+    ? allFacts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: ['exclude-non-code', 'transitive-cone', 'narrow-glob'], minKind: 'kernel-delivered' }, epoch))
     : allFacts;
   const phaseA = assertPhaseAGreen({ facts: validFacts, isExternalPR: run?.workflow_id === 'external-pr-review' }, requiredPhaseATypes);
   if (!phaseA.ok) {

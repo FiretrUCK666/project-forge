@@ -61,7 +61,8 @@ export function createBrokerRpcHandlers(ctx) {
         let workflowId = typeof params?.workflowId === 'string' && params.workflowId.trim() ? params.workflowId.trim() : '';
         if (workflowId && !canUseIntWf(workflowId)) throw new Error(`Invalid or non-integrate workflowId: ${workflowId}`);
         if (!workflowId) workflowId = canUseIntWf(prev?.workflow_id) ? prev.workflow_id : (canUseIntWf(wsCfg.workflowId) ? wsCfg.workflowId.trim() : 'integrate-feature');
-        const graphOverrideJson = isPlainObj(params?.graphOverride)
+        const isTrusted = params?._trustedChannel === true;
+        const graphOverrideJson = isTrusted && isPlainObj(params?.graphOverride)
           ? canonicalJson(params.graphOverride)
           : (prev?.graph_override_json && prev.graph_override_json !== '{}' && workflowId === prev.workflow_id ? prev.graph_override_json : '{}');
         const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
@@ -83,7 +84,7 @@ export function createBrokerRpcHandlers(ctx) {
         return { runId, aborted: Number(info.changes) > 0 };
       });
     },
-    'guard/post-tool': async (params) => {
+    'guard/heartbeat': async (params) => {
       const workspaceId = String(params?.workspaceId || '');
       if (!workspaceId) return { ok: false };
       const sk = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : null;
@@ -95,7 +96,28 @@ export function createBrokerRpcHandlers(ctx) {
           })();
       if (!run) return { ok: false };
       const now = new Date().toISOString();
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET last_post_hook_at = ?, updated_at = ? WHERE run_id = ?').run(now, now, run.run_id);
+        if (params?.probe === true) appendRunEvent(store, run.run_id, 'hook_probe_verified', { sessionKey: sk, tool: params?.toolName || null });
+      });
+      return { ok: true, runId: run.run_id, stampedAt: now };
+    },
+    'guard/post-tool': async (params) => {
+      const workspaceId = String(params?.workspaceId || '');
+      if (!workspaceId) return { ok: false };
       const observed = params?.observed || null;
+      if (observed?.factType && !String(observed.factType).startsWith('observed:')) {
+        return { ok: false, code: 'PF_E_FORBIDDEN_FACT_TYPE' };
+      }
+      const sk = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : null;
+      const run = sk
+        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(workspaceId, sk, 'active', 'awaiting_human'))
+        : (() => {
+            const rows = store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 2').all(workspaceId, 'active', 'awaiting_human');
+            return rows.length === 1 ? normalizeRow(rows[0]) : null;
+          })();
+      if (!run) return { ok: false };
+      const now = new Date().toISOString();
       const filesRead = parseJson(run.files_read_json, []);
       if (observed?.factType === 'observed:read' && observed.relPath && !observed.relPath.startsWith('..') && !observed.relPath.startsWith('/') && !filesRead.includes(observed.relPath)) {
         filesRead.push(observed.relPath);
@@ -105,7 +127,7 @@ export function createBrokerRpcHandlers(ctx) {
           .run(now, canonicalJson(filesRead), now, run.run_id);
       });
       if (observed?.factType && observed?.subject) {
-        const ep = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+        const ep = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run), specForRun(ctx, run));
         emitFact(store, resolvedPfHome, {
           workspaceId, runId: run.run_id, subject: observed.subject, type: observed.factType, verdict: 'verified',
           lane: run.lane, isolationMode: run.isolation_mode, scopeMode: ep.scopeMode, epoch: ep,
@@ -115,23 +137,22 @@ export function createBrokerRpcHandlers(ctx) {
       return { ok: true, runId: run.run_id, stampedAt: now };
     },
     'guard/stop-check': async (params) => {
-      const run = params?.runId
-        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(params.runId))
-        : null;
+      const run = params?.runId ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(params.runId)) : null;
       if (!run) return { found: false };
       const spec = specForRun(ctx, run);
       const facts = listRunFacts(store, run.run_id);
-      const currentEpoch = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+      const currentEpoch = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run), spec);
       const allowedScopes = getAllowedScopeModesForLane(run.lane);
       const lease = projectCapabilityLease({ run, spec, facts, role: run.lane === 'integrate' ? 'coordinator' : 'solo', hostCapabilities: { hasPostToolHook: derivePostHookOnline(run) }, currentEpoch });
-      const validTypes = new Set(
-        facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch)).map((f) => f.type)
-      );
+      const validTypes = new Set(facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes, minKind: 'kernel-delivered' }, currentEpoch)).map((f) => f.type));
+      const invCapByType = new Map((Array.isArray(spec.invariants) ? spec.invariants : []).filter((i) => i?.factType && i?.capabilityId).map((i) => [i.factType, i.capabilityId]));
       const missingFacts = (Array.isArray(spec.invariants) ? spec.invariants : [])
-        .filter((inv) => inv?.factType && !validTypes.has(inv.factType))
+        .filter((inv) => inv?.factType && !facts.some((f) => isFactSatisfyingInvariant(f, { factType: inv.factType, allowedScopeModes: allowedScopes, minKind: 'kernel-delivered', ...(inv.capabilityId ? { capabilityId: inv.capabilityId } : {}) }, currentEpoch)))
         .map((inv) => inv.factType);
       for (const r of lease.requiredFacts || []) {
-        if (r?.fact && !validTypes.has(r.fact) && !missingFacts.includes(r.fact)) missingFacts.push(r.fact);
+        const capId = invCapByType.get(r?.fact);
+        const ok = capId ? facts.some((f) => isFactSatisfyingInvariant(f, { factType: r.fact, allowedScopeModes: allowedScopes, minKind: r.minKind || 'kernel-delivered', capabilityId: capId }, currentEpoch)) : validTypes.has(r?.fact);
+        if (r?.fact && !ok && !missingFacts.includes(r.fact)) missingFacts.push(r.fact);
       }
       return { found: true, lane: run.lane, status: run.status, missingFacts, activeNodeIds: lease.activeNodeIds };
     },
@@ -143,11 +164,16 @@ export function createBrokerRpcHandlers(ctx) {
       return { found: true, run: row, pendingInterrupts: listPendingInterrupts(store, { runId: row.run_id }) };
     },
     'interrupt/list': async (params) => ({ interrupts: listPendingInterrupts(store, params || {}) }),
-    'interrupt/resolve': async (params) =>
-      resolveInterruptWithApproval(store, String(params?.shortCode || ''), {
+    'interrupt/resolve': async (params) => {
+      const shortCode = String(params?.shortCode || '');
+      if (params?._trustedChannel !== true && params?.confirmationCode !== shortCode) {
+        return { ok: false, code: 'PF_E_CONFIRMATION_REQUIRED', reason: 'confirmationCode must match shortCode on plain broker socket' };
+      }
+      return resolveInterruptWithApproval(store, shortCode, {
         approved: Boolean(params?.approved),
         actor: params?.actor || 'human-cli',
         reason: params?.reason || '',
-      }),
+      });
+    },
   };
 }

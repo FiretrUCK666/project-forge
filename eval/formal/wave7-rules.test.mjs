@@ -150,8 +150,8 @@ describe(`Wave 7 Formal Rules & Monotonic Union Suite (SEED=${SEED})`, () => {
       const resBillingOk = evaluateRulesShadow({
         store, workspaceId: wsId, action: 'edit_impl', targetPaths: ['src/billing/refund.js'],
         facts: [
-          { type: 'doc.read:docs/TDD.md@abc123', subject: 'docs/TDD.md', verdict: 'verified' },
-          { type: 'pf.verify.run', subject: 'pf.verify.run', verdict: 'verified', payload: { check: 'pf.verify.run' } },
+          { type: 'doc.read:docs/TDD.md@abc123', subject: 'docs/TDD.md', verdict: 'verified', proof: { kind: 'kernel-delivered' } },
+          { type: 'pf.verify.run', subject: 'pf.verify.run', verdict: 'verified', payload: { check: 'pf.verify.run' }, proof: { kind: 'kernel-exec' } },
         ],
         changedFilesCount: 2, retryCount: 1, activeSkills: ['dev-edit'],
       });

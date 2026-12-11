@@ -10,7 +10,7 @@
     "edit_impl": {
       "kind": "atomic", "capabilityId": "pf.workspace.edit", "order": 20, "role": "implementer",
       "sandboxMode": "sandbox-write", "dependsOn": ["orient_integrate"],
-      "requiredFacts": [{ "fact": "pf.integrate.oriented", "tier": "universal" }],
+      "requiredFacts": [{ "fact": "pf.integrate.oriented", "minKind": "kernel-delivered" }],
       "emits": ["pf.impl.edited"]
     },
     "hygiene_and_secret_gate": {
@@ -24,8 +24,8 @@
       "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["hygiene_and_secret_gate"],
       "rejectTo": "edit_impl", "maxRetries": 3,
       "requiredFacts": [
-        { "fact": "pf.verify.hygiene_ok", "tier": "universal" },
-        { "fact": "pf.verify.secrets_ok", "tier": "universal" }
+        { "fact": "pf.verify.hygiene_ok", "minKind": "kernel-delivered" },
+        { "fact": "pf.verify.secrets_ok", "minKind": "kernel-delivered" }
       ],
       "emits": ["pf.verify.code_ok"]
     },
@@ -40,17 +40,17 @@
           { "op": "in", "field": "riskTier", "values": ["standard", "high"] }
         ]
       },
-      "requiredFacts": [{ "fact": "pf.verify.code_ok", "tier": "universal" }],
+      "requiredFacts": [{ "fact": "pf.verify.code_ok", "minKind": "kernel-delivered" }],
       "emits": ["pf.review.approved"]
     },
     "land_integrate": {
       "kind": "atomic", "capabilityId": "pf.git.land", "order": 60, "role": "coordinator",
       "sandboxMode": "external-oneway", "writableGlobs": [], "dependsOn": ["human_or_review_gate"],
       "requiredFacts": [
-        { "fact": "pf.verify.hygiene_ok", "tier": "universal" },
-        { "fact": "pf.verify.secrets_ok", "tier": "universal" },
-        { "fact": "pf.verify.code_ok", "tier": "universal" },
-        { "fact": "pf.review.approved", "tier": "universal" }
+        { "fact": "pf.verify.hygiene_ok", "minKind": "kernel-delivered" },
+        { "fact": "pf.verify.secrets_ok", "minKind": "kernel-delivered" },
+        { "fact": "pf.verify.code_ok", "minKind": "kernel-delivered" },
+        { "fact": "pf.review.approved", "minKind": "kernel-delivered" }
       ],
       "emits": ["pf.integrate.landed"]
     }

@@ -192,12 +192,12 @@ export function createStudioApiRouter(ctx) {
       const wsCfg = parseJson(wsRow?.config_json, {});
       const wsRoot = wsId ? normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(wsId))?.root_realpath || null : null;
       const simFacts = run ? [...listRunFacts(store, run.run_id)] : [];
-      for (const d of Array.isArray(body.mockReadDocs) ? body.mockReadDocs : []) if (typeof d === 'string' && d.trim()) simFacts.push({ type: `doc.read:${toPosix(d.trim())}@mock`, subject: toPosix(d.trim()), verdict: 'verified', lane: run?.lane || 'draft', payload: {} });
+      for (const d of Array.isArray(body.mockReadDocs) ? body.mockReadDocs : []) if (typeof d === 'string' && d.trim()) simFacts.push({ type: `doc.read:${toPosix(d.trim())}@mock`, subject: toPosix(d.trim()), verdict: 'verified', lane: run?.lane || 'draft', payload: {}, proof: { kind: 'kernel-delivered' } });
       const mockChecks = Array.isArray(body.mockPassedChecks) ? body.mockPassedChecks : (Array.isArray(body.mockChecks) ? body.mockChecks : []);
       for (const c of mockChecks) {
         if (typeof c !== 'string' || !c.trim()) continue;
         const tr = c.trim();
-        simFacts.push({ type: tr, subject: tr, verdict: 'verified', lane: run?.lane || 'draft', payload: { command: tr, check: tr, ...(tr.startsWith('slot:') ? { slot: tr.slice(5).trim() } : {}) } });
+        simFacts.push({ type: tr, subject: tr, verdict: 'verified', lane: run?.lane || 'draft', payload: { command: tr, check: tr, ...(tr.startsWith('slot:') ? { slot: tr.slice(5).trim() } : {}) }, proof: { kind: 'kernel-exec' } });
       }
       const action = String(body.action || body.actionId || 'edit');
       const targetPaths = body.targetPath ? [String(body.targetPath)] : (Array.isArray(body.targetPaths) ? body.targetPaths.map(String).filter(Boolean) : []);

@@ -271,7 +271,7 @@ async function runScenarioD(tempRoot, activePfHomes) {
     onBetweenTurns: async () => {
       const listed = await tryBrokerCall(pfHome, 'interrupt/list', {}, 1500);
       for (const intr of listed?.interrupts || []) {
-        const res = await tryBrokerCall(pfHome, 'interrupt/resolve', { shortCode: intr.shortCode, approved: true, actor: 'human-workbench', reason: 'approved billing edit' }, 1500);
+        const res = await tryBrokerCall(pfHome, 'interrupt/resolve', { shortCode: intr.shortCode, confirmationCode: intr.shortCode, approved: true, actor: 'human-workbench', reason: 'approved billing edit' }, 1500);
         if (res?.ok !== false) approvedCount += 1;
       }
     },

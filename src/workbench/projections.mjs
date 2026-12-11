@@ -2,13 +2,13 @@
 // rule trace, 4-column causal graph, run enrichment, and studio skill discovery.
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPlainObj, isSafeId, parseJson, readJsonSafe } from '../kernel/primitives.mjs';
-import { normalizeRow } from '../kernel/store.mjs';
+import { isPlainObj, isSafeId, parseJson, readJsonSafe, sha256Hex } from '../kernel/primitives.mjs';
+import { canonicalJson, normalizeRow } from '../kernel/store.mjs';
 import { isFactSatisfyingInvariant, listRunFacts } from '../kernel/facts.mjs';
 import { getAllowedScopeModesForLane, validateAndSortGraph } from '../kernel/graph.mjs';
 import { listPendingInterrupts } from '../kernel/policy.mjs';
 import { deriveEnforcementGrade, derivePostHookOnline } from '../kernel/mcp-server.mjs';
-import { resolveEffectiveRules } from '../kernel/rules.mjs';
+import { computeRuleGuarantee, computeWorkflowGuarantee, resolveEffectiveRules } from '../kernel/rules.mjs';
 import { listWorkflowSpecs, loadWorkflowSpec } from '../kernel/workflows.mjs';
 
 export const CAPABILITY_GROUPS = Object.freeze([
@@ -70,17 +70,14 @@ export function listExecutableCapabilities(registry) {
 export function buildWorkbenchEpoch(store, run, facts = []) {
   const ws = normalizeRow(store.db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
   const factEpochFloors = parseJson(run.fact_epoch_floors_json, {});
+  const frozenSnap = parseJson(run.frozen_snapshot_json, {});
   const lastScoped = [...facts].reverse().find((f) => isPlainObj(f?.epoch?.scopeDigests) && Object.keys(f.epoch.scopeDigests).length > 0);
   return {
-    lane: run.lane,
-    isolationMode: run.isolation_mode,
-    scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob',
-    scopeDigests: lastScoped?.epoch?.scopeDigests || {},
-    policyDigest: ws?.policy_digest || 'default',
-    baseRefOid: run.base_ref_oid ?? null,
-    policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null,
-    rewindEpoch: Number(run.rewind_epoch ?? 0),
-    factEpochFloors: isPlainObj(factEpochFloors) ? factEpochFloors : {},
+    lane: run.lane, isolationMode: run.isolation_mode, scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob',
+    scopeDigests: lastScoped?.epoch?.scopeDigests || {}, policyDigest: ws?.policy_digest || 'default',
+    baseRefOid: run.base_ref_oid ?? null, policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null,
+    rewindEpoch: Number(run.rewind_epoch ?? 0), factEpochFloors: isPlainObj(factEpochFloors) ? factEpochFloors : {},
+    ...(typeof frozenSnap?.specDigest === 'string' ? { specDigest: frozenSnap.specDigest } : {}),
   };
 }
 
@@ -120,7 +117,7 @@ export function buildFocusProjection(store, defaultsDir, pfHome, run) {
     const row = normalizeRow(r);
     return { seq: Number(row.seq), kind: row.kind, payload: parseJson(row.payload_json, {}), createdAt: row.created_at };
   }).reverse();
-  const verifiedTypes = new Set(facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: getAllowedScopeModesForLane(run.lane) }, buildWorkbenchEpoch(store, run, facts))).map((f) => f.type));
+  const verifiedTypes = new Set(facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: getAllowedScopeModesForLane(run.lane), minKind: 'kernel-delivered' }, buildWorkbenchEpoch(store, run, facts))).map((f) => f.type));
   let sortedNodes = [];
   try { sortedNodes = validateAndSortGraph(spec); } catch { sortedNodes = Object.keys(spec.nodes || {}); }
   const steps = sortedNodes.map((nodeId) => {
@@ -138,9 +135,14 @@ export function buildFocusProjection(store, defaultsDir, pfHome, run) {
     };
   });
   const slots = facts.flatMap((f) => (Array.isArray(f.artifacts) ? f.artifacts : []).filter((a) => isPlainObj(a) && a.slot === 'workbenchTab' && typeof a.blobSha256 === 'string').map((a) => ({ title: a.title || f.subject, blobSha256: a.blobSha256, workspaceId: run.workspace_id })));
+  const frozenSnap = parseJson(run.frozen_snapshot_json, {});
+  const frozenRules = Array.isArray(frozenSnap?.rules) ? frozenSnap.rules : [];
+  const liveRules = resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId: run.run_id });
+  const rulesDrifted = Array.isArray(frozenSnap?.rules) ? sha256Hex(canonicalJson(frozenRules)) !== sha256Hex(canonicalJson(liveRules)) : false;
   return {
     runId: run.run_id, workspaceId: run.workspace_id, workflowId: run.workflow_id, lane: run.lane, isolationMode: run.isolation_mode,
     riskTier: run.risk_tier, status: run.status, activeStep: steps.find((s) => s.status !== 'done') || steps[steps.length - 1] || null,
+    rulesDrifted, frozenRulesCount: frozenRules.length, liveRulesCount: liveRules.length, guarantee: computeWorkflowGuarantee(spec),
     steps, factsCount: facts.length, events, pendingInterrupts: listPendingInterrupts(store, { runId: run.run_id }), slots,
   };
 }
@@ -152,7 +154,7 @@ export function buildRuleTrace(store, defaultsDir, pfHome, run) {
   const epoch = buildWorkbenchEpoch(store, run, facts);
   const scopes = getAllowedScopeModesForLane(run.lane);
   const invariants = (Array.isArray(spec.invariants) ? spec.invariants : []).map((inv) => {
-    const m = facts.find((f) => isFactSatisfyingInvariant(f, { factType: inv.factType, capabilityId: inv.capabilityId, allowedScopeModes: scopes }, epoch));
+    const m = facts.find((f) => isFactSatisfyingInvariant(f, { factType: inv.factType, capabilityId: inv.capabilityId, allowedScopeModes: scopes, minKind: 'kernel-delivered' }, epoch));
     return { id: inv.id, factType: inv.factType, capabilityId: inv.capabilityId, waivable: Boolean(inv.waivable), provenance: ws?.mode === 'team' && inv.waivable === false ? 'Layer 1' : 'Factory', status: m ? 'passed' : 'missing', factId: m ? m.factId : null };
   });
   const driftWarnings = ws?.policy_ref_oid && run.policy_ref_oid && ws.policy_ref_oid !== run.policy_ref_oid ? [`policyRefOid drifted (${run.policy_ref_oid} -> ${ws.policy_ref_oid})`] : [];
@@ -199,7 +201,7 @@ export function buildCausalGraph(store, ctx, workspaceId, run) {
   const epoch = run && ctx.buildWorkbenchEpoch ? ctx.buildWorkbenchEpoch(run, facts) : null;
   const scopes = run ? getAllowedScopeModesForLane(run.lane) : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
   const verifiedSet = new Set(
-    (epoch ? facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes }, epoch)) : facts.filter((f) => f.verdict === 'verified'))
+    (epoch ? facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes, minKind: 'kernel-delivered' }, epoch)) : facts.filter((f) => f.verdict === 'verified'))
       .map((f) => f.type)
   );
   const failedSet = new Set(facts.filter((f) => f.verdict === 'failed').map((f) => f.type));
@@ -240,14 +242,14 @@ export function buildCausalGraph(store, ctx, workspaceId, run) {
     if (!factNodes.has(fid)) factNodes.set(fid, { id: fid, factType: inv.factType, title: inv.factType, verdict: ok ? 'verified' : 'missing', factId: null });
     edges.push({ from: fid, to: mechId, kind: 'feeds', active: ok });
     const rid = `rule:inv:${inv.id}`;
-    ruleNodes.push({ id: rid, ruleId: inv.id, title: inv.title || inv.id, kind: 'require_check', outcome: inv.waivable ? 'require_approval' : 'deny', status: ok ? 'satisfied' : 'active', sourceQuote: inv.waivable ? '可申请人类豁免' : '流程核心不变量', enforcementGrade: grade });
+    ruleNodes.push({ id: rid, ruleId: inv.id, title: inv.title || inv.id, kind: 'require_check', outcome: inv.waivable ? 'require_approval' : 'deny', status: ok ? 'satisfied' : 'active', sourceQuote: inv.waivable ? '可申请人类豁免' : '流程核心不变量', enforcementGrade: grade, guaranteeKind: 'kernel-exec' });
     edges.push({ from: mechId, to: rid, kind: 'guards', active: !ok });
   }
   for (const r of rules) {
     const rid = `rule:${r.ruleId}`;
     const mechId = `mech:rule:${r.ruleId}`;
     mechanisms.push({ id: mechId, title: `${r.kind} (${r.target})`, kind: r.kind, status: r.enabled ? 'ok' : 'pending', detail: r.requirement || r.description || r.title });
-    ruleNodes.push({ id: rid, ruleId: r.ruleId, title: r.title, kind: r.kind, outcome: r.outcome, status: r.enabled ? 'active' : 'disabled', sourceQuote: r.sourceQuote, enforcementGrade: grade });
+    ruleNodes.push({ id: rid, ruleId: r.ruleId, title: r.title, kind: r.kind, outcome: r.outcome, status: r.enabled ? 'active' : 'disabled', sourceQuote: r.sourceQuote, enforcementGrade: grade, guaranteeKind: computeRuleGuarantee(r) });
     edges.push({ from: mechId, to: rid, kind: 'guards', active: r.enabled });
     if (actions.length > 0) edges.push({ from: actions[0].id, to: mechId, kind: 'requires', active: r.enabled });
   }

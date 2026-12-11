@@ -1252,6 +1252,7 @@ describe('Slice 1 Red-Team Attack Suite (RT-01 through RT-14)', () => {
 
       // Satisfy orient, edit, and review facts to reach land_integrate node.
       const wsRow = store.db.prepare('SELECT policy_digest FROM workspaces WHERE workspace_id = ?').get(ws.workspaceId);
+      const existingSpecDigest = listRunFacts(store, 'r_probe2').find((f) => f.epoch?.specDigest)?.epoch.specDigest;
       const liveScope = await computeScopeDigest({ rootDir: repoDir, scopeMode: 'exclude-non-code' });
       const epoch = {
         lane: 'integrate',
@@ -1261,6 +1262,7 @@ describe('Slice 1 Red-Team Attack Suite (RT-01 through RT-14)', () => {
         policyDigest: wsRow.policy_digest,
         baseRefOid: null,
         policyRefOid: null,
+        ...(existingSpecDigest ? { specDigest: existingSpecDigest } : {}),
       };
       for (const [type, capId, actor] of [
         ['pf.integrate.oriented', 'pf.git.snapshot', 'coordinator'],

@@ -213,7 +213,9 @@ describe('Wave 8.1a Real-Repo Loop Closure & Guard', () => {
       const oRewind = await callMcp(handler, 'pf_orient', { runId, role: 'implementer' });
       assert.equal(oRewind.result.structuredContent.activeNodeIds.includes('edit_impl'), true);
 
-      // Fail a second time with same fingerprint -> stagnation_count reaches 2 -> hard brake!
+      // Re-satisfy rewound downstream nodes, then fail a second time -> stagnation_count reaches 2 -> hard brake!
+      await callMcp(handler, 'pf_run', { runId, capabilityId: 'pf.workspace.edit', role: 'implementer', input: { path: 'src/index.js', content: 'export const val = 10;\n' } });
+      await callMcp(handler, 'pf_run', { runId, capabilityId: 'pf.verify.hygiene_and_secrets', role: 'implementer' });
       const f2 = await callMcp(handler, 'pf_run', { runId, capabilityId: 'pf.verify.run', role: 'implementer', nodeId: 'verify_code' });
       assert.equal(f2.result.structuredContent.verdict, 'failed');
 
@@ -225,11 +227,16 @@ describe('Wave 8.1a Real-Repo Loop Closure & Guard', () => {
       assert.equal(blockedShortHyp.result.isError, true);
       assert.equal(JSON.parse(blockedShortHyp.result.content[0].text).code, 'PF_E_HYPOTHESIS_REJECTED');
 
-      // Provide >=10 char hypothesis -> executes attempt 3 (reaches maxRetries=3 -> awaiting_human interrupt!)
+      // Provide >=10 char hypothesis -> re-satisfies edit/hygiene, then executes attempt 3 (reaches maxRetries=3 -> awaiting_human interrupt!)
       store.db.prepare("UPDATE runs SET status = 'active' WHERE run_id = ?").run(runId);
+      await callMcp(handler, 'pf_run', {
+        runId, capabilityId: 'pf.workspace.edit', role: 'implementer',
+        hypothesis: 'Test script exited non-zero because mock test requires fix in index.js',
+        input: { path: 'src/index.js', content: 'export const val = 11;\n' },
+      });
+      await callMcp(handler, 'pf_run', { runId, capabilityId: 'pf.verify.hygiene_and_secrets', role: 'implementer' });
       const f3 = await callMcp(handler, 'pf_run', {
         runId, capabilityId: 'pf.verify.run', role: 'implementer', nodeId: 'verify_code',
-        hypothesis: 'Test script exited non-zero because mock test requires fix in index.js',
       });
       assert.equal(f3.result.structuredContent.verdict, 'failed');
       const rAfter3 = normalizeRow(store.db.prepare('SELECT status FROM runs WHERE run_id = ?').get(runId));

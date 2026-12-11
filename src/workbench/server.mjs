@@ -201,7 +201,7 @@ export function createWorkbenchServer(opts = {}) {
       const facts = listRunFacts(store, run.run_id);
       const epoch = buildWorkbenchEpoch(store, run, facts);
       const scopes = getAllowedScopeModesForLane(run.lane);
-      const satisfied = new Set(facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes }, epoch)).map((f) => f.type));
+      const satisfied = new Set(facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: scopes, minKind: 'kernel-delivered' }, epoch)).map((f) => f.type));
       const plan = planShortestPath(spec, registry, satisfied);
       const steps = [...listPendingInterrupts(store, { runId }).map((it) => ({ actor: 'human', action: `Approve ${it.shortCode} (${it.kind})`, interruptId: it.interruptId })), ...plan.shortestPath.map((s) => ({ actor: 'ai', nodeId: s.nodeId, capabilityId: s.capabilityId, emits: s.emits }))];
       return sendJson(res, 200, { ok: true, runId, ...plan, steps });

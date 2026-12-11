@@ -2,10 +2,10 @@
 // policy gates/allowlist mutations, and unified workspace config updates.
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertSafeSlotCmd, isPlainObj, isSafeId, parseJson, readJsonSafe } from '../kernel/primitives.mjs';
+import { assertSafeSlotCmd, isPlainObj, isSafeId, parseJson, readJsonSafe, sha256Hex } from '../kernel/primitives.mjs';
 import { appendRunEvent, attachWorkspaceRoot, canonicalJson, detachWorkspaceRoot, normalizeRow, syncAttachedRootsIndex, updateWorkspaceConfig, withImmediateTx, writeJsonAtomic } from '../kernel/store.mjs';
 import { applyMergePatch, makeMergePatch, validateAndSortGraph } from '../kernel/graph.mjs';
-import { deleteExplicitAsset, getExplicitAsset, importWorkspaceConfig } from '../kernel/rules.mjs';
+import { deleteExplicitAsset, getExplicitAsset, importWorkspaceConfig, resolveEffectiveRules } from '../kernel/rules.mjs';
 import { loadWorkflowSpec } from '../kernel/workflows.mjs';
 import { probeWorkspaceDir, resolveAttachedWorkspaceId } from '../kernel/workspace-probe.mjs';
 
@@ -108,6 +108,21 @@ export function createOverridesRouter(ctx) {
       }
       publishEvent('workspace', { kind: 'asset_deleted', assetId });
       return sendJson(res, 200, { ok: true, deleted: assetId });
+    }
+    if (method === 'POST' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'refresh-rules') {
+      const runId = parts[2];
+      const run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId));
+      if (!run) return sendJson(res, 404, { error: 'RUN_NOT_FOUND' });
+      const rules = resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId });
+      const snap = parseJson(run.frozen_snapshot_json, {});
+      const now = new Date().toISOString();
+      const nextSnap = { ...(isPlainObj(snap) ? snap : {}), rules, rulesDigest: sha256Hex(canonicalJson(rules)), refreshedAt: now };
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?').run(canonicalJson(nextSnap), now, runId);
+        appendRunEvent(store, runId, 'run_rules_refreshed', { rulesCount: rules.length, refreshedAt: now });
+      });
+      publishEvent('run', { runId, rulesRefreshed: true, rulesCount: rules.length });
+      return sendJson(res, 200, { ok: true, runId, rulesCount: rules.length, refreshedAt: now });
     }
     if (method === 'PATCH' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'workflow') {
       const runId = parts[2];

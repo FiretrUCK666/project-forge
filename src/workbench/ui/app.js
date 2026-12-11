@@ -266,6 +266,7 @@ const actions = {
     if (res.ok) { state.planResult = res.data; setFeedback('', ''); } else setFeedback(res.data.message || res.data.error || 'Plan failed');
   },
   abortRun(runId) { state.confirmAbort = false; return runMutation(`/api/runs/${encodeURIComponent(runId)}/abort`, { method: 'POST', body: { reason: 'Stopped from Workbench' } }, state.lang === 'zh' ? '任务已中止。' : 'Run aborted.'); },
+  refreshRunRules(runId) { return runMutation(`/api/runs/${encodeURIComponent(runId)}/refresh-rules`, { method: 'POST', body: {} }, state.lang === 'zh' ? '最新规则已应用到当前任务。' : 'Applied latest rules to run.'); },
   loadTemplateIntoBuilder(tplId) {
     const preset = EXTRA_WORKFLOW_PRESETS.find((p) => p.id === tplId);
     const tpl = preset ? { id: preset.id, source: 'preset', spec: preset.spec } : state.templates.find((t) => t.id === tplId);

@@ -10,7 +10,7 @@
     "untrusted_static_scan": {
       "kind": "atomic", "capabilityId": "pf.verify.untrusted_scan", "order": 20, "role": "reviewer",
       "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["orient_external_pr"],
-      "requiredFacts": [{ "fact": "pf.external_pr.oriented", "tier": "universal" }],
+      "requiredFacts": [{ "fact": "pf.external_pr.oriented", "minKind": "kernel-delivered" }],
       "emits": ["pf.verify.untrusted_scan_ok"]
     },
     "sandboxed_or_ci_verify": {
@@ -23,29 +23,29 @@
           { "op": "eq", "field": "isExternalPR", "value": true }
         ]
       },
-      "requiredFacts": [{ "fact": "pf.verify.untrusted_scan_ok", "tier": "universal" }],
+      "requiredFacts": [{ "fact": "pf.verify.untrusted_scan_ok", "minKind": "kernel-delivered" }],
       "emits": ["pf.verify.external_check_ok"]
     },
     "review_behavior_b1": {
       "kind": "atomic", "capabilityId": "pf.review.behavior", "order": 40, "role": "reviewer",
       "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["untrusted_static_scan", "sandboxed_or_ci_verify"],
-      "requiredFacts": [{ "fact": "pf.verify.untrusted_scan_ok", "tier": "universal" }],
+      "requiredFacts": [{ "fact": "pf.verify.untrusted_scan_ok", "minKind": "kernel-delivered" }],
       "emits": ["pf.review.behavior"]
     },
     "review_structure_b2": {
       "kind": "atomic", "capabilityId": "pf.review.structure", "order": 50, "role": "reviewer",
       "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["review_behavior_b1"],
       "rejectTo": "review_behavior_b1", "maxRetries": 3,
-      "requiredFacts": [{ "fact": "pf.review.behavior", "tier": "universal" }],
+      "requiredFacts": [{ "fact": "pf.review.behavior", "minKind": "kernel-delivered" }],
       "emits": ["pf.review.structure"]
     },
     "maintainer_decision": {
       "kind": "atomic", "capabilityId": "pf.review.maintainer_decision", "order": 60, "role": "coordinator",
       "sandboxMode": "external-oneway", "writableGlobs": [], "dependsOn": ["review_structure_b2"],
       "requiredFacts": [
-        { "fact": "pf.verify.untrusted_scan_ok", "tier": "universal" },
-        { "fact": "pf.review.behavior", "tier": "universal" },
-        { "fact": "pf.review.structure", "tier": "universal" }
+        { "fact": "pf.verify.untrusted_scan_ok", "minKind": "kernel-delivered" },
+        { "fact": "pf.review.behavior", "minKind": "kernel-delivered" },
+        { "fact": "pf.review.structure", "minKind": "kernel-delivered" }
       ],
       "emits": ["pf.external_pr.decided"]
     }

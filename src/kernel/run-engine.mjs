@@ -10,16 +10,11 @@ import { computeDownstreamClosure, computeStepKey, evaluatePredicate, getAllowed
 import { checkBaseRefPinning, checkDominatorInvariant, checkSeparationOfDuties, computeChallengeHash, consumeAuthorityByNonce, createInterrupt, listActiveApprovals, listPendingInterrupts } from './policy.mjs';
 import { evaluateRules, resolveEffectiveRules } from './rules.mjs';
 import { loadWorkflowSpec, workflowExists } from './workflows.mjs';
-import { probeWorkspaceDir, resolveAttachedWorkspaceId } from './workspace-probe.mjs';
+import { probeWorkspaceDir, resolveAttachedWorkspaceId, runGitReadOnly } from './workspace-probe.mjs';
 const POST_HOOK_TTL_MS = 10 * 60 * 1000;
 
-export function toolOk(payload) {
-  return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload };
-}
-
-export function toolError(code, message, remediation = '') {
-  return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message, remediation }) }] };
-}
+export function toolOk(payload) { return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload }; }
+export function toolError(code, message, remediation = '') { return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message, remediation }) }] }; }
 
 export const specForRun = (ctx, run) => loadWorkflowSpec({
   pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir,
@@ -65,13 +60,13 @@ export function derivePostHookOnline(run) {
 }
 
 export function deriveEnforcementGrade(run) {
-  if (run?.isolation_mode === 'hermetic-worktree') return 'sandbox_lock';
+  if (process.env.PF_OS_SANDBOX === '1') return 'sandbox_lock';
   if (derivePostHookOnline(run)) return 'hook_guard';
   return 'mcp_advisory';
 }
 
 function resolveEffectiveSessionKey(args = {}, meta = {}) {
-  const raw = args.sessionKey ?? meta?.envSessionId ?? process.env.PF_SESSION_ID ?? meta?.shimSessionId ?? null;
+  const raw = meta?.mcpMetaSessionId ?? args.sessionKey ?? meta?.envSessionId ?? process.env.PF_SESSION_ID ?? meta?.shimSessionId ?? null;
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
 }
 
@@ -111,6 +106,7 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
       : normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key IS NULL AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
     if (!activeRun && args.role === 'reviewer') {
       activeRun = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
+      if (!activeRun) return { waiting: true, workspace: wsRow, ...(workspaceProbe ? { workspaceProbe } : {}) };
     }
     if (activeRun && (!reqLane || reqLane === activeRun.lane)) {
       if (reqWf && reqWf !== activeRun.workflow_id) {
@@ -140,16 +136,17 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
   const isolationMode = lane === 'integrate' ? 'in-place-audited' : 'in-place-draft';
   const workflowId = effectiveWf || (lane === 'integrate' ? 'integrate-feature' : 'draft-quick');
   const now = new Date().toISOString();
-  const frozenSnapshot = {
-    frozenAt: now,
-    rules: resolveEffectiveRules(store, { workspaceId: wsRow.workspace_id }),
-    spilledDocs: {},
-  };
+  const wsRootRow = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(wsRow.workspace_id));
+  const baseRefOid = wsRow.is_git_repo && wsRootRow?.root_realpath ? (runGitReadOnly(wsRootRow.root_realpath, ['rev-parse', 'HEAD']) || null) : null;
+  const specObj = probedWf || (ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId, lane }) : null);
+  const specDigest = specObj ? sha256Hex(canonicalJson(specObj)) : null;
+  const frozenRules = resolveEffectiveRules(store, { workspaceId: wsRow.workspace_id });
+  const frozenSnapshot = { frozenAt: now, rules: frozenRules, rulesDigest: sha256Hex(canonicalJson(frozenRules)), ...(specDigest ? { specDigest } : {}), spilledDocs: {} };
   withImmediateTx(store, () => {
     store.db
-      .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, policy_ref_oid, session_key, frozen_snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, \'standard\', \'standard\', \'active\', 1, ?, ?, ?, ?, ?)')
-      .run(runId, wsRow.workspace_id, workflowId, lane, isolationMode, wsRow.policy_ref_oid ?? null, sessionKey, canonicalJson(frozenSnapshot), now, now);
-    appendRunEvent(store, runId, 'run_created', { workspaceId: wsRow.workspace_id, lane, isolationMode, workflowId, sessionKey });
+      .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, policy_ref_oid, session_key, frozen_snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, \'standard\', \'standard\', \'active\', 1, ?, ?, ?, ?, ?, ?)')
+      .run(runId, wsRow.workspace_id, workflowId, lane, isolationMode, baseRefOid, wsRow.policy_ref_oid ?? null, sessionKey, canonicalJson(frozenSnapshot), now, now);
+    appendRunEvent(store, runId, 'run_created', { workspaceId: wsRow.workspace_id, lane, isolationMode, workflowId, sessionKey, baseRefOid });
   });
   return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId)), workspace: wsRow, ...(workspaceProbe ? { workspaceProbe } : {}) };
 }
@@ -160,11 +157,13 @@ export function resolveEffectiveRoot(store, run) {
   return row?.root_realpath || null;
 }
 
-export async function buildCurrentEpoch(store, run, registry = null, workspaceRoot = null) {
+export async function buildCurrentEpoch(store, run, registry = null, workspaceRoot = null, spec = null) {
   const ws = normalizeRow(store.db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
   const scopeMode = run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob';
   const scopedGlobs = parseJson(run.scoped_paths_json, []);
   const factEpochFloors = parseJson(run.fact_epoch_floors_json, {});
+  const frozenSnap = parseJson(run.frozen_snapshot_json, {});
+  const specDigest = spec ? sha256Hex(canonicalJson(spec)) : (typeof frozenSnap?.specDigest === 'string' ? frozenSnap.specDigest : undefined);
   let scopeDigests = {};
   if (workspaceRoot && registry && typeof registry.getSandboxProvider === 'function') {
     const sp = registry.getSandboxProvider(run.isolation_mode) ?? registry.getSandboxProvider('in-place-audited') ?? registry.getSandboxProvider('in-place-draft');
@@ -180,6 +179,7 @@ export async function buildCurrentEpoch(store, run, registry = null, workspaceRo
     policyDigest: ws?.policy_digest || 'default', baseRefOid: run.base_ref_oid ?? null,
     policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null, rewindEpoch: Number(run.rewind_epoch ?? 0),
     factEpochFloors: isPlainObj(factEpochFloors) ? factEpochFloors : {},
+    ...(specDigest ? { specDigest } : {}),
   };
 }
 
@@ -194,32 +194,25 @@ export function checkRunSatisfied(spec, facts, currentEpoch, run, pendingCount) 
   const lane = run?.lane || currentEpoch.lane;
   const sorted = validateAndSortGraph(spec);
   const allowedScopes = getAllowedScopeModesForLane(lane);
-  const validPredFacts = facts.filter((f) => f && isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch));
+  const validPredFacts = facts.filter((f) => f && isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes, minKind: f.type?.startsWith('observed:') ? 'host-observed' : 'kernel-delivered' }, currentEpoch));
   const changedPaths = [...new Set([...Object.keys(parseJson(run?.edit_counts_json, {})), ...Object.keys(currentEpoch.scopeDigests || {})])];
-  const predCtx = {
-    fields: {
-      lane,
-      riskTier: run?.risk_tier ?? run?.riskTier ?? 'standard',
-      isolationMode: run?.isolation_mode ?? run?.isolationMode ?? currentEpoch.isolationMode ?? 'in-place-draft',
-    },
-    facts: validPredFacts,
-    paths: changedPaths,
-  };
+  const predCtx = { fields: { lane, riskTier: run?.risk_tier ?? run?.riskTier ?? 'standard', isolationMode: run?.isolation_mode ?? run?.isolationMode ?? currentEpoch.isolationMode ?? 'in-place-draft' }, facts: validPredFacts, paths: changedPaths };
   const activeEmits = sorted.flatMap((id) => {
     const n = spec.nodes?.[id];
     if (!n || (n.when && !evaluatePredicate(n.when, predCtx))) return [];
     return Array.isArray(n.emits) ? n.emits : [];
   });
-  const reqTypes = new Set([...activeEmits, ...(Array.isArray(spec?.invariants) ? spec.invariants.map((i) => i.factType) : [])]);
+  const invByType = new Map((Array.isArray(spec?.invariants) ? spec.invariants : []).filter((i) => i?.factType).map((i) => [i.factType, i]));
+  const reqTypes = new Set([...activeEmits, ...invByType.keys()]);
   if (reqTypes.size === 0) return false;
   const nodes = Object.values(spec.nodes || {});
   for (const ft of reqTypes) {
     const producers = nodes.filter((n) => Array.isArray(n?.emits) && n.emits.includes(ft));
     if (producers.length > 0 && producers.every((n) => n.when && !evaluatePredicate(n.when, predCtx))) continue;
-    if (!facts.some((f) => isFactSatisfyingInvariant(f, { factType: ft, allowedScopeModes: allowedScopes }, currentEpoch))) return false;
+    const inv = invByType.get(ft);
+    if (!facts.some((f) => isFactSatisfyingInvariant(f, { factType: ft, allowedScopeModes: allowedScopes, minKind: 'kernel-delivered', ...(inv?.capabilityId ? { capabilityId: inv.capabilityId } : {}) }, currentEpoch))) return false;
   }
-  const finalLease = projectCapabilityLease({ run, spec, facts, role: lane === 'integrate' ? 'coordinator' : 'solo', currentEpoch, changedPaths });
-  return finalLease.activeNodeIds.length === 0;
+  return projectCapabilityLease({ run, spec, facts, role: lane === 'integrate' ? 'coordinator' : 'solo', currentEpoch, changedPaths }).activeNodeIds.length === 0;
 }
 
 function handleConsumeWaiver({ store, pfHome, registry }, run, spec, args, role, currentEpoch) {
@@ -249,7 +242,7 @@ function handleConsumeWaiver({ store, pfHome, registry }, run, spec, args, role,
     verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode,
     epoch: { ...currentEpoch, expiresAt: storedTuple.expiresAt },
     payload: { invariantId, nonce, authorityId: consumed.authorityId, reason: scope.reason || '' },
-    proof: { kind: 'human-waiver', capabilityId: 'pf.policy.consume_waiver', authorityId: consumed.authorityId, actor: authRow.issued_by || role },
+    proof: { kind: 'human-signed', capabilityId: 'pf.policy.consume_waiver', authorityId: consumed.authorityId, actor: authRow.issued_by || role },
   });
   const emittedIds = [waiverFact.factId];
   const emittedTypes = [waiverFact.type];
@@ -261,7 +254,7 @@ function handleConsumeWaiver({ store, pfHome, registry }, run, spec, args, role,
       verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode,
       epoch: { ...currentEpoch, expiresAt: storedTuple.expiresAt, verifierDigest: boundCap?.verifierDigest ?? undefined },
       payload: { waivedBy: consumed.authorityId, invariantId: targetInv.id },
-      proof: { kind: 'human-waiver', capabilityId: targetInv.capabilityId || 'pf.policy.consume_waiver', authorityId: consumed.authorityId, actor: authRow.issued_by || role },
+      proof: { kind: 'human-signed', capabilityId: targetInv.capabilityId || 'pf.policy.consume_waiver', authorityId: consumed.authorityId, actor: authRow.issued_by || role },
     });
     emittedIds.push(waivedFact.factId);
     emittedTypes.push(waivedFact.type);
@@ -290,7 +283,7 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   const spec = specForRun(ctx, run);
   const facts = listRunFacts(store, run.run_id);
   const workspaceRoot = resolveEffectiveRoot(store, run);
-  const currentEpoch = await buildCurrentEpoch(store, run, registry, workspaceRoot);
+  const currentEpoch = await buildCurrentEpoch(store, run, registry, workspaceRoot, spec);
   if (args.capabilityId === 'pf.policy.consume_waiver') {
     return handleConsumeWaiver(ctx, run, spec, args, role, currentEpoch);
   }
@@ -305,18 +298,13 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   if (cap.effect === 'write' && lease.writableGlobs.length === 0) {
     return toolError('PF_E_LEASE_DENIED', `Role "${role}" cannot execute write capability "${cap.id}"`, 'Switch role or satisfy prerequisite facts.');
   }
+  const allowedScopes = getAllowedScopeModesForLane(run.lane);
+  const invCapByType = new Map((Array.isArray(spec.invariants) ? spec.invariants : []).filter((i) => i?.factType && i?.capabilityId).map((i) => [i.factType, i.capabilityId]));
   if (cap.effect === 'external') {
-    const allowedScopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
-    const universalReqs = (lease.requiredFacts || []).filter((r) => r.tier === 'universal');
-    const allUniversalSatisfied = universalReqs.every((req) =>
-      facts.some((f) => isFactSatisfyingInvariant(f, { factType: req.fact, allowedScopeModes: allowedScopes }, currentEpoch))
-    );
+    const universalReqs = (lease.requiredFacts || []).filter((r) => (r.minKind ? r.minKind !== 'host-observed' : r.tier === 'universal'));
+    const allUniversalSatisfied = universalReqs.every((req) => facts.some((f) => isFactSatisfyingInvariant(f, { factType: req.fact, allowedScopeModes: allowedScopes, minKind: req.minKind || 'kernel-delivered', ...(invCapByType.get(req.fact) ? { capabilityId: invCapByType.get(req.fact) } : {}) }, currentEpoch)));
     if (role === 'reviewer' || lease.sandboxMode !== 'external-oneway' || !allUniversalSatisfied) {
-      return toolError(
-        'PF_E_LEASE_DENIED',
-        `Role "${role}" cannot execute external capability "${cap.id}" without external-oneway lease and satisfied universal prerequisites`,
-        'Satisfy all universal prerequisite facts and reach the external-oneway node.'
-      );
+      return toolError('PF_E_LEASE_DENIED', `Role "${role}" cannot execute external capability "${cap.id}" without external-oneway lease and satisfied universal prerequisites`, 'Satisfy all universal prerequisite facts and reach the external-oneway node.');
     }
     if (run.lane === 'integrate') {
       const sod = checkSeparationOfDuties(run, facts, listActiveApprovals(store, run.run_id));
@@ -334,23 +322,40 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   }
   const nodeId = args.nodeId || lease.activeNodeIds.find((id) => spec.nodes?.[id]?.capabilityId === cap.id) || lease.activeNodeIds[0] || cap.id;
   const activeNode = spec.nodes?.[nodeId] || null;
-  const mergedInput = {
-    ...(isPlainObj(activeNode?.input) ? activeNode.input : {}),
-    ...(isPlainObj(args.input) ? args.input : {}),
-  };
+  if (cap.effect !== 'external' && cap.effect !== 'write' && Array.isArray(activeNode?.requiredFacts)) {
+    const reqs = activeNode.requiredFacts.filter((r) => (r.minKind ? r.minKind !== 'host-observed' : r.tier !== 'host-observed'));
+    const missing = reqs.find((req) => !facts.some((f) => isFactSatisfyingInvariant(f, { factType: req.fact, allowedScopeModes: allowedScopes, minKind: req.minKind || 'kernel-delivered', ...(invCapByType.get(req.fact) ? { capabilityId: invCapByType.get(req.fact) } : {}) }, currentEpoch)));
+    if (missing) return toolError('PF_E_LEASE_DENIED', `Capability "${cap.id}" requires verified "${missing.fact}" first`, 'Run prerequisite workflow nodes first.');
+  }
+  const mergedInput = { ...(isPlainObj(activeNode?.input) ? activeNode.input : {}), ...(isPlainObj(args.input) ? args.input : {}) };
   const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
   const nodeRetries = parseJson(run.node_retries_json, {});
-  const activeNodeRef = spec.nodes?.[args.nodeId || lease.activeNodeIds.find((id) => spec.nodes?.[id]?.capabilityId === cap.id) || lease.activeNodeIds[0] || cap.id] || null;
-  if (activeNodeRef?.requireDistinctSession === true && isReviewCap) {
+  if (activeNode?.requireDistinctSession === true && isReviewCap) {
     const implF = facts.find((f) => f && f.verdict === 'verified' && (f.type === 'pf.impl.edited' || f.type === 'pf.verify.code_ok' || f.type === 'impl.completed'));
     const implSess = implF?.proof?.sessionKey || null;
     if (implSess && callerSessionKey && implSess === callerSessionKey) {
       return toolError('PF_E_SOD_SAME_SESSION', 'This node requires a distinct subagent sessionKey from the implementer', 'Delegate review to an independent subagent session.');
     }
   }
-  const targetPaths = Array.isArray(mergedInput.targetPaths)
-    ? mergedInput.targetPaths
-    : (mergedInput.path ? [mergedInput.path] : (Array.isArray(mergedInput.paths) ? mergedInput.paths : []));
+  const collectChangedRepoPaths = async () => {
+    const changedSet = new Set(Array.isArray(mergedInput.changedPaths) ? mergedInput.changedPaths : []);
+    const sp = registry?.getSandboxProvider?.(run.isolation_mode) ?? registry?.getSandboxProvider?.('in-place-audited') ?? null;
+    if (sp && workspaceRoot) {
+      if (typeof sp.getRepoSnapshot === 'function') {
+        const snap = await sp.getRepoSnapshot(workspaceRoot);
+        for (const p of [...(snap.trackedDirtyFiles || []), ...(snap.stagedFiles || []), ...(snap.untrackedFiles || []), ...(snap.infoExcludeFiles || [])]) changedSet.add(p);
+      }
+      if (run.base_ref_oid && typeof sp.listChangedFilesSinceBase === 'function') {
+        const diffRes = await sp.listChangedFilesSinceBase(workspaceRoot, run.base_ref_oid);
+        if (diffRes?.ok && Array.isArray(diffRes.files)) for (const p of diffRes.files) changedSet.add(p);
+      }
+    }
+    return [...changedSet];
+  };
+  let targetPaths = Array.isArray(mergedInput.targetPaths)
+    ? [...mergedInput.targetPaths]
+    : (mergedInput.path ? [mergedInput.path] : (Array.isArray(mergedInput.paths) ? [...mergedInput.paths] : []));
+  if (cap.id === 'pf.git.land' && workspaceRoot) targetPaths = [...new Set([...targetPaths, ...(await collectChangedRepoPaths())])];
   const ruleAction = cap.id === 'pf.git.land' ? 'land' : cap.id === 'pf.workspace.edit' ? 'edit' : cap.id;
   const ruleEval = evaluateRules({
     store, workspaceId: run.workspace_id, runId: run.run_id, action: ruleAction,
@@ -385,19 +390,7 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
     const wsCfg = parseJson(wsCfgRow?.config_json, {});
     const regPaths = Array.isArray(wsCfg.registeredVerifierPaths) ? wsCfg.registeredVerifierPaths : [];
     if (regPaths.length > 0) {
-      const changedSet = new Set(Array.isArray(mergedInput.changedPaths) ? mergedInput.changedPaths : []);
-      const sandboxProvider = registry?.getSandboxProvider?.(run.isolation_mode) ?? registry?.getSandboxProvider?.('in-place-audited') ?? null;
-      if (sandboxProvider && workspaceRoot) {
-        if (typeof sandboxProvider.getRepoSnapshot === 'function') {
-          const snap = await sandboxProvider.getRepoSnapshot(workspaceRoot);
-          for (const p of [...(snap.trackedDirtyFiles || []), ...(snap.stagedFiles || []), ...(snap.untrackedFiles || []), ...(snap.infoExcludeFiles || [])]) changedSet.add(p);
-        }
-        if (run.base_ref_oid && typeof sandboxProvider.listChangedFilesSinceBase === 'function') {
-          const diffRes = await sandboxProvider.listChangedFilesSinceBase(workspaceRoot, run.base_ref_oid);
-          if (diffRes?.ok && Array.isArray(diffRes.files)) for (const p of diffRes.files) changedSet.add(p);
-        }
-      }
-      const changedPaths = [...changedSet];
+      const changedPaths = await collectChangedRepoPaths();
       if (changedPaths.length > 0) {
         const pin = checkBaseRefPinning(changedPaths, regPaths);
         if (pin.violated) {
@@ -435,7 +428,7 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
     workspaceId: run.workspace_id, runId: run.run_id, type: ft, subject: execRes?.subject || nodeId,
     verdict, lane: run.lane, isolationMode: run.isolation_mode, scopeMode: epoch.scopeMode, epoch,
     payload: execRes?.payload || {}, artifacts: Array.isArray(execRes?.artifacts) ? execRes.artifacts : [],
-    proof: { kind: execRes?.proofKind || 'kernel-exec', capabilityId: cap.id, exitCode, actor: role, ...(callerSessionKey ? { sessionKey: callerSessionKey } : {}) },
+    proof: { kind: cap.proofKind || 'kernel-exec', capabilityId: cap.id, exitCode, actor: role, ...((callerSessionKey || run.session_key) ? { sessionKey: callerSessionKey || run.session_key } : {}) },
   }));
   for (let i = 0; i < candidateFacts.length; i += 1) {
     const dom = checkDominatorInvariant(spec, candidateFacts[i], registry);

@@ -200,16 +200,16 @@ export function renderModal(state, actions) {
   const isMcp = state.modal === 'mcp-config';
   const snippet = JSON.stringify(isMcp
     ? { mcpServers: { 'project-forge': { command: 'pf', args: ['mcp'] } } }
-    : { hooks: { PreToolUse: [{ command: 'pf guard --event pre-tool', onFailure: 'block' }], PostToolUse: [{ command: 'pf guard --event post-tool' }], Stop: [{ command: 'pf guard --event stop', onFailure: 'block' }] } }, null, 2);
+    : { exit2Standard: { hooks: { PreToolUse: [{ command: 'pf guard --event pre-tool', onFailure: 'block' }], PostToolUse: [{ command: 'pf guard --event post-tool' }], Stop: [{ command: 'pf guard --event stop', onFailure: 'block' }] } }, agentPluginStandard: { hooks: { PreToolUse: [{ command: 'pf', args: ['guard', '--event', 'pre-tool', '--protocol', 'json-decision'] }], PostToolUse: [{ command: 'pf', args: ['guard', '--event', 'post-tool', '--protocol', 'json-decision'] }], Stop: [{ command: 'pf', args: ['guard', '--event', 'stop', '--protocol', 'json-decision'] }] } } }, null, 2);
   root.onclick = () => actions.closeModal();
   clearAndAppend(root, h('div', { class: 'modal-card', onClick: (e) => e.stopPropagation() },
     h('div', { class: 'row-between' },
-      h('h3', { class: 'page-title' }, isMcp ? (lang === 'zh' ? '标准 MCP 连接配置' : 'Standard MCP Config') : (lang === 'zh' ? '挂载 pf guard 硬拦截钩子' : 'pf guard Hook Setup')),
+      h('h3', { class: 'page-title' }, isMcp ? (lang === 'zh' ? '标准 MCP 连接配置' : 'Standard MCP Config') : (lang === 'zh' ? '挂载 pf guard 硬拦截钩子（双标准）' : 'pf guard Dual-Standard Hook Setup')),
       h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, icon('close', 14))
     ),
     h('pre', null, snippet),
     h('div', { class: 'row-between' },
-      h('span', { class: 'tech-id' }, 'pf init-mcp --print'),
+      h('span', { class: 'tech-id' }, 'pf init-mcp --format prompt | --format agent-plugin'),
       h('button', { class: 'btn btn-primary btn-sm', onClick: () => actions.copyText(snippet) }, icon('copy', 14), lang === 'zh' ? '一键复制' : 'Copy')
     )
   ));

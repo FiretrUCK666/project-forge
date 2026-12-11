@@ -150,13 +150,14 @@ export function getAllowedScopeModesForLane(lane) {
     : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
 }
 
-function hasValidFactForType(facts, factType, currentEpoch, lane) {
+function hasValidFactForType(facts, factType, currentEpoch, lane, reqOpts = {}) {
   const allowedScopeModes = getAllowedScopeModesForLane(lane);
-  for (let i = 0; i < facts.length; i += 1) {
-    if (isFactSatisfyingInvariant(facts[i], { factType, allowedScopeModes }, currentEpoch)) {
-      return true;
-    }
-  }
+  const expected = {
+    factType, allowedScopeModes, minKind: reqOpts.minKind || 'kernel-delivered',
+    ...(reqOpts.capabilityId ? { capabilityId: reqOpts.capabilityId } : {}),
+    ...(Array.isArray(reqOpts.allowedKinds) ? { allowedKinds: reqOpts.allowedKinds } : {}),
+  };
+  for (let i = 0; i < facts.length; i += 1) if (isFactSatisfyingInvariant(facts[i], expected, currentEpoch)) return true;
   return false;
 }
 
@@ -185,7 +186,7 @@ export function projectCapabilityLease(opts) {
   };
   const allowedScopes = getAllowedScopeModesForLane(lane);
   const validPredFacts = currentEpoch
-    ? facts.filter((f) => f && isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, epoch))
+    ? facts.filter((f) => f && isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes, minKind: f.type?.startsWith('observed:') ? 'host-observed' : 'kernel-delivered' }, epoch))
     : facts.filter((f) => f && f.verdict === 'verified' && f.lane === lane);
   const predCtx = {
     fields: {
@@ -208,7 +209,9 @@ export function projectCapabilityLease(opts) {
       continue;
     }
     const emits = Array.isArray(node.emits) ? node.emits : [];
-    if (emits.length > 0 && emits.every((ft) => hasValidFactForType(facts, ft, epoch, lane))) {
+    const hasCapAttribution = emits.some((ft) => facts.some((f) => f && f.type === ft && f.verdict === 'verified' && Boolean(f.proof?.capabilityId)));
+    const emitOpts = { minKind: 'kernel-delivered', ...(node.capabilityId && hasCapAttribution ? { capabilityId: node.capabilityId } : {}) };
+    if (emits.length > 0 && emits.every((ft) => hasValidFactForType(facts, ft, epoch, lane, emitOpts))) {
       satisfiedNodes.add(nodeId);
     }
   }
@@ -233,20 +236,19 @@ export function projectCapabilityLease(opts) {
     let nodeUniversalBlocked = false;
     for (let j = 0; j < reqs.length; j += 1) {
       const req = reqs[j];
-      const key = `${req.tier}:${req.fact}`;
-      if (!reqMap.has(key)) reqMap.set(key, { fact: req.fact, tier: req.tier });
-      const satisfied = hasValidFactForType(facts, req.fact, epoch, lane);
+      const minKind = req.minKind || (req.tier === 'host-observed' ? 'host-observed' : 'kernel-delivered');
+      const key = `${req.tier || minKind}:${req.fact}`;
+      if (!reqMap.has(key)) reqMap.set(key, { fact: req.fact, tier: req.tier, minKind });
+      const satisfied = hasValidFactForType(facts, req.fact, epoch, lane, { minKind });
       if (!satisfied) {
-        if (req.tier === 'universal') {
+        if (minKind !== 'host-observed') {
           hasUniversalBlock = true;
           nodeUniversalBlocked = true;
-        } else if (req.tier === 'host-observed') {
+        } else if (req.tier === 'host-observed' || minKind === 'host-observed') {
           if (hostCapabilities && hostCapabilities.hasPostToolHook === true) {
             hasHostObservedBlock = true;
           } else {
-            degradedAdvisories.push(
-              `Advisory: host-observed prerequisite "${req.fact}" cannot be enforced without PostToolUse hook`
-            );
+            degradedAdvisories.push(`Advisory: host-observed prerequisite "${req.fact}" cannot be enforced without a tool hook`);
           }
         }
       }
@@ -289,8 +291,8 @@ export function projectCapabilityLease(opts) {
         : writableGlobs.filter((g) => scoped.some((sp) => path.posix.matchesGlob(toPosix(sp), toPosix(g)) || sp === g));
     }
   }
-  const allowedTools = ['pf_orient', 'pf_run', 'pf_plan', 'pf_propose', 'pf_artifact', 'Read', 'Grep', 'Glob'];
-  if (writableGlobs.length > 0) allowedTools.push('Edit', 'Write');
+  const allowedTools = ['pf_orient', 'pf_run', 'pf_plan', 'pf_propose', 'pf_artifact', 'read', 'search'];
+  if (writableGlobs.length > 0) allowedTools.push('write');
   return {
     runId, role, activeNodeIds, requiredFacts: [...reqMap.values()],
     allowedTools, pinnedTools, writableGlobs, sandboxMode, degradedAdvisories,

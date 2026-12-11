@@ -15,8 +15,8 @@
     "src/"
   ],
   "scripts": {
-    "test": "node --test eval/formal/slice1-properties.test.mjs eval/formal/slice2-properties.test.mjs eval/formal/wave7-rules.test.mjs eval/redteam/slice1-attacks.test.mjs eval/redteam/slice2-attacks.test.mjs eval/e2e-repos/slice1-e2e.test.mjs eval/e2e-repos/slice2-e2e.test.mjs eval/e2e-repos/slice3-workbench.test.mjs eval/e2e-repos/wave7-guard-studio.test.mjs eval/e2e-repos/wave8-loop-closure.test.mjs eval/e2e-repos/wave8-templates-workbench.test.mjs eval/e2e-repos/wave9-unification-preflight.test.mjs",
-    "test:formal": "node --test eval/formal/slice1-properties.test.mjs eval/formal/slice2-properties.test.mjs eval/formal/wave7-rules.test.mjs",
+    "test": "node --test eval/formal/slice1-properties.test.mjs eval/formal/slice2-properties.test.mjs eval/formal/wave7-rules.test.mjs eval/formal/wave12-trust-protocol.test.mjs eval/redteam/slice1-attacks.test.mjs eval/redteam/slice2-attacks.test.mjs eval/e2e-repos/slice1-e2e.test.mjs eval/e2e-repos/slice2-e2e.test.mjs eval/e2e-repos/slice3-workbench.test.mjs eval/e2e-repos/wave7-guard-studio.test.mjs eval/e2e-repos/wave8-loop-closure.test.mjs eval/e2e-repos/wave8-templates-workbench.test.mjs eval/e2e-repos/wave9-unification-preflight.test.mjs",
+    "test:formal": "node --test eval/formal/slice1-properties.test.mjs eval/formal/slice2-properties.test.mjs eval/formal/wave7-rules.test.mjs eval/formal/wave12-trust-protocol.test.mjs",
     "test:redteam": "node --test eval/redteam/slice1-attacks.test.mjs eval/redteam/slice2-attacks.test.mjs",
     "test:e2e": "node --test eval/e2e-repos/slice1-e2e.test.mjs eval/e2e-repos/slice2-e2e.test.mjs eval/e2e-repos/slice3-workbench.test.mjs eval/e2e-repos/wave7-guard-studio.test.mjs eval/e2e-repos/wave8-loop-closure.test.mjs eval/e2e-repos/wave8-templates-workbench.test.mjs eval/e2e-repos/wave9-unification-preflight.test.mjs",
     "test:ablation": "node --test eval/ablation/slice3-pack-and-ablation.test.mjs",

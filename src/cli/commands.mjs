@@ -85,6 +85,34 @@ async function cmdDetach(positionals, flags, ctx) {
 }
 
 async function cmdInitMcp(flags) {
+  const fmt = typeof flags.format === 'string' ? flags.format.trim().toLowerCase() : 'standard';
+  if (fmt === 'agent-plugin') {
+    const bundle = {
+      pluginJson: { name: 'project-forge', version: '8.0.0-alpha.1', description: 'Deterministic engineering workflow kernel' },
+      mcpJson: { mcpServers: { 'project-forge': { command: 'pf', args: ['mcp'] } } },
+      hooksJson: {
+        hooks: {
+          PreToolUse: [{ command: 'pf', args: ['guard', '--event', 'pre-tool', '--protocol', 'json-decision'] }],
+          PostToolUse: [{ command: 'pf', args: ['guard', '--event', 'post-tool', '--protocol', 'json-decision'] }],
+          Stop: [{ command: 'pf', args: ['guard', '--event', 'stop', '--protocol', 'json-decision'] }],
+        },
+      },
+    };
+    process.stdout.write(JSON.stringify(bundle, null, 2) + '\n');
+    return 0;
+  }
+  if (fmt === 'prompt') {
+    process.stdout.write([
+      '# Project Forge Self-Service Agent Integration Contract',
+      '1. Connect MCP server via stdio: command `pf`, args `["mcp"]`.',
+      '2. Attach tool hooks invoking `pf guard --event <pre-tool|post-tool|stop> --protocol <exit2|json-decision>`.',
+      '   - Use `exit2` if exit code 2 + stderr denies the tool call; use `json-decision` if exit 0 + `{"decision":"deny","reason":"..."}` (empty stdout allows).',
+      '   - Pipe tool JSON (`tool_name`, `tool_input`, `session_id`, `cwd`) on stdin.',
+      '3. Verify the hook wiring by piping `{}` into `pf guard --event pre-tool --probe --protocol <mode>` and confirming it blocks.',
+      '',
+    ].join('\n'));
+    return 0;
+  }
   const mcpConfig = {
     mcpServers: { 'project-forge': { command: 'pf', args: ['mcp'] } },
     optionalCommandHooks: { preTool: { command: 'pf guard --event pre-tool', onFailure: 'block' }, postTool: { command: 'pf guard --event post-tool' }, stop: { command: 'pf guard --event stop', onFailure: 'block' } },
@@ -172,7 +200,7 @@ async function cmdApprove(positionals, flags, ctx) {
       return 2;
     }
     const approved = !Boolean(flags.deny);
-    const res = await client.call('interrupt/resolve', { shortCode, approved, actor: os.userInfo().username || 'human-cli', reason: typeof flags.reason === 'string' ? flags.reason : '' });
+    const res = await client.call('interrupt/resolve', { shortCode, confirmationCode: shortCode, approved, actor: os.userInfo().username || 'human-cli', reason: typeof flags.reason === 'string' ? flags.reason : '' });
     output({ ok: true, ...res }, Boolean(flags.json), `${approved ? 'Approved' : 'Denied'} interrupt ${shortCode}`);
     return 0;
   } finally { await client.close(); }
@@ -205,6 +233,17 @@ async function cmdDoctor(flags, ctx) {
   const rootsPath = path.join(ctx.pfHome, 'attached-roots.json');
   const attachedCount = fs.existsSync(rootsPath) ? (readJsonOrEmpty(rootsPath).roots || []).length : 0;
   checks.push({ id: 'attached-roots', ok: true, detail: `${attachedCount} attached` });
+  const dbPath = path.join(ctx.pfHome, 'kernel.sqlite');
+  let hookDetail = '0 active runs';
+  if (fs.existsSync(dbPath)) {
+    const store = await openStore(ctx.pfHome);
+    try {
+      const rows = store.db.prepare("SELECT run_id, last_post_hook_at FROM runs WHERE status IN ('active', 'awaiting_human')").all();
+      const online = rows.filter((r) => typeof r.last_post_hook_at === 'string' && Date.now() - Date.parse(r.last_post_hook_at) <= 600_000).length;
+      hookDetail = `${online}/${rows.length} active runs with hook heartbeat`;
+    } finally { closeStore(store, { checkpoint: false }); }
+  }
+  checks.push({ id: 'hook-heartbeat', ok: true, detail: hookDetail });
   const ok = checks.every((c) => c.ok);
   output({ ok, pfHome: ctx.pfHome, checks }, Boolean(flags.json), checks.map((c) => `[${c.ok ? 'OK' : 'FAIL'}] ${c.id}: ${c.detail}`).join('\n'));
   return ok ? 0 : 1;

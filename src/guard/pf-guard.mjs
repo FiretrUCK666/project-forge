@@ -13,7 +13,7 @@ import { parseJson, toPosix } from '../kernel/primitives.mjs';
 import { evaluateRules, resolveEffectiveRules } from '../kernel/rules.mjs';
 import { canonicalJson, normalizeRow } from '../kernel/store.mjs';
 import { loadWorkflowSpec } from '../kernel/workflows.mjs';
-import { fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs } from './shared-gate.mjs';
+import { extractNormalizedToolCall, fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs } from './shared-gate.mjs';
 const SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd', 'shell', 'exec', 'terminal', 'run_command']);
 const WRITE_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'write_file', 'edit_file', 'patch', 'apply_patch']);
 const SHELL_INPUT_KEYS = Object.freeze(['command', 'cmd', 'CommandLine', 'command_line']);
@@ -77,8 +77,8 @@ function targetsProtected(value, pfHome) {
   return null;
 }
 
-function resolveSessionKey(payload, opts) {
-  const cand = payload?.session_id ?? payload?.sessionId ?? payload?.conversation_id ?? payload?.conversationId ?? opts?.sessionKey ?? process.env.PF_SESSION_ID;
+function resolveSessionKey(payload, opts, norm = null) {
+  const cand = norm?.sessionId ?? payload?.session_id ?? payload?.sessionId ?? payload?.conversation_id ?? payload?.conversationId ?? opts?.sessionKey ?? process.env.PF_SESSION_ID;
   return typeof cand === 'string' && cand.trim().length > 0 ? cand.trim() : null;
 }
 
@@ -212,20 +212,22 @@ function checkRulesFromState(state, action, targetPaths, gate, rawCommand = null
 }
 
 export function handlePreTool(payload = {}, opts = {}) {
-  const cwd = payload.cwd ?? opts.cwd ?? process.cwd();
+  const norm = extractNormalizedToolCall(payload);
+  const cwd = norm.cwd ?? opts.cwd ?? process.cwd();
   const pfHome = opts.pfHome ?? path.join(os.homedir(), '.project-forge');
   const gate = fastWorkspaceGate(cwd, { pfHome, pfBinPath: opts.pfBinPath ?? null });
   if (!gate.attached) return { exitCode: 0, allow: true, stderr: '', gate };
-  const rawTool = String(payload.tool_name ?? payload.toolName ?? payload.tool ?? '').trim();
+  const rawTool = norm.rawTool || (norm.profileKind ? `profile:${norm.profileKind}` : '');
   const toolLower = rawTool.toLowerCase();
-  const toolInput = payload.tool_input ?? payload.toolInput ?? payload.args ?? payload.input ?? {};
-  const sessionKey = resolveSessionKey(payload, opts);
+  const toolInput = norm.toolInput;
+  const sessionKey = resolveSessionKey(payload, opts, norm);
   const state = loadActiveGuardState(pfHome, gate.workspaceId, sessionKey, opts.defaultsDir ?? null);
-  const shellCmd = extractShellCommand(toolInput);
+  const shellCmd = norm.profileCmd || extractShellCommand(toolInput);
   const patchTargets = extractPatchTargets(toolInput.patchText ?? toolInput.patch_text);
-  const directPath = extractFilePath(toolInput);
-  const isShellCall = SHELL_TOOLS.has(toolLower) || Boolean(shellCmd);
-  const isWriteCall = !isShellCall && (WRITE_TOOLS.has(toolLower) || (hasWritePayload(toolInput) && Boolean(directPath || patchTargets.length > 0)));
+  const directPath = norm.profilePaths[0] || extractFilePath(toolInput);
+  const isShellCall = norm.profileKind === 'shell' || SHELL_TOOLS.has(toolLower) || Boolean(shellCmd);
+  const isWriteCall = !isShellCall && (norm.profileKind === 'write' || WRITE_TOOLS.has(toolLower) || (hasWritePayload(toolInput) && Boolean(directPath || patchTargets.length > 0)));
+  if (state.run && !opts.lease && !opts.leaseProvider) stampPostHookHeartbeat(pfHome, gate.workspaceId, sessionKey, null);
   if (state.ambiguous && (isShellCall || isWriteCall) && !opts.lease && !opts.leaseProvider) {
     return block('PF_E_AMBIGUOUS_SESSION', '发现多个并发活跃任务且当前会话未绑定 sessionKey', 'Multiple active runs without matching sessionKey; call pf_orient first.', gate);
   }
@@ -251,7 +253,7 @@ export function handlePreTool(payload = {}, opts = {}) {
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
   if (isWriteCall) {
-    const candidates = patchTargets.length > 0 ? patchTargets : [directPath];
+    const candidates = norm.profileKind === 'write' && norm.profilePaths.length > 0 ? norm.profilePaths : (patchTargets.length > 0 ? patchTargets : [directPath]);
     for (const filePath of candidates) {
       const prot = targetsProtected(filePath, pfHome);
       if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止直接修改受保护路径 (${prot})`, `Blocked ${rawTool} on protected path (${prot})`, gate);
@@ -276,14 +278,15 @@ export function handlePreTool(payload = {}, opts = {}) {
 }
 
 export async function handlePostTool(payload = {}, opts = {}) {
-  const cwd = payload.cwd ?? opts.cwd ?? process.cwd();
+  const norm = extractNormalizedToolCall(payload);
+  const cwd = norm.cwd ?? opts.cwd ?? process.cwd();
   const pfHome = opts.pfHome ?? path.join(os.homedir(), '.project-forge');
   const gate = fastWorkspaceGate(cwd, { pfHome, pfBinPath: opts.pfBinPath ?? null });
   if (!gate.attached) return { exitCode: 0, emitted: false, gate };
-  const rawTool = payload.tool_name ?? payload.toolName ?? payload.tool;
-  const toolInput = payload.tool_input ?? payload.toolInput ?? payload.args ?? payload.input ?? {};
-  const sessionKey = resolveSessionKey(payload, opts);
-  const observed = mapObservedTool('generic', rawTool, toolInput, gate.matchedRoot ?? cwd);
+  const rawTool = norm.rawTool || (norm.profileKind ? `profile:${norm.profileKind}` : '');
+  const toolInput = norm.profileKind === 'read' && norm.profilePaths[0] ? { file_path: norm.profilePaths[0] } : norm.toolInput;
+  const sessionKey = resolveSessionKey(payload, opts, norm);
+  const observed = mapObservedTool('generic', norm.profileKind === 'read' ? 'read' : rawTool, toolInput, gate.matchedRoot ?? cwd);
   const readRel = observed?.factType === 'observed:read' ? (observed.relPath || null) : null;
   const rpcRes = await tryBrokerCall(pfHome, 'guard/post-tool', {
     workspaceId: gate.workspaceId, sessionKey, toolName: rawTool, observed,
@@ -308,7 +311,7 @@ export async function handleStop(payload = {}, opts = {}) {
       if (rpcStop?.found) checklist = rpcStop;
       else if (state.run.lane === 'integrate' && state.run.status === 'active' && state.spec) {
         const allowedScopes = getAllowedScopeModesForLane(state.run.lane);
-        const valid = new Set(state.facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, state.leaseEpoch)).map((f) => f.type));
+        const valid = new Set(state.facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes, minKind: 'kernel-delivered' }, state.leaseEpoch)).map((f) => f.type));
         const missingFacts = (state.spec.invariants || []).filter((i) => i?.factType && !valid.has(i.factType)).map((i) => i.factType);
         checklist = { lane: state.run.lane, status: state.run.status, missingFacts };
       }
@@ -325,6 +328,18 @@ export async function handleStop(payload = {}, opts = {}) {
 }
 
 export async function runGuardEvent(eventName = 'pre-tool', payload = {}, opts = {}) {
+  if (opts?.probe === true) {
+    const norm = extractNormalizedToolCall(payload);
+    const cwd = norm.cwd ?? opts.cwd ?? process.cwd();
+    const pfHome = opts.pfHome ?? path.join(os.homedir(), '.project-forge');
+    const gate = fastWorkspaceGate(cwd, { pfHome, pfBinPath: opts.pfBinPath ?? null });
+    if (gate.attached) {
+      const sk = resolveSessionKey(payload, opts, norm);
+      const hb = await tryBrokerCall(pfHome, 'guard/heartbeat', { workspaceId: gate.workspaceId, sessionKey: sk, probe: true, toolName: norm.rawTool || 'probe' }, 150);
+      if (hb?.ok !== true) stampPostHookHeartbeat(pfHome, gate.workspaceId, sk, null);
+    }
+    return block('PF_PROBE_BLOCK_OK', '钩子自检拦截成功', 'Hook probe block verified', gate);
+  }
   const ev = String(eventName || 'pre-tool').trim().toLowerCase();
   if (ev === 'post-tool' || ev === 'posttooluse') return handlePostTool(payload, opts);
   if (ev === 'stop') return handleStop(payload, opts);

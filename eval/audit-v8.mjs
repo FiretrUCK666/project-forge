@@ -964,6 +964,41 @@ if (!enumParityOk) {
   );
 }
 
+// 13. Gate I: Producer trust enforcement & kernel host-neutrality.
+const factsSource = fs.readFileSync(path.join(ROOT, 'src', 'kernel', 'facts.mjs'), 'utf8');
+const hasProducerKindsDecl = factsSource.includes('PRODUCER_KINDS = Object.freeze');
+if (!hasProducerKindsDecl) failures.push('Gate I: src/kernel/facts.mjs must declare PRODUCER_KINDS = Object.freeze');
+const missingMinKindCalls = [];
+for (const f of srcJsFiles) {
+  const rel = toRel(f);
+  const src = fs.readFileSync(f, 'utf8');
+  let pos = 0;
+  while ((pos = src.indexOf('isFactSatisfyingInvariant(', pos)) !== -1) {
+    const before = src.slice(Math.max(0, pos - 16), pos);
+    if (!before.includes('function ')) {
+      const windowSlice = src.slice(Math.max(0, pos - 240), pos + 360);
+      if (!windowSlice.includes('minKind') && !windowSlice.includes('allowedKinds')) {
+        missingMinKindCalls.push(`${rel}@${pos}`);
+      }
+    }
+    pos += 26;
+  }
+}
+if (missingMinKindCalls.length > 0) failures.push(`Gate I: isFactSatisfyingInvariant call(s) without minKind/allowedKinds: ${missingMinKindCalls.join(', ')}`);
+const forbiddenKernelTokens = ['PostToolUse', 'PreToolUse', 'windsurf', 'antigravity', 'copilot', "'Read'", "'Grep'", "'Glob'", "'Edit'", "'Write'"];
+const kernelLeakHits = [];
+for (const f of srcJsFiles.filter((p) => toRel(p).startsWith('src/kernel/'))) {
+  const rel = toRel(f);
+  const src = fs.readFileSync(f, 'utf8');
+  const lower = src.toLowerCase();
+  for (const tok of forbiddenKernelTokens) {
+    const matched = tok.startsWith("'") ? src.includes(tok) : lower.includes(tok.toLowerCase());
+    if (matched) kernelLeakHits.push(`${rel}:${tok}`);
+  }
+}
+if (kernelLeakHits.length > 0) failures.push(`Gate I: kernel host-specific token leak(s): ${kernelLeakHits.join(', ')}`);
+const gateIOk = hasProducerKindsDecl && missingMinKindCalls.length === 0 && kernelLeakHits.length === 0;
+
 console.log('=== Unified v8 Static Architecture Audit ===');
 console.log(`package.json dependencies: ${deps.length}`);
 console.log(`Kernel boundary violations: ${kernelBoundaryViolations}`);
@@ -978,6 +1013,7 @@ console.log(`CLI commands parity (router vs --help/README*): ${routedCommands.le
 console.log(`Executable capability parity: ${exposedCapabilities.length} / ${registeredExecutableIds.length} (groups=${CAPABILITY_GROUPS.map((g) => g.id).join(',')})`);
 console.log(`Node schema parity (Gate G): ${NODE_SCHEMA_FIELDS.length}/${NODE_SCHEMA_FIELDS.length} (${nodeParityOk ? 'matched' : 'MISMATCH'})`);
 console.log(`Kernel enum parity (Gate H): rules=${RULE_KINDS.length}/${wbRuleKinds.length}, assets=${ASSET_KINDS.length}, proposals=${PROPOSAL_KINDS.length} (${enumParityOk ? 'matched' : 'MISMATCH'})`);
+console.log(`Producer trust & kernel neutrality (Gate I): minKindMissing=${missingMinKindCalls.length}, kernelLeaks=${kernelLeakHits.length} (${gateIOk ? 'matched' : 'MISMATCH'})`);
 console.log('');
 console.log('File LOC Breakdown:');
 for (const row of locRows) {

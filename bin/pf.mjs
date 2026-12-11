@@ -181,14 +181,20 @@ async function runBrokerCommand(args) {
 
 async function runGuardCommand(args) {
   let eventName = 'pre-tool';
+  let protocol = 'exit2';
+  let probe = false;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--event' && args[i + 1]) {
-      eventName = args[i + 1];
-      i += 1;
-    } else if (!args[i].startsWith('--') && i === 0) {
-      eventName = args[i];
-    }
+    if (args[i] === '--event' && args[i + 1]) { eventName = args[i + 1]; i += 1; }
+    else if (args[i] === '--protocol' && args[i + 1]) { protocol = args[i + 1]; i += 1; }
+    else if (args[i] === '--probe') probe = true;
+    else if (!args[i].startsWith('--') && i === 0) eventName = args[i];
   }
+  const writeDeny = (msg) => {
+    if (protocol === 'json-decision') { process.stdout.write(JSON.stringify({ decision: 'deny', reason: msg }) + '\n'); process.exitCode = 0; return; }
+    if (protocol === 'cline-cancel') { process.stdout.write(JSON.stringify({ cancel: true, errorMessage: msg }) + '\n'); process.exitCode = 0; return; }
+    process.stderr.write(`${msg}\n`);
+    process.exitCode = 2;
+  };
   let raw = '';
   if (!process.stdin.isTTY) {
     for await (const chunk of process.stdin) raw += chunk.toString('utf8');
@@ -199,16 +205,19 @@ async function runGuardCommand(args) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed;
     } catch {
-      process.stderr.write('[project-forge] Invalid guard JSON payload on stdin.\n');
-      process.exitCode = 2;
+      writeDeny('[project-forge] Invalid guard JSON payload on stdin.');
       return;
     }
   }
   const envHome = typeof process.env.PF_HOME === 'string' && process.env.PF_HOME.trim() ? process.env.PF_HOME.trim() : null;
   const pfHome = envHome ? path.resolve(envHome) : path.join(os.homedir(), '.project-forge');
   const { runGuardEvent } = await import('../src/guard/pf-guard.mjs');
-  const res = await runGuardEvent(eventName, payload, { pfHome, pfBinPath: BIN_PATH, defaultsDir: DEFAULTS_DIR });
-  if (res?.stderr) process.stderr.write(`${res.stderr}\n`);
+  const res = await runGuardEvent(eventName, payload, { pfHome, pfBinPath: BIN_PATH, defaultsDir: DEFAULTS_DIR, protocol, probe });
+  if (res?.exitCode === 2 || res?.allow === false) {
+    writeDeny(res?.stderr || '[project-forge] Blocked by policy guard.');
+    return;
+  }
+  if (protocol === 'cline-cancel') process.stdout.write('{"cancel":false}\n');
   process.exitCode = typeof res?.exitCode === 'number' ? res.exitCode : 0;
 }
 

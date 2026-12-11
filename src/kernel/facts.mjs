@@ -21,6 +21,7 @@ const VERDICT_SET = new Set(VALID_VERDICTS);
 const LANE_SET = new Set(VALID_LANES);
 const ISOLATION_SET = new Set(VALID_ISOLATION_MODES);
 const SCOPE_SET = new Set(VALID_SCOPE_MODES);
+const PRE_EDIT_ORIENT_FACTS = new Set(['pf.draft.oriented', 'pf.integrate.oriented', 'pf.external_pr.oriented', 'orient.done']);
 
 export const MAX_BLOB_BYTES = 32 * 1024 * 1024;
 export const MAX_SLICE_BYTES = 1 * 1024 * 1024;
@@ -424,11 +425,19 @@ export function isFactSatisfyingInvariant(fact, expected, currentEpoch) {
     return false;
   }
 
-  if (!isPlainObject(fact.epoch.scopeDigests) || !isPlainObject(currentEpoch.scopeDigests)) {
-    return false;
+  if (isPlainObject(currentEpoch.factEpochFloors) && Object.hasOwn(currentEpoch.factEpochFloors, fact.type)) {
+    if (Number(fact.epoch.rewindEpoch ?? 0) < Number(currentEpoch.factEpochFloors[fact.type] ?? 0)) {
+      return false;
+    }
   }
-  if (canonicalJson(fact.epoch.scopeDigests) !== canonicalJson(currentEpoch.scopeDigests)) {
-    return false;
+
+  if (!PRE_EDIT_ORIENT_FACTS.has(fact.type)) {
+    if (!isPlainObject(fact.epoch.scopeDigests) || !isPlainObject(currentEpoch.scopeDigests)) {
+      return false;
+    }
+    if (canonicalJson(fact.epoch.scopeDigests) !== canonicalJson(currentEpoch.scopeDigests)) {
+      return false;
+    }
   }
 
   if (Object.hasOwn(fact.epoch, 'expiresAt') && fact.epoch.expiresAt) {

@@ -58,6 +58,11 @@ CREATE TABLE IF NOT EXISTS runs (
   session_key TEXT,
   last_post_hook_at TEXT,
   frozen_snapshot_json TEXT NOT NULL DEFAULT '{}',
+  rewind_epoch INTEGER NOT NULL DEFAULT 0,
+  fact_epoch_floors_json TEXT NOT NULL DEFAULT '{}',
+  node_retries_json TEXT NOT NULL DEFAULT '{}',
+  scoped_paths_json TEXT NOT NULL DEFAULT '[]',
+  worktree_path TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -306,6 +311,11 @@ function migrateStoreSchema(db) {
   if (!cols.has('session_key')) db.exec('ALTER TABLE runs ADD COLUMN session_key TEXT');
   if (!cols.has('last_post_hook_at')) db.exec('ALTER TABLE runs ADD COLUMN last_post_hook_at TEXT');
   if (!cols.has('frozen_snapshot_json')) db.exec("ALTER TABLE runs ADD COLUMN frozen_snapshot_json TEXT NOT NULL DEFAULT '{}'");
+  if (!cols.has('rewind_epoch')) db.exec('ALTER TABLE runs ADD COLUMN rewind_epoch INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('fact_epoch_floors_json')) db.exec("ALTER TABLE runs ADD COLUMN fact_epoch_floors_json TEXT NOT NULL DEFAULT '{}'");
+  if (!cols.has('node_retries_json')) db.exec("ALTER TABLE runs ADD COLUMN node_retries_json TEXT NOT NULL DEFAULT '{}'");
+  if (!cols.has('scoped_paths_json')) db.exec("ALTER TABLE runs ADD COLUMN scoped_paths_json TEXT NOT NULL DEFAULT '[]'");
+  if (!cols.has('worktree_path')) db.exec('ALTER TABLE runs ADD COLUMN worktree_path TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_runs_workspace_session ON runs(workspace_id, session_key, status)');
 }
 

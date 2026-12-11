@@ -3,6 +3,7 @@
 // [minor]/[nit] & 0-mustFix guard, and /interrogate rerun-or-drop). Zero regex.
 
 import { runExecBounded } from '../git-sandbox/index.mjs';
+import { isFactSatisfyingInvariant, listRunFacts } from '../../kernel/facts.mjs';
 import { fenceUntrustedAdvisoryText } from './untrusted-scan.mjs';
 
 const MINOR_SEVERITIES = new Set(['minor', 'nit', 'info', 'style', 'advisory', 'suggestion']);
@@ -376,4 +377,40 @@ export async function interrogateFindings({
   }
 
   return { verifiedMustFix, dropped, nonBlocking };
+}
+
+export async function executeReviewGate({ store, run, workspaceRoot, input = {}, epoch, factType = 'pf.review.approved', requiredPhaseATypes = ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok', 'pf.verify.code_ok'], gitProvider = null } = {}) {
+  const allFacts = store && run ? listRunFacts(store, run.run_id) : [];
+  const validFacts = epoch
+    ? allFacts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: ['exclude-non-code', 'transitive-cone', 'narrow-glob'] }, epoch))
+    : allFacts;
+  const phaseA = assertPhaseAGreen({ facts: validFacts, isExternalPR: run?.workflow_id === 'external-pr-review' }, requiredPhaseATypes);
+  if (!phaseA.ok) {
+    return {
+      exitCode: 1, verdict: 'failed', factType, scopeDigests: epoch?.scopeDigests || {},
+      summary: `Phase A incomplete: missing ${phaseA.missing.join(', ')}`,
+      payload: { code: 'PF_E_PHASE_A_INCOMPLETE', missing: phaseA.missing },
+    };
+  }
+  if (input?.reviewVerdict) {
+    const v = validateReviewVerdict(input.reviewVerdict);
+    if (!v.ok) {
+      return {
+        exitCode: 1, verdict: 'failed', factType, scopeDigests: epoch?.scopeDigests || {},
+        summary: `Review verdict rejected: ${v.code || 'invalid'}`, payload: v,
+      };
+    }
+  }
+  const snap = gitProvider && workspaceRoot ? await gitProvider.getRepoSnapshot(workspaceRoot) : null;
+  const b1 = buildPhaseB1Context({
+    runState: { runId: run?.run_id, headSha: snap?.headSha ?? null },
+    changedPaths: snap ? [...(snap.trackedDirtyFiles || []), ...(snap.stagedFiles || [])] : [],
+  });
+  return {
+    exitCode: 0,
+    verdict: 'verified',
+    factType,
+    scopeDigests: epoch?.scopeDigests || {},
+    payload: { phaseA: phaseA.phaseAFacts.map((f) => f.type), reviewContext: b1, actor: input?.actor || 'reviewer' },
+  };
 }

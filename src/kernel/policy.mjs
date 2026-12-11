@@ -457,20 +457,27 @@ export function validateProposal(store, run, spec, proposal, registry) {
     const failingPaths = getRunFailingPaths(store, run, proposal);
     const droppedFailing = paths.filter((p) => failingPaths.has(p));
     if (droppedFailing.length > 0) {
-      const intr = createInterrupt(store, {
-        workspaceId: run.workspace_id,
-        runId: run.run_id,
-        kind: 'split_drop_failing',
-        dedupKey: `split_drop_failing:${sha256Hex(canonicalJson(droppedFailing)).slice(0, 12)}`,
-        challengeTuple: { runId: run.run_id, action: 'split_run', droppedFailing },
-        machineTruth: { failingPaths: [...failingPaths], droppedFailing, parentPeakRiskTier: run.peak_risk_tier },
-        aiClaim: { paths, reason: proposal.reason ?? '' },
-      });
-      return {
-        accepted: false,
-        interrupt: { interruptId: intr.interruptId, shortCode: intr.shortCode, kind: intr.kind },
-        reason: 'Splitting failing paths requires explicit human approval',
-      };
+      const approvals = listActiveApprovals(store, run.run_id);
+      const hasSplitApproval = approvals.some(
+        (a) => a.kind === 'approval' && a.scope?.kind === 'split_drop_failing'
+          && canonicalJson(a.scope?.challengeTuple?.droppedFailing || []) === canonicalJson(droppedFailing)
+      );
+      if (!hasSplitApproval) {
+        const intr = createInterrupt(store, {
+          workspaceId: run.workspace_id,
+          runId: run.run_id,
+          kind: 'split_drop_failing',
+          dedupKey: `split_drop_failing:${sha256Hex(canonicalJson(droppedFailing)).slice(0, 12)}`,
+          challengeTuple: { runId: run.run_id, action: 'split_run', droppedFailing },
+          machineTruth: { failingPaths: [...failingPaths], droppedFailing, parentPeakRiskTier: run.peak_risk_tier },
+          aiClaim: { paths, reason: proposal.reason ?? '' },
+        });
+        return {
+          accepted: false,
+          interrupt: { interruptId: intr.interruptId, shortCode: intr.shortCode, kind: intr.kind },
+          reason: 'Splitting failing paths requires explicit human approval',
+        };
+      }
     }
 
     const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
@@ -478,13 +485,13 @@ export function validateProposal(store, run, spec, proposal, registry) {
       const now = new Date().toISOString();
       store.db
         .prepare(
-          'INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, policy_ref_oid, parent_run_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?)'
+          'INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, policy_ref_oid, parent_run_id, graph_override_json, frozen_snapshot_json, scoped_paths_json, worktree_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
-        .run(newRunId, run.workspace_id, run.workflow_id, run.lane, run.isolation_mode, run.peak_risk_tier, run.peak_risk_tier, run.base_ref_oid, run.policy_ref_oid, run.run_id, now, now);
+        .run(newRunId, run.workspace_id, run.workflow_id, run.lane, run.isolation_mode, run.peak_risk_tier, run.peak_risk_tier, run.base_ref_oid, run.policy_ref_oid, run.run_id, run.graph_override_json || '{}', run.frozen_snapshot_json || '{}', canonicalJson(paths), run.worktree_path ?? null, now, now);
       appendRunEvent(store, run.run_id, 'proposal_split_run', { newRunId, paths, inheritedPeakRiskTier: run.peak_risk_tier });
       appendRunEvent(store, newRunId, 'run_split_created', { parentRunId: run.run_id, paths, peakRiskTier: run.peak_risk_tier });
     });
-    return { accepted: true, newRunId, peakRiskTier: run.peak_risk_tier, reason: `Created child run "${newRunId}"` };
+    return { accepted: true, newRunId, peakRiskTier: run.peak_risk_tier, scopedPaths: paths, reason: `Created child run "${newRunId}"` };
   }
 
   if (action === 'waiver') {

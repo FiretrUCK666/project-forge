@@ -284,11 +284,36 @@ export function computeStepKey(input) {
     treeDigests: isPlainObject(input.treeDigests) ? input.treeDigests : {},
     policyDigest: input.policyDigest ?? null,
     envFingerprint: input.envFingerprint ?? null,
+    rewindEpoch: Number(input.rewindEpoch ?? 0),
   };
   return sha256Hex(canonicalJson(normalized));
 }
 
-function getAllowedScopeModesForLane(lane) {
+export function computeDownstreamClosure(spec, targetNodeId) {
+  const nodes = isPlainObject(spec?.nodes) ? spec.nodes : {};
+  const invalidatedNodes = new Set();
+  const invalidatedFacts = new Set();
+  if (!targetNodeId || !nodes[targetNodeId]) return invalidatedFacts;
+  const queue = [targetNodeId];
+  while (queue.length > 0) {
+    const curId = queue.shift();
+    if (invalidatedNodes.has(curId)) continue;
+    const node = nodes[curId];
+    if (!node) continue;
+    invalidatedNodes.add(curId);
+    const emits = Array.isArray(node.emits) ? node.emits : [];
+    for (const ft of emits) invalidatedFacts.add(ft);
+    for (const [otherId, other] of Object.entries(nodes)) {
+      if (!other || invalidatedNodes.has(otherId)) continue;
+      const deps = Array.isArray(other.dependsOn) ? other.dependsOn : [];
+      const reqs = Array.isArray(other.requiredFacts) ? other.requiredFacts.map((r) => r.fact) : [];
+      if (deps.includes(curId) || reqs.some((ft) => emits.includes(ft))) queue.push(otherId);
+    }
+  }
+  return invalidatedFacts;
+}
+
+export function getAllowedScopeModesForLane(lane) {
   return lane === 'integrate'
     ? ['exclude-non-code', 'transitive-cone']
     : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
@@ -449,9 +474,21 @@ export function projectCapabilityLease(opts) {
     sandboxMode = blockedByFacts ? 'read-only' : desiredSandboxMode;
   }
 
-  const writableGlobs = isReviewer || isCoordinatorIntegrate || blockedByFacts || sandboxMode === 'read-only'
+  let writableGlobs = isReviewer || isCoordinatorIntegrate || blockedByFacts || sandboxMode === 'read-only'
     ? []
     : [...writableSet];
+  if (writableGlobs.length > 0) {
+    let scoped = [];
+    try {
+      const raw = run?.scoped_paths_json ?? run?.scopedPaths;
+      scoped = Array.isArray(raw) ? raw : JSON.parse(raw || '[]');
+    } catch { scoped = []; }
+    if (Array.isArray(scoped) && scoped.length > 0) {
+      writableGlobs = writableGlobs.includes('**/*') || writableGlobs.includes('**') || writableGlobs.includes('*')
+        ? scoped.map(normalizePosixPath)
+        : writableGlobs.filter((g) => scoped.some((sp) => path.posix.matchesGlob(normalizePosixPath(sp), normalizePosixPath(g)) || sp === g));
+    }
+  }
 
   const allowedTools = ['pf_orient', 'pf_run', 'pf_plan', 'pf_propose', 'pf_artifact', 'Read', 'Grep', 'Glob'];
   if (writableGlobs.length > 0) {

@@ -187,7 +187,7 @@ async function runGuardCommand(args) {
   const envHome = typeof process.env.PF_HOME === 'string' && process.env.PF_HOME.trim() ? process.env.PF_HOME.trim() : null;
   const pfHome = envHome ? path.resolve(envHome) : path.join(os.homedir(), '.project-forge');
   const { runGuardEvent } = await import('../src/guard/pf-guard.mjs');
-  const res = await runGuardEvent(eventName, payload, { pfHome, pfBinPath: BIN_PATH });
+  const res = await runGuardEvent(eventName, payload, { pfHome, pfBinPath: BIN_PATH, defaultsDir: DEFAULTS_DIR });
   if (res?.stderr) process.stderr.write(`${res.stderr}\n`);
   process.exitCode = typeof res?.exitCode === 'number' ? res.exitCode : 0;
 }

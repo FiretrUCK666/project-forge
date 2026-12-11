@@ -1252,11 +1252,12 @@ describe('Slice 1 Red-Team Attack Suite (RT-01 through RT-14)', () => {
 
       // Satisfy orient, edit, and review facts to reach land_integrate node.
       const wsRow = store.db.prepare('SELECT policy_digest FROM workspaces WHERE workspace_id = ?').get(ws.workspaceId);
+      const liveScope = await computeScopeDigest({ rootDir: repoDir, scopeMode: 'exclude-non-code' });
       const epoch = {
         lane: 'integrate',
         isolationMode: 'in-place-audited',
         scopeMode: 'exclude-non-code',
-        scopeDigests: {},
+        scopeDigests: { 'exclude-non-code': liveScope.digest },
         policyDigest: wsRow.policy_digest,
         baseRefOid: null,
         policyRefOid: null,

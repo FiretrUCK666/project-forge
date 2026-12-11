@@ -8,9 +8,11 @@ import {
   MAX_HEAD_BYTES,
   MAX_TAIL_BYTES,
   PUSH_GUARD_DISABLED_URL,
+  resolveWindowsCmdShim,
   runExecBounded,
   SAFE_ENV_ALLOWLIST,
   STRIPPED_ENV_KEYS,
+  validateNonShellArgv,
 } from './exec-bounded.mjs';
 import {
   compareLex,
@@ -27,6 +29,11 @@ import {
   splitNul,
   toPosixPath,
 } from './git-inspect.mjs';
+import { listRunFacts } from '../../kernel/facts.mjs';
+import { recordFileEdit } from '../../kernel/graph.mjs';
+import { createInterrupt, listActiveApprovals } from '../../kernel/policy.mjs';
+import { evaluateRules } from '../../kernel/rules.mjs';
+import { canonicalJson, normalizeRow, sha256Hex } from '../../kernel/store.mjs';
 import { createFullWorktree, removeWorktreeSafely } from './worktree.mjs';
 import { adoptDirtyIntoWorktree, adoptDirtyWorkspace } from './adopt-dirty.mjs';
 import { detectRunOverlaps, planSerialByOverlap, scanWorktreeConcurrency } from './concurrency-radar.mjs';
@@ -41,7 +48,8 @@ export {
   buildPushGuardEnv, buildSanitizedExecEnv, compareLex, createFullWorktree, getCurrentBranch, getRepoSnapshot,
   isPathInside, killProcessTree, listBaseRefFiles, listChangedFilesSinceBase, listGitRemotes, matchesPatternList,
   MAX_HEAD_BYTES, MAX_TAIL_BYTES, parsePorcelainV2Z, PUSH_GUARD_DISABLED_URL, removeWorktreeSafely,
-  resolveGitCommonDir, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS, toPosixPath,
+  resolveGitCommonDir, resolveWindowsCmdShim, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS,
+  toPosixPath, validateNonShellArgv,
 };
 
 export const DEFAULT_NON_CODE_GLOBS = Object.freeze(['**/*.md', 'docs/**', 'LICENSE*']);
@@ -330,8 +338,115 @@ export function registerGitSandboxCapabilities(registry) {
       };
     },
   });
-  registry.registerCapability({ id: 'pf.workspace.edit', effect: 'write', emits: ['pf.draft.edited', 'pf.impl.edited'] });
-  registry.registerCapability({ id: 'pf.git.land', effect: 'external', emits: ['pf.integrate.landed'] });
+  registry.registerCapability({
+    id: 'pf.workspace.edit',
+    effect: 'write',
+    emits: ['pf.draft.edited', 'pf.impl.edited'],
+    execute: async ({ store, run, lease, workspaceRoot, input, epoch }) => {
+      const effectiveRoot = run?.worktree_path || workspaceRoot;
+      const factType = run?.lane === 'integrate' ? 'pf.impl.edited' : 'pf.draft.edited';
+      if (!effectiveRoot) return { exitCode: 1, verdict: 'failed', factType, summary: 'workspaceRoot unavailable' };
+      const snap = await gitProvider.getRepoSnapshot(effectiveRoot);
+      const cwd = snap.toplevelRealpath ?? snap.rootRealpath ?? effectiveRoot;
+      const changedSet = new Set();
+      if (snap.isGitRepo) {
+        for (const p of [...snap.trackedDirtyFiles, ...snap.stagedFiles, ...snap.untrackedFiles]) changedSet.add(p);
+        if (run?.base_ref_oid) {
+          const diff = await gitProvider.listChangedFilesSinceBase(cwd, run.base_ref_oid);
+          if (diff.ok) for (const p of diff.files) changedSet.add(p);
+        }
+      } else {
+        const walkNonGit = (dir) => {
+          for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+            if (ent.name === '.git' || ent.name === 'node_modules') continue;
+            const full = path.join(dir, ent.name);
+            if (ent.isDirectory()) walkNonGit(full);
+            else changedSet.add(toPosixPath(path.relative(cwd, full)));
+          }
+        };
+        walkNonGit(cwd);
+      }
+      const changedFiles = Array.from(changedSet).sort(compareLex);
+      const globs = Array.isArray(lease?.writableGlobs) ? lease.writableGlobs : ['**/*'];
+      const outside = changedFiles.filter((p) => !matchesPatternList(p, globs));
+      if (outside.length > 0) {
+        return { exitCode: 1, verdict: 'failed', factType, summary: `Edited paths outside writableGlobs: ${outside.join(', ')}`, payload: { code: 'PF_E_WRITE_OUTSIDE_LEASE', outside } };
+      }
+      if (store && run) for (const p of changedFiles) recordFileEdit(store, run.run_id, p);
+      const scopeMode = epoch?.scopeMode || (run?.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob');
+      let scopeDigests = {};
+      if (snap.isGitRepo) {
+        const sc = await computeScopeDigest({ rootDir: cwd, scopeMode });
+        scopeDigests = { [sc.scopeMode]: sc.digest };
+      } else {
+        const h = crypto.createHash('sha256');
+        for (const rel of changedFiles) {
+          try { h.update(`F\0${rel}\0`).update(fs.readFileSync(path.join(cwd, rel))); } catch {}
+        }
+        scopeDigests = { [scopeMode]: h.digest('hex') };
+      }
+      if (store && run) {
+        let frozenSnapshot = null;
+        try { frozenSnapshot = JSON.parse(run.frozen_snapshot_json || '{}'); } catch {}
+        const facts = listRunFacts(store, run.run_id);
+        const ruleRes = evaluateRules({ store, workspaceId: run.workspace_id, runId: run.run_id, action: 'edit', targetPaths: changedFiles, facts, changedFilesCount: changedFiles.length, frozenSnapshot });
+        if (ruleRes.verdict === 'deny') {
+          return { exitCode: 1, verdict: 'failed', factType, scopeDigests, summary: 'Blocked by active rule', payload: { code: 'PF_E_RULE_BLOCKED', ruleTrace: ruleRes.ruleTrace } };
+        }
+        if (ruleRes.verdict === 'require_approval') {
+          const scopeKey = canonicalJson(scopeDigests);
+          const approved = listActiveApprovals(store, run.run_id).some((a) => a.scope?.challengeTuple?.scopeDigest === scopeKey);
+          if (!approved) {
+            const intr = createInterrupt(store, {
+              workspaceId: run.workspace_id, runId: run.run_id, kind: 'approval',
+              dedupKey: `approval:edit:${sha256Hex(scopeKey).slice(0, 12)}`,
+              challengeTuple: { runId: run.run_id, action: 'edit', scopeDigest: scopeKey, changedFiles },
+              machineTruth: { changedFiles, diffSummary: `${changedFiles.length} file(s)`, ruleTrace: ruleRes.ruleTrace.filter((t) => t.fired) },
+              aiClaim: { actor: input?.actor || 'implementer' },
+            });
+            return { exitCode: 1, verdict: 'failed', factType, scopeDigests, summary: `Approval required (${intr.shortCode})`, payload: { code: 'PF_E_AWAITING_HUMAN', shortCode: intr.shortCode } };
+          }
+        }
+      }
+      return { exitCode: 0, verdict: 'verified', factType, scopeDigests, payload: { changedFiles, actor: input?.actor || 'implementer', sessionKey: run?.session_key ?? null } };
+    },
+  });
+  registry.registerCapability({
+    id: 'pf.git.land',
+    effect: 'external',
+    emits: ['pf.integrate.landed'],
+    execute: async ({ store, run, workspaceRoot, input, epoch }) => {
+      const effectiveRoot = run?.worktree_path || workspaceRoot;
+      if (!effectiveRoot) return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', summary: 'workspaceRoot unavailable' };
+      if (store && run && run.lane === 'integrate' && (run.peak_risk_tier === 'high' || run.risk_tier === 'high')) {
+        const facts = listRunFacts(store, run.run_id);
+        const hasFault = facts.some((f) => f && f.type === 'pf.verify.fault_inject_ok' && f.verdict === 'verified');
+        const hasHuman = listActiveApprovals(store, run.run_id).length > 0;
+        if (!hasFault && !hasHuman) {
+          return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', scopeDigests: epoch?.scopeDigests || {}, summary: 'High-risk run requires fault injection or human approval before landing', payload: { code: 'PF_E_HIGH_RISK_UNVERIFIED' } };
+        }
+      }
+      const snap = await gitProvider.getRepoSnapshot(effectiveRoot);
+      const cwd = snap.toplevelRealpath ?? snap.rootRealpath ?? effectiveRoot;
+      let protectedBranches = DEFAULT_PROTECTED_BRANCHES;
+      if (store && run) {
+        const rootRow = normalizeRow(store.db.prepare('SELECT protected_branches_json FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(run.workspace_id));
+        try { const parsed = JSON.parse(rootRow?.protected_branches_json || '[]'); if (Array.isArray(parsed) && parsed.length > 0) protectedBranches = parsed; } catch {}
+      }
+      if (snap.isGitRepo && snap.branch && matchesPatternList(snap.branch, protectedBranches) && input?.allowProtectedPush !== true && (snap.trackedDirty || snap.untrackedFiles.length > 0)) {
+        return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', scopeDigests: epoch?.scopeDigests || {}, summary: `Direct dirty landing on protected branch "${snap.branch}" is blocked`, payload: { code: 'PF_E_PROTECTED_BRANCH', branch: snap.branch } };
+      }
+      let headSha = snap.headSha ?? null;
+      if (snap.isGitRepo && input?.commitMessage && (snap.trackedDirty || snap.untrackedFiles.length > 0)) {
+        const addRes = await runGit(cwd, ['add', '-A']);
+        if (addRes.exitCode !== 0) return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', summary: addRes.stderr || 'git add failed' };
+        const commitRes = await runGit(cwd, ['commit', '-m', String(input.commitMessage)]);
+        if (commitRes.exitCode !== 0) return { exitCode: 1, verdict: 'failed', factType: 'pf.integrate.landed', summary: commitRes.stderr || commitRes.stdout || 'git commit failed' };
+        headSha = (await gitProvider.getRepoSnapshot(cwd)).headSha ?? headSha;
+      }
+      return { exitCode: 0, verdict: 'verified', factType: 'pf.integrate.landed', scopeDigests: epoch?.scopeDigests || {}, payload: { branch: snap.branch ?? null, headSha, landed: true } };
+    },
+  });
   registry.registerCapability({
     id: 'pf.git.adopt_dirty',
     effect: 'write',

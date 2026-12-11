@@ -26,7 +26,7 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
 
 ## Wave 8.1 — Kernel & Execution Loop Closure (Phase A)
 
-- [ ] **W8-T2: Dynamic `scopeDigests`, real executors (`edit`, `verify`, `review`, `land`), and Run lifecycle**
+- [x] **W8-T2: Dynamic `scopeDigests`, real executors (`edit`, `verify`, `review`, `land`), and Run lifecycle**
   - **Targets**: `src/kernel/{mcp-server,facts,store}.mjs`, `src/capabilities/git-sandbox/index.mjs`, `src/capabilities/verify-gates/index.mjs`.
   - **Invariants**:
     - `buildCurrentEpoch` computes real `scopeDigests` via `registry.getSandboxProvider(...)?.computeScopeDigest` (with kernel non-git fallback), and `handleRun` uses `derivePostHookOnline(run)`; live `scopeDigests` equality invalidates stale post-edit/hygiene/verify/review facts without invalidating pre-edit orientation facts (`pf.*.oriented`).
@@ -35,7 +35,7 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
     - `pf.review.gate`/`behavior`/`structure` (passing workflow-appropriate `requiredPhaseATypes` to `assertPhaseAGreen` and enforcing non-spoofable `SoD`) & `pf.git.land` have real executors; `runs.status` transitions cleanly to `'completed'` when all required nodes/invariants pass, and supports `'aborted'`.
   - **Verify**: Real sandbox repo completes full `draft-quick` and `integrate-feature` runs via MCP without SQLite fact injection; post-verify edit invalidates `pf.verify.code_ok` (positive + negative tests); update `PROBE2` (`slice1-attacks.test.mjs`) to supply matching live `scopeDigests`.
 
-- [ ] **W8-T3: Unified 7-primitive rule evaluator & real CLI `pf guard` (`pre-tool`, `post-tool`, `stop`)**
+- [x] **W8-T3: Unified 7-primitive rule evaluator & real CLI `pf guard` (`pre-tool`, `post-tool`, `stop`)**
   - **Targets**: `src/kernel/rules.mjs`, `src/kernel/mcp-server.mjs`, `src/guard/pf-guard.mjs`, `bin/pf.mjs`.
   - **Invariants**:
     - Single `evaluateRules(...)` in `rules.mjs` drives `pf_orient`, `pf_run`, `pf guard`, and `/api/explain` across all 7 primitives (`require_read`, `require_check`, `require_skill`, `forbid_target`, `require_approval`, `warn_only`, `bounded_loop`).
@@ -43,7 +43,7 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
     - CLI `pf guard`: `pre-tool` & `stop` run `<10ms` strictly read-only SQLite (pure `rules.mjs` / `workflows.mjs` read paths) enforcing real `CapabilityLease` (`writableGlobs`), all 7 rules, and `stop` completeness; `post-tool` calls Broker `guard/post-tool` RPC (writing `last_post_hook_at`, `files_read_json`, `observed:*` facts, and live SSE) with direct SQLite fallback; fail-safe `session_key` resolution when multiple active runs exist.
   - **Verify**: Positive + negative CLI `pf guard` tests for all 7 primitives, inline `require_read`, `writableGlobs`, `stop` exit 2 on incomplete `integrate`, and multi-session isolation.
 
-- [ ] **W8-T4: Loops & Escape Hatches (`rejectTo`, `stagnation`, `waiver`, `split_run`, `escalate_risk`)**
+- [x] **W8-T4: Loops & Escape Hatches (`rejectTo`, `stagnation`, `waiver`, `split_run`, `escalate_risk`)**
   - **Targets**: `src/kernel/{store,graph,facts,policy,mcp-server}.mjs`.
   - **Invariants**:
     - Add `rewind_epoch`, `fact_epoch_floors_json`, `node_retries_json`, `scoped_paths_json`, and `worktree_path` columns (with migration for existing DBs); persist `worktree_path` in `run/promote`.

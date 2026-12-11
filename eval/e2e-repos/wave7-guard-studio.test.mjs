@@ -20,6 +20,7 @@ import { createMcpHandler } from '../../src/kernel/mcp-server.mjs';
 import { createRule, evaluateRulesShadow, registerExplicitAsset } from '../../src/kernel/rules.mjs';
 import { issueAuthority } from '../../src/kernel/policy.mjs';
 import { createWorkbenchServer } from '../../src/workbench/server.mjs';
+import { registerGitSandboxCapabilities } from '../../src/capabilities/git-sandbox/index.mjs';
 import { deriveProtectionGrade } from '../../src/workbench/ui/components/shell.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -114,6 +115,7 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
       });
 
       const registry = createCapabilityRegistry();
+      registerGitSandboxCapabilities(registry);
       const mcp = createMcpHandler({ store, pfHome, registry, defaultsDir: DEFAULTS_DIR });
 
       // Two concurrent sessions on the same workspace -> distinct isolated runs + parallelRunsCount === 2!
@@ -153,6 +155,10 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
       });
       assert.equal(orientA2.result.structuredContent.runId, pA1.runId);
       assert.equal(orientA2.result.structuredContent.parallelRunsCount, 2);
+
+      // Satisfy orient_integrate on both sessions so integrate writableGlobs unlocks for implementer.
+      await mcp({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'pf_run', arguments: { runId: pA1.runId, capabilityId: 'pf.git.snapshot', role: 'coordinator' } } });
+      await mcp({ jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'pf_run', arguments: { runId: pB1.runId, capabilityId: 'pf.git.snapshot', role: 'coordinator' } } });
 
       // Before reading docs/TDD.md: live `pf guard --event pre-tool` blocks editing src/billing/refund.js (exitCode=2)!
       const preBlockedRead = runGuardCli(pfHome, 'pre-tool', {
@@ -313,6 +319,7 @@ describe('Wave 7 End-to-End Guard, Sessions, Artifact Receipt & Studio API Suite
 
       // Create two concurrent runs (one with recent post-hook heartbeat) to verify parallelRunsCount & protection grade wiring!
       const registry = createCapabilityRegistry();
+      registerGitSandboxCapabilities(registry);
       const mcp = createMcpHandler({ store, pfHome, registry, defaultsDir: DEFAULTS_DIR });
       const r1 = (await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pf_orient', arguments: { workspacePath: repoDir, sessionKey: 'ui-s1' } } })).result.structuredContent;
       const r2 = (await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pf_orient', arguments: { workspacePath: repoDir, sessionKey: 'ui-s2' } } })).result.structuredContent;

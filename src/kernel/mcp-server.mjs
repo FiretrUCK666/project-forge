@@ -17,8 +17,9 @@ import {
 } from './store.mjs';
 import { emitFact, isFactSatisfyingInvariant, listRunFacts, putBlob, readBlobSlice } from './facts.mjs';
 import {
-  applyMergePatch,
+  computeDownstreamClosure,
   computeStepKey,
+  getAllowedScopeModesForLane,
   projectCapabilityLease,
   recordFailureAndCheckStagnation,
   resetStagnationWithHypothesis,
@@ -28,13 +29,15 @@ import {
   checkBaseRefPinning,
   checkDominatorInvariant,
   checkSeparationOfDuties,
+  computeChallengeHash,
+  consumeAuthorityByNonce,
   createInterrupt,
   listActiveApprovals,
   listPendingInterrupts,
   resolveInterruptWithApproval,
   validateProposal,
 } from './policy.mjs';
-import { createDraftProposal, resolveEffectiveRules } from './rules.mjs';
+import { createDraftProposal, evaluateRules, resolveEffectiveRules } from './rules.mjs';
 import { loadWorkflowSpec } from './workflows.mjs';
 
 export const SERVER_INSTRUCTIONS =
@@ -442,17 +445,68 @@ function findOrCreateRun(store, args, meta = {}) {
   return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId)), workspace: wsRow };
 }
 
-function buildCurrentEpoch(store, run) {
+function resolveEffectiveRoot(store, run) {
+  if (typeof run?.worktree_path === 'string' && run.worktree_path.trim().length > 0) return run.worktree_path;
+  const row = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(run.workspace_id));
+  return row?.root_realpath || null;
+}
+
+async function buildCurrentEpoch(store, run, registry = null, workspaceRoot = null) {
   const ws = normalizeRow(store.db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
+  const scopeMode = run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob';
+  let scopedGlobs = [];
+  try { scopedGlobs = JSON.parse(run.scoped_paths_json || '[]') || []; } catch {}
+  let factEpochFloors = {};
+  try { factEpochFloors = JSON.parse(run.fact_epoch_floors_json || '{}') || {}; } catch {}
+  let scopeDigests = {};
+  if (workspaceRoot && registry && typeof registry.getSandboxProvider === 'function') {
+    const sp = registry.getSandboxProvider(run.isolation_mode) ?? registry.getSandboxProvider('in-place-audited') ?? registry.getSandboxProvider('in-place-draft');
+    if (sp && typeof sp.computeScopeDigest === 'function') {
+      try {
+        const res = await sp.computeScopeDigest({ rootDir: workspaceRoot, scopeMode, scopeGlobs: Array.isArray(scopedGlobs) ? scopedGlobs : [] });
+        if (res && typeof res.digest === 'string') scopeDigests = { [scopeMode]: res.digest };
+      } catch {}
+    }
+  }
   return {
     lane: run.lane,
     isolationMode: run.isolation_mode,
-    scopeMode: run.lane === 'integrate' ? 'exclude-non-code' : 'narrow-glob',
-    scopeDigests: {},
+    scopeMode,
+    scopeDigests,
     policyDigest: ws?.policy_digest || 'default',
     baseRefOid: run.base_ref_oid ?? null,
     policyRefOid: run.policy_ref_oid ?? ws?.policy_ref_oid ?? null,
+    rewindEpoch: Number(run.rewind_epoch ?? 0),
+    factEpochFloors,
   };
+}
+
+function getEffectiveSnapshotRules(store, run) {
+  let frozenSnap = {};
+  try { frozenSnap = JSON.parse(run.frozen_snapshot_json || '{}') || {}; } catch { frozenSnap = {}; }
+  return { frozenSnap, rules: resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId: run.run_id, frozenSnapshot: frozenSnap }) };
+}
+
+function checkRunSatisfied(spec, facts, currentEpoch, run, pendingCount) {
+  if (pendingCount > 0) return false;
+  const lane = run?.lane || currentEpoch.lane;
+  const sorted = validateAndSortGraph(spec);
+  const predCtx = { fields: { lane }, facts: facts.filter((f) => f && f.verdict === 'verified' && f.lane === lane), paths: [] };
+  const allowedScopes = getAllowedScopeModesForLane(lane);
+  const activeEmits = sorted.flatMap((id) => {
+    const n = spec.nodes?.[id];
+    if (!n || (n.when && !predCtx.fields.lane)) return [];
+    return Array.isArray(n.emits) ? n.emits : [];
+  });
+  const reqTypes = new Set([...activeEmits, ...(Array.isArray(spec?.invariants) ? spec.invariants.map((i) => i.factType) : [])]);
+  if (reqTypes.size === 0) return false;
+  for (const ft of reqTypes) {
+    const nodeMatch = Object.values(spec.nodes || {}).find((n) => Array.isArray(n?.emits) && n.emits.includes(ft));
+    if (nodeMatch && nodeMatch.when) continue;
+    if (!facts.some((f) => isFactSatisfyingInvariant(f, { factType: ft, allowedScopeModes: allowedScopes }, currentEpoch))) return false;
+  }
+  const finalLease = projectCapabilityLease({ run, spec, facts, role: lane === 'integrate' ? 'coordinator' : 'solo', currentEpoch });
+  return finalLease.activeNodeIds.length === 0;
 }
 
 export function createMcpHandler(ctx) {
@@ -464,7 +518,8 @@ export function createMcpHandler(ctx) {
     const { run } = found;
     const spec = specForRun(ctx, run);
     const facts = listRunFacts(store, run.run_id);
-    const currentEpoch = buildCurrentEpoch(store, run);
+    const wsRoot = resolveEffectiveRoot(store, run);
+    const currentEpoch = await buildCurrentEpoch(store, run, registry, wsRoot);
     // Derive postHookOnline strictly from server-side runs.last_post_hook_at (never trust AI input!).
     const postHookOnline = derivePostHookOnline(run);
     const enforcementGrade = deriveEnforcementGrade(run);
@@ -474,7 +529,7 @@ export function createMcpHandler(ctx) {
       currentEpoch,
     });
     const stepGuide = formatSkillInlineOrSpill(pfHome, run.workspace_id, loadStepGuideText(ctx, spec, lease.activeNodeIds));
-    const allowedScopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
+    const allowedScopes = getAllowedScopeModesForLane(run.lane);
     const validFacts = facts
       .filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch))
       .map((f) => ({ factId: f.factId, type: f.type, verdict: f.verdict }));
@@ -488,14 +543,17 @@ export function createMcpHandler(ctx) {
     );
     const parallelRunsCount = parallelRow ? Number(parallelRow.cnt) : 1;
 
-    let frozenSnap = {};
-    try { frozenSnap = JSON.parse(run.frozen_snapshot_json || '{}') || {}; } catch { frozenSnap = {}; }
+    const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
     const spilledRegistry = frozenSnap.spilledDocs && typeof frozenSnap.spilledDocs === 'object' ? { ...frozenSnap.spilledDocs } : {};
+    const ruleEval = evaluateRules({
+      store, workspaceId: run.workspace_id, runId: run.run_id, action: 'orient',
+      targetPaths: Array.isArray(args.targetPaths) ? args.targetPaths : [],
+      facts, changedFilesCount: Object.keys(editCounts).length,
+      activeSkills: Array.isArray(args.activeSkills) ? args.activeSkills : [],
+      enforcementGrade, frozenSnapshot: frozenSnap,
+    });
 
     const rawPushedDocs = [];
-    const rootRow = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(run.workspace_id));
-    const wsRoot = rootRow?.root_realpath || null;
-    const effRules = resolveEffectiveRules(store, { workspaceId: run.workspace_id, runId: run.run_id, frozenSnapshot: frozenSnap });
     const seenDocPaths = new Set();
     for (const r of effRules) {
       if (r.kind !== 'require_read' || !r.requirement || !wsRoot) continue;
@@ -523,6 +581,8 @@ export function createMcpHandler(ctx) {
       lease,
       validFacts,
       missingFacts,
+      ruleWarnings: ruleEval.warnings,
+      missingRuleRequirements: ruleEval.missingRequirements,
       deadEnds: JSON.parse(run.dead_ends_json || '[]'),
       workerRules: [
         'Stay inside lease.writableGlobs and activeNodeIds.',
@@ -553,11 +613,28 @@ export function createMcpHandler(ctx) {
     }
 
     const finalPayload = enforceOrientSizeLimit(payload, pfHome, run.workspace_id, spilledRegistry);
-    if (Object.keys(spilledRegistry).length > 0) {
+    const inlineDocs = (Array.isArray(finalPayload.pushedDocs) ? finalPayload.pushedDocs : []).filter(
+      (d) => d && d.deliveryStatus === 'inline_delivered' && d.docPath && d.sha256
+    );
+    let filesRead = [];
+    try { filesRead = JSON.parse(run.files_read_json || '[]') || []; } catch { filesRead = []; }
+    for (const doc of inlineDocs) {
+      const readType = `doc.read:${doc.docPath}@${doc.sha256}`;
+      if (!facts.some((f) => f && f.verdict === 'verified' && f.type === readType)) {
+        emitFact(store, pfHome, {
+          workspaceId: run.workspace_id, runId: run.run_id, subject: doc.docPath, type: readType,
+          verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode,
+          epoch: currentEpoch, payload: { docPath: doc.docPath, sha256: doc.sha256, inlinePush: true },
+          proof: { kind: 'inline-push', capabilityId: 'pf.doc.inline_push', actor: args.role || 'solo' },
+        });
+      }
+      if (!filesRead.includes(doc.docPath)) filesRead.push(doc.docPath);
+    }
+    if (Object.keys(spilledRegistry).length > 0 || inlineDocs.length > 0) {
       const nextSnap = { ...frozenSnap, spilledDocs: spilledRegistry };
       withImmediateTx(store, () => {
-        store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
-          .run(canonicalJson(nextSnap), new Date().toISOString(), run.run_id);
+        store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?')
+          .run(canonicalJson(nextSnap), canonicalJson(filesRead), new Date().toISOString(), run.run_id);
       });
     }
     return toolOk(finalPayload);
@@ -566,22 +643,83 @@ export function createMcpHandler(ctx) {
   async function handleRun(args = {}) {
     const found = findOrCreateRun(store, { runId: args.runId });
     if (found.error) return toolError(...found.error);
-    const { run } = found;
+    let { run } = found;
     if (run.status === 'awaiting_human') {
       return toolError('PF_E_AWAITING_HUMAN', 'Run is paused awaiting human approval', 'Resolve pending interrupt via `pf approve <shortCode>`.');
     }
+    if (run.status === 'aborted') {
+      return toolError('PF_E_RUN_ABORTED', 'Run has been aborted', 'Start a new run via pf_orient.');
+    }
     if (typeof args.hypothesis === 'string' && args.hypothesis.trim().length > 0) {
+      if (args.hypothesis.trim().length < 10) {
+        return toolError('PF_E_HYPOTHESIS_REJECTED', 'Hypothesis must be at least 10 characters explaining root cause', 'Provide a concrete root-cause hypothesis and corrective change.');
+      }
       const reset = resetStagnationWithHypothesis(store, run.run_id, args.hypothesis);
       if (!reset.ok) return toolError('PF_E_HYPOTHESIS_REJECTED', reset.reason, 'Request human guidance or inspect deadEnds.');
+      run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(run.run_id)) || run;
+    } else if (Number(run.stagnation_count) >= 2 && Number(run.hypothesis_reset_used) === 0) {
+      return toolError('PF_E_HYPOTHESIS_REQUIRED', 'Stagnation hard brake: repeated identical failures require a root-cause hypothesis', 'Pass `hypothesis` (>=10 chars) to pf_run to consume your single hypothesis reset.');
     }
-    const cap = registry ? registry.getCapability(args.capabilityId) : null;
-    if (!cap) return toolError('PF_E_UNKNOWN_CAPABILITY', `Capability not registered: ${args.capabilityId}`, 'Inspect available steps with pf_plan.');
 
     const role = args.role || 'solo';
     const spec = specForRun(ctx, run);
     const facts = listRunFacts(store, run.run_id);
-    const currentEpoch = buildCurrentEpoch(store, run);
-    const lease = projectCapabilityLease({ run, spec, facts, role, hostCapabilities: { hasPostToolHook: false }, currentEpoch });
+    const workspaceRoot = resolveEffectiveRoot(store, run);
+    const currentEpoch = await buildCurrentEpoch(store, run, registry, workspaceRoot);
+
+    if (args.capabilityId === 'pf.policy.consume_waiver') {
+      const nonce = String(args.input?.nonce || '').trim();
+      if (!nonce) return toolError('PF_E_INVALID_INPUT', 'pf.policy.consume_waiver requires input.nonce', 'Pass the nonce from your approved waiver authority.');
+      const authRow = normalizeRow(store.db.prepare('SELECT authority_id, kind, workspace_id, run_id, issued_by, scope_json FROM authorities WHERE nonce = ?').get(nonce));
+      if (!authRow || authRow.workspace_id !== run.workspace_id || authRow.run_id !== run.run_id || authRow.kind !== 'waiver') {
+        return toolError('PF_E_WAIVER_DENIED', 'Waiver nonce does not match an active waiver authority for this run', 'Request a waiver via pf_propose and have a human approve it.');
+      }
+      let scope = {};
+      try { scope = JSON.parse(authRow.scope_json || '{}') || {}; } catch {}
+      const storedTuple = scope.challengeTuple || {};
+      const invariantId = String(args.input?.invariantId || storedTuple.invariantId || '');
+      const wsRow = normalizeRow(store.db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
+      const liveTuple = {
+        repoId: run.workspace_id, runId: run.run_id, action: 'waiver', invariantId,
+        targetBranch: args.input?.targetBranch ?? storedTuple.targetBranch ?? 'main',
+        baseRefOid: run.base_ref_oid ?? null, policyRefOid: run.policy_ref_oid ?? wsRow?.policy_ref_oid ?? null,
+        headShas: args.input?.headShas ?? storedTuple.headShas ?? {},
+        treeDigests: args.input?.treeDigests ?? storedTuple.treeDigests ?? {},
+        policyDigest: wsRow?.policy_digest || '', nonce,
+        expiresAt: args.input?.expiresAt ?? storedTuple.expiresAt,
+      };
+      const consumed = consumeAuthorityByNonce(store, nonce, computeChallengeHash(liveTuple));
+      if (!consumed.ok) return toolError('PF_E_WAIVER_DENIED', consumed.reason, 'Repo/policy drifted or waiver already consumed; request a fresh waiver.');
+      const waiverFact = emitFact(store, pfHome, {
+        workspaceId: run.workspace_id, runId: run.run_id, subject: invariantId || nonce, type: 'human-waiver',
+        verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode,
+        epoch: { ...currentEpoch, expiresAt: storedTuple.expiresAt },
+        payload: { invariantId, nonce, authorityId: consumed.authorityId, reason: scope.reason || '' },
+        proof: { kind: 'human-waiver', capabilityId: 'pf.policy.consume_waiver', authorityId: consumed.authorityId, actor: authRow.issued_by || role },
+      });
+      const emittedIds = [waiverFact.factId];
+      const emittedTypes = [waiverFact.type];
+      const targetInv = (Array.isArray(spec.invariants) ? spec.invariants : []).find((i) => i && i.id === invariantId && i.waivable === true);
+      if (targetInv?.factType) {
+        const boundCap = targetInv.capabilityId ? registry?.getCapability?.(targetInv.capabilityId) : null;
+        const waivedFact = emitFact(store, pfHome, {
+          workspaceId: run.workspace_id, runId: run.run_id, subject: targetInv.id, type: targetInv.factType,
+          verdict: 'verified', lane: run.lane, isolationMode: run.isolation_mode, scopeMode: currentEpoch.scopeMode,
+          epoch: { ...currentEpoch, expiresAt: storedTuple.expiresAt, verifierDigest: boundCap?.verifierDigest ?? undefined },
+          payload: { waivedBy: consumed.authorityId, invariantId: targetInv.id },
+          proof: { kind: 'human-waiver', capabilityId: targetInv.capabilityId || 'pf.policy.consume_waiver', authorityId: consumed.authorityId, actor: authRow.issued_by || role },
+        });
+        emittedIds.push(waivedFact.factId);
+        emittedTypes.push(waivedFact.type);
+      }
+      return toolOk({ workspaceId: run.workspace_id, factId: waiverFact.factId, factIds: emittedIds, emittedTypes, verdict: 'verified', exitCode: 0, nextSteps: ['Call pf_orient to inspect unlocked workflow nodes.'] });
+    }
+
+    const cap = registry ? registry.getCapability(args.capabilityId) : null;
+    if (!cap) return toolError('PF_E_UNKNOWN_CAPABILITY', `Capability not registered: ${args.capabilityId}`, 'Inspect available steps with pf_plan.');
+
+    const postHookOnline = derivePostHookOnline(run);
+    const lease = projectCapabilityLease({ run, spec, facts, role, hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch });
     if (cap.effect === 'write' && lease.writableGlobs.length === 0) {
       return toolError('PF_E_LEASE_DENIED', `Role "${role}" cannot execute write capability "${cap.id}"`, 'Switch role or satisfy prerequisite facts.');
     }
@@ -615,10 +753,43 @@ export function createMcpHandler(ctx) {
         return toolError('PF_E_SOD_SELF_APPROVE', 'Reviewer actor must differ from implementer', 'Switch to an independent reviewer actor.');
       }
     }
-    const rootRow = normalizeRow(
-      store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(run.workspace_id)
-    );
-    const workspaceRoot = rootRow ? rootRow.root_realpath : null;
+    const nodeId = args.nodeId || lease.activeNodeIds[0] || cap.id;
+    const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
+    const editCounts = JSON.parse(run.edit_counts_json || '{}');
+    let nodeRetries = {};
+    try { nodeRetries = JSON.parse(run.node_retries_json || '{}') || {}; } catch {}
+    const targetPaths = Array.isArray(args.input?.targetPaths)
+      ? args.input.targetPaths
+      : (args.input?.path ? [args.input.path] : (Array.isArray(args.input?.paths) ? args.input.paths : []));
+    const ruleAction = cap.id === 'pf.git.land' ? 'land' : cap.id === 'pf.workspace.edit' ? 'edit' : cap.id;
+    const ruleEval = evaluateRules({
+      store, workspaceId: run.workspace_id, runId: run.run_id, action: ruleAction,
+      targetPaths, facts, changedFilesCount: Object.keys(editCounts).length,
+      retryCount: Number(nodeRetries[nodeId] ?? 0),
+      activeSkills: Array.isArray(args.input?.activeSkills) ? args.input.activeSkills : [],
+      enforcementGrade: deriveEnforcementGrade(run), frozenSnapshot: frozenSnap,
+    });
+    if (ruleEval.verdict === 'deny') {
+      const firstReq = ruleEval.missingRequirements[0];
+      const msg = firstReq ? `${firstReq.title}: ${firstReq.actionHint}` : (ruleEval.ruleTrace.find((t) => t.fired && t.outcome === 'deny')?.message || 'Blocked by workspace rule');
+      return toolError('PF_E_RULE_DENIED', msg, firstReq?.actionHint || 'Satisfy workspace rules before invoking pf_run.');
+    }
+    if (ruleEval.verdict === 'require_approval' && listActiveApprovals(store, run.run_id).length === 0) {
+      const hint = ruleEval.missingRequirements[0]?.title || ruleAction;
+      let intr = null;
+      try {
+        intr = createInterrupt(store, {
+          workspaceId: run.workspace_id, runId: run.run_id, kind: 'approval',
+          dedupKey: `rule_approval:${ruleAction}:${nodeId}`,
+          challengeTuple: { runId: run.run_id, action: ruleAction, nodeId, nonce: crypto.randomBytes(12).toString('hex') },
+          machineTruth: { missingRequirements: ruleEval.missingRequirements }, aiClaim: { role },
+        });
+      } catch {}
+      return toolError('PF_E_RULE_APPROVAL_REQUIRED', `Rule requires human approval for "${hint}"`, intr ? `Approve interrupt ${intr.shortCode} via pf approve.` : 'Approve pending interrupt via pf approve.');
+    }
+    if (ruleEval.warnings.length > 0) {
+      withImmediateTx(store, () => appendRunEvent(store, run.run_id, 'rule_warn_only', { capabilityId: cap.id, warnings: ruleEval.warnings.map((w) => w.ruleId) }));
+    }
     if (run.lane === 'integrate' && (cap.effect === 'external' || isReviewCap)) {
       const wsCfgRow = normalizeRow(store.db.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
       let wsCfg = {};
@@ -669,7 +840,6 @@ export function createMcpHandler(ctx) {
       );
     }
 
-    const nodeId = args.nodeId || lease.activeNodeIds[0] || cap.id;
     const execRes = await cap.execute({ store, pfHome, run, lease, nodeId, workspaceRoot, input: args.input || {}, epoch: currentEpoch });
 
     const exitCode = typeof execRes?.exitCode === 'number' ? execRes.exitCode : 0;
@@ -711,6 +881,7 @@ export function createMcpHandler(ctx) {
       scopeMode: epoch.scopeMode, scopeDigests: epoch.scopeDigests, baseRefOid: epoch.baseRefOid,
       policyRefOid: epoch.policyRefOid, treeDigests: execRes?.treeDigests || {}, policyDigest: epoch.policyDigest,
       envFingerprint: execRes?.envFingerprint || process.platform,
+      rewindEpoch: currentEpoch.rewindEpoch,
     });
 
     withImmediateTx(store, () => {
@@ -730,11 +901,43 @@ export function createMcpHandler(ctx) {
 
     const nextSteps = [];
     if (emitted.verdict === 'failed') {
+      const nextRetries = { ...nodeRetries, [nodeId]: Number(nodeRetries[nodeId] ?? 0) + 1 };
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET node_retries_json = ?, updated_at = ? WHERE run_id = ?')
+          .run(canonicalJson(nextRetries), new Date().toISOString(), run.run_id);
+      });
+      const activeNode = spec.nodes?.[nodeId] || null;
+      const boundedRule = effRules.find((r) => r.kind === 'bounded_loop' && (r.target === '*' || r.target === nodeId || r.target === cap.id));
+      const maxRetries = Number.isInteger(activeNode?.maxRetries)
+        ? activeNode.maxRetries
+        : (boundedRule ? Number.parseInt(String(boundedRule.requirement || '').split('=').pop() || '3', 10) : null);
       const fp = execRes?.failureFingerprint || sha256Hex(`${cap.id}:${exitCode}:${execRes?.summary || ''}`).slice(0, 16);
       const stag = recordFailureAndCheckStagnation(store, run.run_id, {
         fingerprint: fp, summary: execRes?.summary || `Capability ${cap.id} failed (${exitCode})`, capabilityId: cap.id,
       });
-      if (stag.action === 'require_hypothesis') {
+      if (Number.isInteger(maxRetries) && nextRetries[nodeId] >= maxRetries) {
+        try {
+          const intr = createInterrupt(store, {
+            workspaceId: run.workspace_id, runId: run.run_id, kind: 'stagnation', dedupKey: `max_retries:${nodeId}:${nextRetries[nodeId]}`,
+            challengeTuple: { runId: run.run_id, nodeId, retries: nextRetries[nodeId], maxRetries },
+            machineTruth: { nodeId, retries: nextRetries[nodeId], maxRetries, capabilityId: cap.id }, aiClaim: { role },
+          });
+          nextSteps.push(`Retry limit (${maxRetries}) reached on ${nodeId}; escalated to ${intr.shortCode}.`);
+        } catch {
+          nextSteps.push(`Retry limit reached on ${nodeId}; paused on existing interrupt.`);
+        }
+      } else if (activeNode?.rejectTo && spec.nodes?.[activeNode.rejectTo]) {
+        const nextRewind = Number(run.rewind_epoch ?? 0) + 1;
+        const invTypes = computeDownstreamClosure(spec, activeNode.rejectTo);
+        const nextFloors = { ...currentEpoch.factEpochFloors };
+        for (const ft of invTypes) nextFloors[ft] = nextRewind;
+        withImmediateTx(store, () => {
+          store.db.prepare('UPDATE runs SET rewind_epoch = ?, fact_epoch_floors_json = ?, updated_at = ? WHERE run_id = ?')
+            .run(nextRewind, canonicalJson(nextFloors), new Date().toISOString(), run.run_id);
+          appendRunEvent(store, run.run_id, 'run_rewound', { fromNodeId: nodeId, rejectTo: activeNode.rejectTo, rewindEpoch: nextRewind, invalidatedFacts: [...invTypes] });
+        });
+        nextSteps.push(`Rewound to "${activeNode.rejectTo}" (rewindEpoch=${nextRewind}); re-run invalidated downstream steps.`);
+      } else if (stag.action === 'require_hypothesis') {
         nextSteps.push('Stagnation detected: retry pf_run with an explicit root-cause `hypothesis` (1 reset allowed).');
       } else if (stag.action === 'escalate_human') {
         try {
@@ -752,7 +955,19 @@ export function createMcpHandler(ctx) {
         nextSteps.push('Inspect failure output and call pf_plan.');
       }
     } else {
-      nextSteps.push('Call pf_orient to inspect the next frontier node.');
+      const updatedFacts = [...facts, ...emittedList];
+      const postEpoch = { ...currentEpoch, scopeDigests: epoch.scopeDigests };
+      const pendingCnt = listPendingInterrupts(store, { runId: run.run_id }).length;
+      if (checkRunSatisfied(spec, updatedFacts, postEpoch, run, pendingCnt)) {
+        withImmediateTx(store, () => {
+          store.db.prepare('UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ? AND status = ?')
+            .run('completed', new Date().toISOString(), run.run_id, 'active');
+          appendRunEvent(store, run.run_id, 'run_completed', { runId: run.run_id, lane: run.lane });
+        });
+        nextSteps.push('All workflow invariants verified; run marked completed.');
+      } else {
+        nextSteps.push('Call pf_orient to inspect the next frontier node.');
+      }
     }
 
     return toolOk({
@@ -763,6 +978,7 @@ export function createMcpHandler(ctx) {
       verdict: emitted.verdict,
       exitCode,
       stepKey,
+      ruleWarnings: ruleEval.warnings,
       artifactRefs: emitted.artifacts,
       nextSteps,
     });
@@ -773,8 +989,8 @@ export function createMcpHandler(ctx) {
     if (found.error) return toolError(...found.error);
     const { run } = found;
     const spec = specForRun(ctx, run);
-    const currentEpoch = buildCurrentEpoch(store, run);
-    const allowedScopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
+    const currentEpoch = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+    const allowedScopes = getAllowedScopeModesForLane(run.lane);
     const satisfied = new Set(
       listRunFacts(store, run.run_id)
         .filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch))
@@ -831,7 +1047,7 @@ export function createMcpHandler(ctx) {
         if (spilledMeta && spilledMeta.docPath) {
           const docSha = spilledMeta.sha256 || args.artifactRef;
           const factType = `doc.read:${spilledMeta.docPath}@${docSha}`;
-          const currentEpoch = buildCurrentEpoch(store, runRow);
+          const currentEpoch = await buildCurrentEpoch(store, runRow, registry, resolveEffectiveRoot(store, runRow));
           const emitted = emitFact(store, pfHome, {
             workspaceId: runRow.workspace_id,
             runId: runRow.run_id,
@@ -932,11 +1148,71 @@ export function createBrokerRpcHandlers(ctx) {
         const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
         const now = new Date().toISOString();
         store.db
-          .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, created_at, updated_at) VALUES (?, ?, \'integrate-feature\', \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?)')
-          .run(newRunId, workspaceId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, now, now);
-        appendRunEvent(store, newRunId, 'run_promoted', { workspaceId, parentRunId, lane: 'integrate', isolationMode, baseRefOid });
-        return { runId: newRunId, workspaceId, lane: 'integrate', isolationMode, baseRefOid, parentRunId };
+          .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, worktree_path, created_at, updated_at) VALUES (?, ?, \'integrate-feature\', \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?)')
+          .run(newRunId, workspaceId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, params?.worktreePath ?? null, now, now);
+        appendRunEvent(store, newRunId, 'run_promoted', { workspaceId, parentRunId, lane: 'integrate', isolationMode, baseRefOid, worktreePath: params?.worktreePath ?? null });
+        return { runId: newRunId, workspaceId, lane: 'integrate', isolationMode, baseRefOid, parentRunId, worktreePath: params?.worktreePath ?? null };
       });
+    },
+    'run/abort': async (params) => {
+      const runId = String(params?.runId || '');
+      if (!runId) throw new Error('runId is required');
+      return withImmediateTx(store, () => {
+        const now = new Date().toISOString();
+        const info = store.db.prepare("UPDATE runs SET status = 'aborted', updated_at = ? WHERE run_id = ? AND status IN ('active', 'awaiting_human')").run(now, runId);
+        if (Number(info.changes) > 0) appendRunEvent(store, runId, 'run_aborted', { reason: params?.reason || 'Aborted via broker' });
+        return { runId, aborted: Number(info.changes) > 0 };
+      });
+    },
+    'guard/post-tool': async (params) => {
+      const workspaceId = String(params?.workspaceId || '');
+      if (!workspaceId) return { ok: false };
+      const sk = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : null;
+      const run = sk
+        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(workspaceId, sk, 'active', 'awaiting_human'))
+        : (() => {
+            const rows = store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 2').all(workspaceId, 'active', 'awaiting_human');
+            return rows.length === 1 ? normalizeRow(rows[0]) : null;
+          })();
+      if (!run) return { ok: false };
+      const now = new Date().toISOString();
+      const observed = params?.observed || null;
+      let filesRead = [];
+      try { filesRead = JSON.parse(run.files_read_json || '[]') || []; } catch { filesRead = []; }
+      if (observed?.factType === 'observed:read' && observed.relPath && !filesRead.includes(observed.relPath)) filesRead.push(observed.relPath);
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?').run(now, canonicalJson(filesRead), now, run.run_id);
+      });
+      if (observed?.factType && observed?.subject) {
+        const ep = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+        emitFact(store, pfHome, {
+          workspaceId, runId: run.run_id, subject: observed.subject, type: observed.factType, verdict: 'verified',
+          lane: run.lane, isolationMode: run.isolation_mode, scopeMode: ep.scopeMode, epoch: ep,
+          proof: { kind: 'host-observed', actor: 'host-hook' }, payload: { tool: params?.toolName || null, relPath: observed.relPath || null },
+        });
+      }
+      return { ok: true, runId: run.run_id, stampedAt: now };
+    },
+    'guard/stop-check': async (params) => {
+      const run = params?.runId
+        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(params.runId))
+        : null;
+      if (!run) return { found: false };
+      const spec = specForRun(ctx, run);
+      const facts = listRunFacts(store, run.run_id);
+      const currentEpoch = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+      const allowedScopes = getAllowedScopeModesForLane(run.lane);
+      const lease = projectCapabilityLease({ run, spec, facts, role: run.lane === 'integrate' ? 'coordinator' : 'solo', hostCapabilities: { hasPostToolHook: derivePostHookOnline(run) }, currentEpoch });
+      const validTypes = new Set(
+        facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch)).map((f) => f.type)
+      );
+      const missingFacts = (Array.isArray(spec.invariants) ? spec.invariants : [])
+        .filter((inv) => inv?.factType && !validTypes.has(inv.factType))
+        .map((inv) => inv.factType);
+      for (const r of lease.requiredFacts || []) {
+        if (r?.fact && !validTypes.has(r.fact) && !missingFacts.includes(r.fact)) missingFacts.push(r.fact);
+      }
+      return { found: true, lane: run.lane, status: run.status, missingFacts, activeNodeIds: lease.activeNodeIds };
     },
     'run/status': async (params) => {
       const row = params?.runId

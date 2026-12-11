@@ -235,6 +235,21 @@ export async function tryConnectAndPing(endpoint, timeoutMs = 1000) {
   }
 }
 
+export async function tryBrokerCall(pfHome, method, params = {}, timeoutMs = 180) {
+  let client = null;
+  try {
+    const { endpoint } = computeBrokerEndpoint(path.resolve(pfHome));
+    client = await tryConnectOnce(endpoint, timeoutMs);
+    return await client.call(method, params, timeoutMs);
+  } catch {
+    return null;
+  } finally {
+    if (client) {
+      try { await client.close(); } catch {}
+    }
+  }
+}
+
 function tryCleanStaleLock(lockPath) {
   let raw = '';
   try {

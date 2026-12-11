@@ -1,4 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export const MAX_HEAD_BYTES = 32 * 1024 * 1024;
 export const MAX_TAIL_BYTES = 1 * 1024 * 1024;
@@ -93,6 +95,88 @@ export function buildSanitizedExecEnv(opts = {}) {
   }
 
   return out;
+}
+
+const BARE_SHELL_NAMES = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'cmd', 'cmd.exe', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
+]);
+const SHELL_META_TOKENS = Object.freeze([';', '|', '&', '`', '$(', '>', '<', '\n', '\r', '\0']);
+
+export function validateNonShellArgv(command, args = []) {
+  if (typeof command !== 'string' || command.trim().length === 0) {
+    return { ok: false, code: 'PF_E_UNSAFE_COMMAND', message: 'command must be a non-empty string' };
+  }
+  const cmd = command.trim();
+  for (const tok of SHELL_META_TOKENS) {
+    if (cmd.includes(tok)) {
+      return { ok: false, code: 'PF_E_UNSAFE_COMMAND', message: `Unsafe shell token "${tok}" in command` };
+    }
+  }
+  const base = path.basename(cmd).toLowerCase();
+  if (BARE_SHELL_NAMES.has(base)) {
+    return { ok: false, code: 'PF_E_UNSAFE_COMMAND', message: `Bare shell interpreter "${base}" is not allowed` };
+  }
+  if (!Array.isArray(args)) {
+    return { ok: false, code: 'PF_E_UNSAFE_COMMAND', message: 'args must be an array' };
+  }
+  for (const a of args) {
+    if (typeof a !== 'string' || a.includes('\0')) {
+      return { ok: false, code: 'PF_E_UNSAFE_COMMAND', message: 'Invalid command argument' };
+    }
+  }
+  return { ok: true, command: cmd, args: [...args] };
+}
+
+function parseCmdShimJsTarget(cmdFilePath) {
+  let raw = '';
+  try { raw = fs.readFileSync(cmdFilePath, 'utf8'); } catch { return null; }
+  const dir = path.dirname(cmdFilePath);
+  for (const line of raw.split('\n')) {
+    const idx = line.toLowerCase().indexOf('dp0%');
+    if (idx === -1) continue;
+    let rest = line.slice(idx + 4).trim();
+    if (rest.startsWith('\\') || rest.startsWith('/')) rest = rest.slice(1);
+    const quoteEnd = rest.indexOf('"');
+    const spaceEnd = rest.indexOf(' ');
+    const end = quoteEnd !== -1 && (spaceEnd === -1 || quoteEnd < spaceEnd) ? quoteEnd : spaceEnd;
+    const rel = (end === -1 ? rest : rest.slice(0, end)).trim();
+    if (!rel || (!rel.endsWith('.js') && !rel.endsWith('.mjs') && !rel.endsWith('.cjs'))) continue;
+    const resolved = path.resolve(dir, rel.replaceAll('\\', path.sep).replaceAll('/', path.sep));
+    if (fs.existsSync(resolved)) return resolved;
+  }
+  return null;
+}
+
+export function resolveWindowsCmdShim(command, args = []) {
+  if (process.platform !== 'win32' || typeof command !== 'string' || !command.trim()) {
+    return { command, args };
+  }
+  const cmd = command.trim();
+  const lower = cmd.toLowerCase();
+  if (lower.endsWith('.cmd') || lower.endsWith('.bat')) {
+    const js = fs.existsSync(cmd) ? parseCmdShimJsTarget(cmd) : null;
+    return js ? { command: process.execPath, args: [js, ...args] } : { command: cmd, args };
+  }
+  if (path.isAbsolute(cmd) || cmd.includes('\\') || cmd.includes('/')) {
+    if (fs.existsSync(cmd)) return { command: cmd, args };
+    if (fs.existsSync(`${cmd}.exe`)) return { command: `${cmd}.exe`, args };
+    if (fs.existsSync(`${cmd}.cmd`)) {
+      const js = parseCmdShimJsTarget(`${cmd}.cmd`);
+      if (js) return { command: process.execPath, args: [js, ...args] };
+    }
+    return { command: cmd, args };
+  }
+  const searchDirs = [path.dirname(process.execPath), ...String(process.env.PATH || '').split(path.delimiter).filter(Boolean)];
+  for (const dir of searchDirs) {
+    const exeCand = path.join(dir, lower.endsWith('.exe') ? cmd : `${cmd}.exe`);
+    if (fs.existsSync(exeCand)) return { command: exeCand, args };
+    const cmdCand = path.join(dir, `${cmd}.cmd`);
+    if (fs.existsSync(cmdCand)) {
+      const js = parseCmdShimJsTarget(cmdCand);
+      if (js) return { command: process.execPath, args: [js, ...args] };
+    }
+  }
+  return { command: cmd, args };
 }
 
 export class BoundedOutputBuffer {

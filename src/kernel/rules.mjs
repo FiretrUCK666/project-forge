@@ -245,10 +245,14 @@ function hasReadEvidence(facts, reqDoc) {
 function hasCheckEvidence(facts, reqCheck) {
   const clean = String(reqCheck ?? '').trim();
   if (!clean) return true;
+  if (clean.startsWith('slot:')) {
+    const slotName = clean.slice(5).trim();
+    return facts.some((f) => f && f.verdict === 'verified' && (f.payload?.slot === slotName || f.type === 'pf.verify.code_ok' || f.type === 'pf.verify.run'));
+  }
   return facts.some((f) => f && f.verdict === 'verified' && (f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean));
 }
 
-export function evaluateRulesShadow({ store = null, workspaceId = null, runId = null, action = 'edit', targetPaths = [], facts = [], changedFilesCount = 0, retryCount = 0, activeSkills = [], enforcementGrade = 'mcp_advisory', frozenSnapshot = null } = {}) {
+export function evaluateRules({ store = null, workspaceId = null, runId = null, action = 'edit', targetPaths = [], facts = [], changedFilesCount = 0, retryCount = 0, activeSkills = [], enforcementGrade = 'mcp_advisory', frozenSnapshot = null } = {}) {
   const rules = resolveEffectiveRules(store, { workspaceId, runId, frozenSnapshot });
   const paths = Array.isArray(targetPaths) ? targetPaths.filter(Boolean).map(toPosix) : [];
   const factList = Array.isArray(facts) ? facts : [];
@@ -304,8 +308,10 @@ export function evaluateRulesShadow({ store = null, workspaceId = null, runId = 
     { field: 'verdict', before: 'pending', after: verdict },
     { field: 'missingRequirements', before: '0', after: String(missingRequirements.length) },
   ];
-  return { verdict, ruleTrace, impact, missingRequirements };
+  const warnings = ruleTrace.filter((t) => t.fired && t.outcome === 'warn');
+  return { verdict, ruleTrace, impact, missingRequirements, warnings };
 }
+export const evaluateRulesShadow = evaluateRules;
 
 export function exportWorkspaceConfig(store, rootRealpath) {
   const rootRow = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath));

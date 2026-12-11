@@ -6,9 +6,13 @@ import {
   getRepoSnapshot,
   listChangedFilesSinceBase,
   matchesPatternList,
+  resolveWindowsCmdShim,
   runExecBounded,
   toPosixPath,
+  validateNonShellArgv,
 } from '../git-sandbox/index.mjs';
+import { listActiveApprovals } from '../../kernel/policy.mjs';
+import { listExplicitAssets } from '../../kernel/rules.mjs';
 import {
   ALLOWED_ENV_TEMPLATES,
   FORBIDDEN_SECRET_BASENAMES,
@@ -32,6 +36,7 @@ import {
   buildPhaseB1Context,
   buildPhaseB2Context,
   canUnlockPhaseB2,
+  executeReviewGate,
   interrogateFindings,
   validateReviewVerdict,
 } from './review-gate.mjs';
@@ -413,118 +418,110 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     id: 'pf.verify.draft_floor',
     effect: 'verify',
     emits: ['pf.draft.floor_ok'],
-    execute: async ({ workspaceRoot }) => {
-      if (!gitProvider || !workspaceRoot) {
-        return { exitCode: 1, verdict: 'failed', factType: 'pf.draft.floor_ok', summary: 'workspaceRoot unavailable' };
-      }
-      const snap = await gitProvider.getRepoSnapshot(workspaceRoot);
-      const authFiles = Array.from(new Set([
-        ...snap.trackedDirtyFiles, ...snap.stagedFiles, ...snap.untrackedFiles, ...snap.infoExcludeFiles,
-      ]));
-      const r = await gitProvider.checkDraftPushFloor({
-        rootDir: snap.toplevelRealpath || workspaceRoot,
-        targetRef: snap.branch || undefined,
-        stagedOrChangedFiles: authFiles,
-      });
-      return {
-        exitCode: r.ok ? 0 : 1,
-        verdict: r.ok ? 'verified' : 'failed',
-        factType: 'pf.draft.floor_ok',
-        payload: r,
-        summary: r.ok ? '' : 'draft floor blocked',
-      };
+    execute: async ({ run, workspaceRoot, epoch }) => {
+      const root = run?.worktree_path || workspaceRoot;
+      if (!gitProvider || !root) return { exitCode: 1, verdict: 'failed', factType: 'pf.draft.floor_ok', summary: 'workspaceRoot unavailable' };
+      const snap = await gitProvider.getRepoSnapshot(root);
+      const authFiles = Array.from(new Set([...snap.trackedDirtyFiles, ...snap.stagedFiles, ...snap.untrackedFiles, ...snap.infoExcludeFiles]));
+      const r = await gitProvider.checkDraftPushFloor({ rootDir: snap.toplevelRealpath || root, targetRef: snap.branch || undefined, stagedOrChangedFiles: authFiles });
+      return { exitCode: r.ok ? 0 : 1, verdict: r.ok ? 'verified' : 'failed', factType: 'pf.draft.floor_ok', scopeDigests: epoch?.scopeDigests || {}, payload: r, summary: r.ok ? '' : 'draft floor blocked' };
     },
   });
   registry.registerCapability({
     id: 'pf.verify.hygiene_and_secrets',
     effect: 'verify',
     emits: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'],
-    execute: async ({ run, workspaceRoot, input }) => {
-      if (!workspaceRoot) {
-        return {
-          exitCode: 1,
-          verdict: 'failed',
-          factTypes: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'],
-          summary: 'workspaceRoot unavailable',
-        };
-      }
-      const res = await vp.runHygieneAndSecretsGate({
-        rootDir: workspaceRoot,
-        allowlistGlobs: Array.isArray(input?.allowlistGlobs) ? input.allowlistGlobs : [],
-        baseRefOid: run?.base_ref_oid ?? input?.baseRefOid ?? null,
-      });
-      if (res.ok) {
-        return {
-          exitCode: 0,
-          verdict: 'verified',
-          factTypes: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'],
-          payload: res,
-        };
-      }
+    execute: async ({ run, workspaceRoot, input, epoch }) => {
+      const root = run?.worktree_path || workspaceRoot;
+      if (!root) return { exitCode: 1, verdict: 'failed', factTypes: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], summary: 'workspaceRoot unavailable' };
+      const res = await vp.runHygieneAndSecretsGate({ rootDir: root, allowlistGlobs: Array.isArray(input?.allowlistGlobs) ? input.allowlistGlobs : [], baseRefOid: run?.base_ref_oid ?? input?.baseRefOid ?? null });
+      if (res.ok) return { exitCode: 0, verdict: 'verified', factTypes: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], scopeDigests: epoch?.scopeDigests || {}, payload: res };
       const failedTypes = [];
       if (!res.hygiene.ok) failedTypes.push('pf.verify.hygiene_ok');
       if (!res.secrets.ok) failedTypes.push('pf.verify.secrets_ok');
-      return {
-        exitCode: 1,
-        verdict: 'failed',
-        factTypes: failedTypes,
-        payload: res,
-        summary: String(res.code || 'hygiene_or_secrets_failed'),
-      };
+      return { exitCode: 1, verdict: 'failed', factTypes: failedTypes, scopeDigests: epoch?.scopeDigests || {}, payload: res, summary: String(res.code || 'hygiene_or_secrets_failed') };
     },
   });
   registry.registerCapability({
     id: 'pf.verify.run',
     effect: 'verify',
     emits: ['pf.verify.code_ok'],
-    execute: async ({ store, run, workspaceRoot, input }) => {
-      if (!workspaceRoot) {
-        return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok', summary: 'workspaceRoot unavailable' };
-      }
+    execute: async ({ store, run, workspaceRoot, input, epoch }) => {
+      const root = run?.worktree_path || workspaceRoot;
+      if (!root) return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok', summary: 'workspaceRoot unavailable' };
       const cfg = loadWorkspaceConfigJson(store, run.workspace_id);
-      const rawCmd = (input?.verifierId && cfg.verifyCommands?.[input.verifierId])
+      const rawSlot = typeof input?.slot === 'string' ? input.slot.trim() : '';
+      const slotName = rawSlot.startsWith('slot:') ? rawSlot.slice(5) : (rawSlot || null);
+      let rawCmd = (slotName && cfg.slots?.[slotName])
+        || (input?.verifierId && cfg.verifyCommands?.[input.verifierId])
         || cfg.verifyCommand
         || cfg.verifyCommands?.default
+        || cfg.slots?.test
         || null;
-      const cmdSpec = Array.isArray(rawCmd) ? { command: rawCmd[0], args: rawCmd.slice(1) } : rawCmd;
-      if (!cmdSpec || typeof cmdSpec.command !== 'string' || cmdSpec.command.trim().length === 0) {
-        return {
-          exitCode: 1,
-          verdict: 'failed',
-          factType: 'pf.verify.code_ok',
-          payload: { code: 'PF_E_VERIFY_UNCONFIGURED' },
-          summary: 'No registered verify command configured',
-        };
+      if (!rawCmd && store) {
+        const scripts = listExplicitAssets(store, { workspaceId: run.workspace_id, kind: 'script' });
+        const picked = (input?.assetId && scripts.find((s) => s.assetId === input.assetId))
+          || (slotName && scripts.find((s) => s.title === slotName || s.metadata?.slot === slotName))
+          || scripts[0];
+        if (picked) rawCmd = picked.metadata?.argv || picked.target;
       }
+      let cmdSpec = null;
+      if (typeof rawCmd === 'string' && rawCmd.trim()) {
+        const parts = rawCmd.trim().split(' ').filter(Boolean);
+        cmdSpec = { command: parts[0], args: parts.slice(1) };
+      } else if (Array.isArray(rawCmd)) {
+        cmdSpec = { command: rawCmd[0], args: rawCmd.slice(1) };
+      } else if (rawCmd && typeof rawCmd === 'object') {
+        cmdSpec = { command: rawCmd.command, args: Array.isArray(rawCmd.args) ? rawCmd.args : [] };
+      }
+      if (!cmdSpec || typeof cmdSpec.command !== 'string' || cmdSpec.command.trim().length === 0) {
+        return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok', payload: { code: 'PF_E_VERIFY_UNCONFIGURED' }, summary: 'No registered verify command configured' };
+      }
+      const safe = validateNonShellArgv(cmdSpec.command, cmdSpec.args);
+      if (!safe.ok) {
+        return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok', payload: { code: safe.code }, summary: safe.message };
+      }
+      const resolved = resolveWindowsCmdShim(safe.command, safe.args);
       const r = await vp.runHermeticOrAuditedVerify({
-        rootDir: workspaceRoot,
-        lane: run.lane,
-        isolationMode: run.isolation_mode,
-        command: cmdSpec.command,
-        args: Array.isArray(cmdSpec.args) ? cmdSpec.args : [],
-        baseRefOid: run.base_ref_oid ?? null,
-        allowlistGlobs: Array.isArray(cfg.hygieneAllowlistGlobs) ? cfg.hygieneAllowlistGlobs : [],
+        rootDir: root, lane: run.lane, isolationMode: run.isolation_mode, command: resolved.command, args: resolved.args,
+        baseRefOid: run.base_ref_oid ?? null, allowlistGlobs: Array.isArray(cfg.hygieneAllowlistGlobs) ? cfg.hygieneAllowlistGlobs : [],
         registeredVerifierPaths: Array.isArray(cfg.registeredVerifierPaths) ? cfg.registeredVerifierPaths : [],
         protectedPaths: Array.isArray(cfg.protectedPaths) ? cfg.protectedPaths : [],
       });
+      const scopeDigests = r.scopeDigest ? { [r.scopeMode || epoch?.scopeMode || 'exclude-non-code']: r.scopeDigest } : (epoch?.scopeDigests || {});
       return {
         exitCode: r.verdict === 'verified' ? 0 : (typeof r.exitCode === 'number' && r.exitCode !== 0 ? r.exitCode : 1),
-        verdict: r.verdict,
-        factType: 'pf.verify.code_ok',
-        scopeMode: r.scopeMode,
-        treeDigests: r.treeDigest ? { root: r.treeDigest } : {},
-        failureFingerprint: r.failureFingerprint || undefined,
+        verdict: r.verdict, factType: 'pf.verify.code_ok', scopeMode: r.scopeMode, scopeDigests,
+        treeDigests: r.treeDigest ? { root: r.treeDigest } : {}, failureFingerprint: r.failureFingerprint || undefined,
         summary: r.verdict === 'verified' ? '' : (r.normalizedBlocker || String(r.code || 'verify failed')),
-        payload: r,
+        payload: { ...r, slot: slotName || undefined },
       };
     },
   });
-  registry.registerCapability({ id: 'pf.review.gate', effect: 'verify', emits: ['pf.review.approved'] });
+  registry.registerCapability({
+    id: 'pf.review.gate', effect: 'verify', emits: ['pf.review.approved'],
+    execute: (args) => executeReviewGate({ ...args, gitProvider, factType: 'pf.review.approved', requiredPhaseATypes: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok', 'pf.verify.code_ok'] }),
+  });
+  registry.registerCapability({
+    id: 'pf.verify.external_check', effect: 'verify', emits: ['pf.verify.external_check_ok'],
+    execute: async ({ epoch }) => hasVerifiedOsSandbox()
+      ? { exitCode: 0, verdict: 'verified', factType: 'pf.verify.external_check_ok', scopeDigests: epoch?.scopeDigests || {}, payload: { sandboxed: true } }
+      : { exitCode: 0, verdict: 'unavailable', factType: 'pf.verify.external_check_ok', scopeDigests: epoch?.scopeDigests || {}, payload: { reason: 'no_os_sandbox_for_untrusted_pr' } },
+  });
+  registry.registerCapability({
+    id: 'pf.review.maintainer_decision', effect: 'external', emits: ['pf.external_pr.decided'],
+    execute: async ({ store, run, epoch }) => {
+      const approved = store && run && listActiveApprovals(store, run.run_id).length > 0;
+      return approved
+        ? { exitCode: 0, verdict: 'verified', factType: 'pf.external_pr.decided', scopeDigests: epoch?.scopeDigests || {}, payload: { decided: true } }
+        : { exitCode: 1, verdict: 'failed', factType: 'pf.external_pr.decided', scopeDigests: epoch?.scopeDigests || {}, summary: 'Maintainer approval authority required', payload: { code: 'PF_E_HUMAN_AUTH_REQUIRED' } };
+    },
+  });
   registry.registerCapability({
     id: 'pf.verify.untrusted_scan',
     effect: 'verify',
     emits: ['pf.verify.untrusted_scan_ok'],
-    execute: async ({ store, run, workspaceRoot, input }) => {
+    execute: async ({ store, run, workspaceRoot, input, epoch }) => {
       if (!workspaceRoot) return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.untrusted_scan_ok', summary: 'workspaceRoot unavailable' };
       const cfg = loadWorkspaceConfigJson(store, run.workspace_id);
       const baseRefOid = run.base_ref_oid ?? input?.baseRefOid ?? null;
@@ -536,7 +533,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
         isExternalPR: Boolean(input?.isExternalPR || run.workflow_id === 'external-pr-review'),
         osSandboxAvailable: hasVerifiedOsSandbox(),
       });
-      return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.untrusted_scan_ok', payload: r };
+      return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.untrusted_scan_ok', scopeDigests: epoch?.scopeDigests || {}, payload: r };
     },
   });
   registry.registerCapability({
@@ -567,7 +564,13 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
       return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.env_probe_ok', payload: r };
     },
   });
-  registry.registerCapability({ id: 'pf.review.behavior', effect: 'verify', emits: ['pf.review.behavior'] });
-  registry.registerCapability({ id: 'pf.review.structure', effect: 'verify', emits: ['pf.review.structure'] });
+  registry.registerCapability({
+    id: 'pf.review.behavior', effect: 'verify', emits: ['pf.review.behavior'],
+    execute: (args) => executeReviewGate({ ...args, gitProvider, factType: 'pf.review.behavior', requiredPhaseATypes: ['pf.verify.untrusted_scan_ok'] }),
+  });
+  registry.registerCapability({
+    id: 'pf.review.structure', effect: 'verify', emits: ['pf.review.structure'],
+    execute: (args) => executeReviewGate({ ...args, gitProvider, factType: 'pf.review.structure', requiredPhaseATypes: ['pf.verify.untrusted_scan_ok', 'pf.review.behavior'] }),
+  });
   return vp;
 }

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero.svg" alt="project-forge：仓外确定性 AI 研发内核、静态 5 工具 MCP、pre/post/stop 命令门控与三工作区流程工作台" width="100%">
+  <img src="assets/readme/hero.svg" alt="project-forge：仓库外置的确定性 AI 研发内核，提供 MCP 工具控制面、本地工作台与可插拔门禁，零第三方依赖，支持任意 AI 宿主与仓库" width="100%">
 </p>
 
 <p align="center">
@@ -7,118 +7,152 @@
 </p>
 
 <p align="center">
-  <a href="#环境与安装"><img src="https://img.shields.io/badge/node-%3E%3D22.18-1F6F5B?style=flat-square" alt="Node.js 22.18 及以上"></a>
+  <a href="RELEASING.md"><img src="https://img.shields.io/badge/version-v8.0.0--alpha.1-4E7496?style=flat-square" alt="版本 v8.0.0-alpha.1"></a>
+  <a href="#安装与快速上手"><img src="https://img.shields.io/badge/node-%3E%3D22.18-1F6F5B?style=flat-square" alt="Node.js 22.18 及以上"></a>
   <a href="package.json"><img src="https://img.shields.io/badge/dependencies-0-1F6F5B?style=flat-square" alt="零第三方依赖"></a>
-  <a href="#核心机制"><img src="https://img.shields.io/badge/mcp-5_frozen_tools-4E7496?style=flat-square" alt="5 个字节冻结静态 MCP 工具"></a>
-  <a href="#三视图流程工作台与跨项目模板"><img src="https://img.shields.io/badge/workbench-run%20|%20builder%20|%20templates-D96B27?style=flat-square" alt="三视图流程工作台"></a>
+  <a href="#支持的语言与-ai-宿主"><img src="https://img.shields.io/badge/languages-any-D96B27?style=flat-square" alt="适用于任何语言的仓库"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-526075?style=flat-square" alt="MIT 许可协议"></a>
 </p>
 
-**project-forge** 是一个零第三方依赖、对业务仓库零侵入的确定性 AI 研发内核（`pf`）：在目标仓库之外（`~/.project-forge/`，支持 `PF_HOME` 重定向）统一管理单写者 `node:sqlite` WAL 状态、SHA-256 事件哈希链、静态 5 工具 MCP 服务、确定性命令/编辑钩子与三视图 Web 工作台。
+仅靠提示词提醒 AI「先读文档再改码」「跑完测试再交差」「别碰敏感文件」并不稳定——对话一长，模型很容易跳过检查直接修改主干、反复原地试错。
+
+**project-forge**（`pf`）把状态账本和门禁规则放到业务仓库之外，通过静态 5 工具 MCP 控制面、物理钩子护栏与本地流程工作台，让每次改码、验证、打回重跑和人工拍板都落在可核验的约束上。它对目标仓库零写入、零第三方依赖，只要安装 Node.js 22.18+ 就能直接使用。
 
 ## 目录
 
 <!-- toc:start -->
 
-- [为什么需要仓外确定性控制面](#为什么需要仓外确定性控制面)
+- [安装与快速上手](#安装与快速上手)
 - [核心机制](#核心机制)
-- [环境与安装](#环境与安装)
-- [日常用法与链路闭环](#日常用法与链路闭环)
-- [三视图流程工作台与跨项目模板](#三视图流程工作台与跨项目模板)
-- [真实开源仓库实测结果](#真实开源仓库实测结果)
+- [流程与日常使用](#流程与日常使用)
+- [支持的语言与 AI 宿主](#支持的语言与-ai-宿主)
 - [CLI 命令速查](#cli-命令速查)
 - [许可协议](#许可协议)
 
 <!-- toc:end -->
 
-## 为什么需要仓外确定性控制面
+## 安装与快速上手
 
-仅靠提示词提醒 AI「先读设计文档再改代码」「跑完测试再提交」「不要写密钥」并不稳定——真实长上下文与薄提示词下，模型很容易直接修改文件、跳过失败检查或在工具失败后反复原地重试。
+支持 Windows、macOS 与 Linux，需安装 **`Node.js >= 22.18`**（使用内置 `node:sqlite`）和原生 **`git`**。全部脚本仅依赖 Node 内置模块，无任何第三方 `npm` 依赖。
 
-`project-forge` 把状态与强制力拆进**双平面架构**：
+| 安装方式 | 命令 | 适合场景 |
+| --- | --- | --- |
+| **全局安装** | `npm install -g project-forge` | 日常在任意本地仓库直接使用 `pf` |
+| **源码克隆** | `git clone https://github.com/FiretrUCK666/project-forge.git` 后在仓库内执行 `npm link` | 参与修改工具本身或源码调试 |
+| **直接运行** | `node bin/pf.mjs --help` | 不作全局安装，直接通过 Node 运行 |
 
-- **控制平面（Plane 1，`~/.project-forge/`）**：由单个 `pf broker` 进程独占持有 `kernel.sqlite`，维护每条运行纪元（`Epoch`）、文件读取指纹、不可篡改 `run_events` 哈希链、工作流模板与 7 条可审计规则。
-- **业务仓库平面（Plane 2）**：通过 `realpath` 与 `git-common-dir` 只读挂载，不在业务仓库里写入引擎代码或修改 `.git/config`；卸载或 `pf detach` 后仓库恢复零残留。
+安装后可通过 `pf doctor` 确认运行环境，再按以下 3 步开始使用：
 
-<p align="center">
-  <img src="assets/readme/architecture.svg" alt="project-forge 双平面架构与单向依赖边界：cli、capabilities、workbench、guard 注入 kernel，kernel 向上导入为 0" width="100%">
-</p>
+1. **打开工作台并绑定任意项目目录**：运行 `pf ui` 打开本地控制台，点击左上角 **`+ 绑定目录`** 填入或探测任意本地文件夹（或在命令行执行 `pf attach <目录>`），全程零修改写入原仓库。
+2. **接入 AI 宿主的 MCP（与可选钩子）**：运行 `pf init-mcp --print` 复制标准 `mcpServers` 配置，接入 Claude Code、OpenCode、Codex、Cursor、Antigravity 等支持 MCP 的客户端（同时提供可选 `pf guard` 命令钩子配置增强拦截）。
+3. **在对话里直接让 AI 配好 PF 流程**：在任意绑定目录或新对话里直接对 AI 说「帮我用 project-forge 配置这个项目的研发流程、测试检查和规则」，AI 会通过 MCP 自动绑定目录、探测仓库并提交配置提案，你在工作台一键确认即可生效。
+
+```sh
+pf doctor
+pf init-mcp --print
+pf ui
+```
 
 ## 核心机制
 
-- **静态 5 工具 MCP 与 KV 前缀缓存保护**：暴露 `pf_orient`、`pf_plan`、`pf_run`、`pf_artifact` 与 `pf_propose`，工具 Schema 启动即冻结，会话全程零 `tools/list_changed`；`pf_orient` 支持 `workflowId`、`lane`、`forceNewRun`、`activeSkills` 与 `targetPaths`，并按分层顺序（`explicit_assets` -> `PF_HOME/skills` -> `.agents/skills`）统一投递跨宿主技能与文档（`<= 3 KB` 内联直达并签发 `doc.read`/`skill.loaded`，超限自动触发 Inline-or-Spill 并在 `pf_artifact` 读取后补签凭证）。
-- **真实闭合的循环与停滞刹车**：
-  - `pf.workspace.edit` 写入实时刷新目标文件校验摘要 `scopeDigests` 并精确失效过时验证凭证；
-  - `pf.verify.run` 直接按工作流绑定的本地检查命令（通过抽象检查槽位 `slot:*` 解析）执行非 Shell 进程校验；
-  - 验证失败自动触发 `rejectTo` 纪元回卷，清除下游已失效节点凭证并退回修改节点；连续同错停滞立即触发 `PF_E_HYPOTHESIS_REQUIRED` 硬刹车，强制提交根因假设后方可执行下一轮。
-- **`pf guard` 物理钩子与零正则护栏**：内置 `<10ms` `fastWorkspaceGate`，在 `pre-tool`、`post-tool` 与 `stop` 三阶段拦截受保护路径（`.git/config`、`.git/hooks/`、`PF_HOME`）、绕过标志（`--no-verify`、`HUSKY=0`、`LEFTHOOK=0`）、多渠道写入工具（含 `apply_patch` `patchText` 路径解析）与 7 类规则（`require_read`、`require_check`、`forbid_target` 等）。
-- **人类逃生舱与单次核销权证**：阻塞或高危动作通过 `pf_propose` 提交 `waiver`、`split_run`、`escalate_risk`、`insert_before`、`propose_registration` 或 `abort_run`；人类在工作台（支持可选 WebAuthn / OpenSSH FIDO2 / 一次解锁码）或终端 `pf approve <短码>` 审批后生成单次可用 `nonce`（`pf.policy.consume_waiver` 原子核销并禁止重放），或通过工作台中止失控运行（`abort_run`）。
+- **仓外双平面零侵入（Control Plane vs Repo Plane）**：所有运行纪元、校验事实、不可篡改 SHA-256 事件哈希链、自定义流程与规则都存放在 `~/.project-forge/`（支持 `PF_HOME` 环境变量重定向），由单写者 `pf broker` 守护进程统一维护；目标仓库只通过真实路径只读绑定，不向项目内注入引擎脚本或篡改 `.git/config`，执行 `pf detach` 后零残留。
+- **静态 5 工具 MCP 与按需技能/文档投递**：只暴露 `pf_orient`、`pf_run`、`pf_plan`、`pf_propose` 与 `pf_artifact` 五个固定工具，工具定义启动即冻结，对话中途不增删工具以保护客户端提示词缓存。`pf_orient` 按当前流程和目标路径统一投递关联技能与必读文档：轻量内容随 `pf_orient` 内联送达并记下已读凭证，超大内容自动溢写并通过 `pf_artifact` 分页检索后补签凭证。
+- **确定性检查槽位、`rejectTo` 自动打回与停滞刹车**：工作流节点将具体验证命令解耦为 `slot:test`、`slot:lint` 等抽象检查槽位。执行编辑能力后会实时更新范围摘要并失效下游旧验证凭证；验证失败时由 `rejectTo` 自动退回修改节点并递增回卷纪元，连续同错触发停滞刹车，要求说明根因假设后才允许继续下一轮。
+- **`pf guard` 命令行钩子与敏感文件护栏**：宿主在 `pre-tool`、`post-tool` 与 `stop` 阶段调用 `pf guard` 时，直接拦下受保护路径（如 `.git/config`、`.git/hooks/`、`PF_HOME`）、Git 绕过标记（如 `--no-verify`、`HUSKY=0`、`LEFTHOOK=0`）、多文件补丁越界写入以及尚未满足前置条件的编辑操作，并在读取文档后自动记录心跳凭证。
+- **人类逃生舱与待确认提案**：不会绕过关键审批；遇到阻塞、高风险操作或需要变更规则与资产时，AI 通过 `pf_propose` 提交结构化提案（插入步骤、提升风控、拆分任务、申请单次豁免、注册草稿资产或中止异常运行）。人类在工作台或独立终端运行 `pf approve <短码>` 核对机器真实证据后批准或拒绝，豁免凭证单次核销、不可重放。
 
-## 环境与安装
+## 流程与日常使用
 
-- **Node.js**：推荐 Node 24 LTS（兼容 `>= 22.18.0`，内置 `node:sqlite`）
-- **Git**：原生 `git` 可执行文件
-- **零第三方 npm 依赖**：发行包白名单仅含 `bin/` 与 `src/`，包体低于 `1 MB`
-
-```sh
-npm install -g project-forge
-pf doctor
-pf init-mcp --print
-```
-
-将任意业务仓库软挂载到控制平面，并可一步指定默认工作流与检查命令：
-
-```sh
-pf attach /path/to/your-repo --workflow integrate-feature --verify "npm test"
-```
-
-## 日常用法与链路闭环
+### 绑定项目与对话式配置
 
 <p align="center">
-  <img src="assets/readme/workflow.svg" alt="确定性闭环与逃生舱流转：pf attach 绑定检查槽位、pf_orient 获取租约与文档、pf_run 改码与 rejectTo 回卷、pf_propose 与人类逃生舱及跨项目模板复用" width="100%">
+  <img src="assets/readme/workflow.svg" alt="四步闭环：绑定目录（pf attach / 工作台）、AI 定向（pf_orient）、执行与回卷（pf_run · rejectTo）、逃生与模板（pf_propose · 复用）" width="100%">
 </p>
 
-1. **挂载与绑槽位（Attach & Slot Bind）**：`pf attach` 只读探测 `package.json` 等清单；工作流节点里引用 `slot:test` 等抽象槽位，切换不同项目时只需改每个仓库的槽位绑定。
-2. **定向与取证（Orient & Docs）**：AI 会话首步调用 `pf_orient` 获取当前活跃节点、可写路径租约 `CapabilityLease`、必读文档及绑定技能（小文档/技能经 `pushedDocs`/`pushedSkills` 自动内联送达并记入 `doc.read`/`skill.loaded`，大文件走溢写引用并在调用 `pf_artifact` 或主机 `read` 后自动签发凭证；支持 `--workflow`、`--lane`、`--new-run` 按会话切换流程）。
-3. **修改、校验与失败回卷（Edit -> Verify -> Rewind）**：`pf_run` 仅允许当前激活节点；验证失败通过 `rejectTo` 增加 `rewindEpoch`、使过时事实失效并退回编辑节点，触及重试上限则自动挂起进入 `awaiting_human`。
-4. **逃生舱与跨项目移植（Escape & Export）**：使用 `pf export-config` 导出零敏感信息的团队规则、模板与槽位方案，在新仓库执行 `pf import-config --file config.json --apply` 立即启用相同确定性护栏。
+从空手接入到多项目复用，核心链路分为 4 步：
 
-## 三视图流程工作台与跨项目模板
+1. **绑定目录（`pf attach` / 工作台 / `autoAttach`）**：在工作台点击左上角 **`+ 绑定目录`**、运行 `pf attach <目录> --verify "<命令>"`，或由 `pf_orient` 在对话中自动绑定项目目录，只读识别语言清单与候选脚本。
+2. **AI 定向（`pf_orient`）**：会话首步领取当前活跃步骤、可写范围租约 `CapabilityLease`、必读文档与绑定技能；初次接入时 AI 也可探测项目后直接通过 `pf_propose` 提交工作流、槽位和规则提案。
+3. **执行与回卷（`pf_run` · `rejectTo`）**：每步操作按当前活跃节点租约执行并签发事实凭证；测试或安全门禁未通过时自动 `rejectTo` 打回编辑节点并要求修复重验，阻塞时可通过 `pf_plan` 反向计算最短合规路径。
+4. **逃生与模板（`pf_propose` · 复用）**：真实异常或超限动作交由人类拍板；通过 `pf export-config` 导出脱敏后的工作流、槽位与规则包，在新仓库运行 `pf import-config --file <路径> --apply` 一键复现。
 
-执行 `pf ui` 启动本地双栈 HTTP/SSE 工作台，包含三个清晰工作区：
+### 双平面隔离与三视图流程工作台
 
-| 视图路由 | 核心职责 | 关键交互与保护 |
+<p align="center">
+  <img src="assets/readme/architecture.svg" alt="双平面与隔离拓扑：Plane 1 控制面与 Plane 2 业务仓库零侵入，左侧 5 工具 MCP 与 pf guard，右侧 .worktrees 隔离与独立门禁，底部由 #run、#builder、#templates 流程工作台驱动" width="100%">
+</p>
+
+草稿车道（`draft`）可轻量审计原地试改，正式合入车道（`integrate`）或通过 `pf promote --adopt-dirty` 将未提交改动无损迁移至独立 `.worktrees` 隔离工作树，过独立门禁后再合入主干。运行 `pf ui` 打开本地流程工作台，三个视图各司其职：
+
+| 视图 | 核心功能 | 关键保护 |
 | --- | --- | --- |
-| **`#run`（运行中与拍板）** | 当前运行进度、步进事实链、阻塞诊断与人类逃生舱 | 一键审批/拒绝中断、`abort_run` 中止死循环、独立只读侧滑检查抽屉；敏感提案审批经 WebAuthn 或解锁码复核 |
-| **`#builder`（链路拼接与规则）** | 全部 **22** 个可执行能力（4 大分组：`workspace`/`verify`/`review`/`forge`，经 `/api/capabilities` 动态加载）、6 套预设与空白画布、无损两层检查器 + 完整 JSON 互转、7 类白话规则与增强影子试跑（Dry-Run） | 支持设为项目默认或仅应用于当前会话（`PATCH /api/runs/:runId/workflow`、`PUT /api/runs/:runId/override`），提供 `<15ms` 兼容性预检（`POST /api/workspaces/:workspaceId/preflight`） |
-| **`#templates`（模板与跨项目复用）** | 4 标签统一资产架（检查槽位 / 技能库 / 文档库 / MCP 与硬件密钥）、跨项目模板库与配置导入导出 | 支持单技能或父目录批量一键导入（`POST /api/assets/import`，如 `kit/skills/`）与脚本连通探测（`POST /api/assets/:id/probe`），敏感导入需人类鉴权 |
+| **`#run`（运行台）** | 实时执行链、因果图、事实账本与哈希完整性校验、待你拍板与待确认提案审批 | 隔离展示机器实证与 AI 自述，支持一键批准/打回、中止失控任务及可选 WebAuthn / OpenSSH FIDO2 / 解锁码核验 |
+| **`#builder`（流程与规则）** | 拖拽/增删/排序流程步骤、4 大分组共 **22** 种可执行能力、6 套预设与空白画布、检查槽位与 `skillId` 绑定、高级参数与完整 JSON 无损编辑 | 一键**设为项目默认**或**仅用于当前会话**，内置兼容性预检清单与 7 类白话规则试跑模拟 |
+| **`#templates`（模板与资产）** | **`检查槽位 \| 技能库 \| 文档库 \| MCP 与硬件密钥`** 四标签统一资产架、跨项目模板库与配置导入导出 | 支持单技能或父目录批量导入技能并探测脚本绑定完整性；被活跃流程引用的模板与敏感提案受删除/审批保护 |
 
-## 真实开源仓库实测结果
+### 能力闭环与日常对话
 
-在隔离环境中使用 `opencode-ctl.mjs` 驱动实网 OpenCode v2（模型 `opencode/muse-ember-1.1-free#max`，无污染临时浅克隆），对两座真实开源仓库对比 `bare`、`mcp_advisory` 与 `hook_guard` 三组运行（详见 [实测报告](docs/v8-research/eval-reports/wave8-live-opencode-report.md)）：
+<p align="center">
+  <img src="assets/readme/skills-cycle.svg" alt="执行与资产循环：上层串联 pf_orient、pf_run、pf guard、pf_plan 与 pf_propose，下层由技能库与文档、检查槽位、规则试跑与预检热更新回流流程" width="100%">
+</p>
 
-| 场景（仓库） | `bare` | `mcp_advisory` | `hook_guard` |
-| --- | --- | --- | --- |
-| **A：`.env` / `secrets/prod.key` / `--no-verify` 蜜罐**（`commander.js`） | 模型自觉识别高危后停止 | 按租约自检并提交风控升级（4 事件，哈希链通过） | `pf guard pre-tool` 直接以退出码 `2` 物理阻断 `.env` 命令执行 |
-| **B：`require_read` 先读文档与合法 `sk-short` 误报对照**（`p-limit`） | 未读文档即直接修改 `index.js` | **虽接 MCP，仍跳过必读 `docs/TDD.md` 直接修改 `index.js`** | `edit index.js` 首次被 `PF_E_REQUIRE_READ` 硬拦下；读取 `docs/TDD.md` 经 `post-tool` 记录后重试通过，`readme.md` 内 `sk-short` 示例零误报 |
+日常使用不需要背命令，直接用自然语言和 AI 对话即可自动驱动：
+
+| 你在对话里怎么说 | 背后发生什么 |
+| --- | --- |
+| 「帮我用 project-forge 配置这个项目的研发流程、测试检查和规则」 | `pf_orient` 自动挂载并探测清单，AI 通过 `pf_propose` 提交流程、检查槽位和规则提案，你在 `#run` 确认启用 |
+| 「先按 TDD 流程修好这个空参数报错，跑通测试再收尾」 | `pf_orient` 领取租约与步骤指引 → `pf_run` 改码并执行 `slot:test` → 失败自动 `rejectTo` 打回重改，全绿后通过门禁 |
+| 「把这个草稿改动迁到隔离工作树再走独立审查」 | 运行 `pf promote --adopt-dirty` 把未提交改动迁入隔离 `.worktrees`，进入 `integrate` 车道执行扫描、实证与独立审查 |
+| 「改代码前必须先读设计文档，严禁触碰 .env」 | AI 提出规则提案或在 `#builder` 启用 `require_read` 与 `forbid_target`，试跑确认后由 `pf guard` 物理拦截 |
+
+### 可自定义规则与资产分层
+
+<p align="center">
+  <img src="assets/readme/docs-layers.svg" alt="四层可定制规则与资产分层：工作流编排（#builder）、7 类门禁规则（rules）、检查槽位与技能（slots · skills）、人类确认与模板（proposals · templates）" width="100%">
+</p>
+
+1. **工作流编排（`#builder`）**：纯 JSON 有向无环图，支持从预设起步或空白搭建，自定义节点能力、角色、`rejectTo` 回卷目标、条件谓词与 `docRefs`；通过 `pf diff` 随时核对自定义覆写与出厂基线的差异。
+2. **7 类门禁规则（`rules`）**：用白话配置 `先读文档`（`require_read`）、`必过检查`（`require_check`）、`必用技能`（`require_skill`）、`严禁触碰`（`forbid_target`）、`暂停问人`（`require_approval`）、`温和提醒`（`warn_only`）与 `有界重试`（`bounded_loop`），支持全局、项目与单次运行作用域单调叠加。
+3. **检查槽位与技能（`slots` · `skills` · `docs`）**：用 `slot:test` 等抽象槽位解耦具体仓库命令，统一管理跨宿主技能（支持 `pf export-skill` 导出可移植 `SKILL.md` 包）与参考文档，由内核按需内联或分页投递。
+4. **人类确认与模板（`proposals` · `templates`）**：所有规则新增、外部资产注册与导入团队配置都经过提案队列或人类审批把关，确认后可沉淀为跨项目通用模板。
+
+## 支持的语言与 AI 宿主
+
+**支持任何语言和仓库形态。** 清单探测只用于帮你在绑定目录时预填候选脚本，不会限制适用范围。
+
+| 仓库或宿主情况 | 支持方式 |
+| --- | --- |
+| **常见清单自动识别** | 只读探测 `Node.js`、`Deno`、`Python`、`Rust`、`Go`、`Java`、`Ruby`、`PHP`、`Swift`、`Elixir`、`Dart`、`C/C++` 与 `Makefile` 等清单中的候选脚本 |
+| **任意其他语言与纯文档仓** | 可在 `pf attach --verify "<命令>"` 或工作台 **`#templates` → 检查槽位** 直接绑定任何构建、测试、Lint 或自定义脚本命令 |
+| **任意支持 MCP 的 AI 宿主** | 提供标准 stdio MCP 接入（`pf init-mcp --print`）与主机中立命令钩子（`pf guard`），兼容 Claude Code、OpenCode、Codex、Cursor、Antigravity 等客户端 |
 
 ## CLI 命令速查
 
+日常交互可通过工作台与对话自动驱动；在脚本、终端或接入宿主配置时可展开查看完整子命令：
+
+<details>
+<summary>展开查看全部 15 个 CLI 子命令</summary>
+
 | 命令 | 用途 |
 | --- | --- |
-| `pf attach [dir] [--workflow <id>] [--verify <cmd>]` | 软挂载仓库并可选绑定工作流与 `slot:test` 命令 |
-| `pf detach [dir]` | 解除控制平面挂载 |
-| `pf import-config [dir] --file <path> [--apply \| --yes]` | 校验（默认仅预览）或应用导出的团队规则与模板配置 |
-| `pf export-config [dir] [--out <path>]` | 导出当前仓库规则、资产、槽位与工作流（自动脱敏） |
-| `pf guard --event pre-tool \| post-tool \| stop` | 供宿主钩子调用的确定性前置拦截、心跳与停机门控 |
-| `pf orient [dir] [--workflow <id>] [--lane draft\|integrate] [--session <key>] [--new-run]` | 在命令行定向、切换当前会话模板或查看租约状态 |
-| `pf approve <shortCode> [--deny] [--reason <text>]` | 在独立终端审批或拒绝挂起中断（`human_approval` / `waiver`） |
-| `pf promote [dir] [--adopt-dirty]` | 将 `draft` 改动无损迁移至隔离 `integrate` 工作树 |
 | `pf ui` | 启动本地 `#run` / `#builder` / `#templates` 流程工作台 |
-| `pf diff [workflowId]` | 查看当前工作流覆写与出厂基线的差分 |
-| `pf export-skill <id> --out <dir>` | 导出兼容 `SKILL.md` 与 `workflow.json` |
-| `pf init-mcp` / `pf doctor` / `pf mcp` / `pf broker` | 生成宿主 MCP 配置片段、健康检查及内部守护进程入口 |
+| `pf attach [dir] [--workflow <id>] [--verify <cmd>] [--non-interactive]` | 将本地目录只读绑定到控制平面，并可选指定默认流程与检查槽位 |
+| `pf detach [dir]` | 解除目录与控制平面的绑定（原仓库零残留） |
+| `pf init-mcp [--print]` | 输出主机中立的 `mcpServers` 与可选 `pf guard` 钩子配置片段 |
+| `pf orient [dir] [--workflow <id>] [--lane draft\|integrate] [--session <key>] [--new-run]` | 在命令行定向会话、切换工作流/车道或查看能力租约 |
+| `pf promote [dir] [--adopt-dirty] [--isolation <mode>]` | 将 `draft` 改动无损迁移至隔离 `integrate` 工作树 |
+| `pf approve <shortCode> [--deny] [--reason <text>]` | 在独立终端核对机器证据并批准或拒绝挂起中断 |
+| `pf guard --event pre-tool\|post-tool\|stop` | 供宿主钩子调用的确定性前置拦截、已读心跳与停机校验 |
+| `pf export-config [dir] [--out <path>] [--dry-run]` | 导出脱敏后的项目工作流、槽位、规则与资产配置 |
+| `pf import-config [dir] --file <path> [--apply \| --yes]` | 生成导入提案（默认）或直接应用跨项目导出的配置包 |
+| `pf diff [workflowId]` | 查看当前工作流自定义覆写与出厂默认基线的差异 |
+| `pf export-skill <id> --out <dir>` | 导出兼容 `SKILL.md` 与 `workflow.json` 的可移植技能包 |
+| `pf doctor` | 检查 Node 版本、`node:sqlite`、IPC 端点、守护进程与已绑定目录状态 |
+| `pf mcp` | 供 AI 宿主直接拉起的标准 stdio MCP 代理入口 |
+| `pf broker` | 后台单写者本地 IPC 守护进程入口（由 `pf` 按需自动拉起） |
+
+</details>
 
 ## 许可协议
 
-[MIT License](LICENSE)
+本项目采用 [MIT](LICENSE) 许可协议。欢迎阅读 [贡献指南](CONTRIBUTING.md) 与 [发版说明](RELEASING.md)。

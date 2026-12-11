@@ -2,7 +2,7 @@
 // guard post-tool/stop-check hooks, run status, and interrupt resolution.
 
 import crypto from 'node:crypto';
-import { isPlainObj, parseJson } from './primitives.mjs';
+import { isPlainObj, isSafeId, parseJson } from './primitives.mjs';
 import {
   appendRunEvent,
   attachWorkspaceRoot,
@@ -15,7 +15,7 @@ import {
 import { emitFact, isFactSatisfyingInvariant, listRunFacts } from './facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease } from './graph.mjs';
 import { listPendingInterrupts, resolveInterruptWithApproval } from './policy.mjs';
-import { loadWorkflowSpec } from './workflows.mjs';
+import { loadWorkflowSpec, workflowExists } from './workflows.mjs';
 import {
   buildCurrentEpoch,
   derivePostHookOnline,
@@ -57,8 +57,9 @@ export function createBrokerRpcHandlers(ctx) {
         if (!workspaceId) throw new Error('workspaceId, runId, or rootRealpath is required');
         const wsRow = normalizeRow(store.db.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(workspaceId));
         const wsCfg = parseJson(wsRow?.config_json, {});
-        const canUseIntWf = (id) => id && id !== 'draft-quick' && loadWorkflowSpec({ pfHome: resolvedPfHome, defaultsDir: ctx.defaultsDir, workflowId: id, lane: 'integrate' })?.lane !== 'draft';
+        const canUseIntWf = (id) => isSafeId(id) && id !== 'draft-quick' && workflowExists({ pfHome: resolvedPfHome, defaultsDir: ctx.defaultsDir, workflowId: id }) && loadWorkflowSpec({ pfHome: resolvedPfHome, defaultsDir: ctx.defaultsDir, workflowId: id, lane: 'integrate' })?.lane !== 'draft';
         let workflowId = typeof params?.workflowId === 'string' && params.workflowId.trim() ? params.workflowId.trim() : '';
+        if (workflowId && !canUseIntWf(workflowId)) throw new Error(`Invalid or non-integrate workflowId: ${workflowId}`);
         if (!workflowId) workflowId = canUseIntWf(prev?.workflow_id) ? prev.workflow_id : (canUseIntWf(wsCfg.workflowId) ? wsCfg.workflowId.trim() : 'integrate-feature');
         const graphOverrideJson = isPlainObj(params?.graphOverride)
           ? canonicalJson(params.graphOverride)

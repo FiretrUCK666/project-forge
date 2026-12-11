@@ -97,7 +97,11 @@ export function runWorkspacePreflight({ store, pfHome, defaultsDir, registry = n
     const rawSlot = typeof node.input?.slot === 'string' ? node.input.slot.trim() : (typeof node.slot === 'string' ? node.slot.trim() : '');
     if (rawSlot) addSlotCheck(rawSlot.startsWith('slot:') ? rawSlot.slice(5).trim() : rawSlot, nodeId);
     else if (node.capabilityId === 'pf.verify.run') {
-      if (wsCfg.verifyCommand || wsCfg.verifyCommands?.default || wsSlots.test || scriptAssets.length > 0) slotChecks.push({ id: 'test', ok: true, source: 'default_verify', nodeId });
+      const fallbackCmd = wsCfg.verifyCommand || wsCfg.verifyCommands?.default;
+      if (fallbackCmd) {
+        try { assertSafeSlotCmd(fallbackCmd); slotChecks.push({ id: 'test', ok: true, source: 'default_verify', nodeId }); }
+        catch (err) { items.push({ kind: 'slot', id: 'test', status: 'unsafe', severity: 'error', nodeId, title: err.message }); slotChecks.push({ id: 'test', ok: false, source: 'default_verify', nodeId }); }
+      } else if (wsSlots.test || scriptAssets.length > 0) slotChecks.push({ id: 'test', ok: true, source: 'default_verify', nodeId });
       else addSlotCheck('test', nodeId);
     }
     if (node.skillId) addSkillCheck(node.skillId, nodeId);

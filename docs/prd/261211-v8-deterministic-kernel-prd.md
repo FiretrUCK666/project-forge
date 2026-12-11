@@ -108,12 +108,12 @@ archive_policy: manual
         ▼
 [Slice 2: +5,100L] 开放能力总线 + 6 方法 ForgeDriver + 复合子图 + 宿主适配
   ├── 依赖: Slice 1 全部接口冻结通过
-  ├── 交付: 递归 subgraph & Merkle 上卷 + ~/.dsh/Skills/ 只读扫与 Inline-or-Spill
+  ├── 交付: 递归 subgraph & Merkle 上卷 + 可移植技能目录只读扫与 Inline-or-Spill
   │         + 完整 verify-gates (proof.json / B1-B2 盲 Diff / range-diff / /interrogate
   │           / 条件故障注入 / 受控 mcp-subbackend / 基线差分 envProbe / 结构化 untrusted_scan)
   │         + hermetic-worktree (含 sparse-checkout / .pth 防回指 / Junction 安全卸载)
   │         + pf promote --adopt-dirty + concurrency-radar + forge-core (~850L)
-  │         + adapters/ (OpenCode V2 / Claude / Codex + <10ms Workspace Gate)
+  │         + MCP/Guard 零侵入集成 (<10ms Workspace Gate，单出口无宿主分叉)
   └── 门禁: eval/redteam/ 18/18 + E2E 5/5 + 三端 CI 绿灯
         │
         ▼

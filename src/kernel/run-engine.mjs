@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPlainObj, parseJson, sha256Hex } from './primitives.mjs';
+import { isPlainObj, isSafeId, parseJson, sha256Hex } from './primitives.mjs';
 import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
 import { emitFact, isFactSatisfyingInvariant, listRunFacts } from './facts.mjs';
 import {
@@ -27,7 +27,7 @@ import {
   listPendingInterrupts,
 } from './policy.mjs';
 import { evaluateRules, resolveEffectiveRules } from './rules.mjs';
-import { loadWorkflowSpec } from './workflows.mjs';
+import { loadWorkflowSpec, workflowExists } from './workflows.mjs';
 const POST_HOOK_TTL_MS = 10 * 60 * 1000;
 
 export function toolOk(payload) {
@@ -125,12 +125,24 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
   const sessionKey = resolveEffectiveSessionKey(args, meta);
   const reqWf = typeof args.workflowId === 'string' && args.workflowId.trim() ? args.workflowId.trim() : null;
   const reqLane = args.lane === 'integrate' || args.lane === 'draft' ? args.lane : null;
+  if (reqWf && !isSafeId(reqWf)) return { error: ['PF_E_INVALID_WORKFLOW', `Invalid workflowId: ${reqWf}`, 'Provide a safe workflow identifier without path separators.'] };
+  if (reqWf && ctx && !workflowExists({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: reqWf })) return { error: ['PF_E_WORKFLOW_NOT_FOUND', `Workflow not found: ${reqWf}`, 'Choose an installed factory or user workflow template.'] };
+  const probedWf = reqWf && ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: reqWf, lane: wsRow.default_lane || 'draft' }) : null;
   if (args.forceNewRun !== true) {
     const activeRun = sessionKey
       ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, sessionKey, 'active', 'awaiting_human'))
       : normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key IS NULL AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
     if (activeRun && (!reqLane || reqLane === activeRun.lane)) {
       if (reqWf && reqWf !== activeRun.workflow_id) {
+        if (activeRun.status === 'awaiting_human') return { error: ['PF_E_WORKFLOW_DOWNGRADE', 'Cannot switch workflow while awaiting human decision', 'Resolve pending interrupt or use forceNewRun: true.'] };
+        if (activeRun.lane === 'integrate') {
+          const curSpec = ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: activeRun.workflow_id, lane: 'integrate' }) : null;
+          const nextInvs = new Set((probedWf?.invariants || []).map((x) => x.id));
+          const dropsInv = (curSpec?.invariants || []).some((x) => !x.waivable && !nextInvs.has(x.id));
+          if (wsRow.mode === 'team' || probedWf?.lane === 'draft' || reqWf === 'draft-quick' || dropsInv) {
+            return { error: ['PF_E_WORKFLOW_DOWNGRADE', `Cannot downgrade active integrate workflow from ${activeRun.workflow_id} to ${reqWf}`, 'Use PATCH /api/runs/:runId/workflow with human authorization or forceNewRun: true.'] };
+          }
+        }
         withImmediateTx(store, () => {
           store.db.prepare('UPDATE runs SET workflow_id = ?, updated_at = ? WHERE run_id = ?').run(reqWf, new Date().toISOString(), activeRun.run_id);
           appendRunEvent(store, activeRun.run_id, 'run_workflow_switched', { from: activeRun.workflow_id, to: reqWf });
@@ -141,12 +153,10 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
     }
   }
   const runId = `run_${crypto.randomBytes(10).toString('hex')}`;
-  let lane = reqLane;
-  if (!lane && reqWf && ctx) {
-    const probed = loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: reqWf, lane: wsRow.default_lane || 'draft' });
-    if (probed?.lane === 'integrate' || probed?.lane === 'draft') lane = probed.lane;
+  let lane = reqLane || (probedWf?.lane === 'integrate' || probedWf?.lane === 'draft' ? probedWf.lane : null) || wsRow.default_lane || 'draft';
+  if (wsRow.mode === 'team' && lane === 'integrate' && (probedWf?.lane === 'draft' || reqWf === 'draft-quick')) {
+    return { error: ['PF_E_WORKFLOW_DOWNGRADE', `Cannot run draft workflow ${reqWf} on team integrate lane`, 'Select an integrate workflow template.'] };
   }
-  if (!lane) lane = wsRow.default_lane || 'draft';
   const isolationMode = lane === 'integrate' ? 'in-place-audited' : 'in-place-draft';
   const wsCfg = parseJson(wsRow.config_json, {});
   const workflowId = reqWf
@@ -361,7 +371,7 @@ export async function executeCapabilityRun(ctx, args = {}) {
     store, workspaceId: run.workspace_id, runId: run.run_id, action: ruleAction,
     targetPaths, facts, changedFilesCount: Object.keys(editCounts).length,
     retryCount: Number(nodeRetries[nodeId] ?? 0),
-    activeSkills: Array.isArray(mergedInput.activeSkills) ? mergedInput.activeSkills : [],
+    activeSkills: [],
     enforcementGrade: deriveEnforcementGrade(run), frozenSnapshot: frozenSnap,
   });
   if (ruleEval.verdict === 'deny') {

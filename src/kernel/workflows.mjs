@@ -46,6 +46,13 @@ export function resolveFactoryWorkflowPath(defaultsDir, workflowId) {
   return null;
 }
 
+export function workflowExists({ pfHome, defaultsDir, workflowId } = {}) {
+  if (!workflowId) return false;
+  if (resolveFactoryWorkflowPath(defaultsDir, workflowId)) return true;
+  if (!pfHome) return false;
+  return [path.join(pfHome, 'workflows', `${workflowId}.loop.json`), path.join(pfHome, 'workflows', `${workflowId}.json`)].some((p) => fs.existsSync(p));
+}
+
 export function listWorkflowSpecs({ pfHome, defaultsDir } = {}) {
   const entries = new Map();
   const scanDir = (dir, source) => {

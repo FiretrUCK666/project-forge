@@ -370,7 +370,8 @@ const actions = {
   },
   async applyTemplateToRun(tplId) {
     if (!state.selectedRunId) return setFeedback(state.lang === 'zh' ? '请先选择一个运行会话。' : 'Select a run first.');
-    return runMutation(`/api/runs/${encodeURIComponent(state.selectedRunId)}/workflow`, { method: 'PATCH', body: { workflowId: tplId, resetOverride: true } }, state.lang === 'zh' ? `当前会话已切换为 ${tplId}` : `Session switched to ${tplId}`);
+    const tpl = (state.snapshot?.templates || []).find((t) => t.id === tplId);
+    return runMutation(`/api/runs/${encodeURIComponent(state.selectedRunId)}/workflow`, { method: 'PATCH', body: { workflowId: tplId, ...(tpl?.lane ? { lane: tpl.lane } : {}), resetOverride: true } }, state.lang === 'zh' ? `当前会话已切换为 ${tplId}` : `Session switched to ${tplId}`);
   },
   async runPreflight(useDraft = true) {
     if (!state.selectedWorkspaceId) return setFeedback(state.lang === 'zh' ? '请先选择项目工作区。' : 'Workspace required.');
@@ -427,12 +428,13 @@ const actions = {
     if (!presetName) { d.newSlotName = ''; d.newSlotCmd = ''; }
     setFeedback('', '');
   },
-  saveWorkspaceConfig(wsId) {
+  async saveWorkspaceConfig(wsId) {
     const d = state.wsConfigDraft; const slots = {};
     for (const orig of d.originalSlotNames || []) slots[orig] = null;
     for (const row of d.slotsList || []) if (String(row.name || '').trim()) slots[String(row.name).trim()] = String(row.command || '').trim();
-    state.wsConfigDirty = false;
-    return runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'PUT', body: { workflowId: d.workflowId, defaultLane: d.defaultLane, slots } }, state.lang === 'zh' ? '项目配置与检查槽位已保存。' : 'Workspace config saved.');
+    const ok = await runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'PUT', body: { workflowId: d.workflowId, defaultLane: d.defaultLane, slots } }, state.lang === 'zh' ? '项目配置与检查槽位已保存。' : 'Workspace config saved.');
+    if (ok) state.wsConfigDirty = false;
+    return ok;
   },
   bindWorkspaceTemplate: (wsId, workflowId) => runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'PUT', body: { workflowId } }, state.lang === 'zh' ? '已设为当前项目默认模板。' : 'Template bound.'),
   async importConfigText(rawText) {

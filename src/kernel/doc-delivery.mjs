@@ -338,11 +338,13 @@ export function spillSkillToStub(pfHome, workspaceId, skillInfo, spilledSkillReg
 }
 
 export function collectRequiredSkills({ store, pfHome, wsRoot, workspaceId, spec, lease, effRules, activeSkillsHint }) {
-  const refs = [], seen = new Set();
+  const refs = [], seen = new Map();
   const addRef = (raw) => {
     if (typeof raw !== 'string' || !raw.trim()) return;
-    const norm = normalizeSkillRef(raw);
-    if (norm.skillId && !seen.has(norm.skillId)) { seen.add(norm.skillId); refs.push(raw.trim()); }
+    const trimmed = raw.trim(), norm = normalizeSkillRef(trimmed);
+    if (!norm.skillId) return;
+    if (!seen.has(norm.skillId)) { seen.set(norm.skillId, refs.length); refs.push(trimmed); }
+    else if (norm.expectedSha && !normalizeSkillRef(refs[seen.get(norm.skillId)]).expectedSha) refs[seen.get(norm.skillId)] = trimmed;
   };
   for (const nodeId of lease?.activeNodeIds || []) {
     const node = spec?.nodes?.[nodeId];

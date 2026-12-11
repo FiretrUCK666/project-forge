@@ -277,38 +277,64 @@ describe('Wave 9.1 Fixes + Wave 9.2 Skill Delivery, Per-Run Templates & Prefligh
       assert.equal(probeSingle.json.ok, true);
       assert.equal(probeSingle.json.drifted, false);
 
-      // 2. Bulk parent directory import (real v7 kit/skills with all 8 skills if present)
-      assert.equal(fs.existsSync(V7_KIT_SKILLS), true, 'Expected v7 kit/skills directory in parent checkout');
+      // 2. Self-contained bulk parent directory import (3 realistic skills with SKILL.md + scripts/*.mjs)
+      const bulkSkillsDir = path.join(makeTempDir('pf-w9-bulk-'), 'skills');
+      for (const sk of ['bulk-alpha', 'bulk-beta', 'bulk-gamma']) {
+        const sdir = path.join(bulkSkillsDir, sk);
+        fs.mkdirSync(path.join(sdir, 'scripts'), { recursive: true });
+        fs.writeFileSync(path.join(sdir, 'scripts', 'run.mjs'), 'console.log("ok");\n', 'utf8');
+        fs.writeFileSync(path.join(sdir, 'SKILL.md'), `---\nname: ${sk}\ndescription: Bulk ${sk}\nmetadata:\n  script: node scripts/run.mjs\n---\n# ${sk}\n`, 'utf8');
+      }
       const draftBulk = await rawHttpRequest({
         port: wb.port, method: 'POST', path: '/api/assets/import', headers: wb.auth,
-        body: { kind: 'skill', path: V7_KIT_SKILLS, workspaceId: ws.workspaceId },
+        body: { kind: 'skill', path: bulkSkillsDir, workspaceId: ws.workspaceId },
       });
       assert.equal(draftBulk.status, 200);
       assert.equal(draftBulk.json.mode, 'draft');
-      assert.equal(draftBulk.json.count, 8);
+      assert.equal(draftBulk.json.count, 3);
       const hum2 = issueAuthority(store, { kind: 'policy_edit', workspaceId: ws.workspaceId, issuedBy: 'human-cli', ttlMs: 60_000 });
       const appBulk = await rawHttpRequest({
         port: wb.port, method: 'POST', path: `/api/proposals/${draftBulk.json.proposal.proposalId}/approve`,
         headers: wb.auth, body: { authorityToken: hum2.rawToken, workspaceId: ws.workspaceId },
       });
       assert.equal(appBulk.status, 200);
-      assert.equal(appBulk.json.createdAssets.length, 8);
+      assert.equal(appBulk.json.createdAssets.length, 3);
 
-      // Re-import directly -> strictly idempotent (still 8 kit skills + 1 single = 9 total, same assetIds!)
+      // Re-import directly -> strictly idempotent (still 3 bulk + 1 single = 4 total, same assetIds!)
       const hum3 = issueAuthority(store, { kind: 'policy_edit', workspaceId: ws.workspaceId, issuedBy: 'human-cli', ttlMs: 60_000 });
       const directBulk = await rawHttpRequest({
         port: wb.port, method: 'POST', path: '/api/assets/import', headers: wb.auth,
-        body: { direct: true, authorityToken: hum3.rawToken, kind: 'skill', path: V7_KIT_SKILLS, workspaceId: ws.workspaceId, copyToPfHome: true },
+        body: { direct: true, authorityToken: hum3.rawToken, kind: 'skill', path: bulkSkillsDir, workspaceId: ws.workspaceId, copyToPfHome: true },
       });
       assert.equal(directBulk.status, 200);
-      assert.equal(directBulk.json.count, 8);
+      assert.equal(directBulk.json.count, 3);
       for (const a of directBulk.json.assets) {
         assert.equal(a.metadata.scriptBindings.bindingsValid, true, `Expected valid script binding for ${a.metadata.skillId}`);
         assert.ok(a.metadata.sha256 && a.metadata.sha256.length === 64);
       }
       const allSkills = listExplicitAssets(store, { kind: 'skill', workspaceId: ws.workspaceId });
-      assert.equal(allSkills.length, 9);
-      assert.equal(fs.existsSync(path.join(pfHome, 'skills', 'dev-explore', 'SKILL.md')), true);
+      assert.equal(allSkills.length, 4);
+      assert.equal(fs.existsSync(path.join(pfHome, 'skills', 'bulk-alpha', 'SKILL.md')), true);
+
+      // Also verify relative path import resolves against workspace root and unsafe skillId fails
+      fs.mkdirSync(path.join(repoDir, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, 'docs', 'REL_NOTE.md'), '# Relative Doc\n', 'utf8');
+      const hum4 = issueAuthority(store, { kind: 'policy_edit', workspaceId: ws.workspaceId, issuedBy: 'human-cli', ttlMs: 60_000 });
+      const relDoc = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: '/api/assets/import', headers: wb.auth,
+        body: { direct: true, authorityToken: hum4.rawToken, kind: 'doc', path: 'docs/REL_NOTE.md', workspaceId: ws.workspaceId },
+      });
+      assert.equal(relDoc.status, 200);
+      assert.equal(relDoc.json.asset.target, fs.realpathSync(path.join(repoDir, 'docs', 'REL_NOTE.md')));
+
+      if (fs.existsSync(V7_KIT_SKILLS)) {
+        const probeKit = await rawHttpRequest({
+          port: wb.port, method: 'POST', path: '/api/assets/import', headers: wb.auth,
+          body: { kind: 'skill', path: V7_KIT_SKILLS, workspaceId: ws.workspaceId },
+        });
+        assert.equal(probeKit.status, 200);
+        assert.equal(probeKit.json.count, 8);
+      }
     } finally {
       await wb.srv.stop();
       closeStore(store, { checkpoint: false });
@@ -557,6 +583,37 @@ describe('Wave 9.1 Fixes + Wave 9.2 Skill Delivery, Per-Run Templates & Prefligh
       assert.deepEqual(prePass.json.missingSkills, []);
       assert.deepEqual(prePass.json.missingDocs, []);
       assert.deepEqual(prePass.json.items, []);
+
+      // Security checks: pf_orient cannot downgrade active integrate run to draft-quick, and spoofed pf_run input.activeSkills cannot bypass require_skill
+      const regSec = createCapabilityRegistry();
+      registerGitSandboxCapabilities(regSec);
+      registerVerifyGatesCapabilities(regSec);
+      const mcp = createMcpHandler({ store, pfHome, defaultsDir: DEFAULTS_DIR, registry: regSec });
+      const intOrient = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'sec-int', lane: 'integrate', workflowId: 'integrate-feature', role: 'coordinator', forceNewRun: true });
+      assert.ok(intOrient.result?.structuredContent?.runId);
+      const dwg = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'sec-int', workflowId: 'draft-quick' });
+      assert.equal(dwg.result?.isError, true);
+      assert.ok(JSON.stringify(dwg.result).includes('PF_E_WORKFLOW_DOWNGRADE'));
+      const unk = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'sec-int', workflowId: 'nonexistent-wf-id' });
+      assert.equal(unk.result?.isError, true);
+      assert.ok(JSON.stringify(unk.result).includes('PF_E_WORKFLOW_NOT_FOUND'));
+
+      createRule(store, { workspaceId: att.workspaceId, kind: 'require_skill', scope: 'workspace', target: 'src/**', requirement: 'unloaded-sec-skill', outcome: 'deny', title: 'Need sec skill' });
+      const secDraft = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'sec-skill', lane: 'draft', workflowId: 'draft-quick', role: 'solo', forceNewRun: true });
+      const secRunId = secDraft.result?.structuredContent?.runId;
+      assert.ok(secRunId);
+      await callMcp(mcp, 'pf_run', { runId: secRunId, capabilityId: 'pf.git.snapshot', role: 'solo', input: {} });
+      const spoofRun = await callMcp(mcp, 'pf_run', { runId: secRunId, capabilityId: 'pf.workspace.edit', role: 'solo', input: { activeSkills: ['unloaded-sec-skill'], targetPaths: ['src/a.js'], edits: [{ path: 'src/a.js', content: '// x\n' }] } });
+      assert.equal(spoofRun.result?.isError, true);
+      assert.ok(JSON.stringify(spoofRun.result).includes('PF_E_RULE_DENIED'));
+
+      createRule(store, { workspaceId: att.workspaceId, kind: 'require_check', scope: 'workspace', target: 'src/**', requirement: 'slot:test', outcome: 'deny', title: 'Need slot:test' });
+      const expSlot = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: '/api/explain', headers: wb.auth,
+        body: { workspaceId: att.workspaceId, runId: secRunId, action: 'edit', targetPaths: ['src/a.js'], activeSkills: ['unloaded-sec-skill'], mockPassedChecks: ['slot:test'] },
+      });
+      assert.equal(expSlot.status, 200);
+      assert.equal(expSlot.json.verdict, 'allow');
     } finally {
       await wb.srv.stop();
       closeStore(store, { checkpoint: false });

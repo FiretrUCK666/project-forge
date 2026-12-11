@@ -2,7 +2,7 @@
 // 7-primitive rules CRUD, draft proposals, explicit asset import & probe, audit & why.
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertSafeSlotCmd, compareLex, isPlainObj, isSafeId, makeErr, parseJson, sha256Hex, toPosix } from '../kernel/primitives.mjs';
+import { assertSafeSlotCmd, compareLex, isPlainObj, isSafeId, makeErr, parseJson, readJsonSafe, sha256Hex, toPosix } from '../kernel/primitives.mjs';
 import { appendRunEvent, normalizeRow, verifyRunEventChain, withImmediateTx } from '../kernel/store.mjs';
 import { listRunFacts } from '../kernel/facts.mjs';
 import { listPendingInterrupts } from '../kernel/policy.mjs';
@@ -55,7 +55,9 @@ function buildMdAsset(kind, fileOrContent, targetPath, fallback, opts = {}) {
   const meta = { ...opts.extraMeta, sha256: sha256Hex(buf), bytes: buf.byteLength, frontmatter: fm.frontmatter };
   if (opts.isInline) meta.content = buf.toString('utf8');
   if (kind === 'skill') {
-    const skillId = isSafeId(opts.skillId) ? opts.skillId : (isSafeId(fm.name) ? fm.name : fallback);
+    const rawSkillId = opts.skillId || fm.name || fallback;
+    if (!isSafeId(rawSkillId)) throw makeErr('PF_E_INVALID_SKILL_ID', `Unsafe or empty skillId: ${rawSkillId}`);
+    const skillId = rawSkillId;
     Object.assign(meta, { skillId, name: fm.name, ...(opts.skillMdPath ? { skillMdPath: opts.skillMdPath, companionFiles: listCompanionFiles(path.dirname(opts.skillMdPath)), scriptBindings: checkSkillScriptBindings(path.dirname(opts.skillMdPath), fm) } : {}) });
     return { kind, title: opts.title || fm.title || skillId, description: opts.description || fm.description || '', target: targetPath, metadata: meta };
   }
@@ -63,12 +65,13 @@ function buildMdAsset(kind, fileOrContent, targetPath, fallback, opts = {}) {
   return { kind: 'doc', title: opts.title || fm.title || fallback, description: opts.description || fm.description || '', target: targetPath, metadata: meta };
 }
 
-function resolveImportAssets(body) {
+function resolveImportAssets(body, wsRoot = null) {
   const kind = String(body.kind ?? '').trim(), target = String(body.target ?? body.path ?? body.command ?? '').trim();
   const titleIn = String(body.title ?? '').trim(), descIn = String(body.description ?? '').trim();
   const extraMeta = isPlainObj(body.metadata) ? { ...body.metadata } : {};
+  const resolveTarget = (t) => (!t ? '' : (path.isAbsolute(t) ? t : path.resolve(wsRoot || process.cwd(), t)));
   if ((kind === 'skill' || kind === 'doc' || !kind || kind === 'skills' || kind === 'directory' || kind === 'auto') && target) {
-    const abs = path.resolve(target);
+    const abs = resolveTarget(target);
     if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
       const rootMd = path.join(abs, 'SKILL.md');
       if (kind !== 'doc' && fs.existsSync(rootMd) && fs.statSync(rootMd).isFile()) {
@@ -92,10 +95,10 @@ function resolveImportAssets(body) {
   const metadata = { ...extraMeta };
   let title = titleIn, description = descIn;
   if (kind === 'skill' || kind === 'doc') {
-    const abs = target ? path.resolve(target) : '';
+    const abs = resolveTarget(target);
     if (abs && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       const fb = kind === 'skill' ? path.basename(path.dirname(abs)) : path.basename(abs);
-      return { batch: false, items: [buildMdAsset(kind, fs.readFileSync(abs), target, fb, { title, description, skillId: body.skillId, skillMdPath: kind === 'skill' ? abs : null, extraMeta })], skipped: [] };
+      return { batch: false, items: [buildMdAsset(kind, fs.readFileSync(abs), abs, fb, { title, description, skillId: body.skillId, skillMdPath: kind === 'skill' ? abs : null, extraMeta })], skipped: [] };
     }
     if (typeof body.content === 'string') {
       return { batch: false, items: [buildMdAsset(kind, body.content, target, title || target || 'inline', { title, description, skillId: body.skillId, isInline: true, extraMeta })], skipped: [] };
@@ -138,7 +141,9 @@ function probeAssetOnDisk(asset) {
   }
   if (asset.kind === 'script') {
     if (asset.metadata?.packageJsonPath && fs.existsSync(asset.metadata.packageJsonPath)) {
-      const cmd = JSON.parse(fs.readFileSync(asset.metadata.packageJsonPath, 'utf8'))?.scripts?.[asset.metadata.scriptName];
+      const pkg = readJsonSafe(asset.metadata.packageJsonPath, null);
+      if (!pkg) return { ok: false, summary: 'package.json 解析失败', checkedAt };
+      const cmd = pkg?.scripts?.[asset.metadata.scriptName];
       return { ok: Boolean(cmd), summary: cmd ? `已绑定 package.json 脚本: ${asset.metadata.scriptName}` : `package.json 缺少脚本: ${asset.metadata.scriptName}`, checkedAt };
     }
     return { ok: Boolean(asset.target), summary: asset.target ? `命令已就绪: ${asset.target}` : '缺少可执行命令', checkedAt };
@@ -189,7 +194,11 @@ export function createStudioApiRouter(ctx) {
       const simFacts = run ? [...listRunFacts(store, run.run_id)] : [];
       for (const d of Array.isArray(body.mockReadDocs) ? body.mockReadDocs : []) if (typeof d === 'string' && d.trim()) simFacts.push({ type: `doc.read:${toPosix(d.trim())}@mock`, subject: toPosix(d.trim()), verdict: 'verified', lane: run?.lane || 'draft', payload: {} });
       const mockChecks = Array.isArray(body.mockPassedChecks) ? body.mockPassedChecks : (Array.isArray(body.mockChecks) ? body.mockChecks : []);
-      for (const c of mockChecks) if (typeof c === 'string' && c.trim()) simFacts.push({ type: c.trim(), subject: c.trim(), verdict: 'verified', lane: run?.lane || 'draft', payload: { command: c.trim(), check: c.trim() } });
+      for (const c of mockChecks) {
+        if (typeof c !== 'string' || !c.trim()) continue;
+        const tr = c.trim();
+        simFacts.push({ type: tr, subject: tr, verdict: 'verified', lane: run?.lane || 'draft', payload: { command: tr, check: tr, ...(tr.startsWith('slot:') ? { slot: tr.slice(5).trim() } : {}) } });
+      }
       const action = String(body.action || body.actionId || 'edit');
       const targetPaths = body.targetPath ? [String(body.targetPath)] : (Array.isArray(body.targetPaths) ? body.targetPaths.map(String).filter(Boolean) : []);
       const activeSkills = Array.isArray(body.activeSkills) ? body.activeSkills.map(String).filter(Boolean) : (typeof body.activeSkills === 'string' ? body.activeSkills.split(',').map((s) => s.trim()).filter(Boolean) : []);
@@ -291,18 +300,23 @@ export function createStudioApiRouter(ctx) {
     }
     if (method === 'POST' && pathname === '/api/assets/import') {
       try {
-        const resolved = resolveImportAssets(body);
+        const workspaceId = body.workspaceId ?? null;
+        const wsRoot = workspaceId ? normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(workspaceId))?.root_realpath || null : null;
+        const resolved = resolveImportAssets(body, wsRoot);
         if (resolved.items.length === 0) return sendJson(res, 400, { error: 'NO_ASSETS_FOUND', message: 'No skills or docs found in target directory' });
         const scope = body.scope || 'workspace';
-        const workspaceId = body.workspaceId ?? null;
         if (body.direct === true) {
           const proof = await verifyHumanAuthProof(body, { action: 'asset_import', targetId: resolved.batch ? String(body.path || body.target || 'batch') : resolved.items[0].title });
           if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
           const saved = [];
+          const skillsRoot = path.resolve(pfHome, 'skills');
           for (const item of resolved.items) {
             const asset = registerExplicitAsset(store, { ...item, scope, workspaceId });
             if (item.kind === 'skill' && (body.copyToPfHome === true || scope === 'global') && item.metadata?.skillMdPath && fs.existsSync(item.metadata.skillMdPath)) {
-              const destDir = path.join(pfHome, 'skills', item.metadata.skillId || asset.title);
+              const sid = item.metadata.skillId;
+              if (!isSafeId(sid)) throw makeErr('PF_E_INVALID_SKILL_ID', `Unsafe skillId: ${sid}`);
+              const destDir = path.resolve(skillsRoot, sid);
+              if (!destDir.startsWith(skillsRoot + path.sep)) throw makeErr('PF_E_PATH_TRAVERSAL', 'Destination escapes PF_HOME/skills');
               fs.mkdirSync(destDir, { recursive: true });
               fs.copyFileSync(item.metadata.skillMdPath, path.join(destDir, 'SKILL.md'));
             }

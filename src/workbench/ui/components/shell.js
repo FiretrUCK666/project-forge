@@ -1,4 +1,4 @@
-// 3-Bucket Grouped Sidebar, Topbar (Workspace/Run/Protection/SSE/Theme/Lang), and Global Urgent Banner.
+// Clean 3-workspace sidebar (#run, #builder, #templates), compact single-line topbar, urgent banner.
 
 import { clearAndAppend, h, icon } from '../core/dom.js';
 import { humanizeRunTitle } from '../core/display.js';
@@ -19,6 +19,9 @@ export function renderSidebar(state, actions) {
   const lang = state.lang;
   const pendingCount = (state.snapshot?.interrupts || []).length;
   const draftCount = (state.proposals || []).filter((p) => !p.status || p.status === 'draft' || p.status === 'pending').length;
+  const inboxCount = pendingCount + draftCount;
+  const rulesCount = (state.rules || []).filter((r) => r.enabled !== false).length;
+  const tplCount = (state.templates || state.snapshot?.workflows || []).length;
 
   const navBtn = (id, labelKey, iconName, badge = 0, tone = 'bad') => h('button', {
     class: state.view === id ? 'nav-item active' : 'nav-item',
@@ -34,21 +37,15 @@ export function renderSidebar(state, actions) {
       h('div', null, h('div', { class: 'brand-title' }, 'project-forge'), h('div', { class: 'brand-sub' }, tr(lang, 'brandSub')))
     ),
     h('div', { class: 'nav-group' },
-      h('div', { class: 'nav-group-label' }, tr(lang, 'grpNow')),
-      navBtn('focus', 'navFocus', 'focus'),
-      navBtn('approvals', 'navApprovals', 'approvals', pendingCount, 'bad')
+      h('div', { class: 'nav-group-label' }, tr(lang, 'grpWork')),
+      navBtn('run', 'navRun', 'run', inboxCount, pendingCount > 0 ? 'bad' : 'warn'),
+      navBtn('builder', 'navBuilder', 'builder', rulesCount, 'accent'),
+      navBtn('templates', 'navTemplates', 'templates', tplCount, 'accent')
     ),
-    h('div', { class: 'nav-group' },
-      h('div', { class: 'nav-group-label' }, tr(lang, 'grpManage')),
-      navBtn('pipeline', 'navPipeline', 'pipeline'),
-      navBtn('studio', 'navStudio', 'studio', draftCount, 'warn')
-    ),
-    h('div', { class: 'nav-group' },
-      h('div', { class: 'nav-group-label' }, tr(lang, 'grpCheck')),
-      navBtn('dryrun', 'navDryrun', 'dryrun'),
-      navBtn('audit', 'navAudit', 'audit')
-    ),
-    h('div', { class: 'sidebar-foot' }, tr(lang, 'footerNote'))
+    h('div', { class: 'sidebar-foot' },
+      h('div', null, tr(lang, 'footerNote')),
+      h('div', { class: 'tech-id', style: { marginTop: '4px' } }, 'pf attach · pf ui')
+    )
   );
 }
 
@@ -64,7 +61,7 @@ export function renderTopbar(state, actions) {
 
   const wsSelect = h('select', { 'aria-label': tr(lang, 'allWorkspaces'), value: wsId, onChange: (e) => actions.selectWorkspace(e.target.value) },
     workspaces.length === 0
-      ? h('option', { value: '' }, lang === 'zh' ? '尚未绑定项目文件夹' : 'No workspace yet')
+      ? h('option', { value: '' }, lang === 'zh' ? '尚未绑定项目（运行 pf attach）' : 'No workspace yet (run pf attach)')
       : workspaces.map((w) => h('option', { value: w.workspace_id, selected: w.workspace_id === wsId }, w.name || w.root_realpath || w.workspace_id))
   );
 
@@ -103,10 +100,10 @@ export function renderUrgentBanner(state, actions) {
   const drafts = (state.proposals || []).filter((p) => !p.status || p.status === 'draft' || p.status === 'pending').length;
   if (pending === 0 && drafts === 0) return clearAndAppend(slot);
   const parts = [];
-  if (pending > 0) parts.push(lang === 'zh' ? `${pending} 条任务暂停等你拍板` : `${pending} pending approval(s)`);
-  if (drafts > 0) parts.push(lang === 'zh' ? `${drafts} 条草拟提案待你确认` : `${drafts} draft proposal(s)`);
+  if (pending > 0) parts.push(lang === 'zh' ? `${pending} 项暂停等你拍板` : `${pending} approval(s)`);
+  if (drafts > 0) parts.push(lang === 'zh' ? `${drafts} 条提案待确认` : `${drafts} draft(s)`);
   clearAndAppend(slot, h('div', { class: 'urgent-bar' },
     h('span', null, `${tr(lang, 'urgentPending')}${parts.join(lang === 'zh' ? '，' : ' · ')}`),
-    h('button', { class: 'btn btn-sm btn-primary', onClick: () => actions.navigate(pending > 0 ? 'approvals' : 'studio') }, tr(lang, 'urgentAction'))
+    h('button', { class: 'btn btn-sm btn-primary', onClick: () => actions.navigate('run') }, tr(lang, 'urgentAction'))
   ));
 }

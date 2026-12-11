@@ -77,14 +77,14 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
 
 ## Wave 8.2 — 3-Workspace Workbench UI/UX Overhaul (Phase B)
 
-- [ ] **W8-T8: Rebuild Workbench UI into 3 clean workspaces (`#run`, `#builder`, `#templates`)**
+- [x] **W8-T8: Rebuild Workbench UI into 3 clean workspaces (`#run`, `#builder`, `#templates`)**
   - **Targets**: `src/workbench/ui/{index.html,app.js}`, `src/workbench/ui/components/{shell,drawer}.js`, `src/workbench/ui/core/{api,display,dom,i18n}.js`, `src/workbench/ui/styles/{tokens,app}.css`, `src/workbench/ui/views/`.
   - **Invariants**:
     - Single-line topbar + 3 workspaces: `#run` (Focus + Inline Approvals + collapsible trace), `#builder` (4-block Block Pipeline Editor: `准备/读文档`, `改代码`, `跑检查`, `人工把关` with add/reorder/delete/per-step Inspector + live 7-primitive Rule CRUD + embedded Dry-Run drawer), `#templates` (Template Library, Check Slot Mapper, Explicit Assets, `.project-forge.json` Export/Import, MCP copy modal, History/Audit Ledger).
     - Preserves `style.css` and `app.js` exports (`foldCompletedTurn`, `formatTraceLine`, `shouldPierceCollapse`), contains zero `'visual'` substring across `server.mjs`/`auth-hardware.mjs`/`ui/{index.html,app.js,style.css,manifest.json}`, zero regex, zero emoji, zero `innerHTML`, zero npm build dependencies, total `workbench` LOC `<= 4,500L`.
   - **Verify**: `node eval/audit-v8.mjs` + updated Workbench E2E API/UI contract tests pass.
 
-- [ ] **W8-T9: Fix all 12 audited UI/UX bugs**
+- [x] **W8-T9: Fix all 12 audited UI/UX bugs**
   - **Checklist**:
     1. `matchMedia` dark-mode initialization & synced theme button label.
     2. SSE focus-preserving DOM updates + state-backed form drafts (never wiping typed codes/challenges).
@@ -95,7 +95,7 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
     7. Real drawer step fields (`dependsOn`, `requiredFacts`, `emits`, `maxRetries`, `rejectTo`) + `hashChainValid` indicator + clickable `/api/why` history.
   - **Verify**: E2E tests assert every fixed UI contract and API status.
 
-- [ ] **W8-T10: Live Browser Visual & Interactive Verification**
+- [x] **W8-T10: Live Browser Visual & Interactive Verification**
   - **Verify**: Spin up real Broker + Workbench demo server, verify via browser subagent in both light and dark modes across `#run`, `#builder` (add/reorder step, run Dry-Run, save template), and `#templates` (bind check slot, inspect audit), with `0` console JS errors.
 
 ---

@@ -1,8 +1,9 @@
-// Auth bootstrap (#token= strip -> /api/auth/exchange), Bearer API client, SSE reader, WebAuthn & Blob helpers.
+// Auth bootstrap (#token= strip -> /api/auth/exchange + unlockCode), Bearer API client, SSE reader & WebAuthn helpers.
 
 import { h } from './dom.js';
 
 export const TOKEN_STORAGE_KEY = 'pf_session_token';
+export const UNLOCK_STORAGE_KEY = 'pf_unlock_code';
 
 function bufToB64Url(buf) {
   let bin = '';
@@ -23,7 +24,7 @@ export async function bootstrapAuthFromHash(state) {
   const hash = window.location.hash || '';
   if (!hash.startsWith('#token=')) return;
   const rawToken = decodeURIComponent(hash.slice('#token='.length));
-  window.history.replaceState(null, '', window.location.pathname + window.location.search + '#focus');
+  window.history.replaceState(null, '', window.location.pathname + window.location.search + '#run');
   if (!rawToken) return;
   const res = await fetch('/api/auth/exchange', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -34,6 +35,10 @@ export async function bootstrapAuthFromHash(state) {
     if (data.sessionToken) {
       state.token = data.sessionToken;
       sessionStorage.setItem(TOKEN_STORAGE_KEY, state.token);
+      if (data.unlockCode) {
+        state.unlockCode = data.unlockCode;
+        sessionStorage.setItem(UNLOCK_STORAGE_KEY, data.unlockCode);
+      }
       state.statusError = '';
     }
   } else {
@@ -55,13 +60,26 @@ export async function apiFetch(state, urlPath, opts = {}, onUnauthorized = null)
     try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
     if (res.status === 401) {
       state.token = '';
+      state.unlockCode = '';
       sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      sessionStorage.removeItem(UNLOCK_STORAGE_KEY);
       if (onUnauthorized) onUnauthorized();
     }
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
     return { ok: false, status: 0, data: { error: 'NETWORK_ERROR', message: err.message } };
   }
+}
+
+export async function unlockHumanAuth(state, api) {
+  if (!state.unlockCode) return { ok: false, error: state.lang === 'zh' ? '当前会话未持有本地确认密钥，请用 pf ui 重新打开或使用硬件密钥。' : 'No local unlock code; reopen via pf ui or use hardware key.' };
+  const res = await api('/api/auth/unlock', {
+    method: 'POST',
+    body: { unlockCode: state.unlockCode, workspaceId: state.selectedWorkspaceId || undefined },
+  });
+  return res.ok && res.data?.authorityToken
+    ? { ok: true, authorityToken: res.data.authorityToken }
+    : { ok: false, error: res.data?.message || res.data?.error || 'Unlock failed' };
 }
 
 export function startSseLoop(state, { onEvent, onStatusChange }) {
@@ -88,7 +106,7 @@ export function startSseLoop(state, { onEvent, onStatusChange }) {
           if (block.includes('event: ') && !block.includes('event: connected') && onEvent) onEvent(block);
         }
       }
-    } catch { /* reconnect below */ }
+    } catch {}
     state.sseConnected = false;
     if (onStatusChange) onStatusChange(false);
     if (!stopped && state.token) {
@@ -105,6 +123,8 @@ export async function registerWebAuthnKey(state, api) {
   if (!window.PublicKeyCredential || !navigator.credentials) {
     return { ok: false, error: state.lang === 'zh' ? '当前浏览器不支持 WebAuthn 硬件密钥。' : 'WebAuthn unavailable.' };
   }
+  const unlock = await unlockHumanAuth(state, api);
+  if (!unlock.ok) return unlock;
   const optRes = await api('/api/auth/webauthn/register/options', { method: 'POST', body: { purpose: 'register' } });
   if (!optRes.ok) return { ok: false, error: optRes.data.message || optRes.data.error || 'Failed to get options' };
   const { challengeId, options } = optRes.data;
@@ -115,7 +135,8 @@ export async function registerWebAuthnKey(state, api) {
     const regRes = await api('/api/auth/webauthn/register', {
       method: 'POST',
       body: {
-        challengeId, credentialId: cred.id, publicKeyBase64: bufToB64Url(cred.response.getPublicKey()),
+        authorityToken: unlock.authorityToken, challengeId, credentialId: cred.id,
+        publicKeyBase64: bufToB64Url(cred.response.getPublicKey()),
         alg: cred.response.getPublicKeyAlgorithm(), clientDataJSONB64: bufToB64Url(cred.response.clientDataJSON),
       },
     });

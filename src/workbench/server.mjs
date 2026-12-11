@@ -220,7 +220,13 @@ function buildFocusProjection(store, defaultsDir, pfHome, run) {
     const emits = Array.isArray(node?.emits) ? node.emits : [];
     const done = emits.length > 0 && emits.every((e) => verifiedTypes.has(e));
     const failed = facts.some((f) => f.subject === nodeId && f.verdict === 'failed');
-    return { nodeId, capabilityId: node?.capabilityId || '', role: node?.role || 'solo', rejectTo: node?.rejectTo || null, status: done ? 'done' : failed ? 'failed' : 'pending' };
+    return {
+      nodeId, capabilityId: node?.capabilityId || '', role: node?.role || 'solo', rejectTo: node?.rejectTo || null,
+      dependsOn: Array.isArray(node?.dependsOn) ? node.dependsOn : [],
+      requiredFacts: Array.isArray(node?.requiredFacts) ? node.requiredFacts : [],
+      emits, maxRetries: node?.maxRetries ?? null, sandboxMode: node?.sandboxMode || 'read-only',
+      status: done ? 'done' : failed ? 'failed' : 'pending',
+    };
   });
   const slots = facts.flatMap((f) => (Array.isArray(f.artifacts) ? f.artifacts : []).filter((a) => isPlainObj(a) && a.slot === 'workbenchTab' && typeof a.blobSha256 === 'string').map((a) => ({ title: a.title || f.subject, blobSha256: a.blobSha256, workspaceId: run.workspace_id })));
   return {

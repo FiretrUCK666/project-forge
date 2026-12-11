@@ -149,6 +149,10 @@ label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; 
 .step-chip.done { border-color: var(--good); background: var(--good-bg); }
 .step-chip.failed { border-color: var(--bad); background: var(--bad-bg); }
 .step-chip.active { border-color: var(--accent); background: var(--accent-soft); }
+.block-card { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface2); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.block-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.empty-box { border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); padding: 18px; text-align: center; color: var(--muted); background: var(--surface2); }
+.pill-accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 
 /* 4-Column Bezier SVG Causal Graph */
 .causal-wrap { position: relative; overflow-x: auto; padding: 6px 2px 12px; }

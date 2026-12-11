@@ -11,7 +11,6 @@ export async function createFullWorktree({
   const resolvedRoot = safeRealpath(repoRoot);
   const resolvedSlot = path.resolve(slotDir);
   fs.mkdirSync(path.dirname(resolvedSlot), { recursive: true });
-
   const useSparse = Array.isArray(sparsePaths) && sparsePaths.length > 0;
   if (useSparse) {
     const addRes = await runGit(resolvedRoot, [
@@ -25,17 +24,14 @@ export async function createFullWorktree({
     if (addRes.exitCode !== 0) {
       throw new Error(`git worktree add failed: ${addRes.stderr.trim() || addRes.stdout.trim()}`);
     }
-
     const initRes = await runGit(resolvedSlot, ['sparse-checkout', 'init', '--cone']);
     if (initRes.exitCode !== 0) {
       throw new Error(`git sparse-checkout init failed: ${initRes.stderr.trim()}`);
     }
-
     const setRes = await runGit(resolvedSlot, ['sparse-checkout', 'set', '--', ...sparsePaths]);
     if (setRes.exitCode !== 0) {
       throw new Error(`git sparse-checkout set failed: ${setRes.stderr.trim()}`);
     }
-
     const coRes = await runGit(resolvedSlot, ['checkout', '--detach', commitOid]);
     if (coRes.exitCode !== 0) {
       throw new Error(`git checkout failed: ${coRes.stderr.trim()}`);
@@ -52,10 +48,8 @@ export async function createFullWorktree({
       throw new Error(`git worktree add failed: ${addRes.stderr.trim() || addRes.stdout.trim()}`);
     }
   }
-
   const headRes = await runGit(resolvedSlot, ['rev-parse', 'HEAD']);
   const resolvedOid = headRes.exitCode === 0 ? (splitLines(headRes.stdout)[0] ?? commitOid) : commitOid;
-
   return {
     worktreePath: safeRealpath(resolvedSlot),
     commitOid: resolvedOid,
@@ -71,7 +65,6 @@ function unlinkSymlinksAndJunctions(dirPath, unlinkedLinks) {
   } catch {
     return;
   }
-
   for (const name of entries) {
     const full = path.join(dirPath, name);
     let stat;
@@ -80,14 +73,12 @@ function unlinkSymlinksAndJunctions(dirPath, unlinkedLinks) {
     } catch {
       continue;
     }
-
     if (stat.isSymbolicLink()) {
       // Unlink symlinks and Windows NTFS junctions before removal so targets are never deleted.
       fs.unlinkSync(full);
       unlinkedLinks.push(full);
       continue;
     }
-
     if (stat.isDirectory()) {
       unlinkSymlinksAndJunctions(full, unlinkedLinks);
     }
@@ -100,7 +91,6 @@ export async function removeWorktreeSafely({
   activeLeasesLookup,
 }) {
   const resolvedWorktree = path.resolve(worktreePath);
-
   if (typeof activeLeasesLookup === 'function') {
     const active = await activeLeasesLookup(resolvedWorktree);
     if (active) {
@@ -109,25 +99,20 @@ export async function removeWorktreeSafely({
       throw err;
     }
   }
-
   const unlinkedLinks = [];
   if (fs.existsSync(resolvedWorktree)) {
     unlinkSymlinksAndJunctions(resolvedWorktree, unlinkedLinks);
   }
-
   const resolvedRoot = repoRoot ? safeRealpath(repoRoot) : null;
   if (resolvedRoot) {
     await runGit(resolvedRoot, ['worktree', 'remove', '--force', resolvedWorktree]);
   }
-
   if (fs.existsSync(resolvedWorktree)) {
     fs.rmSync(resolvedWorktree, { recursive: true, force: true });
   }
-
   if (resolvedRoot) {
     await runGit(resolvedRoot, ['worktree', 'prune']);
   }
-
   return {
     removed: !fs.existsSync(resolvedWorktree),
     worktreePath: resolvedWorktree,

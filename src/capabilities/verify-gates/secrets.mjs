@@ -82,11 +82,9 @@ export function scanSecrets(files) {
   if (!Array.isArray(files)) {
     return { ok: true, findings };
   }
-
   for (const entry of files) {
     const filePath = typeof entry === 'string' ? entry : entry?.path;
     if (typeof filePath !== 'string' || filePath.length === 0) continue;
-
     // Zero-byte filename block: never read or inspect bodies of forbidden secret files.
     if (isForbiddenSecretFilename(filePath)) {
       findings.push({
@@ -95,10 +93,8 @@ export function scanSecrets(files) {
       });
       continue;
     }
-
     const content = typeof entry === 'object' && entry !== null ? entry.content : undefined;
     if (content === undefined || content === null) continue;
-
     if (Buffer.isBuffer(content) || typeof content === 'string') {
       for (const prefix of SECRET_PREFIXES) {
         if (hasSecretPrefixToken(content, prefix)) {
@@ -107,7 +103,6 @@ export function scanSecrets(files) {
       }
     }
   }
-
   return {
     ok: findings.length === 0,
     findings,
@@ -119,11 +114,9 @@ export function scanFilesFromDisk(rootDir, relPaths, opts = {}) {
     ? opts.maxBytes
     : MAX_SECRET_SCAN_BYTES;
   const items = [];
-
   if (!Array.isArray(relPaths) || relPaths.length === 0) {
     return { ok: true, findings: [] };
   }
-
   const resolvedRoot = path.resolve(rootDir);
   let realRoot;
   try {
@@ -131,25 +124,21 @@ export function scanFilesFromDisk(rootDir, relPaths, opts = {}) {
   } catch {
     realRoot = resolvedRoot;
   }
-
   for (const rawRel of relPaths) {
     if (typeof rawRel !== 'string' || rawRel.length === 0) continue;
     if (rawRel.includes('\0')) {
       throw makeError('PF_E_PATH_TRAVERSAL', 'Null byte in path is forbidden');
     }
-
     const fullPath = path.resolve(realRoot, rawRel);
     if (!isPathContained(realRoot, fullPath)) {
       throw makeError('PF_E_PATH_TRAVERSAL', `Path escapes workspace root: ${rawRel}`);
     }
-
     let stat = null;
     try {
       stat = fs.lstatSync(fullPath);
     } catch {
       stat = null;
     }
-
     if (stat) {
       let canonicalTarget = null;
       try {
@@ -167,17 +156,13 @@ export function scanFilesFromDisk(rootDir, relPaths, opts = {}) {
         throw makeError('PF_E_PATH_TRAVERSAL', `Canonical path escapes workspace root: ${rawRel}`);
       }
     }
-
     const relPath = normalizePosixPath(path.relative(realRoot, fullPath));
-
     // Block forbidden filenames before reading file bodies so private keys/.env contents are never read.
     if (isForbiddenSecretFilename(relPath)) {
       items.push({ path: relPath });
       continue;
     }
-
     if (!stat || !stat.isFile()) continue;
-
     let content;
     try {
       if (stat.size <= maxBytes) {
@@ -195,9 +180,7 @@ export function scanFilesFromDisk(rootDir, relPaths, opts = {}) {
     } catch {
       continue;
     }
-
     items.push({ path: relPath, content });
   }
-
   return scanSecrets(items);
 }

@@ -1,12 +1,10 @@
 // Strict two-phase review gate: Phase A prerequisite -> Phase B1 (review_behavior, diff locked)
 // -> Phase B2 (review_structure, diff unlocked, R2+ git range-diff +-3 line scope lock,
 // [minor]/[nit] & 0-mustFix guard, and /interrogate rerun-or-drop). Zero regex.
-
 import { isPlainObject, toPosix } from '../../kernel/primitives.mjs';
 import { runExecBounded } from '../git-sandbox/index.mjs';
 import { isFactSatisfyingInvariant, listRunFacts } from '../../kernel/facts.mjs';
 import { fenceUntrustedAdvisoryText } from './untrusted-scan.mjs';
-
 const MINOR_SEVERITIES = new Set(['minor', 'nit', 'info', 'style', 'advisory', 'suggestion']);
 const DEFAULT_PHASE_A_TYPES = Object.freeze(['pf.verify.untrusted_scan_ok', 'pf.verify.code_ok']);
 
@@ -128,7 +126,6 @@ export function parseRangeDiffScope(rangeDiffText, margin = 3) {
   const scope = new Map();
   const lines = String(rangeDiffText ?? '').split('\n');
   let currentFile = null;
-
   for (let i = 0; i < lines.length; i += 1) {
     let line = lines[i];
     if (line.endsWith('\r')) line = line.slice(0, -1);
@@ -194,7 +191,6 @@ export async function buildPhaseB2Context({
     err.code = gate.code;
     throw err;
   }
-
   const effectiveRound = Math.max(1, Number(round) || (prevReviewHeadSha ? 2 : 1));
   let rangeDiffText = '';
   let rangeDiffScope = null;
@@ -217,7 +213,6 @@ export async function buildPhaseB2Context({
       }
     }
   }
-
   return {
     phase: 'review_structure',
     runId: runState?.runId ?? runState?.run_id ?? null,
@@ -265,24 +260,20 @@ export function validateReviewVerdict({
   const all = Array.isArray(findings) ? findings : [];
   const mustFix = [];
   const nonBlocking = [];
-
   for (const f of all) {
     if (!isPlainObject(f)) continue;
     if (isNonBlockingFinding(f)) nonBlocking.push(f);
     else mustFix.push(f);
   }
-
   const normalizedVerdict = verdict === 'approved' ? 'approved' : 'changes';
   if (verdict !== 'approved' && verdict !== 'changes') {
     errors.push(`Unsupported review verdict: ${String(verdict)}`);
     codes.push('PF_E_INVALID_REVIEW_VERDICT');
   }
-
   if (normalizedVerdict === 'changes' && mustFix.length === 0) {
     errors.push('EMPTY_CHANGES_VERDICT: changes verdict requires at least one blocking Must Fix finding (minor/nit cannot block)');
     codes.push('PF_E_EMPTY_CHANGES_VERDICT');
   }
-
   if (round >= 2 && rangeDiffScope) {
     for (const f of mustFix) {
       const scopeCheck = checkFindingInRangeDiffScope(f, rangeDiffScope);
@@ -292,7 +283,6 @@ export function validateReviewVerdict({
       }
     }
   }
-
   return {
     ok: errors.length === 0,
     phase,
@@ -325,14 +315,12 @@ export async function interrogateFindings({
   const verifiedMustFix = [];
   const dropped = [];
   const nonBlocking = [];
-
   for (const finding of Array.isArray(findings) ? findings : []) {
     if (!isPlainObject(finding)) continue;
     if (isNonBlockingFinding(finding)) {
       nonBlocking.push(finding);
       continue;
     }
-
     const cmd = normalizeReproCommand(finding);
     if (!cmd) {
       if (finding.executable === true && policy.requireReproForCode !== false) {
@@ -342,11 +330,9 @@ export async function interrogateFindings({
       }
       continue;
     }
-
     const execRes = typeof sandboxExec === 'function'
       ? await sandboxExec({ command: cmd.command, args: cmd.args, cwd: worktreePath, timeoutMs })
       : await runExecBounded({ command: cmd.command, args: cmd.args, cwd: worktreePath, timeoutMs });
-
     const exitCode = typeof execRes?.exitCode === 'number' ? execRes.exitCode : -1;
     const errCode = execRes?.errorCode;
     if (execRes?.timedOut || execRes?.spawnError || errCode === 'ENOENT' || errCode === 'PF_E_SPAWN_ERROR' || errCode === 'PF_E_SPAWN_FAILED' || errCode === 'PF_E_EXEC_TIMEOUT' || exitCode === -1) {
@@ -357,7 +343,6 @@ export async function interrogateFindings({
       dropped.push({ ...finding, dropReason: 'failed_to_reproduce', reproExitCode: 0 });
       continue;
     }
-
     if (typeof finding.expectedFailurePattern === 'string' && finding.expectedFailurePattern.length > 0) {
       const combined = `${execRes?.stdout ?? ''}\n${execRes?.stderr ?? ''}`;
       if (!combined.includes(finding.expectedFailurePattern)) {
@@ -365,10 +350,8 @@ export async function interrogateFindings({
         continue;
       }
     }
-
     verifiedMustFix.push({ ...finding, reproExitCode: exitCode, reproVerified: true });
   }
-
   return { verifiedMustFix, dropped, nonBlocking };
 }
 

@@ -24,7 +24,6 @@ function splitOwnerRepo(rawPath) {
 export function parseRemoteUrl(rawUrl) {
   const input = String(rawUrl ?? '').trim();
   if (!input) return null;
-
   if (input.includes('://')) {
     try {
       const u = new URL(input);
@@ -35,7 +34,6 @@ export function parseRemoteUrl(rawUrl) {
       return null;
     }
   }
-
   const colon = input.indexOf(':');
   if (colon > 0 && !input.startsWith('/') && !(colon === 1 && input.length > 2)) {
     const hostPart = input.slice(0, colon);
@@ -67,41 +65,35 @@ export async function selectForgeDriver(opts = {}) {
   if (!parsed || !parsed.owner || !parsed.repo) {
     return createLocalForgeDriver({ localTaskStore: opts.localTaskStore, mode: 'git-only' });
   }
-
   let effectiveHost = parsed.host;
   if (parsed.isSsh) {
     const resolved = await resolveSshHost(parsed.host, { execFn });
     if (resolved.hostname) effectiveHost = resolved.hostname;
   }
-
   const hostsMap = opts.hostsMap ?? loadHostsConfig(opts.pfHome);
   const hostInfo = resolveHostDialect(effectiveHost, hostsMap);
   if (!hostInfo) {
     // Unknown host degrades cleanly to git-only without anonymous DNS/HTTP probing.
     return createLocalForgeDriver({ localTaskStore: opts.localTaskStore, mode: 'git-only' });
   }
-
   if (opts.preferCli !== false && hostInfo.cli && (await isCliAvailable(hostInfo.cli, opts.cliAvailability, execFn))) {
     return createCliForgeDriver({
       dialect: hostInfo.dialect, host: hostInfo.host, owner: parsed.owner, repo: parsed.repo,
       cwd: opts.cwd, timeoutMs: opts.timeoutMs, execFn,
     });
   }
-
   if (opts.token || opts.allowAnonymousRest) {
     return createRestForgeDriver({
       dialect: hostInfo.dialect, apiBase: hostInfo.apiBase, host: hostInfo.host, owner: parsed.owner, repo: parsed.repo,
       token: opts.token ?? '', cwd: opts.cwd, timeoutMs: opts.timeoutMs, fetchFn: opts.fetchFn, execFn,
     });
   }
-
   return createLocalForgeDriver({ localTaskStore: opts.localTaskStore, mode: 'git-only' });
 }
 
 export function registerForgeCoreCapabilities(registry, { store = null } = {}) {
   const localTaskStore = store ? createSqliteTaskStore(store) : createMemoryTaskStore();
   const localDriver = createLocalForgeDriver({ localTaskStore, mode: 'git-only' });
-
   registry.registerCapability({
     id: 'pf.forge.identity',
     effect: 'read',
@@ -149,6 +141,5 @@ export function registerForgeCoreCapabilities(registry, { store = null } = {}) {
       }),
     }),
   });
-
   return { localTaskStore, localDriver };
 }

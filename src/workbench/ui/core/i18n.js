@@ -18,16 +18,60 @@ export const RULE_PRESETS = [
 ];
 
 export const CAPABILITY_OPTIONS = [
-  { type: 'snapshot', capabilityId: 'pf.git.snapshot', role: 'coordinator', sandboxMode: 'read-only', emits: ['pf.integrate.oriented'], zh: '核对快照', en: 'Git Snapshot', defaultTitleZh: '核对现状与分工', defaultTitleEn: 'Orient & Snapshot' },
+  { type: 'snapshot', capabilityId: 'pf.git.snapshot', role: 'coordinator', sandboxMode: 'read-only', emits: ['pf.integrate.oriented'], zh: '核对快照', en: 'Git Snapshot', defaultTitleZh: '核对项目现状与分工', defaultTitleEn: 'Orient & Snapshot' },
   { type: 'edit', capabilityId: 'pf.workspace.edit', role: 'implementer', sandboxMode: 'sandbox-write', emits: ['pf.impl.edited'], zh: '受控改码', en: 'Controlled Edit', defaultTitleZh: '受控修改代码', defaultTitleEn: 'Controlled Edit' },
   { type: 'hygiene', capabilityId: 'pf.verify.hygiene_and_secrets', role: 'implementer', sandboxMode: 'read-only', emits: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], zh: '密钥扫描', en: 'Secret & Hygiene Scan', defaultTitleZh: '密钥与目录卫士', defaultTitleEn: 'Hygiene & Secret Gate' },
   { type: 'verify', capabilityId: 'pf.verify.run', role: 'implementer', sandboxMode: 'read-only', emits: ['pf.verify.code_ok'], zh: '检查槽位', en: 'Check Slot', defaultTitleZh: '运行验证', defaultTitleEn: 'Run Check Slot', defaultSlot: 'slot:test' },
   { type: 'review', capabilityId: 'pf.review.gate', role: 'reviewer', sandboxMode: 'read-only', emits: ['pf.review.approved'], zh: '审查拍板', en: 'Review & Gate', defaultTitleZh: '独立审查与拍板', defaultTitleEn: 'Review & Gate' },
   { type: 'land', capabilityId: 'pf.git.land', role: 'coordinator', sandboxMode: 'external-oneway', emits: ['pf.integrate.landed'], zh: '安全合入', en: 'Safe Land', defaultTitleZh: '安全合入目标分支', defaultTitleEn: 'Safe Land' },
-  { type: 'draft_floor', capabilityId: 'pf.verify.draft_floor', role: 'solo', sandboxMode: 'read-only', emits: ['pf.draft.floor_ok'], zh: '草稿底线', en: 'Draft Floor', defaultTitleZh: '草稿密钥与误推底线', defaultTitleEn: 'Draft Floor Guard' },
-  { type: 'untrusted', capabilityId: 'pf.verify.untrusted_scan', role: 'reviewer', sandboxMode: 'read-only', emits: ['pf.verify.untrusted_scan_ok'], zh: '供应链扫描', en: 'Untrusted Scan', defaultTitleZh: '外部 PR 安全扫描', defaultTitleEn: 'Untrusted Static Scan' },
-  { type: 'behavior', capabilityId: 'pf.review.behavior', role: 'reviewer', sandboxMode: 'read-only', emits: ['pf.review.behavior'], zh: '行为门审查', en: 'Behavior Review', defaultTitleZh: '行为门审查', defaultTitleEn: 'Behavior Review' },
-  { type: 'structure', capabilityId: 'pf.review.structure', role: 'reviewer', sandboxMode: 'read-only', emits: ['pf.review.structure'], zh: '结构门审查', en: 'Structure Review', defaultTitleZh: '结构门审查', defaultTitleEn: 'Structure Review' },
+];
+const pNode = (title, capabilityId, order, role, sandboxMode, emits, extra = {}) => ({ kind: 'atomic', title, capabilityId, order, role, sandboxMode, emits, ...extra });
+
+export const EXTRA_WORKFLOW_PRESETS = [
+  {
+    id: 'preset:tdd-loop', zh: 'TDD 红绿测试闭环（预设）', en: 'TDD Red-Green Loop (Preset)', lane: 'integrate',
+    spec: {
+      id: 'tdd-red-green', version: '8.0.0', lane: 'integrate',
+      nodes: {
+        orient_tdd: pNode('核对现状与边界', 'pf.git.snapshot', 10, 'coordinator', 'read-only', ['pf.integrate.oriented']),
+        edit_impl: pNode('Red-Green 编码实现', 'pf.workspace.edit', 20, 'implementer', 'sandbox-write', ['pf.impl.edited'], { dependsOn: ['orient_tdd'] }),
+        verify_test: pNode('运行测试槽位', 'pf.verify.run', 30, 'implementer', 'read-only', ['pf.verify.code_ok'], { dependsOn: ['edit_impl'], rejectTo: 'edit_impl', maxRetries: 3, input: { slot: 'slot:test' } }),
+        review_gate: pNode('独立审查把关', 'pf.review.gate', 40, 'reviewer', 'read-only', ['pf.review.approved'], { dependsOn: ['verify_test'], rejectTo: 'edit_impl', maxRetries: 3 }),
+        safe_land: pNode('安全合入主分支', 'pf.git.land', 50, 'coordinator', 'external-oneway', ['pf.integrate.landed'], { dependsOn: ['review_gate'] }),
+      },
+      invariants: [{ id: 'inv_tdd_code', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false }],
+    },
+  },
+  {
+    id: 'preset:high-risk-fault', zh: '高风险故障注入闭环（预设）', en: 'High-Risk Fault Gate (Preset)', lane: 'integrate',
+    spec: {
+      id: 'high-risk-fault-loop', version: '8.0.0', lane: 'integrate',
+      nodes: {
+        orient: pNode('基线核对', 'pf.git.snapshot', 10, 'coordinator', 'read-only', ['pf.integrate.oriented']),
+        edit_code: pNode('受控改码', 'pf.workspace.edit', 20, 'implementer', 'sandbox-write', ['pf.impl.edited'], { dependsOn: ['orient'] }),
+        hygiene: pNode('密钥与整洁扫描', 'pf.verify.hygiene_and_secrets', 30, 'implementer', 'read-only', ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], { dependsOn: ['edit_code'], rejectTo: 'edit_code', maxRetries: 3 }),
+        fault_probe: pNode('故障注入验证', 'pf.verify.fault_inject', 40, 'reviewer', 'read-only', ['pf.verify.fault_inject_ok'], { dependsOn: ['hygiene'], rejectTo: 'edit_code', maxRetries: 2 }),
+        review: pNode('独立审查与拍板', 'pf.review.gate', 50, 'reviewer', 'read-only', ['pf.review.approved'], { dependsOn: ['fault_probe'], rejectTo: 'edit_code', maxRetries: 3 }),
+        land: pNode('安全合入', 'pf.git.land', 60, 'coordinator', 'external-oneway', ['pf.integrate.landed'], { dependsOn: ['review'] }),
+      },
+      invariants: [{ id: 'inv_fault', factType: 'pf.verify.fault_inject_ok', capabilityId: 'pf.verify.fault_inject', waivable: false }],
+    },
+  },
+  {
+    id: 'preset:forge-pr', zh: 'Forge 协同发 PR 流（预设）', en: 'Forge PR Delivery (Preset)', lane: 'integrate',
+    spec: {
+      id: 'forge-pr-delivery', version: '8.0.0', lane: 'integrate',
+      nodes: {
+        orient: pNode('仓库基线快照', 'pf.git.snapshot', 10, 'coordinator', 'read-only', ['pf.integrate.oriented']),
+        forge_id: pNode('核对 Forge 远端身份', 'pf.forge.identity', 15, 'coordinator', 'read-only', ['pf.forge.identity'], { dependsOn: ['orient'] }),
+        edit_impl: pNode('受控改码', 'pf.workspace.edit', 20, 'implementer', 'sandbox-write', ['pf.impl.edited'], { dependsOn: ['forge_id'] }),
+        verify_test: pNode('运行验证槽位', 'pf.verify.run', 30, 'implementer', 'read-only', ['pf.verify.code_ok'], { dependsOn: ['edit_impl'], rejectTo: 'edit_impl', maxRetries: 3, input: { slot: 'slot:test' } }),
+        post_workpad: pNode('回写 Workpad 证据', 'pf.forge.post_workpad', 40, 'coordinator', 'external-oneway', ['pf.forge.workpad_posted'], { dependsOn: ['verify_test'] }),
+        open_pr: pNode('发起 Pull Request', 'pf.forge.open_pr', 50, 'coordinator', 'external-oneway', ['pf.forge.pr_opened'], { dependsOn: ['post_workpad'] }),
+      },
+      invariants: [{ id: 'inv_pr_verify', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false }],
+    },
+  },
 ];
 
 export const BLOCK_PRESET_TYPES = ['snapshot', 'edit', 'hygiene', 'verify', 'review', 'land'];
@@ -69,6 +113,22 @@ export const ITEM_CATALOG = {
   'pf.review.gate': { zh: '审查与拍板门卫', en: 'Review Gate', descZh: '核验独立审查证据或发起人类拍板。', descEn: 'Checks review or opens approval.' },
   'pf.git.land': { zh: '安全合入出口', en: 'Safe Land Exit', descZh: '校验全套凭证后合入。', descEn: 'Verifies all proofs before landing.' },
   'pf.verify.draft_floor': { zh: '草稿底线扫描', en: 'Draft Floor Scanner', descZh: '检查密钥泄漏与保护分支推送。', descEn: 'Checks secrets and protected pushes.' },
+  'pf.git.adopt_dirty': { zh: '抢救脏工作区', en: 'Adopt Dirty Tree', descZh: '安全迁移未提交改动到隔离 Worktree。', descEn: 'Adopts dirty files into worktree.' },
+  'pf.git.concurrency_radar': { zh: 'Worktree 并发雷达', en: 'Concurrency Radar', descZh: '扫描并发运行间的重叠文件。', descEn: 'Scans concurrent worktree file overlaps.' },
+  'pf.git.dep_guard': { zh: '依赖投毒检查', en: 'Dependency Guard', descZh: '拦截可疑链接与依赖目录投毒。', descEn: 'Checks dependency directory junctions.' },
+  'pf.verify.untrusted_scan': { zh: '供应链静态扫描', en: 'Untrusted Scan', descZh: '检查外部 PR 的危险脚本与受保护路径。', descEn: 'Scans external PR changes.' },
+  'pf.verify.external_check': { zh: '外部隔离验证', en: 'External Sandbox Check', descZh: '核验 OS 沙盒下的外部 PR 检查。', descEn: 'Sandboxed external PR verification.' },
+  'pf.verify.proof_bundle': { zh: '证据包完整性校验', en: 'Proof Bundle Verify', descZh: '验证机器证据包字段与签名摘要。', descEn: 'Validates proof bundle authenticity.' },
+  'pf.verify.fault_inject': { zh: '故障注入校验', en: 'Fault Injection', descZh: '验证测试套件是否能拦截真实变更缺陷。', descEn: 'Probes test effectiveness via fault injection.' },
+  'pf.verify.env_probe': { zh: '基线环境差异探测', en: 'Env Probe', descZh: '对照基线排查环境与依赖漂移。', descEn: 'Baseline-differential environment probe.' },
+  'pf.review.behavior': { zh: '行为门审查 (B1)', en: 'Behavior Review', descZh: '核查行为边界、边界异常与测试覆盖。', descEn: 'Behavioral gate review.' },
+  'pf.review.structure': { zh: '结构门审查 (B2)', en: 'Structure Review', descZh: '核查模块耦合、复杂度与目录架构。', descEn: 'Structural gate review.' },
+  'pf.review.maintainer_decision': { zh: '维护者最终裁决', en: 'Maintainer Decision', descZh: '确认或驳回外部 PR 合入。', descEn: 'Final maintainer decision.' },
+  'pf.forge.identity': { zh: '读取 Forge 身份', en: 'Forge Identity', descZh: '识别 Git 远端仓库与认证身份。', descEn: 'Reads remote forge identity.' },
+  'pf.forge.post_workpad': { zh: '发布 Workpad 进展', en: 'Post Workpad', descZh: '向关联 Issue/PR 写入幂等进展摘要。', descEn: 'Posts workpad comment.' },
+  'pf.forge.open_pr': { zh: '发起 Pull Request', en: 'Open PR', descZh: '按门禁证据创建远端 Pull Request。', descEn: 'Opens pull request.' },
+  'pf.forge.merge_pr': { zh: '合并 Pull Request', en: 'Merge PR', descZh: '校验检查与 HEAD 一致性后合并 PR。', descEn: 'Merges pull request safely.' },
+  skipped_when: { zh: '条件跳过', en: 'Skipped', tone: 'muted' },
 };
 
 export const STATUS_LABELS = {
@@ -93,12 +153,15 @@ export const STATUS_LABELS = {
   blocked: { zh: '硬拦截', en: 'Blocked', tone: 'bad' },
   allow: { zh: '放行', en: 'Allow', tone: 'good' },
   require_approval: { zh: '需拍板', en: 'Needs Approval', tone: 'warn' },
+  skipped_when: { zh: '条件跳过', en: 'Skipped', tone: 'muted' },
+  inline_delivered: { zh: '随 orient 直推', en: 'Inline Delivered', tone: 'good' },
+  spilled_receipt_required: { zh: '需读溢出回执', en: 'Spill Receipt Req', tone: 'warn' },
 };
 
 export const UI_TEXT = {
   zh: {
     brandSub: '工程流工作台', grpWs: '工作区', grpView: '视图', grpRuns: '运行任务',
-    navRun: '运行台', navBuilder: '流程与规则', navTemplates: '模板与槽位',
+    navRun: '运行台', navBuilder: '流程与规则', navTemplates: '模板与资产',
     sseLive: '实时同步', sseOff: '重连中', hookGuideBtn: '挂载钩子', mcpBtn: 'MCP',
     themeDark: '深色', themeLight: '浅色', parallelWarn: '另有 {n} 个平行任务',
     signInTitle: '需要通过终端链接进入工作台',
@@ -107,7 +170,7 @@ export const UI_TEXT = {
   },
   en: {
     brandSub: 'Engineering Workbench', grpWs: 'Workspaces', grpView: 'Views', grpRuns: 'Runs',
-    navRun: 'Run Monitor', navBuilder: 'Flow & Rules', navTemplates: 'Templates & Slots',
+    navRun: 'Run Monitor', navBuilder: 'Flow & Rules', navTemplates: 'Templates & Assets',
     sseLive: 'Live SSE', sseOff: 'Reconnecting', hookGuideBtn: 'Hook Setup', mcpBtn: 'MCP',
     themeDark: 'Dark', themeLight: 'Light', parallelWarn: '{n} parallel runs',
     signInTitle: 'Terminal link required',

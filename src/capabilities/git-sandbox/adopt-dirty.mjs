@@ -4,14 +4,12 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { sha256Hex } from '../../kernel/primitives.mjs';
 import { compareLex, parsePorcelainV2Z, runGit, safeRealpath, toPosixPath } from './git-inspect.mjs';
-
 const ZIP_LOCAL_SIG = 0x04034b50;
 const ZIP_CENTRAL_SIG = 0x02014b50;
 const ZIP_EOCD_SIG = 0x06054b50;
 const ZIP_METHOD_STORE = 0;
 const ZIP_METHOD_DEFLATE = 8;
 const ZIP_FLAG_UTF8 = 0x0800;
-
 const computeCrc32 = (buf) => zlib.crc32(buf) >>> 0;
 
 function formatUtcStamp(date = new Date()) {
@@ -23,12 +21,10 @@ export function buildZipBuffer(entries) {
   const localParts = [];
   const centralParts = [];
   let offset = 0;
-
   for (const entry of entries) {
     const nameBuf = Buffer.from(toPosixPath(entry.name), 'utf8');
     const raw = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
     const crc = computeCrc32(raw);
-
     let method = ZIP_METHOD_STORE;
     let payload = raw;
     if (raw.length > 0) {
@@ -38,7 +34,6 @@ export function buildZipBuffer(entries) {
         payload = deflated;
       }
     }
-
     const local = Buffer.alloc(30);
     local.writeUInt32LE(ZIP_LOCAL_SIG, 0);
     local.writeUInt16LE(20, 4);
@@ -49,7 +44,6 @@ export function buildZipBuffer(entries) {
     local.writeUInt32LE(raw.length, 22);
     local.writeUInt16LE(nameBuf.length, 26);
     localParts.push(local, nameBuf, payload);
-
     const central = Buffer.alloc(46);
     central.writeUInt32LE(ZIP_CENTRAL_SIG, 0);
     central.writeUInt16LE(20, 4);
@@ -64,7 +58,6 @@ export function buildZipBuffer(entries) {
     centralParts.push(central, nameBuf);
     offset += local.length + nameBuf.length + payload.length;
   }
-
   const centralBuf = Buffer.concat(centralParts);
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(ZIP_EOCD_SIG, 0);
@@ -87,11 +80,9 @@ export function readZipEntries(zipBuf) {
   if (eocdOffset === -1) {
     throw new Error('Invalid ZIP archive: EOCD signature not found');
   }
-
   const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
   const centralOffset = zipBuf.readUInt32LE(eocdOffset + 16);
   const out = new Map();
-
   let pos = centralOffset;
   for (let i = 0; i < totalEntries; i += 1) {
     if (zipBuf.readUInt32LE(pos) !== ZIP_CENTRAL_SIG) {
@@ -107,7 +98,6 @@ export function readZipEntries(zipBuf) {
     const localOffset = zipBuf.readUInt32LE(pos + 42);
     const name = zipBuf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
     pos += 46 + nameLen + extraLen + commentLen;
-
     if (zipBuf.readUInt32LE(localOffset) !== ZIP_LOCAL_SIG) {
       throw new Error(`Invalid ZIP archive: corrupt local header for ${name}`);
     }
@@ -115,7 +105,6 @@ export function readZipEntries(zipBuf) {
     const localExtraLen = zipBuf.readUInt16LE(localOffset + 28);
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
     const compressed = zipBuf.subarray(dataStart, dataStart + compSize);
-
     let data;
     if (method === ZIP_METHOD_STORE) {
       data = Buffer.from(compressed);
@@ -124,7 +113,6 @@ export function readZipEntries(zipBuf) {
     } else {
       throw new Error(`Unsupported ZIP compression method ${method} for ${name}`);
     }
-
     if (data.length !== uncompSize) {
       throw new Error(`ZIP size mismatch for ${name}`);
     }
@@ -133,7 +121,6 @@ export function readZipEntries(zipBuf) {
     }
     out.set(name, data);
   }
-
   return out;
 }
 
@@ -200,18 +187,15 @@ export async function adoptDirtyIntoWorktree({
     err.code = 'PF_E_ADOPT_INVALID_ARGS';
     throw err;
   }
-
   const rootReal = safeRealpath(repoRoot);
   const wtReal = safeRealpath(worktreePath);
   const statusRes = await gitExec(rootReal, ['status', '--porcelain=v2', '-z', '--untracked-files=all']);
   if (statusRes.exitCode !== 0) {
     throw new Error(`git status failed: ${statusRes.stderr.trim() || statusRes.stdout.trim()}`);
   }
-
   const parsed = parsePorcelainV2Z(statusRes.stdout);
   const candidateSet = new Set([...parsed.trackedDirtyFiles, ...parsed.untrackedFiles, ...(parsed.renamedFromFiles || [])]);
   const allPaths = Array.from(candidateSet).sort(compareLex);
-
   if (allPaths.length === 0) {
     return {
       adopted: false,
@@ -225,13 +209,11 @@ export async function adoptDirtyIntoWorktree({
       primaryCleaned: false,
     };
   }
-
   const sourceHashes = new Map();
   const sourceModes = new Map();
   const zipEntries = [];
   const deletedFiles = [];
   const untrackedSet = new Set(parsed.untrackedFiles);
-
   for (const relPath of allPaths) {
     const check = inspectSegmentsSafe(rootReal, relPath);
     if (check.escaped || check.isLink) continue;
@@ -246,15 +228,12 @@ export async function adoptDirtyIntoWorktree({
     sourceModes.set(relPath, stat.mode);
     zipEntries.push({ name: relPath, data: bytes });
   }
-
   deletedFiles.sort(compareLex);
   const manifestSha256 = computeManifestSha256(sourceHashes, deletedFiles);
-
   fs.mkdirSync(backupDir, { recursive: true });
   const backupZipPath = path.join(backupDir, `${formatUtcStamp()}-adopt-dirty.zip`);
   const zipBuf = buildZipBuffer(zipEntries);
   fs.writeFileSync(backupZipPath, zipBuf);
-
   // Verify backup ZIP integrity before modifying worktree or primary tree.
   const verifyZipMap = readZipEntries(fs.readFileSync(backupZipPath));
   if (verifyZipMap.size !== sourceHashes.size) {
@@ -270,7 +249,6 @@ export async function adoptDirtyIntoWorktree({
       throw err;
     }
   }
-
   // Copy dirty/untracked files into target worktree and mirror tracked deletions/renames.
   const adoptedFiles = Array.from(sourceHashes.keys()).sort(compareLex);
   for (const relPath of adoptedFiles) {
@@ -288,11 +266,9 @@ export async function adoptDirtyIntoWorktree({
       try { fs.chmodSync(dstCheck.fullPath, mode); } catch {}
     }
   }
-
   for (const relPath of deletedFiles) {
     safeRemoveInsideBase(wtReal, relPath);
   }
-
   // Re-read every copied file from target worktree and assert 100% SHA-256 parity.
   const targetHashes = new Map();
   for (const relPath of adoptedFiles) {
@@ -304,7 +280,6 @@ export async function adoptDirtyIntoWorktree({
     }
     targetHashes.set(relPath, sha256Hex(fs.readFileSync(dstFull)));
   }
-
   if (targetHashes.size !== sourceHashes.size) {
     const err = new Error('Adopted file set size mismatch');
     err.code = 'PF_E_ADOPT_PARITY_MISMATCH';
@@ -324,7 +299,6 @@ export async function adoptDirtyIntoWorktree({
       throw err;
     }
   }
-
   // Step 6: ONLY after 100% parity passes, clean the primary working tree.
   if (parsed.stagedFiles.length > 0) {
     const resetRes = await gitExec(rootReal, ['reset', '-q', 'HEAD', '--', '.']);
@@ -353,7 +327,6 @@ export async function adoptDirtyIntoWorktree({
       }
     }
   }
-
   return {
     adopted: true,
     clean: false,

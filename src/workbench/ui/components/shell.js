@@ -1,5 +1,4 @@
 // Direction 01 Shell: 224px Workspace/Nav Sidebar, Breadcrumb Topbar, zero-banner inbox badge.
-
 import { clearAndAppend, h, icon } from '../core/dom.js';
 import { humanizeRunTitle, statusPill } from '../core/display.js';
 import { ENFORCEMENT_GRADES, tr } from '../core/i18n.js';
@@ -12,7 +11,6 @@ export function deriveProtectionGrade(state) {
   if (mode === 'hook_enforced' || mode === 'hook_guard' || run.postHookOnline === true || snap.postHookOnline === true || snap.guardOnline === true) return 'hook_enforced';
   return 'tool_guardrail';
 }
-
 const runDotTone = (s) => (s === 'awaiting_human' ? 'warn' : s === 'done' || s === 'completed' ? 'good' : s === 'aborted' || s === 'failed' ? 'bad' : 'accent');
 
 export function renderSidebar(state, actions) {
@@ -29,11 +27,9 @@ export function renderSidebar(state, actions) {
   const inboxCount = pendingCount + draftCount;
   const rulesCount = (state.rules || []).filter((r) => r.enabled !== false).length;
   const slotCount = (state.wsConfigDraft?.slotsList || []).length;
-
   const navBtn = (id, labelKey, iconName, badge = 0, tone = 'accent') => h('button', {
     class: state.view === id ? 'nav-item active' : 'nav-item', onClick: () => actions.navigate(id),
   }, h('span', { class: 'nav-item-left' }, icon(iconName, 15), h('span', { class: 'nav-item-text' }, tr(lang, labelKey))), badge > 0 ? h('span', { class: `nav-badge ${tone}` }, String(badge)) : null);
-
   clearAndAppend(host,
     h('div', { class: 'brand-row' }, h('div', { class: 'brand-mark' }, 'pf'), h('div', null, h('div', { class: 'brand-title' }, 'project-forge'), h('div', { class: 'brand-sub' }, tr(lang, 'brandSub')))),
     h('div', { class: 'nav-group' },
@@ -78,7 +74,6 @@ export function renderTopbar(state, actions) {
       : (activeRun ? humanizeRunTitle(activeRun, Math.max(0, wsRuns.findIndex((r) => r.run_id === activeRun.run_id)), lang) : tr(lang, 'navRun'));
   const gradeKey = deriveProtectionGrade(state);
   const gInfo = ENFORCEMENT_GRADES[gradeKey] || ENFORCEMENT_GRADES.tool_guardrail;
-
   clearAndAppend(bar,
     h('div', { class: 'topbar-group' },
       h('span', { class: 'crumb-ws' }, wsObj?.name || 'project-forge'),

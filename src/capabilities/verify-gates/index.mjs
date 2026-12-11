@@ -70,7 +70,6 @@ export const DEFAULT_SKILL_ROOTS = Object.freeze(['.agents/skills/**']);
 export async function runUntrackedHygieneGate({ rootDir, allowlistGlobs = [] }) {
   const snapshot = await getRepoSnapshot(rootDir);
   const candidates = new Map();
-
   for (const p of snapshot.untrackedFiles) {
     candidates.set(p, 'untracked');
   }
@@ -79,10 +78,8 @@ export async function runUntrackedHygieneGate({ rootDir, allowlistGlobs = [] }) 
       candidates.set(p, 'info_exclude');
     }
   }
-
   const violations = [];
   const sortedPaths = Array.from(candidates.keys()).sort(compareLex);
-
   for (const relPath of sortedPaths) {
     if (!matchesPatternList(relPath, allowlistGlobs)) {
       violations.push({
@@ -91,7 +88,6 @@ export async function runUntrackedHygieneGate({ rootDir, allowlistGlobs = [] }) 
       });
     }
   }
-
   const ok = violations.length === 0;
   return {
     ok,
@@ -126,7 +122,6 @@ export async function runHygieneAndSecretsGate({ rootDir, allowlistGlobs = [], b
   const snapshot = await getRepoSnapshot(rootDir);
   const cwd = snapshot.toplevelRealpath ?? snapshot.rootRealpath;
   const hygiene = await runUntrackedHygieneGate({ rootDir: cwd, allowlistGlobs });
-
   const fileSet = new Set();
   if (snapshot.isGitRepo) {
     for (const p of snapshot.trackedDirtyFiles) fileSet.add(p);
@@ -140,7 +135,6 @@ export async function runHygieneAndSecretsGate({ rootDir, allowlistGlobs = [], b
   } else {
     for (const p of collectNonGitFiles(cwd)) fileSet.add(p);
   }
-
   const allFiles = Array.from(fileSet).sort(compareLex);
   const secrets = scanFilesFromDisk(cwd, allFiles);
   const ok = hygiene.ok && secrets.ok;
@@ -191,12 +185,10 @@ export function detectVerifierModified({
   const matchedProtectedPaths = [];
   const matchedSkillPaths = [];
   const allMatchedSet = new Set();
-
   if (Array.isArray(changedFiles)) {
     for (const raw of changedFiles) {
       if (typeof raw !== 'string' || raw.length === 0) continue;
       const norm = toPosixPath(raw);
-
       if (matchesPatternList(norm, registeredVerifierPaths)) {
         matchedVerifierPaths.push(norm);
         allMatchedSet.add(norm);
@@ -211,13 +203,11 @@ export function detectVerifierModified({
       }
     }
   }
-
   matchedVerifierPaths.sort(compareLex);
   matchedProtectedPaths.sort(compareLex);
   matchedSkillPaths.sort(compareLex);
   const allMatchedPaths = Array.from(allMatchedSet).sort(compareLex);
   const verifierModified = allMatchedPaths.length > 0;
-
   return {
     verifierModified,
     code: verifierModified ? 'PF_E_VERIFIER_MODIFIED' : null,
@@ -246,12 +236,10 @@ export async function runHermeticOrAuditedVerify({
   skillRoots = DEFAULT_SKILL_ROOTS, scopeGlobs = [], timeoutMs = 60_000, pushGuardRemotes = null,
 }) {
   const { snap: snapshot, cwd, changedFiles } = await collectChangedSet(null, rootDir, baseRefOid, false);
-
   const scopeMode = lane === 'draft' && Array.isArray(scopeGlobs) && scopeGlobs.length > 0
     ? 'narrow-glob'
     : 'exclude-non-code';
   const scope = await computeScopeDigest({ rootDir: cwd, scopeMode, scopeGlobs });
-
   const makeBlockedResult = (fields) => {
     const rawBlocker = fields.blockerText ?? fields.code ?? 'verification_blocked';
     const normalizedBlocker = normalizeBlockerString(rawBlocker);
@@ -281,7 +269,6 @@ export async function runHermeticOrAuditedVerify({
       testsCheck: fields.testsCheck ?? null,
     };
   };
-
   let hygiene = null;
   if (isolationMode === 'in-place-audited') {
     hygiene = await runUntrackedHygieneGate({ rootDir: cwd, allowlistGlobs });
@@ -293,7 +280,6 @@ export async function runHermeticOrAuditedVerify({
       });
     }
   }
-
   let verifierCheck = null;
   let testsCheck = null;
   if (lane === 'integrate' && baseRefOid) {
@@ -312,7 +298,6 @@ export async function runHermeticOrAuditedVerify({
         blockerText: `verifier modified: ${verifierCheck.allMatchedPaths.join(', ')}`,
       });
     }
-
     testsCheck = await detectTestsDeleted({ rootDir: cwd, baseRefOid });
     if (testsCheck.testsDeleted) {
       return makeBlockedResult({
@@ -325,7 +310,6 @@ export async function runHermeticOrAuditedVerify({
       });
     }
   }
-
   const secretScan = scanFilesFromDisk(cwd, changedFiles);
   if (!secretScan.ok) {
     return makeBlockedResult({
@@ -337,7 +321,6 @@ export async function runHermeticOrAuditedVerify({
       blockerText: `secret findings: ${secretScan.findings.map((f) => `${f.path}:${f.reason}`).join(', ')}`,
     });
   }
-
   const remotes = Array.isArray(pushGuardRemotes) ? pushGuardRemotes : snapshot.remotes;
   const execResult = await runExecBounded({
     command,
@@ -347,12 +330,10 @@ export async function runHermeticOrAuditedVerify({
     timeoutMs,
     pushGuardRemotes: remotes,
   });
-
   // Anti-hallucination exit-code gate: exitCode !== 0 can never yield verdict 'verified'.
   const passed = execResult.exitCode === 0 && !execResult.timedOut && !execResult.errorCode;
   const verdict = passed ? 'verified' : 'failed';
   const code = passed ? null : (execResult.errorCode ?? 'PF_E_EXEC_FAILED');
-
   let normalizedBlocker = '';
   let failureFingerprint = null;
   if (!passed) {
@@ -363,7 +344,6 @@ export async function runHermeticOrAuditedVerify({
     normalizedBlocker = normalizeBlockerString(rawFailure);
     failureFingerprint = computeBlockerFingerprint(normalizedBlocker);
   }
-
   return {
     verdict,
     code,

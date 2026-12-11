@@ -1,5 +1,4 @@
 // Pure structural <15ms Workspace Compatibility Preflight (zero shell spawns, zero RegExp).
-
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertSafeSlotCmd, isPlainObj, parseJson, readJsonSafe, toPosix } from '../kernel/primitives.mjs';
@@ -42,7 +41,6 @@ export function runWorkspacePreflight({ store, pfHome, defaultsDir, registry = n
   const lane = (isPlainObj(body.spec) && (body.spec.lane === 'draft' || body.spec.lane === 'integrate')) ? body.spec.lane : (run?.lane || ws.default_lane || 'draft');
   const rawOverride = isPlainObj(body.graphOverride) ? body.graphOverride : (run?.graph_override_json || null);
   const spec = isPlainObj(body.spec) && isPlainObj(body.spec.nodes) ? body.spec : loadWorkflowSpec({ pfHome, defaultsDir, workflowId, lane, graphOverrideJson: rawOverride });
-
   const items = [];
   let graphValid = true, graphError = null, sortedIds = [];
   try { sortedIds = validateAndSortGraph(spec); }
@@ -51,18 +49,15 @@ export function runWorkspacePreflight({ store, pfHome, defaultsDir, registry = n
     sortedIds = isPlainObj(spec?.nodes) ? Object.keys(spec.nodes).filter((k) => spec.nodes[k] != null) : [];
     items.push({ kind: 'graph', id: workflowId, status: 'invalid', severity: 'error', title: 'Invalid workflow graph', message: graphError });
   }
-
   const effRules = resolveEffectiveRules(store, { workspaceId, runId: run?.run_id ?? null });
   const assets = listExplicitAssets(store, { workspaceId });
   const scriptAssets = assets.filter((a) => a.kind === 'script'), docAssets = assets.filter((a) => a.kind === 'doc'), mcpAssets = assets.filter((a) => a.kind === 'mcp');
   const wsSlots = isPlainObj(wsCfg.slots) ? wsCfg.slots : {};
   const mcpAllowlist = readJsonSafe(path.join(pfHome, 'mcp-allowlist.json'), { allowed: [] }).allowed || [];
   const policyGates = readJsonSafe(path.join(pfHome, 'policy-gates.json'), {});
-
   const missingSlots = [], missingSkills = [], missingDocs = [], slotChecks = [], skillChecks = [], docChecks = [], mcpChecks = [];
   const seenSlots = new Set(), seenSkills = new Set(), seenDocs = new Set(), seenMcps = new Set();
   const fail = (arr, checks, kind, id, status, extra) => { arr.push(id); checks.push({ id, ok: false, status, ...extra }); items.push({ kind, id, status, severity: 'error', ...extra }); };
-
   const addSlotCheck = (slotName, nodeId = null, ruleId = null) => {
     if (!slotName || seenSlots.has(slotName)) return;
     seenSlots.add(slotName);
@@ -96,7 +91,6 @@ export function runWorkspacePreflight({ store, pfHome, defaultsDir, registry = n
     if (!ok) { mcpChecks.push({ id: clean, ok: false, nodeId }); items.push({ kind: 'mcp', id: clean, status: 'missing', severity: 'error', nodeId, title: `Unbound MCP server "${clean}"` }); }
     else mcpChecks.push({ id: clean, ok: true, nodeId });
   };
-
   for (const nodeId of sortedIds) {
     const node = spec.nodes?.[nodeId];
     if (!isPlainObj(node)) continue;
@@ -123,7 +117,6 @@ export function runWorkspacePreflight({ store, pfHome, defaultsDir, registry = n
   const requiresHardware = Boolean(wsCfg.requireHardwareAuth || policyGates.requireHardwareAuth);
   const hasHardware = Boolean(hardwareStatus?.webauthnRegistered || hardwareStatus?.sshAllowedSignersPresent);
   if (requiresHardware && !hasHardware) items.push({ kind: 'hardware', id: 'hardware_auth', status: 'missing', severity: 'error', title: 'Hardware approval credential required' });
-
   const errorCount = items.filter((it) => it.severity === 'error').length;
   const ok = graphValid && errorCount === 0 && missingSlots.length === 0 && missingSkills.length === 0 && missingDocs.length === 0;
   const allChecks = [...slotChecks, ...skillChecks, ...docChecks, ...mcpChecks];

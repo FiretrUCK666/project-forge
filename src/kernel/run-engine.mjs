@@ -1,6 +1,5 @@
 // Core kernel run execution engine: run lookup/creation, epoch construction,
 // backward shortest-path planning, predicate-aware completion checks, and pf_run execution.
-
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +28,6 @@ import {
 } from './policy.mjs';
 import { evaluateRules, resolveEffectiveRules } from './rules.mjs';
 import { loadWorkflowSpec } from './workflows.mjs';
-
 const POST_HOOK_TTL_MS = 10 * 60 * 1000;
 
 export function toolOk(payload) {
@@ -60,11 +58,9 @@ export function planShortestPath(spec, registry, satisfiedFacts, targetNodeId) {
   const targets = targetNodeId
     ? [targetNodeId]
     : sortedIds.filter((id) => !sortedIds.some((other) => (spec.nodes[other]?.dependsOn ?? []).includes(id)));
-
   const visited = new Set();
   const ordered = [];
   const blockedBy = new Set();
-
   function visit(nodeId) {
     if (visited.has(nodeId)) return;
     const node = spec.nodes[nodeId];
@@ -89,7 +85,6 @@ export function planShortestPath(spec, registry, satisfiedFacts, targetNodeId) {
       requires: (node.requiredFacts ?? []).map((r) => r.fact),
     });
   }
-
   for (let i = 0; i < targets.length; i += 1) visit(targets[i]);
   return { satisfied: ordered.length === 0 && blockedBy.size === 0, shortestPath: ordered, blockedBy: [...blockedBy] };
 }
@@ -127,7 +122,6 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
     wsRow = normalizeRow(store.db.prepare('SELECT * FROM workspaces ORDER BY updated_at DESC LIMIT 1').get());
   }
   if (!wsRow) return { error: ['PF_E_WORKSPACE_NOT_ATTACHED', 'No attached workspace matches the request', 'Run `pf attach` first.'] };
-
   const sessionKey = resolveEffectiveSessionKey(args, meta);
   const reqWf = typeof args.workflowId === 'string' && args.workflowId.trim() ? args.workflowId.trim() : null;
   const reqLane = args.lane === 'integrate' || args.lane === 'draft' ? args.lane : null;
@@ -146,7 +140,6 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
       return { run: activeRun, workspace: wsRow };
     }
   }
-
   const runId = `run_${crypto.randomBytes(10).toString('hex')}`;
   let lane = reqLane;
   if (!lane && reqWf && ctx) {
@@ -299,7 +292,6 @@ export async function executeCapabilityRun(ctx, args = {}) {
   let { run } = found;
   if (run.status === 'awaiting_human') return toolError('PF_E_AWAITING_HUMAN', 'Run is paused awaiting human approval', 'Resolve pending interrupt via `pf approve <shortCode>`.');
   if (run.status === 'aborted') return toolError('PF_E_RUN_ABORTED', 'Run has been aborted', 'Start a new run via pf_orient.');
-
   if (typeof args.hypothesis === 'string' && args.hypothesis.trim().length > 0) {
     if (args.hypothesis.trim().length < 10) {
       return toolError('PF_E_HYPOTHESIS_REJECTED', 'Hypothesis must be at least 10 characters explaining root cause', 'Provide a concrete root-cause hypothesis and corrective change.');
@@ -310,20 +302,16 @@ export async function executeCapabilityRun(ctx, args = {}) {
   } else if (Number(run.stagnation_count) >= 2 && Number(run.hypothesis_reset_used) === 0) {
     return toolError('PF_E_HYPOTHESIS_REQUIRED', 'Stagnation hard brake: repeated identical failures require a root-cause hypothesis', 'Pass `hypothesis` (>=10 chars) to pf_run to consume your single hypothesis reset.');
   }
-
   const role = args.role || 'solo';
   const spec = specForRun(ctx, run);
   const facts = listRunFacts(store, run.run_id);
   const workspaceRoot = resolveEffectiveRoot(store, run);
   const currentEpoch = await buildCurrentEpoch(store, run, registry, workspaceRoot);
-
   if (args.capabilityId === 'pf.policy.consume_waiver') {
     return handleConsumeWaiver(ctx, run, spec, args, role, currentEpoch);
   }
-
   const cap = registry ? registry.getCapability(args.capabilityId) : null;
   if (!cap) return toolError('PF_E_UNKNOWN_CAPABILITY', `Capability not registered: ${args.capabilityId}`, 'Inspect available steps with pf_plan.');
-
   const postHookOnline = derivePostHookOnline(run);
   const lease = projectCapabilityLease({ run, spec, facts, role, hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch });
   if (cap.effect === 'write' && lease.writableGlobs.length === 0) {
@@ -356,7 +344,6 @@ export async function executeCapabilityRun(ctx, args = {}) {
       return toolError('PF_E_SOD_SELF_APPROVE', 'Reviewer actor must differ from implementer', 'Switch to an independent reviewer actor.');
     }
   }
-
   const nodeId = args.nodeId || lease.activeNodeIds.find((id) => spec.nodes?.[id]?.capabilityId === cap.id) || lease.activeNodeIds[0] || cap.id;
   const activeNode = spec.nodes?.[nodeId] || null;
   const mergedInput = {
@@ -398,7 +385,6 @@ export async function executeCapabilityRun(ctx, args = {}) {
   if (ruleEval.warnings.length > 0) {
     withImmediateTx(store, () => appendRunEvent(store, run.run_id, 'rule_warn_only', { capabilityId: cap.id, warnings: ruleEval.warnings.map((w) => w.ruleId) }));
   }
-
   if (run.lane === 'integrate' && (cap.effect === 'external' || isReviewCap)) {
     const wsCfgRow = normalizeRow(store.db.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
     const wsCfg = parseJson(wsCfgRow?.config_json, {});
@@ -433,11 +419,9 @@ export async function executeCapabilityRun(ctx, args = {}) {
       }
     }
   }
-
   if (typeof cap.execute !== 'function') {
     return toolError('PF_E_CAPABILITY_UNAVAILABLE', `Capability "${cap.id}" has no registered executor`, 'Register an executable capability provider before invoking pf_run.');
   }
-
   const execRes = await cap.execute({ store, pfHome, run, lease, nodeId, workspaceRoot, input: mergedInput, epoch: currentEpoch });
   const exitCode = typeof execRes?.exitCode === 'number' ? execRes.exitCode : 0;
   const verdict = exitCode !== 0 ? 'failed' : (execRes?.verdict || 'verified');
@@ -456,12 +440,10 @@ export async function executeCapabilityRun(ctx, args = {}) {
     payload: execRes?.payload || {}, artifacts: Array.isArray(execRes?.artifacts) ? execRes.artifacts : [],
     proof: { kind: execRes?.proofKind || 'kernel-exec', capabilityId: cap.id, exitCode, actor: role },
   }));
-
   for (let i = 0; i < candidateFacts.length; i += 1) {
     const dom = checkDominatorInvariant(spec, candidateFacts[i], registry);
     if (!dom.ok) return toolError(dom.code, dom.reason, 'Use the registered invariant capability bound in the workflow.');
   }
-
   const emittedList = candidateFacts.map((cf) => emitFact(store, pfHome, cf));
   const emitted = emittedList[0];
   const stepKey = computeStepKey({
@@ -471,7 +453,6 @@ export async function executeCapabilityRun(ctx, args = {}) {
     policyRefOid: epoch.policyRefOid, treeDigests: execRes?.treeDigests || {}, policyDigest: epoch.policyDigest,
     envFingerprint: execRes?.envFingerprint || process.platform, rewindEpoch: currentEpoch.rewindEpoch,
   });
-
   withImmediateTx(store, () => {
     store.db.prepare('INSERT OR REPLACE INTO step_receipts(step_key, run_id, node_id, fact_id, verdict, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(stepKey, run.run_id, nodeId, emitted.factId, emitted.verdict, emitted.createdAt);
@@ -480,7 +461,6 @@ export async function executeCapabilityRun(ctx, args = {}) {
       verdict: emitted.verdict, exitCode, stepKey,
     });
   });
-
   const nextSteps = [];
   if (emitted.verdict === 'failed') {
     const nextRetries = { ...nodeRetries, [nodeId]: Number(nodeRetries[nodeId] ?? 0) + 1 };
@@ -548,7 +528,6 @@ export async function executeCapabilityRun(ctx, args = {}) {
       nextSteps.push('Call pf_orient to inspect the next frontier node.');
     }
   }
-
   return toolOk({
     workspaceId: run.workspace_id, factId: emitted.factId, factIds: emittedList.map((e) => e.factId),
     emittedTypes: emittedList.map((e) => e.type), verdict: emitted.verdict, exitCode, stepKey,

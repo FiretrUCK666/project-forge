@@ -1,7 +1,6 @@
 // Conditional 2-phase (fail -> restore) fault injection gate anchored to immutable baseRefOid.
 // Emits tests_deleted waiting_human interrupt when base tests were removed; emits honest
 // legacy-untested degraded skip (never fake verified) when baseRefOid had no automated tests. Zero regex.
-
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +20,6 @@ export async function hasAutomatedTests(repoRootOrOpts, baseRefOidArg, optsArg =
   const rootDir = opts.repoRoot || opts.rootDir;
   const baseRefOid = opts.baseRefOid;
   const testGlobs = Array.isArray(opts.testGlobs) ? opts.testGlobs : DEFAULT_TEST_FILE_GLOBS;
-
   let files = [];
   let error = null;
   if (typeof opts.gitExec === 'function') {
@@ -89,7 +87,6 @@ export async function runFaultInjection(opts = {}) {
     sandboxExec = null,
     testGlobs = DEFAULT_TEST_FILE_GLOBS,
   } = opts;
-
   if (lane !== 'integrate' || riskTier !== 'high') {
     return {
       ok: true,
@@ -100,7 +97,6 @@ export async function runFaultInjection(opts = {}) {
       canItFailWitness: null,
     };
   }
-
   const baseInfo = await hasAutomatedTests(repoRoot, baseRefOid, { gitExec, testGlobs });
   if (!baseInfo.hasTests) {
     // Honest legacy-untested skip: never emits fake 'verified'!
@@ -114,7 +110,6 @@ export async function runFaultInjection(opts = {}) {
       canItFailWitness: null,
     };
   }
-
   const currentTests = await listCurrentTestFiles(worktreePath, testGlobs);
   if (currentTests.length === 0) {
     return {
@@ -131,21 +126,17 @@ export async function runFaultInjection(opts = {}) {
       canItFailWitness: null,
     };
   }
-
   if (!mutationPlan || typeof mutationPlan.targetPath !== 'string' || mutationPlan.targetPath.length === 0) {
     return { ok: false, skipped: false, verdict: 'failed', code: 'PF_E_INVALID_MUTATION_PLAN', reason: 'mutationPlan.targetPath is required', canItFailWitness: null };
   }
-
   const resolvedRoot = fs.realpathSync(worktreePath);
   const fullTarget = path.resolve(resolvedRoot, mutationPlan.targetPath);
   if (!isPathInside(resolvedRoot, fullTarget) || !fs.existsSync(fullTarget)) {
     return { ok: false, skipped: false, verdict: 'failed', code: 'PF_E_INVALID_MUTATION_TARGET', reason: `Invalid mutation target: ${mutationPlan.targetPath}`, canItFailWitness: null };
   }
-
   const originalBytes = fs.readFileSync(fullTarget);
   const originalSha = crypto.createHash('sha256').update(originalBytes).digest('hex');
   const preTreeDigest = await readTreeDigest(resolvedRoot, gitExec);
-
   let mutatedBytes;
   if (Buffer.isBuffer(mutationPlan.mutatedBytes)) {
     mutatedBytes = mutationPlan.mutatedBytes;
@@ -164,7 +155,6 @@ export async function runFaultInjection(opts = {}) {
   } else {
     return { ok: false, skipped: false, verdict: 'failed', code: 'PF_E_INVALID_MUTATION_PLAN', reason: 'mutationPlan requires mutatedContent, mutatedBytes, or findText+replaceText', canItFailWitness: null };
   }
-
   let failRes;
   try {
     // Phase 1: Inject fault & verify tests catch it (exitCode !== 0).
@@ -174,11 +164,9 @@ export async function runFaultInjection(opts = {}) {
     // Always restore exact original bytes.
     fs.writeFileSync(fullTarget, originalBytes);
   }
-
   const restoredSha = crypto.createHash('sha256').update(fs.readFileSync(fullTarget)).digest('hex');
   const postTreeDigest = await readTreeDigest(resolvedRoot, gitExec);
   const treeRestored = restoredSha === originalSha && (!preTreeDigest || !postTreeDigest || preTreeDigest === postTreeDigest);
-
   if (failRes.exitCode === 0) {
     return {
       ok: false,
@@ -196,7 +184,6 @@ export async function runFaultInjection(opts = {}) {
       },
     };
   }
-
   // Phase 2: Re-run tests on restored workspace & verify pass (exitCode === 0).
   const restoreRes = await execTestCap(testCap, resolvedRoot, sandboxExec);
   const verified = treeRestored && failRes.exitCode !== 0 && restoreRes.exitCode === 0;

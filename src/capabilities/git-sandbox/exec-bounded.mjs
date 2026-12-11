@@ -21,7 +21,6 @@ export const STRIPPED_ENV_KEYS = Object.freeze([
   'GIT_SSH_COMMAND', 'GIT_TEMPLATE_DIR', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR',
   'GIT_INDEX_FILE', 'NODE_PENDING_PIPE_INSTANCES', 'GH_TOKEN', 'GITHUB_TOKEN', 'GITLAB_TOKEN',
 ]);
-
 const SAFE_ALLOWLIST_SET = new Set(SAFE_ENV_ALLOWLIST);
 const STRIPPED_KEY_SET = new Set(STRIPPED_ENV_KEYS);
 
@@ -37,7 +36,6 @@ export function buildPushGuardEnv(remoteNames = ['origin']) {
   const list = Array.isArray(remoteNames) ? remoteNames : ['origin'];
   const unique = [];
   const seen = new Set();
-
   for (const raw of list) {
     if (typeof raw !== 'string') continue;
     const name = raw.trim();
@@ -46,16 +44,13 @@ export function buildPushGuardEnv(remoteNames = ['origin']) {
     seen.add(name);
     unique.push(name);
   }
-
   const guardEnv = {
     GIT_CONFIG_COUNT: String(unique.length),
   };
-
   for (let i = 0; i < unique.length; i += 1) {
     guardEnv[`GIT_CONFIG_KEY_${i}`] = `remote.${unique[i]}.pushurl`;
     guardEnv[`GIT_CONFIG_VALUE_${i}`] = PUSH_GUARD_DISABLED_URL;
   }
-
   return guardEnv;
 }
 
@@ -63,9 +58,7 @@ export function buildSanitizedExecEnv(opts = {}) {
   const baseEnv = opts.baseEnv ?? process.env;
   const extraEnv = opts.extraEnv ?? null;
   const pushGuardRemotes = opts.pushGuardRemotes ?? null;
-
   const out = {};
-
   if (baseEnv && typeof baseEnv === 'object') {
     for (const key of Object.keys(baseEnv)) {
       const value = baseEnv[key];
@@ -76,7 +69,6 @@ export function buildSanitizedExecEnv(opts = {}) {
       out[key] = String(value);
     }
   }
-
   if (extraEnv && typeof extraEnv === 'object') {
     for (const key of Object.keys(extraEnv)) {
       const value = extraEnv[key];
@@ -85,19 +77,15 @@ export function buildSanitizedExecEnv(opts = {}) {
       out[key] = String(value);
     }
   }
-
   out.GIT_TERMINAL_PROMPT = '0';
-
   if (Array.isArray(pushGuardRemotes)) {
     const guard = buildPushGuardEnv(pushGuardRemotes);
     for (const key of Object.keys(guard)) {
       out[key] = guard[key];
     }
   }
-
   return out;
 }
-
 const BARE_SHELL_NAMES = new Set([
   'sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'cmd', 'cmd.exe', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
 ]);
@@ -190,19 +178,15 @@ export class BoundedOutputBuffer {
     this.totalBytes = 0;
     this.truncated = false;
   }
-
   push(chunk) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
     if (buf.length === 0) return;
-
     this.totalBytes += buf.length;
-
     if (!this.truncated && this.headBytes + buf.length <= this.maxHeadBytes) {
       this.headChunks.push(buf);
       this.headBytes += buf.length;
       return;
     }
-
     let overflow = buf;
     if (!this.truncated) {
       const remainingHead = this.maxHeadBytes - this.headBytes;
@@ -213,18 +197,14 @@ export class BoundedOutputBuffer {
       }
       this.truncated = true;
     }
-
     if (this.maxTailBytes <= 0 || overflow.length === 0) return;
-
     if (overflow.length >= this.maxTailBytes) {
       this.tailChunks = [overflow.subarray(overflow.length - this.maxTailBytes)];
       this.tailBytes = this.maxTailBytes;
       return;
     }
-
     this.tailChunks.push(overflow);
     this.tailBytes += overflow.length;
-
     while (this.tailBytes > this.maxTailBytes && this.tailChunks.length > 0) {
       const excess = this.tailBytes - this.maxTailBytes;
       const first = this.tailChunks[0];
@@ -237,16 +217,13 @@ export class BoundedOutputBuffer {
       }
     }
   }
-
   headBuffer() {
     return this.headChunks.length === 1 ? this.headChunks[0] : Buffer.concat(this.headChunks, this.headBytes);
   }
-
   tailBuffer() {
     if (!this.truncated || this.tailBytes === 0) return Buffer.alloc(0);
     return this.tailChunks.length === 1 ? this.tailChunks[0] : Buffer.concat(this.tailChunks, this.tailBytes);
   }
-
   toBuffer() {
     if (!this.truncated) return this.headBuffer();
     const head = this.headBuffer();
@@ -260,7 +237,6 @@ export class BoundedOutputBuffer {
 
 export function killProcessTree(pid, platform = process.platform) {
   if (!Number.isInteger(pid) || pid <= 0) return;
-
   if (platform === 'win32') {
     try {
       spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
@@ -278,7 +254,6 @@ export function killProcessTree(pid, platform = process.platform) {
       return;
     }
   }
-
   try {
     process.kill(-pid, 'SIGTERM');
   } catch {
@@ -288,7 +263,6 @@ export function killProcessTree(pid, platform = process.platform) {
       return;
     }
   }
-
   const timer = setTimeout(() => {
     try {
       process.kill(-pid, 'SIGKILL');
@@ -307,7 +281,6 @@ export function runExecBounded(opts) {
   const startMs = Date.now();
   let executable;
   let argv;
-
   if (Array.isArray(opts.command)) {
     executable = opts.command[0];
     argv = opts.command.slice(1).map(String);
@@ -315,7 +288,6 @@ export function runExecBounded(opts) {
     executable = opts.command;
     argv = Array.isArray(opts.args) ? opts.args.map(String) : [];
   }
-
   if (typeof executable !== 'string' || executable.length === 0) {
     return Promise.resolve({
       exitCode: -1,
@@ -336,7 +308,6 @@ export function runExecBounded(opts) {
       errorMessage: 'command must be a non-empty string or argv array',
     });
   }
-
   const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0
     ? opts.timeoutMs
     : DEFAULT_TIMEOUT_MS;
@@ -346,21 +317,17 @@ export function runExecBounded(opts) {
   const maxTailBytes = typeof opts.maxTailBytes === 'number' && opts.maxTailBytes >= 0
     ? opts.maxTailBytes
     : MAX_TAIL_BYTES;
-
   const sanitizedEnv = buildSanitizedExecEnv({
     baseEnv: opts.baseEnv ?? process.env,
     extraEnv: opts.env ?? opts.extraEnv ?? null,
     pushGuardRemotes: opts.pushGuardRemotes ?? null,
   });
-
   const stdoutCap = new BoundedOutputBuffer(maxHeadBytes, maxTailBytes);
   const stderrCap = new BoundedOutputBuffer(maxHeadBytes, maxTailBytes);
-
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
     let timer = null;
-
     const finish = (exitCode, signal, errorCode = null, errorMessage = null) => {
       if (settled) return;
       settled = true;
@@ -389,7 +356,6 @@ export function runExecBounded(opts) {
         errorMessage,
       });
     };
-
     let child;
     try {
       child = spawn(executable, argv, {
@@ -404,14 +370,12 @@ export function runExecBounded(opts) {
       finish(-1, null, err?.code ?? 'PF_E_SPAWN_FAILED', err?.message ?? String(err));
       return;
     }
-
     if (child.stdout) {
       child.stdout.on('data', (chunk) => stdoutCap.push(chunk));
     }
     if (child.stderr) {
       child.stderr.on('data', (chunk) => stderrCap.push(chunk));
     }
-
     timer = setTimeout(() => {
       timedOut = true;
       if (child.pid) {
@@ -419,11 +383,9 @@ export function runExecBounded(opts) {
       }
     }, timeoutMs);
     timer.unref();
-
     child.on('error', (err) => {
       finish(-1, null, err?.code ?? 'PF_E_SPAWN_ERROR', err?.message ?? String(err));
     });
-
     child.on('close', (code, signal) => {
       const exitCode = timedOut ? -1 : (typeof code === 'number' ? code : -1);
       const errCode = timedOut ? 'PF_E_EXEC_TIMEOUT' : null;

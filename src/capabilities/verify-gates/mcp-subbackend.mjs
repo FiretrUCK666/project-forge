@@ -2,13 +2,11 @@
 // Lazy single-flight spawn, drained 1 MiB stderr ring buffer, longest-prefix routing,
 // <5s crash circuit breaker, -32601 on server-initiated elicitation/sampling, and hard
 // localhost:<pfPort> port block via new URL() (zero regex).
-
 import { spawn } from 'node:child_process';
 import { buildSanitizedEnv } from '../../kernel/sandbox-contract.mjs';
 
 export const DEFAULT_MAX_STDERR_BYTES = 1048576;
 export const DEFAULT_CRASH_WINDOW_MS = 5000;
-
 const UNSUPPORTED_SERVER_METHODS = new Set(['elicitation/create', 'sampling/createMessage']);
 const URL_DELIMS = ' \t\r\n"\'`,;(){}<>';
 
@@ -50,7 +48,6 @@ export class StderrRingBuffer {
     this.chunks = [];
     this.totalBytes = 0;
   }
-
   push(chunk) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
     if (buf.byteLength === 0) return;
@@ -73,7 +70,6 @@ export class StderrRingBuffer {
       }
     }
   }
-
   toString() {
     return Buffer.concat(this.chunks, this.totalBytes).toString('utf8');
   }
@@ -85,7 +81,6 @@ export function isBlockedLocalhostPortUrl(rawValue, blockedPort) {
   if (!Number.isInteger(targetPort) || targetPort <= 0) return { blocked: false };
   const trimmed = rawValue.trim();
   if (trimmed.length === 0) return { blocked: false };
-
   const candidates = new Set();
   if (trimmed.includes('://')) candidates.add(trimmed);
   for (let idx = trimmed.indexOf('://'); idx !== -1; idx = trimmed.indexOf('://', idx + 3)) {
@@ -116,7 +111,6 @@ export function isBlockedLocalhostPortUrl(rawValue, blockedPort) {
       candidates.add(`http://${tok}${portSuffix}`);
     }
   }
-
   for (const cand of candidates) {
     let parsed;
     try { parsed = new URL(cand); } catch { continue; }
@@ -163,14 +157,12 @@ export class ControlledMcpSubBackend {
     this.configs = new Map();
     this.states = new Map();
     this.nextReqId = 1;
-
     if (opts.backends && typeof opts.backends === 'object') {
       for (const id of Object.keys(opts.backends)) {
         if (Object.hasOwn(opts.backends, id)) this.registerBackend(id, opts.backends[id]);
       }
     }
   }
-
   registerBackend(backendId, config) {
     this.configs.set(backendId, {
       command: config.command,
@@ -194,12 +186,10 @@ export class ControlledMcpSubBackend {
       });
     }
   }
-
   async listCachedTools(backendId) {
     const cfg = this.configs.get(backendId);
     return cfg ? [...cfg.cachedTools] : [];
   }
-
   resolveBackendByToolName(toolName) {
     if (typeof toolName !== 'string' || toolName.length === 0) return null;
     const candidates = [];
@@ -216,12 +206,10 @@ export class ControlledMcpSubBackend {
     }
     return null;
   }
-
   getStderr(backendId) {
     const st = this.states.get(backendId);
     return st ? st.stderrRing.toString() : '';
   }
-
   getBackendState(backendId) {
     const st = this.states.get(backendId);
     if (!st) return null;
@@ -232,7 +220,6 @@ export class ControlledMcpSubBackend {
       stderrBytes: st.stderrRing.totalBytes,
     };
   }
-
   _handleStdoutLine(state, line) {
     const trimmed = line.trim();
     if (trimmed.length === 0) return;
@@ -257,7 +244,6 @@ export class ControlledMcpSubBackend {
       else entry.resolve(msg.result);
     }
   }
-
   async _ensureSpawned(backendId) {
     const cfg = this.configs.get(backendId);
     const state = this.states.get(backendId);
@@ -274,14 +260,12 @@ export class ControlledMcpSubBackend {
     }
     if (state.child && !state.child.killed && state.child.exitCode === null) return state;
     if (state.spawningPromise) return state.spawningPromise;
-
     state.spawningPromise = new Promise((resolve, reject) => {
       const env = buildSanitizedEnv(process.env, cfg.env);
       const child = this.spawnFn(cfg.command, cfg.args, { cwd: cfg.cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
       state.child = child;
       state.spawnedAt = Date.now();
       state.stdoutBuf = '';
-
       if (child.stderr) {
         child.stderr.on('data', (chunk) => state.stderrRing.push(chunk));
       }
@@ -297,7 +281,6 @@ export class ControlledMcpSubBackend {
           }
         });
       }
-
       const failPending = (reasonMsg) => {
         for (const [id, entry] of state.pending.entries()) {
           clearTimeout(entry.timer);
@@ -308,7 +291,6 @@ export class ControlledMcpSubBackend {
           state.pending.delete(id);
         }
       };
-
       child.on('exit', () => {
         const lifetime = Date.now() - state.spawnedAt;
         state.child = null;
@@ -319,7 +301,6 @@ export class ControlledMcpSubBackend {
         }
         failPending(`Sub-backend "${backendId}" exited after ${lifetime}ms`);
       });
-
       child.on('error', (err) => {
         state.child = null;
         state.spawningPromise = null;
@@ -328,19 +309,16 @@ export class ControlledMcpSubBackend {
         failPending(err.message);
         reject(err);
       });
-
       queueMicrotask(() => {
         if (state.child === child) resolve(state);
       });
     });
-
     try {
       return await state.spawningPromise;
     } finally {
       if (state.child) state.spawningPromise = null;
     }
   }
-
   async callTool(backendId, toolName, args = {}, lease = null) {
     const blocked = findBlockedPortInArgs(args, this.workbenchPort);
     if (blocked) {
@@ -348,7 +326,6 @@ export class ControlledMcpSubBackend {
       err.code = 'WORKBENCH_PORT_FORBIDDEN';
       throw err;
     }
-
     const resolvedId = backendId || this.resolveBackendByToolName(toolName);
     if (!resolvedId || !this.configs.has(resolvedId)) {
       return { ok: false, verdict: 'unavailable', reason: 'unknown_subbackend', code: 'PF_E_UNKNOWN_SUBBACKEND' };
@@ -357,7 +334,6 @@ export class ControlledMcpSubBackend {
     if (state.breakerOpen) {
       return { ok: false, verdict: 'unavailable', reason: 'subbackend_crash_breaker', code: 'PF_E_SUBBACKEND_BREAKER_OPEN' };
     }
-
     let active;
     try {
       active = await this._ensureSpawned(resolvedId);
@@ -370,11 +346,9 @@ export class ControlledMcpSubBackend {
         stderrTail: state.stderrRing.toString(),
       };
     }
-
     const cfg = this.configs.get(resolvedId);
     const id = this.nextReqId;
     this.nextReqId += 1;
-
     try {
       const result = await new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -400,7 +374,6 @@ export class ControlledMcpSubBackend {
       };
     }
   }
-
   async shutdownAll() {
     const waiters = [];
     for (const state of this.states.values()) {

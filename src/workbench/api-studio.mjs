@@ -1,18 +1,18 @@
 // Workbench Studio API router: state, causal graph, shadow dry-run explain,
 // 7-primitive rules CRUD, draft proposals, explicit asset import & probe, audit & why.
-
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertSafeSlotCmd, compareLex, isPlainObj, isSafeId, makeErr, parseJson, sha256Hex, toPosix } from '../kernel/primitives.mjs';
 import { appendRunEvent, normalizeRow, verifyRunEventChain, withImmediateTx } from '../kernel/store.mjs';
 import { listRunFacts } from '../kernel/facts.mjs';
 import { listPendingInterrupts } from '../kernel/policy.mjs';
-import { parseSkillFrontmatter } from '../kernel/doc-delivery.mjs';
+import { collectRequiredReadDocs, collectRequiredSkills, DEFAULT_INLINE_BUDGET, parseSkillFrontmatter } from '../kernel/doc-delivery.mjs';
+import { evaluatePredicate, projectCapabilityLease, validateAndSortGraph } from '../kernel/graph.mjs';
 import { deriveEnforcementGrade, planShortestPath } from '../kernel/mcp-server.mjs';
 import {
   approveDraftProposal, createDraftProposal, createRule, deleteRule,
   discardDraftProposal, evaluateRulesShadow, getExplicitAsset, getRule,
-  listDraftProposals, listExplicitAssets, listRules, registerExplicitAsset, updateRule,
+  listDraftProposals, listExplicitAssets, listRules, registerExplicitAsset, resolveEffectiveRules, updateRule,
 } from '../kernel/rules.mjs';
 import { buildCausalGraph, enrichRuns } from './projections.mjs';
 import { createOverridesRouter } from './api-overrides.mjs';
@@ -150,7 +150,6 @@ function probeAssetOnDisk(asset) {
 export function createStudioApiRouter(ctx) {
   const { store, pfHome, registry, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof, probeHardwareAuthStatus } = ctx;
   const handleOverridesApi = createOverridesRouter(ctx);
-
   return async function handleStudioApi({ method, pathname, urlObj, parts, body, res }) {
     if (method === 'GET' && pathname === '/api/state') {
       const wsFilter = urlObj.searchParams.get('workspaceId') || null, reqRunId = urlObj.searchParams.get('runId') || null;
@@ -171,7 +170,6 @@ export function createStudioApiRouter(ctx) {
         hardwareAuth: hw, hardwareStatus: hw, sseConnected: true,
       });
     }
-
     if (method === 'GET' && pathname === '/api/causal') {
       const wsId = urlObj.searchParams.get('workspaceId') || null;
       const runId = urlObj.searchParams.get('runId') || null;
@@ -179,24 +177,59 @@ export function createStudioApiRouter(ctx) {
         : (wsId ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 1').get(wsId)) : null);
       return sendJson(res, 200, buildCausalGraph(store, ctx, wsId || run?.workspace_id || null, run));
     }
-
     if (method === 'POST' && pathname === '/api/explain') {
-      const wsId = typeof body.workspaceId === 'string' && body.workspaceId ? body.workspaceId : null;
+      const wsIdIn = typeof body.workspaceId === 'string' && body.workspaceId ? body.workspaceId : null;
       const runId = typeof body.runId === 'string' && body.runId ? body.runId : null;
       const run = runId ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId))
-        : (wsId ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 1').get(wsId)) : null);
+        : (wsIdIn ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 1').get(wsIdIn)) : null);
+      const wsId = wsIdIn || run?.workspace_id || null;
+      const wsRow = wsId ? normalizeRow(store.db.prepare('SELECT default_lane, config_json FROM workspaces WHERE workspace_id = ?').get(wsId)) : null;
+      const wsCfg = parseJson(wsRow?.config_json, {});
+      const wsRoot = wsId ? normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(wsId))?.root_realpath || null : null;
       const simFacts = run ? [...listRunFacts(store, run.run_id)] : [];
       for (const d of Array.isArray(body.mockReadDocs) ? body.mockReadDocs : []) if (typeof d === 'string' && d.trim()) simFacts.push({ type: `doc.read:${toPosix(d.trim())}@mock`, subject: toPosix(d.trim()), verdict: 'verified', lane: run?.lane || 'draft', payload: {} });
       const mockChecks = Array.isArray(body.mockPassedChecks) ? body.mockPassedChecks : (Array.isArray(body.mockChecks) ? body.mockChecks : []);
       for (const c of mockChecks) if (typeof c === 'string' && c.trim()) simFacts.push({ type: c.trim(), subject: c.trim(), verdict: 'verified', lane: run?.lane || 'draft', payload: { command: c.trim(), check: c.trim() } });
       const action = String(body.action || body.actionId || 'edit');
-      const targetPaths = body.targetPath ? [String(body.targetPath)] : (Array.isArray(body.targetPaths) ? body.targetPaths : []);
+      const targetPaths = body.targetPath ? [String(body.targetPath)] : (Array.isArray(body.targetPaths) ? body.targetPaths.map(String).filter(Boolean) : []);
+      const activeSkills = Array.isArray(body.activeSkills) ? body.activeSkills.map(String).filter(Boolean) : (typeof body.activeSkills === 'string' ? body.activeSkills.split(',').map((s) => s.trim()).filter(Boolean) : []);
       const shadow = evaluateRulesShadow({
-        store, workspaceId: wsId || run?.workspace_id || null, runId: run?.run_id ?? null, action, targetPaths, facts: simFacts,
+        store, workspaceId: wsId, runId: run?.run_id ?? null, action, targetPaths, facts: simFacts,
         changedFilesCount: Number(body.changedFilesCount ?? body.changedFiles ?? 0), retryCount: Number(body.retryCount || 0),
-        activeSkills: Array.isArray(body.activeSkills) ? body.activeSkills : [], enforcementGrade: run ? deriveEnforcementGrade(run) : 'mcp_advisory',
+        activeSkills, enforcementGrade: run ? deriveEnforcementGrade(run) : 'mcp_advisory',
       });
-      const planRes = run ? planShortestPath(ctx.loadWorkflowSpecForRun(run), registry, new Set(simFacts.filter((f) => f.verdict === 'verified').map((f) => f.type))) : { shortestPath: [] };
+      const effSpec = isPlainObj(body.spec) && isPlainObj(body.spec.nodes) ? body.spec : (run ? ctx.loadWorkflowSpecForRun(run) : (ctx.listWorkflowFiles().find((w) => w.id === (wsCfg.workflowId || (wsRow?.default_lane === 'integrate' ? 'integrate-feature' : 'draft-quick')))?.merged || { id: 'draft', lane: 'draft', nodes: {}, invariants: [] }));
+      const effLane = body.lane === 'draft' || body.lane === 'integrate' ? body.lane : (effSpec.lane || run?.lane || wsRow?.default_lane || 'draft');
+      const simRun = run ? { ...run, lane: effLane } : { run_id: 'dryrun', workspace_id: wsId, lane: effLane, risk_tier: 'standard', isolation_mode: effLane === 'integrate' ? 'in-place-audited' : 'in-place-draft' };
+      const simEpoch = { lane: effLane, isolationMode: simRun.isolation_mode, scopeMode: effLane === 'integrate' ? 'exclude-non-code' : 'narrow-glob', scopeDigests: {}, policyDigest: 'default', rewindEpoch: Number(run?.rewind_epoch ?? 0), factEpochFloors: {} };
+      let lease = { activeNodeIds: Object.keys(effSpec.nodes || {}), writableGlobs: [], sandboxMode: 'read-only' };
+      try { lease = projectCapabilityLease({ run: simRun, spec: effSpec, facts: simFacts, role: body.role || (effLane === 'integrate' ? 'coordinator' : 'solo'), currentEpoch: simEpoch, changedPaths: targetPaths }); } catch {}
+      const effRules = resolveEffectiveRules(store, { workspaceId: wsId, runId: run?.run_id ?? null });
+      const pushedDocs = collectRequiredReadDocs(effRules, wsRoot).map((d) => {
+        const bytes = Buffer.byteLength(d.content || '', 'utf8');
+        return { docPath: d.docPath, label: d.label, bytes, deliveryStatus: bytes <= DEFAULT_INLINE_BUDGET ? 'inline_delivered' : 'spilled_receipt_required' };
+      });
+      const skillBundle = collectRequiredSkills({ store, pfHome, wsRoot, workspaceId: wsId, spec: effSpec, lease, effRules, activeSkillsHint: activeSkills });
+      const pushedSkills = skillBundle.resolved.map((s) => ({ skillId: s.skillId, title: s.fm?.title || s.skillId, source: s.source, bytes: s.bytes, sha256: s.sha256, deliveryStatus: s.bytes <= DEFAULT_INLINE_BUDGET ? 'inline_delivered' : 'spilled_receipt_required' }));
+      const verifiedSet = new Set(simFacts.filter((f) => f && f.verdict === 'verified').map((f) => f.type));
+      let sortedIds = [];
+      try { sortedIds = validateAndSortGraph(effSpec); } catch { sortedIds = Object.keys(effSpec.nodes || {}); }
+      const predCtx = { fields: { lane: effLane, role: simRun.lane === 'integrate' ? 'coordinator' : 'solo', riskTier: simRun.risk_tier || 'standard', isolationMode: simRun.isolation_mode }, facts: simFacts.filter((f) => f?.verdict === 'verified'), paths: targetPaths };
+      const nodeEvaluations = sortedIds.map((nid) => {
+        const n = effSpec.nodes?.[nid];
+        if (!n) return null;
+        let whenOk = true;
+        try { whenOk = evaluatePredicate(n.when, predCtx); } catch { whenOk = false; }
+        const emits = Array.isArray(n.emits) ? n.emits : [];
+        const done = emits.length > 0 && emits.every((ft) => verifiedSet.has(ft));
+        const missDeps = (Array.isArray(n.dependsOn) ? n.dependsOn : []).filter((d) => { const de = effSpec.nodes?.[d]?.emits || []; return de.length === 0 || !de.every((ft) => verifiedSet.has(ft)); });
+        const missFacts = (Array.isArray(n.requiredFacts) ? n.requiredFacts : []).filter((rf) => rf?.tier === 'universal' && !verifiedSet.has(rf.fact)).map((rf) => rf.fact);
+        const status = !whenOk ? 'skipped_when' : done ? 'done' : (missDeps.length === 0 && missFacts.length === 0 ? 'active' : 'blocked');
+        const reason = !whenOk ? 'when 条件未满足（跳过）' : done ? '已满足签发事实' : missDeps.length > 0 ? `等待前置步骤: ${missDeps.join(', ')}` : missFacts.length > 0 ? `缺少前置事实: ${missFacts.join(', ')}` : '当前允许执行';
+        return { nodeId: nid, title: n.title || nid, capabilityId: n.capabilityId || '', status, reason };
+      }).filter(Boolean);
+      let planRes = { shortestPath: [] };
+      try { planRes = planShortestPath(effSpec, registry, verifiedSet); } catch {}
       const pendingIntrs = run ? listPendingInterrupts(store, { runId: run.run_id }) : [];
       const planSteps = [
         ...pendingIntrs.map((it, i) => ({ step: i + 1, actor: 'human', title: `待人类拍板 (${it.shortCode})`, action: 'approve_interrupt', detail: it.kind })),
@@ -204,9 +237,8 @@ export function createStudioApiRouter(ctx) {
         ...planRes.shortestPath.map((s, i) => ({ step: pendingIntrs.length + shadow.missingRequirements.length + i + 1, actor: 'ai', title: `执行步骤 ${s.nodeId}`, action: s.capabilityId || s.nodeId, detail: `产出事实: ${(s.emits || []).join(', ') || '无'}` })),
       ];
       const headlines = { allow: `放行：动作「${action}」符合当前所有生效规则`, warn: `带提醒放行：动作「${action}」触发了提示规则`, require_approval: `需人类拍板：动作「${action}」需要确认后才可继续`, deny: `已拦截：动作「${action}」未满足硬性约束` };
-      return sendJson(res, 200, { verdict: shadow.verdict, headline: headlines[shadow.verdict] || headlines.allow, ruleTrace: shadow.ruleTrace, impact: shadow.impact, planSteps });
+      return sendJson(res, 200, { verdict: shadow.verdict, headline: headlines[shadow.verdict] || headlines.allow, lane: effLane, ruleTrace: shadow.ruleTrace, impact: shadow.impact, planSteps, pushedDocs, pushedSkills, missingSkills: skillBundle.missing, nodeEvaluations, leaseSummary: { activeNodeIds: lease.activeNodeIds, sandboxMode: lease.sandboxMode, writableGlobs: lease.writableGlobs } });
     }
-
     if (method === 'GET' && pathname === '/api/rules') return sendJson(res, 200, { rules: listRules(store, { workspaceId: urlObj.searchParams.get('workspaceId') || undefined }) });
     if (method === 'POST' && pathname === '/api/rules') {
       try { const rule = createRule(store, body); publishEvent('rule', { action: 'created', ruleId: rule.ruleId }); return sendJson(res, 200, { ok: true, rule }); }
@@ -227,7 +259,6 @@ export function createStudioApiRouter(ctx) {
       deleteRule(store, parts[2]); publishEvent('rule', { action: 'deleted', ruleId: parts[2] });
       return sendJson(res, 200, { ok: true, deleted: parts[2] });
     }
-
     if (method === 'GET' && pathname === '/api/proposals') {
       return sendJson(res, 200, { proposals: listDraftProposals(store, { status: urlObj.searchParams.get('status') || undefined, workspaceId: urlObj.searchParams.get('workspaceId') || undefined }) });
     }
@@ -245,11 +276,15 @@ export function createStudioApiRouter(ctx) {
       try { const proposal = discardDraftProposal(store, parts[2]); publishEvent('proposal', { action: 'discarded', proposalId: parts[2] }); return sendJson(res, 200, { ok: true, proposal }); }
       catch (err) { return sendJson(res, err?.code === 'PF_E_PROPOSAL_NOT_FOUND' ? 404 : 400, { error: err?.code || 'PROPOSAL_ERROR', message: err.message }); }
     }
-
     if (method === 'GET' && pathname === '/api/assets') {
       const workspaceId = urlObj.searchParams.get('workspaceId') || undefined;
+      const assets = listExplicitAssets(store, { workspaceId }).map((a) => {
+        if (a.kind !== 'skill' && a.kind !== 'doc') return a;
+        const cp = a.metadata?.skillMdPath || a.target;
+        return { ...a, diskAvailable: typeof a.metadata?.content === 'string' || Boolean(cp && fs.existsSync(cp)) };
+      });
       return sendJson(res, 200, {
-        assets: listExplicitAssets(store, { workspaceId }), skills: ctx.listStudioSkills(),
+        assets, skills: ctx.listStudioSkills(),
         tools: registry.listCapabilities().map((c) => ({ id: c.id, version: c.version, effect: c.effect, emits: c.emits })),
         loops: ctx.listWorkflowFiles().map((w) => ({ id: w.id, source: w.source, hasOverride: Boolean(w.patch), upstreamChanged: w.upstreamChanged, spec: w.merged })),
       });
@@ -302,7 +337,6 @@ export function createStudioApiRouter(ctx) {
       const asset = getExplicitAsset(store, parts[2]);
       return asset ? sendJson(res, 200, probeAssetOnDisk(asset)) : sendJson(res, 404, { error: 'ASSET_NOT_FOUND', ok: false, summary: '资产不存在' });
     }
-
     if (method === 'GET' && pathname === '/api/audit') {
       const wsId = urlObj.searchParams.get('workspaceId') || null;
       const runId = urlObj.searchParams.get('runId') || null;
@@ -318,7 +352,6 @@ export function createStudioApiRouter(ctx) {
       const chain = targetRun ? verifyRunEventChain(store, targetRun.run_id) : { ok: true };
       return sendJson(res, 200, { objects: { runs, facts, artifacts, deadEnds }, events, hashChainValid: Boolean(chain.ok) });
     }
-
     if (method === 'GET' && pathname === '/api/why') {
       const runId = urlObj.searchParams.get('runId') || '';
       const factType = urlObj.searchParams.get('factType') || '';
@@ -339,7 +372,6 @@ export function createStudioApiRouter(ctx) {
       ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
       return sendJson(res, 200, { runId, factType, verdict: facts[0]?.verdict || 'verified', facts, history });
     }
-
     if (method === 'POST' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'abort') {
       const runId = parts[2];
       const run = normalizeRow(store.db.prepare('SELECT run_id, status FROM runs WHERE run_id = ?').get(runId));
@@ -351,7 +383,6 @@ export function createStudioApiRouter(ctx) {
       publishEvent('run', { runId, status: 'aborted' });
       return sendJson(res, 200, { ok: true, runId, status: 'aborted' });
     }
-
     return handleOverridesApi({ method, pathname, urlObj, parts, body, res });
   };
 }

@@ -1,5 +1,4 @@
 /* Direction 01 Tokens: 2-tier canvas/surface contrast, Light + Dark themes */
-
 :root {
   --bg: #f4f5f7;
   --surface: #ffffff;
@@ -30,7 +29,6 @@
   --font-sans: "PingFang SC", "Microsoft YaHei UI", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Menlo, Consolas, monospace;
 }
-
 :root[data-theme="dark"] {
   --bg: #0b0e14;
   --surface: #141922;

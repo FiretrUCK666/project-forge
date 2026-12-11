@@ -1,7 +1,5 @@
 import { buildWorkpadMarker, embedWorkpadMarker, execCli, sleepMs } from './transport.mjs';
-
 const MERGE_RETRY_DELAYS = [1500, 3000];
-
 const itemNum = (ref) => (typeof ref === 'object' && ref !== null ? String(ref.number ?? ref.id ?? '') : String(ref ?? ''));
 
 function parseJson(text, ctx) {
@@ -46,7 +44,6 @@ function createGhDriver({ host, owner, repo, cwd, timeoutMs, execFn, retryDelays
   const slug = `${owner}/${repo}`;
   const hArgs = host && host !== 'github.com' ? ['--hostname', host] : [];
   const gh = (args, ctx) => runCliJson(execFn, 'gh', ['api', ...hArgs, ...args], { cwd, timeoutMs }, ctx);
-
   return Object.freeze({
     dialect: 'github',
     transport: 'cli:gh',
@@ -94,7 +91,6 @@ function createGlabDriver({ host, owner, repo, cwd, timeoutMs, execFn, retryDela
   const proj = encodeURIComponent(`${owner}/${repo}`);
   const env = host && host !== 'gitlab.com' ? { ...process.env, GITLAB_HOST: host } : undefined;
   const glab = (args, ctx) => runCliJson(execFn, 'glab', ['api', ...args], { cwd, env, timeoutMs }, ctx);
-
   return Object.freeze({
     dialect: 'gitlab',
     transport: 'cli:glab',
@@ -146,7 +142,6 @@ function createTeaDriver({ host, owner, repo, cwd, timeoutMs, execFn }) {
   const capped = Math.min(timeoutMs, 15_000);
   const rArgs = ['--repo', `${owner}/${repo}`];
   const teaJson = (args, ctx) => runCliJson(execFn, 'tea', [...args, '--output', 'json'], { cwd, timeoutMs: capped }, ctx);
-
   return Object.freeze({
     dialect: 'gitea',
     transport: 'cli:tea',

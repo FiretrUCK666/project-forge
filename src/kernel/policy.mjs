@@ -1,6 +1,5 @@
 // Axiom 3: Four meta-invariants, typed pf_propose actions, full 12-tuple waiver
 // challenges, opaque authority token table, and interrupt state machine.
-
 import crypto from 'node:crypto';
 import { isPlainObject, makeError, parseJson } from './primitives.mjs';
 import {
@@ -11,7 +10,6 @@ import {
   withImmediateTx,
 } from './store.mjs';
 import { applyMergePatch, validateAndSortGraph } from './graph.mjs';
-
 const RISK_ORDER = Object.freeze({ low: 0, standard: 1, high: 2 });
 const ALLOWED_PROPOSAL_ACTIONS = new Set(['insert_before', 'escalate_risk', 'split_run', 'waiver', 'abort_run']);
 const VALID_AUTHORITY_KINDS = new Set(['waiver', 'approval', 'policy_edit', 'session']);
@@ -36,7 +34,6 @@ export function checkDominatorInvariant(spec, fact, registry) {
   const invariants = Array.isArray(spec?.invariants) ? spec.invariants : [];
   const matching = invariants.filter((inv) => inv && inv.factType === fact?.type);
   if (matching.length === 0) return { ok: true };
-
   const capId = isPlainObject(fact?.proof) ? fact.proof.capabilityId : null;
   if (!capId || typeof capId !== 'string') {
     return { ok: false, code: 'PF_E_DOMINATOR_VIOLATION', reason: 'Protected factType missing proof.capabilityId' };
@@ -56,7 +53,6 @@ export function checkDominatorInvariant(spec, fact, registry) {
   }
   return { ok: true };
 }
-
 const DEFAULT_IMPL_FACT_TYPES = new Set(['pf.impl.edited', 'pf.verify.code_ok', 'impl.completed', 'verify.passed']);
 const DEFAULT_REVIEW_FACT_TYPES = new Set(['pf.review.approved', 'review.approved']);
 
@@ -68,7 +64,6 @@ export function checkSeparationOfDuties(run, facts = [], approvals = [], opts = 
   const reviewTypes = Array.isArray(opts?.reviewFactTypes) && opts.reviewFactTypes.length > 0
     ? new Set(opts.reviewFactTypes)
     : DEFAULT_REVIEW_FACT_TYPES;
-
   const implFact = facts.find(
     (f) => f && f.verdict === 'verified' && f.lane === 'integrate' && implTypes.has(f.type)
   );
@@ -141,7 +136,6 @@ export function issueAuthority(store, opts) {
   const createdAt = new Date(nowMs).toISOString();
   const expiresAt = new Date(nowMs + ttlMs).toISOString();
   const scopeJson = canonicalJson(isPlainObject(opts.scope) ? opts.scope : {});
-
   withImmediateTx(store, () => {
     store.db
       .prepare(
@@ -237,7 +231,6 @@ export function createInterrupt(store, input) {
     throw makeError('PF_E_INVALID_INTERRUPT', `Unsupported interrupt kind: ${String(input.kind)}`);
   }
   const dedupKey = String(input.dedupKey ?? `${input.kind}:${input.runId}`);
-
   return withImmediateTx(store, () => {
     const existing = normalizeRow(
       store.db.prepare('SELECT interrupt_id, short_code FROM interrupts WHERE run_id = ? AND status = ? AND dedup_key = ?').get(input.runId, 'pending', dedupKey)
@@ -292,7 +285,6 @@ export function resolveInterruptWithApproval(store, shortCode, decision) {
     const row = normalizeRow(store.db.prepare('SELECT * FROM interrupts WHERE short_code = ?').get(shortCode));
     if (!row) throw makeError('PF_E_INTERRUPT_NOT_FOUND', `Interrupt shortCode not found: ${shortCode}`);
     if (row.status !== 'pending') throw makeError('PF_E_INTERRUPT_RESOLVED', `Interrupt ${shortCode} is already ${row.status}`);
-
     const challengeTuple = JSON.parse(row.challenge_tuple_json);
     const now = new Date().toISOString();
     if (challengeTuple.expiresAt && Date.parse(String(challengeTuple.expiresAt)) <= Date.now()) {
@@ -306,11 +298,9 @@ export function resolveInterruptWithApproval(store, shortCode, decision) {
       appendRunEvent(store, row.run_id, 'interrupt_expired', { interruptId: row.interrupt_id, shortCode: row.short_code });
       return { expired: true };
     }
-
     const approved = Boolean(decision?.approved);
     const actor = typeof decision?.actor === 'string' && decision.actor.trim().length > 0 ? decision.actor.trim() : 'human';
     const reason = typeof decision?.reason === 'string' ? decision.reason : '';
-
     let authority;
     if (approved) {
       authority = issueAuthority(store, {
@@ -345,11 +335,9 @@ export function resolveInterruptWithApproval(store, shortCode, decision) {
       store.db.prepare('UPDATE interrupts SET status = ?, resolved_at = ? WHERE interrupt_id = ?').run('denied', now, row.interrupt_id);
       appendRunEvent(store, row.run_id, 'interrupt_denied', { interruptId: row.interrupt_id, shortCode: row.short_code, actor, reason });
     }
-
     const updated = hydrateInterrupt(normalizeRow(store.db.prepare('SELECT * FROM interrupts WHERE interrupt_id = ?').get(row.interrupt_id)));
     return authority ? { interrupt: updated, authority } : { interrupt: updated };
   });
-
   if (outcome.expired) {
     throw makeError('PF_E_INTERRUPT_EXPIRED', `Interrupt ${shortCode} has expired`);
   }
@@ -381,7 +369,6 @@ function getRunFailingPaths(store, run, proposal) {
 export function validateProposal(store, run, spec, proposal, registry) {
   const mono = checkMonotonicAiOnly(proposal);
   if (!mono.ok) return { accepted: false, code: mono.code, reason: mono.reason };
-
   const action = proposal.action;
   if (action === 'insert_before') {
     const { targetNodeId, nodeId, capabilityId } = proposal;
@@ -402,7 +389,6 @@ export function validateProposal(store, run, spec, proposal, registry) {
     if (Object.hasOwn(spec.nodes, nodeId) && spec.nodes[nodeId] !== null) {
       return { accepted: false, code: 'PF_E_NODE_EXISTS', reason: `Cannot overwrite existing node "${nodeId}"` };
     }
-
     const existingDeps = Array.isArray(spec.nodes[targetNodeId].dependsOn) ? [...spec.nodes[targetNodeId].dependsOn] : [];
     const patch = {
       nodes: {
@@ -413,7 +399,6 @@ export function validateProposal(store, run, spec, proposal, registry) {
     validateAndSortGraph(applyMergePatch(spec, patch));
     const nextOverride = applyMergePatch(JSON.parse(run.graph_override_json || '{}'), patch);
     const updatedGraphVersion = `${spec.version || '1.0.0'}+prop.${sha256Hex(canonicalJson(nextOverride)).slice(0, 8)}`;
-
     withImmediateTx(store, () => {
       store.db
         .prepare('UPDATE runs SET graph_override_json = ?, updated_at = ? WHERE run_id = ?')
@@ -422,7 +407,6 @@ export function validateProposal(store, run, spec, proposal, registry) {
     });
     return { accepted: true, updatedGraphVersion, reason: `Inserted "${nodeId}" before "${targetNodeId}"` };
   }
-
   if (action === 'escalate_risk') {
     const nextRisk = proposal.riskTier;
     if (nextRisk !== 'standard' && nextRisk !== 'high') {
@@ -442,7 +426,6 @@ export function validateProposal(store, run, spec, proposal, registry) {
     });
     return { accepted: true, riskTier: nextRisk, peakRiskTier: nextPeak, reason: `Escalated risk tier to "${nextRisk}"` };
   }
-
   if (action === 'split_run') {
     const paths = Array.isArray(proposal.paths) ? proposal.paths.map((p) => String(p).split('\\').join('/')) : [];
     if (paths.length === 0) return { accepted: false, code: 'PF_E_INVALID_PROPOSAL', reason: 'split_run requires non-empty paths array' };
@@ -471,7 +454,6 @@ export function validateProposal(store, run, spec, proposal, registry) {
         };
       }
     }
-
     const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
     withImmediateTx(store, () => {
       const now = new Date().toISOString();
@@ -485,7 +467,6 @@ export function validateProposal(store, run, spec, proposal, registry) {
     });
     return { accepted: true, newRunId, peakRiskTier: run.peak_risk_tier, scopedPaths: paths, reason: `Created child run "${newRunId}"` };
   }
-
   if (action === 'waiver') {
     const { invariantId, scopeDigest, reason } = proposal;
     if (!invariantId || !scopeDigest) {

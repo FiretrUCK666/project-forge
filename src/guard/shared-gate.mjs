@@ -1,13 +1,11 @@
 // Host-neutral <10ms fast workspace gate, tool-name normalization,
 // shell tokenizer, bypass-flag detector, and glob lease matcher. Zero regex.
-
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { toPosix } from '../kernel/primitives.mjs';
-
 const READ_TOOLS = new Set(['read', 'read_file', 'readfile', 'file_read']);
 const GIT_OPTS_WITH_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'sh.exe', 'bash.exe']);
@@ -108,14 +106,11 @@ export function fastWorkspaceGate(cwdOrOpts, maybeOpts = {}) {
   const pfHome = opts.pfHome ?? opts.pfHomeDir ?? path.join(os.homedir(), '.project-forge');
   const pfBinPath = opts.pfBinPath ?? opts.pfEntryPath ?? null;
   const elapsed = () => Number((performance.now() - t0).toFixed(3));
-
   if (pfBinPath && !fs.existsSync(pfBinPath)) return { attached: false, exitCode: 0, reason: 'pf_not_installed', elapsedMs: elapsed() };
-
   const realCwd = safeRealpathSync(cwd);
   const ancestors = collectAncestors(realCwd);
   const gitCommonDir = resolveGitCommonDirFast(realCwd);
   const indexPath = path.join(pfHome, 'attached-roots.json');
-
   if (fs.existsSync(indexPath)) {
     try {
       const hit = matchAttachedIndex(JSON.parse(fs.readFileSync(indexPath, 'utf8')), gitCommonDir, ancestors);

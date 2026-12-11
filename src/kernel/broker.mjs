@@ -1,6 +1,5 @@
 // Axiom 4: Broker IPC server, zero-zombie shim watchdog, idle shutdown with
 // WAL checkpoint, and re-exported client connection helpers.
-
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -39,7 +38,6 @@ export async function runBrokerServer(opts) {
   const workbenchHost = opts.workbenchHost || null;
   const { kind, endpoint } = computeBrokerEndpoint(resolvedHome);
   const startedAt = new Date().toISOString();
-
   if (kind === 'unix') {
     fs.mkdirSync(path.dirname(endpoint), { recursive: true, mode: 0o700 });
     if (fs.existsSync(endpoint)) {
@@ -53,13 +51,11 @@ export async function runBrokerServer(opts) {
       safeUnlink(endpoint);
     }
   }
-
   let activeIpcLeases = 0;
   let activeSseClients = 0;
   let idleSince = Date.now();
   let shuttingDown = false;
   const sockets = new Set();
-
   function countPendingInterrupts() {
     if (!store || !store.db) return 0;
     try {
@@ -69,9 +65,7 @@ export async function runBrokerServer(opts) {
       return 0;
     }
   }
-
   let idleTimer = null;
-
   function shutdown(exitCode = 0) {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -94,7 +88,6 @@ export async function runBrokerServer(opts) {
       if (opts.noProcessExit !== true) process.exit(exitCode);
     }, 500).unref();
   }
-
   const server = net.createServer((socket) => {
     if (shuttingDown) {
       socket.destroy();
@@ -105,15 +98,12 @@ export async function runBrokerServer(opts) {
     idleSince = Date.now();
     let buf = Buffer.alloc(0);
     let frameQueue = Promise.resolve();
-
     socket.on('close', () => {
       sockets.delete(socket);
       activeIpcLeases = Math.max(0, activeIpcLeases - 1);
       if (activeIpcLeases === 0) idleSince = Date.now();
     });
-
     socket.on('error', () => {});
-
     async function processFrame(rawLine) {
       let req;
       try {
@@ -122,21 +112,17 @@ export async function runBrokerServer(opts) {
         sendJsonRpc(socket, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON frame' } });
         return;
       }
-
       if (!req || typeof req !== 'object' || Array.isArray(req)) {
         sendJsonRpc(socket, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
         return;
       }
-
       const id = Object.hasOwn(req, 'id') ? req.id : null;
       const method = typeof req.method === 'string' ? req.method : '';
       const params = Object.hasOwn(req, 'params') ? req.params : {};
-
       if (method === 'broker/ping') {
         sendJsonRpc(socket, { jsonrpc: '2.0', id, result: { ok: true, pid: process.pid, startedAt, pfHome: resolvedHome } });
         return;
       }
-
       if (method === 'broker/shutdown') {
         const reply = JSON.stringify({ jsonrpc: '2.0', id, result: { ok: true, shuttingDown: true } }) + '\n';
         if (!socket.destroyed && socket.writable) {
@@ -146,7 +132,6 @@ export async function runBrokerServer(opts) {
         }
         return;
       }
-
       if (method === 'workbench/ensure' && workbenchHost && typeof workbenchHost.ensureStarted === 'function') {
         try {
           const info = await workbenchHost.ensureStarted({
@@ -159,13 +144,11 @@ export async function runBrokerServer(opts) {
         }
         return;
       }
-
       const handler = Object.hasOwn(handlers, method) ? handlers[method] : null;
       if (typeof handler !== 'function') {
         sendJsonRpc(socket, { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } });
         return;
       }
-
       try {
         const result = await handler(params, {
           pfHome: resolvedHome,
@@ -187,7 +170,6 @@ export async function runBrokerServer(opts) {
         });
       }
     }
-
     socket.on('data', (chunk) => {
       idleSince = Date.now();
       buf = Buffer.concat([buf, chunk]);
@@ -196,7 +178,6 @@ export async function runBrokerServer(opts) {
         socket.destroy();
         return;
       }
-
       while (true) {
         const nlIdx = buf.indexOf(0x0a);
         if (nlIdx === -1) break;
@@ -208,14 +189,12 @@ export async function runBrokerServer(opts) {
       }
     });
   });
-
   await new Promise((resolve, reject) => {
     server.once('error', (err) => {
       safeUnlink(startupLockPath);
       if (store) closeStore(store, { checkpoint: true });
       reject(err);
     });
-
     server.listen(endpoint, () => {
       if (kind === 'unix') {
         try { fs.chmodSync(endpoint, 0o600); } catch {}
@@ -224,7 +203,6 @@ export async function runBrokerServer(opts) {
       resolve();
     });
   });
-
   const checkInterval = Math.min(500, Math.max(100, Math.floor(idleTtlMs / 4)));
   idleTimer = setInterval(() => {
     const pendingHumanInterrupts = countPendingInterrupts();
@@ -235,11 +213,9 @@ export async function runBrokerServer(opts) {
     if (Date.now() - idleSince >= idleTtlMs) shutdown(0);
   }, checkInterval);
   idleTimer.unref();
-
   const onSig = () => shutdown(0);
   process.on('SIGINT', onSig);
   process.on('SIGTERM', onSig);
-
   return { endpoint, shutdown, server };
 }
 
@@ -248,25 +224,21 @@ export function installShimWatchdog(opts) {
   const intervalMs = Math.max(250, Number(opts?.intervalMs ?? 3000));
   const onShutdown = typeof opts?.onShutdown === 'function' ? opts.onShutdown : () => process.exit(0);
   let triggered = false;
-
   function trigger() {
     if (triggered) return;
     triggered = true;
     clearInterval(timer);
     onShutdown();
   }
-
   const onStdinEnd = () => trigger();
   const onStdinClose = () => trigger();
   const onStdoutError = (err) => { if (err && err.code === 'EPIPE') trigger(); };
   const onSignal = () => trigger();
-
   process.stdin.on('end', onStdinEnd);
   process.stdin.on('close', onStdinClose);
   process.stdout.on('error', onStdoutError);
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
-
   const timer = setInterval(() => {
     if (process.platform !== 'win32' && process.ppid !== initialPpid) {
       trigger();
@@ -279,7 +251,6 @@ export function installShimWatchdog(opts) {
     }
   }, intervalMs);
   timer.unref();
-
   return function uninstallWatchdog() {
     clearInterval(timer);
     process.stdin.off('end', onStdinEnd);

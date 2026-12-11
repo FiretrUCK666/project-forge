@@ -1,14 +1,12 @@
 // Optional hardware authentication providers (Tier 1):
 // 1. WebAuthn Level 2 zero-CBOR verifier using response.getPublicKey() SPKI DER (ES256 -7, RS256 -257)
 // 2. OpenSSH FIDO2 detached signature verification via `ssh-keygen -Y verify` (argv-only, zero shell)
-
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPlainObj } from '../kernel/primitives.mjs';
 import { writeJsonAtomic } from '../kernel/store.mjs';
-
 const VALID_ALGS = new Set([-7, -257]);
 const FLAG_UP = 0x01;
 const FLAG_UV = 0x04;
@@ -93,7 +91,6 @@ export function verifyWebAuthnRegistration(input = {}) {
   if (!spkiBuf || spkiBuf.byteLength < 32) return { ok: false, error: 'Missing or invalid SPKI DER publicKey' };
   const keyCheck = validateSpkiKey(spkiBuf, alg);
   if (!keyCheck.ok) return { ok: false, error: keyCheck.error };
-
   const rawCd = input.clientDataJSON ?? input.clientDataJSONB64;
   const expOrigin = input.expectedOrigin ?? input.origin;
   if (!input.expectedChallenge || !expOrigin) {
@@ -121,14 +118,12 @@ export function verifyWebAuthnAssertion({
   const alg = Number(credentialRecord.alg);
   if (!VALID_ALGS.has(alg)) return { ok: false, error: `Unsupported algorithm: ${String(alg)}` };
   if (!expectedChallenge || !expectedOrigin) return { ok: false, error: 'expectedChallenge and expectedOrigin are required' };
-
   const cd = parseClientData(clientDataJSONB64);
   if (!cd.ok) return { ok: false, error: cd.error };
   if (cd.parsed.type !== 'webauthn.get') return { ok: false, error: `Invalid assertion type: ${String(cd.parsed.type)}` };
   if (cd.parsed.challenge !== expectedChallenge) return { ok: false, error: 'Assertion challenge mismatch' };
   if (cd.parsed.origin !== expectedOrigin) return { ok: false, error: 'Assertion origin mismatch' };
   if (cd.parsed.crossOrigin === true) return { ok: false, error: 'Cross-origin WebAuthn assertion is forbidden' };
-
   const authBuf = decodeBase64Flexible(authenticatorDataB64);
   if (!authBuf || authBuf.byteLength < 37) return { ok: false, error: 'authenticatorData must be >= 37 bytes' };
   if (!crypto.timingSafeEqual(authBuf.subarray(0, 32), sha256Buf(String(expectedRpId || 'localhost')))) {
@@ -137,21 +132,17 @@ export function verifyWebAuthnAssertion({
   const flags = authBuf[32];
   if ((flags & FLAG_UP) === 0) return { ok: false, error: 'User Presence (UP) flag is not set' };
   if ((flags & FLAG_UV) === 0) return { ok: false, error: 'User Verification (UV) flag is not set' };
-
   const prevCount = Number(credentialRecord.signCount || 0);
   const newSignCount = authBuf.readUInt32BE(33);
   if ((prevCount > 0 || newSignCount > 0) && newSignCount <= prevCount) {
     return { ok: false, error: `Non-monotonic signCount (${newSignCount} <= ${prevCount})` };
   }
-
   const spkiBuf = decodeBase64Flexible(credentialRecord.spkiDerBase64Url ?? credentialRecord.publicKeyBase64);
   if (!spkiBuf) return { ok: false, error: 'Stored credential SPKI key is corrupt' };
   const keyCheck = validateSpkiKey(spkiBuf, alg);
   if (!keyCheck.ok) return { ok: false, error: keyCheck.error };
-
   const sigBuf = decodeBase64Flexible(signatureB64);
   if (!sigBuf || sigBuf.byteLength === 0) return { ok: false, error: 'Missing or invalid signature' };
-
   const signedPayload = Buffer.concat([authBuf, sha256Buf(cd.buf)]);
   let verified = false;
   try { verified = crypto.verify('sha256', signedPayload, keyCheck.keyObj, sigBuf); } catch { verified = false; }

@@ -1,6 +1,5 @@
 // Axiom 2: id-keyed StepGraph validation & topological sort, CapabilityLease
 // projection, stepKey hashing, loop/stagnation brakes, and re-exported patch/subgraph APIs.
-
 import path from 'node:path';
 import { compareLex, isPlainObject, makeError, parseJson, sha256Hex, toPosix } from './primitives.mjs';
 import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
@@ -9,7 +8,6 @@ import { applyMergePatch, assertSafeKeys, evaluatePredicate, makeMergePatch } fr
 import { createSubgraphExecutor, MAX_SUBGRAPH_DEPTH } from './subgraph.mjs';
 
 export { applyMergePatch, evaluatePredicate, makeMergePatch, MAX_SUBGRAPH_DEPTH };
-
 const MAX_DEAD_ENDS = 20;
 
 export function validateAndSortGraph(spec) {
@@ -20,7 +18,6 @@ export function validateAndSortGraph(spec) {
     throw makeError('PF_E_NODES_MUST_BE_MAP', 'StepGraphSpec.nodes must be an id-keyed plain object map');
   }
   assertSafeKeys(spec.nodes);
-
   const activeNodes = new Map();
   for (const nodeId of Object.keys(spec.nodes)) {
     if (!Object.hasOwn(spec.nodes, nodeId)) continue;
@@ -39,7 +36,6 @@ export function validateAndSortGraph(spec) {
     }
     activeNodes.set(nodeId, node);
   }
-
   for (const [nodeId, node] of activeNodes.entries()) {
     const deps = Array.isArray(node.dependsOn) ? node.dependsOn : [];
     for (let i = 0; i < deps.length; i += 1) {
@@ -48,22 +44,18 @@ export function validateAndSortGraph(spec) {
       }
     }
   }
-
   const state = new Map();
   const depth = new Map();
   const ancestors = new Map();
-
   function visit(nodeId) {
     const st = state.get(nodeId) ?? 0;
     if (st === 1) throw makeError('PF_E_GRAPH_CYCLE', `Cycle detected involving node "${nodeId}"`);
     if (st === 2) return;
     state.set(nodeId, 1);
-
     const node = activeNodes.get(nodeId);
     const deps = Array.isArray(node.dependsOn) ? node.dependsOn : [];
     let maxDepDepth = -1;
     const anc = new Set();
-
     for (let i = 0; i < deps.length; i += 1) {
       const depId = deps[i];
       visit(depId);
@@ -72,14 +64,11 @@ export function validateAndSortGraph(spec) {
       anc.add(depId);
       for (const a of ancestors.get(depId)) anc.add(a);
     }
-
     depth.set(nodeId, maxDepDepth + 1);
     ancestors.set(nodeId, anc);
     state.set(nodeId, 2);
   }
-
   for (const nodeId of activeNodes.keys()) visit(nodeId);
-
   for (const [nodeId, node] of activeNodes.entries()) {
     if (node.rejectTo !== undefined && node.rejectTo !== null) {
       const anc = ancestors.get(nodeId);
@@ -91,7 +80,6 @@ export function validateAndSortGraph(spec) {
       }
     }
   }
-
   return [...activeNodes.keys()].sort((a, b) => {
     const da = depth.get(a);
     const db = depth.get(b);
@@ -177,7 +165,6 @@ export function projectCapabilityLease(opts) {
     hostCapabilities = { hasPostToolHook: false },
     currentEpoch,
   } = opts ?? {};
-
   const activeSpec = frame && isPlainObject(frame.spec) ? frame.spec : spec;
   const sortedNodeIds = validateAndSortGraph(activeSpec);
   const runId = run?.run_id ?? run?.runId ?? '';
@@ -191,12 +178,10 @@ export function projectCapabilityLease(opts) {
     baseRefOid: run?.base_ref_oid ?? run?.baseRefOid ?? null,
     policyRefOid: run?.policy_ref_oid ?? run?.policyRefOid ?? null,
   };
-
   const allowedScopes = getAllowedScopeModesForLane(lane);
   const validPredFacts = currentEpoch
     ? facts.filter((f) => f && isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, epoch))
     : facts.filter((f) => f && f.verdict === 'verified' && f.lane === lane);
-
   const predCtx = {
     fields: {
       lane,
@@ -207,7 +192,6 @@ export function projectCapabilityLease(opts) {
     facts: validPredFacts,
     paths: Array.isArray(opts?.changedPaths) ? opts.changedPaths : [],
   };
-
   const satisfiedNodes = new Set();
   const skippedNodes = new Set();
   for (let i = 0; i < sortedNodeIds.length; i += 1) {
@@ -223,7 +207,6 @@ export function projectCapabilityLease(opts) {
       satisfiedNodes.add(nodeId);
     }
   }
-
   const activeNodeIds = [];
   const reqMap = new Map();
   const pinnedTools = {};
@@ -233,17 +216,14 @@ export function projectCapabilityLease(opts) {
   let hasEligibleExternalNode = false;
   let desiredSandboxMode = 'read-only';
   const writableSet = new Set();
-
   for (let i = 0; i < sortedNodeIds.length; i += 1) {
     const nodeId = sortedNodeIds[i];
     if (satisfiedNodes.has(nodeId) || skippedNodes.has(nodeId)) continue;
     const node = activeSpec.nodes[nodeId];
     const deps = Array.isArray(node.dependsOn) ? node.dependsOn : [];
     if (!deps.every((d) => satisfiedNodes.has(d))) continue;
-
     activeNodeIds.push(nodeId);
     if (node.capabilityId) pinnedTools[nodeId] = [node.capabilityId];
-
     const reqs = Array.isArray(node.requiredFacts) ? node.requiredFacts : [];
     let nodeUniversalBlocked = false;
     for (let j = 0; j < reqs.length; j += 1) {
@@ -266,7 +246,6 @@ export function projectCapabilityLease(opts) {
         }
       }
     }
-
     const nodeMode = node.sandboxMode ?? (Array.isArray(node.writableGlobs) && node.writableGlobs.length > 0 ? 'sandbox-write' : 'read-only');
     if (nodeMode === 'external-oneway') {
       desiredSandboxMode = 'external-oneway';
@@ -280,11 +259,9 @@ export function projectCapabilityLease(opts) {
       writableSet.add('**/*');
     }
   }
-
   const isReviewer = role === 'reviewer';
   const isCoordinatorIntegrate = lane === 'integrate' && role === 'coordinator';
   const blockedByFacts = hasUniversalBlock || hasHostObservedBlock;
-
   let sandboxMode;
   if (isReviewer) {
     sandboxMode = 'read-only';
@@ -295,7 +272,6 @@ export function projectCapabilityLease(opts) {
   } else {
     sandboxMode = blockedByFacts ? 'read-only' : desiredSandboxMode;
   }
-
   let writableGlobs = isReviewer || isCoordinatorIntegrate || blockedByFacts || sandboxMode === 'read-only'
     ? []
     : [...writableSet];
@@ -308,10 +284,8 @@ export function projectCapabilityLease(opts) {
         : writableGlobs.filter((g) => scoped.some((sp) => path.posix.matchesGlob(toPosix(sp), toPosix(g)) || sp === g));
     }
   }
-
   const allowedTools = ['pf_orient', 'pf_run', 'pf_plan', 'pf_propose', 'pf_artifact', 'Read', 'Grep', 'Glob'];
   if (writableGlobs.length > 0) allowedTools.push('Edit', 'Write');
-
   return {
     runId, role, activeNodeIds, requiredFacts: [...reqMap.values()],
     allowedTools, pinnedTools, writableGlobs, sandboxMode, degradedAdvisories,
@@ -342,19 +316,15 @@ export function recordFailureAndCheckStagnation(store, runId, failure) {
     const summary = String(failure?.summary ?? '');
     const capabilityId = String(failure?.capabilityId ?? '');
     const now = new Date().toISOString();
-
     const deadEnds = parseJson(row.dead_ends_json, []).filter((item) => item && item.fingerprint !== fingerprint);
     deadEnds.push({ fingerprint, summary, capabilityId, at: now });
     const trimmedDeadEnds = deadEnds.slice(-MAX_DEAD_ENDS);
-
     const prevFp = row.last_failure_fingerprint;
     const nextStagnation = prevFp === fingerprint ? Number(row.stagnation_count) + 1 : 1;
     const resetUsed = Number(row.hypothesis_reset_used) === 1;
-
     store.db
       .prepare('UPDATE runs SET dead_ends_json = ?, last_failure_fingerprint = ?, stagnation_count = ?, updated_at = ? WHERE run_id = ?')
       .run(canonicalJson(trimmedDeadEnds), fingerprint, nextStagnation, now, runId);
-
     const stagnated = nextStagnation >= 2;
     const canResetWithHypothesis = stagnated && !resetUsed;
     return {

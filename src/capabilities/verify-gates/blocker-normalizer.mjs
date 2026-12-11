@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
-
 const isDigit = (code) => code >= 48 && code <= 57;
 const isHex = (code) => (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
 const isIdentChar = (code) => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
@@ -14,7 +13,6 @@ const isHexRange = (str, start, count) => {
   for (let i = 0; i < count; i += 1) if (!isHex(str.charCodeAt(start + i))) return false;
   return true;
 };
-
 // 1. ANSI escape sequences (CSI and OSC)
 export function stripAnsi(text) {
   let out = '';
@@ -58,7 +56,6 @@ export function stripAnsi(text) {
   }
   return out;
 }
-
 // 2. ISO-8601 timestamps (YYYY-MM-DD[T ]HH:MM:SS[.sss][Z|+/-HH:MM])
 export function normalizeIsoTimestamps(text) {
   let out = '';
@@ -105,7 +102,6 @@ export function normalizeIsoTimestamps(text) {
   }
   return out;
 }
-
 // 3. RFC-4122 UUIDs (8-4-4-4-12 hex)
 export function normalizeUuids(text) {
   let out = '';
@@ -135,7 +131,6 @@ export function normalizeUuids(text) {
   }
   return out;
 }
-
 // 4. PID and port numbers
 const PID_PORT_TOKENS = Object.freeze([
   { prefix: 'pid=', replacement: 'pid=<PID>', boundary: true },
@@ -167,7 +162,6 @@ export function normalizePidAndPort(text) {
   }
   return out;
 }
-
 const isPathTerminator = (c) => c === 32 || c === 9 || c === 10 || c === 13 || c === 34 || c === 39 || c === 41 || c === 44 || c === 58 || c === 59 || c === 62 || c === 93;
 
 export function normalizeTempPaths(text) {
@@ -199,13 +193,11 @@ export function normalizeTempPaths(text) {
   }
   return out;
 }
-
 // 6. :line:col locations
 export function normalizeLineCol(text) {
   let out = '';
   let i = 0;
   const len = text.length;
-
   while (i < len) {
     if (text[i] === ':' && i + 1 < len && isDigit(text.charCodeAt(i + 1))) {
       let j = i + 1;
@@ -223,7 +215,6 @@ export function normalizeLineCol(text) {
     out += text[i];
     i += 1;
   }
-
   return out;
 }
 

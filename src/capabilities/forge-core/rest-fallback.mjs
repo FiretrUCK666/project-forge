@@ -76,7 +76,6 @@ export function resolveHostDialect(hostname, hostsMap = {}) {
   }
   return Object.hasOwn(KNOWN_PUBLIC_HOSTS, key) ? { host: key, ...KNOWN_PUBLIC_HOSTS[key], source: 'builtin' } : null;
 }
-
 const itemId = (ref) => (typeof ref === 'object' && ref !== null ? String(ref.number ?? ref.id ?? '') : String(ref ?? ''));
 
 export function createRestForgeDriver({
@@ -86,12 +85,10 @@ export function createRestForgeDriver({
   const norm = dialect === 'forgejo' ? 'gitea' : dialect;
   const spec = DIALECTS[norm];
   if (!spec) throw new Error(`Unsupported REST forge dialect: ${String(dialect)}`);
-
   const base = String(apiBase).endsWith('/') ? String(apiBase).slice(0, -1) : String(apiBase);
   const secrets = token ? [token] : [];
   const authHeaders = token ? spec.authHeader(token) : {};
   const api = async (method, rel, body) => (await fetchFn(`${base}${rel}`, { method, headers: authHeaders, body, timeoutMs, secrets })).data;
-
   return Object.freeze({
     dialect: norm,
     transport: 'rest',

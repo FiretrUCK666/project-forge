@@ -80,31 +80,25 @@ export function parsePorcelainV2Z(stdout) {
   const ignoredFiles = [];
   const renamedFromFiles = [];
   const renames = [];
-
   if (!stdout) {
     return { trackedDirty: false, trackedDirtyFiles, stagedFiles, untrackedFiles, ignoredFiles, renamedFromFiles, renames };
   }
-
   const tokens = stdout.split('\0');
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i];
     if (!tok) continue;
-
     const code = tok[0];
     if (code === '#') continue;
-
     if (code === '?') {
       const p = toPosixPath(tok.slice(2));
       if (p) untrackedFiles.push(p);
       continue;
     }
-
     if (code === '!') {
       const p = toPosixPath(tok.slice(2));
       if (p) ignoredFiles.push(p);
       continue;
     }
-
     if (code === '1') {
       const xy = tok.slice(2, 4);
       const pathStart = nthSpaceIndex(tok, 8);
@@ -115,7 +109,6 @@ export function parsePorcelainV2Z(stdout) {
       }
       continue;
     }
-
     if (code === '2') {
       const xy = tok.slice(2, 4);
       const pathStart = nthSpaceIndex(tok, 9);
@@ -134,7 +127,6 @@ export function parsePorcelainV2Z(stdout) {
       i += 1;
       continue;
     }
-
     if (code === 'u') {
       const pathStart = nthSpaceIndex(tok, 10);
       if (pathStart !== -1) {
@@ -144,13 +136,11 @@ export function parsePorcelainV2Z(stdout) {
       }
     }
   }
-
   trackedDirtyFiles.sort(compareLex);
   stagedFiles.sort(compareLex);
   untrackedFiles.sort(compareLex);
   ignoredFiles.sort(compareLex);
   renamedFromFiles.sort(compareLex);
-
   return {
     trackedDirty: trackedDirtyFiles.length > 0,
     trackedDirtyFiles,
@@ -173,7 +163,6 @@ export async function resolveGitCommonDir(rootDir) {
       gitCommonDirRealpath: null,
     };
   }
-
   const lines = splitLines(res.stdout);
   if (lines.length < 2) {
     return {
@@ -183,10 +172,8 @@ export async function resolveGitCommonDir(rootDir) {
       gitCommonDirRealpath: null,
     };
   }
-
   const gitCommonDirRealpath = safeRealpath(path.resolve(rootRealpath, lines[0]));
   const toplevelRealpath = safeRealpath(path.resolve(rootRealpath, lines[1]));
-
   return {
     isGitRepo: true,
     rootRealpath,
@@ -244,7 +231,6 @@ export async function getRepoSnapshot(rootDir) {
       remotes: [],
     };
   }
-
   const cwd = resolved.toplevelRealpath ?? resolved.rootRealpath;
   const [headRes, treeRes, statusRes, remotes, branch] = await Promise.all([
     runGit(cwd, ['rev-parse', '--verify', 'HEAD']),
@@ -253,11 +239,9 @@ export async function getRepoSnapshot(rootDir) {
     listGitRemotes(cwd),
     getCurrentBranch(cwd),
   ]);
-
   const headSha = headRes.exitCode === 0 ? (splitLines(headRes.stdout)[0] ?? null) : null;
   const treeDigest = treeRes.exitCode === 0 ? (splitLines(treeRes.stdout)[0] ?? null) : null;
   const parsed = parsePorcelainV2Z(statusRes.exitCode === 0 ? statusRes.stdout : '');
-
   let infoExcludeFiles = [];
   if (resolved.gitCommonDirRealpath) {
     const excludePath = path.join(resolved.gitCommonDirRealpath, 'info', 'exclude');
@@ -274,7 +258,6 @@ export async function getRepoSnapshot(rootDir) {
       }
     }
   }
-
   return {
     isGitRepo: true,
     rootRealpath: resolved.rootRealpath,

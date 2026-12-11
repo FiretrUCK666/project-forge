@@ -1,6 +1,5 @@
 // Read-only Workbench projections: epoch reconstruction, focus track,
 // rule trace, 4-column causal graph, run enrichment, and studio skill discovery.
-
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPlainObj, isSafeId, parseJson, readJsonSafe } from '../kernel/primitives.mjs';
@@ -11,6 +10,62 @@ import { listPendingInterrupts } from '../kernel/policy.mjs';
 import { deriveEnforcementGrade, derivePostHookOnline } from '../kernel/mcp-server.mjs';
 import { resolveEffectiveRules } from '../kernel/rules.mjs';
 import { listWorkflowSpecs, loadWorkflowSpec } from '../kernel/workflows.mjs';
+
+export const CAPABILITY_GROUPS = Object.freeze([
+  { id: 'workspace', zh: '代码与工作区', en: 'Code & Workspace' },
+  { id: 'verify', zh: '验证与安全', en: 'Verify & Security' },
+  { id: 'review', zh: '审查与门禁', en: 'Review & Gates' },
+  { id: 'forge', zh: 'Forge 与 PR', en: 'Forge & PR' },
+]);
+
+export const NON_EXECUTABLE_STUBS = new Set(['pf.sandbox.git', 'verify.secrets', 'verify.hygiene', 'verify.code']);
+const CAP_CATALOG = [
+  ['pf.git.snapshot', 'workspace', '核对仓库快照', 'Git Snapshot', 'coordinator', 'read-only', ['pf.integrate.oriented'], '核对项目现状与分工', 'Orient & Snapshot', false],
+  ['pf.workspace.edit', 'workspace', '受控编辑代码', 'Controlled Edit', 'implementer', 'sandbox-write', ['pf.impl.edited'], '受控修改代码', 'Controlled Edit', false],
+  ['pf.git.adopt_dirty', 'workspace', '抢救脏工作区至 Worktree', 'Adopt Dirty Tree', 'coordinator', 'sandbox-write', ['pf.git.dirty_adopted'], '迁移未提交改动到 Worktree', 'Adopt Dirty Changes', false],
+  ['pf.git.concurrency_radar', 'workspace', 'Worktree 并发碰撞雷达', 'Concurrency Radar', 'coordinator', 'read-only', ['pf.git.concurrency_scanned'], '扫描多 Worktree 文件重叠', 'Scan Worktree Overlaps', false],
+  ['pf.git.dep_guard', 'workspace', '依赖投毒与符号链接检查', 'Dependency Guard', 'implementer', 'read-only', ['pf.git.dep_checked'], '检查依赖目录投毒与链接', 'Dependency Guard', false],
+  ['pf.git.land', 'workspace', '安全合入目标分支', 'Safe Land', 'coordinator', 'external-oneway', ['pf.integrate.landed'], '安全合入目标分支', 'Safe Land', false],
+  ['pf.verify.draft_floor', 'verify', '草稿密钥与误推底线', 'Draft Floor', 'solo', 'read-only', ['pf.draft.floor_ok'], '草稿密钥与误推底线', 'Draft Floor Guard', false],
+  ['pf.verify.hygiene_and_secrets', 'verify', '密钥与目录整洁扫描', 'Hygiene & Secrets', 'implementer', 'read-only', ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'], '密钥与目录卫士', 'Hygiene & Secret Gate', false],
+  ['pf.verify.run', 'verify', '执行检查槽位', 'Check Slot Runner', 'implementer', 'read-only', ['pf.verify.code_ok'], '运行验证', 'Run Check Slot', true],
+  ['pf.verify.untrusted_scan', 'verify', '外部 PR 供应链扫描', 'Untrusted Scan', 'reviewer', 'read-only', ['pf.verify.untrusted_scan_ok'], '外部 PR 安全扫描', 'Untrusted Static Scan', false],
+  ['pf.verify.external_check', 'verify', '外部 PR 隔离环境检查', 'External Sandbox Check', 'reviewer', 'read-only', ['pf.verify.external_check_ok'], '隔离环境检查', 'Sandboxed Check', false],
+  ['pf.verify.proof_bundle', 'verify', '证据包签名与完整性校验', 'Proof Bundle Verify', 'reviewer', 'read-only', ['pf.verify.proof_ok'], '校验机器证据包', 'Verify Proof Bundle', false],
+  ['pf.verify.fault_inject', 'verify', '高风险故障注入校验', 'Fault Injection', 'reviewer', 'read-only', ['pf.verify.fault_inject_ok'], '高风险故障注入校验', 'Fault Injection Probe', false],
+  ['pf.verify.env_probe', 'verify', '基线环境差异探测', 'Baseline Env Probe', 'coordinator', 'read-only', ['pf.verify.env_probe_ok'], '基线环境差异探测', 'Env Differential Probe', false],
+  ['pf.review.gate', 'review', '独立审查与人类拍板', 'Review & Gate', 'reviewer', 'read-only', ['pf.review.approved'], '独立审查与拍板', 'Review & Gate', false],
+  ['pf.review.behavior', 'review', '行为门审查 (B1)', 'Behavior Review', 'reviewer', 'read-only', ['pf.review.behavior'], '行为门审查', 'Behavior Review', false],
+  ['pf.review.structure', 'review', '结构门审查 (B2)', 'Structure Review', 'reviewer', 'read-only', ['pf.review.structure'], '结构门审查', 'Structure Review', false],
+  ['pf.review.maintainer_decision', 'review', '维护者外部 PR 裁决', 'Maintainer Decision', 'coordinator', 'external-oneway', ['pf.external_pr.decided'], '维护者最终裁决', 'Maintainer Decision', false],
+  ['pf.forge.identity', 'forge', '读取 Forge 身份与远端', 'Forge Identity', 'coordinator', 'read-only', ['pf.forge.identity'], '读取远端与身份', 'Forge Identity', false],
+  ['pf.forge.post_workpad', 'forge', '发布 Workpad 状态评论', 'Post Workpad', 'coordinator', 'external-oneway', ['pf.forge.workpad_posted'], '发布 Workpad 进展', 'Post Workpad', false],
+  ['pf.forge.open_pr', 'forge', '发起 Pull Request', 'Open PR', 'coordinator', 'external-oneway', ['pf.forge.pr_opened'], '创建 Pull Request', 'Open PR', false],
+  ['pf.forge.merge_pr', 'forge', '合并 Pull Request', 'Merge PR', 'coordinator', 'external-oneway', ['pf.forge.pr_merged'], '合并 Pull Request', 'Merge PR', false],
+];
+
+export function listExecutableCapabilities(registry) {
+  const byId = new Map();
+  for (const c of registry?.listCapabilities?.() || []) if (c?.id && !NON_EXECUTABLE_STUBS.has(c.id)) byId.set(c.id, c);
+  const out = CAP_CATALOG.map(([id, group, zh, en, role, sandboxMode, emits, defaultTitleZh, defaultTitleEn, supportsSlot]) => {
+    const reg = byId.get(id);
+    if (reg) byId.delete(id);
+    return {
+      id, group, zh, en, role, sandboxMode, emits: reg?.emits?.length ? [...reg.emits] : emits,
+      defaultTitleZh, defaultTitleEn, supportsSlot, effect: reg?.effect || (sandboxMode === 'external-oneway' ? 'external' : sandboxMode === 'sandbox-write' ? 'write' : 'verify'),
+      version: reg?.version || '1.0.0', registered: Boolean(reg),
+    };
+  });
+  for (const reg of byId.values()) {
+    out.push({
+      id: reg.id, group: reg.id.startsWith('pf.forge.') ? 'forge' : reg.id.startsWith('pf.review.') ? 'review' : reg.id.startsWith('pf.git.') || reg.id.startsWith('pf.workspace.') ? 'workspace' : 'verify',
+      zh: reg.id, en: reg.id, role: 'solo', sandboxMode: reg.effect === 'write' ? 'sandbox-write' : reg.effect === 'external' ? 'external-oneway' : 'read-only',
+      emits: [...(reg.emits || [])], defaultTitleZh: reg.id, defaultTitleEn: reg.id, supportsSlot: false,
+      effect: reg.effect, version: reg.version || '1.0.0', registered: true,
+    });
+  }
+  return out;
+}
 
 export function buildWorkbenchEpoch(store, run, facts = []) {
   const ws = normalizeRow(store.db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
@@ -74,7 +129,8 @@ export function buildFocusProjection(store, defaultsDir, pfHome, run) {
     const done = emits.length > 0 && emits.every((e) => verifiedTypes.has(e));
     const failed = facts.some((f) => f.subject === nodeId && f.verdict === 'failed');
     return {
-      nodeId, capabilityId: node?.capabilityId || '', role: node?.role || 'solo', rejectTo: node?.rejectTo || null,
+      nodeId, title: node?.title || null, capabilityId: node?.capabilityId || '', role: node?.role || 'solo', rejectTo: node?.rejectTo || null,
+      slot: node?.input?.slot || null, skillId: node?.skillId || null,
       dependsOn: Array.isArray(node?.dependsOn) ? node.dependsOn : [],
       requiredFacts: Array.isArray(node?.requiredFacts) ? node.requiredFacts : [],
       emits, maxRetries: node?.maxRetries ?? null, sandboxMode: node?.sandboxMode || 'read-only',
@@ -150,13 +206,11 @@ export function buildCausalGraph(store, ctx, workspaceId, run) {
   const grade = run ? deriveEnforcementGrade(run) : 'mcp_advisory';
   let sortedIds = [];
   try { sortedIds = validateAndSortGraph(spec); } catch { sortedIds = Object.keys(spec.nodes || {}); }
-
   const actions = [];
   const factNodes = new Map();
   const mechanisms = [];
   const ruleNodes = [];
   const edges = [];
-
   for (const nodeId of sortedIds) {
     const node = spec.nodes[nodeId];
     if (!node) continue;
@@ -178,7 +232,6 @@ export function buildCausalGraph(store, ctx, workspaceId, run) {
       edges.push({ from: actId, to: fid, kind: 'emits', active: verifiedSet.has(ft) });
     }
   }
-
   for (const inv of Array.isArray(spec.invariants) ? spec.invariants : []) {
     const mechId = `mech:${inv.id}`;
     const ok = verifiedSet.has(inv.factType);
@@ -190,7 +243,6 @@ export function buildCausalGraph(store, ctx, workspaceId, run) {
     ruleNodes.push({ id: rid, ruleId: inv.id, title: inv.title || inv.id, kind: 'require_check', outcome: inv.waivable ? 'require_approval' : 'deny', status: ok ? 'satisfied' : 'active', sourceQuote: inv.waivable ? '可申请人类豁免' : '流程核心不变量', enforcementGrade: grade });
     edges.push({ from: mechId, to: rid, kind: 'guards', active: !ok });
   }
-
   for (const r of rules) {
     const rid = `rule:${r.ruleId}`;
     const mechId = `mech:rule:${r.ruleId}`;
@@ -199,7 +251,6 @@ export function buildCausalGraph(store, ctx, workspaceId, run) {
     edges.push({ from: mechId, to: rid, kind: 'guards', active: r.enabled });
     if (actions.length > 0) edges.push({ from: actions[0].id, to: mechId, kind: 'requires', active: r.enabled });
   }
-
   const drift = [];
   if (run && workspaceId) {
     const ws = normalizeRow(store.db.prepare('SELECT policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(workspaceId));

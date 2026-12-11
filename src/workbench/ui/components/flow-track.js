@@ -1,5 +1,4 @@
 // Connected Vertical Step Track with DOM-measured SVG spine & curved dashed rewind arcs (zero innerHTML).
-
 import { clearAndAppend, h, icon, svg } from '../core/dom.js';
 import { statusPill } from '../core/display.js';
 
@@ -16,13 +15,11 @@ export function renderFlowTrack(steps, opts = {}) {
   const editable = Boolean(opts.editable);
   const items = [];
   let dragFromIdx = -1;
-
   const insertBtn = (insertIdx) => h('div', { class: 'step-insert-gap' },
     h('button', { class: 'step-insert-btn', title: lang === 'zh' ? '插入检查步骤' : 'Insert step', 'aria-label': lang === 'zh' ? '插入步骤' : 'Insert step',
       onClick: (e) => { e.stopPropagation(); if (opts.onInsertAt) opts.onInsertAt(insertIdx); } }, icon('plus', 11))
   );
   if (editable) items.push(insertBtn(0));
-
   steps.forEach((step, idx) => {
     const isSel = opts.selectedIdx !== undefined ? opts.selectedIdx === idx : opts.selectedId === step.id;
     const stCls = step.status === 'awaiting_human' || step.status === 'waiting' ? 'waiting'
@@ -60,7 +57,6 @@ export function renderFlowTrack(steps, opts = {}) {
     ));
     if (editable) items.push(insertBtn(idx + 1));
   });
-
   const svgNode = svg('svg', { class: 'flow-svg', 'aria-hidden': 'true' });
   const badgesLayer = h('div', { class: 'rewind-badges-layer' });
   const wrap = h('div', { class: 'flow-wrap' }, svgNode, h('div', { class: 'step-list' }, ...items), badgesLayer);
@@ -75,7 +71,6 @@ export function drawFlowSvg(wrap) {
   const rows = [...wrap.querySelectorAll('.step-row')];
   const dots = [...wrap.querySelectorAll('.step-dot-anchor')];
   if (rows.length === 0) { clearAndAppend(svgNode); clearAndAppend(badgesLayer); return; }
-
   const rewinds = [];
   steps.forEach((s, idx) => {
     if (!s.rejectTo) return;
@@ -84,7 +79,6 @@ export function drawFlowSvg(wrap) {
   });
   rewinds.sort((a, b) => a.span - b.span);
   wrap.style.paddingRight = rewinds.length > 0 ? `${Math.min(210, 114 + (rewinds.length - 1) * 28)}px` : '8px';
-
   const wrapRect = wrap.getBoundingClientRect();
   if (wrapRect.width === 0) return;
   const cs = getComputedStyle(document.documentElement);
@@ -92,10 +86,8 @@ export function drawFlowSvg(wrap) {
   const warnCol = cs.getPropertyValue('--warn').trim() || '#b45309';
   const accCol = cs.getPropertyValue('--accent').trim() || '#2563eb';
   const lineCol = cs.getPropertyValue('--line-strong').trim() || '#94a3b8';
-
   const mkMarker = (id, fill) => svg('marker', { id, viewBox: '0 0 10 10', refX: '8', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto' }, svg('path', { d: 'M 0 1.5 L 8.5 5 L 0 8.5 z', fill }));
   const svgKids = [svg('defs', null, mkMarker('arr-warn', warnCol), mkMarker('arr-accent', accCol), mkMarker('arr-muted', lineCol))];
-
   for (let i = 0; i < dots.length - 1; i += 1) {
     const r1 = dots[i].getBoundingClientRect();
     const r2 = dots[i + 1].getBoundingClientRect();
@@ -104,11 +96,9 @@ export function drawFlowSvg(wrap) {
     const y2 = r2.top - wrapRect.top + r2.height / 2 - 10;
     if (y2 > y1) svgKids.push(svg('line', { x1: x, y1, x2: x, y2, stroke: steps[i].status === 'done' ? okCol : lineCol, 'stroke-width': '1.6' }));
   }
-
   const placedBadges = [];
   const badgeNodes = [];
   const hasExplicitSel = rewinds.some((r) => (selectedIdx !== undefined ? r.fromIdx === selectedIdx : r.step.id === selectedId));
-
   rewinds.forEach((rw, lane) => {
     const srcRect = rows[rw.fromIdx].getBoundingClientRect();
     const dstRect = rows[rw.toIdx].getBoundingClientRect();
@@ -119,17 +109,14 @@ export function drawFlowSvg(wrap) {
     const y1 = dstRect.top - wrapRect.top + dstRect.height / 2 + targetOff;
     const peakX = Math.max(x0, x1) + 22 + lane * 28;
     const rad = Math.min(12, Math.abs(y0 - y1) / 2);
-
     const isWaiting = rw.step.status === 'awaiting_human' || rw.step.status === 'waiting' || rw.step.status === 'failed';
     const isSel = selectedIdx !== undefined ? rw.fromIdx === selectedIdx : rw.step.id === selectedId;
     const isFocal = isSel || (!hasExplicitSel && isWaiting);
     const color = isWaiting ? warnCol : isFocal ? accCol : lineCol;
     const marker = isWaiting ? 'url(#arr-warn)' : isFocal ? 'url(#arr-accent)' : 'url(#arr-muted)';
-
     const d = `M ${x0},${y0} L ${peakX - rad},${y0} Q ${peakX},${y0} ${peakX},${y0 - rad} L ${peakX},${y1 + rad} Q ${peakX},${y1} ${peakX - rad},${y1} L ${x1},${y1}`;
     svgKids.push(svg('circle', { cx: x0, cy: y0, r: '2.5', fill: color, opacity: isFocal ? '1' : '0.72' }));
     svgKids.push(svg('path', { d, fill: 'none', stroke: color, 'stroke-width': isFocal ? '1.8' : '1.3', 'stroke-dasharray': '4 3', opacity: isFocal ? '1' : '0.72', 'marker-end': marker }));
-
     const midY = (y0 + y1) / 2;
     const showBadge = hasExplicitSel ? isSel : (isWaiting || (!rewinds.some((r) => r.step.status === 'awaiting_human' || r.step.status === 'waiting' || r.step.status === 'failed') && lane === rewinds.length - 1));
     const collides = placedBadges.some((b) => Math.abs(b.y - midY) < 26 && Math.abs(b.x - peakX) < 76);
@@ -144,7 +131,6 @@ export function drawFlowSvg(wrap) {
       }, icon('rewind', 12), h('span', null, lang === 'en' ? (maxR > 0 ? `Max ${maxR}` : 'Rewind') : (maxR > 0 ? `最多 ${maxR} 次` : '回退'))));
     }
   });
-
   clearAndAppend(svgNode, ...svgKids);
   clearAndAppend(badgesLayer, ...badgeNodes);
 }

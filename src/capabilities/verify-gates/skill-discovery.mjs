@@ -1,7 +1,6 @@
 // Explicit read-only skill loading (baseRefOid-anchored repo skills, explicitly
 // registered paths / PF_SKILL_DIRS only — zero hidden home directory scanning)
 // and <=3KB Inline-or-Spill payload preparation. Zero regex.
-
 import fs from 'node:fs';
 import path from 'node:path';
 import { compareLex, isPlainObject, isSafeId as isSafeSkillId, sha256Hex as sha256Buf } from '../../kernel/primitives.mjs';
@@ -14,7 +13,6 @@ export { extractMarkdownTitle, parseSkillFrontmatter };
 
 export const SKILL_INLINE_BUDGET_BYTES = 3072;
 export const SKILL_SPILL_PREVIEW_BYTES = 2048;
-
 const VALID_EFFECT_CLASSES = new Set(['read', 'sandbox-write', 'external-oneway']);
 
 export function parseSidecarSpec(rawText) {
@@ -33,7 +31,6 @@ export function parseSidecarSpec(rawText) {
     subgraph: isPlainObject(parsed.subgraph) ? parsed.subgraph : null,
   };
 }
-
 // Explicit registered directories only: never scan hidden vendor or user-home directories.
 export function resolveGlobalSkillDirs(opts = {}) {
   if (Array.isArray(opts.globalDirs)) {
@@ -86,7 +83,6 @@ export async function discoverSkills(opts = {}) {
   const { repoRoot = null, baseRefOid = null, sidecarsDir = null, gitExec = null } = opts;
   const discovered = [];
   const seenUris = new Set();
-
   // 1. Repo skills strictly anchored to immutable baseRefOid (never working tree).
   if (repoRoot && baseRefOid) {
     const ls = await runGitBytes(repoRoot, ['ls-tree', '-r', '--name-only', baseRefOid, '--', '.agents/skills'], gitExec);
@@ -103,7 +99,6 @@ export async function discoverSkills(opts = {}) {
         const uri = `skill://repo/${skillId}`;
         if (seenUris.has(uri)) continue;
         seenUris.add(uri);
-
         const mdRes = await runGitBytes(repoRoot, ['show', `${baseRefOid}:${rel}`], gitExec);
         if (mdRes.exitCode !== 0) continue;
         const pfJsonPath = `.agents/skills/${skillId}/.pf.json`;
@@ -123,7 +118,6 @@ export async function discoverSkills(opts = {}) {
       }
     }
   }
-
   // 2. Explicitly registered skill directories only (no ambient home scanning).
   const explicitDirs = resolveGlobalSkillDirs(opts);
   for (const dir of explicitDirs) {

@@ -1,6 +1,5 @@
 // Workbench overrides, templates CRUD, upstream template actions, asset cleanup,
 // policy gates/allowlist mutations, and unified workspace config updates.
-
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertSafeSlotCmd, isPlainObj, isSafeId, parseJson, readJsonSafe } from '../kernel/primitives.mjs';
@@ -55,7 +54,6 @@ function isPatchWeakeningGates(baseSpec, patch) {
 
 export function createOverridesRouter(ctx) {
   const { store, pfHome, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof } = ctx;
-
   async function handleOverride(res, workflowId, body) {
     if (!isSafeId(workflowId)) return sendJson(res, 400, { error: 'INVALID_WORKFLOW_ID' });
     const existing = ctx.listWorkflowFiles().find((w) => w.id === workflowId);
@@ -85,11 +83,9 @@ export function createOverridesRouter(ctx) {
     publishEvent('workspace', { kind: 'override_saved', workflowId, weakening });
     return sendJson(res, 200, { ok: true, workflowId, weakening, merged, patch: combinedPatch });
   }
-
   return async function handleOverridesApi({ method, pathname, parts, body, res }) {
     if (method === 'POST' && parts.length === 3 && parts[1] === 'overrides') return handleOverride(res, parts[2], body);
     if (method === 'PUT' && parts.length === 4 && parts[1] === 'studio' && parts[2] === 'loops') return handleOverride(res, parts[3], body);
-
     if (method === 'POST' && parts.length === 5 && parts[1] === 'studio' && parts[2] === 'templates' && parts[4] === 'upstream') {
       const wf = ctx.listWorkflowFiles().find((w) => w.id === parts[3]);
       if (!wf) return sendJson(res, 404, { error: 'TEMPLATE_NOT_FOUND' });
@@ -98,7 +94,6 @@ export function createOverridesRouter(ctx) {
       if (body.action === 'reset_factory') { if (fs.existsSync(wf.patchPath)) fs.unlinkSync(wf.patchPath); if (fs.existsSync(wf.metaPath)) fs.unlinkSync(wf.metaPath); return sendJson(res, 200, { ok: true, action: 'reset_factory' }); }
       return sendJson(res, 400, { error: 'INVALID_UPSTREAM_ACTION' });
     }
-
     if ((method === 'DELETE' && parts.length === 3 && parts[1] === 'assets') || (method === 'DELETE' && parts.length === 5 && parts[1] === 'studio' && parts[2] === 'assets')) {
       const assetId = parts[1] === 'assets' ? parts[2] : parts[4];
       if (!isSafeId(assetId)) return sendJson(res, 400, { error: 'INVALID_ASSET_ID' });
@@ -113,7 +108,6 @@ export function createOverridesRouter(ctx) {
       publishEvent('workspace', { kind: 'asset_deleted', assetId });
       return sendJson(res, 200, { ok: true, deleted: assetId });
     }
-
     if (method === 'PATCH' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'workflow') {
       const runId = parts[2];
       const run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId));
@@ -139,7 +133,6 @@ export function createOverridesRouter(ctx) {
       publishEvent('run', { runId, workflowId, lane: nextLane });
       return sendJson(res, 200, { ok: true, runId, workflowId, lane: nextLane, spec });
     }
-
     if (method === 'PUT' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'override') {
       const runId = parts[2], run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId));
       if (!run) return sendJson(res, 404, { error: 'RUN_NOT_FOUND' });
@@ -183,7 +176,6 @@ export function createOverridesRouter(ctx) {
       publishEvent('run', { runId, workflowId: run.workflow_id, overrideUpdated: true });
       return sendJson(res, 200, { ok: true, runId, workflowId: run.workflow_id, mode: isFullSpec ? 'replace' : 'merge-patch', weakening, spec: mergedSpec, graphOverride: storedOverride });
     }
-
     if (method === 'PATCH' && pathname === '/api/policy/gates') {
       if (hasAnyTeamWorkspace()) return sendJson(res, 403, { error: 'LAYER1_LOCKED', message: 'Layer 1 rules are locked while a team workspace is attached' });
       const gatePatch = isPlainObj(body.patch) ? body.patch : {};
@@ -193,7 +185,6 @@ export function createOverridesRouter(ctx) {
       writeJsonAtomic(p, applyMergePatch(readJsonSafe(p, {}), gatePatch));
       return sendJson(res, 200, { ok: true, authMode: proof.mode });
     }
-
     if (method === 'POST' && pathname === '/api/mcp/allowlist') {
       const entryId = typeof body.id === 'string' ? body.id.trim() : '';
       const proof = await verifyHumanAuthProof(body, { action: 'mcp_allowlist', targetId: entryId || null });
@@ -205,7 +196,6 @@ export function createOverridesRouter(ctx) {
       writeJsonAtomic(p, { version: 1, allowed });
       return sendJson(res, 200, { ok: true, allowed });
     }
-
     if (method === 'GET' && pathname === '/api/templates') {
       return sendJson(res, 200, { templates: ctx.listWorkflowFiles().map((w) => ({ id: w.id, source: w.source, hasOverride: Boolean(w.patch), upstreamChanged: w.upstreamChanged, spec: w.merged })) });
     }

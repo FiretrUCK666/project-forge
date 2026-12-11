@@ -1,6 +1,5 @@
 // Static 5-tool MCP protocol layer: byte-frozen tool definitions, dual-channel
 // success mirroring (omitting structuredContent on isError), and facade exports.
-
 import { isPlainObj, parseJson, toPosix } from './primitives.mjs';
 import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './store.mjs';
 import { emitFact, isFactSatisfyingInvariant, listRunFacts, readBlobSlice } from './facts.mjs';
@@ -149,7 +148,6 @@ export const STATIC_TOOLS = deepFreeze([
 
 export function createMcpHandler(ctx) {
   const { store, pfHome, registry } = ctx;
-
   async function handleOrient(args = {}, meta = {}) {
     const found = findOrCreateRun(store, args, meta, ctx);
     if (found.error) return toolError(...found.error);
@@ -172,7 +170,6 @@ export function createMcpHandler(ctx) {
       store.db.prepare('SELECT COUNT(*) AS cnt FROM runs WHERE workspace_id = ? AND status IN (?, ?)').get(run.workspace_id, 'active', 'awaiting_human')
     );
     const parallelRunsCount = parallelRow ? Number(parallelRow.cnt) : 1;
-
     const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
     const spilledRegistry = isPlainObj(frozenSnap.spilledDocs) ? { ...frozenSnap.spilledDocs } : {};
     const spilledSkillRegistry = isPlainObj(frozenSnap.spilledSkills) ? { ...frozenSnap.spilledSkills } : {};
@@ -232,7 +229,6 @@ export function createMcpHandler(ctx) {
         });
       }
     }
-
     const finalPayload = enforceOrientSizeLimit(payload, pfHome, run.workspace_id, spilledRegistry, spilledSkillRegistry);
     const inlineDocs = (Array.isArray(finalPayload.pushedDocs) ? finalPayload.pushedDocs : []).filter(
       (d) => d && d.deliveryStatus === 'inline_delivered' && d.docPath && d.sha256
@@ -266,7 +262,6 @@ export function createMcpHandler(ctx) {
     }
     return toolOk(finalPayload);
   }
-
   async function handlePlan(args = {}) {
     const found = findOrCreateRun(store, { runId: args.runId });
     if (found.error) return toolError(...found.error);
@@ -281,7 +276,6 @@ export function createMcpHandler(ctx) {
     );
     return toolOk(planShortestPath(spec, registry, satisfied, args.targetNodeId));
   }
-
   async function handlePropose(args = {}) {
     const found = findOrCreateRun(store, { runId: args.runId });
     if (found.error) return toolError(...found.error);
@@ -306,7 +300,6 @@ export function createMcpHandler(ctx) {
     }
     return toolOk(decision);
   }
-
   async function handleArtifact(args = {}) {
     let workspaceId = args.workspaceId;
     let runRow = null;
@@ -358,7 +351,6 @@ export function createMcpHandler(ctx) {
       return toolError(err?.code || 'PF_E_ARTIFACT', err instanceof Error ? err.message : String(err), 'Verify artifactRef and workspaceId.');
     }
   }
-
   return async function handleMcpRequest(jsonRpcReq) {
     if (!isPlainObj(jsonRpcReq)) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
     const id = Object.hasOwn(jsonRpcReq, 'id') ? jsonRpcReq.id : undefined;

@@ -1,6 +1,5 @@
 // Local Workbench authentication, per-user deterministic port, bootstrap token minting,
 // Bearer session validation, local unlock codes, and WebAuthn/SSH hardware proof checks.
-
 import crypto from 'node:crypto';
 import { isPlainObj, parseJson, safeUsername, sha256Hex } from '../kernel/primitives.mjs';
 import { canonicalJson, normalizeRow, withImmediateTx } from '../kernel/store.mjs';
@@ -10,7 +9,6 @@ import {
   probeHardwareAuthStatus, saveWebAuthnCredential, updateWebAuthnSignCount,
   verifySshFido2Approval, verifyWebAuthnAssertion, verifyWebAuthnRegistration,
 } from './auth-hardware.mjs';
-
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const BOOTSTRAP_TTL_MS = 60 * 1000;
 const CHALLENGE_TTL_MS = 120 * 1000;
@@ -36,7 +34,6 @@ function extractBearer(req) {
 export function createAuthSessionManager({ store, pfHome, expectedOrigin, sendJson, readJsonBody }) {
   const activeChallenges = new Map();
   const localUnlockHashes = new Map();
-
   function issueChallenge(kind, payload = {}) {
     const now = Date.now();
     for (const [k, rec] of activeChallenges.entries()) if (rec.expiresAtMs <= now) activeChallenges.delete(k);
@@ -44,21 +41,18 @@ export function createAuthSessionManager({ store, pfHome, expectedOrigin, sendJs
     activeChallenges.set(rec.challengeId, rec);
     return rec;
   }
-
   function consumeChallenge(challengeId, expectedKind) {
     const rec = activeChallenges.get(challengeId);
     if (!rec) return null;
     activeChallenges.delete(challengeId);
     return rec.expiresAtMs > Date.now() && (!expectedKind || rec.kind === expectedKind) ? rec : null;
   }
-
   function verifySessionBearer(req) {
     const tok = extractBearer(req);
     if (!tok) return null;
     const res = verifyAuthorityToken(store, tok);
     return res.ok && res.authority.kind === 'session' && res.authority.scope?.tokenType === 'bearer' ? res.authority : null;
   }
-
   async function verifyHumanAuthProof(body, context = {}, computeChallengeHash = null) {
     if (isPlainObj(body.webauthn)) {
       const wa = body.webauthn;
@@ -102,7 +96,6 @@ export function createAuthSessionManager({ store, pfHome, expectedOrigin, sendJs
     }
     return { ok: false, error: 'Human authentication proof required' };
   }
-
   async function handleExchange(req, res) {
     let body;
     try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.statusCode || 400, { error: e.message }); }
@@ -121,7 +114,6 @@ export function createAuthSessionManager({ store, pfHome, expectedOrigin, sendJs
     if (exchanged.unlockCode) localUnlockHashes.set(sha256Hex(exchanged.unlockCode), Date.now() + SESSION_TTL_MS);
     return sendJson(res, 200, { sessionToken: exchanged.rawToken, expiresAt: exchanged.expiresAt, unlockCode: exchanged.unlockCode, hardwareStatus: probeHardwareAuthStatus(pfHome) });
   }
-
   async function handleAuthRoutes(method, pathname, body, res) {
     if (method === 'POST' && pathname === '/api/auth/unlock') {
       const code = typeof body.unlockCode === 'string' ? body.unlockCode.trim() : '';
@@ -183,6 +175,5 @@ export function createAuthSessionManager({ store, pfHome, expectedOrigin, sendJs
     }
     return null;
   }
-
   return { verifySessionBearer, verifyHumanAuthProof, handleExchange, handleAuthRoutes };
 }

@@ -1,5 +1,4 @@
 // Auth bootstrap (#token= strip -> /api/auth/exchange + unlockCode), Bearer API client, SSE reader & WebAuthn helpers.
-
 import { h } from './dom.js';
 
 export const TOKEN_STORAGE_KEY = 'pf_session_token';

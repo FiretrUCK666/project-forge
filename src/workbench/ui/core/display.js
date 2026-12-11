@@ -1,5 +1,4 @@
 // Plain-Chinese metadata resolver, natural-language rule formatter, and trace noise-reduction helpers.
-
 import { h } from './dom.js';
 import { ENFORCEMENT_GRADES, ITEM_CATALOG, RULE_KINDS, STATUS_LABELS } from './i18n.js';
 

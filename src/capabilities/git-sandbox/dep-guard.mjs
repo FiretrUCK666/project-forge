@@ -28,7 +28,6 @@ function inspectNodeModulesDir(nmDir, mainRoot, worktreeRoot, findings) {
   } catch {
     return;
   }
-
   for (const name of entries) {
     if (name === '.bin' || name === '.cache') continue;
     const full = path.join(nmDir, name);
@@ -38,7 +37,6 @@ function inspectNodeModulesDir(nmDir, mainRoot, worktreeRoot, findings) {
     } catch {
       continue;
     }
-
     if (stat.isSymbolicLink()) {
       const resolvedTarget = safeRealpath(full);
       if (pointsToMainOutsideWorktree(resolvedTarget, mainRoot, worktreeRoot)) {
@@ -51,7 +49,6 @@ function inspectNodeModulesDir(nmDir, mainRoot, worktreeRoot, findings) {
       }
       continue;
     }
-
     if (name.startsWith('@') && stat.isDirectory()) {
       let scopedEntries;
       try {
@@ -87,7 +84,6 @@ function findSitePackagesDirs(venvDir) {
   const out = [];
   const winSp = path.join(venvDir, 'Lib', 'site-packages');
   if (fs.existsSync(winSp)) out.push(winSp);
-
   const posixLib = path.join(venvDir, 'lib');
   if (fs.existsSync(posixLib)) {
     let entries = [];
@@ -112,10 +108,8 @@ function inspectPythonSitePackages(sitePackagesDir, mainRoot, worktreeRoot, find
   } catch {
     return;
   }
-
   for (const name of entries) {
     const full = path.join(sitePackagesDir, name);
-
     if (name.endsWith('.pth') || name.endsWith('.egg-link')) {
       let raw;
       try {
@@ -140,7 +134,6 @@ function inspectPythonSitePackages(sitePackagesDir, mainRoot, worktreeRoot, find
       }
       continue;
     }
-
     if (name.endsWith('.dist-info')) {
       const directUrlPath = path.join(full, 'direct_url.json');
       if (!fs.existsSync(directUrlPath)) continue;
@@ -199,7 +192,6 @@ export async function inspectDependencyPoisoning(opts = {}) {
   const worktreeRoot = safeRealpath(opts.worktreeRoot ?? opts.worktreePath ?? '');
   const mainRoot = safeRealpath(opts.mainRoot ?? opts.primaryRepoRoot ?? '');
   const findings = [];
-
   const nmCandidates = [path.join(worktreeRoot, 'node_modules')];
   if (Array.isArray(opts.extraNodeModulesDirs)) {
     for (const dir of opts.extraNodeModulesDirs) {
@@ -212,7 +204,6 @@ export async function inspectDependencyPoisoning(opts = {}) {
       inspectNodeModulesDir(nmDir, mainRoot, worktreeRoot, findings);
     }
   }
-
   const venvCandidates = [path.join(worktreeRoot, '.venv'), path.join(worktreeRoot, 'venv')];
   if (Array.isArray(opts.extraVenvDirs)) {
     for (const dir of opts.extraVenvDirs) {
@@ -226,7 +217,6 @@ export async function inspectDependencyPoisoning(opts = {}) {
       inspectPythonSitePackages(spDir, mainRoot, worktreeRoot, findings);
     }
   }
-
   const poisoned = findings.length > 0;
   return {
     safe: !poisoned,
@@ -245,11 +235,9 @@ export function isJunctionOrSymlink(entryPath) {
   } catch {
     return { exists: false, isLink: false, isJunction: false, target: null };
   }
-
   if (!stat.isSymbolicLink()) {
     return { exists: true, isLink: false, isJunction: false, target: null };
   }
-
   let target = null;
   let targetIsDir = false;
   try {
@@ -262,7 +250,6 @@ export function isJunctionOrSymlink(entryPath) {
   } catch {
     targetIsDir = false;
   }
-
   return {
     exists: true,
     isLink: true,
@@ -273,7 +260,6 @@ export function isJunctionOrSymlink(entryPath) {
 
 export function unlinkLinksBeforeRemove(rootDir, { maxDepth = 32 } = {}) {
   const unlinked = [];
-
   function walk(dirPath, depth) {
     if (depth > maxDepth) return;
     let entries;
@@ -282,7 +268,6 @@ export function unlinkLinksBeforeRemove(rootDir, { maxDepth = 32 } = {}) {
     } catch {
       return;
     }
-
     for (const name of entries) {
       const full = path.join(dirPath, name);
       let stat;
@@ -291,7 +276,6 @@ export function unlinkLinksBeforeRemove(rootDir, { maxDepth = 32 } = {}) {
       } catch {
         continue;
       }
-
       if (stat.isSymbolicLink()) {
         try {
           fs.unlinkSync(full);
@@ -301,17 +285,14 @@ export function unlinkLinksBeforeRemove(rootDir, { maxDepth = 32 } = {}) {
         unlinked.push(full);
         continue;
       }
-
       if (stat.isDirectory()) {
         walk(full, depth + 1);
       }
     }
   }
-
   if (fs.existsSync(rootDir)) {
     walk(rootDir, 0);
   }
-
   return { unlinked };
 }
 
@@ -330,7 +311,6 @@ export async function safeRemoveWorktree({
       throw err;
     }
   }
-
   const { unlinked } = unlinkLinksBeforeRemove(resolvedWorktree);
   const resolvedRoot = repoRoot ? safeRealpath(repoRoot) : null;
   if (resolvedRoot) {
@@ -342,7 +322,6 @@ export async function safeRemoveWorktree({
   if (resolvedRoot) {
     await gitExec(resolvedRoot, ['worktree', 'prune']);
   }
-
   return {
     removed: !fs.existsSync(resolvedWorktree),
     worktreePath: resolvedWorktree,

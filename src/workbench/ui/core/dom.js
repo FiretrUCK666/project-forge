@@ -1,5 +1,4 @@
 // Zero-dependency DOM & SVG builder (strictly textNode-based, zero raw HTML parsing).
-
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export function h(tag, props, ...children) {
@@ -39,7 +38,6 @@ export function svg(tag, props, ...children) {
   }
   return el;
 }
-
 const ICON_PATHS = {
   run: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18Zm0 5a4 4 0 1 0 0 8a4 4 0 0 0 0-8Z',
   terminal: 'M4 17l6-6-6-6M12 19h8',
@@ -71,6 +69,18 @@ export function icon(name, size = 15) {
     stroke: 'currentColor', 'stroke-width': '1.85', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
     'aria-hidden': 'true',
   }, svg('path', { d }));
+}
+
+export function fld(label, ctrl) {
+  return h('label', { class: 'field' }, label, ctrl);
+}
+
+export function selOpts(items, current) {
+  return items.map((item) => {
+    const v = Array.isArray(item) ? item[0] : (item.value ?? item.id);
+    const lbl = Array.isArray(item) ? item[1] : (item.label ?? item.title ?? v);
+    return h('option', { value: v, selected: current === v }, lbl);
+  });
 }
 
 export function clearAndAppend(container, ...nodes) {

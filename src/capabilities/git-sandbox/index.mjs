@@ -64,7 +64,6 @@ export async function computeScopeDigest({
 }) {
   const resolved = await resolveGitCommonDir(rootDir);
   const cwd = resolved.toplevelRealpath ?? resolved.rootRealpath;
-
   const trackedRes = await runGit(cwd, ['ls-files', '-z']);
   const candidateSet = new Set();
   if (trackedRes.exitCode === 0) {
@@ -72,18 +71,15 @@ export async function computeScopeDigest({
       candidateSet.add(toPosixPath(p));
     }
   }
-
   const untrackedRes = await runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
   if (untrackedRes.exitCode === 0) {
     for (const p of splitNul(untrackedRes.stdout)) {
       candidateSet.add(toPosixPath(p));
     }
   }
-
   const allCandidates = Array.from(candidateSet).sort(compareLex);
   const included = [];
   let excludedCount = 0;
-
   for (const relPath of allCandidates) {
     if (scopeMode === 'narrow-glob') {
       if (Array.isArray(scopeGlobs) && scopeGlobs.length > 0 && matchesAnyGlob(relPath, scopeGlobs)) {
@@ -106,10 +102,8 @@ export async function computeScopeDigest({
       }
     }
   }
-
   const hash = crypto.createHash('sha256');
   hash.update(`scopeMode:${scopeMode}\0`);
-
   for (const relPath of included) {
     const fullPath = path.resolve(cwd, relPath);
     let stat;
@@ -119,7 +113,6 @@ export async function computeScopeDigest({
       hash.update(`D\0${relPath}\0`);
       continue;
     }
-
     if (stat.isSymbolicLink()) {
       let target = '';
       try {
@@ -130,16 +123,13 @@ export async function computeScopeDigest({
       hash.update(`L\0${relPath}\0${target}\0`);
       continue;
     }
-
     if (!stat.isFile()) {
       hash.update(`O\0${relPath}\0`);
       continue;
     }
-
     const fileHash = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
     hash.update(`F\0${relPath}\0${stat.size}\0${fileHash}\0`);
   }
-
   return {
     scopeMode,
     digest: hash.digest('hex'),
@@ -163,12 +153,10 @@ export async function checkDraftPushFloor({
 }) {
   const startMs = Date.now();
   const violations = [];
-
   let targetBranch = normalizeBranchRef(targetRef);
   if (!targetBranch && rootDir) {
     targetBranch = await getCurrentBranch(rootDir);
   }
-
   const protectedList = Array.isArray(protectedBranches) ? protectedBranches : DEFAULT_PROTECTED_BRANCHES;
   if (targetBranch) {
     for (const pattern of protectedList) {
@@ -184,7 +172,6 @@ export async function checkDraftPushFloor({
       }
     }
   }
-
   let secretResult = { ok: true, findings: [] };
   if (Array.isArray(stagedOrChangedFiles)) {
     const hasInlineContent = stagedOrChangedFiles.some((item) => typeof item === 'object' && item !== null);
@@ -217,7 +204,6 @@ export async function checkDraftPushFloor({
     const paths = Array.from(new Set([...snap.trackedDirtyFiles, ...snap.untrackedFiles]));
     secretResult = scanFilesFromDisk(rootDir, paths);
   }
-
   if (!secretResult.ok) {
     for (const finding of secretResult.findings) {
       violations.push({
@@ -231,7 +217,6 @@ export async function checkDraftPushFloor({
       });
     }
   }
-
   return {
     ok: violations.length === 0,
     elapsedMs: Date.now() - startMs,
@@ -268,7 +253,6 @@ export function createGitSandboxProvider() {
     isJunctionOrSymlink,
     unlinkLinksBeforeRemove,
     safeRemoveWorktree,
-
     async prepare(opts) {
       const mode = opts.mode ?? 'in-place-draft';
       if (mode === 'hermetic-worktree') {
@@ -288,7 +272,6 @@ export function createGitSandboxProvider() {
         snapshot,
       };
     },
-
     async exec(opts) {
       const remotes = Array.isArray(opts.pushGuardRemotes)
         ? opts.pushGuardRemotes
@@ -304,7 +287,6 @@ export function createGitSandboxProvider() {
         pushGuardRemotes: remotes,
       });
     },
-
     async cleanup(opts) {
       if (opts.mode !== 'hermetic-worktree') {
         return { removed: false, worktreePath: opts.worktreePath ?? null, unlinkedLinks: [] };

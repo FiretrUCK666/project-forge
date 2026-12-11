@@ -6,14 +6,12 @@ export async function resolveSshHost(alias, opts = {}) {
   const execFn = opts.execFn ?? execCli;
   const res = await execFn('ssh', ['-G', target], { timeoutMs: opts.timeoutMs ?? 3000 });
   if (!res.ok) return { ok: false, alias: target, hostname: target, port: 22, user: null };
-
   let hostname = target;
   let port = 22;
   let user = null;
   let gotHost = false;
   let gotPort = false;
   let gotUser = false;
-
   for (const raw of res.stdout.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     if (!gotHost && line.startsWith('hostname ')) {

@@ -1,5 +1,4 @@
 // Workspace 1: Run Monitor (#run) — Modular Two-Column Execution Track, Ledger, Approvals & Proposals.
-
 import { h, icon } from '../core/dom.js';
 import { foldCompletedTurn, formatTime, formatTraceLine, gradePill, resolveMeta, shouldPierceCollapse, statusPill } from '../core/display.js';
 import { renderBlobSlotFrame } from '../core/api.js';
@@ -12,7 +11,6 @@ function renderOnboarding(state, actions) {
   const ws = (state.snapshot?.workspaces || []).find((w) => w.workspace_id === state.selectedWorkspaceId) || (state.snapshot?.workspaces || [])[0];
   const wsName = ws ? (ws.name || ws.root_realpath || ws.workspace_id) : 'pf attach';
   const stepBox = (n, title, sub, btn) => h('div', { class: 'hero-step' }, h('span', { class: 'hero-num' }, String(n)), h('strong', null, title), h('div', { class: 'muted' }, sub), btn);
-
   return h('div', { class: 'module-card' },
     h('div', { class: 'module-head' }, h('h1', { class: 'page-title' }, lang === 'zh' ? 'project-forge 运行台' : 'project-forge Run Monitor'), gradePill(deriveProtectionGrade(state), lang)),
     h('div', { class: 'hero-steps' },
@@ -30,7 +28,6 @@ function renderInterruptCard(intr, state, actions) {
   const hwReady = Boolean(state.snapshot?.hardwareStatus?.webauthnRegistered);
   const draftVal = state.shortCodeDrafts[intr.interruptId] ?? '';
   const cell = (k, v) => (v ? h('div', { class: 'truth-cell' }, h('span', { class: 'truth-k' }, k), h('span', { class: 'truth-v' }, String(v))) : null);
-
   return h('div', { class: 'stack' },
     h('div', { class: 'row-between' },
       h('div', { class: 'row' }, h('h3', { class: 'sub-title' }, resolveMeta(intr.kind, lang).title), statusPill('awaiting_human', lang)),
@@ -60,7 +57,6 @@ export function renderRunView(state, actions) {
   const runs = state.snapshot?.runs || [];
   const focus = state.snapshot?.focus;
   if (runs.length === 0 || !focus) return renderOnboarding(state, actions);
-
   const lang = state.lang;
   const specNodes = (state.templates || []).find((t) => t.id === focus.workflowId)?.spec?.nodes || {};
   const steps = Array.isArray(focus.steps) ? focus.steps : [];
@@ -72,19 +68,16 @@ export function renderRunView(state, actions) {
   const chainValid = state.auditData?.hashChainValid !== false;
   const isStoppable = focus.status === 'active' || focus.status === 'awaiting_human';
   const doneCount = steps.filter((s) => s.status === 'done').length;
-
   const trackSteps = steps.map((s) => {
     const specNode = specNodes[s.nodeId];
     const isCur = focus.activeStep && focus.activeStep.nodeId === s.nodeId && s.status !== 'done';
     const status = s.status === 'done' ? 'done' : s.status === 'failed' ? 'failed' : isCur ? (pending.length > 0 || focus.status === 'awaiting_human' ? 'awaiting_human' : 'active') : 'pending';
     return { id: s.nodeId, title: resolveMeta(s.nodeId, lang, { title: specNode?.title }).title, status, slot: specNode?.input?.slot || (s.capabilityId === 'pf.verify.run' ? 'slot:test' : ''), rejectTo: s.rejectTo || '', maxRetries: s.maxRetries ?? 0, raw: s };
   });
-
   const openStepDrawer = (step) => {
     const s = step.raw;
     actions.openDrawer({ id: s.nodeId, nodeId: s.nodeId, title: step.title, capabilityId: s.capabilityId, status: step.status, rejectTo: s.rejectTo, dependsOn: s.dependsOn, requiredFacts: s.requiredFacts, emits: s.emits, maxRetries: s.maxRetries, sandboxMode: s.sandboxMode, raw: s });
   };
-
   const leftCol = h('div', { class: 'col-stack' },
     h('section', { class: 'module-card' },
       h('div', { class: 'module-head' },
@@ -124,7 +117,6 @@ export function renderRunView(state, actions) {
     ),
     ...(Array.isArray(focus.slots) ? focus.slots : []).map((sl) => renderBlobSlotFrame(state, sl))
   );
-
   const rightCol = h('div', { class: 'col-stack' },
     h('section', { class: 'module-card' },
       h('div', { class: 'module-head' },
@@ -144,6 +136,5 @@ export function renderRunView(state, actions) {
         : h('div', { class: 'stack' }, ...drafts.map((p) => renderProposalCard(p, state, actions)))
     )
   );
-
   return h('div', { class: 'grid-run' }, leftCol, rightCol);
 }

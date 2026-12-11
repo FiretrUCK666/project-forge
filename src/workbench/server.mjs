@@ -1,11 +1,10 @@
 // Local Calm Web/PWA Workbench HTTP + SSE server (zero third-party deps, zero cookies,
 // dual-stack 127.0.0.1 + ::1, strict Host/Origin, #token= exchange, modular UI allowlist,
 // human-authenticated mutations, and content-addressed blob serving).
-
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isLowerHex64, isPlainObj, isSafeId, parseJson, readJsonSafe, safeUsername } from '../kernel/primitives.mjs';
 import { normalizeRow, openStore, resolvePfHome, writeJsonAtomic } from '../kernel/store.mjs';
 import { isFactSatisfyingInvariant, listRunFacts } from '../kernel/facts.mjs';
@@ -17,13 +16,12 @@ import { getDefaultRegistry } from '../kernel/sandbox-contract.mjs';
 import { probeHardwareAuthStatus } from './auth-hardware.mjs';
 import { computePerUserPort, createAuthSessionManager, mintBootstrapToken } from './auth-session.mjs';
 import {
-  buildFocusProjection, buildRuleTrace, buildWorkbenchEpoch, findReferencingLoops,
-  listStudioSkills, listWorkflowFiles, loadWorkflowSpecForRun,
+  buildFocusProjection, buildRuleTrace, buildWorkbenchEpoch, CAPABILITY_GROUPS, findReferencingLoops,
+  listExecutableCapabilities, listStudioSkills, listWorkflowFiles, loadWorkflowSpecForRun,
 } from './projections.mjs';
 import { createStudioApiRouter } from './api-studio.mjs';
 
 export { buildWorkbenchEpoch, computePerUserPort, mintBootstrapToken };
-
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_UI_DIR = path.join(HERE, 'ui');
 const MAX_BODY_BYTES = 1 * 1024 * 1024;
@@ -91,18 +89,15 @@ export function createWorkbenchServer(opts = {}) {
   const registry = opts.registry || getDefaultRegistry();
   const requestedPort = opts.port !== undefined && opts.port !== null ? Number(opts.port) : computePerUserPort(`${safeUsername()}|${pfHome.toLowerCase()}`);
   const onSseCountChange = typeof opts.onSseCountChange === 'function' ? opts.onSseCountChange : null;
-
   const sseClients = new Set();
   let serverV4 = null;
   let serverV6 = null;
   let heartbeatTimer = null;
   let actualPort = requestedPort;
   let ipv6Active = false;
-
   const notifySse = () => { if (onSseCountChange) onSseCountChange(sseClients.size); };
   const expectedOrigin = () => `http://localhost:${actualPort}`;
   const hasAnyTeamWorkspace = () => Boolean(normalizeRow(store.db.prepare('SELECT 1 AS hit FROM workspaces WHERE mode = ? LIMIT 1').get('team')));
-
   function publishEvent(eventType, data) {
     const frame = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const res of sseClients) {
@@ -111,10 +106,8 @@ export function createWorkbenchServer(opts = {}) {
     }
     notifySse();
   }
-
   const authMgr = createAuthSessionManager({ store, pfHome, expectedOrigin, sendJson, readJsonBody });
   const verifyHumanAuthProof = (body, context = {}) => authMgr.verifyHumanAuthProof(body, context, computeChallengeHash);
-
   function serveBlob(res, sha, wsHint) {
     if (!isLowerHex64(sha)) return sendJson(res, 400, { error: 'INVALID_BLOB_SHA256' });
     const wsIds = wsHint && isSafeId(wsHint) ? [wsHint] : [];
@@ -133,7 +126,6 @@ export function createWorkbenchServer(opts = {}) {
     }
     sendJson(res, 404, { error: 'BLOB_NOT_FOUND' });
   }
-
   async function handleApproval(res, intr, approved, body) {
     if (!intr) return sendJson(res, 404, { error: 'INTERRUPT_NOT_FOUND' });
     const proof = await verifyHumanAuthProof(body, { interrupt: intr, action: approved ? 'approve' : 'reject', targetId: intr.interruptId });
@@ -145,7 +137,6 @@ export function createWorkbenchServer(opts = {}) {
       return sendJson(res, 200, { ok: true, authMode: proof.mode, ...result });
     } catch (err) { return sendJson(res, 400, { error: err?.code || 'APPROVAL_ERROR', message: err.message }); }
   }
-
   const handleStudioApi = createStudioApiRouter({
     store, pfHome, defaultsDir, registry, sendJson, publishEvent, hasAnyTeamWorkspace, verifyHumanAuthProof, probeHardwareAuthStatus,
     findReferencingLoops: (assetId) => findReferencingLoops(store, defaultsDir, pfHome, assetId),
@@ -155,7 +146,6 @@ export function createWorkbenchServer(opts = {}) {
     buildFocusProjection: (run) => buildFocusProjection(store, defaultsDir, pfHome, run),
     listStudioSkills: () => listStudioSkills(pfHome),
   });
-
   async function handleRequest(req, res) {
     const method = (req.method || 'GET').toUpperCase();
     const expectedHost = `localhost:${actualPort}`;
@@ -166,7 +156,6 @@ export function createWorkbenchServer(opts = {}) {
     let urlObj;
     try { urlObj = new URL(req.url || '/', expectedOrigin()); } catch { return sendJson(res, 400, { error: 'BAD_URL' }); }
     const pathname = urlObj.pathname;
-
     if (method === 'GET' || method === 'HEAD') {
       const staticAsset = resolveModularUiAsset(uiDir, pathname);
       if (staticAsset) {
@@ -177,11 +166,9 @@ export function createWorkbenchServer(opts = {}) {
         return;
       }
     }
-
     if (method === 'POST' && pathname === '/api/auth/exchange') return authMgr.handleExchange(req, res);
     if (!pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'NOT_FOUND' });
     if (!authMgr.verifySessionBearer(req)) return sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Valid Bearer session token required' });
-
     if (method === 'GET' && pathname === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
       sseClients.add(res); notifySse();
@@ -189,18 +176,14 @@ export function createWorkbenchServer(opts = {}) {
       req.on('close', () => { sseClients.delete(res); notifySse(); });
       return;
     }
-
     if (method === 'GET' && pathname === '/api/workspaces') {
       return sendJson(res, 200, { workspaces: store.db.prepare('SELECT r.root_id, r.workspace_id, r.root_realpath, r.is_git_repo, w.name, w.mode, w.maturity_level, w.default_lane, w.config_json FROM workspace_roots r JOIN workspaces w ON w.workspace_id = r.workspace_id ORDER BY r.root_realpath ASC').all().map((r) => { const n = normalizeRow(r); const cfg = parseJson(n.config_json, {}); return { ...n, workflowId: cfg.workflowId || null, slots: cfg.slots || {} }; }) });
     }
-
     const parts = pathname.split('/').filter(Boolean);
     let body = {};
     if (isMutating) { try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.statusCode || 400, { error: e.message }); } }
-
     if ((await authMgr.handleAuthRoutes(method, pathname, body, res)) !== null) return;
     if ((await handleStudioApi({ method, pathname, urlObj, parts, body, res })) !== null) return;
-
     if (method === 'GET' && parts.length === 3 && parts[1] === 'blobs') return serveBlob(res, parts[2], urlObj.searchParams.get('workspaceId'));
     if (method === 'GET' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'focus') {
       const run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(parts[2]));
@@ -223,6 +206,9 @@ export function createWorkbenchServer(opts = {}) {
       const steps = [...listPendingInterrupts(store, { runId }).map((it) => ({ actor: 'human', action: `Approve ${it.shortCode} (${it.kind})`, interruptId: it.interruptId })), ...plan.shortestPath.map((s) => ({ actor: 'ai', nodeId: s.nodeId, capabilityId: s.capabilityId, emits: s.emits }))];
       return sendJson(res, 200, { ok: true, runId, ...plan, steps });
     }
+    if (method === 'GET' && pathname === '/api/capabilities') {
+      return sendJson(res, 200, { groups: CAPABILITY_GROUPS, capabilities: listExecutableCapabilities(registry) });
+    }
     if (method === 'GET' && pathname === '/api/studio/assets') {
       const loops = listWorkflowFiles(defaultsDir, pfHome).map((w) => ({ id: w.id, source: w.source, hasOverride: Boolean(w.patch), upstreamChanged: w.upstreamChanged, factorySha256: w.factorySha256, baseSha256: w.baseSha256, spec: w.merged, patch: w.patch }));
       const tools = registry.listCapabilities().map((c) => ({ id: c.id, version: c.version, effect: c.effect, emits: c.emits }));
@@ -236,7 +222,6 @@ export function createWorkbenchServer(opts = {}) {
     }
     return sendJson(res, 404, { error: 'NOT_FOUND' });
   }
-
   async function start() {
     const onReq = (req, res) => { handleRequest(req, res).catch((err) => { if (!res.headersSent) sendJson(res, 500, { error: 'INTERNAL_ERROR', message: err.message }); }); };
     serverV4 = http.createServer(onReq);
@@ -256,7 +241,6 @@ export function createWorkbenchServer(opts = {}) {
     heartbeatTimer.unref();
     return { port: actualPort, origins: [expectedOrigin()], ipv6Active };
   }
-
   async function stop() {
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
     for (const res of sseClients) { try { res.end(); } catch {} }
@@ -265,7 +249,6 @@ export function createWorkbenchServer(opts = {}) {
     await Promise.all([closeOne(serverV4), closeOne(serverV6)]);
     serverV4 = null; serverV6 = null;
   }
-
   return { start, stop, publishEvent, mintBootstrapToken: () => mintBootstrapToken(store), activeSseCount: () => sseClients.size, getPort: () => actualPort };
 }
 
@@ -295,7 +278,17 @@ export async function runUiCommand(args = [], ctx = {}) {
     } catch {}
   }
   const store = await openStore(pfHome);
-  const server = createWorkbenchServer({ store, pfHome, defaultsDir: ctx.pkgRoot ? path.join(ctx.pkgRoot, 'src', 'defaults') : undefined, port: flags.port !== undefined ? Number(flags.port) : undefined });
+  const registry = getDefaultRegistry();
+  if (ctx.pkgRoot && registry.listCapabilities().length === 0) {
+    let gp = null;
+    for (const [dir, fn] of [['git-sandbox', 'registerGitSandboxCapabilities'], ['verify-gates', 'registerVerifyGatesCapabilities'], ['forge-core', 'registerForgeCoreCapabilities']]) {
+      const p = path.join(ctx.pkgRoot, 'src', 'capabilities', dir, 'index.mjs');
+      if (fs.existsSync(p)) {
+        try { const m = await import(pathToFileURL(p).href); if (typeof m[fn] === 'function') { const r = m[fn](registry, dir === 'verify-gates' ? gp : { store, pfHome }); if (dir === 'git-sandbox') gp = r; } } catch {}
+      }
+    }
+  }
+  const server = createWorkbenchServer({ store, pfHome, defaultsDir: ctx.pkgRoot ? path.join(ctx.pkgRoot, 'src', 'defaults') : undefined, registry, port: flags.port !== undefined ? Number(flags.port) : undefined });
   const started = await server.start();
   const boot = server.mintBootstrapToken();
   const url = `http://localhost:${started.port}/#token=${boot.bootstrapToken}`;

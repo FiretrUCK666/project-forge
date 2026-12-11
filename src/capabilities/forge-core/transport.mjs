@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from 'node:child_process';
-
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TOKEN_PREFIXES = ['ghp_', 'github_pat_', 'glpat-', 'sk-', 'Bearer ', 'token '];
 const TOKEN_DELIMS = ' \t\r\n"\'`,;)}]>';
@@ -62,14 +61,12 @@ export function execCli(bin, args = [], opts = {}) {
   const startMs = Date.now();
   const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
   const secrets = Array.isArray(opts.secrets) ? opts.secrets : [];
-
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
     let timer = null;
     const outChunks = [];
     const errChunks = [];
-
     const done = (exitCode, errMsg = null) => {
       if (settled) return;
       settled = true;
@@ -78,7 +75,6 @@ export function execCli(bin, args = [], opts = {}) {
       const stderr = redactTokens(Buffer.concat(errChunks).toString('utf8') || (errMsg ?? ''), secrets);
       resolve({ ok: exitCode === 0 && !timedOut, exitCode, stdout, stderr, timedOut, durationMs: Date.now() - startMs });
     };
-
     let child;
     try {
       child = spawn(String(bin), args.map(String), {
@@ -93,7 +89,6 @@ export function execCli(bin, args = [], opts = {}) {
       done(-1, err?.message ?? String(err));
       return;
     }
-
     child.stdout?.on('data', (c) => outChunks.push(c));
     child.stderr?.on('data', (c) => errChunks.push(c));
     timer = setTimeout(() => {
@@ -101,7 +96,6 @@ export function execCli(bin, args = [], opts = {}) {
       if (child.pid) killTree(child.pid);
     }, timeoutMs);
     timer.unref();
-
     child.on('error', (err) => done(-1, err?.message ?? String(err)));
     child.on('close', (code) => done(timedOut ? -1 : (typeof code === 'number' ? code : -1)));
   });
@@ -112,7 +106,6 @@ export async function forgeFetch(url, opts = {}) {
   const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
   const secrets = Array.isArray(opts.secrets) ? opts.secrets : [];
   const headers = { Accept: 'application/json', ...(opts.headers ?? {}) };
-
   let body;
   if (opts.body !== undefined && opts.body !== null) {
     body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
@@ -120,11 +113,9 @@ export async function forgeFetch(url, opts = {}) {
       headers['Content-Type'] = 'application/json';
     }
   }
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref();
-
   try {
     const res = await fetch(url, { method, headers, body, redirect: 'manual', signal: controller.signal });
     if (res.status >= 300 && res.status < 400) {

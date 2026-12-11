@@ -1,6 +1,5 @@
 // Core 30-line proof.json contract validator: rejects fake-green results,
 // deleted artifacts, invalid soundness witnesses, and missing comprehension fields. Zero regex.
-
 import { isLowerHex64, isPlainObject } from '../../kernel/primitives.mjs';
 
 export const PROOF_SCHEMA_VERSION = 1;
@@ -14,7 +13,6 @@ export function validateProofBundle(proof, ctx = {}) {
   if (!isPlainObject(proof)) {
     return { ok: false, errors: ['proof must be a plain object'] };
   }
-
   if (Object.hasOwn(proof, 'schemaVersion')) {
     if (proof.schemaVersion !== PROOF_SCHEMA_VERSION) {
       errors.push(`schemaVersion must equal ${PROOF_SCHEMA_VERSION}`);
@@ -22,17 +20,14 @@ export function validateProofBundle(proof, ctx = {}) {
   } else if (ctx.requireSchemaVersion === true) {
     errors.push('schemaVersion is required');
   }
-
   if (!Object.hasOwn(proof, 'headSha') || !isNonEmptyString(proof.headSha)) {
     errors.push('headSha must be a non-empty string');
   } else if (isNonEmptyString(ctx.expectedHeadSha) && proof.headSha !== ctx.expectedHeadSha) {
     errors.push(`headSha mismatch: expected ${ctx.expectedHeadSha}, got ${proof.headSha}`);
   }
-
   if (!Object.hasOwn(proof, 'doctor') || !isPlainObject(proof.doctor) || proof.doctor.exitCode !== 0) {
     errors.push('doctor.exitCode must be 0');
   }
-
   if (!Object.hasOwn(proof, 'checks') || !Array.isArray(proof.checks) || proof.checks.length === 0) {
     errors.push('checks must be a non-empty array');
   } else {
@@ -43,15 +38,12 @@ export function validateProofBundle(proof, ctx = {}) {
       }
     }
   }
-
   if (!Object.hasOwn(proof, 'secondViewConfirmed') || proof.secondViewConfirmed !== true) {
     errors.push('secondViewConfirmed must be true (second-view persistence readback required)');
   }
-
   if (!Object.hasOwn(proof, 'artifactsSurvived') || proof.artifactsSurvived !== true) {
     errors.push('artifactsSurvived must be true');
   }
-
   if (Object.hasOwn(proof, 'artifactRefs') && proof.artifactRefs !== undefined) {
     if (!Array.isArray(proof.artifactRefs)) {
       errors.push('artifactRefs must be an array');
@@ -68,7 +60,6 @@ export function validateProofBundle(proof, ctx = {}) {
   } else if (ctx.requireArtifactRefs === true) {
     errors.push('artifactRefs must be provided');
   }
-
   const hasSoundness = Object.hasOwn(proof, 'soundness') && proof.soundness !== undefined && proof.soundness !== null;
   if (ctx.requireSoundness === true || ctx.requireCanItFail === true || hasSoundness) {
     if (!isPlainObject(proof.soundness)) {
@@ -106,7 +97,6 @@ export function validateProofBundle(proof, ctx = {}) {
       }
     }
   }
-
   const hasComp = Object.hasOwn(proof, 'humanComprehension') && proof.humanComprehension !== undefined && proof.humanComprehension !== null;
   if (ctx.requireHumanComprehension === true || hasSoundness || hasComp) {
     if (!isPlainObject(proof.humanComprehension)) {
@@ -127,7 +117,6 @@ export function validateProofBundle(proof, ctx = {}) {
       }
     }
   }
-
   return { ok: errors.length === 0, errors };
 }
 

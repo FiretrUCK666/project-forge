@@ -1,5 +1,4 @@
 // Proposal Card (clean plain-Chinese preview), On-Demand 3-Tab Step/Fact Drawer, and Hook/MCP Modals.
-
 import { clearAndAppend, h, icon } from '../core/dom.js';
 import { formatRuleSentence, resolveMeta, scopeLabel, statusPill } from '../core/display.js';
 import { RULE_KINDS } from '../core/i18n.js';
@@ -13,7 +12,6 @@ export function renderProposalCard(proposal, state, actions) {
   const needsAuth = proposal.kind === 'asset' || proposal.kind === 'team_config';
   const payload = proposal.payload || {};
   const ruleLike = payload.kind && payload.target ? formatRuleSentence({ kind: payload.kind, target: payload.target, requirement: payload.requirement, outcome: payload.outcome }, lang) : null;
-
   return h('div', { class: 'proposal-item' },
     h('div', { class: 'row-between' },
       h('h3', { class: 'sub-title' }, title),
@@ -46,7 +44,6 @@ export function renderDrawer(state, actions) {
   const tab = state.drawerTab || 'rules';
   const meta = resolveMeta(item.id || item.nodeId || item.capabilityId, lang, { title: item.title, desc: item.description });
   const tabBtn = (id, zh, en) => h('button', { class: tab === id ? 'subtab active' : 'subtab', onClick: () => actions.setDrawerTab(id) }, lang === 'en' ? en : zh);
-
   let body;
   if (tab === 'input') {
     const inputs = Array.isArray(item.inputs) ? item.inputs : (item.requiredFacts || []);
@@ -81,7 +78,6 @@ export function renderDrawer(state, actions) {
       item.raw ? h('details', null, h('summary', { class: 'muted' }, lang === 'zh' ? '原始结构详情' : 'Raw JSON'), h('pre', null, JSON.stringify(item.raw, null, 2))) : null
     );
   }
-
   root.onclick = () => actions.closeDrawer();
   clearAndAppend(root, h('div', { class: 'drawer-panel', onClick: (e) => e.stopPropagation() },
     h('div', { class: 'row-between' },
@@ -101,11 +97,35 @@ export function renderModal(state, actions) {
   if (!state.modal) { root.hidden = true; return clearAndAppend(root); }
   root.hidden = false;
   const lang = state.lang;
+  const isJson = state.modal === 'json-node' || state.modal === 'json-spec';
+  if (isJson) {
+    const title = state.modal === 'json-node'
+      ? (lang === 'zh' ? '编辑步骤原始 JSON（无损保留自定义键）' : 'Edit Node JSON (Lossless)')
+      : (lang === 'zh' ? '编辑完整流程 Spec JSON（无损双向编辑）' : 'Edit Full Workflow Spec JSON');
+    root.onclick = () => actions.closeModal();
+    return clearAndAppend(root, h('div', { class: 'modal-card modal-wide', onClick: (e) => e.stopPropagation() },
+      h('div', { class: 'row-between' },
+        h('h3', { class: 'page-title' }, title),
+        h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, icon('close', 14))
+      ),
+      state.jsonModalError ? h('div', { class: 'banner banner-bad' }, state.jsonModalError) : null,
+      h('textarea', {
+        class: 'mono json-textarea', value: state.jsonModalDraft || '', dataset: { focusKey: 'json-modal-editor' },
+        onInput: (e) => { state.jsonModalDraft = e.target.value; },
+      }),
+      h('div', { class: 'row-between' },
+        h('span', { class: 'muted' }, lang === 'zh' ? '支持任意自定义字段、when 谓词、docRefs、onFail 与 outputs。' : 'Preserves arbitrary custom fields.'),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn btn-sm', onClick: () => actions.closeModal() }, lang === 'zh' ? '取消' : 'Cancel'),
+          h('button', { class: 'btn btn-primary btn-sm', onClick: () => actions.applyJsonModal() }, lang === 'zh' ? '应用 JSON' : 'Apply JSON')
+        )
+      )
+    ));
+  }
   const isMcp = state.modal === 'mcp-config';
   const snippet = JSON.stringify(isMcp
     ? { mcpServers: { 'project-forge': { command: 'pf', args: ['mcp'] } } }
     : { hooks: { PreToolUse: [{ command: 'pf guard --event pre-tool', onFailure: 'block' }], PostToolUse: [{ command: 'pf guard --event post-tool' }], Stop: [{ command: 'pf guard --event stop', onFailure: 'block' }] } }, null, 2);
-
   root.onclick = () => actions.closeModal();
   clearAndAppend(root, h('div', { class: 'modal-card', onClick: (e) => e.stopPropagation() },
     h('div', { class: 'row-between' },

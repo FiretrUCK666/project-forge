@@ -2,7 +2,6 @@
 // reads stdin JSON, runs <10ms fastWorkspaceGate, enforces bypass flags,
 // protected paths, unified 7-rule evaluator, active CapabilityLease, stop
 // invariant checks, and Broker-or-SQLite post-tool heartbeat. Zero regex.
-
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +14,6 @@ import { evaluateRules, resolveEffectiveRules } from '../kernel/rules.mjs';
 import { canonicalJson, normalizeRow } from '../kernel/store.mjs';
 import { loadWorkflowSpec } from '../kernel/workflows.mjs';
 import { fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs } from './shared-gate.mjs';
-
 const SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd', 'shell', 'exec', 'terminal', 'run_command']);
 const WRITE_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'write_file', 'edit_file', 'patch', 'apply_patch']);
 const PROTECTED_SEGS = Object.freeze(['.git/config', '.git/hooks/', '.project-forge/']);
@@ -162,7 +160,6 @@ function stampPostHookHeartbeat(pfHome, workspaceId, sessionKey, readRelPath) {
     return true;
   } catch { return false; } finally { if (db) { try { db.close(); } catch {} } }
 }
-
 const block = (code, zh, en, gate) => ({ exitCode: 2, allow: false, code, stderr: `[project-forge] ${zh} / ${en}`, gate });
 
 function checkRulesFromState(state, action, targetPaths, gate, rawCommand = null) {
@@ -205,17 +202,14 @@ export function handlePreTool(payload = {}, opts = {}) {
   const pfHome = opts.pfHome ?? path.join(os.homedir(), '.project-forge');
   const gate = fastWorkspaceGate(cwd, { pfHome, pfBinPath: opts.pfBinPath ?? null });
   if (!gate.attached) return { exitCode: 0, allow: true, stderr: '', gate };
-
   const rawTool = String(payload.tool_name ?? payload.toolName ?? payload.tool ?? '').trim();
   const toolLower = rawTool.toLowerCase();
   const toolInput = payload.tool_input ?? payload.toolInput ?? payload.args ?? payload.input ?? {};
   const sessionKey = resolveSessionKey(payload, opts);
   const state = loadActiveGuardState(pfHome, gate.workspaceId, sessionKey, opts.defaultsDir ?? null);
-
   if (state.ambiguous && (SHELL_TOOLS.has(toolLower) || WRITE_TOOLS.has(toolLower)) && !opts.lease && !opts.leaseProvider) {
     return block('PF_E_AMBIGUOUS_SESSION', '发现多个并发活跃任务且当前会话未绑定 sessionKey', 'Multiple active runs without matching sessionKey; call pf_orient first.', gate);
   }
-
   let lease = opts.lease ?? opts.leaseProvider?.({ cwd, workspaceId: gate.workspaceId, sessionKey }) ?? null;
   if (!lease && state.run && state.spec) {
     const scoped = parseJson(state.run.scoped_paths_json, []);
@@ -228,7 +222,6 @@ export function handlePreTool(payload = {}, opts = {}) {
       });
     }
   }
-
   if (SHELL_TOOLS.has(toolLower)) {
     const command = String(toolInput.command ?? toolInput.cmd ?? '');
     const bypass = isBypassGitCommand(command);
@@ -239,7 +232,6 @@ export function handlePreTool(payload = {}, opts = {}) {
     if (denied) return denied;
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
-
   if (WRITE_TOOLS.has(toolLower)) {
     const patchTargets = extractPatchTargets(toolInput.patchText ?? toolInput.patch_text);
     const directPath = String(toolInput.file_path ?? toolInput.filePath ?? toolInput.path ?? '').trim();
@@ -256,7 +248,6 @@ export function handlePreTool(payload = {}, opts = {}) {
     }
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
-
   const denied = checkRulesFromState(state, rawTool, [rawTool], gate);
   return denied || { exitCode: 0, allow: true, stderr: '', gate };
 }

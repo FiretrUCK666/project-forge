@@ -1,39 +1,42 @@
 // Entry point for Zero-Build 3-Workspace Workbench UI (#run, #builder, #templates).
 // Preserves { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse } exports.
-
 import { clearAndAppend, h } from './core/dom.js';
-import { CAPABILITY_OPTIONS, tr } from './core/i18n.js';
+import { CAPABILITY_OPTIONS, EXTRA_WORKFLOW_PRESETS, tr } from './core/i18n.js';
 import { foldCompletedTurn, formatTraceLine, resolveMeta, shouldPierceCollapse } from './core/display.js';
 import { TOKEN_STORAGE_KEY, UNLOCK_STORAGE_KEY, apiFetch, bootstrapAuthFromHash, getWebAuthnAssertionPayload, registerWebAuthnKey, startSseLoop, unlockHumanAuth } from './core/api.js';
 import { renderSidebar, renderTopbar } from './components/shell.js';
 import { renderDrawer, renderModal } from './components/drawer.js';
 import { drawAllFlowSvgs } from './components/flow-track.js';
 import { renderRunView } from './views/view-run.js';
-import { renderBuilderView } from './views/view-builder.js';
+import { buildSpecFromBlocks, renderBuilderView } from './views/view-builder.js';
 import { renderTemplatesView } from './views/view-templates.js';
 
 export { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse };
-
-const VIEW_ALIASES = { run: 'run', focus: 'run', approvals: 'run', audit: 'run', builder: 'builder', pipeline: 'builder', studio: 'builder', dryrun: 'builder', templates: 'templates' };
+const VIEW_ALIASES = { run: 'run', focus: 'run', approvals: 'run', audit: 'run', builder: 'builder', pipeline: 'builder', studio: 'builder', dryrun: 'builder', templates: 'templates', assets: 'templates' };
 const urlTheme = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('theme') : '';
 const initialDark = urlTheme === 'dark' ? true : urlTheme === 'light' ? false : (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false);
-
+const KNOWN_NODE_KEYS = new Set(['kind', 'title', 'capabilityId', 'order', 'role', 'sandboxMode', 'dependsOn', 'emits', 'rejectTo', 'maxRetries', 'input', 'skillId', 'docRefs', 'when', 'outputs', 'onFail', 'writableGlobs', 'requiredFacts']);
+const KNOWN_SPEC_KEYS = new Set(['id', 'lane', 'nodes', 'invariants']);
 const state = {
   token: typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem(TOKEN_STORAGE_KEY) || '') : '',
   unlockCode: typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem(UNLOCK_STORAGE_KEY) || '') : '',
   lang: 'zh', theme: initialDark ? 'dark' : 'light', view: 'run', selectedWorkspaceId: '', selectedRunId: '',
   sseConnected: false, statusError: '', statusToast: '', snapshot: null, templates: [], studioAssets: null,
+  capabilities: [], capabilityGroups: [],
   rules: [], proposals: [], assets: [], causalData: null, auditData: null, dryrunResult: null, planResult: null,
-  confirmAbort: false, drawerItem: null, drawerTab: 'rules', modal: null, shortCodeDrafts: {},
+  preflightResult: null, confirmAbort: false, drawerItem: null, drawerTab: 'rules', modal: null, shortCodeDrafts: {},
+  jsonModalDraft: '', jsonModalError: '',
   builderSourceId: 'integrate-feature', builderTemplateId: 'custom-team-flow', builderLane: 'integrate', builderBlocks: [],
+  builderSpecExtra: {}, builderInvariants: [], builderInvariantsCustom: false, builderDirty: false, builderInitialized: false,
   selectedBuilderIdx: 0, editingRuleId: null, ruleEditDraft: null, creatingRule: false,
+  assetTab: 'slots', assetImportDraft: { skillPath: '', skillScope: 'workspace', docPath: '', docTitle: '' },
   wsConfigDraft: { workflowId: '', defaultLane: 'draft', slotsList: [], originalSlotNames: [], newSlotName: '', newSlotCmd: '' },
+  wsConfigDirty: false, wsConfigServerChanged: false, wsConfigLoadedSig: '',
   importConfigText: '',
-  dryrunForm: { actionId: 'edit_impl', targetPath: 'src/billing/refund.js', changedFiles: 2, mockReadDocs: [], mockChecks: [] },
+  dryrunForm: { actionId: 'edit_impl', lane: '', targetPath: 'src/billing/refund.js', changedFiles: 2, activeSkills: '', mockReadDocs: [], mockChecks: [], useDraftSpec: true },
   ruleDraft: { matchTarget: 'src/**', kind: 'require_read', requirement: 'docs/TDD.md', scope: 'workspace', outcome: 'deny', title: '' },
   mcpDraft: { id: '', command: '' },
 };
-
 if (typeof document !== 'undefined') document.documentElement.dataset.theme = state.theme;
 const api = (urlPath, opts = {}) => apiFetch(state, urlPath, opts, () => render());
 const readHashView = () => VIEW_ALIASES[(window.location.hash || '').slice(1).split('?')[0].trim()] || 'run';
@@ -52,21 +55,41 @@ async function runMutation(urlPath, opts, okToast) {
   await refreshCore();
   return res.data;
 }
+const pickExtra = (obj, known) => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => !known.has(k)));
+const touchBlocks = (resetDeps = false) => {
+  if (resetDeps) state.builderBlocks.forEach((b) => { b.dependsOn = null; });
+  sanitizeBlockRewinds(state.builderBlocks); state.builderDirty = true; render();
+};
+const setMsg = (ok, errMsg, okMsg) => (ok ? setFeedback('', okMsg) : setFeedback(errMsg));
 
+const findCap = (capId) => state.capabilities.find((c) => c.id === capId) || CAPABILITY_OPTIONS.find((c) => c.capabilityId === capId) || CAPABILITY_OPTIONS[3];
 function specToBuilderBlocks(spec) {
+  state.builderSpecExtra = pickExtra(spec, KNOWN_SPEC_KEYS);
+  state.builderInvariants = Array.isArray(spec?.invariants) ? spec.invariants : [];
+  state.builderInvariantsCustom = false;
   return Object.entries(spec?.nodes || {}).sort((a, b) => Number(a[1]?.order ?? 999) - Number(b[1]?.order ?? 999)).map(([nodeId, n]) => {
-    const capId = String(n?.capabilityId || 'pf.verify.run');
-    const cap = CAPABILITY_OPTIONS.find((c) => c.capabilityId === capId) || CAPABILITY_OPTIONS[3];
+    const capId = String(n?.capabilityId || 'pf.verify.run'), cap = findCap(capId);
+    const inputObj = n?.input && typeof n.input === 'object' ? { ...n.input } : {};
+    const slot = inputObj.slot || (capId === 'pf.verify.run' ? 'slot:test' : '');
+    delete inputObj.slot;
     return {
-      nodeId, customTitle: n?.title || '', type: cap.type, capabilityId: capId, role: n?.role || cap.role,
-      sandboxMode: n?.sandboxMode || cap.sandboxMode, emits: Array.isArray(n?.emits) ? n.emits : cap.emits,
-      rejectTo: n?.rejectTo || '', maxRetries: n?.maxRetries ?? 3, slot: n?.input?.slot || (capId === 'pf.verify.run' ? 'slot:test' : ''),
+      nodeId, customTitle: n?.title || '', type: cap.type || cap.group || 'verify', capabilityId: capId,
+      role: n?.role || cap.role || 'solo', sandboxMode: n?.sandboxMode || cap.sandboxMode || 'read-only',
+      emits: Array.isArray(n?.emits) ? [...n.emits] : [...(cap.emits || [])],
+      rejectTo: n?.rejectTo || '', maxRetries: n?.maxRetries ?? 3, slot, skillId: n?.skillId || '',
+      docRefs: Array.isArray(n?.docRefs) ? [...n.docRefs] : [], when: n?.when ?? null,
+      inputExtra: Object.keys(inputObj).length > 0 ? inputObj : null, outputs: n?.outputs ?? null, onFail: n?.onFail ?? null,
+      writableGlobs: Array.isArray(n?.writableGlobs) ? [...n.writableGlobs] : null,
+      requiredFacts: Array.isArray(n?.requiredFacts) ? [...n.requiredFacts] : null,
+      dependsOn: Array.isArray(n?.dependsOn) ? [...n.dependsOn] : null, extra: pickExtra(n, KNOWN_NODE_KEYS),
     };
   });
 }
 
 function sanitizeBlockRewinds(blocks) {
+  const validIds = new Set(blocks.map((b) => b.nodeId));
   blocks.forEach((b, i) => {
+    if (Array.isArray(b.dependsOn)) b.dependsOn = b.dependsOn.filter((d) => validIds.has(d) && blocks.findIndex((x) => x.nodeId === d) < i);
     if (!b.rejectTo) return;
     const ti = blocks.findIndex((x) => x.nodeId === b.rejectTo);
     if (ti < 0 || ti >= i) b.rejectTo = '';
@@ -81,23 +104,38 @@ function makeBlockFromType(type, blocks) {
     nodeId: `${type}_step_${n}`, customTitle: state.lang === 'en' ? cap.defaultTitleEn : cap.defaultTitleZh,
     type: cap.type, capabilityId: cap.capabilityId, role: cap.role, sandboxMode: cap.sandboxMode,
     emits: [...cap.emits], rejectTo: '', maxRetries: 3, slot: cap.defaultSlot || '',
+    skillId: '', docRefs: [], when: null, inputExtra: null, outputs: null, onFail: null, writableGlobs: null, requiredFacts: null, dependsOn: null, extra: {},
   };
 }
 
-function hydrateWsConfig(activeWs) {
+function hydrateWsConfig(activeWs, force = false) {
   if (!activeWs) return;
-  const entries = Object.entries(activeWs.slots || {});
+  const slotsSorted = Object.entries(activeWs.slots || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  const sig = JSON.stringify({ w: activeWs.workflowId || '', l: activeWs.default_lane || 'draft', s: slotsSorted });
+  if (!force && state.wsConfigDirty) {
+    if (state.wsConfigLoadedSig && state.wsConfigLoadedSig !== sig) state.wsConfigServerChanged = true;
+    return;
+  }
   state.wsConfigDraft = {
     workflowId: activeWs.workflowId || '', defaultLane: activeWs.default_lane || 'draft',
-    slotsList: entries.map(([name, command]) => ({ name, command: String(command || '') })),
-    originalSlotNames: entries.map(([name]) => name), newSlotName: '', newSlotCmd: '',
+    slotsList: slotsSorted.map(([name, command]) => ({ name, command: String(command || '') })),
+    originalSlotNames: slotsSorted.map(([name]) => name), newSlotName: '', newSlotCmd: '',
   };
+  state.wsConfigDirty = false;
+  state.wsConfigServerChanged = false;
+  state.wsConfigLoadedSig = sig;
 }
 
 async function refreshCore() {
   if (!state.token) return;
   const qs = wsQuery();
-  const [stRes, propRes, rulesRes, tplRes] = await Promise.all([api(`/api/state${qs}`), api('/api/proposals'), api(`/api/rules${qs}`), api('/api/templates')]);
+  const reqs = [api(`/api/state${qs}`), api('/api/proposals'), api(`/api/rules${qs}`), api('/api/templates')];
+  if (state.capabilities.length === 0) reqs.push(api('/api/capabilities'));
+  const [stRes, propRes, rulesRes, tplRes, capRes] = await Promise.all(reqs);
+  if (capRes?.ok && Array.isArray(capRes.data?.capabilities)) {
+    state.capabilities = capRes.data.capabilities;
+    state.capabilityGroups = Array.isArray(capRes.data.groups) ? capRes.data.groups : [];
+  }
   if (stRes.ok) {
     state.snapshot = stRes.data;
     const wss = stRes.data.workspaces || [];
@@ -112,9 +150,10 @@ async function refreshCore() {
   if (rulesRes.ok) state.rules = Array.isArray(rulesRes.data?.rules) ? rulesRes.data.rules : [];
   if (tplRes.ok) {
     state.templates = Array.isArray(tplRes.data?.templates) ? tplRes.data.templates : [];
-    if (state.builderBlocks.length === 0 && state.templates.length > 0) {
+    if (!state.builderInitialized && !state.builderDirty && state.builderBlocks.length === 0 && state.templates.length > 0) {
       const def = state.templates.find((t) => t.id === (state.snapshot?.focus?.workflowId || 'integrate-feature')) || state.templates[0];
-      state.builderSourceId = def.id; state.builderBlocks = specToBuilderBlocks(def.spec); state.selectedBuilderIdx = 0;
+      state.builderSourceId = def.id; state.builderLane = def.spec?.lane || 'integrate';
+      state.builderBlocks = specToBuilderBlocks(def.spec); state.selectedBuilderIdx = 0; state.builderInitialized = true;
     }
   }
   await refreshViewData(state.view);
@@ -127,23 +166,22 @@ async function refreshViewData(view) {
     const [cRes, aRes] = await Promise.all([api(`/api/causal${wsQuery()}`), api(`/api/audit${wsQuery()}`)]);
     if (cRes.ok) state.causalData = cRes.data;
     if (aRes.ok) state.auditData = aRes.data;
-  } else if (view === 'templates') {
+  } else if (view === 'templates' || view === 'builder') {
     const wsQs = state.selectedWorkspaceId ? `?workspaceId=${encodeURIComponent(state.selectedWorkspaceId)}` : '';
     const [sRes, aRes] = await Promise.all([api('/api/studio/assets'), api(`/api/assets${wsQs}`)]);
     if (sRes.ok) state.studioAssets = sRes.data;
     if (aRes.ok) state.assets = Array.isArray(aRes.data?.assets) ? aRes.data.assets : [];
   }
 }
-
 const actions = {
   navigate(view) {
     const next = VIEW_ALIASES[view] || 'run';
-    state.view = next; state.confirmAbort = false;
+    state.view = next; state.confirmAbort = false; state.drawerItem = null; state.modal = null;
     if (window.location.hash !== `#${next}`) window.location.hash = `#${next}`;
     refreshViewData(next).then(() => render()); render();
   },
   selectWorkspace(wsId) {
-    state.selectedWorkspaceId = wsId;
+    state.selectedWorkspaceId = wsId; state.wsConfigDirty = false; state.preflightResult = null;
     const match = (state.snapshot?.runs || []).find((r) => r.workspace_id === wsId);
     state.selectedRunId = match ? match.run_id : ''; state.planResult = null; state.confirmAbort = false;
     refreshCore();
@@ -162,13 +200,24 @@ const actions = {
   fillShortCode(intrId, code) { state.shortCodeDrafts[intrId] = code || ''; render(); },
   toggleAbortConfirm(v) { state.confirmAbort = v !== undefined ? Boolean(v) : !state.confirmAbort; render(); },
   openInDryrun(item) { state.drawerItem = null; state.dryrunForm.actionId = item.id || item.nodeId || 'edit_impl'; if (item.targetPath) state.dryrunForm.targetPath = item.targetPath; actions.navigate('builder'); },
-  startSampleDryrun() { state.dryrunForm = { actionId: 'edit_impl', targetPath: 'src/billing/refund.js', changedFiles: 3, mockReadDocs: [], mockChecks: [] }; actions.navigate('builder'); actions.runDryrun(); },
+  startSampleDryrun() { Object.assign(state.dryrunForm, { actionId: 'edit_impl', targetPath: 'src/billing/refund.js', changedFiles: 3, mockReadDocs: [], mockChecks: [] }); actions.navigate('builder'); actions.runDryrun(); },
   async copyText(text) {
     try { await navigator.clipboard.writeText(text); setFeedback('', state.lang === 'zh' ? '已复制到剪贴板。' : 'Copied.'); }
     catch { setFeedback(state.lang === 'zh' ? '请手动复制。' : 'Copy blocked.'); }
   },
   async runDryrun() {
-    const res = await api('/api/explain', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, runId: state.selectedRunId || undefined, ...state.dryrunForm } });
+    const f = state.dryrunForm;
+    const targetPaths = String(f.targetPath || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const activeSkills = String(f.activeSkills || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const body = {
+      workspaceId: state.selectedWorkspaceId || undefined, runId: state.selectedRunId || undefined,
+      actionId: f.actionId, changedFiles: Number(f.changedFiles) || 0,
+      targetPath: targetPaths[0] || '', targetPaths, activeSkills,
+      mockReadDocs: f.mockReadDocs || [], mockChecks: f.mockChecks || [],
+      ...(f.lane ? { lane: f.lane } : {}),
+      ...(f.useDraftSpec && state.builderBlocks.length > 0 ? { spec: buildSpecFromBlocks(state) } : {}),
+    };
+    const res = await api('/api/explain', { method: 'POST', body });
     if (res.ok) { state.dryrunResult = res.data; setFeedback('', ''); } else setFeedback(res.data.message || res.data.error || 'Explain failed');
   },
   async toggleFindWay(forceClose = false) {
@@ -179,62 +228,194 @@ const actions = {
   },
   abortRun(runId) { state.confirmAbort = false; return runMutation(`/api/runs/${encodeURIComponent(runId)}/abort`, { method: 'POST', body: { reason: 'Stopped from Workbench' } }, state.lang === 'zh' ? '任务已中止。' : 'Run aborted.'); },
   loadTemplateIntoBuilder(tplId) {
-    const tpl = state.templates.find((t) => t.id === tplId);
+    const preset = EXTRA_WORKFLOW_PRESETS.find((p) => p.id === tplId);
+    const tpl = preset ? { id: preset.id, source: 'preset', spec: preset.spec } : state.templates.find((t) => t.id === tplId);
     if (!tpl) return;
-    state.builderSourceId = tpl.id; state.builderTemplateId = tpl.source === 'factory' ? `${tpl.id}-custom` : tpl.id;
-    state.builderLane = tpl.spec?.lane || 'integrate'; state.builderBlocks = specToBuilderBlocks(tpl.spec); state.selectedBuilderIdx = 0; render();
+    state.builderSourceId = tpl.id;
+    state.builderTemplateId = tpl.source === 'factory' ? `${tpl.id}-custom` : (tpl.spec?.id || tpl.id);
+    state.builderLane = tpl.spec?.lane || 'integrate';
+    state.builderBlocks = specToBuilderBlocks(tpl.spec);
+    state.builderDirty = tpl.source === 'preset';
+    state.builderInitialized = true;
+    state.selectedBuilderIdx = 0; state.preflightResult = null; render();
+  },
+  startBlankWorkflow() {
+    state.builderSourceId = ''; state.builderTemplateId = 'custom-workflow'; state.builderLane = 'draft';
+    state.builderBlocks = []; state.builderSpecExtra = {}; state.builderInvariants = []; state.builderInvariantsCustom = false;
+    state.builderDirty = true; state.builderInitialized = true; state.selectedBuilderIdx = 0; state.preflightResult = null; render();
   },
   selectBuilderBlock(idx) { state.selectedBuilderIdx = idx; render(); },
   refreshBuilderView() { render(); },
-  addBuilderBlock(type) { state.builderBlocks.push(makeBlockFromType(type, state.builderBlocks)); state.selectedBuilderIdx = state.builderBlocks.length - 1; render(); },
-  insertBuilderBlock(idx, type = 'verify') { state.builderBlocks.splice(idx, 0, makeBlockFromType(type, state.builderBlocks)); sanitizeBlockRewinds(state.builderBlocks); state.selectedBuilderIdx = idx; render(); },
+  addBuilderBlock(type) {
+    const blk = makeBlockFromType(type, state.builderBlocks);
+    blk.dependsOn = state.builderBlocks.length > 0 ? [state.builderBlocks[state.builderBlocks.length - 1].nodeId] : [];
+    state.builderBlocks.push(blk); state.selectedBuilderIdx = state.builderBlocks.length - 1; touchBlocks();
+  },
+  insertBuilderBlock(idx, type = 'verify') {
+    state.builderBlocks.splice(idx, 0, makeBlockFromType(type, state.builderBlocks));
+    state.selectedBuilderIdx = idx; touchBlocks(true);
+  },
   moveBuilderBlock(idx, delta) {
-    const arr = state.builderBlocks; const j = idx + delta;
+    const arr = state.builderBlocks, j = idx + delta;
     if (j < 0 || j >= arr.length) return;
-    const tmp = arr[idx]; arr[idx] = arr[j]; arr[j] = tmp; sanitizeBlockRewinds(arr);
+    [arr[idx], arr[j]] = [arr[j], arr[idx]];
     if (state.selectedBuilderIdx === idx) state.selectedBuilderIdx = j; else if (state.selectedBuilderIdx === j) state.selectedBuilderIdx = idx;
-    render();
+    touchBlocks(true);
   },
   reorderBuilderBlock(fromIdx, toIdx) {
     const arr = state.builderBlocks;
     if (fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length || fromIdx === toIdx) return;
-    const selId = arr[state.selectedBuilderIdx]?.nodeId;
-    const [moved] = arr.splice(fromIdx, 1); arr.splice(toIdx, 0, moved); sanitizeBlockRewinds(arr);
-    const nextSel = arr.findIndex((b) => b.nodeId === selId); state.selectedBuilderIdx = nextSel >= 0 ? nextSel : toIdx; render();
+    const selId = arr[state.selectedBuilderIdx]?.nodeId, [moved] = arr.splice(fromIdx, 1);
+    arr.splice(toIdx, 0, moved);
+    const nextSel = arr.findIndex((b) => b.nodeId === selId); state.selectedBuilderIdx = nextSel >= 0 ? nextSel : toIdx;
+    touchBlocks(true);
   },
   removeBuilderBlock(idx) {
-    if (state.builderBlocks.length <= 1) return;
-    state.builderBlocks.splice(idx, 1); sanitizeBlockRewinds(state.builderBlocks);
-    state.selectedBuilderIdx = Math.min(state.selectedBuilderIdx, state.builderBlocks.length - 1); render();
+    if (state.builderBlocks.length === 0) return;
+    state.builderBlocks.splice(idx, 1);
+    state.selectedBuilderIdx = Math.max(0, Math.min(state.selectedBuilderIdx, state.builderBlocks.length - 1));
+    touchBlocks();
   },
-  updateBuilderBlock(idx, patch, rerender = false) { if (state.builderBlocks[idx]) { Object.assign(state.builderBlocks[idx], patch); if (rerender) render(); } },
+  updateBuilderBlock(idx, patch, rerender = false) {
+    if (state.builderBlocks[idx]) { Object.assign(state.builderBlocks[idx], patch); state.builderDirty = true; if (rerender) render(); }
+  },
+  renameBuilderNodeId(idx, rawId) {
+    const blk = state.builderBlocks[idx], nextId = String(rawId || '').trim();
+    if (!blk || !nextId || nextId === blk.nodeId || state.builderBlocks.some((b, i) => i !== idx && b.nodeId === nextId)) return;
+    const prevId = blk.nodeId; blk.nodeId = nextId;
+    for (const b of state.builderBlocks) {
+      if (b.rejectTo === prevId) b.rejectTo = nextId;
+      if (Array.isArray(b.dependsOn)) b.dependsOn = b.dependsOn.map((d) => (d === prevId ? nextId : d));
+    }
+    state.builderDirty = true; render();
+  },
   updateBuilderBlockTitle(idx, val) {
     const blk = state.builderBlocks[idx];
     if (!blk) return;
-    blk.customTitle = val;
+    blk.customTitle = val; state.builderDirty = true;
     const el = typeof document !== 'undefined' ? document.querySelector(`.step-row[data-step-idx="${idx}"] .step-name`) : null;
     if (el) el.textContent = val || resolveMeta(blk.nodeId, state.lang).title;
   },
   setBuilderBlockCapability(idx, capabilityId) {
-    const blk = state.builderBlocks[idx];
-    if (!blk) return;
-    const cap = CAPABILITY_OPTIONS.find((c) => c.capabilityId === capabilityId) || CAPABILITY_OPTIONS[3];
-    Object.assign(blk, { capabilityId: cap.capabilityId, type: cap.type, sandboxMode: cap.sandboxMode, emits: [...cap.emits], slot: cap.capabilityId === 'pf.verify.run' ? (blk.slot || 'slot:test') : '' });
-    render();
+    const blk = state.builderBlocks[idx]; if (!blk) return;
+    const cap = findCap(capabilityId);
+    Object.assign(blk, {
+      capabilityId: cap.id || cap.capabilityId, type: cap.group || cap.type || 'verify', sandboxMode: cap.sandboxMode || 'read-only',
+      emits: [...(cap.emits || [])], role: cap.role || blk.role, slot: (cap.id || cap.capabilityId) === 'pf.verify.run' ? (blk.slot || 'slot:test') : '',
+    });
+    state.builderDirty = true; render();
+  },
+  openJsonModal(mode) {
+    const spec = buildSpecFromBlocks(state), blk = state.builderBlocks[state.selectedBuilderIdx];
+    if (mode === 'json-node' && !blk) return;
+    state.jsonModalDraft = JSON.stringify(mode === 'json-node' ? (spec.nodes[blk.nodeId] || {}) : spec, null, 2);
+    state.jsonModalError = ''; state.modal = mode; render();
+  },
+  applyJsonModal() {
+    let parsed;
+    try { parsed = JSON.parse(state.jsonModalDraft || '{}'); } catch (e) { state.jsonModalError = e.message; return render(); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { state.jsonModalError = '必须是 JSON 对象'; return render(); }
+    if (state.modal === 'json-node') {
+      const spec = buildSpecFromBlocks(state), blk = state.builderBlocks[state.selectedBuilderIdx];
+      if (!blk) return;
+      spec.nodes[blk.nodeId] = parsed; state.builderBlocks = specToBuilderBlocks(spec);
+    } else {
+      if (!parsed.nodes || typeof parsed.nodes !== 'object') { state.jsonModalError = '缺少 nodes 对象'; return render(); }
+      state.builderTemplateId = parsed.id || state.builderTemplateId; state.builderLane = parsed.lane || state.builderLane;
+      state.builderBlocks = specToBuilderBlocks(parsed); state.builderInvariantsCustom = Array.isArray(parsed.invariants);
+    }
+    state.builderDirty = true; state.modal = null; state.jsonModalError = ''; render();
   },
   async saveTemplateSpec(spec, bindToWorkspace = false) {
     const res = await api('/api/templates', { method: 'POST', body: { id: spec.id, spec } });
     if (!res.ok) return setFeedback(res.data.message || res.data.error || 'Template save failed');
     if (bindToWorkspace && state.selectedWorkspaceId) {
-      const bRes = await api(`/api/workspaces/${encodeURIComponent(state.selectedWorkspaceId)}/config`, { method: 'POST', body: { workflowId: spec.id, defaultLane: spec.lane } });
+      const bRes = await api(`/api/workspaces/${encodeURIComponent(state.selectedWorkspaceId)}/config`, { method: 'PUT', body: { workflowId: spec.id, defaultLane: spec.lane } });
       if (!bRes.ok) return setFeedback(bRes.data.message || bRes.data.error || 'Bind failed');
     }
-    setFeedback('', state.lang === 'zh' ? `模板 ${spec.id} 已保存${bindToWorkspace ? '并绑定' : ''}。` : `Saved ${spec.id}.`);
+    state.builderDirty = false;
+    setMsg(true, '', state.lang === 'zh' ? `模板 ${spec.id} 已保存${bindToWorkspace ? '并设为默认' : ''}。` : `Saved ${spec.id}.`);
     await refreshCore();
   },
+  async applyWorkflowScope(scope) {
+    const spec = buildSpecFromBlocks(state), srcTpl = state.templates.find((t) => t.id === state.builderSourceId);
+    if (scope === 'workspace') {
+      if (!state.selectedWorkspaceId) return setFeedback(state.lang === 'zh' ? '请先附加项目工作区。' : 'Workspace required.');
+      let targetWfId = spec.id;
+      if (!state.builderDirty && srcTpl?.source === 'factory') targetWfId = srcTpl.id;
+      else {
+        if (srcTpl?.source === 'factory' && targetWfId === srcTpl.id) targetWfId = `${srcTpl.id}-custom`;
+        const sRes = await api('/api/templates', { method: 'POST', body: { id: targetWfId, spec: { ...spec, id: targetWfId } } });
+        if (!sRes.ok) return setFeedback(sRes.data?.message || sRes.data?.error || 'Template save failed');
+      }
+      const cRes = await api(`/api/workspaces/${encodeURIComponent(state.selectedWorkspaceId)}/config`, { method: 'PUT', body: { workflowId: targetWfId, defaultLane: spec.lane } });
+      if (!cRes.ok) return setFeedback(cRes.data?.message || cRes.data?.error || 'Workspace bind failed');
+      state.builderDirty = false; state.wsConfigDirty = false;
+      setMsg(true, '', state.lang === 'zh' ? `已将「${targetWfId}」设为当前项目默认模板。` : `Set ${targetWfId} as default.`);
+      return refreshCore();
+    }
+    if (!state.selectedRunId) return setFeedback(state.lang === 'zh' ? '请先选择或启动一个运行会话。' : 'Select an active run first.');
+    let rRes = !state.builderDirty && srcTpl
+      ? await api(`/api/runs/${encodeURIComponent(state.selectedRunId)}/workflow`, { method: 'PATCH', body: { workflowId: srcTpl.id, lane: spec.lane, resetOverride: true } })
+      : await api(`/api/runs/${encodeURIComponent(state.selectedRunId)}/override`, { method: 'PUT', body: { mode: 'replace', spec } });
+    if (!rRes.ok && rRes.status === 403 && rRes.data?.error === 'HUMAN_AUTH_REQUIRED') {
+      const unlock = await unlockHumanAuth(state, api);
+      if (!unlock.ok) return setFeedback(unlock.error);
+      rRes = await api(`/api/runs/${encodeURIComponent(state.selectedRunId)}/override`, { method: 'PUT', body: { mode: 'replace', spec, authorityToken: unlock.authorityToken } });
+    }
+    if (!rRes.ok) return setFeedback(rRes.data?.message || rRes.data?.error || 'Apply failed');
+    state.builderDirty = false;
+    setMsg(true, '', state.lang === 'zh' ? '已仅应用于当前会话（不改变项目默认配置）。' : 'Applied to current session only.');
+    return refreshCore();
+  },
+  async applyTemplateToRun(tplId) {
+    if (!state.selectedRunId) return setFeedback(state.lang === 'zh' ? '请先选择一个运行会话。' : 'Select a run first.');
+    return runMutation(`/api/runs/${encodeURIComponent(state.selectedRunId)}/workflow`, { method: 'PATCH', body: { workflowId: tplId, resetOverride: true } }, state.lang === 'zh' ? `当前会话已切换为 ${tplId}` : `Session switched to ${tplId}`);
+  },
+  async runPreflight(useDraft = true) {
+    if (!state.selectedWorkspaceId) return setFeedback(state.lang === 'zh' ? '请先选择项目工作区。' : 'Workspace required.');
+    const body = { workflowId: state.builderTemplateId || state.builderSourceId || undefined, runId: state.selectedRunId || undefined };
+    if (useDraft && state.builderBlocks.length > 0) body.spec = buildSpecFromBlocks(state);
+    const res = await api(`/api/workspaces/${encodeURIComponent(state.selectedWorkspaceId)}/preflight`, { method: 'POST', body });
+    if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Preflight failed');
+    state.preflightResult = res.data; setFeedback('', '');
+  },
+  setAssetTab(tab) { state.assetTab = tab; render(); },
+  openAssetTab(tab, prefill = {}) {
+    state.assetTab = tab;
+    if (prefill.newSlotName) { state.wsConfigDraft.newSlotName = prefill.newSlotName; state.wsConfigDirty = true; }
+    if (prefill.docPath) state.assetImportDraft.docPath = prefill.docPath;
+    if (prefill.skillPath) state.assetImportDraft.skillPath = prefill.skillPath;
+    actions.navigate('templates');
+  },
+  async importAsset(kind) {
+    const d = state.assetImportDraft;
+    const rawPath = String(kind === 'skill' ? d.skillPath : d.docPath).trim();
+    if (!rawPath) return setFeedback(state.lang === 'zh' ? '请填写本地目录或文件路径。' : 'Path required.');
+    const unlock = await unlockHumanAuth(state, api);
+    const body = {
+      kind, path: rawPath, workspaceId: state.selectedWorkspaceId || undefined,
+      scope: kind === 'skill' ? (d.skillScope || 'workspace') : 'workspace',
+      ...(kind === 'doc' && d.docTitle?.trim() ? { title: d.docTitle.trim() } : {}),
+      ...(unlock.ok ? { direct: true, authorityToken: unlock.authorityToken, copyToPfHome: kind === 'skill' } : {}),
+    };
+    const res = await api('/api/assets/import', { method: 'POST', body });
+    if (!res.ok) return setFeedback(res.data?.message || res.data?.error || 'Import failed');
+    if (kind === 'skill') d.skillPath = ''; else { d.docPath = ''; d.docTitle = ''; }
+    const msg = res.data.mode === 'saved'
+      ? (state.lang === 'zh' ? `已导入 ${res.data.count || 1} 项${kind === 'skill' ? '技能' : '文档'}。` : `Imported ${res.data.count || 1}.`)
+      : (state.lang === 'zh' ? '已提交为待确认提案。' : 'Queued import proposal.');
+    setFeedback('', msg);
+    await refreshCore();
+  },
+  markWsConfigDirty() { state.wsConfigDirty = true; },
+  reloadWsConfigFromServer() {
+    const ws = (state.snapshot?.workspaces || []).find((w) => w.workspace_id === state.selectedWorkspaceId) || (state.snapshot?.workspaces || [])[0];
+    if (ws) { hydrateWsConfig(ws, true); setFeedback('', state.lang === 'zh' ? '已重新加载服务器配置。' : 'Reloaded server config.'); }
+  },
   deleteTemplate: (id) => runMutation(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' }, state.lang === 'zh' ? `已删除模板 ${id}` : `Deleted ${id}`),
-  updateSlotRow(idx, cmd) { if (state.wsConfigDraft.slotsList[idx]) state.wsConfigDraft.slotsList[idx].command = cmd; },
-  removeSlotRow(idx) { state.wsConfigDraft.slotsList.splice(idx, 1); render(); },
+  updateSlotRow(idx, cmd) { if (state.wsConfigDraft.slotsList[idx]) { state.wsConfigDraft.slotsList[idx].command = cmd; state.wsConfigDirty = true; } },
+  removeSlotRow(idx) { state.wsConfigDraft.slotsList.splice(idx, 1); state.wsConfigDirty = true; render(); },
   addSlotRow(presetName = '', presetCmd = '') {
     const d = state.wsConfigDraft;
     let raw = String(presetName || d.newSlotName || '').trim();
@@ -242,7 +423,7 @@ const actions = {
     const cmd = String(presetCmd || d.newSlotCmd || '').trim();
     if (!raw) return setFeedback(state.lang === 'zh' ? '请填写槽位名称。' : 'Slot name required.');
     if (d.slotsList.some((s) => s.name === raw)) return setFeedback(state.lang === 'zh' ? `槽位 slot:${raw} 已存在。` : `Slot ${raw} exists.`);
-    d.slotsList.push({ name: raw, command: cmd });
+    d.slotsList.push({ name: raw, command: cmd }); state.wsConfigDirty = true;
     if (!presetName) { d.newSlotName = ''; d.newSlotCmd = ''; }
     setFeedback('', '');
   },
@@ -250,9 +431,10 @@ const actions = {
     const d = state.wsConfigDraft; const slots = {};
     for (const orig of d.originalSlotNames || []) slots[orig] = null;
     for (const row of d.slotsList || []) if (String(row.name || '').trim()) slots[String(row.name).trim()] = String(row.command || '').trim();
-    return runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'POST', body: { workflowId: d.workflowId, defaultLane: d.defaultLane, slots } }, state.lang === 'zh' ? '项目配置与检查槽位已保存。' : 'Workspace config saved.');
+    state.wsConfigDirty = false;
+    return runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'PUT', body: { workflowId: d.workflowId, defaultLane: d.defaultLane, slots } }, state.lang === 'zh' ? '项目配置与检查槽位已保存。' : 'Workspace config saved.');
   },
-  bindWorkspaceTemplate: (wsId, workflowId) => runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'POST', body: { workflowId } }, state.lang === 'zh' ? '已设为当前项目默认模板。' : 'Template bound.'),
+  bindWorkspaceTemplate: (wsId, workflowId) => runMutation(`/api/workspaces/${encodeURIComponent(wsId)}/config`, { method: 'PUT', body: { workflowId } }, state.lang === 'zh' ? '已设为当前项目默认模板。' : 'Template bound.'),
   async importConfigText(rawText) {
     let parsed; try { parsed = JSON.parse(String(rawText || '')); } catch { return setFeedback(state.lang === 'zh' ? 'JSON 格式无效。' : 'Invalid JSON.'); }
     const out = await runMutation('/api/templates/import', { method: 'POST', body: { workspaceId: state.selectedWorkspaceId || undefined, config: parsed } }, state.lang === 'zh' ? '已提交为待确认提案。' : 'Queued import proposal.');
@@ -332,7 +514,6 @@ function render() {
   const focusKey = activeEl?.dataset?.focusKey || null;
   const selStart = typeof activeEl?.selectionStart === 'number' ? activeEl.selectionStart : null;
   const selEnd = typeof activeEl?.selectionEnd === 'number' ? activeEl.selectionEnd : null;
-
   renderSidebar(state, actions); renderTopbar(state, actions); renderDrawer(state, actions); renderModal(state, actions);
   const main = document.getElementById('main');
   if (!main) return;
@@ -365,5 +546,4 @@ async function init() {
   render();
   if (state.token) { await refreshCore(); startSseLoop(state, { onEvent: () => refreshCore(), onStatusChange: () => renderTopbar(state, actions) }); }
 }
-
 if (typeof window !== 'undefined' && typeof document !== 'undefined') init();

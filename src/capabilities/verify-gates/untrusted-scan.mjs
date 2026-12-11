@@ -1,7 +1,6 @@
 // Structural zero-regex untrusted PR / input scanner:
 // BiDi Trojan Source codepoints, protected CI/AI/lockfile paths, package.json lifecycle hooks,
 // shared 5-prefix credential check, data-plane fencing, and external PR OS-sandbox guard.
-
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,7 +19,6 @@ export const BUILTIN_PROTECTED_GLOBS = Object.freeze([
 export const LIFECYCLE_SCRIPT_KEYS = Object.freeze([
   'preinstall', 'install', 'postinstall', 'preprepare', 'prepare', 'postprepare', 'prepublish', 'prepublishOnly',
 ]);
-
 const MAX_BIDI_SCAN_BYTES = 2 * 1024 * 1024;
 
 function normalizeRelPath(p) {
@@ -63,7 +61,6 @@ export function findProtectedPathHits(changedFiles = [], extraProtectedGlobs = [
     ...(Array.isArray(registeredVerifierPaths) ? registeredVerifierPaths : []),
   ].filter((p) => typeof p === 'string' && p.length > 0).map(normalizeRelPath).filter(Boolean);
   const cmpPatterns = ci ? patterns.map((p) => p.toLowerCase()) : patterns;
-
   const hits = new Set();
   for (const raw of Array.isArray(changedFiles) ? changedFiles : []) {
     if (typeof raw !== 'string' || raw.length === 0) continue;
@@ -98,7 +95,6 @@ export function diffPackageLifecycleHooks(baseJsonText, headJsonText, filePath =
       return { ok: false, scripts: {} };
     }
   };
-
   const base = parseScripts(baseJsonText);
   const head = parseScripts(headJsonText);
   const diffs = [];
@@ -167,7 +163,6 @@ export async function runUntrustedScan(opts = {}) {
     osSandboxAvailable,
     gitExec = null,
   } = opts;
-
   const rawList = Array.isArray(changedFiles) ? changedFiles : [];
   const normContents = fileContents ? Object.create(null) : null;
   if (fileContents) {
@@ -179,7 +174,6 @@ export async function runUntrustedScan(opts = {}) {
   const findings = [];
   const bidiHits = [];
   const lifecycleHookDiffs = [];
-
   // (a) BiDi codepoint scan across changed files (raw buffer up to 2 MiB; NUL bytes do not skip scan).
   for (const rel of normFiles) {
     let text = null;
@@ -212,13 +206,11 @@ export async function runUntrustedScan(opts = {}) {
       }
     }
   }
-
   // (b) Protected path intersection.
   const touchedProtectedPaths = findProtectedPathHits(normFiles, policyProtectedGlobs, registeredVerifierPaths);
   for (const p of touchedProtectedPaths) {
     findings.push({ kind: 'protected_path', path: p, detail: 'Touched protected path requires human confirmation' });
   }
-
   // (c) package.json lifecycle hook diff via JSON.parse().
   for (const rel of normFiles) {
     if (path.posix.basename(rel) !== 'package.json') continue;
@@ -235,7 +227,6 @@ export async function runUntrustedScan(opts = {}) {
       }
     }
   }
-
   // (d) Shared credential check reusing Slice 1 secrets.mjs.
   let secretRes = { ok: true, findings: [] };
   if (normContents) {
@@ -247,12 +238,10 @@ export async function runUntrustedScan(opts = {}) {
   for (const sf of secretRes.findings) {
     findings.push({ kind: 'secret_finding', path: sf.path, detail: sf.match ? `${sf.reason}:${sf.match}` : sf.reason });
   }
-
   // (e) External PR OS-sandbox RCE gate (protected paths ALWAYS fail before sandbox unavailability).
   const sandboxOk = typeof osSandboxAvailable === 'boolean' ? osSandboxAvailable : hasVerifiedOsSandbox();
   const canRunLocalTests = !isExternalPR || sandboxOk;
   const requiresHumanConfirm = touchedProtectedPaths.length > 0 || lifecycleHookDiffs.length > 0 || bidiHits.length > 0;
-
   let verdict = 'verified';
   let reason = null;
   if (bidiHits.length > 0 || lifecycleHookDiffs.length > 0 || !secretRes.ok) {
@@ -265,7 +254,6 @@ export async function runUntrustedScan(opts = {}) {
     verdict = 'unavailable';
     reason = 'no_os_sandbox_for_untrusted_pr';
   }
-
   return {
     ok: verdict === 'verified',
     verdict,

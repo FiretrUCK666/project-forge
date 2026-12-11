@@ -1,7 +1,6 @@
 // Pure read-only baseline-differential envProbe:
 // Emits 'unavailable' ONLY when both current workspace and unmodified baseRefOid fail identically;
 // otherwise classifies current failure as a 'failed' regression. Zero regex.
-
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,7 +70,6 @@ export async function runBaselineDifferentialProbe(opts = {}) {
     nowMs = Date.now(),
     ttlMs = DEFAULT_UNAVAILABLE_TTL_MS,
   } = opts;
-
   if (!probeSpec || typeof probeSpec !== 'object') {
     return { ok: false, verdict: 'failed', code: 'PF_E_INVALID_PROBE', reason: 'probeSpec is required', expiresAt: null };
   }
@@ -84,7 +82,6 @@ export async function runBaselineDifferentialProbe(opts = {}) {
       expiresAt: null,
     };
   }
-
   const targetCwd = worktreePath || repoRoot;
   const headResult = await execProbeInDir(probeSpec, targetCwd, sandboxExec);
   if (headResult.exitCode === 0) {
@@ -100,7 +97,6 @@ export async function runBaselineDifferentialProbe(opts = {}) {
       expiresAt: null,
     };
   }
-
   // Current workspace failed -> run identical read-only probe against unmodified baseRefOid.
   let baselineResult = null;
   if (typeof probeSpec.executeBaseline === 'function') {
@@ -123,7 +119,6 @@ export async function runBaselineDifferentialProbe(opts = {}) {
       }
     }
   }
-
   if (!baselineResult) {
     return {
       ok: false,
@@ -137,7 +132,6 @@ export async function runBaselineDifferentialProbe(opts = {}) {
       expiresAt: null,
     };
   }
-
   if (baselineResult.exitCode === 0) {
     return {
       ok: false,
@@ -151,13 +145,11 @@ export async function runBaselineDifferentialProbe(opts = {}) {
       expiresAt: null,
     };
   }
-
   const headSig = summarizeProbeFailure(headResult);
   const baseSig = summarizeProbeFailure(baselineResult);
   const identicalFailure =
     headSig.exitCode === baseSig.exitCode &&
     (headSig.fingerprint === baseSig.fingerprint || headSig.normalized === baseSig.normalized);
-
   if (identicalFailure) {
     return {
       ok: false,
@@ -171,7 +163,6 @@ export async function runBaselineDifferentialProbe(opts = {}) {
       expiresAt: new Date(nowMs + Math.max(1000, ttlMs)).toISOString(),
     };
   }
-
   return {
     ok: false,
     verdict: 'failed',

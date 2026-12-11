@@ -1,6 +1,5 @@
 // CLI command suite for project-forge v8:
 // attach, detach, init-mcp, export-config, promote, approve, diff, doctor, export-skill, orient, ui, guard.
-
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +12,6 @@ import { closeStore, openStore, resolvePfHome, sha256Hex, writeJsonAtomic } from
 import { exportWorkspaceConfig, importWorkspaceConfig } from '../kernel/rules.mjs';
 import { resolveFactoryWorkflowPath } from '../kernel/workflows.mjs';
 import { adoptDirtyIntoWorktree, createFullWorktree } from '../capabilities/git-sandbox/index.mjs';
-
 const STATIC_MANIFEST_TABLE = Object.freeze([
   ['package.json', 'node', true], ['deno.json', 'deno', true], ['composer.json', 'php', true],
   ['Cargo.toml', 'rust', false], ['pyproject.toml', 'python', false], ['go.mod', 'go', false],
@@ -239,13 +237,11 @@ async function cmdPromote(positionals, flags, ctx) {
   const baseRefOid = runGitReadOnly(rootRealpath, ['rev-parse', 'HEAD']);
   const statusOut = runGitReadOnly(rootRealpath, ['status', '--porcelain=v2']);
   const isDirty = Boolean(statusOut && statusOut.length > 0);
-
   if (isDirty && isolationMode === 'hermetic-worktree' && !adoptDirty) {
     const warn = { ok: false, code: 'PF_E_DIRTY_TREE', message: 'Working tree has uncommitted changes; use --isolation in-place-audited or --adopt-dirty' };
     output(warn, Boolean(flags.json), warn.message);
     return 2;
   }
-
   let worktreePath = null;
   let adoptResult = null;
   if (isolationMode === 'hermetic-worktree' && adoptDirty) {
@@ -264,7 +260,6 @@ async function cmdPromote(positionals, flags, ctx) {
       backupDir: path.join(ctx.pfHome, 'backups'),
     });
   }
-
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
     const res = await client.call('run/promote', {
@@ -300,20 +295,17 @@ async function cmdApprove(positionals, flags, ctx) {
       output({ ok: false, code: 'PF_E_INTERRUPT_NOT_FOUND', shortCode }, Boolean(flags.json), `Interrupt not found: ${shortCode}`);
       return 1;
     }
-
     if (!flags.json) {
       process.stdout.write(`=== MACHINE TRUTH (kernel-verified) ===\n${JSON.stringify(target.machineTruth, null, 2)}\n`);
       process.stdout.write(`=== AI CLAIM (untrusted) ===\n${JSON.stringify(target.aiClaim, null, 2)}\n`);
       process.stdout.write(`Confirm short code (${shortCode}): `);
     }
-
     const readFn = typeof ctx.readConfirmation === 'function' ? ctx.readConfirmation : readConfirmationInput;
     const entered = String((await readFn(shortCode, target)) ?? '').trim();
     if (entered !== shortCode) {
       output({ ok: false, code: 'PF_E_CONFIRMATION_MISMATCH', expected: shortCode }, Boolean(flags.json), 'Confirmation mismatch; aborted.');
       return 2;
     }
-
     const approved = !Boolean(flags.deny);
     const res = await client.call('interrupt/resolve', {
       shortCode,
@@ -332,14 +324,12 @@ async function cmdDiff(positionals, flags, ctx) {
   const workflowId = positionals[1] || 'integrate-feature';
   const factoryPath = resolveFactoryWorkflowPath(path.join(ctx.pkgRoot, 'src', 'defaults'), workflowId);
   const overridePath = path.join(ctx.pfHome, 'overrides', `${workflowId}.patch.json`);
-
   const hasFactory = Boolean(factoryPath && fs.existsSync(factoryPath));
   const hasOverride = fs.existsSync(overridePath);
   const factoryText = hasFactory ? fs.readFileSync(factoryPath, 'utf8') : null;
   const factorySha = factoryText ? sha256Hex(factoryText) : null;
   const patch = hasOverride ? JSON.parse(fs.readFileSync(overridePath, 'utf8')) : null;
   const merged = hasFactory && hasOverride ? applyMergePatch(JSON.parse(factoryText), patch) : null;
-
   const data = {
     ok: true,
     workflowId,
@@ -363,7 +353,6 @@ async function cmdDoctor(flags, ctx) {
   const checks = [];
   const nodeOk = isNodeSupported(process.version);
   checks.push({ id: 'node-version', ok: nodeOk, detail: process.version });
-
   let sqliteOk = false;
   try {
     const mod = await import('node:sqlite');
@@ -372,12 +361,10 @@ async function cmdDoctor(flags, ctx) {
     sqliteOk = false;
   }
   checks.push({ id: 'node-sqlite', ok: sqliteOk, detail: sqliteOk ? 'available' : 'missing' });
-
   const ep = computeBrokerEndpoint(ctx.pfHome);
   const endpointBytes = Buffer.byteLength(ep.endpoint, 'utf8');
   const sockOk = ep.kind === 'pipe' || endpointBytes < 104;
   checks.push({ id: 'ipc-endpoint', ok: sockOk, detail: `${ep.kind}:${ep.endpoint} (${endpointBytes}B)` });
-
   const live = await tryConnectAndPing(ep.endpoint, 300);
   let brokerStatus = 'stopped';
   if (live) {
@@ -385,13 +372,11 @@ async function cmdDoctor(flags, ctx) {
     await live.client.close();
   }
   checks.push({ id: 'broker-ipc', ok: true, detail: brokerStatus });
-
   const rootsPath = path.join(ctx.pfHome, 'attached-roots.json');
   const attachedCount = fs.existsSync(rootsPath)
     ? (readJsonOrEmpty(rootsPath).roots || []).length
     : 0;
   checks.push({ id: 'attached-roots', ok: true, detail: `${attachedCount} attached` });
-
   const ok = checks.every((c) => c.ok);
   output(
     { ok, pfHome: ctx.pfHome, checks },
@@ -411,7 +396,6 @@ async function cmdExportSkill(positionals, flags, ctx) {
   const factoryWf = resolveFactoryWorkflowPath(path.join(ctx.pkgRoot, 'src', 'defaults'), id);
   const overrideWf = path.join(ctx.pfHome, 'overrides', `${id}.patch.json`);
   const userGuide = path.join(ctx.pfHome, 'templates', `${id}.md`);
-
   const exported = [];
   if (factoryWf && fs.existsSync(factoryWf)) {
     let spec = JSON.parse(fs.readFileSync(factoryWf, 'utf8'));
@@ -422,13 +406,11 @@ async function cmdExportSkill(positionals, flags, ctx) {
     fs.writeFileSync(wfOut, JSON.stringify(spec, null, 2) + '\n', 'utf8');
     exported.push(wfOut);
   }
-
   let guideBody = `# ${id}\n\nExported from project-forge v8.\n`;
   if (fs.existsSync(userGuide)) guideBody = fs.readFileSync(userGuide, 'utf8');
   const skillOut = path.join(outDir, 'SKILL.md');
   fs.writeFileSync(skillOut, guideBody, 'utf8');
   exported.push(skillOut);
-
   output({ ok: true, id, outDir, files: exported }, Boolean(flags.json), `Exported skill "${id}" to ${outDir}`);
   return 0;
 }
@@ -463,7 +445,6 @@ export async function runCli(argv, opts) {
     pkgRoot: opts.pkgRoot,
     readConfirmation: typeof opts?.readConfirmation === 'function' ? opts.readConfirmation : null,
   };
-
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
     process.stdout.write(
       'project-forge (pf) v8.0.0-alpha.1\n' +
@@ -475,7 +456,6 @@ export async function runCli(argv, opts) {
     process.stdout.write('8.0.0-alpha.1\n');
     return 0;
   }
-
   if (cmd === 'attach') return cmdAttach(positionals, flags, ctx);
   if (cmd === 'detach') return cmdDetach(positionals, flags, ctx);
   if (cmd === 'init-mcp') return cmdInitMcp(flags);
@@ -488,7 +468,6 @@ export async function runCli(argv, opts) {
   if (cmd === 'export-skill') return cmdExportSkill(positionals, flags, ctx);
   if (cmd === 'orient') return cmdOrient(positionals, flags, ctx);
   if (cmd === 'ui') return (await import('../workbench/server.mjs')).runUiCommand(argv.slice(1), ctx);
-
   process.stderr.write(`Unknown command: ${cmd}\n`);
   return 1;
 }

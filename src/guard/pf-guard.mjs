@@ -185,7 +185,11 @@ function checkRulesFromState(state, action, targetPaths, gate, rawCommand = null
         : firstReq?.kind === 'require_check' ? 'PF_E_REQUIRE_CHECK'
           : hitTrace?.kind === 'forbid_target' ? 'PF_E_RULE_FORBID_TARGET'
             : 'PF_E_RULE_DENIED';
-    return block(code, hitTrace?.message || firstReq?.title || '规则拦截', `${firstReq?.actionHint || hitTrace?.title || code}`, gate);
+    const baseDetail = `${firstReq?.actionHint || hitTrace?.title || code}`;
+    const detail = !state?.run && firstReq
+      ? `${baseDetail}（请先调用 pf_orient 启动当前任务） / Call pf_orient first to initialize run and load receipts`
+      : baseDetail;
+    return block(code, hitTrace?.message || firstReq?.title || '规则拦截', detail, gate);
   }
   if (rawCommand) {
     for (const r of rulesList) {
@@ -248,8 +252,16 @@ export function handlePreTool(payload = {}, opts = {}) {
     }
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
-  const denied = checkRulesFromState(state, rawTool, [rawTool], gate);
-  return denied || { exitCode: 0, allow: true, stderr: '', gate };
+  const rawP = String(toolInput.file_path ?? toolInput.filePath ?? toolInput.path ?? toolInput.target ?? '').trim();
+  const relP = rawP ? normalizeRel(rawP, gate.matchedRoot ?? cwd) : '';
+  const forbidRules = (Array.isArray(state?.resolvedRules) ? state.resolvedRules : []).filter((r) => r?.kind === 'forbid_target');
+  if (relP) {
+    const deniedPath = checkRulesFromState({ ...state, resolvedRules: forbidRules }, rawTool, [relP], gate);
+    if (deniedPath) return deniedPath;
+  }
+  const exactForbid = forbidRules.filter((r) => r.target && r.target !== '*' && r.target !== '**/*');
+  const deniedTool = checkRulesFromState({ ...state, resolvedRules: exactForbid }, rawTool, [rawTool], gate);
+  return deniedTool || { exitCode: 0, allow: true, stderr: '', gate };
 }
 
 export async function handlePostTool(payload = {}, opts = {}) {

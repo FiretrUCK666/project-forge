@@ -18,39 +18,20 @@ export * from './adopt-dirty.mjs';
 export * from './concurrency-radar.mjs';
 export * from './dep-guard.mjs';
 
-export {
-  buildPushGuardEnv, buildSanitizedExecEnv, compareLex, createFullWorktree, getCurrentBranch, getRepoSnapshot,
-  isPathInside, killProcessTree, listBaseRefFiles, listChangedFilesSinceBase, listGitRemotes, matchesPatternList,
-  MAX_HEAD_BYTES, MAX_TAIL_BYTES, parsePorcelainV2Z, PUSH_GUARD_DISABLED_URL, removeWorktreeSafely,
-  resolveGitCommonDir, resolveWindowsCmdShim, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS,
-  toPosixPath, validateNonShellArgv,
-};
+export { buildPushGuardEnv, buildSanitizedExecEnv, compareLex, createFullWorktree, getCurrentBranch, getRepoSnapshot, isPathInside, killProcessTree, listBaseRefFiles, listChangedFilesSinceBase, listGitRemotes, matchesPatternList, MAX_HEAD_BYTES, MAX_TAIL_BYTES, parsePorcelainV2Z, PUSH_GUARD_DISABLED_URL, removeWorktreeSafely, resolveGitCommonDir, resolveWindowsCmdShim, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS, toPosixPath, validateNonShellArgv };
 
 export const DEFAULT_NON_CODE_GLOBS = Object.freeze(['**/*.md', 'docs/**', 'LICENSE*']);
 export const DEFAULT_PROTECTED_BRANCHES = Object.freeze(['main', 'master']);
 const matchesAnyGlob = matchesPatternList;
 
-export async function computeScopeDigest({
-  rootDir,
-  scopeMode = 'exclude-non-code',
-  scopeGlobs = [],
-  nonCodeGlobs = DEFAULT_NON_CODE_GLOBS,
-}) {
+export async function computeScopeDigest({ rootDir, scopeMode = 'exclude-non-code', scopeGlobs = [], nonCodeGlobs = DEFAULT_NON_CODE_GLOBS }) {
   const resolved = await resolveGitCommonDir(rootDir);
   const cwd = resolved.toplevelRealpath ?? resolved.rootRealpath;
   const trackedRes = await runGit(cwd, ['ls-files', '-z']);
   const candidateSet = new Set();
-  if (trackedRes.exitCode === 0) {
-    for (const p of splitNul(trackedRes.stdout)) {
-      candidateSet.add(toPosixPath(p));
-    }
-  }
+  if (trackedRes.exitCode === 0) for (const p of splitNul(trackedRes.stdout)) candidateSet.add(toPosixPath(p));
   const untrackedRes = await runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
-  if (untrackedRes.exitCode === 0) {
-    for (const p of splitNul(untrackedRes.stdout)) {
-      candidateSet.add(toPosixPath(p));
-    }
-  }
+  if (untrackedRes.exitCode === 0) for (const p of splitNul(untrackedRes.stdout)) candidateSet.add(toPosixPath(p));
   const allCandidates = Array.from(candidateSet).sort(compareLex);
   const included = [];
   let excludedCount = 0;

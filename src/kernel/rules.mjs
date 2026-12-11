@@ -308,7 +308,11 @@ function hasCheckEvidence(facts, reqCheck) {
   if (!clean) return true;
   if (clean.startsWith('slot:')) {
     const slotName = clean.slice(5).trim();
-    return facts.some((f) => f && f.verdict === 'verified' && (f.payload?.slot === slotName || f.type === 'pf.verify.code_ok' || f.type === 'pf.verify.run'));
+    return facts.some((f) => {
+      if (!f || f.verdict !== 'verified') return false;
+      if (f.payload?.slot) return f.payload.slot === slotName;
+      return slotName === 'test' && (f.type === 'pf.verify.code_ok' || f.type === 'pf.verify.run');
+    });
   }
   return facts.some((f) => f && f.verdict === 'verified' && (f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean));
 }

@@ -196,7 +196,7 @@ export async function runFaultInjection(opts = {}) {
     baseRefOid,
     treeRestored,
     canItFailWitness: {
-      mutatedTarget: toPosix(mutationPlan.targetPath),
+      mutatedTarget: toPosixPath(mutationPlan.targetPath),
       failExitCode: failRes.exitCode,
       restoredExitCode: restoreRes.exitCode,
       verified,

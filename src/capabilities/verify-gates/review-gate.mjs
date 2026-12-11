@@ -368,6 +368,14 @@ export async function executeReviewGate({ store, run, workspaceRoot, input = {},
       payload: { code: 'PF_E_PHASE_A_INCOMPLETE', missing: phaseA.missing },
     };
   }
+  const hasReviewEvidence = Boolean(input?.reviewVerdict || (typeof input?.summary === 'string' && input.summary.trim().length > 0) || (Array.isArray(input?.diffFiles) && input.diffFiles.length > 0));
+  if (!hasReviewEvidence) {
+    return {
+      exitCode: 1, verdict: 'failed', factType, scopeDigests: epoch?.scopeDigests || {},
+      summary: 'Review gate requires explicit reviewVerdict, summary, or non-empty diffFiles',
+      payload: { code: 'PF_E_REVIEW_VERDICT_REQUIRED' },
+    };
+  }
   if (input?.reviewVerdict) {
     const v = validateReviewVerdict(input.reviewVerdict);
     if (!v.ok) {

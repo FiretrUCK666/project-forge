@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isPlainObj, isSafeId, sha256Hex, toPosix } from './primitives.mjs';
 import { putBlob } from './facts.mjs';
-import { listExplicitAssets } from './rules.mjs';
+import { listExplicitAssets, matchesTargetPattern } from './rules.mjs';
 
 export const MAX_ORIENT_BYTES = 8192;
 export const DEFAULT_INLINE_BUDGET = 3072;
@@ -374,19 +374,31 @@ export function preparePushedSkills(pfHome, workspaceId, resolvedSkills, spilled
   });
 }
 
-export function collectRequiredReadDocs(effRules, wsRoot) {
+export function collectRequiredReadDocs(effRules, wsRoot, opts = {}) {
   const rawPushedDocs = [];
   const seenDocPaths = new Set();
-  for (const r of effRules) {
-    if (r.kind !== 'require_read' || !r.requirement || !wsRoot) continue;
-    const rel = toPosix(r.requirement).trim();
-    if (!rel || seenDocPaths.has(rel)) continue;
+  if (!wsRoot) return rawPushedDocs;
+  const wsRootNorm = wsRoot.endsWith(path.sep) ? wsRoot.slice(0, -1) : wsRoot;
+  const addDoc = (rawPath, label) => {
+    const rel = toPosix(rawPath).trim();
+    if (!rel || seenDocPaths.has(rel)) return;
     const abs = path.resolve(wsRoot, rel);
-    const wsRootNorm = wsRoot.endsWith(path.sep) ? wsRoot.slice(0, -1) : wsRoot;
     if ((abs === wsRootNorm || abs.startsWith(wsRootNorm + path.sep)) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       seenDocPaths.add(rel);
-      rawPushedDocs.push({ docPath: rel, label: r.title || rel, content: fs.readFileSync(abs, 'utf8') });
+      rawPushedDocs.push({ docPath: rel, label: label || rel, content: fs.readFileSync(abs, 'utf8') });
     }
+  };
+  for (const nid of opts.lease?.activeNodeIds || []) {
+    const node = opts.spec?.nodes?.[nid];
+    for (const d of Array.isArray(node?.docRefs) ? node.docRefs : []) {
+      addDoc(isPlainObj(d) ? (d.docPath || d.path || d.id) : d, node?.title || nid);
+    }
+  }
+  const paths = Array.isArray(opts.targetPaths) ? opts.targetPaths.filter(Boolean).map(toPosix) : [];
+  for (const r of Array.isArray(effRules) ? effRules : []) {
+    if (r?.kind !== 'require_read' || !r.requirement) continue;
+    if (paths.length > 0 && r.target && !paths.some((p) => matchesTargetPattern(p, r.target))) continue;
+    addDoc(r.requirement, r.title || r.requirement);
   }
   return rawPushedDocs;
 }

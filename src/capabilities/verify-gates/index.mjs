@@ -1,51 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { tokenizeArgs } from '../../kernel/primitives.mjs';
-import {
-  compareLex,
-  computeScopeDigest,
-  getRepoSnapshot,
-  listChangedFilesSinceBase,
-  matchesPatternList,
-  resolveWindowsCmdShim,
-  runExecBounded,
-  toPosixPath,
-  validateNonShellArgv,
-} from '../git-sandbox/index.mjs';
+import { compareLex, computeScopeDigest, getRepoSnapshot, listChangedFilesSinceBase, matchesPatternList, resolveWindowsCmdShim, runExecBounded, toPosixPath, validateNonShellArgv } from '../git-sandbox/index.mjs';
 import { listActiveApprovals } from '../../kernel/policy.mjs';
 import { listExplicitAssets } from '../../kernel/rules.mjs';
-import {
-  ALLOWED_ENV_TEMPLATES,
-  FORBIDDEN_SECRET_BASENAMES,
-  FORBIDDEN_SECRET_EXTENSIONS,
-  hasSecretPrefixToken,
-  isForbiddenSecretFilename,
-  MAX_SECRET_SCAN_BYTES,
-  scanFilesFromDisk,
-  scanSecrets,
-  SECRET_PREFIXES,
-} from './secrets.mjs';
-import {
-  BLOCKER_NORMALIZERS,
-  computeBlockerFingerprint,
-  normalizeBlockerString,
-} from './blocker-normalizer.mjs';
+import { ALLOWED_ENV_TEMPLATES, FORBIDDEN_SECRET_BASENAMES, FORBIDDEN_SECRET_EXTENSIONS, hasSecretPrefixToken, isForbiddenSecretFilename, MAX_SECRET_SCAN_BYTES, scanFilesFromDisk, scanSecrets, SECRET_PREFIXES } from './secrets.mjs';
+import { BLOCKER_NORMALIZERS, computeBlockerFingerprint, normalizeBlockerString } from './blocker-normalizer.mjs';
 import { discoverSkills, prepareSkillPayload, readSkillContent } from './skill-discovery.mjs';
 import { assertValidProofBundle, validateProofBundle } from './proof-bundle.mjs';
-import {
-  assertPhaseAGreen,
-  buildPhaseB1Context,
-  buildPhaseB2Context,
-  canUnlockPhaseB2,
-  executeReviewGate,
-  interrogateFindings,
-  validateReviewVerdict,
-} from './review-gate.mjs';
+import { assertPhaseAGreen, buildPhaseB1Context, buildPhaseB2Context, canUnlockPhaseB2, executeReviewGate, interrogateFindings, validateReviewVerdict } from './review-gate.mjs';
 import { DEFAULT_TEST_FILE_GLOBS, hasAutomatedTests, isAutomatedTestPath, listCurrentTestFiles, runFaultInjection } from './fault-inject.mjs';
 import { fenceUntrustedAdvisoryText, hasVerifiedOsSandbox, runUntrustedScan } from './untrusted-scan.mjs';
 import { ControlledMcpSubBackend, findBlockedPortInArgs, isBlockedLocalhostPortUrl } from './mcp-subbackend.mjs';
 import { runBaselineDifferentialProbe } from './env-probe.mjs';
-
 export * from './skill-discovery.mjs';
 export * from './proof-bundle.mjs';
 export * from './review-gate.mjs';
@@ -53,12 +20,7 @@ export * from './fault-inject.mjs';
 export * from './untrusted-scan.mjs';
 export * from './mcp-subbackend.mjs';
 export * from './env-probe.mjs';
-
-export {
-  ALLOWED_ENV_TEMPLATES, BLOCKER_NORMALIZERS, computeBlockerFingerprint, DEFAULT_TEST_FILE_GLOBS,
-  FORBIDDEN_SECRET_BASENAMES, FORBIDDEN_SECRET_EXTENSIONS, hasSecretPrefixToken, isForbiddenSecretFilename,
-  MAX_SECRET_SCAN_BYTES, normalizeBlockerString, scanFilesFromDisk, scanSecrets, SECRET_PREFIXES,
-};
+export { ALLOWED_ENV_TEMPLATES, BLOCKER_NORMALIZERS, computeBlockerFingerprint, DEFAULT_TEST_FILE_GLOBS, FORBIDDEN_SECRET_BASENAMES, FORBIDDEN_SECRET_EXTENSIONS, hasSecretPrefixToken, isForbiddenSecretFilename, MAX_SECRET_SCAN_BYTES, normalizeBlockerString, scanFilesFromDisk, scanSecrets, SECRET_PREFIXES };
 
 export const DEFAULT_PROTECTED_PATHS = Object.freeze([
   '.github/workflows/**', '.gitlab-ci.yml', '.project-forge.json',
@@ -405,7 +367,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
       const snap = await gitProvider.getRepoSnapshot(root);
       const authFiles = Array.from(new Set([...snap.trackedDirtyFiles, ...snap.stagedFiles, ...snap.untrackedFiles, ...snap.infoExcludeFiles]));
       const r = await gitProvider.checkDraftPushFloor({ rootDir: snap.toplevelRealpath || root, targetRef: snap.branch || undefined, stagedOrChangedFiles: authFiles });
-      return { exitCode: r.ok ? 0 : 1, verdict: r.ok ? 'verified' : 'failed', factType: 'pf.draft.floor_ok', scopeDigests: epoch?.scopeDigests || {}, payload: r, summary: r.ok ? '' : 'draft floor blocked' };
+      return { exitCode: r.ok ? 0 : 1, verdict: r.ok ? 'verified' : 'failed', factType: 'pf.draft.floor_ok', scopeDigests: epoch?.scopeDigests || {}, payload: r, summary: r.ok ? '' : (r.violations.map((v) => `${v.code}: ${v.message}`).join('; ') || 'draft floor blocked') };
     },
   });
   registry.registerCapability({
@@ -420,7 +382,10 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
       const failedTypes = [];
       if (!res.hygiene.ok) failedTypes.push('pf.verify.hygiene_ok');
       if (!res.secrets.ok) failedTypes.push('pf.verify.secrets_ok');
-      return { exitCode: 1, verdict: 'failed', factTypes: failedTypes, scopeDigests: epoch?.scopeDigests || {}, payload: res, summary: String(res.code || 'hygiene_or_secrets_failed') };
+      const parts = [];
+      if (!res.hygiene.ok) parts.push(`untracked hygiene: ${res.hygiene.unexpectedUntracked.join(', ')}`);
+      if (!res.secrets.ok) parts.push(`secrets: ${res.secrets.findings.map((f) => `${f.path}(${f.reason})`).join(', ')}`);
+      return { exitCode: 1, verdict: 'failed', factTypes: failedTypes, scopeDigests: epoch?.scopeDigests || {}, payload: res, summary: parts.join('; ') || String(res.code || 'hygiene_or_secrets_failed') };
     },
   });
   registry.registerCapability({

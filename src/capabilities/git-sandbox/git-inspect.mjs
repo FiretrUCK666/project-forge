@@ -11,7 +11,7 @@ export function matchesPatternList(relPath, patterns) {
   for (const raw of patterns) {
     if (typeof raw !== 'string' || raw.length === 0) continue;
     const pat = toPosixPath(raw);
-    if (norm === pat || path.posix.matchesGlob(norm, pat)) return true;
+    if (pat === '**/*' || pat === '**' || norm === pat || path.posix.matchesGlob(norm, pat)) return true;
     if (pat.endsWith('/') && path.posix.matchesGlob(norm, `${pat}**`)) return true;
     if (!pat.includes('*') && !pat.includes('?') && norm.startsWith(`${pat}/`)) return true;
   }

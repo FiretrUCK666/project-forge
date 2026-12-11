@@ -191,6 +191,7 @@ export function checkRunSatisfied(spec, facts, currentEpoch, run, pendingCount) 
   const sorted = validateAndSortGraph(spec);
   const allowedScopes = getAllowedScopeModesForLane(lane);
   const validPredFacts = facts.filter((f) => f && isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch));
+  const changedPaths = [...new Set([...Object.keys(parseJson(run?.edit_counts_json, {})), ...Object.keys(currentEpoch.scopeDigests || {})])];
   const predCtx = {
     fields: {
       lane,
@@ -198,7 +199,7 @@ export function checkRunSatisfied(spec, facts, currentEpoch, run, pendingCount) 
       isolationMode: run?.isolation_mode ?? run?.isolationMode ?? currentEpoch.isolationMode ?? 'in-place-draft',
     },
     facts: validPredFacts,
-    paths: [],
+    paths: changedPaths,
   };
   const activeEmits = sorted.flatMap((id) => {
     const n = spec.nodes?.[id];
@@ -213,7 +214,7 @@ export function checkRunSatisfied(spec, facts, currentEpoch, run, pendingCount) 
     if (producers.length > 0 && producers.every((n) => n.when && !evaluatePredicate(n.when, predCtx))) continue;
     if (!facts.some((f) => isFactSatisfyingInvariant(f, { factType: ft, allowedScopeModes: allowedScopes }, currentEpoch))) return false;
   }
-  const finalLease = projectCapabilityLease({ run, spec, facts, role: lane === 'integrate' ? 'coordinator' : 'solo', currentEpoch });
+  const finalLease = projectCapabilityLease({ run, spec, facts, role: lane === 'integrate' ? 'coordinator' : 'solo', currentEpoch, changedPaths });
   return finalLease.activeNodeIds.length === 0;
 }
 
@@ -264,7 +265,7 @@ function handleConsumeWaiver({ store, pfHome, registry }, run, spec, args, role,
   return toolOk({ workspaceId: run.workspace_id, factId: waiverFact.factId, factIds: emittedIds, emittedTypes, verdict: 'verified', exitCode: 0, nextSteps: ['Call pf_orient to inspect unlocked workflow nodes.'] });
 }
 
-export async function executeCapabilityRun(ctx, args = {}) {
+export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   const { store, pfHome, registry } = ctx;
   const found = findOrCreateRun(store, { runId: args.runId });
   if (found.error) return toolError(...found.error);
@@ -292,7 +293,11 @@ export async function executeCapabilityRun(ctx, args = {}) {
   const cap = registry ? registry.getCapability(args.capabilityId) : null;
   if (!cap) return toolError('PF_E_UNKNOWN_CAPABILITY', `Capability not registered: ${args.capabilityId}`, 'Inspect available steps with pf_plan.');
   const postHookOnline = derivePostHookOnline(run);
-  const lease = projectCapabilityLease({ run, spec, facts, role, hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch });
+  const callerSessionKey = resolveEffectiveSessionKey(args, meta);
+  const editCounts = parseJson(run.edit_counts_json, {});
+  const rawPaths = Array.isArray(args.input?.targetPaths) ? args.input.targetPaths : (args.input?.path ? [args.input.path] : (Array.isArray(args.input?.paths) ? args.input.paths : []));
+  const leaseChangedPaths = [...new Set([...rawPaths, ...Object.keys(editCounts), ...Object.keys(currentEpoch.scopeDigests || {})])];
+  const lease = projectCapabilityLease({ run, spec, facts, role, hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch, changedPaths: leaseChangedPaths });
   if (cap.effect === 'write' && lease.writableGlobs.length === 0) {
     return toolError('PF_E_LEASE_DENIED', `Role "${role}" cannot execute write capability "${cap.id}"`, 'Switch role or satisfy prerequisite facts.');
   }
@@ -330,8 +335,15 @@ export async function executeCapabilityRun(ctx, args = {}) {
     ...(isPlainObj(args.input) ? args.input : {}),
   };
   const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
-  const editCounts = parseJson(run.edit_counts_json, {});
   const nodeRetries = parseJson(run.node_retries_json, {});
+  const activeNodeRef = spec.nodes?.[args.nodeId || lease.activeNodeIds.find((id) => spec.nodes?.[id]?.capabilityId === cap.id) || lease.activeNodeIds[0] || cap.id] || null;
+  if (activeNodeRef?.requireDistinctSession === true && isReviewCap) {
+    const implF = facts.find((f) => f && f.verdict === 'verified' && (f.type === 'pf.impl.edited' || f.type === 'pf.verify.code_ok' || f.type === 'impl.completed'));
+    const implSess = implF?.proof?.sessionKey || null;
+    if (implSess && callerSessionKey && implSess === callerSessionKey) {
+      return toolError('PF_E_SOD_SAME_SESSION', 'This node requires a distinct subagent sessionKey from the implementer', 'Delegate review to an independent subagent session.');
+    }
+  }
   const targetPaths = Array.isArray(mergedInput.targetPaths)
     ? mergedInput.targetPaths
     : (mergedInput.path ? [mergedInput.path] : (Array.isArray(mergedInput.paths) ? mergedInput.paths : []));
@@ -410,14 +422,16 @@ export async function executeCapabilityRun(ctx, args = {}) {
     scopeDigests: execRes?.scopeDigests || currentEpoch.scopeDigests,
     verifierDigest: cap.verifierDigest || execRes?.verifierDigest || undefined,
   };
-  const factTypes = Array.isArray(execRes?.factTypes) && execRes.factTypes.length > 0
-    ? execRes.factTypes
-    : [execRes?.factType || (cap.emits[0] ?? `cap.${cap.id}`)];
+  const factTypes = cap.id === 'pf.verify.run' && Array.isArray(activeNode?.emits) && activeNode.emits.length > 0
+    ? activeNode.emits
+    : (Array.isArray(execRes?.factTypes) && execRes.factTypes.length > 0
+      ? execRes.factTypes
+      : [execRes?.factType || (cap.emits[0] ?? `cap.${cap.id}`)]);
   const candidateFacts = factTypes.map((ft) => ({
     workspaceId: run.workspace_id, runId: run.run_id, type: ft, subject: execRes?.subject || nodeId,
     verdict, lane: run.lane, isolationMode: run.isolation_mode, scopeMode: epoch.scopeMode, epoch,
     payload: execRes?.payload || {}, artifacts: Array.isArray(execRes?.artifacts) ? execRes.artifacts : [],
-    proof: { kind: execRes?.proofKind || 'kernel-exec', capabilityId: cap.id, exitCode, actor: role },
+    proof: { kind: execRes?.proofKind || 'kernel-exec', capabilityId: cap.id, exitCode, actor: role, ...(callerSessionKey ? { sessionKey: callerSessionKey } : {}) },
   }));
   for (let i = 0; i < candidateFacts.length; i += 1) {
     const dom = checkDominatorInvariant(spec, candidateFacts[i], registry);
@@ -507,9 +521,13 @@ export async function executeCapabilityRun(ctx, args = {}) {
       nextSteps.push('Call pf_orient to inspect the next frontier node.');
     }
   }
+  const failDiag = emitted.verdict === 'failed'
+    ? { ...(execRes?.summary ? { summary: execRes.summary } : {}), ...(execRes?.payload?.code ? { failureCode: execRes.payload.code } : {}) }
+    : {};
   return toolOk({
     workspaceId: run.workspace_id, factId: emitted.factId, factIds: emittedList.map((e) => e.factId),
     emittedTypes: emittedList.map((e) => e.type), verdict: emitted.verdict, exitCode, stepKey,
+    ...failDiag,
     ruleWarnings: ruleEval.warnings, artifactRefs: emitted.artifacts, nextSteps,
   });
 }

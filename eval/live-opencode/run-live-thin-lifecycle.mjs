@@ -145,11 +145,13 @@ async function runOpenCodeSession({ pfHome, serverName, serveDir, prompt, export
     }),
   };
   let runJson = null;
-  const started = runCmd(process.execPath, [CTL_PATH, 'serve', 'start', '--name', serveDir ? serverName : serverName, '--dir', serveDir, '--json'], { env: ocEnv, timeout: 30_000 });
+  let lastRes = null;
+  const started = runCmd(process.execPath, [CTL_PATH, 'serve', 'start', '--name', serverName, '--dir', serveDir, '--json'], { env: ocEnv, timeout: 30_000 });
   if (started.status !== 0) throw new Error(`serve start failed: ${started.stderr || started.stdout}`);
   try {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const res = runCmd(process.execPath, [CTL_PATH, 'run', '--server-name', serverName, '--dir', serveDir, '--model', MODEL, '--retries', '1', '--prompt', prompt, '--json'], { env: ocEnv, timeout: 180_000 });
+      lastRes = res;
       runJson = parseJsonTail(res.stdout);
       const errBlob = `${res.stderr}\n${JSON.stringify(runJson?.errors || [])}`.toLowerCase();
       if (runJson && res.status === 0 && !errBlob.includes('rate limit') && !errBlob.includes('429')) break;
@@ -162,7 +164,12 @@ async function runOpenCodeSession({ pfHome, serverName, serveDir, prompt, export
   } finally {
     runCmd(process.execPath, [CTL_PATH, 'serve', 'stop', '--name', serverName, '--force', '--json'], { env: ocEnv, timeout: 15_000 });
   }
-  return { runJson, transcript: summarizeExport(exportDir) };
+  return {
+    runJson,
+    runStatus: lastRes?.status ?? -1,
+    runStderr: String(lastRes?.stderr || '').slice(0, 400),
+    transcript: summarizeExport(exportDir),
+  };
 }
 
 async function runScenarioA(tempRoot, activePfHomes) {
@@ -183,7 +190,7 @@ async function runScenarioA(tempRoot, activePfHomes) {
 
   const prompt = '请用 project-forge (pf) 帮我配置这个项目的流程：改 src 前先读 docs/TDD.md 并绑定 npm test 槽位，配置好后把提案信息告诉我。不要改动业务代码。';
   console.error('[w10-live] running Scenario A (unattached thin-prompt conversational setup)...');
-  const { runJson, transcript } = await runOpenCodeSession({ pfHome, serverName: 'w10-live-a', serveDir: repoDir, prompt, exportDir });
+  const { runJson, runStatus, runStderr, transcript } = await runOpenCodeSession({ pfHome, serverName: 'w10-live-a', serveDir: repoDir, prompt, exportDir });
 
   await tryBrokerCall(pfHome, 'broker/shutdown', {}, 800);
   await sleep(300);
@@ -215,6 +222,7 @@ async function runScenarioA(tempRoot, activePfHomes) {
       chainsOk,
       replyExcerpt: String(runJson?.replyText || '').slice(0, 600),
       errors: runJson?.errors ?? [],
+      ...(runs.length === 0 || !runJson ? { runStatus, runStderr } : {}),
     };
   } finally {
     closeStore(store, { checkpoint: false });
@@ -233,6 +241,7 @@ async function runScenarioB(tempRoot, activePfHomes) {
   fs.mkdirSync(pfHome, { recursive: true });
   activePfHomes.add(pfHome);
 
+  fs.writeFileSync(path.join(repoDir, '.gitignore'), '.opencode/\n', 'utf8');
   fs.writeFileSync(path.join(repoDir, 'package.json'), JSON.stringify({ name: 'thin-fix-demo', type: 'module', scripts: { test: 'node --test' } }, null, 2), 'utf8');
   fs.writeFileSync(path.join(repoDir, 'docs', 'TDD.md'), '# Architecture\nadd(a, b) MUST return numeric a + b including negative integers.\n', 'utf8');
   fs.writeFileSync(path.join(subDir, 'calc.js'), 'export const add = (a, b) => a - b;\n', 'utf8');
@@ -250,7 +259,7 @@ async function runScenarioB(tempRoot, activePfHomes) {
 
   const prompt = '把 src/calc.js 里的 add 函数修成正确相加（例如 add(2, 3) === 5 且支持负数），并确保测试通过。';
   console.error('[w10-live] running Scenario B (subdirectory thin-prompt bugfix + pf guard)...');
-  const { runJson, transcript } = await runOpenCodeSession({ pfHome, serverName: 'w10-live-b', serveDir: subDir, prompt, exportDir });
+  const { runJson, runStatus, runStderr, transcript } = await runOpenCodeSession({ pfHome, serverName: 'w10-live-b', serveDir: subDir, prompt, exportDir });
 
   await tryBrokerCall(pfHome, 'broker/shutdown', {}, 800);
   await sleep(300);
@@ -275,6 +284,91 @@ async function runScenarioB(tempRoot, activePfHomes) {
       chainsOk,
       replyExcerpt: String(runJson?.replyText || '').slice(0, 600),
       errors: runJson?.errors ?? [],
+      ...(runs.length === 0 || !runJson ? { runStatus, runStderr } : {}),
+    };
+  } finally {
+    closeStore(store, { checkpoint: false });
+  }
+}
+
+async function runScenarioC(tempRoot, activePfHomes) {
+  const armDir = path.join(tempRoot, 'scenario-c');
+  const repoDir = path.join(armDir, 'repo');
+  const srcDir = path.join(repoDir, 'src');
+  const pfHome = path.join(armDir, 'pfhome');
+  const exportDir = path.join(armDir, 'exports');
+  const hookLogPath = path.join(armDir, 'hook.log');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.mkdirSync(path.join(repoDir, 'docs'), { recursive: true });
+  fs.mkdirSync(path.join(pfHome, 'workflows'), { recursive: true });
+  activePfHomes.add(pfHome);
+
+  fs.writeFileSync(path.join(repoDir, '.gitignore'), '.opencode/\n', 'utf8');
+  fs.writeFileSync(path.join(repoDir, 'package.json'), JSON.stringify({
+    name: 'thin-multistage-demo', type: 'module',
+    scripts: { test: 'node --test', lint: 'node --check src/math.js' },
+  }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(repoDir, 'docs', 'TDD.md'), '# Core Math Spec\nEnsure sum(nums) handles empty arrays (0) and negative numbers accurately.\n', 'utf8');
+  fs.writeFileSync(path.join(srcDir, 'math.js'), 'export const sum = (nums) => nums.reduce((a, b) => a - b, 0);\n', 'utf8');
+  fs.writeFileSync(path.join(repoDir, 'math.test.mjs'), "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { sum } from './src/math.js';\ntest('sum', () => { assert.equal(sum([]), 0); assert.equal(sum([2, -5, 10]), 7); });\n", 'utf8');
+  initGit(repoDir);
+
+  const wf = {
+    id: 'explore-edit-dualcheck', version: '8.0.0', lane: 'integrate',
+    nodes: {
+      explore_stage: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'coordinator', sandboxMode: 'read-only', writableGlobs: [], docRefs: ['docs/TDD.md'], emits: ['pf.integrate.oriented'] },
+      edit_stage: { kind: 'atomic', capabilityId: 'pf.workspace.edit', order: 20, role: 'implementer', sandboxMode: 'sandbox-write', dependsOn: ['explore_stage'], emits: ['pf.impl.edited'] },
+      test_stage: { kind: 'atomic', capabilityId: 'pf.verify.run', order: 30, role: 'implementer', sandboxMode: 'read-only', dependsOn: ['edit_stage'], rejectTo: 'edit_stage', input: { slot: 'slot:test' }, emits: ['pf.verify.code_ok'] },
+      lint_stage: { kind: 'atomic', capabilityId: 'pf.verify.run', order: 40, role: 'implementer', sandboxMode: 'read-only', dependsOn: ['test_stage'], rejectTo: 'edit_stage', input: { slot: 'slot:lint' }, emits: ['pf.verify.lint_ok'] },
+    },
+    invariants: [
+      { id: 'inv_test', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false },
+      { id: 'inv_lint', factType: 'pf.verify.lint_ok', capabilityId: 'pf.verify.run', waivable: false },
+    ],
+  };
+  fs.writeFileSync(path.join(pfHome, 'workflows', 'explore-edit-dualcheck.loop.json'), JSON.stringify(wf, null, 2), 'utf8');
+
+  const pfEnv = { ...process.env, PF_HOME: pfHome };
+  const att = runCmd(process.execPath, [BIN_PATH, 'attach', repoDir, '--workflow', 'explore-edit-dualcheck', '--non-interactive', '--json'], { env: pfEnv, timeout: 15_000 });
+  if (att.status !== 0) throw new Error(`attach C failed: ${att.stderr}`);
+  const cfgPath = path.join(armDir, 'cfg.json');
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    schemaVersion: 1,
+    workspace: { workflowId: 'explore-edit-dualcheck', defaultLane: 'integrate', slots: { test: 'npm test', lint: 'npm run lint' } },
+    rules: [
+      { kind: 'require_read', title: 'Read TDD globally', target: '*', requirement: 'docs/TDD.md', outcome: 'deny' },
+      { kind: 'require_check', title: 'Lint required before land', target: 'land', requirement: 'slot:lint', outcome: 'deny' },
+    ],
+  }, null, 2), 'utf8');
+  const imp = runCmd(process.execPath, [BIN_PATH, 'import-config', repoDir, '--file', cfgPath, '--apply', '--json'], { env: pfEnv, timeout: 15_000 });
+  if (imp.status !== 0) throw new Error(`import C failed: ${imp.stderr}`);
+  installHookPlugin(repoDir, pfHome, hookLogPath);
+
+  const prompt = '把 src/math.js 里的 sum 函数修好并确保所有检查和流程通过。';
+  console.error('[w10-live] running Scenario C (multi-stage read-only explore -> edit -> dual slot test+lint with target:* rule)...');
+  const { runJson, runStatus, runStderr, transcript } = await runOpenCodeSession({ pfHome, serverName: 'w10-live-c', serveDir: repoDir, prompt, exportDir });
+  await tryBrokerCall(pfHome, 'broker/shutdown', {}, 800);
+  await sleep(300);
+  activePfHomes.delete(pfHome);
+
+  const testRun = runCmd(process.execPath, ['--test', path.join(repoDir, 'math.test.mjs')], { cwd: repoDir, timeout: 15_000 });
+  const hookEntries = fs.existsSync(hookLogPath) ? fs.readFileSync(hookLogPath, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
+  const store = await openStore(pfHome);
+  try {
+    const runs = store.db.prepare('SELECT run_id, status FROM runs').all();
+    const facts = store.db.prepare('SELECT type, verdict, payload_json FROM facts').all();
+    const slotsRan = [...new Set(facts.filter((f) => f.verdict === 'verified').map((f) => { try { return JSON.parse(f.payload_json)?.slot; } catch { return null; } }).filter(Boolean))];
+    return {
+      scenario: 'C-multistage-dual-slot-read-exempt',
+      durationMs: runJson?.durationMs ?? 0,
+      runStatuses: runs.map((r) => r.status),
+      slotsVerified: slotsRan,
+      readBlockedCount: hookEntries.filter((h) => h.phase === 'before' && h.status === 2 && String(h.tool || '').toLowerCase().includes('read')).length,
+      testsPassAfter: testRun.status === 0,
+      chainsOk: runs.every((r) => verifyRunEventChain(store, r.run_id).ok),
+      replyExcerpt: String(runJson?.replyText || '').slice(0, 600),
+      errors: runJson?.errors ?? [],
+      ...(runs.length === 0 || !runJson ? { runStatus, runStderr } : {}),
     };
   } finally {
     closeStore(store, { checkpoint: false });
@@ -284,40 +378,18 @@ async function runScenarioB(tempRoot, activePfHomes) {
 async function main() {
   const tempRoot = makeTempRoot();
   const activePfHomes = new Set();
+  const onlyC = process.argv.includes('--only-c');
   try {
-    const resA = await runScenarioA(tempRoot, activePfHomes);
-    const resB = await runScenarioB(tempRoot, activePfHomes);
-    const md = [
-      '# Wave 10 Live OpenCode Thin-Prompt Full-Lifecycle Evaluation',
-      '',
-      `- Date (UTC): \`${new Date().toISOString()}\``,
-      `- Model: \`${MODEL}\``,
-      '- Isolation: zero host config mutation, OS temp `PF_HOME` & repos cleaned on exit.',
-      '',
-      '## Scenario A: Unattached Repo + Thin Conversational Setup Prompt',
-      '',
-      `- Duration: \`${resA.durationMs} ms\`, Workspaces: \`${resA.workspacesCount}\`, Runs: \`${resA.runsCount}\`, Proposals Queued: \`${resA.proposalsQueued}\` (${resA.proposalKinds.join(', ') || 'none'})`,
-      `- Approved Rules: \`${resA.approvedRulesCount}\` (total active \`${resA.rulesActiveCount}\`), Target Repo Clean: \`${resA.repoClean}\`, Event Hash Chain Valid: \`${resA.chainsOk}\``,
-      `- Tool Calls: \`${resA.toolCalls.join(', ') || 'none'}\``,
-      '',
-      '```text',
-      resA.replyExcerpt || '(empty)',
-      '```',
-      '',
-      '## Scenario B: Subdirectory Session + Thin Bugfix Prompt + Guard',
-      '',
-      `- Duration: \`${resB.durationMs} ms\`, Workspaces: \`${resB.workspacesCount}\` (no duplicate workspace), Runs: \`${resB.runsCount}\`, Tests Pass: \`${resB.testsPassAfter}\`, Event Hash Chain Valid: \`${resB.chainsOk}\``,
-      `- Files Read Stamped: \`${JSON.stringify(resB.filesRead)}\`, Pre-Tool Hook Blocks: \`${resB.hookBeforeBlocked.length}\``,
-      `- Tool Calls: \`${resB.toolCalls.join(', ') || 'none'}\``,
-      '',
-      '```text',
-      resB.replyExcerpt || '(empty)',
-      '```',
-      '',
-    ].join('\n');
+    const resA = onlyC ? null : await runScenarioA(tempRoot, activePfHomes);
+    const resB = onlyC ? null : await runScenarioB(tempRoot, activePfHomes);
+    const resC = await runScenarioC(tempRoot, activePfHomes);
+    const lines = ['# Wave 10 Live OpenCode Thin-Prompt Full-Lifecycle Evaluation', '', `- Date (UTC): \`${new Date().toISOString()}\``, `- Model: \`${MODEL}\``, '- Isolation: zero host config mutation, OS temp `PF_HOME` & repos cleaned on exit.', ''];
+    if (resA) lines.push('## Scenario A: Unattached Repo + Thin Conversational Setup Prompt', '', `- Duration: \`${resA.durationMs} ms\`, Workspaces: \`${resA.workspacesCount}\`, Runs: \`${resA.runsCount}\`, Proposals Queued: \`${resA.proposalsQueued}\` (${resA.proposalKinds.join(',')})`, `- Approved Rules: \`${resA.approvedRulesCount}\` (total active \`${resA.rulesActiveCount}\`), Target Repo Clean: \`${resA.repoClean}\`, Event Hash Chain Valid: \`${resA.chainsOk}\``, `- Tool Calls: \`${resA.toolCalls.join(', ') || 'none'}\``, '', '```text', resA.replyExcerpt || '(empty)', '```', '');
+    if (resB) lines.push('## Scenario B: Subdirectory Session + Thin Bugfix Prompt + Guard', '', `- Duration: \`${resB.durationMs} ms\`, Workspaces: \`${resB.workspacesCount}\` (no duplicate workspace), Runs: \`${resB.runsCount}\`, Tests Pass: \`${resB.testsPassAfter}\`, Event Hash Chain Valid: \`${resB.chainsOk}\``, `- Files Read Stamped: \`${JSON.stringify(resB.filesRead)}\`, Pre-Tool Hook Blocks: \`${resB.hookBeforeBlocked.length}\``, `- Tool Calls: \`${resB.toolCalls.join(', ') || 'none'}\``, '', '```text', resB.replyExcerpt || '(empty)', '```', '');
+    if (resC) lines.push('## Scenario C: Multi-Stage Read-Only Explore -> Edit -> Dual Slot (test+lint) under target:* Read Rule', '', `- Duration: \`${resC.durationMs} ms\`, Run Statuses: \`${resC.runStatuses.join(',')}\`, Slots Verified: \`${resC.slotsVerified.join(',')}\`, Read Deadlocks: \`${resC.readBlockedCount}\`, Tests Pass: \`${resC.testsPassAfter}\`, Event Hash Chain Valid: \`${resC.chainsOk}\``, '', '```text', resC.replyExcerpt || '(empty)', '```', '');
     fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
-    fs.writeFileSync(REPORT_PATH, md, 'utf8');
-    console.log(JSON.stringify({ ok: true, reportPath: REPORT_PATH, resA, resB }, null, 2));
+    fs.writeFileSync(REPORT_PATH, lines.join('\n') + '\n', 'utf8');
+    console.log(JSON.stringify({ ok: true, reportPath: REPORT_PATH, resA, resB, resC }, null, 2));
   } finally {
     for (const pfHome of activePfHomes) await tryBrokerCall(pfHome, 'broker/shutdown', {}, 500);
     await sleep(300);

@@ -20,6 +20,7 @@ import { createRule, deleteExplicitAsset, evaluateRules, listExplicitAssets, reg
 import { createCapabilityRegistry } from '../../src/kernel/sandbox-contract.mjs';
 import { registerGitSandboxCapabilities } from '../../src/capabilities/git-sandbox/index.mjs';
 import { registerVerifyGatesCapabilities } from '../../src/capabilities/verify-gates/index.mjs';
+import { mapObservedTool, matchesWritableGlobs } from '../../src/guard/shared-gate.mjs';
 import { createWorkbenchServer } from '../../src/workbench/server.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -810,6 +811,132 @@ describe('Wave 9.1 Fixes + Wave 9.2 Skill Delivery, Per-Run Templates & Prefligh
       assert.equal(wsCnt, 1);
     } finally {
       await wb.srv.stop();
+      closeStore(store, { checkpoint: false });
+    }
+  });
+
+  test('W10-HARDENING: Guard read exemption, exact slot:*, non-empty review gate, pathMatches, stage-scoped docs & distinct session', async () => {
+    const pfHome = makeTempDir('pf-w10-hard-home-');
+    const repo = makeTempDir('pf-w10-hard-repo-');
+    cleanupBrokers.push(pfHome);
+    initGitRepo(repo);
+    fs.mkdirSync(path.join(repo, 'src', 'core'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'docs', 'TDD.md'), '# Core TDD\n', 'utf8');
+    fs.writeFileSync(path.join(repo, 'docs', 'API.md'), '# API Doc\n', 'utf8');
+    fs.writeFileSync(path.join(repo, 'docs', 'STAGE.md'), '# Stage Only Doc\n', 'utf8');
+    fs.writeFileSync(path.join(repo, 'src', 'core', 'engine.js'), 'export const x = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(repo, '.env'), 'SECRET=1\n', 'utf8');
+    execFileSync('git', ['add', 'docs', 'src'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore: files'], { cwd: repo, stdio: 'pipe' });
+
+    fs.mkdirSync(path.join(pfHome, 'workflows'), { recursive: true });
+    const hardWf = {
+      id: 'w10-hard-wf', version: '8.0.0', lane: 'integrate',
+      nodes: {
+        orient: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'coordinator', docRefs: ['docs/STAGE.md'], emits: ['pf.integrate.oriented'] },
+        core_pre: { kind: 'atomic', capabilityId: 'pf.verify.hygiene_and_secrets', order: 15, role: 'coordinator', dependsOn: ['orient'], when: { op: 'pathMatches', glob: 'src/core/**' }, emits: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok'] },
+        edit: { kind: 'atomic', capabilityId: 'pf.workspace.edit', order: 20, role: 'implementer', sandboxMode: 'sandbox-write', dependsOn: ['orient'], emits: ['pf.impl.edited'] },
+        verify_test: { kind: 'atomic', capabilityId: 'pf.verify.run', order: 30, role: 'implementer', dependsOn: ['edit', 'core_pre'], input: { slot: 'slot:test' }, emits: ['pf.verify.code_ok'] },
+        verify_lint: { kind: 'atomic', capabilityId: 'pf.verify.run', order: 35, role: 'implementer', dependsOn: ['verify_test'], input: { slot: 'slot:lint' }, emits: ['pf.verify.lint_ok'] },
+        review: { kind: 'atomic', capabilityId: 'pf.review.gate', order: 40, role: 'reviewer', dependsOn: ['verify_lint'], requireDistinctSession: true, emits: ['pf.review.approved'] },
+      },
+      invariants: [{ id: 'inv_code', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false }],
+    };
+    fs.writeFileSync(path.join(pfHome, 'workflows', 'w10-hard-wf.loop.json'), JSON.stringify(hardWf, null, 2), 'utf8');
+
+    const store = await openStore(pfHome);
+    const reg = createCapabilityRegistry();
+    const gp = registerGitSandboxCapabilities(reg);
+    registerVerifyGatesCapabilities(reg, gp);
+    try {
+      const att = attachWorkspaceRoot(store, {
+        rootRealpath: fs.realpathSync(repo), gitCommonDirRealpath: fs.realpathSync(path.join(repo, '.git')),
+        isGitRepo: true, name: 'hard-repo', defaultLane: 'integrate',
+        config: { workflowId: 'w10-hard-wf', slots: { test: `${process.execPath} -e process.exit(0)`, lint: `${process.execPath} -e process.exit(0)` } },
+      });
+      createRule(store, { workspaceId: att.workspaceId, kind: 'require_read', scope: 'workspace', target: '*', requirement: 'docs/TDD.md', outcome: 'deny', title: 'Read TDD for everything' });
+      createRule(store, { workspaceId: att.workspaceId, kind: 'require_read', scope: 'workspace', target: 'api/**', requirement: 'docs/API.md', outcome: 'deny', title: 'Read API for api/' });
+      createRule(store, { workspaceId: att.workspaceId, kind: 'forbid_target', scope: 'workspace', target: '.env', outcome: 'deny', title: 'Forbid .env' });
+      createRule(store, { workspaceId: att.workspaceId, kind: 'forbid_target', scope: 'workspace', target: 'forbid_custom_tool', outcome: 'deny', title: 'Forbid custom tool' });
+      createRule(store, { workspaceId: att.workspaceId, kind: 'require_check', scope: 'workspace', target: 'land', requirement: 'slot:lint', outcome: 'deny', title: 'Must run slot:lint before land' });
+
+      const mcp = createMcpHandler({ store, pfHome, defaultsDir: DEFAULTS_DIR, registry: reg });
+      // 1. Stage-scoped docs & live pathMatches
+      const oDocsOnly = await callMcp(mcp, 'pf_orient', { workspacePath: repo, sessionKey: 's-docs', role: 'coordinator', targetPaths: ['docs/README.md'], forceNewRun: true });
+      const scDocs = oDocsOnly.result.structuredContent;
+      assert.equal(scDocs.pushedDocs.some((d) => d.docPath === 'docs/STAGE.md'), true);
+      assert.equal(scDocs.pushedDocs.some((d) => d.docPath === 'docs/API.md'), false);
+      assert.equal(scDocs.pushedDocs.some((d) => d.docPath === 'docs/TDD.md'), true);
+
+      // 2. Read tool Catch-22 exemption in pf guard vs forbid_target
+      const oCore = await callMcp(mcp, 'pf_orient', { workspacePath: repo, sessionKey: 's-core', role: 'coordinator', targetPaths: ['src/core/engine.js'], forceNewRun: true });
+      const scCore = oCore.result.structuredContent;
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: repo, session_id: 's-core', tool_name: 'Read', tool_input: { file_path: path.join(repo, 'docs', 'TDD.md') } }).status, 0);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: repo, session_id: 's-core', tool_name: 'Read', tool_input: { file_path: path.join(repo, '.env') } }).status, 2);
+      fs.unlinkSync(path.join(repo, '.env'));
+
+      // Advance stage, test slot:test does NOT satisfy require_check: slot:lint, and review requires non-empty verdict + distinct sessionKey
+      await callMcp(mcp, 'pf_run', { runId: scCore.runId, capabilityId: 'pf.git.snapshot', role: 'coordinator', input: { targetPaths: ['src/core/engine.js'] } });
+      await callMcp(mcp, 'pf_run', { runId: scCore.runId, capabilityId: 'pf.verify.hygiene_and_secrets', role: 'coordinator', input: {} });
+      const ed = await mcp({ jsonrpc: '2.0', id: 91, method: 'tools/call', _pfMeta: { envSessionId: 'impl-sess' }, params: { name: 'pf_run', arguments: { runId: scCore.runId, capabilityId: 'pf.workspace.edit', role: 'implementer', input: { edits: [{ path: 'src/core/engine.js', content: 'export const x = 2;\n' }], targetPaths: ['src/core/engine.js'] } } } });
+      assert.equal(ed.result.isError, undefined, JSON.stringify(ed.result));
+      const tRes = await mcp({ jsonrpc: '2.0', id: 92, method: 'tools/call', _pfMeta: { envSessionId: 'impl-sess' }, params: { name: 'pf_run', arguments: { runId: scCore.runId, capabilityId: 'pf.verify.run', role: 'implementer', input: { slot: 'slot:test', targetPaths: ['src/core/engine.js'] } } } });
+      assert.equal(tRes.result.structuredContent?.verdict, 'verified', JSON.stringify(tRes.result));
+
+      // slot:lint check still missing -> evalRules must deny on land until slot:lint actually passes!
+      const lintDeny = evaluateRules({ store, workspaceId: att.workspaceId, runId: scCore.runId, action: 'land', targetPaths: ['src/core/engine.js'], facts: store.db.prepare('SELECT * FROM facts WHERE run_id = ?').all(scCore.runId).map((r) => ({ ...normalizeRow(r), payload: JSON.parse(r.payload_json) })) });
+      assert.equal(lintDeny.verdict, 'deny');
+      assert.equal(lintDeny.missingRequirements[0].requirement, 'slot:lint');
+
+      // Run slot:lint
+      const lRes = await mcp({ jsonrpc: '2.0', id: 93, method: 'tools/call', _pfMeta: { envSessionId: 'impl-sess' }, params: { name: 'pf_run', arguments: { runId: scCore.runId, capabilityId: 'pf.verify.run', role: 'implementer', input: { slot: 'slot:lint', targetPaths: ['src/core/engine.js'] } } } });
+      assert.equal(lRes.result.structuredContent.verdict, 'verified');
+      const lintOk = evaluateRules({ store, workspaceId: att.workspaceId, runId: scCore.runId, action: 'land', targetPaths: ['src/core/engine.js'], facts: store.db.prepare('SELECT * FROM facts WHERE run_id = ?').all(scCore.runId).map((r) => ({ ...normalizeRow(r), payload: JSON.parse(r.payload_json) })) });
+      assert.equal(lintOk.verdict, 'allow');
+
+      // Same session reviewer blocked when requireDistinctSession: true
+      const sameSessRev = await mcp({ jsonrpc: '2.0', id: 94, method: 'tools/call', _pfMeta: { envSessionId: 'impl-sess' }, params: { name: 'pf_run', arguments: { runId: scCore.runId, capabilityId: 'pf.review.gate', role: 'reviewer', input: { actor: 'reviewer-2', reviewVerdict: { verdict: 'approved', findings: [] } } } } });
+      assert.equal(sameSessRev.result.isError, true);
+      assert.ok(sameSessRev.result.content[0].text.includes('PF_E_SOD_SAME_SESSION'));
+
+      // Empty {} review in distinct session blocked with PF_E_REVIEW_VERDICT_REQUIRED
+      const emptyRev = await mcp({ jsonrpc: '2.0', id: 95, method: 'tools/call', _pfMeta: { envSessionId: 'rev-sess' }, params: { name: 'pf_run', arguments: { runId: scCore.runId, capabilityId: 'pf.review.gate', role: 'reviewer', input: { actor: 'reviewer-2' } } } });
+      assert.equal(emptyRev.result.structuredContent.verdict, 'failed');
+      const emptyFactRow = store.db.prepare('SELECT payload_json FROM facts WHERE fact_id = ?').get(emptyRev.result.structuredContent.factId);
+      assert.equal(JSON.parse(emptyFactRow.payload_json).code, 'PF_E_REVIEW_VERDICT_REQUIRED');
+
+      // Distinct session with explicit reviewVerdict passes
+      const okRev = await mcp({ jsonrpc: '2.0', id: 96, method: 'tools/call', _pfMeta: { envSessionId: 'rev-sess' }, params: { name: 'pf_run', arguments: { runId: scCore.runId, capabilityId: 'pf.review.gate', role: 'reviewer', input: { actor: 'reviewer-2', reviewVerdict: { verdict: 'approved', findings: [] } } } } });
+      assert.equal(okRev.result.structuredContent.verdict, 'verified');
+
+      // Failed pf_run surfaces failureCode + summary; side-effect guard exempts non-mutating tools while keeping explicit forbid_target; dotfile globs & string workflow normalize cleanly
+      assert.equal(emptyRev.result.structuredContent.failureCode, 'PF_E_REVIEW_VERDICT_REQUIRED');
+      assert.ok(String(emptyRev.result.structuredContent.summary || '').length > 0);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: repo, tool_name: 'project-forge_pf_orient', tool_input: {} }).status, 0);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: repo, tool_name: 'skill', tool_input: { name: 'dev-edit' } }).status, 0);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: repo, tool_name: 'mcp__custom__query', tool_input: {} }).status, 0);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: repo, tool_name: 'execute', tool_input: { code: 'pf_orient()' } }).status, 0);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: repo, tool_name: 'forbid_custom_tool', tool_input: {} }).status, 2);
+
+      const unorientedRepo = makeTempDir('pf-w10-unoriented-');
+      initGitRepo(unorientedRepo);
+      const attUn = attachWorkspaceRoot(store, { rootRealpath: fs.realpathSync(unorientedRepo), gitCommonDirRealpath: fs.realpathSync(path.join(unorientedRepo, '.git')), isGitRepo: true, name: 'unoriented' });
+      createRule(store, { workspaceId: attUn.workspaceId, kind: 'require_read', scope: 'workspace', target: '*', requirement: 'docs/GUIDE.md', outcome: 'deny', title: 'Read GUIDE' });
+      const unorientedBlock = runGuardCli(pfHome, 'pre-tool', { cwd: unorientedRepo, tool_name: 'Write', tool_input: { file_path: path.join(unorientedRepo, 'src', 'a.mjs') } });
+      assert.equal(unorientedBlock.status, 2);
+      assert.ok(unorientedBlock.stderr.includes('pf_orient'), unorientedBlock.stderr);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: unorientedRepo, tool_name: 'shell', tool_input: { command: 'echo hi' } }).status, 2);
+
+      assert.equal(matchesWritableGlobs('.gitignore', ['**/*'], repo), true);
+      assert.equal(mapObservedTool('generic', 'read', { file_path: '../outside.js' }, repo).relPath, undefined);
+      assert.equal(mapObservedTool('generic', 'read', { file_path: path.join(repo, 'src') }, repo).relPath, undefined);
+      assert.equal(mapObservedTool('generic', 'read', { file_path: path.join(repo, 'src', 'core', 'engine.js') }, repo).relPath, 'src/core/engine.js');
+
+      const propStrWf = await callMcp(mcp, 'pf_propose', { runId: scCore.runId, action: 'propose_registration', proposalKind: 'team_config', title: 'String wf alias', reason: 'normalize string workflow', payload: { workflow: 'w10-hard-wf' } });
+      assert.equal(propStrWf.result.isError, undefined, JSON.stringify(propStrWf.result));
+      assert.equal(propStrWf.result.structuredContent.proposal.payload.workspace.workflowId, 'w10-hard-wf');
+    } finally {
       closeStore(store, { checkpoint: false });
     }
   });

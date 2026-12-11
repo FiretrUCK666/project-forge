@@ -130,19 +130,20 @@ export function createMcpHandler(ctx) {
     const currentEpoch = await buildCurrentEpoch(store, run, registry, wsRoot);
     const postHookOnline = derivePostHookOnline(run);
     const enforcementGrade = deriveEnforcementGrade(run);
+    const allowedScopes = getAllowedScopeModesForLane(run.lane), editCounts = parseJson(run.edit_counts_json, {});
+    const targetPaths = Array.isArray(args.targetPaths) ? args.targetPaths : [];
+    const changedPaths = [...new Set([...targetPaths, ...Object.keys(editCounts), ...Object.keys(currentEpoch.scopeDigests || {})])];
     const lease = projectCapabilityLease({
       run, spec, facts, role: args.role || 'solo',
-      hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch,
+      hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch, changedPaths,
     });
     const stepGuide = formatSkillInlineOrSpill(pfHome, run.workspace_id, loadStepGuideText(ctx, spec, lease.activeNodeIds));
-    const allowedScopes = getAllowedScopeModesForLane(run.lane), editCounts = parseJson(run.edit_counts_json, {});
     const loopedFiles = Object.keys(editCounts).filter((k) => Number(editCounts[k]) >= 4);
     const parallelRow = normalizeRow(store.db.prepare('SELECT COUNT(*) AS cnt FROM runs WHERE workspace_id = ? AND status IN (?, ?)').get(run.workspace_id, 'active', 'awaiting_human'));
     const parallelRunsCount = parallelRow ? Number(parallelRow.cnt) : 1;
     const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
     const spilledRegistry = isPlainObj(frozenSnap.spilledDocs) ? { ...frozenSnap.spilledDocs } : {};
     const spilledSkillRegistry = isPlainObj(frozenSnap.spilledSkills) ? { ...frozenSnap.spilledSkills } : {};
-    const targetPaths = Array.isArray(args.targetPaths) ? args.targetPaths : [];
     const evalOrientRules = (factArr) => evaluateRules({ store, workspaceId: run.workspace_id, runId: run.run_id, action: 'orient', targetPaths, facts: factArr, changedFilesCount: Object.keys(editCounts).length, activeSkills: [], enforcementGrade, frozenSnapshot: frozenSnap });
     const computeFactsView = (factArr) => {
       const valid = factArr.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch)).map((f) => ({ factId: f.factId, type: f.type, verdict: f.verdict }));
@@ -150,7 +151,7 @@ export function createMcpHandler(ctx) {
       return { validFacts: valid, missingFacts: lease.requiredFacts.filter((r) => !validTypes.has(r.fact)).map((r) => r.fact) };
     };
     const initialEval = evalOrientRules(facts), initialView = computeFactsView(facts);
-    const rawPushedDocs = collectRequiredReadDocs(effRules, wsRoot);
+    const rawPushedDocs = collectRequiredReadDocs(effRules, wsRoot, { spec, lease, targetPaths });
     const skillBundle = collectRequiredSkills({ store, pfHome, wsRoot, workspaceId: run.workspace_id, spec, lease, effRules, activeSkillsHint: args.activeSkills });
     const payload = {
       workspaceId: run.workspace_id, runId: run.run_id, workflowId: run.workflow_id, sessionKey: run.session_key ?? null,
@@ -234,7 +235,11 @@ export function createMcpHandler(ctx) {
         if (args.payload !== undefined && !isPlainObj(args.payload)) {
           return toolError('PF_E_INVALID_PROPOSAL', 'Proposal payload must be a plain object', 'Pass payload as an object.');
         }
-        const payloadIn = isPlainObj(args.payload) ? args.payload : {};
+        const payloadIn = isPlainObj(args.payload) ? { ...args.payload } : {};
+        if (typeof payloadIn.workflow === 'string' && payloadIn.workflow.trim()) {
+          payloadIn.workspace = { ...(isPlainObj(payloadIn.workspace) ? payloadIn.workspace : {}), workflowId: payloadIn.workflow.trim() };
+          delete payloadIn.workflow;
+        }
         if (payloadIn.workflow !== undefined && payloadIn.workflow !== null) validateAndSortGraph(payloadIn.workflow);
         if (payloadIn.workspace !== undefined) {
           if (!isPlainObj(payloadIn.workspace)) return toolError('PF_E_INVALID_PROPOSAL', 'payload.workspace must be an object', 'Provide a plain object for payload.workspace.');
@@ -360,7 +365,7 @@ export function createMcpHandler(ctx) {
       const args = isPlainObj(params?.arguments) ? params.arguments : {};
       let result;
       if (name === 'pf_orient') result = await handleOrient(args, pfMeta);
-      else if (name === 'pf_run') result = await executeCapabilityRun(ctx, args);
+      else if (name === 'pf_run') result = await executeCapabilityRun(ctx, args, pfMeta);
       else if (name === 'pf_plan') result = await handlePlan(args);
       else if (name === 'pf_propose') result = await handlePropose(args);
       else if (name === 'pf_artifact') result = await handleArtifact(args);

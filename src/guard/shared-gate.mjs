@@ -146,9 +146,12 @@ export function mapObservedTool(host, rawToolName, args = {}, workspaceRoot = ''
     if (!fp) return { factType, subject: 'read:unknown', host };
     const abs = workspaceRoot ? path.resolve(workspaceRoot, fp) : path.resolve(fp);
     const rel = workspaceRoot ? toPosix(path.relative(workspaceRoot, abs)) : toPosix(fp);
+    const inside = !workspaceRoot || (!rel.startsWith('..') && !path.isAbsolute(rel) && rel !== '' && rel !== '.');
+    let isFile = false;
+    try { isFile = fs.statSync(abs).isFile(); } catch {}
     let digest = 'unreadable';
-    try { digest = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex').slice(0, 16); } catch {}
-    return { factType, subject: `read:${rel}@${digest}`, relPath: rel, host };
+    if (isFile) { try { digest = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex').slice(0, 16); } catch {} }
+    return { factType, subject: `read:${rel}@${digest}`, ...(inside && isFile ? { relPath: rel } : {}), host };
   }
   return { factType, subject: factType.slice(9), host };
 }
@@ -267,7 +270,7 @@ export function matchesWritableGlobs(targetPath, writableGlobs, workspaceRoot = 
   for (const glob of writableGlobs) {
     if (typeof glob !== 'string' || glob.length === 0) continue;
     const g = toPosix(glob);
-    if (path.posix.matchesGlob(rel, g) || (g.endsWith('/') && path.posix.matchesGlob(rel, `${g}**`))) return true;
+    if (g === '**/*' || g === '**' || path.posix.matchesGlob(rel, g) || (g.endsWith('/') && path.posix.matchesGlob(rel, `${g}**`))) return true;
   }
   return false;
 }

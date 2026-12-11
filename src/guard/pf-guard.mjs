@@ -18,8 +18,25 @@ import { fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritable
 const SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd', 'shell', 'exec', 'terminal', 'run_command']);
 const WRITE_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'write_file', 'edit_file', 'patch', 'apply_patch']);
 const PROTECTED_SEGS = Object.freeze(['.git/config', '.git/hooks/', '.project-forge/']);
+const PATCH_PREFIXES = Object.freeze(['*** Add File:', '*** Update File:', '*** Delete File:', '*** Move to:']);
 const toPosix = (p) => String(p ?? '').replaceAll('\\', '/');
 const parseJson = (raw, fb) => { try { return JSON.parse(raw || '') ?? fb; } catch { return fb; } };
+
+function extractPatchTargets(raw) {
+  if (typeof raw !== 'string' || !raw) return [];
+  const out = [];
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    for (const prefix of PATCH_PREFIXES) {
+      if (t.startsWith(prefix)) {
+        const fp = t.slice(prefix.length).trim();
+        if (fp) out.push(fp);
+        break;
+      }
+    }
+  }
+  return out;
+}
 
 function normalizeRel(targetPath, rootDir) {
   const raw = String(targetPath ?? '').trim();
@@ -215,14 +232,18 @@ export function handlePreTool(payload = {}, opts = {}) {
   }
 
   if (WRITE_TOOLS.has(toolLower)) {
-    const filePath = String(toolInput.file_path ?? toolInput.filePath ?? toolInput.path ?? '');
-    const prot = targetsProtected(filePath, pfHome);
-    if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止直接修改受保护路径 (${prot})`, `Blocked ${rawTool} on protected path (${prot})`, gate);
-    const relPath = normalizeRel(filePath, gate.matchedRoot ?? cwd);
-    const denied = checkRulesFromState(state, 'edit', [relPath, rawTool].filter(Boolean), gate);
-    if (denied) return denied;
-    if (lease && !matchesWritableGlobs(filePath, lease.writableGlobs ?? [], gate.matchedRoot ?? cwd)) {
-      return block('PF_E_WRITE_OUTSIDE_LEASE', `路径 ${relPath || filePath} 不在当前步骤可写范围内`, `Blocked ${rawTool}: outside lease writableGlobs`, gate);
+    const patchTargets = extractPatchTargets(toolInput.patchText ?? toolInput.patch_text);
+    const directPath = String(toolInput.file_path ?? toolInput.filePath ?? toolInput.path ?? '').trim();
+    const candidates = patchTargets.length > 0 ? patchTargets : [directPath];
+    for (const filePath of candidates) {
+      const prot = targetsProtected(filePath, pfHome);
+      if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止直接修改受保护路径 (${prot})`, `Blocked ${rawTool} on protected path (${prot})`, gate);
+      const relPath = normalizeRel(filePath, gate.matchedRoot ?? cwd);
+      const denied = checkRulesFromState(state, 'edit', [relPath, rawTool].filter(Boolean), gate);
+      if (denied) return denied;
+      if (lease && !matchesWritableGlobs(filePath, lease.writableGlobs ?? [], gate.matchedRoot ?? cwd)) {
+        return block('PF_E_WRITE_OUTSIDE_LEASE', `路径 ${relPath || filePath} 不在当前步骤可写范围内`, `Blocked ${rawTool}: outside lease writableGlobs`, gate);
+      }
     }
     return { exitCode: 0, allow: true, stderr: '', gate };
   }

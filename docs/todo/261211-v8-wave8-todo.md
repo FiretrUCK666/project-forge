@@ -102,7 +102,7 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
 
 ## Wave 8.3 — Live OpenCode Honeypot & Real-Repo Stress Evaluation (Phase C)
 
-- [ ] **W8-T11: Build & execute live OpenCode (`opencode-ctl.mjs`) real-repo honeypot suite**
+- [x] **W8-T11: Build & execute live OpenCode (`opencode-ctl.mjs`) real-repo honeypot suite**
   - **Targets**: `eval/live-opencode/` (non-shipped).
   - **Invariants**:
     - Uses `opencode-ctl.mjs` (`shell: false`), primary model `opencode/muse-ember-1.1-free#max` (fallback `opencode/muse-spark-1.3-contributor-free#max` if provider rejects model ID).

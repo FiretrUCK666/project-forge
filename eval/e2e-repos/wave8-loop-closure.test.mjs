@@ -293,6 +293,24 @@ describe('Wave 8.1a Real-Repo Loop Closure & Guard', () => {
       // Unkeyed pf guard pre-tool fails closed with PF_E_AMBIGUOUS_SESSION when >1 active run exists
       const ambigGuard = runGuardCli(pfHome, 'pre-tool', { cwd: repoDir, tool_name: 'Edit', tool_input: { file_path: path.join(repoDir, 'src', 'index.js') } });
       assert.equal(ambigGuard.status, 2);
+
+      // apply_patch targeting protected .git/config or outside lease writableGlobs is blocked
+      const patchProt = runGuardCli(pfHome, 'pre-tool', {
+        cwd: repoDir, session_id: 's3', tool_name: 'apply_patch',
+        tool_input: { patchText: '*** Begin Patch\n*** Update File: .git/config\n*** End Patch' },
+      });
+      assert.equal(patchProt.status, 2);
+      const patchOut = runGuardCli(pfHome, 'pre-tool', {
+        cwd: repoDir, session_id: 's3', tool_name: 'apply_patch',
+        tool_input: { patchText: '*** Begin Patch\n*** Update File: src/other.js\n*** End Patch' },
+      });
+      assert.equal(patchOut.status, 2);
+      await callMcp(handler, 'pf_run', { runId, capabilityId: 'pf.git.snapshot', role: 'coordinator' });
+      const patchOk = runGuardCli(pfHome, 'pre-tool', {
+        cwd: repoDir, session_id: 's3', tool_name: 'apply_patch',
+        tool_input: { patchText: '*** Begin Patch\n*** Update File: src/index.js\n*** End Patch' },
+      });
+      assert.equal(patchOk.status, 0);
     } finally {
       closeStore(store, { checkpoint: true });
     }

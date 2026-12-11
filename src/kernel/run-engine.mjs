@@ -368,7 +368,7 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
       return toolError('PF_E_SOD_SELF_APPROVE', 'Reviewer actor must differ from implementer', 'Switch to an independent reviewer actor.');
     }
   }
-  const nodeId = args.nodeId || lease.activeNodeIds.find((id) => spec.nodes?.[id]?.capabilityId === cap.id) || lease.activeNodeIds[0] || cap.id;
+  const nodeId = args.nodeId || lease.activeNodeIds.find((id) => spec.nodes?.[id]?.capabilityId === cap.id) || cap.id;
   const activeNode = spec.nodes?.[nodeId] || null;
   if (cap.effect !== 'external' && cap.effect !== 'write' && Array.isArray(activeNode?.requiredFacts)) {
     const reqs = activeNode.requiredFacts.filter((r) => (r.minKind ? r.minKind !== 'host-observed' : r.tier !== 'host-observed'));

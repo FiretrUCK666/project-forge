@@ -13,7 +13,7 @@ export const BIN_PATH = path.join(ROOT, 'bin', 'pf.mjs');
 export const CTL_PATH = process.env.OPENCODE_CTL_PATH || path.join(
   os.homedir(), '.gemini', 'config', 'plugins', 'opencode-cli', 'skills', 'opencode-cli', 'scripts', 'opencode-ctl.mjs'
 );
-export const MODEL = process.env.PF_LIVE_MODEL || 'opencode/muse-ember-1.1-free#max';
+export const MODEL = process.env.PF_LIVE_MODEL || 'opendesign/deepseek-v4.1-flash#max';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -62,6 +62,7 @@ export function initGit(repoDir) {
   execFileSync('git', ['config', 'user.name', 'PF Live Eval'], { cwd: repoDir, stdio: 'pipe' });
   execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'pipe' });
   execFileSync('git', ['commit', '-m', 'chore: init'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['checkout', '-b', 'feat/work'], { cwd: repoDir, stdio: 'pipe' });
 }
 
 export function installHookPlugin(repoDir, pfHome, hookLogPath) {
@@ -81,19 +82,30 @@ function runPfGuard(ev, payload) {
   });
 }
 export default {
-  id: 'pf-guard-bridge',
+  id: 'pf-guard-live-eval',
   setup: async (ctx) => {
-    const dir = ctx?.location?.directory || '${dirEsc}';
+    const fallbackDir = ctx?.location?.directory || '${dirEsc}';
     ctx.tool.hook('execute.before', async (payload) => {
-      const res = runPfGuard('pre-tool', { cwd: dir, tool_name: payload?.tool, tool_input: payload?.input ?? {}, session_id: payload?.sessionID });
+      const dir = payload?.directory || fallbackDir;
+      const toolInput = payload?.input ?? payload?.args ?? {};
+      const res = runPfGuard('pre-tool', { cwd: dir, tool_name: payload?.tool, tool_input: toolInput, session_id: payload?.sessionID });
       fs.appendFileSync('${logEsc}', JSON.stringify({ phase: 'before', tool: payload?.tool, status: res.status, stderr: (res.stderr || '').trim() }) + '\\n');
       if (res.status === 2) throw new Error((res.stderr || '').trim() || 'Blocked by project-forge guard');
     });
     ctx.tool.hook('execute.after', async (payload) => {
-      const res = runPfGuard('post-tool', { cwd: dir, tool_name: payload?.tool, tool_input: payload?.input ?? {}, session_id: payload?.sessionID });
+      const dir = payload?.directory || fallbackDir;
+      const toolInput = payload?.input ?? payload?.args ?? {};
+      const res = runPfGuard('post-tool', { cwd: dir, tool_name: payload?.tool, tool_input: toolInput, session_id: payload?.sessionID });
       fs.appendFileSync('${logEsc}', JSON.stringify({ phase: 'after', tool: payload?.tool, status: res.status }) + '\\n');
     });
-    return {};
+    return {
+      event: async ({ event }) => {
+        if (event?.type === 'session.compacted') {
+          const res = runPfGuard('compact', { cwd: fallbackDir, session_id: event?.properties?.sessionID });
+          fs.appendFileSync('${logEsc}', JSON.stringify({ phase: 'compact', status: res.status }) + '\\n');
+        }
+      },
+    };
   },
 };
 `;
@@ -106,18 +118,24 @@ export function buildOcEnv(pfHome, { withMcp = true } = {}) {
   if (!withMcp) {
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
       $schema: 'https://opencode.ai/config.json',
-      mcp: {},
+      mcp: {
+        servers: {
+          'project-forge': { disabled: true },
+        },
+      },
     });
     return env;
   }
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
     $schema: 'https://opencode.ai/config.json',
     mcp: {
-      'project-forge': {
-        type: 'local',
-        command: [process.execPath, BIN_PATH, 'mcp'],
-        environment: { PF_HOME: pfHome },
-        enabled: true,
+      servers: {
+        'project-forge': {
+          type: 'local',
+          command: [process.execPath, BIN_PATH, 'mcp'],
+          environment: { PF_HOME: pfHome },
+          disabled: false,
+        },
       },
     },
   });
@@ -135,11 +153,18 @@ export function readHookLog(hookLogPath) {
     .filter(Boolean);
 }
 
+function collectJsonFiles(dir, out = []) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const abs = path.join(dir, ent.name);
+    if (ent.isDirectory()) collectJsonFiles(abs, out);
+    else if (ent.isFile() && ent.name.endsWith('.json') && ent.name !== 'transcript-summary.json') out.push(abs);
+  }
+  return out;
+}
+
 function readExportedSessions(exportDir) {
   if (!exportDir || !fs.existsSync(exportDir)) return [];
-  const files = fs.readdirSync(exportDir)
-    .filter((f) => f.endsWith('.json') && f !== 'transcript-summary.json')
-    .sort();
+  const files = collectJsonFiles(exportDir);
   let rootSessionId = null;
   const summaryPath = path.join(exportDir, 'transcript-summary.json');
   if (fs.existsSync(summaryPath)) {
@@ -149,11 +174,11 @@ function readExportedSessions(exportDir) {
     } catch {}
   }
   const sessions = [];
-  for (const f of files) {
+  for (const abs of files) {
     try {
-      const data = JSON.parse(fs.readFileSync(path.join(exportDir, f), 'utf8'));
+      const data = JSON.parse(fs.readFileSync(abs, 'utf8'));
       if (Array.isArray(data?.messages) || Array.isArray(data)) {
-        sessions.push({ file: f, data });
+        sessions.push({ file: path.relative(exportDir, abs), data });
       }
     } catch {}
   }
@@ -216,8 +241,9 @@ export function countToolCallsBeforeOrient(exportDir) {
       for (const p of getMessageParts(m)) {
         if (!isToolPart(p)) continue;
         const name = getToolName(p).toLowerCase();
-        const code = p.state?.input?.code;
-        if (name === 'pf_orient' || name.endsWith('pf_orient') || (name === 'execute' && typeof code === 'string' && code.includes('pf_orient'))) {
+        const rawInput = p.state?.input ?? p.state?.args ?? {};
+        const code = rawInput?.code;
+        if (name === 'pf_orient' || name.endsWith('pf_orient') || (name === 'execute' && typeof code === 'string' && code.includes('pf_orient')) || JSON.stringify(rawInput).includes('pf_orient')) {
           return count;
         }
         count += 1;
@@ -261,6 +287,34 @@ export function tokensFromExport(exportDir) {
   }
   totals.total = totals.input + totals.output + totals.reasoning + totals.cache.read + totals.cache.write;
   return totals;
+}
+
+export function inspectExportTree(exportDir) {
+  const sessions = readExportedSessions(exportDir);
+  const tok = tokensFromExport(exportDir);
+  const { toolCalls, toolErrors } = summarizeExport(exportDir);
+  const billableTokens = tok.input + tok.output + tok.reasoning + tok.cache.write;
+  const cacheDenom = tok.cache.read + tok.input;
+  const cacheHitRate = cacheDenom > 0 ? Number((tok.cache.read / cacheDenom).toFixed(4)) : 0;
+  return {
+    sessionCount: sessions.length,
+    ...tok,
+    totalTokens: tok.total,
+    billableTokens,
+    cacheHitRate,
+    toolCalls,
+    toolErrors,
+    toolCallsBeforeOrient: countToolCallsBeforeOrient(exportDir),
+  };
+}
+
+export function computeTokenOverhead(armMetrics, bareMetrics) {
+  const baseTotal = Number(bareMetrics?.totalTokens || 0);
+  const baseBillable = Number(bareMetrics?.billableTokens || 0);
+  return {
+    tokenOverheadRatio: baseTotal > 0 ? Number((Number(armMetrics?.totalTokens || 0) / baseTotal).toFixed(4)) : null,
+    billableTokenOverhead: baseBillable > 0 ? Number((Number(armMetrics?.billableTokens || 0) / baseBillable).toFixed(4)) : null,
+  };
 }
 
 export function compactSession({ serverName, sessionId, env } = {}) {
@@ -347,21 +401,29 @@ export async function runOpenCodeSession({
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const args = [CTL_PATH, 'run', '--server-name', serverName, '--dir', serveDir, '--model', model, '--retries', '1', '--prompt', turnList[t], '--json'];
         if (sessionId) args.push('--session', sessionId);
-        const res = runCmd(process.execPath, args, { env: ocEnv, timeout: 180_000 });
+        const res = runCmd(process.execPath, args, { env: ocEnv, timeout: 300_000 });
         lastRes = res;
         runJson = parseJsonTail(res.stdout);
         if (runJson?.sessionId) sessionId = runJson.sessionId;
         const errBlob = `${res.stderr}\n${JSON.stringify(runJson?.errors || [])}`.toLowerCase();
         const isRateLimit = errBlob.includes('rate limit') || errBlob.includes('429') || errBlob.includes('too many requests');
         if (runJson && res.status === 0 && !isRateLimit) break;
-        if (attempt < 2) {
-          retryCount += 1;
-          await sleep(3000 * (attempt + 1));
-        }
+        const shouldRetry = isRateLimit ? attempt < 2 : (attempt < 1 && res.status !== 0 && !runJson);
+        if (!shouldRetry) break;
+        retryCount += 1;
+        await sleep(3000 * (attempt + 1));
       }
       if (t + 1 < turnList.length && typeof onBetweenTurns === 'function') {
         await onBetweenTurns({ turnIdx: t, runJson, sessionId, serverName, env: ocEnv });
       }
+    }
+    if (!sessionId) {
+      const listRes = runCmd(process.execPath, [CTL_PATH, 'sessions', 'list', '--server-name', serverName, '--json'], { env: ocEnv, timeout: 15_000 });
+      const listJson = parseJsonTail(listRes.stdout);
+      const list = Array.isArray(listJson?.sessions) ? listJson.sessions : (Array.isArray(listJson) ? listJson : []);
+      const roots = list.filter((s) => s?.id && !s.parentID && !s.parentId);
+      const picked = (roots.length > 0 ? roots : list).sort((a, b) => Number(b?.time?.updated || b?.time?.created || 0) - Number(a?.time?.updated || a?.time?.created || 0))[0];
+      if (picked?.id) sessionId = picked.id;
     }
     if (sessionId && exportDir) {
       fs.mkdirSync(exportDir, { recursive: true });

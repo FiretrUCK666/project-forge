@@ -322,4 +322,30 @@ describe('Wave 13 Deterministic Governance & Workbench Contracts', () => {
     await wb.stop();
     closeStore(store, { checkpoint: true });
   });
+
+  test('W13-6: pf_run with ad-hoc capabilityId does not hijack unrelated activeNodeId (orient_draft)', async () => {
+    const tmp = makeTempDir('pf-w13-nohijack-');
+    const pfHome = path.join(tmp, 'home'), repoDir = path.join(tmp, 'repo');
+    initGitRepo(repoDir);
+    fs.mkdirSync(path.join(repoDir, 'test'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'package.json'), JSON.stringify({ name: 'nh', type: 'module' }), 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'test', 'ok.test.js'), "import test from 'node:test'; test('ok', () => {});\n", 'utf8');
+    const store = await openStore(pfHome);
+    try {
+      attachWorkspaceRoot(store, { rootRealpath: fs.realpathSync(repoDir), name: 'nh', isGitRepo: true, defaultLane: 'draft', config: { verifyCommand: 'node --test test/ok.test.js', slots: { test: 'node --test test/ok.test.js' } } });
+      const registry = createCapabilityRegistry();
+      const gp = registerGitSandboxCapabilities(registry);
+      registerVerifyGatesCapabilities(registry, gp);
+      const mcp = createMcpHandler({ store, pfHome, registry, defaultsDir: DEFAULTS_DIR });
+      const o1 = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'nh-s' });
+      const runId = o1.result.structuredContent.runId;
+      const runRes = await callMcp(mcp, 'pf_run', { runId, capabilityId: 'pf.verify.run', sessionKey: 'nh-s' });
+      assert.ok(!runRes.result.isError);
+      const facts = store.db.prepare('SELECT type, subject, verdict FROM facts WHERE run_id = ?').all(runId);
+      assert.ok(facts.some((f) => f.type === 'pf.verify.code_ok' && f.verdict === 'verified'));
+      assert.equal(facts.some((f) => f.type === 'pf.draft.oriented'), false);
+    } finally {
+      closeStore(store, { checkpoint: true });
+    }
+  });
 });

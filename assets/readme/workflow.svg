@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="svg-title svg-desc">
+  <title id="svg-title">project-forge 确定性闭环与逃生舱流转</title>
+  <desc id="svg-desc">依次经历 pf attach 绑定检查槽位、pf_orient 获取动态租约与内联文档、pf_run 真实修改/验证/rejectTo 回卷、以及人类逃生舱与跨项目模板复用。</desc>
+  <defs>
+    <pattern id="paper-speck" width="160" height="160" patternUnits="userSpaceOnUse">
+      <circle cx="24" cy="28" r="1.1" fill="#8C8270" fill-opacity="0.20"/>
+      <circle cx="96" cy="64" r="1.2" fill="#6F6758" fill-opacity="0.18"/>
+      <circle cx="140" cy="120" r="1.0" fill="#B5482A" fill-opacity="0.14"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="440" fill="#F5F1E8"/>
+  <rect width="1200" height="440" fill="url(#paper-speck)"/>
+
+  <text x="56" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="28" font-weight="800" fill="#1B1E38">确定性闭环、失败回卷与人类逃生舱</text>
+  <text x="56" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="500" fill="#4B526E">通过 slot:* 抽象验证槽位与四积木链路拼接，在任何新项目里一次装入、确定执行、停滞即刹车</text>
+
+  <!-- 4 Stage Cards -->
+  <g transform="translate(56, 118)">
+    <!-- Step 1 -->
+    <rect x="0" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#4E7496" stroke-width="2"/>
+    <rect x="0" y="0" width="248" height="40" rx="8" fill="#4E7496"/>
+    <text x="16" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">01 // ATTACH &amp; TEMPLATE</text>
+    <text x="16" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf attach --workflow --verify</text>
+    <text x="16" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">只读探测包清单，将模板里的</text>
+    <text x="16" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">slot:test / slot:lint 绑定为</text>
+    <text x="16" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">目标仓真实检查命令。</text>
+    <text x="16" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#4E7496">0 仓内文件写入</text>
+
+    <!-- Step 2 -->
+    <rect x="280" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#1F6F5B" stroke-width="2"/>
+    <rect x="280" y="0" width="248" height="40" rx="8" fill="#1F6F5B"/>
+    <text x="296" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">02 // ORIENT &amp; LEASE</text>
+    <text x="296" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf_orient (Static MCP)</text>
+    <text x="296" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">签发当前纪元 CapabilityLease，</text>
+    <text x="296" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">通过 pushedDocs 内联或溢写</text>
+    <text x="296" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">交付必读文档与已读凭证。</text>
+    <text x="296" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#1F6F5B">pf guard pre/post/stop 护航</text>
+
+    <!-- Step 3 -->
+    <rect x="560" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#D96B27" stroke-width="2"/>
+    <rect x="560" y="0" width="248" height="40" rx="8" fill="#D96B27"/>
+    <text x="576" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">03 // VERIFY &amp; REWIND</text>
+    <text x="576" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf_run (Edit -&gt; Check -&gt; Land)</text>
+    <text x="576" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">改码即失效关联 scopeDigests；</text>
+    <text x="576" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">验证失败触发 rejectTo 纪元</text>
+    <text x="576" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">回卷，连续停滞须提交假设复位。</text>
+    <text x="576" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#D96B27">PF_E_HYPOTHESIS_REQUIRED</text>
+
+    <!-- Step 4 -->
+    <rect x="840" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#1B1E38" stroke-width="2"/>
+    <rect x="840" y="0" width="248" height="40" rx="8" fill="#1B1E38"/>
+    <text x="856" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#DDA027">04 // ESCAPE &amp; REUSE</text>
+    <text x="856" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf_propose + pf approve</text>
+    <text x="856" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">遇外部阻塞或超限可提议豁免 /</text>
+    <text x="856" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">拆分 / 升档，经人类一次签批后</text>
+    <text x="856" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" fill="#334155">核销 nonce；链路可导出全团队复用。</text>
+    <text x="856" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#1B1E38">WebAuthn / Unlock Code / CLI</text>
+  </g>
+
+  <!-- Loop Arrows -->
+  <line x1="304" y1="220" x2="332" y2="220" stroke="#1B1E38" stroke-width="2.5"/>
+  <polygon points="336,220 326,214 326,226" fill="#1B1E38"/>
+  <line x1="584" y1="220" x2="612" y2="220" stroke="#1B1E38" stroke-width="2.5"/>
+  <polygon points="616,220 606,214 606,226" fill="#1B1E38"/>
+  <line x1="864" y1="220" x2="892" y2="220" stroke="#1B1E38" stroke-width="2.5"/>
+  <polygon points="896,220 886,214 886,226" fill="#1B1E38"/>
+
+  <!-- Bottom Rewind Loop Bar -->
+  <rect x="56" y="352" width="1088" height="56" rx="8" fill="#1B1E38"/>
+  <text x="80" y="386" font-family="ui-monospace, Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600" fill="#F5F1E8">
+    失败回卷环：verify_code failed -&gt; rewindEpoch +1 -&gt; 失效 pf.impl.edited -&gt; 重回 edit_impl | 达重试上限 -&gt; awaiting_human (人类裁决或 abort_run)
+  </text>
+</svg>

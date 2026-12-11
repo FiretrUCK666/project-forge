@@ -191,8 +191,19 @@ export function listDraftProposals(store, filter = {}) {
   });
 }
 
+function persistCustomWorkflow(pfHome, customWf, fallbackId) {
+  if (!pfHome || !isPlainObj(customWf) || !isPlainObj(customWf.nodes)) return;
+  const wfId = String(customWf.id || fallbackId || 'imported').replaceAll('..', '').replaceAll('/', '').replaceAll('\\', '');
+  if (!wfId) return;
+  const wfDir = path.join(pfHome, 'workflows');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, `${wfId}.loop.json`), JSON.stringify({ ...customWf, id: wfId }, null, 2) + '\n', 'utf8');
+}
+
 export function approveDraftProposal(store, proposalId, opts = {}) {
-  return withImmediateTx(store, () => {
+  let pendingWorkflow = null;
+  let fallbackWfId = null;
+  const res = withImmediateTx(store, () => {
     const prop = hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId)));
     if (!prop) throw makeErr('PF_E_PROPOSAL_NOT_FOUND', `Proposal not found: ${proposalId}`);
     if (prop.status !== 'draft') throw makeErr('PF_E_PROPOSAL_RESOLVED', `Proposal ${proposalId} is already ${prop.status}`);
@@ -220,10 +231,16 @@ export function approveDraftProposal(store, proposalId, opts = {}) {
           store.db.prepare('UPDATE workspaces SET config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?').run(canonicalJson(cur), pd, new Date().toISOString(), workspaceId);
         }
       }
+      if (isPlainObj(prop.payload.workflow)) {
+        pendingWorkflow = prop.payload.workflow;
+        fallbackWfId = wsCfgIn?.workflowId ?? null;
+      }
     }
     store.db.prepare("UPDATE draft_proposals SET status = 'approved', scope = ?, resolved_at = ? WHERE proposal_id = ?").run(scope, new Date().toISOString(), proposalId);
     return { proposal: hydrateProposal(normalizeRow(store.db.prepare('SELECT * FROM draft_proposals WHERE proposal_id = ?').get(proposalId))), createdRules, createdAssets };
   });
+  if (pendingWorkflow) persistCustomWorkflow(store.pfHome, pendingWorkflow, fallbackWfId);
+  return res;
 }
 
 export function discardDraftProposal(store, proposalId) {
@@ -400,12 +417,7 @@ export function importWorkspaceConfig(store, rootRealpath, rawCfg, opts = {}) {
     for (const a of assetsIn) createdAssets.push(registerExplicitAsset(store, { ...a, scope: 'workspace', workspaceId }));
   });
   if (customWf && opts.pfHome) {
-    const wfId = String(customWf.id || wsMeta.workflowId || 'imported').replaceAll('..', '').replaceAll('/', '').replaceAll('\\', '');
-    if (wfId) {
-      const wfDir = path.join(opts.pfHome, 'workflows');
-      fs.mkdirSync(wfDir, { recursive: true });
-      fs.writeFileSync(path.join(wfDir, `${wfId}.loop.json`), JSON.stringify({ ...customWf, id: wfId }, null, 2) + '\n', 'utf8');
-    }
+    persistCustomWorkflow(opts.pfHome, customWf, wsMeta.workflowId);
   }
   return { mode: 'applied', workspaceId, createdRules, createdAssets };
 }

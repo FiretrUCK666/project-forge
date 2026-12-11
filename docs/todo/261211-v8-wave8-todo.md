@@ -115,9 +115,9 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
 
 ## Wave 8.4 — Bilingual README Overhaul & Independent Final Review (Phase D)
 
-- [ ] **W8-T12: Rebuild `README.md`, `README.en.md`, `assets/readme/*.svg`, `AGENTS.md`, `docs/TDD.md`, and `docs/prd/` LOC table**
+- [x] **W8-T12: Rebuild `README.md`, `README.en.md`, `assets/readme/*.svg`, `AGENTS.md`, `docs/TDD.md`, and `docs/prd/` LOC table**
   - **Invariants**: Match v7 (`main @ 3fdde91`) card visual style and layout rhythm with v8 verified commands (`pf attach`, `pf init-mcp`, `pf ui`, `pf guard`, `pf export-config`, `pf import-config`), align `docs/prd/261211-v8-deterministic-kernel-prd.md` §4 caps (`workbench <= 4,500L`, `guard+defaults <= 1,000L`), zero hardcoded version numbers in READMEs, synced TOC (`sync-toc`), `0` emoji.
   - **Verify**: Bilingual parity + TOC check + `npm pack --dry-run` `< 1 MB`.
 
-- [ ] **W8-T13: Final Verification, Independent Code Review & Fault-Injection Review**
+- [x] **W8-T13: Final Verification, Independent Code Review & Fault-Injection Review**
   - **Verify**: `node eval/audit-v8.mjs` (`0` violations), full `eval/{formal,redteam,e2e-repos,ablation}/*.test.mjs`, `npm pack --dry-run`, live browser screenshot check, independent dual-gate review + fault injection. Stop and ask user before pushing branch or merging to `main`.

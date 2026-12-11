@@ -50,11 +50,24 @@ function normalizeRel(targetPath, rootDir) {
   return rel;
 }
 
+function checkProtectedToken(raw, pfNorm) {
+  const norm = path.posix.normalize(toPosix(raw)).toLowerCase();
+  if (pfNorm && norm.includes(pfNorm)) return 'pf_home';
+  for (const seg of PROTECTED_SEGS) if (norm.includes(seg)) return seg;
+  return null;
+}
+
 function targetsProtected(value, pfHome) {
   if (!value) return null;
-  const text = toPosix(value).toLowerCase();
-  if (pfHome && text.includes(toPosix(path.resolve(pfHome)).toLowerCase())) return 'pf_home';
-  for (const seg of PROTECTED_SEGS) if (text.includes(seg)) return seg;
+  const pfNorm = pfHome ? toPosix(path.resolve(pfHome)).toLowerCase() : null;
+  const whole = checkProtectedToken(value, pfNorm);
+  if (whole) return whole;
+  for (const tok of String(value).split(' ')) {
+    const clean = tok.trim().replaceAll('"', '').replaceAll("'", '');
+    if (!clean) continue;
+    const hit = checkProtectedToken(clean, pfNorm);
+    if (hit) return hit;
+  }
   return null;
 }
 

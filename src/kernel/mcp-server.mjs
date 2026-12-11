@@ -564,7 +564,8 @@ export function createMcpHandler(ctx) {
       const rel = String(r.requirement).replaceAll('\\', '/').trim();
       if (!rel || seenDocPaths.has(rel)) continue;
       const abs = path.resolve(wsRoot, rel);
-      if (abs.startsWith(wsRoot) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      const wsRootNorm = wsRoot.endsWith(path.sep) ? wsRoot.slice(0, -1) : wsRoot;
+      if ((abs === wsRootNorm || abs.startsWith(wsRootNorm + path.sep)) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
         seenDocPaths.add(rel);
         rawPushedDocs.push({ docPath: rel, label: r.title || rel, content: fs.readFileSync(abs, 'utf8') });
       }

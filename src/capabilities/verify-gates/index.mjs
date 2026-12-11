@@ -467,7 +467,22 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
       }
       let cmdSpec = null;
       if (typeof rawCmd === 'string' && rawCmd.trim()) {
-        const parts = rawCmd.trim().split(' ').filter(Boolean);
+        const parts = [];
+        let cur = '';
+        let quote = null;
+        for (const ch of rawCmd.trim()) {
+          if (quote) {
+            if (ch === quote) quote = null;
+            else cur += ch;
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          } else if (ch === ' ' || ch === '\t') {
+            if (cur) { parts.push(cur); cur = ''; }
+          } else {
+            cur += ch;
+          }
+        }
+        if (cur) parts.push(cur);
         cmdSpec = { command: parts[0], args: parts.slice(1) };
       } else if (Array.isArray(rawCmd)) {
         cmdSpec = { command: rawCmd[0], args: rawCmd.slice(1) };

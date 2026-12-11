@@ -300,6 +300,11 @@ describe('Wave 8.1a Real-Repo Loop Closure & Guard', () => {
         tool_input: { patchText: '*** Begin Patch\n*** Update File: .git/config\n*** End Patch' },
       });
       assert.equal(patchProt.status, 2);
+      const traversalProt = runGuardCli(pfHome, 'pre-tool', {
+        cwd: repoDir, session_id: 's3', tool_name: 'shell',
+        tool_input: { command: 'cat .git/refs/../config' },
+      });
+      assert.equal(traversalProt.status, 2);
       const patchOut = runGuardCli(pfHome, 'pre-tool', {
         cwd: repoDir, session_id: 's3', tool_name: 'apply_patch',
         tool_input: { patchText: '*** Begin Patch\n*** Update File: src/other.js\n*** End Patch' },

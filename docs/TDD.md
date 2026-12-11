@@ -10,7 +10,7 @@
 | Platforms | Linux, macOS, Windows (3-OS CI matrix) |
 | Core Package Whitelist | `bin/` and `src/` (`npm pack` tarball `< 1 MB`) |
 | State Isolation | All runtime state lives in Plane 1 (`~/.project-forge/`, overridable via `PF_HOME`); Plane 2 target repositories receive `0` engine files and `0` `.git/config` mutations |
-| Static Gates | `0` npm deps, `0` RegExp constructors/literals in `src/**/*.mjs`, `kernel -> upper = 0`, `SCC = 0`, `0` emoji, total core LOC `<= 17,000L` |
+| Static Gates | `0` npm deps, `0` RegExp constructors/literals in `src/**/*.{mjs,js}`, `kernel -> upper = 0`, `SCC = 0`, `0` emoji, total core LOC `<= 17,000L` |
 
 ---
 
@@ -23,9 +23,9 @@ Plane 1: Local Control Plane (~/.project-forge/ via PF_HOME)
         | OS Native IPC (Pipe / <104B Unix Socket)     | HTTP/SSE (127.0.0.1 + ::1)
         |                                              |
   [pf mcp shim (stdio)]                         [pf ui Workbench (Web/PWA)]
-   5 byte-frozen MCP tools                       #token= bootstrap + optional HW auth
+   5 byte-frozen MCP tools                       #run / #builder / #templates + HW auth
         |
-  Host Adapters (OpenCode / Claude / Codex / Cursor, <10ms Workspace Gate)
+  Host-Agnostic Guard CLI (pf guard --event pre-tool|post-tool|stop, <10ms Workspace Gate)
 
 Plane 2: Target Repositories (Zero Engine Pollution)
   Read-only workspace mapping via realpath(gitCommonDir) / realpath(rootDir)
@@ -36,11 +36,11 @@ Plane 2: Target Repositories (Zero Engine Pollution)
 
 | Layer | Path | LOC Cap | Import Boundary |
 | --- | --- | ---: | --- |
-| CLI & Entry | `bin/pf.mjs`, `src/cli/` | `<= 800L` | Lazy `import()` routing to kernel, capabilities, adapters, workbench |
-| Kernel | `src/kernel/` | `<= 5,500L` | `node:*` and intra-kernel only; strictly forbidden from importing `capabilities/`, `cli/`, `workbench/`, `adapters/` |
-| Capabilities | `src/capabilities/` | `<= 6,600L` | Implements capability contracts (`git-sandbox/`, `verify-gates/`, `forge-core/`) registered into kernel at broker startup |
-| Workbench | `src/workbench/` | `<= 2,500L` | Local HTTP/SSE server, optional hardware auth, zero-build `ui/` assets |
-| Adapters & Defaults | `src/adapters/`, `src/defaults/` | `<= 1,600L` | Host hooks/plugins + factory JSON workflow graphs |
+| CLI & Entry | `bin/pf.mjs`, `src/cli/` | `<= 800L` | Lazy `import()` routing to kernel, capabilities, guard, workbench |
+| Kernel | `src/kernel/` | `<= 5,500L` | `node:*` and intra-kernel only (`workflows.mjs` single source); forbidden from importing `capabilities/`, `cli/`, `workbench/`, `guard/` |
+| Capabilities | `src/capabilities/` | `<= 6,500L` | Implements capability contracts (`git-sandbox/`, `verify-gates/`, `forge-core/`) registered into kernel at broker startup |
+| Workbench | `src/workbench/` | `<= 4,500L` | Local HTTP/SSE server (`api-studio.mjs`), optional hardware auth, Broker DI mount, zero-build 3-workspace `ui/` assets |
+| Guard & Defaults | `src/guard/`, `src/defaults/` | `<= 1,000L` | Host-neutral pre/post/stop guard (`pf-guard.mjs`, `shared-gate.mjs`, `apply_patch` target scan) + factory JSON workflow graphs |
 | **Core Total** | `bin/` + `src/` | **`<= 17,000L`** | Enforced by `eval/audit-v8.mjs` (`SCC = 0`) |
 
 Optional capability packs (such as `packages/pf-pack-static-audit/`) live outside `bin/` and `src/` and are installed into `~/.project-forge/packs/`.
@@ -62,12 +62,12 @@ Each fact `epoch` cryptographically binds `lane` (`draft | integrate`), `isolati
 
 ### Axiom 2: `StepGraph` & `CapabilityLease`
 
-Workflows (`src/defaults/*.json`) are pure JSON DAGs with pure JSON condition ASTs (zero regex):
+Workflows (`src/defaults/*.json`, loaded via single source `src/kernel/workflows.mjs`) are pure JSON DAGs with pure JSON condition ASTs (zero regex) and abstract check slots (`slot:test`, `slot:lint`, `slot:*`):
 
-- `nodes` are keyed `id`-maps (`Record<string, NodeSpec | null>`), enabling lossless RFC 7396 JSON Merge Patch composition between factory defaults and user `overrides/*.patch.json`.
-- Composite subgraphs roll up child facts into parent epochs via deterministic Merkle digests.
-- Active frontier nodes project a `CapabilityLease` enforced both at MCP call-time (`pf_run`) and by host adapters (for example, `integrate` `role='coordinator'` enforces `writableGlobs: []`).
-- Execution tracks `stepKey` idempotency, `filesRead`, `filesModified`, `deadEnds[]`, loop detection, and stagnation breakers (allowing a single explicit `--hypothesis` reset).
+- `nodes` are keyed `id`-maps (`Record<string, NodeSpec | null>`), enabling lossless cumulative RFC 7396 JSON Merge Patch composition between factory defaults and user `overrides/*.patch.json`.
+- Real loop closure: `pf.workspace.edit` recomputes live `scopeDigests`, `pf.verify.run` executes repo-bound slot commands directly (`execFile`, Windows `.cmd` safe), and verification failures trigger append-only `rejectTo` epoch rewinds (`rewind_epoch`, `fact_epoch_floors_json`).
+- Active frontier nodes project a `CapabilityLease` enforced both at MCP call-time (`pf_run`) and by `pf guard` hooks (`integrate` `role='coordinator'` enforces `writableGlobs: []`).
+- Execution tracks `stepKey` idempotency, `filesRead` (including inline `pushedDocs` auto-receipt & `post-tool` host read heartbeat), `filesModified`, `deadEnds[]`, `abort_run`, loop detection, and stagnation breakers (`PF_E_HYPOTHESIS_REQUIRED` -> single explicit hypothesis reset).
 
 ### Axiom 3: `Policy & Authority`
 
@@ -75,7 +75,7 @@ Four meta-invariants govern every state transition:
 
 1. `dominator`: binds required gates to trusted `capabilityId + verifierDigest` and protects referenced `factType` namespaces.
 2. `separation-of-duties`: prevents the same actor/role from both authoring and approving protected transitions.
-3. `monotonic-ai-only`: restricts AI `pf_propose` actions to four typed operations (`insert_before`, `escalate_risk`, `split_run`, `waiver`) and never weakens human-configured gates or locks out human operators.
+3. `monotonic-ai-only`: restricts AI `pf_propose` actions to six typed operations (`insert_before`, `escalate_risk`, `split_run`, `waiver`, `abort_run`, `propose_registration`) and never weakens human-configured gates or locks out human operators.
 4. `base-ref-pinning`: prevents stale or rebased base commits from reusing prior verification receipts.
 
 Human approvals issue 32-byte random opaque authority tokens stored as SHA-256 hashes in the `authorities` table with O(1) revocation and atomic single-use `nonce` consumption.
@@ -97,7 +97,7 @@ To preserve LLM KV prefix caches across hosts, tool definitions are deeply froze
 | `pf_orient` | Fetch run ticket, active step guide, `CapabilityLease`, valid/missing facts, loop warnings | Hard `<= 8 KB` response cap; external `SKILL.md > 3 KB` triggers Inline-or-Spill (`<= 2 KB` preview + `artifactRef`) |
 | `pf_run` | Execute registered capability under call-time `CapabilityLease` | Produces epoch-bound `Fact`; verifies exit codes directly |
 | `pf_plan` | Read-only backward search from target node | Computes shortest compliant fact path and active blockers |
-| `pf_propose` | Submit typed workflow proposal | Restricted to `insert_before`, `escalate_risk`, `split_run`, `waiver` |
+| `pf_propose` | Submit typed workflow proposal | Restricted to `insert_before`, `escalate_risk`, `split_run`, `waiver`, `abort_run`, `propose_registration` |
 | `pf_artifact` | Page content-addressed blobs | Lossless chunked retrieval for spilled skill docs, diffs, and logs |
 
 Wire-level dual-channel rule: all successful responses mirror payload in both `content` (text JSON) and `structuredContent`; all error responses (`isError: true`) omit `structuredContent`.
@@ -124,10 +124,14 @@ Wire-level dual-channel rule: all successful responses mirror payload in both `c
 
 ## 6. Calm Web/PWA Workbench & Hardware Auth
 
-`pf ui` launches a local dual-stack (`127.0.0.1` + `::1`) HTTP + SSE server on a deterministic per-user port (`4810..5809`), with zero build step (`index.html`, `app.js`, `style.css`, `manifest.json`):
+`pf ui` (also hostable directly by `pf broker` via DI `workbenchHost`) launches a local dual-stack (`127.0.0.1` + `::1`) HTTP + SSE server on a deterministic per-user port (`4810..5809`), with zero build step across three workspaces (`#run`, `#builder`, `#templates`):
 
 - **Session Security**: Zero cookies; strict `Host`/`Origin` validation; one-time `#token=` URL fragment bootstrap immediately erased from browser history and exchanged for an in-memory `Authorization: Bearer` session token; strict CSP headers (`frame-ancestors 'none'`).
-- **Safe Mutations**: Template/workflow graph deletion enforces `409 Conflict` when referenced by active runs or graphs. Optional external visualization/report views mount through a generic sandboxed `<iframe sandbox="allow-scripts">` slot (`slots.workbenchTab`) fed via authenticated `/api/blobs/:sha256` fetch (`srcdoc` / short-lived `URL.createObjectURL`).
+- **Workbench Workspaces**:
+  - `#run`: live epoch projections, causal graph, one-click interrupt approve/deny, `abort_run`, and read-only detail drawer.
+  - `#builder`: 4-block pipeline composer (`Action`, `Check`, `Approval`, `Branch / Rewind`), 7-rule policy editor, and shadow dry-run.
+  - `#templates`: cross-project workflow library (`/api/templates*`), `slot:*` check slot bindings (`/api/workspaces/:id/config`), and portable config export/import.
+- **Safe Mutations & Proposal Auth**: Template/workflow graph deletion enforces `409 Conflict` when referenced by active runs or graphs. Approving sensitive `asset` / `team_config` proposals requires `verifyHumanAuthProof` (`/api/auth/status`, `/api/auth/unlock` with exchange `unlockCode`, or hardware FIDO2/WebAuthn).
 - **Three-Tier Approval Ladder**:
   1. Optional local hardware authentication (`src/workbench/auth-hardware.mjs`): zero-CBOR WebAuthn Level 2 SPKI DER (`ES256 -7`, `RS256 -257`) or OpenSSH FIDO2 detached signature verification via `ssh-keygen -Y verify` (argv-only, zero shell).
   2. Independent terminal confirmation (`pf approve <shortCode>`) displaying kernel-verified `MACHINE TRUTH` separated from untrusted `AI CLAIM`.
@@ -147,10 +151,11 @@ Wire-level dual-channel rule: all successful responses mirror payload in both `c
 
 ## 8. Three-Layer Evaluation & CI Verification
 
-1. **Static Architecture Audit (`eval/audit-v8.mjs`)**: Verifies `0` npm deps, `0` kernel boundary violations, `SCC = 0`, `0` emoji, `0` regex in `src/**/*.mjs`, and per-layer + `<= 17,000L` LOC budgets.
+1. **Static Architecture Audit (`eval/audit-v8.mjs`)**: Verifies `0` npm deps, `0` kernel boundary violations, `SCC = 0`, `0` emoji, `0` regex in `src/**/*.{mjs,js}`, and per-layer + `<= 17,000L` LOC budgets.
 2. **Formal, Red-Team & E2E Test Suites (`node --test`)**:
    - `eval/formal/`: Deterministic seeded property tests (lattice monotonicity, dual-lane `stepKey` isolation, RFC 7396 merge patch & prototype-pollution resistance, lease deadlock freedom, dominator monotonicity, hash-chain integrity).
    - `eval/redteam/`: 18+ automated attack and stability regressions (concurrent cold start, zero-zombie kill, Inline-or-Spill, BiDi/Trojan Source, verifier tampering, hook bypass, sandbox escape).
    - `eval/e2e-repos/`: Real sandbox repository flows (empty repo init, `draft` + `--adopt-dirty`, dirty brownfield `in-place-audited`, multi-repo + global `SKILL.md` + `mcp-subbackend` + SQLite `local-driver`, Workbench + hardware auth + `pf approve`).
    - `eval/ablation/`: Pack integration & deterministic `oracle.mjs` ablation harness (`synthetic-30` and `enterprise-15` suites).
+   - `eval/live-opencode/`: Zero-pollution live OpenCode v2 real-repo honeypot & stress harness (`opencode/muse-ember-1.1-free#max` across shallow-cloned OSS repos; report at `docs/v8-research/eval-reports/wave8-live-opencode-report.md`).
 3. **Package Integrity (`npm pack --dry-run`)**: Verifies whitelist (`bin/` + `src/` + package metadata) and tarball size `< 1 MB` across Ubuntu, macOS, and Windows on Node 24.

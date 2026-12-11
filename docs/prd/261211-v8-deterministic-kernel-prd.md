@@ -76,10 +76,10 @@ archive_policy: manual
 | --- | ---: | ---: | --- |
 | `src/kernel/` | `~4,200–4,800L` | **`<= 5,500L`** | 仅含 4 公理核心 7 文件；严禁导入 `src/capabilities/`、`src/cli/`、`src/workbench/` |
 | `bin/pf.mjs` + `src/cli/` | `~650–780L` | **`<= 800L`** | 唯一 CLI 入口 + 人类运维命令与成熟度探测 |
-| `src/capabilities/` | `~6,200L` | **`<= 6,600L`** | `git-sandbox`（~2,800L）+ `verify-gates`（~2,550L，含受控 `mcp-subbackend`）+ `forge-core`（~850L，6 方法 `ForgeDriver`） |
-| `src/workbench/` | `~2,350L` | **`<= 2,500L`** | `server.mjs`（~600L）+ `auth-hardware.mjs`（~250L）+ 零构建 `ui/` 3 静态文件与 PWA `manifest.json`（~1,500L） |
-| `src/adapters/` + `src/defaults/` | `~1,250L` | **`<= 1,600L`** | 四宿主适配器（~850L，含 `<10ms` Workspace Gate）+ 只读出厂 JSON 模板与短指导（~400L） |
-| **核心总计** | **`~14,500–16,200L`** | **`<= 17,000L`** | 精确等于各层上限之和（`5,500 + 800 + 6,600 + 2,500 + 1,600 = 17,000L`） |
+| `src/capabilities/` | `~6,200L` | **`<= 6,500L`** | `git-sandbox`（~2,200L）+ `verify-gates`（~3,000L，含受控 `mcp-subbackend`）+ `forge-core`（~1,000L，6 方法 `ForgeDriver`） |
+| `src/workbench/` | `~3,400L` | **`<= 4,500L`** | `server.mjs` + `api-studio.mjs` + `auth-hardware.mjs` + 零构建三工作区 `ui/`（`#run`/`#builder`/`#templates`）与 PWA |
+| `src/guard/` + `src/defaults/` | `~740L` | **`<= 1,000L`** | 宿主中立 `pf-guard.mjs` / `shared-gate.mjs`（含 `<10ms` Workspace Gate 与 `apply_patch` 路径解析）+ 只读出厂 JSON 模板 |
+| **核心总计** | **`~16,500L`** | **`<= 17,000L`** | 与 `eval/audit-v8.mjs` 硬门禁对齐（`5,500 + 800 + 6,500 + 4,500 + 1,000 = 18,300` 各层天花板之和受全局总上限 `<= 17,000L` 约束） |
 
 外置可选包（如 `packages/pf-pack-static-audit/`）通过 `pf pack install` 安装至 `~/.project-forge/packs/`，不计入核心发行包。
 
@@ -132,7 +132,7 @@ archive_policy: manual
 
 | 编号 | 验收维度 | 量化硬指标与验证方式 |
 | --- | --- | --- |
-| **C1** | 体量、零依赖与零正则 | `src/kernel <= 5,500L`、`bin/+src/cli <= 800L`、`src/capabilities <= 6,600L`、`src/workbench <= 2,500L`、`src/adapters+defaults <= 1,600L`、核心总计 `<= 17,000L`；`npm pack` 仅含 `bin/`+`src/` 且 `< 1MB`；0 第三方依赖；`kernel -> capabilities = 0`；0 emoji；内核/解析器/扫描器 0 正则表达式。 |
+| **C1** | 体量、零依赖与零正则 | `src/kernel <= 5,500L`、`bin/+src/cli <= 800L`、`src/capabilities <= 6,500L`、`src/workbench <= 4,500L`、`src/guard+defaults <= 1,000L`、核心总计 `<= 17,000L`；`npm pack` 仅含 `bin/`+`src/` 且 `< 1MB`；0 第三方依赖；`kernel -> upper = 0`；0 emoji；内核/解析器/扫描器 0 正则表达式。 |
 | **C2** | 业务仓零污染 | 在全部 5 类真实沙盒仓执行 `pf attach` -> 业务流 -> `pf detach` 后，目标仓 `git status --porcelain` 与 `.git/config` 与执行前字节级 100% 一致。 |
 | **C3** | 单实例零僵尸经纪人与 SQLite 契约 | 并发冷启 `pf mcp` 10+ 实例无 `0xC0000005` 崩溃，唯一经纪人 `timeout: 250` 先于 `WAL`，`startup.lock` 仅在 `server.listen()` 回调内删除；强杀父进程后 5 秒内 Windows/macOS/Linux 零僵尸 Node 残留；POSIX socket 路径超 104B 自动回落 `/tmp`。 |
 | **C4** | 前缀缓存稳定与四宿主 MCP 线级合规 | 5 工具 Schema 字节级冻结（全程 0 次 `tools/list_changed`）；成功返回 100% 双通道镜像 `content`+`structuredContent`；`isError: true` 100% 省略 `structuredContent`；`server.instructions < 1,500` 字符；`pf_orient <= 8KB`；外部 `SKILL.md` 超 3KB 自动触发 Inline-or-Spill 截断 `<= 2KB` + `artifactRef`。 |

@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-labelledby="svg-title svg-desc">
+  <title id="svg-title">project-forge 双平面架构与单向依赖边界</title>
+  <desc id="svg-desc">严格单向分层：cli、capabilities、workbench、guard 通过依赖注入接入 kernel（kernel 向上导入为 0），状态全部落在仓外 PF_HOME。</desc>
+  <defs>
+    <pattern id="paper-speck" width="160" height="160" patternUnits="userSpaceOnUse">
+      <circle cx="24" cy="28" r="1.1" fill="#8C8270" fill-opacity="0.20"/>
+      <circle cx="96" cy="64" r="1.2" fill="#6F6758" fill-opacity="0.18"/>
+      <circle cx="140" cy="120" r="1.0" fill="#B5482A" fill-opacity="0.14"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="520" fill="#F5F1E8"/>
+  <rect width="1200" height="520" fill="url(#paper-speck)"/>
+
+  <text x="56" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="28" font-weight="800" fill="#1B1E38">双平面架构与依赖反转（kernel -&gt; upper = 0 · SCC = 0）</text>
+  <text x="56" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="500" fill="#4B526E">上层通过 CapabilityRegistry 与 Broker DI 回调接入内核；内核不依赖任何能力包、工作台或宿主插件</text>
+
+  <!-- Kernel Spine -->
+  <rect x="56" y="114" width="1088" height="156" rx="10" fill="#1B1E38"/>
+  <text x="84" y="146" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#DDA027">CORE KERNEL (src/kernel/ &lt;= 5,500L) — 0 upper imports, 0 RegExp, 0 npm deps</text>
+
+  <g transform="translate(84, 166)" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="136" height="82" rx="6" fill="#252A4A" stroke="#4E7496" stroke-width="1.5"/>
+    <text x="14" y="28" fill="#FFFFFF">store.mjs</text>
+    <text x="14" y="50" font-size="11" fill="#CBD5E1">SQLite WAL</text>
+    <text x="14" y="68" font-size="11" fill="#CBD5E1">Hash Chain</text>
+
+    <rect x="148" y="0" width="136" height="82" rx="6" fill="#252A4A" stroke="#1F6F5B" stroke-width="1.5"/>
+    <text x="162" y="28" fill="#FFFFFF">facts.mjs</text>
+    <text x="162" y="50" font-size="11" fill="#CBD5E1">4-State Lattice</text>
+    <text x="162" y="68" font-size="11" fill="#CBD5E1">Epoch Digest</text>
+
+    <rect x="296" y="0" width="144" height="82" rx="6" fill="#252A4A" stroke="#D96B27" stroke-width="1.5"/>
+    <text x="310" y="28" fill="#FFFFFF">graph.mjs</text>
+    <text x="310" y="50" font-size="11" fill="#CBD5E1">workflows.mjs</text>
+    <text x="310" y="68" font-size="11" fill="#CBD5E1">rejectTo &amp; Lease</text>
+
+    <rect x="452" y="0" width="136" height="82" rx="6" fill="#252A4A" stroke="#4E7496" stroke-width="1.5"/>
+    <text x="466" y="28" fill="#FFFFFF">rules.mjs</text>
+    <text x="466" y="50" font-size="11" fill="#CBD5E1">7 Primitives</text>
+    <text x="466" y="68" font-size="11" fill="#CBD5E1">Dry-Run Trace</text>
+
+    <rect x="600" y="0" width="136" height="82" rx="6" fill="#252A4A" stroke="#1F6F5B" stroke-width="1.5"/>
+    <text x="614" y="28" fill="#FFFFFF">policy.mjs</text>
+    <text x="614" y="50" font-size="11" fill="#CBD5E1">Stagnation Brake</text>
+    <text x="614" y="68" font-size="11" fill="#CBD5E1">Waiver &amp; Abort</text>
+
+    <rect x="748" y="0" width="136" height="82" rx="6" fill="#252A4A" stroke="#D96B27" stroke-width="1.5"/>
+    <text x="762" y="28" fill="#FFFFFF">broker.mjs</text>
+    <text x="762" y="50" font-size="11" fill="#CBD5E1">Named Pipe/Sock</text>
+    <text x="762" y="68" font-size="11" fill="#CBD5E1">UI DI + Guard RPC</text>
+
+    <rect x="896" y="0" width="136" height="82" rx="6" fill="#252A4A" stroke="#DDA027" stroke-width="1.5"/>
+    <text x="910" y="28" fill="#FFFFFF">mcp-server.mjs</text>
+    <text x="910" y="50" font-size="11" fill="#CBD5E1">5 Frozen Tools</text>
+    <text x="910" y="68" font-size="11" fill="#CBD5E1">Inline-or-Spill</text>
+  </g>
+
+  <!-- Upper Layers (4 columns) -->
+  <g transform="translate(56, 304)">
+    <rect x="0" y="0" width="256" height="172" rx="8" fill="#FFFFFF" stroke="#4E7496" stroke-width="2"/>
+    <rect x="0" y="0" width="256" height="36" rx="8" fill="#4E7496"/>
+    <text x="16" y="24" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">CLI (bin + src/cli)</text>
+    <text x="16" y="64" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">attach / detach / doctor</text>
+    <text x="16" y="88" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">import-config / export</text>
+    <text x="16" y="112" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">promote / approve / ui</text>
+    <text x="16" y="148" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#4E7496">Cap: &lt;= 800L</text>
+
+    <rect x="278" y="0" width="256" height="172" rx="8" fill="#FFFFFF" stroke="#1F6F5B" stroke-width="2"/>
+    <rect x="278" y="0" width="256" height="36" rx="8" fill="#1F6F5B"/>
+    <text x="294" y="24" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">CAPABILITIES</text>
+    <text x="294" y="64" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">git-sandbox (worktree)</text>
+    <text x="294" y="88" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">verify-gates (proof/scan)</text>
+    <text x="294" y="112" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">forge-core (gh/glab/local)</text>
+    <text x="294" y="148" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#1F6F5B">Cap: &lt;= 6,500L</text>
+
+    <rect x="556" y="0" width="256" height="172" rx="8" fill="#FFFFFF" stroke="#D96B27" stroke-width="2"/>
+    <rect x="556" y="0" width="256" height="36" rx="8" fill="#D96B27"/>
+    <text x="572" y="24" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">WORKBENCH (pf ui)</text>
+    <text x="572" y="64" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">server.mjs + api-studio</text>
+    <text x="572" y="88" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">auth-hardware (WebAuthn)</text>
+    <text x="572" y="112" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">#run / #builder / #templates</text>
+    <text x="572" y="148" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#D96B27">Cap: &lt;= 4,500L</text>
+
+    <rect x="834" y="0" width="254" height="172" rx="8" fill="#FFFFFF" stroke="#526075" stroke-width="2"/>
+    <rect x="834" y="0" width="254" height="36" rx="8" fill="#526075"/>
+    <text x="850" y="24" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">GUARD + DEFAULTS</text>
+    <text x="850" y="64" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">&lt;10ms fastWorkspaceGate</text>
+    <text x="850" y="88" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">apply_patch + shell bypass</text>
+    <text x="850" y="112" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#1B1E38">draft / integrate JSON</text>
+    <text x="850" y="148" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#526075">Cap: &lt;= 1,000L</text>
+  </g>
+
+  <!-- Upward Arrows -->
+  <line x1="184" y1="304" x2="184" y2="274" stroke="#4E7496" stroke-width="2.5"/>
+  <polygon points="184,268 178,278 190,278" fill="#4E7496"/>
+  <line x1="462" y1="304" x2="462" y2="274" stroke="#1F6F5B" stroke-width="2.5"/>
+  <polygon points="462,268 456,278 468,278" fill="#1F6F5B"/>
+  <line x1="740" y1="304" x2="740" y2="274" stroke="#D96B27" stroke-width="2.5"/>
+  <polygon points="740,268 734,278 746,278" fill="#D96B27"/>
+  <line x1="1016" y1="304" x2="1016" y2="274" stroke="#526075" stroke-width="2.5"/>
+  <polygon points="1016,268 1010,278 1022,278" fill="#526075"/>
+</svg>

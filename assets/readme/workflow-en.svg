@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="svg-title svg-desc">
+  <title id="svg-title">project-forge Deterministic Loop Closure and Escape Hatch</title>
+  <desc id="svg-desc">Four-stage execution flow: pf attach with slot bindings, pf_orient capability lease, pf_run edit-verify-rewind loop, and human escape hatch plus template reuse.</desc>
+  <defs>
+    <pattern id="paper-speck" width="160" height="160" patternUnits="userSpaceOnUse">
+      <circle cx="24" cy="28" r="1.1" fill="#8C8270" fill-opacity="0.20"/>
+      <circle cx="96" cy="64" r="1.2" fill="#6F6758" fill-opacity="0.18"/>
+      <circle cx="140" cy="120" r="1.0" fill="#B5482A" fill-opacity="0.14"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="440" fill="#F5F1E8"/>
+  <rect width="1200" height="440" fill="url(#paper-speck)"/>
+
+  <text x="56" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="28" font-weight="800" fill="#1B1E38">Deterministic Loop Closure, Failure Rewind, and Human Escape Hatch</text>
+  <text x="56" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="500" fill="#4B526E">Compose 4-block pipelines with slot:* check bindings once, bind per repo via pf attach, and brake on stagnation</text>
+
+  <g transform="translate(56, 118)">
+    <rect x="0" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#4E7496" stroke-width="2"/>
+    <rect x="0" y="0" width="248" height="40" rx="8" fill="#4E7496"/>
+    <text x="16" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">01 // ATTACH &amp; TEMPLATE</text>
+    <text x="16" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf attach --workflow --verify</text>
+    <text x="16" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">Inspects manifests read-only and</text>
+    <text x="16" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">binds abstract slot:test / lint</text>
+    <text x="16" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">checks to each repo's command.</text>
+    <text x="16" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#4E7496">0 target repo files written</text>
+
+    <rect x="280" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#1F6F5B" stroke-width="2"/>
+    <rect x="280" y="0" width="248" height="40" rx="8" fill="#1F6F5B"/>
+    <text x="296" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">02 // ORIENT &amp; LEASE</text>
+    <text x="296" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf_orient (Static MCP)</text>
+    <text x="296" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">Issues epoch CapabilityLease and</text>
+    <text x="296" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">delivers required docs via inline</text>
+    <text x="296" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">pushedDocs or spilled artifactRef.</text>
+    <text x="296" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#1F6F5B">pf guard pre/post/stop active</text>
+
+    <rect x="560" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#D96B27" stroke-width="2"/>
+    <rect x="560" y="0" width="248" height="40" rx="8" fill="#D96B27"/>
+    <text x="576" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#FFFFFF">03 // VERIFY &amp; REWIND</text>
+    <text x="576" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf_run (Edit -&gt; Check -&gt; Land)</text>
+    <text x="576" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">Edits invalidate scopeDigests;</text>
+    <text x="576" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">test failures trigger rejectTo</text>
+    <text x="576" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">rewind and stagnation hypothesis.</text>
+    <text x="576" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#D96B27">PF_E_HYPOTHESIS_REQUIRED</text>
+
+    <rect x="840" y="0" width="248" height="206" rx="8" fill="#FFFFFF" stroke="#1B1E38" stroke-width="2"/>
+    <rect x="840" y="0" width="248" height="40" rx="8" fill="#1B1E38"/>
+    <text x="856" y="26" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#DDA027">04 // ESCAPE &amp; REUSE</text>
+    <text x="856" y="68" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#1B1E38">pf_propose + pf approve</text>
+    <text x="856" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">Propose scoped waiver / split /</text>
+    <text x="856" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">escalate; consume single-use</text>
+    <text x="856" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#334155">nonce after human unlock; export.</text>
+    <text x="856" y="180" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#1B1E38">WebAuthn / Unlock Code / CLI</text>
+  </g>
+
+  <line x1="304" y1="220" x2="332" y2="220" stroke="#1B1E38" stroke-width="2.5"/>
+  <polygon points="336,220 326,214 326,226" fill="#1B1E38"/>
+  <line x1="584" y1="220" x2="612" y2="220" stroke="#1B1E38" stroke-width="2.5"/>
+  <polygon points="616,220 606,214 606,226" fill="#1B1E38"/>
+  <line x1="864" y1="220" x2="892" y2="220" stroke="#1B1E38" stroke-width="2.5"/>
+  <polygon points="896,220 886,214 886,226" fill="#1B1E38"/>
+
+  <rect x="56" y="352" width="1088" height="56" rx="8" fill="#1B1E38"/>
+  <text x="80" y="386" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#F5F1E8">
+    Rewind Loop: verify_code failed -&gt; rewindEpoch +1 -&gt; invalidate pf.impl.edited -&gt; return to edit_impl | maxRetries -&gt; awaiting_human
+  </text>
+</svg>

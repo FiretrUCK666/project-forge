@@ -5,7 +5,7 @@ import { appendRunEvent, canonicalJson, normalizeRow, withImmediateTx } from './
 import { emitFact, isFactSatisfyingInvariant, listRunFacts, readBlobSlice } from './facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease } from './graph.mjs';
 import { validateProposal } from './policy.mjs';
-import { createDraftProposal, evaluateRules } from './rules.mjs';
+import { createDraftProposal, evaluateRules, PROPOSAL_ACTIONS } from './rules.mjs';
 import {
   collectRequiredReadDocs,
   collectRequiredSkills,
@@ -106,7 +106,7 @@ export const STATIC_TOOLS = deepFreeze([
       type: 'object',
       properties: {
         runId: { type: 'string' },
-        action: { type: 'string', enum: ['insert_before', 'escalate_risk', 'split_run', 'waiver', 'propose_registration', 'abort_run'] },
+        action: { type: 'string', enum: [...PROPOSAL_ACTIONS] },
         targetNodeId: { type: 'string' },
         nodeId: { type: 'string' },
         capabilityId: { type: 'string' },

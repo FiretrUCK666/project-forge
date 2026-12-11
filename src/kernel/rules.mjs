@@ -15,6 +15,7 @@ export const RULE_OUTCOMES = Object.freeze(['deny', 'warn', 'require_approval'])
 export const RULE_SCOPES = Object.freeze(['global', 'workspace', 'run']);
 export const ASSET_KINDS = Object.freeze(['skill', 'mcp', 'script', 'doc']);
 export const PROPOSAL_KINDS = Object.freeze(['rule', 'asset', 'team_config']);
+export const PROPOSAL_ACTIONS = Object.freeze(['insert_before', 'escalate_risk', 'split_run', 'waiver', 'propose_registration', 'abort_run']);
 
 const KIND_SET = new Set(RULE_KINDS);
 const OUTCOME_SET = new Set(RULE_OUTCOMES);

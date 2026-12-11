@@ -46,13 +46,13 @@
 
 ## 核心机制
 
-- **静态 5 工具 MCP 与 KV 前缀缓存保护**：暴露 `pf_orient`、`pf_plan`、`pf_run`、`pf_artifact` 与 `pf_propose`，工具 Schema 启动即冻结，会话全程零 `tools/list_changed`，并对超预算文档自动触发 Inline-or-Spill。
+- **静态 5 工具 MCP 与 KV 前缀缓存保护**：暴露 `pf_orient`、`pf_plan`、`pf_run`、`pf_artifact` 与 `pf_propose`，工具 Schema 启动即冻结，会话全程零 `tools/list_changed`；`pf_orient` 支持 `workflowId`、`lane`、`forceNewRun`、`activeSkills` 与 `targetPaths`，并按分层顺序（`explicit_assets` -> `PF_HOME/skills` -> `.agents/skills`）统一投递跨宿主技能与文档（`<= 3 KB` 内联直达并签发 `doc.read`/`skill.loaded`，超限自动触发 Inline-or-Spill 并在 `pf_artifact` 读取后补签凭证）。
 - **真实闭合的循环与停滞刹车**：
   - `pf.workspace.edit` 写入实时刷新目标文件校验摘要 `scopeDigests` 并精确失效过时验证凭证；
   - `pf.verify.run` 直接按工作流绑定的本地检查命令（通过抽象检查槽位 `slot:*` 解析）执行非 Shell 进程校验；
   - 验证失败自动触发 `rejectTo` 纪元回卷，清除下游已失效节点凭证并退回修改节点；连续同错停滞立即触发 `PF_E_HYPOTHESIS_REQUIRED` 硬刹车，强制提交根因假设后方可执行下一轮。
 - **`pf guard` 物理钩子与零正则护栏**：内置 `<10ms` `fastWorkspaceGate`，在 `pre-tool`、`post-tool` 与 `stop` 三阶段拦截受保护路径（`.git/config`、`.git/hooks/`、`PF_HOME`）、绕过标志（`--no-verify`、`HUSKY=0`、`LEFTHOOK=0`）、多渠道写入工具（含 `apply_patch` `patchText` 路径解析）与 7 类规则（`require_read`、`require_check`、`forbid_target` 等）。
-- **人类逃生舱与单次核销权证**：阻塞或高危动作通过 `pf_propose` 提交 `waiver`、`split_run`、`escalate_risk` 或 `insert_before`；人类在工作台（支持可选 WebAuthn / OpenSSH FIDO2 / 一次解锁码）或终端 `pf approve <短码>` 审批后生成单次可用 `nonce`（`pf.policy.consume_waiver` 原子核销并禁止重放），或通过工作台中止失控运行（`abort_run`）。
+- **人类逃生舱与单次核销权证**：阻塞或高危动作通过 `pf_propose` 提交 `waiver`、`split_run`、`escalate_risk`、`insert_before`、`propose_registration` 或 `abort_run`；人类在工作台（支持可选 WebAuthn / OpenSSH FIDO2 / 一次解锁码）或终端 `pf approve <短码>` 审批后生成单次可用 `nonce`（`pf.policy.consume_waiver` 原子核销并禁止重放），或通过工作台中止失控运行（`abort_run`）。
 
 ## 环境与安装
 
@@ -79,7 +79,7 @@ pf attach /path/to/your-repo --workflow integrate-feature --verify "npm test"
 </p>
 
 1. **挂载与绑槽位（Attach & Slot Bind）**：`pf attach` 只读探测 `package.json` 等清单；工作流节点里引用 `slot:test` 等抽象槽位，切换不同项目时只需改每个仓库的槽位绑定。
-2. **定向与取证（Orient & Docs）**：AI 会话首步调用 `pf_orient` 获取当前活跃节点、可写路径租约 `CapabilityLease` 及必读文档（小文档经 `pushedDocs` 自动内联送达并记入 `doc.read`，大文档走溢写引用并在主机 `read` 后由 `post-tool` 钩子自动记录）。
+2. **定向与取证（Orient & Docs）**：AI 会话首步调用 `pf_orient` 获取当前活跃节点、可写路径租约 `CapabilityLease`、必读文档及绑定技能（小文档/技能经 `pushedDocs`/`pushedSkills` 自动内联送达并记入 `doc.read`/`skill.loaded`，大文件走溢写引用并在调用 `pf_artifact` 或主机 `read` 后自动签发凭证；支持 `--workflow`、`--lane`、`--new-run` 按会话切换流程）。
 3. **修改、校验与失败回卷（Edit -> Verify -> Rewind）**：`pf_run` 仅允许当前激活节点；验证失败通过 `rejectTo` 增加 `rewindEpoch`、使过时事实失效并退回编辑节点，触及重试上限则自动挂起进入 `awaiting_human`。
 4. **逃生舱与跨项目移植（Escape & Export）**：使用 `pf export-config` 导出零敏感信息的团队规则、模板与槽位方案，在新仓库执行 `pf import-config --file config.json --apply` 立即启用相同确定性护栏。
 
@@ -90,8 +90,8 @@ pf attach /path/to/your-repo --workflow integrate-feature --verify "npm test"
 | 视图路由 | 核心职责 | 关键交互与保护 |
 | --- | --- | --- |
 | **`#run`（运行中与拍板）** | 当前运行进度、步进事实链、阻塞诊断与人类逃生舱 | 一键审批/拒绝中断、`abort_run` 中止死循环、独立只读侧滑检查抽屉；敏感提案审批经 WebAuthn 或解锁码复核 |
-| **`#builder`（链路拼接与规则）** | 4 种确定性积木（动作 / 检查 / 审批 / 跳转与回卷）可视拼接、7 类白话规则配置与影子试跑（Dry-Run） | RFC 7396 增量覆写；无修改直接放行，异常可回退 |
-| **`#templates`（模板与跨项目复用）** | 工作流模板库、抽象 `slot:*` 槽位映射与配置导入导出 | 一键另存为复用模板、为当前仓库绑定本地检验脚本、直接应用预设链条 |
+| **`#builder`（链路拼接与规则）** | 全部 **22** 个可执行能力（4 大分组：`workspace`/`verify`/`review`/`forge`，经 `/api/capabilities` 动态加载）、6 套预设与空白画布、无损两层检查器 + 完整 JSON 互转、7 类白话规则与增强影子试跑（Dry-Run） | 支持设为项目默认或仅应用于当前会话（`PATCH /api/runs/:runId/workflow`、`PUT /api/runs/:runId/override`），提供 `<15ms` 兼容性预检（`POST /api/workspaces/:workspaceId/preflight`） |
+| **`#templates`（模板与跨项目复用）** | 4 标签统一资产架（检查槽位 / 技能库 / 文档库 / MCP 与硬件密钥）、跨项目模板库与配置导入导出 | 支持单技能或父目录批量一键导入（`POST /api/assets/import`，如 `kit/skills/`）与脚本连通探测（`POST /api/assets/:id/probe`），敏感导入需人类鉴权 |
 
 ## 真实开源仓库实测结果
 
@@ -108,10 +108,10 @@ pf attach /path/to/your-repo --workflow integrate-feature --verify "npm test"
 | --- | --- |
 | `pf attach [dir] [--workflow <id>] [--verify <cmd>]` | 软挂载仓库并可选绑定工作流与 `slot:test` 命令 |
 | `pf detach [dir]` | 解除控制平面挂载 |
-| `pf import-config [dir] --file <path> [--apply]` | 校验（默认仅预览）或应用导出的团队规则与模板配置 |
+| `pf import-config [dir] --file <path> [--apply \| --yes]` | 校验（默认仅预览）或应用导出的团队规则与模板配置 |
 | `pf export-config [dir] [--out <path>]` | 导出当前仓库规则、资产、槽位与工作流（自动脱敏） |
 | `pf guard --event pre-tool \| post-tool \| stop` | 供宿主钩子调用的确定性前置拦截、心跳与停机门控 |
-| `pf orient [dir]` | 在命令行查看当前运行票据与租约状态 |
+| `pf orient [dir] [--workflow <id>] [--lane draft\|integrate] [--session <key>] [--new-run]` | 在命令行定向、切换当前会话模板或查看租约状态 |
 | `pf approve <shortCode> [--deny] [--reason <text>]` | 在独立终端审批或拒绝挂起中断（`human_approval` / `waiver`） |
 | `pf promote [dir] [--adopt-dirty]` | 将 `draft` 改动无损迁移至隔离 `integrate` 工作树 |
 | `pf ui` | 启动本地 `#run` / `#builder` / `#templates` 流程工作台 |

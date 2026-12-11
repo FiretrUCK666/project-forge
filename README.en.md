@@ -46,13 +46,13 @@ Prompt instructions alone cannot reliably keep AI coding agents from editing fil
 
 ## Core Mechanisms
 
-- **Byte-Frozen 5-Tool MCP**: Exposes `pf_orient`, `pf_plan`, `pf_run`, `pf_artifact`, and `pf_propose` with frozen schemas (`0` mid-session `tools/list_changed`) to preserve prompt KV caches, plus Inline-or-Spill delivery for oversized docs.
+- **Byte-Frozen 5-Tool MCP**: Exposes `pf_orient`, `pf_plan`, `pf_run`, `pf_artifact`, and `pf_propose` with frozen schemas (`0` mid-session `tools/list_changed`) to preserve prompt KV caches; `pf_orient` accepts `workflowId`, `lane`, `forceNewRun`, `activeSkills`, and `targetPaths` for unified cross-host skill & doc delivery (`explicit_assets` -> `PF_HOME/skills` -> `.agents/skills`) with Inline-or-Spill (`<= 3 KB` inline auto-emits `doc.read` / `skill.loaded`; oversized blobs spill and auto-credit on `pf_artifact`).
 - **Real Loop Closure and Stagnation Brake**:
   - `pf.workspace.edit` updates `scopeDigests` in live epochs and invalidates stale downstream verification facts;
   - `pf.verify.run` executes repo-bound checks (resolved through abstract `slot:*` check slots) directly via non-shell `execFile`;
   - Verification failures trigger append-only `rejectTo` epoch rewinds back to the editing step; repeated identical failures trigger `PF_E_HYPOTHESIS_REQUIRED`, requiring a written root-cause hypothesis before retrying.
 - **Zero-Regex `pf guard` Hook Enforcement**: Runs `<10ms` `fastWorkspaceGate` across `pre-tool`, `post-tool`, and `stop` events—blocking protected paths (`.git/config`, `.git/hooks/`, `PF_HOME`), git bypass flags (`--no-verify`, `HUSKY=0`, `LEFTHOOK=0`), multi-file `apply_patch` `patchText` targets, and the 7-primitive policy engine (`require_read`, `require_check`, `forbid_target`, etc.).
-- **Human Escape Hatch and Single-Use Authorities**: Agents can request `waiver`, `split_run`, `escalate_risk`, or `insert_before` via `pf_propose`. Approving via Workbench (optional WebAuthn / OpenSSH FIDO2 / unlock code) or `pf approve <shortCode>` mints a single-use `nonce` consumed atomically by `pf.policy.consume_waiver` (replay denied), or operators can halt runaway loops via `abort_run`.
+- **Human Escape Hatch and Single-Use Authorities**: Agents can request `waiver`, `split_run`, `escalate_risk`, `insert_before`, `propose_registration`, or `abort_run` via `pf_propose`. Approving via Workbench (optional WebAuthn / OpenSSH FIDO2 / unlock code) or `pf approve <shortCode>` mints a single-use `nonce` consumed atomically by `pf.policy.consume_waiver` (replay denied), or operators can halt runaway loops via `abort_run`.
 
 ## Requirements and Installation
 
@@ -79,7 +79,7 @@ pf attach /path/to/your-repo --workflow integrate-feature --verify "npm test"
 </p>
 
 1. **Attach & Bind Slots**: `pf attach` inspects package manifests read-only; templates bind checks abstractly (`slot:test`) so pipelines port cleanly across repositories.
-2. **Orient & Lease**: `pf_orient` issues the epoch `CapabilityLease` and delivers required docs inline (`pushedDocs`, auto-crediting `doc.read`) or via spilled refs tracked automatically on host `read` (`post-tool`).
+2. **Orient & Lease**: `pf_orient` issues the epoch `CapabilityLease` and delivers required docs and skills inline (`pushedDocs` / `pushedSkills`, auto-crediting `doc.read` and `skill.loaded`) or via spilled refs tracked automatically on `pf_artifact` / host `read` (`post-tool`), with per-session switching (`--workflow`, `--lane`, `--new-run`).
 3. **Verify & Rewind**: `pf_run` restricts execution to active DAG frontier nodes, rewinds failed checks via `rejectTo`, and pauses at `awaiting_human` once `maxRetries` is reached.
 4. **Export & Reuse**: `pf export-config` packages team rules, templates, and slot hints without secrets; `pf import-config --file config.json --apply` applies them deterministically in another repository.
 
@@ -90,8 +90,8 @@ Run `pf ui` to launch the local HTTP/SSE Workbench with three purpose-built view
 | Route | Purpose | Capabilities |
 | --- | --- | --- |
 | **`#run`** | Live Run & Interrupt Triage | Step progress, causal graph trace, one-click approve/deny, `abort_run`, read-only inspection drawer, and WebAuthn / unlock-code authorization for sensitive proposals |
-| **`#builder`** | Visual Pipeline & Policy Studio | Compose workflows from 4 deterministic blocks (`Action`, `Check`, `Approval`, `Branch / Rewind`), edit 7 plain-language rules, and run shadow dry-runs |
-| **`#templates`** | Cross-Project Template Library | Save/reuse workflows across repos, inspect and bind `slot:*` repo commands, and export/import portable configs |
+| **`#builder`** | Visual Pipeline & Policy Studio | Compose workflows from all **22** executable capabilities across 4 groups (`workspace`, `verify`, `review`, `forge`, via `/api/capabilities`), 6 starter presets + Blank canvas, lossless 2-tier Step Inspector & JSON modal, 7 plain-language rules, and enhanced dry-run; apply as project default or session-only (`PATCH /api/runs/:runId/workflow`, `PUT /api/runs/:runId/override`) with `<15ms` preflight (`POST /api/workspaces/:workspaceId/preflight`) |
+| **`#templates`** | Cross-Project Template & Asset Hub | Unified 4-tab Asset Shelf (Check Slots, Skills, Docs, MCP & Hardware) supporting single or parent-dir bulk skill import (`POST /api/assets/import`, e.g. `kit/skills/`) and on-disk probes (`POST /api/assets/:id/probe`), template library, and portable config export/import |
 
 ## Live OpenCode Real-Repo Benchmark
 
@@ -108,10 +108,10 @@ Tested end-to-end against two shallow-cloned open-source repositories via `openc
 | --- | --- |
 | `pf attach [dir] [--workflow <id>] [--verify <cmd>]` | Attach repo read-only and optionally bind workflow and `slot:test` |
 | `pf detach [dir]` | Detach repo from control plane |
-| `pf import-config [dir] --file <path> [--apply]` | Preview (default) or apply exported rules, templates, and slots |
+| `pf import-config [dir] --file <path> [--apply \| --yes]` | Preview (default) or apply exported rules, templates, and slots |
 | `pf export-config [dir] [--out <path>]` | Export secret-free repo rules, assets, slots, and custom workflow |
 | `pf guard --event pre-tool \| post-tool \| stop` | Fast deterministic command, file, `apply_patch`, and stop gate |
-| `pf orient [dir]` | Inspect current run ticket and lease from CLI |
+| `pf orient [dir] [--workflow <id>] [--lane draft\|integrate] [--session <key>] [--new-run]` | Orient session, switch workflow/lane, or inspect lease from CLI |
 | `pf approve <shortCode> [--deny] [--reason <text>]` | Approve or deny a pending interrupt from an independent terminal |
 | `pf promote [dir] [--adopt-dirty]` | Promote dirty `draft` edits into an isolated `integrate` worktree |
 | `pf ui` | Launch `#run` / `#builder` / `#templates` local Workbench |

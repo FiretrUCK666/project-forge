@@ -1,4 +1,4 @@
-// Machine-wide single SQLite store, 9-table DDL, nested SAVEPOINT transactions,
+// Machine-wide single SQLite store, 12-table DDL, nested SAVEPOINT transactions,
 // hash-chained run_events, and atomic attached-roots index maintenance.
 
 import crypto from 'node:crypto';

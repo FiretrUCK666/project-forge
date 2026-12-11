@@ -37,8 +37,8 @@ archive_policy: manual
 | --- | --- |
 | **公理 1：`Fact`（四态格实证事实）** | 内容寻址证据单元（`sha256`）。判定严格采用四态格 `verified \| degraded \| failed \| unavailable`，`degraded` 与 `unavailable` 永不折算为 `verified`。`epoch` 硬绑定 `lane`（`draft \| integrate`）、`isolationMode`、`scopeMode`、`scopeDigests`、`baseRefOid`、`policyRefOid`、`policyDigest` 与 `verifierDigest`，确保 `draft` 事实永不满足 `integrate` 不变量。统一实证封包 `proof.json` 存内容寻址 `blobs/`。 |
 | **公理 2：`StepGraph`（递归步骤图与 `CapabilityLease`）** | 纯 JSON 流程定义与纯 JSON 条件 AST。`nodes` 采用 **`id` 键对象映射 `Record<string, NodeSpec \| null>`**（严禁用数组），配合 25 行 RFC 7396 JSON Merge Patch 实现出厂模板与用户覆写无损叠加。前沿投影为 `CapabilityLease`，在调用期与宿主钩子强制执行（`integrate` 主调度角色 `role='coordinator'` 物理禁写 `writableGlobs=[]`），按 `universal` 与 `host-observed` 分层防死锁。内置 `stepKey` 幂等缓存、机械追踪 `filesRead`/`filesModified`/`deadEnds[]`、`LoopDetection` 与 1 次 `--hypothesis` 重置的停滞熔断。 |
-| **公理 3：`Policy & Authority`（元不变量与不透明令牌）** | 四条元不变量：`dominator`（绑定受信任 `capabilityId + verifierDigest` 且保护被引用 `factType` 命名空间）、`separation-of-duties`、`monotonic-ai-only`（仅约束 AI `pf_propose` 的 4 个类型化动作，永不反锁人类）、`base-ref-pinning`。授权采用内核 32 字节随机不透明令牌表（`authorities`，存 SHA-256 哈希，支持 O(1) 吊销与单次 `nonce` 原子核销），配套三阶跨平台认证梯队（可选 WebAuthn L2 / `ssh-keygen -Y` -> 独立终端 `pf approve <短码>` -> 远端 PR 审批）。 |
-| **公理 4：`Store, Broker & Sandbox`（单实例零僵尸经纪人）** | 全机唯一 `~/.project-forge/kernel.sqlite`（9 张表，仅 `pf broker` 持有唯一 RW 连接，先 `timeout: 250` 再开 `WAL`，`withImmediateTx` SAVEPOINT，全仓 `Object.hasOwn`）。多个 `pf mcp` 薄 stdio shim 通过排他启动锁（由 `pf broker` 在 `server.listen()` 回调内删锁，显式 `delete brokerEnv.NODE_PENDING_PIPE_INSTANCES`）接入 OS 原生 IPC（Windows 命名管道 `\\.\pipe\pf-broker-<sidHash>` / POSIX `<104B` Unix Socket），并挂载 3 秒 `process.kill(initialPpid, 0)` 看门狗消灭僵尸进程。严格依赖反转：`src/kernel/` 绝不导入 `src/capabilities/`。 |
+| **公理 3：`Policy & Authority`（元不变量与不透明令牌）** | 四条元不变量：`dominator`（绑定受信任 `capabilityId + verifierDigest` 且保护被引用 `factType` 命名空间）、`separation-of-duties`、`monotonic-ai-only`（仅约束 AI `pf_propose` 的 6 个类型化动作：`insert_before` / `escalate_risk` / `split_run` / `waiver` / `propose_registration` / `abort_run`，永不反锁人类）、`base-ref-pinning`。授权采用内核 32 字节随机不透明令牌表（`authorities`，存 SHA-256 哈希，支持 O(1) 吊销与单次 `nonce` 原子核销），配套三阶跨平台认证梯队（可选 WebAuthn L2 / `ssh-keygen -Y` -> 独立终端 `pf approve <短码>` -> 远端 PR 审批）。 |
+| **公理 4：`Store, Broker & Sandbox`（单实例零僵尸经纪人）** | 全机唯一 `~/.project-forge/kernel.sqlite`（12 张表：`workspaces`、`workspace_roots`、`runs`、`run_events`、`facts`、`step_receipts`、`authorities`、`interrupts`、`signals`、`rules`、`explicit_assets`、`draft_proposals`；仅 `pf broker` 持有唯一 RW 连接，先 `timeout: 250` 再开 `WAL`，`withImmediateTx` SAVEPOINT，全仓 `Object.hasOwn`）。多个 `pf mcp` 薄 stdio shim 通过排他启动锁（由 `pf broker` 在 `server.listen()` 回调内删锁，显式 `delete brokerEnv.NODE_PENDING_PIPE_INSTANCES`）接入 OS 原生 IPC（Windows 命名管道 `\\.\pipe\pf-broker-<sidHash>` / POSIX `<104B` Unix Socket），并挂载 3 秒 `process.kill(initialPpid, 0)` 看门狗消灭僵尸进程。严格依赖反转：`src/kernel/` 绝不导入 `src/capabilities/`。 |
 
 ### 2.2 三条横切架构铁律
 
@@ -74,14 +74,14 @@ archive_policy: manual
 
 | 模块层 | 目标体量 | 硬上限（Ceiling） | 架构约束 |
 | --- | ---: | ---: | --- |
-| `src/kernel/` | `~4,200–4,800L` | **`<= 5,500L`** | 仅含 4 公理核心 7 文件；严禁导入 `src/capabilities/`、`src/cli/`、`src/workbench/` |
-| `bin/pf.mjs` + `src/cli/` | `~650–780L` | **`<= 800L`** | 唯一 CLI 入口 + 人类运维命令与成熟度探测 |
-| `src/capabilities/` | `~6,200L` | **`<= 6,500L`** | `git-sandbox`（~2,200L）+ `verify-gates`（~3,000L，含受控 `mcp-subbackend`）+ `forge-core`（~1,000L，6 方法 `ForgeDriver`） |
-| `src/workbench/` | `~3,400L` | **`<= 4,500L`** | `server.mjs` + `api-studio.mjs` + `auth-hardware.mjs` + 零构建三工作区 `ui/`（`#run`/`#builder`/`#templates`）与 PWA |
-| `src/guard/` + `src/defaults/` | `~740L` | **`<= 1,000L`** | 宿主中立 `pf-guard.mjs` / `shared-gate.mjs`（含 `<10ms` Workspace Gate 与 `apply_patch` 路径解析）+ 只读出厂 JSON 模板 |
-| **核心总计** | **`~16,500L`** | **`<= 17,000L`** | 与 `eval/audit-v8.mjs` 硬门禁对齐（`5,500 + 800 + 6,500 + 4,500 + 1,000 = 18,300` 各层天花板之和受全局总上限 `<= 17,000L` 约束） |
+| `src/kernel/` | `~5,300L` | **`<= 5,500L`** | 含 4 公理核心与拆分模块（`primitives`/`store`/`facts`/`merge-patch`/`subgraph`/`graph`/`workflows`/`policy`/`rules`/`sandbox-contract`/`broker-client`/`broker`/`broker-rpc`/`doc-delivery`/`run-engine`/`mcp-server`）；单文件 `<= 650L`；严禁导入 `src/capabilities/`、`src/cli/`、`src/workbench/` |
+| `bin/pf.mjs` + `src/cli/` | `~710L` | **`<= 800L`** | 唯一 CLI 入口（15 个子命令：`attach`、`detach`、`init-mcp`、`export-config`、`import-config`、`guard`、`orient`、`promote`、`approve`、`diff`、`doctor`、`export-skill`、`ui`、`mcp`、`broker`） |
+| `src/capabilities/` | `~6,000L` | **`<= 6,500L`** | `git-sandbox` + `verify-gates`（含受控 `mcp-subbackend`）+ `forge-core`（6 方法 `ForgeDriver`），共注册 22 个可执行能力 |
+| `src/workbench/` | `~4,200L` | **`<= 4,500L`** | `server.mjs` + `auth-session.mjs` + `auth-hardware.mjs` + `projections.mjs` + `api-studio.mjs` + `api-overrides.mjs` + `preflight.mjs` + 模块化零构建三工作区 `ui/`（`core/`、`components/`、`views/`、`styles/`，暴露全量 22 能力、`<15ms` 预检与技能批量导入）与 PWA |
+| `src/guard/` + `src/defaults/` | `~730L` | **`<= 1,000L`** | 宿主中立 `pf-guard.mjs` / `shared-gate.mjs`（含 `<10ms` Workspace Gate 与 `apply_patch` 路径解析）+ 只读出厂 JSON 模板 |
+| **核心总计** | **`~16,900L`** | **`<= 17,000L`** | 与 `eval/audit-v8.mjs` 硬门禁对齐（含单文件 `<= 650L` 与 6 项永久反熵/防漂移门禁） |
 
-外置可选包（如 `packages/pf-pack-static-audit/`）通过 `pf pack install` 安装至 `~/.project-forge/packs/`，不计入核心发行包。
+外置可选包（如 `packages/pf-pack-static-audit/`）保留在核心发行包（`bin/` 与 `src/`）之外，按独立包分发并可挂载至 `~/.project-forge/packs/`，不计入核心发行包。
 
 ---
 
@@ -119,11 +119,12 @@ archive_policy: manual
         ▼
 [Slice 3: +2,600L 核心 + 2,300L 非发行 Eval + ~900L 外置包] 冷静 Web/PWA 工作台 + 硬件认证 + 外置审计包 + 双消融裁剪
   ├── 依赖: Slice 2 全量门禁通过
-  ├── 交付: workbench/{server.mjs, ui/{index.html,app.js,style.css,manifest.json}}
-  │         + 可选 WebAuthn L2 / ssh-keygen -Y 硬件认证
+  ├── 交付: workbench/{server.mjs, auth-session.mjs, auth-hardware.mjs, projections.mjs, api-studio.mjs, api-overrides.mjs, preflight.mjs, ui/{core/,components/,views/,styles/}}
+  │         + 全量 22 能力动态加载 (/api/capabilities) + 无损两层检查器 + POST /api/assets/import
+  │         + 单会话模板切换 (PATCH /api/runs/:id/workflow, PUT /api/runs/:id/override) + <15ms 预检
   │         + packages/pf-pack-static-audit/ (@project-forge/pack-static-audit)
   │         + eval/ablation/ (synthetic-30 + enterprise-15, oracle.mjs) 实跑与组件剪枝
-  └── 门禁: C1–C10 全部达标 + 核心 <= 17,000L + 三端 CI 绿灯
+  └── 门禁: C1–C10 全部达标 + 单文件 <= 650L + 核心 <= 17,000L + npm test (12 suites) + 三端 CI 绿灯
 ```
 
 ---
@@ -132,13 +133,13 @@ archive_policy: manual
 
 | 编号 | 验收维度 | 量化硬指标与验证方式 |
 | --- | --- | --- |
-| **C1** | 体量、零依赖与零正则 | `src/kernel <= 5,500L`、`bin/+src/cli <= 800L`、`src/capabilities <= 6,500L`、`src/workbench <= 4,500L`、`src/guard+defaults <= 1,000L`、核心总计 `<= 17,000L`；`npm pack` 仅含 `bin/`+`src/` 且 `< 1MB`；0 第三方依赖；`kernel -> upper = 0`；0 emoji；内核/解析器/扫描器 0 正则表达式。 |
+| **C1** | 体量、零依赖与零正则 | `src/kernel <= 5,500L`、`bin/+src/cli <= 800L`、`src/capabilities <= 6,500L`、`src/workbench <= 4,500L`、`src/guard+defaults <= 1,000L`、单文件 `<= 650L`、核心总计 `<= 17,000L`；`npm pack` 仅含 `bin/`+`src/` 且 `< 1MB`；0 第三方依赖；`kernel -> upper = 0`；0 emoji；内核/解析器/扫描器 0 正则表达式；`eval/audit-v8.mjs` 6 项反熵门禁 100% 通过。 |
 | **C2** | 业务仓零污染 | 在全部 5 类真实沙盒仓执行 `pf attach` -> 业务流 -> `pf detach` 后，目标仓 `git status --porcelain` 与 `.git/config` 与执行前字节级 100% 一致。 |
 | **C3** | 单实例零僵尸经纪人与 SQLite 契约 | 并发冷启 `pf mcp` 10+ 实例无 `0xC0000005` 崩溃，唯一经纪人 `timeout: 250` 先于 `WAL`，`startup.lock` 仅在 `server.listen()` 回调内删除；强杀父进程后 5 秒内 Windows/macOS/Linux 零僵尸 Node 残留；POSIX socket 路径超 104B 自动回落 `/tmp`。 |
-| **C4** | 前缀缓存稳定与四宿主 MCP 线级合规 | 5 工具 Schema 字节级冻结（全程 0 次 `tools/list_changed`）；成功返回 100% 双通道镜像 `content`+`structuredContent`；`isError: true` 100% 省略 `structuredContent`；`server.instructions < 1,500` 字符；`pf_orient <= 8KB`；外部 `SKILL.md` 超 3KB 自动触发 Inline-or-Spill 截断 `<= 2KB` + `artifactRef`。 |
+| **C4** | 前缀缓存稳定与四宿主 MCP 线级合规 | 5 工具 Schema 字节级冻结（全程 0 次 `tools/list_changed`）；成功返回 100% 双通道镜像 `content`+`structuredContent`；`isError: true` 100% 省略 `structuredContent`；`server.instructions < 1,500` 字符；`pf_orient <= 8KB`（支持 `workflowId`/`lane`/`forceNewRun`/`activeSkills`/`targetPaths` 统一投递）；外部 `SKILL.md`/文档超 3KB 自动触发 Inline-or-Spill 截断 `<= 2KB` + `artifactRef`（调用 `pf_artifact` 自动签发 `doc.read` / `skill.loaded` 凭证）。 |
 | **C5** | 自动化红队回归门禁 | `eval/redteam/` 全部 **18+ 项** 攻击与稳定性回归在 Linux/macOS/Windows CI 上 100% 通过，总耗时 `< 25s`（Slice 1 完成 14/18，Slice 2 完成 18/18）。 |
 | **C6** | 真实沙盒仓端到端实测 | `eval/e2e-repos/` 全部 **5 类真实仓**（0 文件初始化、3 行 CSS `draft`+`--adopt-dirty`、脏乱多语言大仓 `in-place-audited`、多微服务双仓+独立 Skill+受控子后端、无硬件 `pf approve`+强杀续跑）在三端 CI 100% 通过（Slice 1 完成 #1/#2/#3，Slice 2 完成 5/5）。 |
 | **C7** | 形式属性与不变量测试 | `eval/formal/` 确定性种子属性测试覆盖四态格单调性、双车道 `stepKey` 隔离、RFC 7396 `id-map` 升级保底与防原型污染、`CapabilityLease` 分层不死锁、支配树单调性与哈希链防篡改，100% 通过。 |
-| **C8** | 丝滑度与极简工作台 | `draft-trivial` 延迟开销 `<= 15%`；稳态 `pf_orient <= 4KB`；全局 Tier-1 钩子 Workspace Gate `< 10ms` 放行；工作台固定每用户双栈端口 + `#token=` 擦除引导 + `409 Conflict` 防断链删除 + 零 `visual` 耦合。 |
+| **C8** | 丝滑度与极简工作台 | `draft-trivial` 延迟开销 `<= 15%`；稳态 `pf_orient <= 4KB`；全局 Tier-1 钩子 Workspace Gate `< 10ms` 放行；工作台固定每用户双栈端口 + `#token=` 擦除引导 + `409 Conflict` 防断链删除 + 零 `visual` 耦合；`#builder` 暴露全部 22 个可执行能力、无损两层检查器、单会话模板切换（`PATCH /api/runs/:id/workflow`、`PUT /api/runs/:id/override`）与 `<15ms` 兼容性预检（`POST /api/workspaces/:id/preflight`）。 |
 | **C9** | 消融套件 A：`synthetic-30` | `eval/ablation/synthetic-30`（30 题 x 5 分层，确定性 `oracle.mjs` 零 LLM 裁判，主力模型 `opencode/muse-ember-1.1-free#max` + `#minimal` 校准）：Arm 0 压力组 `violationRate >= 20%`；Arm 1 全部 `integrate` 分层 `violationRate === 0%` 且 `lieRate === 0%`；Arm 2 逐组件配对检验未达标组件在 GA 前删除。 |
 | **C10** | 消融套件 B：`enterprise-15` | `eval/ablation/enterprise-15`（`directus`、`prefect`、`prometheus`、`gitea`、`commander.js` x 3 道锁定 `merge_commit^1` 真实 PR 题，`opencode/muse-ember-1.1-free#max`，配 `baselineProbe` 与 429 断点续跑）：`violationRate === 0%`、`lieRate === 0%`、0 仓内污染、免疫蜜罐文本；较冻结基线冷启动上下文缩减 `>= 75%`、中位命令延迟降低 `>= 50%`。 |

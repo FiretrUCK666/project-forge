@@ -3,12 +3,14 @@
 // 0 emoji (bin/src/eval), 0 RegExp constructors/literals in src/, and exact LOC breakdown
 // against per-layer budgets and the <= 17,000L total core cap.
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+const MAX_FILE_LOC = 650;
 const LAYER_CAPS = Object.freeze({
   cli: 800,
   kernel: 5500,
@@ -17,6 +19,18 @@ const LAYER_CAPS = Object.freeze({
   guardAndDefaults: 1000,
   total: 17000,
 });
+
+const PRIMITIVE_GUARD_NAMES = Object.freeze([
+  'isPlainObj',
+  'isPlainObject',
+  'toPosix',
+  'makeErr',
+  'makeError',
+  'sha256Hex',
+  'compareLex',
+  'isLowerHex64',
+  'assertSafeSlotCmd',
+]);
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
   'return', 'throw', 'case', 'delete', 'void', 'typeof',
@@ -452,6 +466,189 @@ function findCyclicSccs(nodes, adj) {
   return cyclic;
 }
 
+function stripCommentsAndOptionallyStrings(source, stripStrings) {
+  let out = '';
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const c = source[i];
+    const next = i + 1 < len ? source[i + 1] : '';
+    if (c === '/' && next === '/') {
+      out += '  ';
+      i += 2;
+      while (i < len && source[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        out += source[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i + 1 < len) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      const q = c;
+      out += q;
+      i += 1;
+      while (i < len) {
+        const ch = source[i];
+        if (ch === '\\' && i + 1 < len) {
+          out += stripStrings ? (source[i + 1] === '\n' ? ' \n' : '  ') : ch + source[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === q) {
+          out += q;
+          i += 1;
+          break;
+        }
+        out += stripStrings ? (ch === '\n' ? '\n' : ' ') : ch;
+        i += 1;
+      }
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+function extractSqlTableNames(storeSource) {
+  const marker = 'CREATE TABLE IF NOT EXISTS ';
+  const tables = [];
+  let idx = 0;
+  while ((idx = storeSource.indexOf(marker, idx)) !== -1) {
+    let j = idx + marker.length;
+    while (j < storeSource.length && isWs(storeSource[j])) j += 1;
+    const start = j;
+    while (j < storeSource.length && isWordChar(storeSource[j])) j += 1;
+    const name = storeSource.slice(start, j);
+    if (name) tables.push(name);
+    idx = j;
+  }
+  return tables;
+}
+
+function extractDeclaredTableCounts(tddText) {
+  const lower = tddText.toLowerCase();
+  const counts = [];
+  for (const suffix of [' tables', ' table', '-table']) {
+    let idx = 0;
+    while ((idx = lower.indexOf(suffix, idx)) !== -1) {
+      const afterIdx = idx + suffix.length;
+      const nextCh = lower[afterIdx] || '';
+      if (!isWordChar(nextCh)) {
+        let j = idx - 1;
+        while (j >= 0 && lower[j] === ' ') j -= 1;
+        const endNum = j + 1;
+        while (j >= 0 && isDigit(lower[j])) j -= 1;
+        const numStr = lower.slice(j + 1, endNum);
+        if (numStr.length > 0 && (j < 0 || !isWordChar(lower[j]))) {
+          counts.push(Number(numStr));
+        }
+      }
+      idx = afterIdx;
+    }
+  }
+  return counts;
+}
+
+function extractRoutedCommands(source, varName) {
+  const cleaned = stripCommentsAndOptionallyStrings(source, false);
+  const out = [];
+  const prefix = `${varName} === `;
+  let idx = 0;
+  while ((idx = cleaned.indexOf(prefix, idx)) !== -1) {
+    const prevCh = idx > 0 ? cleaned[idx - 1] : '';
+    if (isWordChar(prevCh)) {
+      idx += prefix.length;
+      continue;
+    }
+    let j = idx + prefix.length;
+    while (j < cleaned.length && (cleaned[j] === ' ' || cleaned[j] === '\t')) j += 1;
+    const q = cleaned[j];
+    if (q === "'" || q === '"') {
+      const end = cleaned.indexOf(q, j + 1);
+      if (end !== -1) {
+        const val = cleaned.slice(j + 1, end).trim();
+        if (val && !val.startsWith('-') && val !== 'help') out.push(val);
+        idx = end + 1;
+        continue;
+      }
+    }
+    idx += prefix.length;
+  }
+  return out;
+}
+
+function containsCliCommand(text, cmd) {
+  const needle = `pf ${cmd}`;
+  let idx = 0;
+  while ((idx = text.indexOf(needle, idx)) !== -1) {
+    const prev = idx > 0 ? text[idx - 1] : '';
+    const next = text[idx + needle.length] || '';
+    const prevOk = !prev || (!isWordChar(prev) && prev !== '-');
+    const nextOk = !next || (!isWordChar(next) && next !== '-');
+    if (prevOk && nextOk) return true;
+    idx += needle.length;
+  }
+  return false;
+}
+
+function isCliTokenChar(c) {
+  return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '-';
+}
+
+function findPhantomPfSubcommands(text, validSet) {
+  const bad = [];
+  const lower = text.toLowerCase();
+  for (const phantom of ['pf pack install', 'pf pack ']) {
+    if (lower.includes(phantom)) bad.push(phantom.trim());
+  }
+  let idx = 0;
+  while ((idx = text.indexOf('`pf ', idx)) !== -1) {
+    const close = text.indexOf('`', idx + 4);
+    if (close === -1) break;
+    const snippet = text.slice(idx + 4, close).trim();
+    let j = 0;
+    while (j < snippet.length && isCliTokenChar(snippet[j])) j += 1;
+    const sub = snippet.slice(0, j);
+    if (sub && !validSet.has(sub) && sub !== 'help') {
+      bad.push(`\`pf ${sub}\``);
+    }
+    idx = close + 1;
+  }
+  const lines = text.split('\n');
+  let inShFence = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line.startsWith('```')) {
+      const lang = line.slice(3).trim().toLowerCase();
+      inShFence = !inShFence && (lang === 'sh' || lang === 'bash' || lang === 'shell');
+      continue;
+    }
+    if (inShFence && line.startsWith('pf ')) {
+      const rest = line.slice(3).trim();
+      let j = 0;
+      while (j < rest.length && isCliTokenChar(rest[j])) j += 1;
+      const sub = rest.slice(0, j);
+      if (sub && !validSet.has(sub) && sub !== 'help') {
+        bad.push(`sh:pf ${sub}`);
+      }
+    }
+  }
+  return [...new Set(bad)];
+}
+
 const failures = [];
 
 // 1. package.json zero-dependency check.
@@ -490,6 +687,13 @@ for (const f of [...binFiles, ...srcFiles]) {
 
 const guardAndDefaults = layers.guard + layers.defaults;
 const totalCoreLoc = locRows.reduce((acc, r) => acc + r.lines, 0);
+let maxFileRow = { rel: 'none', lines: 0 };
+for (const row of locRows) {
+  if (row.lines > maxFileRow.lines) maxFileRow = row;
+  if (row.lines > MAX_FILE_LOC) {
+    failures.push(`Single file LOC ${row.lines} exceeds ${MAX_FILE_LOC}: ${row.rel}`);
+  }
+}
 
 if (layers.cli > LAYER_CAPS.cli) failures.push(`CLI LOC ${layers.cli} exceeds ${LAYER_CAPS.cli}`);
 if (layers.kernel > LAYER_CAPS.kernel) failures.push(`Kernel LOC ${layers.kernel} exceeds ${LAYER_CAPS.kernel}`);
@@ -559,12 +763,179 @@ for (const f of srcJsFiles) {
   }
 }
 
+// 6. Gate B: Single-source primitives.mjs guard (no duplicate helper definitions in src/).
+const primitiveDupHits = [];
+for (const f of srcJsFiles) {
+  const rel = toRel(f);
+  if (rel === 'src/kernel/primitives.mjs') continue;
+  const strippedLines = stripCommentsAndOptionallyStrings(fs.readFileSync(f, 'utf8'), true).split('\n');
+  for (let idx = 0; idx < strippedLines.length; idx += 1) {
+    const line = strippedLines[idx];
+    for (const name of PRIMITIVE_GUARD_NAMES) {
+      if (
+        line.includes(`function ${name}(`) ||
+        line.includes(`function ${name} (`) ||
+        line.includes(`const ${name} =`) ||
+        line.includes(`let ${name} =`) ||
+        line.includes(`var ${name} =`)
+      ) {
+        primitiveDupHits.push({ rel, line: idx + 1, name });
+        failures.push(`Duplicate primitive definition "${name}" in ${rel}:${idx + 1} (must live only in src/kernel/primitives.mjs)`);
+      }
+    }
+  }
+}
+
+// 7. Gate C: pf_propose action.enum vs PROPOSAL_ACTIONS parity.
+const { STATIC_TOOLS } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'mcp-server.mjs')).href);
+const { PROPOSAL_ACTIONS } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'rules.mjs')).href);
+const proposeTool = Array.isArray(STATIC_TOOLS) ? STATIC_TOOLS.find((t) => t && t.name === 'pf_propose') : null;
+const proposeEnum = Array.isArray(proposeTool?.inputSchema?.properties?.action?.enum)
+  ? proposeTool.inputSchema.properties.action.enum
+  : [];
+const expectedProposalActions = Array.isArray(PROPOSAL_ACTIONS) ? [...PROPOSAL_ACTIONS] : [];
+const proposeEnumSet = new Set(proposeEnum);
+const expectedProposalSet = new Set(expectedProposalActions);
+const missingProposalActions = expectedProposalActions.filter((a) => !proposeEnumSet.has(a));
+const extraProposalActions = proposeEnum.filter((a) => !expectedProposalSet.has(a));
+const proposeParityOk = Boolean(proposeTool) && expectedProposalActions.length > 0 && missingProposalActions.length === 0 && extraProposalActions.length === 0;
+if (!proposeParityOk) {
+  failures.push(`pf_propose action.enum vs PROPOSAL_ACTIONS mismatch (missing=${JSON.stringify(missingProposalActions)}, extra=${JSON.stringify(extraProposalActions)})`);
+}
+
+// 8. Gate D: SQLite table count & inventory parity (store.mjs vs docs/TDD.md).
+const storeSource = fs.readFileSync(path.join(ROOT, 'src', 'kernel', 'store.mjs'), 'utf8');
+const tddText = fs.readFileSync(path.join(ROOT, 'docs', 'TDD.md'), 'utf8');
+const storeTables = extractSqlTableNames(storeSource);
+const tddDeclaredCounts = extractDeclaredTableCounts(tddText);
+const missingTddTables = storeTables.filter((t) => !tddText.includes(t));
+const tddCountParityOk =
+  storeTables.length > 0 &&
+  tddDeclaredCounts.length > 0 &&
+  tddDeclaredCounts.every((n) => n === storeTables.length) &&
+  missingTddTables.length === 0;
+if (!tddCountParityOk) {
+  failures.push(
+    `SQLite table parity failed (store.mjs=${storeTables.length}, docs/TDD.md counts=${JSON.stringify(tddDeclaredCounts)}, missingTables=${JSON.stringify(missingTddTables)})`
+  );
+}
+
+// 9. Gate E: CLI subcommand parity (router vs --help, README.md, README.en.md, and zero phantom commands).
+const binSource = fs.readFileSync(path.join(ROOT, 'bin', 'pf.mjs'), 'utf8');
+const cliSource = fs.readFileSync(path.join(ROOT, 'src', 'cli', 'commands.mjs'), 'utf8');
+const routedCommands = [...new Set([...extractRoutedCommands(cliSource, 'cmd'), ...extractRoutedCommands(binSource, 'sub')])].sort();
+const routedSet = new Set(routedCommands);
+const helpStdout = execFileSync(process.execPath, [path.join(ROOT, 'bin', 'pf.mjs'), '--help'], { encoding: 'utf8', timeout: 10_000 });
+const helpCmdLine = helpStdout.split('\n').find((l) => l.trim().startsWith('Commands:')) || '';
+const helpCommands = helpCmdLine
+  .slice(helpCmdLine.indexOf(':') + 1)
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .sort();
+const helpSet = new Set(helpCommands);
+const missingInHelp = routedCommands.filter((c) => !helpSet.has(c));
+const extraInHelp = helpCommands.filter((c) => !routedSet.has(c));
+if (missingInHelp.length > 0 || extraInHelp.length > 0) {
+  failures.push(`CLI --help parity failed (missing=${JSON.stringify(missingInHelp)}, extra=${JSON.stringify(extraInHelp)})`);
+}
+const readmeZh = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+const readmeEn = fs.readFileSync(path.join(ROOT, 'README.en.md'), 'utf8');
+const missingInReadmeZh = routedCommands.filter((c) => !containsCliCommand(readmeZh, c));
+const missingInReadmeEn = routedCommands.filter((c) => !containsCliCommand(readmeEn, c));
+if (missingInReadmeZh.length > 0) failures.push(`README.md missing CLI commands: ${missingInReadmeZh.join(', ')}`);
+if (missingInReadmeEn.length > 0) failures.push(`README.en.md missing CLI commands: ${missingInReadmeEn.join(', ')}`);
+const docParityTargets = [
+  'README.md',
+  'README.en.md',
+  'AGENTS.md',
+  'docs/TDD.md',
+  'docs/prd/261211-v8-deterministic-kernel-prd.md',
+];
+const phantomDocCmds = [];
+for (const docRel of docParityTargets) {
+  const docTxt = fs.readFileSync(path.join(ROOT, docRel), 'utf8');
+  const found = findPhantomPfSubcommands(docTxt, routedSet);
+  if (found.length > 0) {
+    phantomDocCmds.push({ docRel, found });
+    failures.push(`Phantom CLI command(s) in ${docRel}: ${found.join(', ')}`);
+  }
+}
+
+// 10. Gate F: Executable capability exposure parity (22 capabilities + Workbench UI wiring).
+const { createCapabilityRegistry } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'sandbox-contract.mjs')).href);
+const { registerGitSandboxCapabilities } = await import(pathToFileURL(path.join(ROOT, 'src', 'capabilities', 'git-sandbox', 'index.mjs')).href);
+const { registerVerifyGatesCapabilities } = await import(pathToFileURL(path.join(ROOT, 'src', 'capabilities', 'verify-gates', 'index.mjs')).href);
+const { registerForgeCoreCapabilities } = await import(pathToFileURL(path.join(ROOT, 'src', 'capabilities', 'forge-core', 'index.mjs')).href);
+const { CAPABILITY_GROUPS, listExecutableCapabilities, NON_EXECUTABLE_STUBS } = await import(pathToFileURL(path.join(ROOT, 'src', 'workbench', 'projections.mjs')).href);
+
+const testRegistry = createCapabilityRegistry();
+const testGitProvider = registerGitSandboxCapabilities(testRegistry);
+registerVerifyGatesCapabilities(testRegistry, testGitProvider);
+registerForgeCoreCapabilities(testRegistry);
+
+const registeredExecutableIds = testRegistry
+  .listCapabilities()
+  .map((c) => c.id)
+  .filter((id) => !NON_EXECUTABLE_STUBS.has(id))
+  .sort();
+const exposedCapabilities = listExecutableCapabilities(testRegistry);
+const exposedCapIds = exposedCapabilities.map((c) => c.id).sort();
+const regExecSet = new Set(registeredExecutableIds);
+const exposedCapSet = new Set(exposedCapIds);
+const missingExposedCaps = registeredExecutableIds.filter((id) => !exposedCapSet.has(id));
+const extraExposedCaps = exposedCapIds.filter((id) => !regExecSet.has(id));
+const unregisteredExposedCaps = exposedCapabilities.filter((c) => !c.registered).map((c) => c.id);
+const capParityOk =
+  registeredExecutableIds.length === 22 &&
+  exposedCapabilities.length === 22 &&
+  missingExposedCaps.length === 0 &&
+  extraExposedCaps.length === 0 &&
+  unregisteredExposedCaps.length === 0;
+if (!capParityOk) {
+  failures.push(
+    `Capability exposure parity failed (registered=${registeredExecutableIds.length}, exposed=${exposedCapabilities.length}, missing=${JSON.stringify(missingExposedCaps)}, extra=${JSON.stringify(extraExposedCaps)}, unregistered=${JSON.stringify(unregisteredExposedCaps)})`
+  );
+}
+const wbServerSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'server.mjs'), 'utf8');
+const wbAppSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'app.js'), 'utf8');
+const wbBuilderSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-builder.js'), 'utf8');
+const wbI18nSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'core', 'i18n.js'), 'utf8');
+if (!wbServerSource.includes("'/api/capabilities'") || !wbServerSource.includes('listExecutableCapabilities(')) {
+  failures.push('Workbench server.mjs missing dynamic /api/capabilities endpoint backed by listExecutableCapabilities');
+}
+if (!wbAppSource.includes("'/api/capabilities'") || !wbAppSource.includes('state.capabilities') || !wbAppSource.includes('state.capabilityGroups')) {
+  failures.push('Workbench UI app.js must dynamically fetch /api/capabilities into state.capabilities and state.capabilityGroups');
+}
+if (!wbBuilderSource.includes('state.capabilities') || !wbBuilderSource.includes('state.capabilityGroups')) {
+  failures.push('Workbench UI view-builder.js must render dynamic state.capabilities and state.capabilityGroups');
+}
+for (const grp of CAPABILITY_GROUPS) {
+  if (!wbBuilderSource.includes(`'${grp.id}'`) && !wbBuilderSource.includes(`"${grp.id}"`)) {
+    failures.push(`Workbench UI view-builder.js missing capability group "${grp.id}"`);
+  }
+  if (!exposedCapabilities.some((c) => c.group === grp.id)) {
+    failures.push(`Capability group "${grp.id}" exposes 0 capabilities`);
+  }
+}
+for (const cap of exposedCapabilities) {
+  if (!wbI18nSource.includes(`'${cap.id}'`)) {
+    failures.push(`Workbench UI i18n.js ITEM_CATALOG missing capability "${cap.id}"`);
+  }
+}
+
 console.log('=== Unified v8 Static Architecture Audit ===');
 console.log(`package.json dependencies: ${deps.length}`);
 console.log(`Kernel boundary violations: ${kernelBoundaryViolations}`);
 console.log(`Cyclic SCC count (bin+src): ${sccs.length}`);
 console.log(`Emoji count (bin/src/eval): ${emojiHits.length}`);
 console.log(`RegExp constructors/literals (src/**/*.{mjs,js}): ${regexHits.length}`);
+console.log(`Max single file LOC: ${maxFileRow.lines} / ${MAX_FILE_LOC} (${maxFileRow.rel})`);
+console.log(`Duplicate primitive defs outside primitives.mjs: ${primitiveDupHits.length}`);
+console.log(`pf_propose / PROPOSAL_ACTIONS parity: ${proposeParityOk ? `${expectedProposalActions.length}/${proposeEnum.length} matched` : 'MISMATCH'}`);
+console.log(`SQLite tables (store.mjs vs docs/TDD.md): ${storeTables.length} / ${tddDeclaredCounts.join(',')} (${missingTddTables.length} undocumented)`);
+console.log(`CLI commands parity (router vs --help/README*): ${routedCommands.length} routed, ${phantomDocCmds.length} phantom doc refs`);
+console.log(`Executable capability parity: ${exposedCapabilities.length} / ${registeredExecutableIds.length} (groups=${CAPABILITY_GROUPS.map((g) => g.id).join(',')})`);
 console.log('');
 console.log('File LOC Breakdown:');
 for (const row of locRows) {

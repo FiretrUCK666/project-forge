@@ -5,7 +5,7 @@ import { clearAndAppend, h } from './core/dom.js';
 import { CAPABILITY_OPTIONS, tr } from './core/i18n.js';
 import { foldCompletedTurn, formatTraceLine, resolveMeta, shouldPierceCollapse } from './core/display.js';
 import { TOKEN_STORAGE_KEY, UNLOCK_STORAGE_KEY, apiFetch, bootstrapAuthFromHash, getWebAuthnAssertionPayload, registerWebAuthnKey, startSseLoop, unlockHumanAuth } from './core/api.js';
-import { renderSidebar, renderTopbar, renderUrgentBanner } from './components/shell.js';
+import { renderSidebar, renderTopbar } from './components/shell.js';
 import { renderDrawer, renderModal } from './components/drawer.js';
 import { drawAllFlowSvgs } from './components/flow-track.js';
 import { renderRunView } from './views/view-run.js';
@@ -333,7 +333,7 @@ function render() {
   const selStart = typeof activeEl?.selectionStart === 'number' ? activeEl.selectionStart : null;
   const selEnd = typeof activeEl?.selectionEnd === 'number' ? activeEl.selectionEnd : null;
 
-  renderSidebar(state, actions); renderTopbar(state, actions); renderUrgentBanner(state, actions); renderDrawer(state, actions); renderModal(state, actions);
+  renderSidebar(state, actions); renderTopbar(state, actions); renderDrawer(state, actions); renderModal(state, actions);
   const main = document.getElementById('main');
   if (!main) return;
   if (!state.token) {

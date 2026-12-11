@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { tokenizeArgs } from '../../kernel/primitives.mjs';
 import {
   compareLex,
   computeScopeDigest,
@@ -451,39 +452,39 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
       if (!root) return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok', summary: 'workspaceRoot unavailable' };
       const cfg = loadWorkspaceConfigJson(store, run.workspace_id);
       const rawSlot = typeof input?.slot === 'string' ? input.slot.trim() : '';
-      const slotName = rawSlot.startsWith('slot:') ? rawSlot.slice(5) : (rawSlot || null);
-      let rawCmd = (slotName && cfg.slots?.[slotName])
-        || (input?.verifierId && cfg.verifyCommands?.[input.verifierId])
-        || cfg.verifyCommand
-        || cfg.verifyCommands?.default
-        || cfg.slots?.test
-        || null;
-      if (!rawCmd && store) {
-        const scripts = listExplicitAssets(store, { workspaceId: run.workspace_id, kind: 'script' });
-        const picked = (input?.assetId && scripts.find((s) => s.assetId === input.assetId))
-          || (slotName && scripts.find((s) => s.title === slotName || s.metadata?.slot === slotName))
-          || scripts[0];
-        if (picked) rawCmd = picked.metadata?.argv || picked.target;
+      const hasExplicitSlot = rawSlot.length > 0;
+      const slotName = rawSlot.startsWith('slot:') ? rawSlot.slice(5).trim() : (rawSlot || null);
+      let rawCmd = null;
+      if (hasExplicitSlot) {
+        rawCmd = (slotName && cfg.slots?.[slotName]) || null;
+        if (!rawCmd && store && slotName) {
+          const scripts = listExplicitAssets(store, { workspaceId: run.workspace_id, kind: 'script' });
+          const picked = scripts.find((s) => s.title === slotName || s.metadata?.slot === slotName);
+          if (picked) rawCmd = picked.metadata?.argv || picked.target;
+        }
+        if (!rawCmd) {
+          return {
+            exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok',
+            payload: { code: 'PF_E_SLOT_UNBOUND', slot: slotName || rawSlot },
+            summary: `Requested verification slot "${rawSlot}" is not bound`,
+          };
+        }
+      } else {
+        rawCmd = (input?.verifierId && cfg.verifyCommands?.[input.verifierId])
+          || cfg.verifyCommand
+          || cfg.verifyCommands?.default
+          || cfg.slots?.test
+          || null;
+        if (!rawCmd && store) {
+          const scripts = listExplicitAssets(store, { workspaceId: run.workspace_id, kind: 'script' });
+          const picked = (input?.assetId && scripts.find((s) => s.assetId === input.assetId)) || scripts[0];
+          if (picked) rawCmd = picked.metadata?.argv || picked.target;
+        }
       }
       let cmdSpec = null;
       if (typeof rawCmd === 'string' && rawCmd.trim()) {
-        const parts = [];
-        let cur = '';
-        let quote = null;
-        for (const ch of rawCmd.trim()) {
-          if (quote) {
-            if (ch === quote) quote = null;
-            else cur += ch;
-          } else if (ch === '"' || ch === "'") {
-            quote = ch;
-          } else if (ch === ' ' || ch === '\t') {
-            if (cur) { parts.push(cur); cur = ''; }
-          } else {
-            cur += ch;
-          }
-        }
-        if (cur) parts.push(cur);
-        cmdSpec = { command: parts[0], args: parts.slice(1) };
+        const parts = tokenizeArgs(rawCmd);
+        if (parts.length > 0) cmdSpec = { command: parts[0], args: parts.slice(1) };
       } else if (Array.isArray(rawCmd)) {
         cmdSpec = { command: rawCmd[0], args: rawCmd.slice(1) };
       } else if (rawCmd && typeof rawCmd === 'object') {

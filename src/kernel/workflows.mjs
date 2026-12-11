@@ -4,18 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyMergePatch } from './graph.mjs';
-import { sha256Hex } from './store.mjs';
-
-const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-function readJsonSafe(filePath, fallback = null) {
-  if (!filePath || !fs.existsSync(filePath)) return fallback;
-  try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return fallback;
-  }
-}
+import { isPlainObj, readJsonSafe, sha256Hex } from './primitives.mjs';
 
 export function defaultSpecForLane(lane) {
   if (lane === 'integrate') {

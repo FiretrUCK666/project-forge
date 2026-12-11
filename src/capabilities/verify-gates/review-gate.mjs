@@ -2,20 +2,13 @@
 // -> Phase B2 (review_structure, diff unlocked, R2+ git range-diff +-3 line scope lock,
 // [minor]/[nit] & 0-mustFix guard, and /interrogate rerun-or-drop). Zero regex.
 
+import { isPlainObject, toPosix } from '../../kernel/primitives.mjs';
 import { runExecBounded } from '../git-sandbox/index.mjs';
 import { isFactSatisfyingInvariant, listRunFacts } from '../../kernel/facts.mjs';
 import { fenceUntrustedAdvisoryText } from './untrusted-scan.mjs';
 
 const MINOR_SEVERITIES = new Set(['minor', 'nit', 'info', 'style', 'advisory', 'suggestion']);
 const DEFAULT_PHASE_A_TYPES = Object.freeze(['pf.verify.untrusted_scan_ok', 'pf.verify.code_ok']);
-
-function isPlainObject(v) {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
-function toPosix(p) {
-  return String(p ?? '').replaceAll('\\', '/');
-}
 
 function isDigitCode(c) {
   return c >= 48 && c <= 57;

@@ -5,7 +5,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonicalJson, normalizeRow, sha256Hex, withImmediateTx } from './store.mjs';
+import { assertSafeSlotCmd, isPlainObj, makeErr, parseJson, toPosix } from './primitives.mjs';
+import { canonicalJson, normalizeRow, updateWorkspaceConfig, withImmediateTx } from './store.mjs';
+
+export { assertSafeSlotCmd };
 
 export const RULE_KINDS = Object.freeze(['require_read', 'require_check', 'require_skill', 'forbid_target', 'require_approval', 'warn_only', 'bounded_loop']);
 export const RULE_OUTCOMES = Object.freeze(['deny', 'warn', 'require_approval']);
@@ -20,10 +23,6 @@ const ASSET_SET = new Set(ASSET_KINDS);
 const PROPOSAL_SET = new Set(PROPOSAL_KINDS);
 const VERDICT_RANK = Object.freeze({ allow: 0, warn: 1, require_approval: 2, deny: 3 });
 const SCOPE_RANK = Object.freeze({ global: 0, team: 1, workspace: 2, run: 3 });
-
-const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const makeErr = (code, msg) => { const e = new Error(msg); e.code = code; return e; };
-const toPosix = (p) => String(p ?? '').replaceAll('\\', '/');
 
 export function matchesTargetPattern(targetValue, pattern) {
   const pat = toPosix(String(pattern ?? '').trim());
@@ -221,15 +220,11 @@ export function approveDraftProposal(store, proposalId, opts = {}) {
       for (const a of Array.isArray(prop.payload.assets) ? prop.payload.assets : []) createdAssets.push(registerExplicitAsset(store, { ...a, scope: 'workspace', workspaceId }));
       const wsCfgIn = prop.payload.workspace;
       if (workspaceId && isPlainObj(wsCfgIn) && (wsCfgIn.workflowId || isPlainObj(wsCfgIn.slots))) {
-        const curWs = normalizeRow(store.db.prepare('SELECT config_json, mode, default_lane FROM workspaces WHERE workspace_id = ?').get(workspaceId));
-        if (curWs) {
-          let cur = {};
-          try { cur = JSON.parse(curWs.config_json || '{}') || {}; } catch {}
-          if (typeof wsCfgIn.workflowId === 'string' && wsCfgIn.workflowId.trim()) cur.workflowId = wsCfgIn.workflowId.trim();
-          if (isPlainObj(wsCfgIn.slots)) cur.slots = { ...(isPlainObj(cur.slots) ? cur.slots : {}), ...wsCfgIn.slots };
-          const pd = sha256Hex(canonicalJson({ mode: curWs.mode, defaultLane: curWs.default_lane, config: cur }));
-          store.db.prepare('UPDATE workspaces SET config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?').run(canonicalJson(cur), pd, new Date().toISOString(), workspaceId);
-        }
+        updateWorkspaceConfig(store, workspaceId, ({ config }) => {
+          if (typeof wsCfgIn.workflowId === 'string' && wsCfgIn.workflowId.trim()) config.workflowId = wsCfgIn.workflowId.trim();
+          if (isPlainObj(wsCfgIn.slots)) config.slots = { ...(isPlainObj(config.slots) ? config.slots : {}), ...wsCfgIn.slots };
+          return { config };
+        });
       }
       if (isPlainObj(prop.payload.workflow)) {
         pendingWorkflow = prop.payload.workflow;
@@ -368,12 +363,6 @@ export function exportWorkspaceConfig(store, rootRealpath, opts = {}) {
   return out;
 }
 
-const BAD_CMD_SEGS = [';', '|', '&', '`', '$(', '>', '<', '\n', '\r', '\0'];
-export function assertSafeSlotCmd(cmd) {
-  const txt = Array.isArray(cmd) ? cmd.join(' ') : (isPlainObj(cmd) ? [cmd.command, ...(cmd.args || [])].join(' ') : String(cmd ?? ''));
-  for (const s of BAD_CMD_SEGS) if (txt.includes(s)) throw makeErr('PF_E_INVALID_SLOT_CMD', `Unsafe shell token in slot command: ${s}`);
-}
-
 export function importWorkspaceConfig(store, rootRealpath, rawCfg, opts = {}) {
   if (!isPlainObj(rawCfg) || Number(rawCfg.schemaVersion) !== 1) throw makeErr('PF_E_INVALID_CONFIG', 'Config must have schemaVersion: 1');
   const rootRow = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath));
@@ -403,16 +392,13 @@ export function importWorkspaceConfig(store, rootRealpath, rawCfg, opts = {}) {
   const createdRules = [];
   const createdAssets = [];
   withImmediateTx(store, () => {
-    const curWs = normalizeRow(store.db.prepare('SELECT config_json, mode, default_lane FROM workspaces WHERE workspace_id = ?').get(workspaceId));
-    let cur = {};
-    try { cur = JSON.parse(curWs?.config_json || '{}') || {}; } catch {}
-    if (typeof wsMeta.workflowId === 'string' && wsMeta.workflowId.trim()) cur.workflowId = wsMeta.workflowId.trim();
-    if (isPlainObj(wsMeta.slots)) cur.slots = { ...(isPlainObj(cur.slots) ? cur.slots : {}), ...wsMeta.slots };
-    const nextLane = wsMeta.defaultLane === 'integrate' || wsMeta.defaultLane === 'draft' ? wsMeta.defaultLane : (curWs?.default_lane || 'draft');
-    const nextMode = wsMeta.mode === 'team' || wsMeta.mode === 'solo' ? wsMeta.mode : (curWs?.mode || 'solo');
-    const pd = sha256Hex(canonicalJson({ mode: nextMode, defaultLane: nextLane, config: cur }));
-    store.db.prepare('UPDATE workspaces SET mode = ?, default_lane = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?')
-      .run(nextMode, nextLane, canonicalJson(cur), pd, new Date().toISOString(), workspaceId);
+    updateWorkspaceConfig(store, workspaceId, ({ ws, config }) => {
+      if (typeof wsMeta.workflowId === 'string' && wsMeta.workflowId.trim()) config.workflowId = wsMeta.workflowId.trim();
+      if (isPlainObj(wsMeta.slots)) config.slots = { ...(isPlainObj(config.slots) ? config.slots : {}), ...wsMeta.slots };
+      const defaultLane = wsMeta.defaultLane === 'integrate' || wsMeta.defaultLane === 'draft' ? wsMeta.defaultLane : (ws.default_lane || 'draft');
+      const mode = wsMeta.mode === 'team' || wsMeta.mode === 'solo' ? wsMeta.mode : (ws.mode || 'solo');
+      return { mode, defaultLane, config };
+    });
     for (const r of rulesIn) createdRules.push(createRule(store, { ...r, scope: 'workspace', workspaceId, origin: 'team' }));
     for (const a of assetsIn) createdAssets.push(registerExplicitAsset(store, { ...a, scope: 'workspace', workspaceId }));
   });

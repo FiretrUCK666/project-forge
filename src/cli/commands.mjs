@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isPlainObj, readJsonSafe } from '../kernel/primitives.mjs';
 import { computeBrokerEndpoint, ensureBrokerConnected, tryConnectAndPing } from '../kernel/broker.mjs';
 import { applyMergePatch } from '../kernel/graph.mjs';
 import { buildSanitizedEnv } from '../kernel/sandbox-contract.mjs';
@@ -94,13 +95,8 @@ function probeManifestsReadOnly(rootDir) {
 }
 
 function readJsonOrEmpty(filePath) {
-  if (!fs.existsSync(filePath)) return {};
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  const parsed = readJsonSafe(filePath, {});
+  return isPlainObj(parsed) ? parsed : {};
 }
 
 function readConfirmationInput() {
@@ -412,7 +408,6 @@ async function cmdExportSkill(positionals, flags, ctx) {
   const factoryWf = resolveFactoryWorkflowPath(path.join(ctx.pkgRoot, 'src', 'defaults'), id);
   const overrideWf = path.join(ctx.pfHome, 'overrides', `${id}.patch.json`);
   const userGuide = path.join(ctx.pfHome, 'templates', `${id}.md`);
-  const factoryGuide = path.join(ctx.pkgRoot, 'src', 'defaults', 'guides', `${id}.md`);
 
   const exported = [];
   if (factoryWf && fs.existsSync(factoryWf)) {
@@ -427,7 +422,6 @@ async function cmdExportSkill(positionals, flags, ctx) {
 
   let guideBody = `# ${id}\n\nExported from project-forge v8.\n`;
   if (fs.existsSync(userGuide)) guideBody = fs.readFileSync(userGuide, 'utf8');
-  else if (fs.existsSync(factoryGuide)) guideBody = fs.readFileSync(factoryGuide, 'utf8');
   const skillOut = path.join(outDir, 'SKILL.md');
   fs.writeFileSync(skillOut, guideBody, 'utf8');
   exported.push(skillOut);

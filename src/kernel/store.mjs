@@ -5,6 +5,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compareLex, delayMs, isPlainObj, parseJson, sha256Hex } from './primitives.mjs';
+
+export { sha256Hex };
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -203,10 +206,6 @@ CREATE INDEX IF NOT EXISTS idx_proposals_status ON draft_proposals(status, works
 const BACKOFF_SCHEDULE_MS = [25, 50, 100, 200];
 const MAX_OPEN_ATTEMPTS = 10;
 
-function compareUtf16(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 export function canonicalJson(value) {
   if (value === null || value === undefined) return 'null';
   const type = typeof value;
@@ -222,7 +221,7 @@ export function canonicalJson(value) {
     return '[' + parts.join(',') + ']';
   }
   if (type === 'object') {
-    const keys = Object.keys(value).sort(compareUtf16);
+    const keys = Object.keys(value).sort(compareLex);
     const parts = [];
     for (let i = 0; i < keys.length; i += 1) {
       const k = keys[i];
@@ -235,27 +234,16 @@ export function canonicalJson(value) {
   return 'null';
 }
 
-export function sha256Hex(input) {
-  const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
-  return crypto.createHash('sha256').update(buf).digest('hex');
-}
-
 export function normalizeRow(row) {
   if (!row || typeof row !== 'object') return null;
   const out = {};
-  for (const key of Object.keys(row)) {
-    if (Object.hasOwn(row, key)) {
-      out[key] = row[key];
-    }
-  }
+  for (const key of Object.keys(row)) if (Object.hasOwn(row, key)) out[key] = row[key];
   return out;
 }
 
 export function resolvePfHome(env = process.env) {
   const configured = env && Object.hasOwn(env, 'PF_HOME') ? env.PF_HOME : undefined;
-  if (typeof configured === 'string' && configured.trim().length > 0) {
-    return path.resolve(configured.trim());
-  }
+  if (typeof configured === 'string' && configured.trim().length > 0) return path.resolve(configured.trim());
   return path.join(os.homedir(), '.project-forge');
 }
 
@@ -265,12 +253,6 @@ function isSqliteBusyError(err) {
   if (code === 5 || code === 6) return true;
   const msg = String(err.message ?? err).toUpperCase();
   return msg.includes('SQLITE_BUSY') || msg.includes('SQLITE_LOCKED') || msg.includes('DATABASE IS LOCKED');
-}
-
-function delayMs(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }
 
 export async function openDbWithBackoff(dbPath, opts = {}) {
@@ -288,16 +270,8 @@ export async function openDbWithBackoff(dbPath, opts = {}) {
       return db;
     } catch (err) {
       lastErr = err;
-      if (db) {
-        try {
-          db.close();
-        } catch {
-          // Ignore close errors during retry cleanup.
-        }
-      }
-      if (!isSqliteBusyError(err) || attempt + 1 >= maxAttempts) {
-        throw err;
-      }
+      if (db) { try { db.close(); } catch {} }
+      if (!isSqliteBusyError(err) || attempt + 1 >= maxAttempts) throw err;
       const base = BACKOFF_SCHEDULE_MS[Math.min(attempt, BACKOFF_SCHEDULE_MS.length - 1)];
       const jitter = Math.floor(Math.random() * Math.max(5, Math.floor(base / 2)));
       await delayMs(base + jitter);
@@ -514,6 +488,42 @@ export function syncAttachedRootsIndex(store) {
   return indexPath;
 }
 
+export function computePolicyDigest({ mode, defaultLane, protectedBranches = ['main', 'master'], config = {} }) {
+  const branches = Array.isArray(protectedBranches) && protectedBranches.length > 0 ? protectedBranches : ['main', 'master'];
+  return sha256Hex(canonicalJson({ mode, defaultLane, protectedBranches: branches, config }));
+}
+
+export function getWorkspaceProtectedBranches(store, workspaceId) {
+  const row = normalizeRow(
+    store.db.prepare('SELECT protected_branches_json FROM workspace_roots WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1').get(workspaceId)
+  );
+  const parsed = parseJson(row?.protected_branches_json, null);
+  return Array.isArray(parsed) && parsed.length > 0 ? parsed : ['main', 'master'];
+}
+
+export function updateWorkspaceConfig(store, workspaceId, patchFnOrObj) {
+  return withImmediateTx(store, () => {
+    const ws = normalizeRow(store.db.prepare('SELECT * FROM workspaces WHERE workspace_id = ?').get(workspaceId));
+    if (!ws) return null;
+    const rawCfg = parseJson(ws.config_json, {});
+    const baseCfg = isPlainObj(rawCfg) ? { ...rawCfg } : {};
+    const patchRes = typeof patchFnOrObj === 'function'
+      ? patchFnOrObj({ ws, config: baseCfg })
+      : (patchFnOrObj || {});
+    const nextCfg = isPlainObj(patchRes?.config) ? patchRes.config : baseCfg;
+    const nextMode = patchRes?.mode === 'team' || patchRes?.mode === 'solo' ? patchRes.mode : ws.mode;
+    const nextLane = patchRes?.defaultLane === 'integrate' || patchRes?.defaultLane === 'draft' ? patchRes.defaultLane : ws.default_lane;
+    const protectedBranches = Array.isArray(patchRes?.protectedBranches) && patchRes.protectedBranches.length > 0
+      ? patchRes.protectedBranches
+      : getWorkspaceProtectedBranches(store, workspaceId);
+    const policyDigest = computePolicyDigest({ mode: nextMode, defaultLane: nextLane, protectedBranches, config: nextCfg });
+    const now = new Date().toISOString();
+    store.db.prepare('UPDATE workspaces SET mode = ?, default_lane = ?, config_json = ?, policy_digest = ?, updated_at = ? WHERE workspace_id = ?')
+      .run(nextMode, nextLane, canonicalJson(nextCfg), policyDigest, now, workspaceId);
+    return { workspaceId, mode: nextMode, defaultLane: nextLane, config: nextCfg, policyDigest };
+  });
+}
+
 export function attachWorkspaceRoot(store, params) {
   const rootRealpath = String(params?.rootRealpath || '');
   if (!rootRealpath) throw new Error('rootRealpath is required');
@@ -532,7 +542,7 @@ export function attachWorkspaceRoot(store, params) {
       store.db.prepare('SELECT root_id, workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath)
     );
     const now = new Date().toISOString();
-    const policyDigest = sha256Hex(canonicalJson({ mode, defaultLane, protectedBranches, config }));
+    const policyDigest = computePolicyDigest({ mode, defaultLane, protectedBranches, config });
 
     if (existingRoot) {
       store.db

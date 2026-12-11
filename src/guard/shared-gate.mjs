@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { toPosix } from '../kernel/primitives.mjs';
 
 const READ_TOOLS = new Set(['read', 'read_file', 'readfile', 'file_read']);
 const GIT_OPTS_WITH_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
@@ -13,7 +14,6 @@ const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'sh.exe
 const PWSH_SHELLS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 const CMD_SHELLS = new Set(['cmd', 'cmd.exe']);
 const SHELL_SEPS = new Set([';', '&&', '||', '|', '&', '\n']);
-const toPosix = (p) => String(p ?? '').replaceAll('\\', '/');
 const normKey = (p) => (process.platform === 'win32' ? path.resolve(String(p)).toLowerCase() : path.resolve(String(p)));
 
 function safeRealpathSync(p) {

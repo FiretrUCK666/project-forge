@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { sha256Hex } from '../../kernel/primitives.mjs';
 import { compareLex, parsePorcelainV2Z, runGit, safeRealpath, toPosixPath } from './git-inspect.mjs';
 
 const ZIP_LOCAL_SIG = 0x04034b50;
@@ -12,10 +13,6 @@ const ZIP_METHOD_DEFLATE = 8;
 const ZIP_FLAG_UTF8 = 0x0800;
 
 const computeCrc32 = (buf) => zlib.crc32(buf) >>> 0;
-
-function sha256Hex(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex');
-}
 
 function formatUtcStamp(date = new Date()) {
   const pad = (n, w = 2) => String(n).padStart(w, '0');

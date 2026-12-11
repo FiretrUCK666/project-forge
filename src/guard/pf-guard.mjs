@@ -10,17 +10,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { tryBrokerCall } from '../kernel/broker.mjs';
 import { isFactSatisfyingInvariant } from '../kernel/facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease } from '../kernel/graph.mjs';
-import { evaluateRules, matchesTargetPattern, resolveEffectiveRules } from '../kernel/rules.mjs';
+import { parseJson, toPosix } from '../kernel/primitives.mjs';
+import { evaluateRules, resolveEffectiveRules } from '../kernel/rules.mjs';
 import { canonicalJson, normalizeRow } from '../kernel/store.mjs';
-import { defaultSpecForLane, loadWorkflowSpec } from '../kernel/workflows.mjs';
+import { loadWorkflowSpec } from '../kernel/workflows.mjs';
 import { fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs } from './shared-gate.mjs';
 
 const SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd', 'shell', 'exec', 'terminal', 'run_command']);
 const WRITE_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'write_file', 'edit_file', 'patch', 'apply_patch']);
 const PROTECTED_SEGS = Object.freeze(['.git/config', '.git/hooks/', '.project-forge/']);
 const PATCH_PREFIXES = Object.freeze(['*** Add File:', '*** Update File:', '*** Delete File:', '*** Move to:']);
-const toPosix = (p) => String(p ?? '').replaceAll('\\', '/');
-const parseJson = (raw, fb) => { try { return JSON.parse(raw || '') ?? fb; } catch { return fb; } };
 
 function extractPatchTargets(raw) {
   if (typeof raw !== 'string' || !raw) return [];
@@ -125,10 +124,7 @@ function loadActiveGuardState(pfHome, workspaceId, sessionKey, defaultsDir = nul
     let spec = null;
     let leaseEpoch = null;
     if (run) {
-      const ov = parseJson(run.graph_override_json, null);
-      spec = ov && typeof ov === 'object' && ov.nodes && Object.keys(ov.nodes).length > 0
-        ? ov
-        : loadWorkflowSpec({ pfHome, defaultsDir, workflowId: run.workflow_id, lane: run.lane, graphOverrideJson: run.graph_override_json });
+      spec = loadWorkflowSpec({ pfHome, defaultsDir, workflowId: run.workflow_id, lane: run.lane, graphOverrideJson: run.graph_override_json });
       const lastScopedFact = [...facts].reverse().find((f) => f?.epoch?.scopeDigests && Object.keys(f.epoch.scopeDigests).length > 0);
       leaseEpoch = {
         lane: run.lane, isolationMode: run.isolation_mode,

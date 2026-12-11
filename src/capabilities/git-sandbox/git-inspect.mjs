@@ -1,14 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { compareLex, toPosix as toPosixPath } from '../../kernel/primitives.mjs';
 import { runExecBounded } from './exec-bounded.mjs';
 
-export function toPosixPath(p) {
-  return String(p ?? '').replaceAll('\\', '/');
-}
-
-export function compareLex(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
+export { compareLex, toPosixPath };
 
 export function matchesPatternList(relPath, patterns) {
   if (!Array.isArray(patterns) || patterns.length === 0) return false;

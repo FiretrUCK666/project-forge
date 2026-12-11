@@ -99,8 +99,3 @@ export function renderTopbar(state, actions) {
     )
   );
 }
-
-export function renderUrgentBanner() {
-  const slot = document.getElementById('urgent-bar');
-  if (slot) clearAndAppend(slot);
-}

@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SHELL_META_TOKENS } from '../../kernel/primitives.mjs';
 
 export const MAX_HEAD_BYTES = 32 * 1024 * 1024;
 export const MAX_TAIL_BYTES = 1 * 1024 * 1024;
@@ -100,7 +101,6 @@ export function buildSanitizedExecEnv(opts = {}) {
 const BARE_SHELL_NAMES = new Set([
   'sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'cmd', 'cmd.exe', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
 ]);
-const SHELL_META_TOKENS = Object.freeze([';', '|', '&', '`', '$(', '>', '<', '\n', '\r', '\0']);
 
 export function validateNonShellArgv(command, args = []) {
   if (typeof command !== 'string' || command.trim().length === 0) {

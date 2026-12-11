@@ -43,7 +43,6 @@ h1, h2, h3, h4, p { margin: 0; }
 .dot-bad { background: var(--bad); }
 .dot-accent { background: var(--accent); }
 .dot-muted { background: var(--muted); }
-.urgent-slot:empty { display: none; }
 .main { padding: 20px 24px 44px; max-width: 1400px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 
 /* Elevated Modules & Grids */

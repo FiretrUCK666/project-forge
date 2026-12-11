@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { makeError, toPosix as normalizePosixPath } from '../../kernel/primitives.mjs';
 
 export const SECRET_PREFIXES = Object.freeze([
   '-----BEGIN ',
@@ -28,16 +29,6 @@ export const FORBIDDEN_SECRET_BASENAMES = Object.freeze([
 ]);
 
 export const MAX_SECRET_SCAN_BYTES = 8 * 1024 * 1024;
-
-function normalizePosixPath(filePath) {
-  return String(filePath ?? '').replaceAll('\\', '/');
-}
-
-function makeError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
-}
 
 function isPathContained(realRoot, targetPath) {
   const rel = path.relative(realRoot, targetPath);

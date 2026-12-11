@@ -1,23 +1,12 @@
 // Core 30-line proof.json contract validator: rejects fake-green results,
 // deleted artifacts, invalid soundness witnesses, and missing comprehension fields. Zero regex.
 
-export const PROOF_SCHEMA_VERSION = 1;
+import { isLowerHex64, isPlainObject } from '../../kernel/primitives.mjs';
 
-function isPlainObject(v) {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
+export const PROOF_SCHEMA_VERSION = 1;
 
 function isNonEmptyString(v) {
   return typeof v === 'string' && v.trim().length > 0;
-}
-
-function isLowerHex64(v) {
-  if (typeof v !== 'string' || v.length !== 64) return false;
-  for (let i = 0; i < 64; i += 1) {
-    const c = v.charCodeAt(i);
-    if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) return false;
-  }
-  return true;
 }
 
 export function validateProofBundle(proof, ctx = {}) {

@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isLowerHex64, isPlainObject, isSafeId, makeError } from './primitives.mjs';
 import {
   canonicalJson,
   normalizeRow,
@@ -26,16 +27,6 @@ const PRE_EDIT_ORIENT_FACTS = new Set(['pf.draft.oriented', 'pf.integrate.orient
 export const MAX_BLOB_BYTES = 32 * 1024 * 1024;
 export const MAX_SLICE_BYTES = 1 * 1024 * 1024;
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function makeError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
-}
-
 function requireNonEmptyString(obj, key, label) {
   if (!Object.hasOwn(obj, key) || typeof obj[key] !== 'string' || obj[key].trim().length === 0) {
     throw makeError('PF_E_INVALID_FACT', `${label} requires non-empty string field "${key}"`);
@@ -43,27 +34,8 @@ function requireNonEmptyString(obj, key, label) {
   return obj[key];
 }
 
-function isLowerHex64(value) {
-  if (typeof value !== 'string' || value.length !== 64) return false;
-  for (let i = 0; i < 64; i += 1) {
-    const code = value.charCodeAt(i);
-    const isDigit = code >= 48 && code <= 57;
-    const isHexLower = code >= 97 && code <= 102;
-    if (!isDigit && !isHexLower) return false;
-  }
-  return true;
-}
-
 function assertSafeSegment(segment, label) {
-  if (
-    typeof segment !== 'string' ||
-    segment.length === 0 ||
-    segment === '.' ||
-    segment === '..' ||
-    segment.includes('/') ||
-    segment.includes('\\') ||
-    segment.includes('\0')
-  ) {
+  if (!isSafeId(segment)) {
     throw makeError('PF_E_INVALID_PATH_SEGMENT', `Invalid ${label}`);
   }
 }

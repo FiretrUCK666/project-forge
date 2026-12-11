@@ -6,13 +6,13 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isPlainObj } from '../kernel/primitives.mjs';
 import { writeJsonAtomic } from '../kernel/store.mjs';
 
 const VALID_ALGS = new Set([-7, -257]);
 const FLAG_UP = 0x01;
 const FLAG_UV = 0x04;
 
-function isPlainObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 function sha256Buf(input) {
   return crypto.createHash('sha256').update(Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8')).digest();
 }

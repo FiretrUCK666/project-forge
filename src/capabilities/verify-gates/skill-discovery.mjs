@@ -2,9 +2,9 @@
 // registered paths / PF_SKILL_DIRS only — zero hidden home directory scanning)
 // and <=3KB Inline-or-Spill payload preparation. Zero regex.
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { compareLex, isPlainObject, isSafeId as isSafeSkillId, sha256Hex as sha256Buf } from '../../kernel/primitives.mjs';
 import { putBlob } from '../../kernel/facts.mjs';
 import { formatSkillInlineOrSpill } from '../../kernel/mcp-server.mjs';
 import { runExecBounded } from '../git-sandbox/index.mjs';
@@ -13,10 +13,6 @@ export const SKILL_INLINE_BUDGET_BYTES = 3072;
 export const SKILL_SPILL_PREVIEW_BYTES = 2048;
 
 const VALID_EFFECT_CLASSES = new Set(['read', 'sandbox-write', 'external-oneway']);
-const sha256Buf = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
-const compareLex = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const isSafeSkillId = (id) => typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..' && !id.includes('/') && !id.includes('\\') && !id.includes('\0');
 
 export function extractMarkdownTitle(rawText, fallbackId = '') {
   const str = Buffer.isBuffer(rawText) ? rawText.toString('utf8') : String(rawText ?? '');

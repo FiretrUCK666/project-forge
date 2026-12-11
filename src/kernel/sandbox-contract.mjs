@@ -1,6 +1,8 @@
 // Dependency-inversion contract between kernel and upper capability layers.
 // Kernel modules may import this file; this file imports only Node built-ins.
 
+import { isPlainObject } from './primitives.mjs';
+
 export const STRIPPED_ENV_KEYS = Object.freeze([
   'NODE_OPTIONS',
   'PYTHONPATH',
@@ -16,10 +18,6 @@ export const STRIPPED_ENV_KEYS = Object.freeze([
 const STRIPPED_UPPER = new Set(STRIPPED_ENV_KEYS.map((k) => k.toUpperCase()));
 const VALID_EFFECTS = new Set(['read', 'write', 'verify', 'external']);
 const VALID_SANDBOX_MODES = new Set(['in-place-draft', 'in-place-audited', 'hermetic-worktree']);
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 export function buildSanitizedEnv(baseEnv = process.env, extraAllow = {}) {
   const out = {};

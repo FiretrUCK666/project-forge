@@ -2,6 +2,7 @@
 // challenges, opaque authority token table, and interrupt state machine.
 
 import crypto from 'node:crypto';
+import { isPlainObject, makeError, parseJson } from './primitives.mjs';
 import {
   appendRunEvent,
   canonicalJson,
@@ -18,16 +19,6 @@ const VALID_INTERRUPT_KINDS = new Set([
   'waiver', 'tests_deleted', 'verifier_modified', 'split_drop_failing', 'stagnation', 'approval',
 ]);
 const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-function isPlainObject(v) {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
-function makeError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
-}
 
 function generateShortCode() {
   const bytes = crypto.randomBytes(6);
@@ -104,13 +95,14 @@ export function checkSeparationOfDuties(run, facts = [], approvals = [], opts = 
 export function listActiveApprovals(store, runId) {
   const rows = store.db
     .prepare(
-      'SELECT authority_id, kind, workspace_id, run_id, issued_by, revoked_at, expires_at FROM authorities WHERE run_id = ? AND kind IN (?, ?) AND revoked_at IS NULL'
+      'SELECT authority_id, kind, workspace_id, run_id, scope_json, issued_by, revoked_at, expires_at FROM authorities WHERE run_id = ? AND kind IN (?, ?) AND revoked_at IS NULL'
     )
     .all(runId, 'approval', 'waiver');
   const now = Date.now();
   return rows
     .map((r) => normalizeRow(r))
-    .filter((r) => r && Date.parse(String(r.expires_at)) > now);
+    .filter((r) => r && Date.parse(String(r.expires_at)) > now)
+    .map((r) => ({ ...r, scope: parseJson(r.scope_json, {}) }));
 }
 
 export function checkMonotonicAiOnly(proposal) {

@@ -1,0 +1,142 @@
+// Broker JSON-RPC handler table: workspace lifecycle, run orient/promote/abort,
+// guard post-tool/stop-check hooks, run status, and interrupt resolution.
+
+import crypto from 'node:crypto';
+import { parseJson } from './primitives.mjs';
+import {
+  appendRunEvent,
+  attachWorkspaceRoot,
+  canonicalJson,
+  detachWorkspaceRoot,
+  listWorkspaces,
+  normalizeRow,
+  withImmediateTx,
+} from './store.mjs';
+import { emitFact, isFactSatisfyingInvariant, listRunFacts } from './facts.mjs';
+import { getAllowedScopeModesForLane, projectCapabilityLease } from './graph.mjs';
+import { listPendingInterrupts, resolveInterruptWithApproval } from './policy.mjs';
+import {
+  buildCurrentEpoch,
+  derivePostHookOnline,
+  resolveEffectiveRoot,
+  specForRun,
+} from './run-engine.mjs';
+
+export function createBrokerRpcHandlers(ctx) {
+  const { store, pfHome, registry, mcpHandler } = ctx;
+  const resolvedPfHome = pfHome || store?.pfHome;
+  const dispatchMcp = typeof mcpHandler === 'function'
+    ? mcpHandler
+    : async () => { throw new Error('mcpHandler is required'); };
+
+  return {
+    'mcp/request': async (params) => dispatchMcp(params),
+    'workspace/attach': async (params) => attachWorkspaceRoot(store, params),
+    'workspace/detach': async (params) => detachWorkspaceRoot(store, params?.rootRealpath),
+    'workspace/list': async () => ({ workspaces: listWorkspaces(store) }),
+    'run/orient': async (params) => (await dispatchMcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pf_orient', arguments: params || {} } }))?.result,
+    'run/promote': async (params) => {
+      const isolationMode = params?.isolationMode === 'hermetic-worktree' ? 'hermetic-worktree' : 'in-place-audited';
+      const baseRefOid = params?.baseRefOid || null;
+      return withImmediateTx(store, () => {
+        let workspaceId = params?.workspaceId || null;
+        const parentRunId = params?.runId || null;
+        let riskTier = 'standard';
+        if (parentRunId) {
+          const prev = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(parentRunId));
+          if (!prev) throw new Error(`Run not found: ${parentRunId}`);
+          workspaceId = prev.workspace_id;
+          riskTier = prev.peak_risk_tier || prev.risk_tier || 'standard';
+        } else if (params?.rootRealpath) {
+          const rootRow = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(params.rootRealpath));
+          if (!rootRow) throw new Error('Workspace is not attached');
+          workspaceId = rootRow.workspace_id;
+        }
+        if (!workspaceId) throw new Error('workspaceId, runId, or rootRealpath is required');
+        const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
+        const now = new Date().toISOString();
+        store.db
+          .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, worktree_path, created_at, updated_at) VALUES (?, ?, \'integrate-feature\', \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?)')
+          .run(newRunId, workspaceId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, params?.worktreePath ?? null, now, now);
+        appendRunEvent(store, newRunId, 'run_promoted', { workspaceId, parentRunId, lane: 'integrate', isolationMode, baseRefOid, worktreePath: params?.worktreePath ?? null });
+        return { runId: newRunId, workspaceId, lane: 'integrate', isolationMode, baseRefOid, parentRunId, worktreePath: params?.worktreePath ?? null };
+      });
+    },
+    'run/abort': async (params) => {
+      const runId = String(params?.runId || '');
+      if (!runId) throw new Error('runId is required');
+      return withImmediateTx(store, () => {
+        const now = new Date().toISOString();
+        const info = store.db.prepare("UPDATE runs SET status = 'aborted', updated_at = ? WHERE run_id = ? AND status IN ('active', 'awaiting_human')").run(now, runId);
+        if (Number(info.changes) > 0) appendRunEvent(store, runId, 'run_aborted', { reason: params?.reason || 'Aborted via broker' });
+        return { runId, aborted: Number(info.changes) > 0 };
+      });
+    },
+    'guard/post-tool': async (params) => {
+      const workspaceId = String(params?.workspaceId || '');
+      if (!workspaceId) return { ok: false };
+      const sk = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : null;
+      const run = sk
+        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(workspaceId, sk, 'active', 'awaiting_human'))
+        : (() => {
+            const rows = store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 2').all(workspaceId, 'active', 'awaiting_human');
+            return rows.length === 1 ? normalizeRow(rows[0]) : null;
+          })();
+      if (!run) return { ok: false };
+      const now = new Date().toISOString();
+      const observed = params?.observed || null;
+      const filesRead = parseJson(run.files_read_json, []);
+      if (observed?.factType === 'observed:read' && observed.relPath && !filesRead.includes(observed.relPath)) {
+        filesRead.push(observed.relPath);
+      }
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET last_post_hook_at = ?, files_read_json = ?, updated_at = ? WHERE run_id = ?')
+          .run(now, canonicalJson(filesRead), now, run.run_id);
+      });
+      if (observed?.factType && observed?.subject) {
+        const ep = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+        emitFact(store, resolvedPfHome, {
+          workspaceId, runId: run.run_id, subject: observed.subject, type: observed.factType, verdict: 'verified',
+          lane: run.lane, isolationMode: run.isolation_mode, scopeMode: ep.scopeMode, epoch: ep,
+          proof: { kind: 'host-observed', actor: 'host-hook' }, payload: { tool: params?.toolName || null, relPath: observed.relPath || null },
+        });
+      }
+      return { ok: true, runId: run.run_id, stampedAt: now };
+    },
+    'guard/stop-check': async (params) => {
+      const run = params?.runId
+        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(params.runId))
+        : null;
+      if (!run) return { found: false };
+      const spec = specForRun(ctx, run);
+      const facts = listRunFacts(store, run.run_id);
+      const currentEpoch = await buildCurrentEpoch(store, run, registry, resolveEffectiveRoot(store, run));
+      const allowedScopes = getAllowedScopeModesForLane(run.lane);
+      const lease = projectCapabilityLease({ run, spec, facts, role: run.lane === 'integrate' ? 'coordinator' : 'solo', hostCapabilities: { hasPostToolHook: derivePostHookOnline(run) }, currentEpoch });
+      const validTypes = new Set(
+        facts.filter((f) => isFactSatisfyingInvariant(f, { factType: f.type, allowedScopeModes: allowedScopes }, currentEpoch)).map((f) => f.type)
+      );
+      const missingFacts = (Array.isArray(spec.invariants) ? spec.invariants : [])
+        .filter((inv) => inv?.factType && !validTypes.has(inv.factType))
+        .map((inv) => inv.factType);
+      for (const r of lease.requiredFacts || []) {
+        if (r?.fact && !validTypes.has(r.fact) && !missingFacts.includes(r.fact)) missingFacts.push(r.fact);
+      }
+      return { found: true, lane: run.lane, status: run.status, missingFacts, activeNodeIds: lease.activeNodeIds };
+    },
+    'run/status': async (params) => {
+      const row = params?.runId
+        ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(params.runId))
+        : normalizeRow(store.db.prepare('SELECT * FROM runs ORDER BY updated_at DESC LIMIT 1').get());
+      if (!row) return { found: false };
+      return { found: true, run: row, pendingInterrupts: listPendingInterrupts(store, { runId: row.run_id }) };
+    },
+    'interrupt/list': async (params) => ({ interrupts: listPendingInterrupts(store, params || {}) }),
+    'interrupt/resolve': async (params) =>
+      resolveInterruptWithApproval(store, String(params?.shortCode || ''), {
+        approved: Boolean(params?.approved),
+        actor: params?.actor || 'human-cli',
+        reason: params?.reason || '',
+      }),
+  };
+}

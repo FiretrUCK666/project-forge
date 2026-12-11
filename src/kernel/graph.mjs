@@ -8,6 +8,11 @@ import { applyMergePatch, assertSafeKeys, evaluatePredicate, makeMergePatch } fr
 import { createSubgraphExecutor, MAX_SUBGRAPH_DEPTH } from './subgraph.mjs';
 
 export { applyMergePatch, evaluatePredicate, makeMergePatch, MAX_SUBGRAPH_DEPTH };
+export const NODE_SCHEMA_FIELDS = Object.freeze([
+  'kind', 'title', 'capabilityId', 'order', 'role', 'sandboxMode', 'dependsOn', 'emits',
+  'rejectTo', 'maxRetries', 'input', 'skillId', 'docRefs', 'when', 'outputs', 'onFail',
+  'writableGlobs', 'requiredFacts', 'requireDistinctSession',
+]);
 const MAX_DEAD_ENDS = 20;
 
 export function validateAndSortGraph(spec) {

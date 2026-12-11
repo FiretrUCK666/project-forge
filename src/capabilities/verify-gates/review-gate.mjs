@@ -51,20 +51,9 @@ export function assertPhaseAGreen(runState, requiredPhaseATypes = DEFAULT_PHASE_
   return { ok: missing.length === 0, missing, phaseAFacts: matched };
 }
 
-export function buildPhaseB1Context({
-  runState = {},
-  acceptanceCriteria = [],
-  featureMap = null,
-  proofBundle = null,
-  changedPaths = [],
-  fencedRepoDocs = [],
-} = {}) {
+export function buildPhaseB1Context({ runState = {}, acceptanceCriteria = [], featureMap = null, proofBundle = null, changedPaths = [], fencedRepoDocs = [] } = {}) {
   const docs = Array.isArray(fencedRepoDocs)
-    ? fencedRepoDocs.map((d) =>
-      d && d.untrustedData === true
-        ? d
-        : fenceUntrustedAdvisoryText(d?.label || 'repo-doc', d?.content ?? '', d?.sourceRef || '')
-    )
+    ? fencedRepoDocs.map((d) => (d && d.untrustedData === true ? d : fenceUntrustedAdvisoryText(d?.label || 'repo-doc', d?.content ?? '', d?.sourceRef || '')))
     : [];
   const normPaths = (Array.isArray(changedPaths) ? changedPaths : []).map(toPosix);
   let featureSlice = null;
@@ -75,31 +64,17 @@ export function buildPhaseB1Context({
     });
   }
   return {
-    phase: 'review_behavior',
-    runId: runState?.runId ?? runState?.run_id ?? null,
-    headSha: runState?.headSha ?? null,
-    diffLocked: true,
-    diffHunks: null,
-    allowedTools: ['Read', 'Grep', 'Glob'],
-    forbiddenCommands: ['git diff', 'git show', 'git format-patch'],
-    acceptanceCriteria: Array.isArray(acceptanceCriteria) ? acceptanceCriteria : [],
-    featureMapSlice: featureSlice,
-    proofBundle: proofBundle || null,
-    changedPaths: normPaths,
-    fencedRepoDocs: docs,
+    phase: 'review_behavior', runId: runState?.runId ?? runState?.run_id ?? null, headSha: runState?.headSha ?? null,
+    diffLocked: true, diffHunks: null, allowedTools: ['Read', 'Grep', 'Glob'], forbiddenCommands: ['git diff', 'git show', 'git format-patch'],
+    acceptanceCriteria: Array.isArray(acceptanceCriteria) ? acceptanceCriteria : [], featureMapSlice: featureSlice,
+    proofBundle: proofBundle || null, changedPaths: normPaths, fencedRepoDocs: docs,
   };
 }
 
 export function canUnlockPhaseB2({ facts = [], b1Fact = null, currentEpoch = null, headSha = null } = {}) {
   const candidates = [];
   if (b1Fact) candidates.push(b1Fact);
-  if (Array.isArray(facts)) {
-    for (const f of facts) {
-      if (f && (f.type === 'pf.review.behavior' || f.type === 'review.behavior' || f.type === 'behavioralVerdict')) {
-        candidates.push(f);
-      }
-    }
-  }
+  if (Array.isArray(facts)) for (const f of facts) if (f && (f.type === 'pf.review.behavior' || f.type === 'review.behavior' || f.type === 'behavioralVerdict')) candidates.push(f);
   const valid = candidates.find((f) => {
     if (!f || f.verdict !== 'verified') return false;
     if (f.proof?.kind === 'unverified-claim') return false;
@@ -112,13 +87,7 @@ export function canUnlockPhaseB2({ facts = [], b1Fact = null, currentEpoch = nul
     if (headSha && (typeof f.payload?.headSha !== 'string' || f.payload.headSha !== headSha)) return false;
     return true;
   });
-  if (!valid) {
-    return {
-      ok: false,
-      code: 'PF_E_PHASE_B1_REQUIRED',
-      reason: 'Phase B2 (review_structure) cannot unlock before a verified Phase B1 behavioralVerdict exists for the current epoch',
-    };
-  }
+  if (!valid) return { ok: false, code: 'PF_E_PHASE_B1_REQUIRED', reason: 'Phase B2 (review_structure) cannot unlock before a verified Phase B1 behavioralVerdict exists for the current epoch' };
   return { ok: true, b1Fact: valid };
 }
 

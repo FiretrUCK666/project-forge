@@ -8,7 +8,7 @@ import { computeBrokerEndpoint, ensureBrokerConnected, tryConnectAndPing } from 
 import { applyMergePatch } from '../kernel/graph.mjs';
 import { closeStore, openStore, resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
 import { exportWorkspaceConfig, importWorkspaceConfig } from '../kernel/rules.mjs';
-import { resolveFactoryWorkflowPath } from '../kernel/workflows.mjs';
+import { loadWorkflowSpec, resolveFactoryWorkflowPath } from '../kernel/workflows.mjs';
 import { probeWorkspaceDir, runGitReadOnly } from '../kernel/workspace-probe.mjs';
 import { adoptDirtyIntoWorktree, createFullWorktree } from '../capabilities/git-sandbox/index.mjs';
 
@@ -47,7 +47,16 @@ async function cmdAttach(positionals, flags, ctx) {
   if (!probe.ok) throw new Error(probe.error || `Target directory does not exist: ${target}`);
   const { rootRealpath, gitCommonDirRealpath, isGitRepo, name, ecosystems, candidateScripts } = probe;
   const attachCfg = { ecosystems, candidateScripts, registeredProbesOnly: Boolean(flags['non-interactive']) };
-  if (typeof flags.workflow === 'string' && flags.workflow.trim()) attachCfg.workflowId = flags.workflow.trim();
+  let inferredLane = flags.lane === 'integrate' || flags.lane === 'draft' ? flags.lane : undefined;
+  if (typeof flags.workflow === 'string' && flags.workflow.trim()) {
+    attachCfg.workflowId = flags.workflow.trim();
+    if (!inferredLane) {
+      try {
+        const wfSpec = loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: path.join(ctx.pkgRoot, 'src', 'defaults'), workflowId: attachCfg.workflowId, lane: 'draft' });
+        if (wfSpec?.lane === 'integrate' || wfSpec?.lane === 'draft') inferredLane = wfSpec.lane;
+      } catch {}
+    }
+  }
   if (typeof flags.verify === 'string' && flags.verify.trim()) {
     attachCfg.slots = { test: flags.verify.trim() };
     attachCfg.verifyCommand = flags.verify.trim();
@@ -56,7 +65,7 @@ async function cmdAttach(positionals, flags, ctx) {
   try {
     const res = await client.call('workspace/attach', {
       workspaceId: typeof flags.workspace === 'string' ? flags.workspace : undefined,
-      rootRealpath, gitCommonDirRealpath, isGitRepo, name, config: attachCfg,
+      rootRealpath, gitCommonDirRealpath, isGitRepo, name, ...(inferredLane ? { defaultLane: inferredLane } : {}), config: attachCfg,
     });
     output({ ...res, isGitRepo, ecosystems, candidateScripts }, Boolean(flags.json), `Attached workspace ${res.workspaceId} (${rootRealpath})`);
     return 0;

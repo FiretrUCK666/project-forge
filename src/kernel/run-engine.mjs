@@ -97,15 +97,21 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
   }
   if (!wsRow) return { error: ['PF_E_WORKSPACE_NOT_ATTACHED', 'No attached workspace matches the request', 'Run `pf attach` or pass `autoAttach: true` to pf_orient.'] };
   const sessionKey = resolveEffectiveSessionKey(args, meta);
+  const wsCfg = parseJson(wsRow.config_json, {});
   const reqWf = typeof args.workflowId === 'string' && args.workflowId.trim() ? args.workflowId.trim() : null;
+  const configuredWf = typeof wsCfg.workflowId === 'string' && wsCfg.workflowId.trim() ? wsCfg.workflowId.trim() : null;
+  const effectiveWf = reqWf || configuredWf;
   const reqLane = args.lane === 'integrate' || args.lane === 'draft' ? args.lane : null;
   if (reqWf && !isSafeId(reqWf)) return { error: ['PF_E_INVALID_WORKFLOW', `Invalid workflowId: ${reqWf}`, 'Provide a safe workflow identifier without path separators.'] };
   if (reqWf && ctx && !workflowExists({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: reqWf })) return { error: ['PF_E_WORKFLOW_NOT_FOUND', `Workflow not found: ${reqWf}`, 'Choose an installed factory or user workflow template.'] };
-  const probedWf = reqWf && ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: reqWf, lane: wsRow.default_lane || 'draft' }) : null;
+  const probedWf = effectiveWf && ctx ? loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: effectiveWf, lane: wsRow.default_lane || 'draft' }) : null;
   if (args.forceNewRun !== true) {
-    const activeRun = sessionKey
+    let activeRun = sessionKey
       ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, sessionKey, 'active', 'awaiting_human'))
       : normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key IS NULL AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
+    if (!activeRun && args.role === 'reviewer') {
+      activeRun = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
+    }
     if (activeRun && (!reqLane || reqLane === activeRun.lane)) {
       if (reqWf && reqWf !== activeRun.workflow_id) {
         if (activeRun.status === 'awaiting_human') return { error: ['PF_E_WORKFLOW_DOWNGRADE', 'Cannot switch workflow while awaiting human decision', 'Resolve pending interrupt or use forceNewRun: true.'] };
@@ -132,9 +138,7 @@ export function findOrCreateRun(store, args, meta = {}, ctx = null) {
     return { error: ['PF_E_WORKFLOW_DOWNGRADE', `Cannot run draft workflow ${reqWf} on team integrate lane`, 'Select an integrate workflow template.'] };
   }
   const isolationMode = lane === 'integrate' ? 'in-place-audited' : 'in-place-draft';
-  const wsCfg = parseJson(wsRow.config_json, {});
-  const workflowId = reqWf
-    || (typeof wsCfg.workflowId === 'string' && wsCfg.workflowId.trim() ? wsCfg.workflowId.trim() : (lane === 'integrate' ? 'integrate-feature' : 'draft-quick'));
+  const workflowId = effectiveWf || (lane === 'integrate' ? 'integrate-feature' : 'draft-quick');
   const now = new Date().toISOString();
   const frozenSnapshot = {
     frozenAt: now,
@@ -413,7 +417,7 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   if (typeof cap.execute !== 'function') {
     return toolError('PF_E_CAPABILITY_UNAVAILABLE', `Capability "${cap.id}" has no registered executor`, 'Register an executable capability provider before invoking pf_run.');
   }
-  const execRes = await cap.execute({ store, pfHome, run, lease, nodeId, workspaceRoot, input: mergedInput, epoch: currentEpoch });
+  const execRes = await cap.execute({ store, pfHome, run, lease, nodeId, spec, activeNode, workspaceRoot, input: mergedInput, epoch: currentEpoch });
   const exitCode = typeof execRes?.exitCode === 'number' ? execRes.exitCode : 0;
   const verdict = exitCode !== 0 ? 'failed' : (execRes?.verdict || 'verified');
   const epoch = {

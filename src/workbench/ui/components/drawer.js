@@ -37,7 +37,7 @@ export function renderProposalCard(proposal, state, actions) {
   return h('div', { class: 'proposal-item' },
     h('div', { class: 'row-between' },
       h('h3', { class: 'sub-title' }, title),
-      h('span', { class: 'pill' }, proposal.kind === 'team_config' ? (lang === 'zh' ? '团队配置' : 'Team Config') : (lang === 'zh' ? '规则提案' : 'Proposal'))
+      h('span', { class: 'pill' }, proposal.kind === 'team_config' ? (lang === 'zh' ? '团队配置' : 'Team Config') : proposal.kind === 'asset' ? (lang === 'zh' ? '资产提案' : 'Asset Proposal') : proposal.kind === 'rule' ? (lang === 'zh' ? '规则提案' : 'Rule Proposal') : (lang === 'zh' ? '待审提案' : 'Proposal'))
     ),
     teamPreview,
     ruleLike ? h('div', { class: 'rule-sentence' },

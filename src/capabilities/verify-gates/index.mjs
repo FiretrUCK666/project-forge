@@ -461,7 +461,18 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   });
   registry.registerCapability({
     id: 'pf.review.gate', effect: 'verify', emits: ['pf.review.approved'],
-    execute: (args) => executeReviewGate({ ...args, gitProvider, factType: 'pf.review.approved', requiredPhaseATypes: ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok', 'pf.verify.code_ok'] }),
+    execute: (args) => {
+      const defaults = ['pf.verify.hygiene_ok', 'pf.verify.secrets_ok', 'pf.verify.code_ok'];
+      let reqTypes = defaults;
+      if (args?.spec && typeof args.spec === 'object' && args.spec.nodes && typeof args.spec.nodes === 'object') {
+        const declared = new Set();
+        for (const n of Object.values(args.spec.nodes)) if (Array.isArray(n?.emits)) for (const ft of n.emits) declared.add(ft);
+        for (const inv of Array.isArray(args.spec.invariants) ? args.spec.invariants : []) if (inv?.factType) declared.add(inv.factType);
+        const explicit = Array.isArray(args.activeNode?.requiredFacts) ? args.activeNode.requiredFacts.map((r) => r?.fact).filter(Boolean) : [];
+        reqTypes = [...new Set([...defaults.filter((ft) => declared.has(ft)), ...explicit])];
+      }
+      return executeReviewGate({ ...args, gitProvider, factType: 'pf.review.approved', requiredPhaseATypes: reqTypes });
+    },
   });
   registry.registerCapability({
     id: 'pf.verify.external_check', effect: 'verify', emits: ['pf.verify.external_check_ok'],

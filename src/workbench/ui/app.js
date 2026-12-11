@@ -15,7 +15,7 @@ export { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse };
 const VIEW_ALIASES = { run: 'run', focus: 'run', approvals: 'run', audit: 'run', builder: 'builder', pipeline: 'builder', studio: 'builder', dryrun: 'builder', templates: 'templates', assets: 'templates' };
 const urlTheme = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('theme') : '';
 const initialDark = urlTheme === 'dark' ? true : urlTheme === 'light' ? false : (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false);
-const KNOWN_NODE_KEYS = new Set(['kind', 'title', 'capabilityId', 'order', 'role', 'sandboxMode', 'dependsOn', 'emits', 'rejectTo', 'maxRetries', 'input', 'skillId', 'docRefs', 'when', 'outputs', 'onFail', 'writableGlobs', 'requiredFacts']);
+const KNOWN_NODE_KEYS = new Set(['kind', 'title', 'capabilityId', 'order', 'role', 'sandboxMode', 'dependsOn', 'emits', 'rejectTo', 'maxRetries', 'input', 'skillId', 'docRefs', 'when', 'outputs', 'onFail', 'writableGlobs', 'requiredFacts', 'requireDistinctSession']);
 const KNOWN_SPEC_KEYS = new Set(['id', 'lane', 'nodes', 'invariants']);
 const state = {
   token: typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem(TOKEN_STORAGE_KEY) || '') : '',
@@ -82,7 +82,7 @@ function specToBuilderBlocks(spec) {
       inputExtra: Object.keys(inputObj).length > 0 ? inputObj : null, outputs: n?.outputs ?? null, onFail: n?.onFail ?? null,
       writableGlobs: Array.isArray(n?.writableGlobs) ? [...n.writableGlobs] : null,
       requiredFacts: Array.isArray(n?.requiredFacts) ? [...n.requiredFacts] : null,
-      dependsOn: Array.isArray(n?.dependsOn) ? [...n.dependsOn] : null, extra: pickExtra(n, KNOWN_NODE_KEYS),
+      dependsOn: Array.isArray(n?.dependsOn) ? [...n.dependsOn] : null, requireDistinctSession: Boolean(n?.requireDistinctSession), extra: pickExtra(n, KNOWN_NODE_KEYS),
     };
   });
 }
@@ -105,7 +105,7 @@ function makeBlockFromType(type, blocks) {
     nodeId: `${type}_step_${n}`, customTitle: state.lang === 'en' ? cap.defaultTitleEn : cap.defaultTitleZh,
     type: cap.type, capabilityId: cap.capabilityId, role: cap.role, sandboxMode: cap.sandboxMode,
     emits: [...cap.emits], rejectTo: '', maxRetries: 3, slot: cap.defaultSlot || '',
-    skillId: '', docRefs: [], when: null, inputExtra: null, outputs: null, onFail: null, writableGlobs: null, requiredFacts: null, dependsOn: null, extra: {},
+    skillId: '', docRefs: [], when: null, inputExtra: null, outputs: null, onFail: null, writableGlobs: null, requiredFacts: null, dependsOn: null, requireDistinctSession: false, extra: {},
   };
 }
 

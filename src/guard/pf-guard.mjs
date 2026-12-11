@@ -16,6 +16,15 @@ import { loadWorkflowSpec } from '../kernel/workflows.mjs';
 import { fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs } from './shared-gate.mjs';
 const SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd', 'shell', 'exec', 'terminal', 'run_command']);
 const WRITE_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'write_file', 'edit_file', 'patch', 'apply_patch']);
+const SHELL_INPUT_KEYS = Object.freeze(['command', 'cmd', 'CommandLine', 'command_line']);
+const WRITE_INPUT_KEYS = Object.freeze(['content', 'new_string', 'newString', 'replacement', 'Replacement', 'edits', 'Edits', 'patchText', 'patch_text', 'ReplacementContent', 'CodeContent', 'CodeChunks']);
+const extractShellCommand = (inp) => {
+  if (!inp || typeof inp !== 'object') return '';
+  for (const k of SHELL_INPUT_KEYS) if (typeof inp[k] === 'string' && inp[k].trim()) return inp[k];
+  return '';
+};
+const hasWritePayload = (inp) => Boolean(inp && typeof inp === 'object' && WRITE_INPUT_KEYS.some((k) => inp[k] !== undefined && inp[k] !== null));
+const extractFilePath = (inp) => String(inp?.file_path ?? inp?.filePath ?? inp?.path ?? inp?.Path ?? inp?.TargetFile ?? inp?.target_file ?? inp?.target ?? '').trim();
 const PROTECTED_SEGS = Object.freeze(['.git/config', '.git/hooks/', '.project-forge/']);
 const PATCH_PREFIXES = Object.freeze(['*** Add File:', '*** Update File:', '*** Delete File:', '*** Move to:']);
 
@@ -119,6 +128,7 @@ function loadActiveGuardState(pfHome, workspaceId, sessionKey, defaultsDir = nul
     const maxRetry = Object.values(nodeRetries).reduce((m, v) => Math.max(m, Number(v) || 0), 0);
     const resolvedRules = resolveEffectiveRules({ db }, { workspaceId, runId: run?.run_id ?? null, frozenSnapshot: frozenSnap });
     const ws = normalizeRow(db.prepare('SELECT policy_digest, policy_ref_oid FROM workspaces WHERE workspace_id = ?').get(workspaceId));
+    const hasActiveApproval = run ? Boolean(db.prepare("SELECT 1 FROM authorities WHERE run_id = ? AND kind = 'approval' AND revoked_at IS NULL AND expires_at > ? LIMIT 1").get(run.run_id, new Date().toISOString())) : false;
     let spec = null;
     let leaseEpoch = null;
     if (run) {
@@ -134,7 +144,7 @@ function loadActiveGuardState(pfHome, workspaceId, sessionKey, defaultsDir = nul
       };
     }
     return {
-      run, ambiguous, facts, spec, leaseEpoch, frozenSnap, resolvedRules,
+      run, ambiguous, facts, spec, leaseEpoch, frozenSnap, resolvedRules, hasActiveApproval,
       changedFilesCount: Object.keys(editCounts).length, maxRetry,
     };
   } catch {
@@ -177,7 +187,7 @@ function checkRulesFromState(state, action, targetPaths, gate, rawCommand = null
     enforcementGrade: 'hook_guard',
     frozenSnapshot: { rules: rulesList },
   });
-  if (ev.verdict === 'deny' || ev.verdict === 'require_approval') {
+  if (ev.verdict === 'deny' || (ev.verdict === 'require_approval' && !state?.hasActiveApproval)) {
     const firstReq = ev.missingRequirements[0];
     const hitTrace = ev.ruleTrace.find((t) => t.fired && (t.outcome === 'deny' || t.outcome === 'require_approval'));
     const code = firstReq?.kind === 'require_read' ? 'PF_E_REQUIRE_READ'
@@ -211,7 +221,12 @@ export function handlePreTool(payload = {}, opts = {}) {
   const toolInput = payload.tool_input ?? payload.toolInput ?? payload.args ?? payload.input ?? {};
   const sessionKey = resolveSessionKey(payload, opts);
   const state = loadActiveGuardState(pfHome, gate.workspaceId, sessionKey, opts.defaultsDir ?? null);
-  if (state.ambiguous && (SHELL_TOOLS.has(toolLower) || WRITE_TOOLS.has(toolLower)) && !opts.lease && !opts.leaseProvider) {
+  const shellCmd = extractShellCommand(toolInput);
+  const patchTargets = extractPatchTargets(toolInput.patchText ?? toolInput.patch_text);
+  const directPath = extractFilePath(toolInput);
+  const isShellCall = SHELL_TOOLS.has(toolLower) || Boolean(shellCmd);
+  const isWriteCall = !isShellCall && (WRITE_TOOLS.has(toolLower) || (hasWritePayload(toolInput) && Boolean(directPath || patchTargets.length > 0)));
+  if (state.ambiguous && (isShellCall || isWriteCall) && !opts.lease && !opts.leaseProvider) {
     return block('PF_E_AMBIGUOUS_SESSION', '发现多个并发活跃任务且当前会话未绑定 sessionKey', 'Multiple active runs without matching sessionKey; call pf_orient first.', gate);
   }
   let lease = opts.lease ?? opts.leaseProvider?.({ cwd, workspaceId: gate.workspaceId, sessionKey }) ?? null;
@@ -226,19 +241,16 @@ export function handlePreTool(payload = {}, opts = {}) {
       });
     }
   }
-  if (SHELL_TOOLS.has(toolLower)) {
-    const command = String(toolInput.command ?? toolInput.cmd ?? '');
-    const bypass = isBypassGitCommand(command);
+  if (isShellCall) {
+    const bypass = isBypassGitCommand(shellCmd);
     if (bypass.blocked) return block('PF_E_BYPASS_BLOCKED', `禁止绕过 Git 门禁 (${bypass.token})`, `Blocked ${rawTool} (${bypass.reason}: ${bypass.token})`, gate);
-    const prot = targetsProtected(command, pfHome);
+    const prot = targetsProtected(shellCmd, pfHome);
     if (prot) return block('PF_E_PROTECTED_PATH_BLOCKED', `禁止命令行访问受保护路径 (${prot})`, `Blocked shell access to protected path (${prot})`, gate);
-    const denied = checkRulesFromState(state, rawTool, [command], gate, command);
+    const denied = checkRulesFromState(state, rawTool, [shellCmd], gate, shellCmd);
     if (denied) return denied;
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
-  if (WRITE_TOOLS.has(toolLower)) {
-    const patchTargets = extractPatchTargets(toolInput.patchText ?? toolInput.patch_text);
-    const directPath = String(toolInput.file_path ?? toolInput.filePath ?? toolInput.path ?? '').trim();
+  if (isWriteCall) {
     const candidates = patchTargets.length > 0 ? patchTargets : [directPath];
     for (const filePath of candidates) {
       const prot = targetsProtected(filePath, pfHome);
@@ -252,8 +264,7 @@ export function handlePreTool(payload = {}, opts = {}) {
     }
     return { exitCode: 0, allow: true, stderr: '', gate };
   }
-  const rawP = String(toolInput.file_path ?? toolInput.filePath ?? toolInput.path ?? toolInput.target ?? '').trim();
-  const relP = rawP ? normalizeRel(rawP, gate.matchedRoot ?? cwd) : '';
+  const relP = directPath ? normalizeRel(directPath, gate.matchedRoot ?? cwd) : '';
   const forbidRules = (Array.isArray(state?.resolvedRules) ? state.resolvedRules : []).filter((r) => r?.kind === 'forbid_target');
   if (relP) {
     const deniedPath = checkRulesFromState({ ...state, resolvedRules: forbidRules }, rawTool, [relP], gate);

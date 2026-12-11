@@ -887,8 +887,8 @@ const missingExposedCaps = registeredExecutableIds.filter((id) => !exposedCapSet
 const extraExposedCaps = exposedCapIds.filter((id) => !regExecSet.has(id));
 const unregisteredExposedCaps = exposedCapabilities.filter((c) => !c.registered).map((c) => c.id);
 const capParityOk =
-  registeredExecutableIds.length === 22 &&
-  exposedCapabilities.length === 22 &&
+  registeredExecutableIds.length > 0 &&
+  exposedCapabilities.length === registeredExecutableIds.length &&
   missingExposedCaps.length === 0 &&
   extraExposedCaps.length === 0 &&
   unregisteredExposedCaps.length === 0;
@@ -918,10 +918,50 @@ for (const grp of CAPABILITY_GROUPS) {
     failures.push(`Capability group "${grp.id}" exposes 0 capabilities`);
   }
 }
+if (wbBuilderSource.includes('绑定能力 (22)')) {
+  failures.push('Workbench UI view-builder.js must not hardcode capability count "(22)"');
+}
 for (const cap of exposedCapabilities) {
   if (!wbI18nSource.includes(`'${cap.id}'`)) {
     failures.push(`Workbench UI i18n.js ITEM_CATALOG missing capability "${cap.id}"`);
   }
+}
+
+// 11. Gate G: Kernel NODE_SCHEMA_FIELDS <-> Workbench Builder UI parity.
+const { NODE_SCHEMA_FIELDS } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'graph.mjs')).href);
+const missingNodeInApp = NODE_SCHEMA_FIELDS.filter((f) => !wbAppSource.includes(`'${f}'`) && !wbAppSource.includes(`${f}:`));
+const missingNodeInBuilder = NODE_SCHEMA_FIELDS.filter((f) => !wbBuilderSource.includes(f));
+const nodeParityOk = missingNodeInApp.length === 0 && missingNodeInBuilder.length === 0;
+if (!nodeParityOk) {
+  failures.push(`Kernel NODE_SCHEMA_FIELDS <-> Workbench Builder parity failed (missingApp=${JSON.stringify(missingNodeInApp)}, missingBuilder=${JSON.stringify(missingNodeInBuilder)})`);
+}
+
+// 12. Gate H: Kernel rules/assets/proposals enums <-> Workbench UI parity.
+const { ASSET_KINDS, PROPOSAL_KINDS, RULE_KINDS, RULE_OUTCOMES, RULE_SCOPES } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'rules.mjs')).href);
+const { RULE_KINDS: wbRuleKinds } = await import(pathToFileURL(path.join(ROOT, 'src', 'workbench', 'ui', 'core', 'i18n.js')).href);
+const wbTemplatesSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'views', 'view-templates.js'), 'utf8');
+const wbDrawerSource = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'ui', 'components', 'drawer.js'), 'utf8');
+const wbRuleKindSet = new Set(wbRuleKinds.map((r) => r.id));
+const kernelRuleKindSet = new Set(RULE_KINDS);
+const missingRuleKinds = RULE_KINDS.filter((k) => !wbRuleKindSet.has(k));
+const extraRuleKinds = [...wbRuleKindSet].filter((k) => !kernelRuleKindSet.has(k));
+const missingOutcomes = RULE_OUTCOMES.filter((o) => !wbBuilderSource.includes(`'${o}'`));
+const missingBuilderScopes = RULE_SCOPES.filter((s) => !wbBuilderSource.includes(`'${s}'`));
+const missingDrawerScopes = RULE_SCOPES.filter((s) => !wbDrawerSource.includes(`'${s}'`));
+const missingAssetKinds = ASSET_KINDS.filter((a) => !wbTemplatesSource.includes(`'${a}'`));
+const missingProposalKinds = PROPOSAL_KINDS.filter((p) => !wbDrawerSource.includes(`'${p}'`));
+const enumParityOk =
+  missingRuleKinds.length === 0 &&
+  extraRuleKinds.length === 0 &&
+  missingOutcomes.length === 0 &&
+  missingBuilderScopes.length === 0 &&
+  missingDrawerScopes.length === 0 &&
+  missingAssetKinds.length === 0 &&
+  missingProposalKinds.length === 0;
+if (!enumParityOk) {
+  failures.push(
+    `Kernel enum <-> Workbench UI parity failed (ruleKindsMissing=${JSON.stringify(missingRuleKinds)}, ruleKindsExtra=${JSON.stringify(extraRuleKinds)}, outcomes=${JSON.stringify(missingOutcomes)}, builderScopes=${JSON.stringify(missingBuilderScopes)}, drawerScopes=${JSON.stringify(missingDrawerScopes)}, assetKinds=${JSON.stringify(missingAssetKinds)}, proposalKinds=${JSON.stringify(missingProposalKinds)})`
+  );
 }
 
 console.log('=== Unified v8 Static Architecture Audit ===');
@@ -936,6 +976,8 @@ console.log(`pf_propose / PROPOSAL_ACTIONS parity: ${proposeParityOk ? `${expect
 console.log(`SQLite tables (store.mjs vs docs/TDD.md): ${storeTables.length} / ${tddDeclaredCounts.join(',')} (${missingTddTables.length} undocumented)`);
 console.log(`CLI commands parity (router vs --help/README*): ${routedCommands.length} routed, ${phantomDocCmds.length} phantom doc refs`);
 console.log(`Executable capability parity: ${exposedCapabilities.length} / ${registeredExecutableIds.length} (groups=${CAPABILITY_GROUPS.map((g) => g.id).join(',')})`);
+console.log(`Node schema parity (Gate G): ${NODE_SCHEMA_FIELDS.length}/${NODE_SCHEMA_FIELDS.length} (${nodeParityOk ? 'matched' : 'MISMATCH'})`);
+console.log(`Kernel enum parity (Gate H): rules=${RULE_KINDS.length}/${wbRuleKinds.length}, assets=${ASSET_KINDS.length}, proposals=${PROPOSAL_KINDS.length} (${enumParityOk ? 'matched' : 'MISMATCH'})`);
 console.log('');
 console.log('File LOC Breakdown:');
 for (const row of locRows) {

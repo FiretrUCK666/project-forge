@@ -69,34 +69,17 @@ function findScopeIntersection(scopeA, scopeB) {
   const setB = new Set(pathsB);
   for (const p of pathsA) {
     if (setB.has(p)) hits.add(p);
-    for (const g of globsB) {
-      if (pathMatchesGlob(p, g)) hits.add(p);
-    }
+    for (const g of globsB) if (pathMatchesGlob(p, g)) hits.add(p);
   }
-  for (const p of pathsB) {
-    for (const g of globsA) {
-      if (pathMatchesGlob(p, g)) hits.add(p);
-    }
-  }
-  for (const ga of globsA) {
-    for (const gb of globsB) {
-      if (globsMayOverlap(ga, gb)) {
-        hits.add(ga.length >= gb.length ? ga : gb);
-      }
-    }
-  }
+  for (const p of pathsB) for (const g of globsA) if (pathMatchesGlob(p, g)) hits.add(p);
+  for (const ga of globsA) for (const gb of globsB) if (globsMayOverlap(ga, gb)) hits.add(ga.length >= gb.length ? ga : gb);
   return Array.from(hits).sort(compareLex);
 }
 
-export async function scanWorktreeConcurrency({
-  repoRoot,
-  gitExec = runGit,
-}) {
+export async function scanWorktreeConcurrency({ repoRoot, gitExec = runGit }) {
   const rootReal = safeRealpath(repoRoot);
   const listRes = await gitExec(rootReal, ['--no-optional-locks', 'worktree', 'list', '--porcelain']);
-  if (listRes.exitCode !== 0) {
-    throw new Error(`git worktree list failed: ${listRes.stderr.trim() || listRes.stdout.trim()}`);
-  }
+  if (listRes.exitCode !== 0) throw new Error(`git worktree list failed: ${listRes.stderr.trim() || listRes.stdout.trim()}`);
   const parsedWorktrees = parseWorktreeListPorcelain(listRes.stdout).filter((wt) => !wt.bare);
   const worktrees = await Promise.all(
     parsedWorktrees.map(async (wt) => {

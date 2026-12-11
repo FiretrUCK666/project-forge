@@ -31,6 +31,7 @@ export function buildSpecFromBlocks(state) {
       ...(b.onFail ? { onFail: b.onFail } : {}),
       ...(Array.isArray(b.writableGlobs) ? { writableGlobs: b.writableGlobs } : {}),
       ...(Array.isArray(b.requiredFacts) ? { requiredFacts: b.requiredFacts } : {}),
+      ...(b.requireDistinctSession ? { requireDistinctSession: true } : {}),
       ...(b.rejectTo ? { rejectTo: b.rejectTo, maxRetries: Math.max(1, Number(b.maxRetries) || 3) } : {}),
     };
     if (b.capabilityId === 'pf.verify.run' || b.capabilityId === 'pf.verify.hygiene_and_secrets' || b.capabilityId === 'pf.review.gate') {
@@ -199,7 +200,7 @@ export function renderBuilderView(state, actions) {
         fld(lang === 'zh' ? '步骤名称' : 'Step Name', h('input', { type: 'text', value: selBlk.customTitle || resolveMeta(selBlk.nodeId, lang).title, dataset: { focusKey: `blk-title-${selIdx}` }, onInput: (e) => actions.updateBuilderBlockTitle(selIdx, e.target.value), onBlur: () => actions.refreshBuilderView() }))
       ),
       h('div', { class: 'form-2col' },
-        fld(lang === 'zh' ? '绑定能力 (22)' : 'Capability', renderCapSelect(selBlk, selIdx, state, actions)),
+        fld(lang === 'zh' ? `绑定能力 (${state.capabilities?.length || CAPABILITY_OPTIONS.length})` : 'Capability', renderCapSelect(selBlk, selIdx, state, actions)),
         fld(lang === 'zh' ? '执行角色' : 'Role', h('select', { value: selBlk.role, onChange: (e) => actions.updateBuilderBlock(selIdx, { role: e.target.value }, true) }, ...['coordinator', 'implementer', 'reviewer', 'solo'].map((r) => h('option', { value: r, selected: selBlk.role === r }, roleLabel(r, lang)))))
       ),
       h('div', { class: 'form-2col' },
@@ -223,7 +224,8 @@ export function renderBuilderView(state, actions) {
           ...[['when', lang === 'zh' ? '执行条件 (when JSON)' : 'When JSON', '{"op":"eq","field":"lane","value":"integrate"}'], ['inputExtra', lang === 'zh' ? '默认输入 (input JSON)' : 'Input JSON', '{"strict":true}']].map(([k, lbl, ph]) =>
             fld(lbl, h('input', { type: 'text', class: 'mono', value: selBlk[k] ? JSON.stringify(selBlk[k]) : '', placeholder: ph, onChange: (e) => { const r = parseJsonOpt(e.target.value); if (r.ok) actions.updateBuilderBlock(selIdx, { [k]: r.val }, false); } }))),
           h('div', { class: 'form-2col' }, ...[['outputs', lang === 'zh' ? '附加输出 (outputs JSON)' : 'Outputs JSON', '["report"]'], ['onFail', lang === 'zh' ? '失败策略 (onFail JSON)' : 'onFail JSON', '{"escalate":true}']].map(([k, lbl, ph]) =>
-            fld(lbl, h('input', { type: 'text', class: 'mono', value: selBlk[k] ? JSON.stringify(selBlk[k]) : '', placeholder: ph, onChange: (e) => { const r = parseJsonOpt(e.target.value); if (r.ok) actions.updateBuilderBlock(selIdx, { [k]: r.val }, false); } }))))
+            fld(lbl, h('input', { type: 'text', class: 'mono', value: selBlk[k] ? JSON.stringify(selBlk[k]) : '', placeholder: ph, onChange: (e) => { const r = parseJsonOpt(e.target.value); if (r.ok) actions.updateBuilderBlock(selIdx, { [k]: r.val }, false); } })))),
+          h('label', { class: 'row muted' }, h('input', { type: 'checkbox', checked: Boolean(selBlk.requireDistinctSession), onChange: (e) => actions.updateBuilderBlock(selIdx, { requireDistinctSession: e.target.checked }, true) }), lang === 'zh' ? '强制独立会话执行 (requireDistinctSession)' : 'Require distinct session (SoD)')
         )
       )
     ),

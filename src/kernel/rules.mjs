@@ -377,7 +377,7 @@ export function evaluateRules({ store = null, workspaceId = null, runId = null, 
       if (hit && (limit === 0 || overFiles)) {
         fired = true; outcome = r.outcome === 'deny' ? 'deny' : 'require_approval';
         message = overFiles ? `改动文件数 (${changedFilesCount}) 超过阈值 (${limit})，需人类拍板` : `命中高危审批规则「${r.title}」，需人类拍板`;
-        missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement || 'human_approval', title: r.title, actionHint: '在工作台待我拍板箱完成人类确认' });
+        missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement || 'human_approval', title: r.title, actionHint: '经 pf_run 或 pf_propose(waiver) 提交审批并在工作台/pf approve 完成人类确认' });
       }
     } else if (r.kind === 'warn_only' && hit) {
       fired = true; outcome = 'warn'; message = r.description || `提示：命中注意规则「${r.title}」`;

@@ -38,3 +38,16 @@ npm pack --dry-run
 ```
 
 For full technical architecture, threat model, and protocol contracts, read `docs/TDD.md`. For human installation and usage, read `README.md` / `README.en.md`.
+
+## Kernel-to-Workbench Co-Evolution Matrix
+
+Whenever kernel schemas, capabilities, or CLI/guard boundaries change, `node eval/audit-v8.mjs` enforces parity across the targets below (drifts fail exit code 1):
+
+| Change Surface | Kernel / Source Truth | Mandatory Co-Updated Workbench / Docs / Gate Targets | Enforcing Gate |
+| --- | --- | --- | --- |
+| Executable Capabilities | `register*Capabilities()` in `src/capabilities/` | `src/workbench/projections.mjs` (`CAP_CATALOG`), `src/workbench/ui/core/i18n.js` (`ITEM_CATALOG`), `src/workbench/ui/views/view-builder.js` | Gate F |
+| Workflow Node Schema | `NODE_SCHEMA_FIELDS` in `src/kernel/graph.mjs` | `src/workbench/ui/app.js` (`KNOWN_NODE_KEYS`, `specToBuilderBlocks`, `makeBlockFromType`), `src/workbench/ui/views/view-builder.js` | Gate G |
+| Rule / Asset / Proposal Enums | `RULE_KINDS`, `RULE_OUTCOMES`, `RULE_SCOPES`, `ASSET_KINDS`, `PROPOSAL_KINDS` in `src/kernel/rules.mjs` | `src/workbench/ui/core/i18n.js`, `src/workbench/ui/views/view-builder.js`, `src/workbench/ui/views/view-templates.js`, `src/workbench/ui/components/drawer.js`, `src/kernel/mcp-server.mjs` (`PROPOSAL_ACTIONS`) | Gates C & H |
+| SQLite Schema | `SCHEMA_SQL` in `src/kernel/store.mjs` | `docs/TDD.md` table inventory + `src/workbench/projections.mjs` | Gate D |
+| CLI Subcommands | `bin/pf.mjs` + `src/cli/commands.mjs` | `--help` output, `README.md`, `README.en.md` | Gate E |
+| Guard Side-Effect Boundary | `src/guard/pf-guard.mjs` (`SHELL_INPUT_KEYS`, `WRITE_INPUT_KEYS`, fallback tool sets) | Prefer payload-shape predicates over host-specific tool names; verify cross-host regression in `eval/e2e-repos/wave9-unification-preflight.test.mjs` | `npm test` |

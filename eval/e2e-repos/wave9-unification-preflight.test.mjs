@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { attachWorkspaceRoot, closeStore, normalizeRow, openStore } from '../../src/kernel/store.mjs';
 import { ensureBrokerConnected, tryBrokerCall } from '../../src/kernel/broker.mjs';
 import { parseSkillFrontmatter, resolvePortableSkill } from '../../src/kernel/doc-delivery.mjs';
+import { NODE_SCHEMA_FIELDS } from '../../src/kernel/graph.mjs';
 import { createMcpHandler, SERVER_INSTRUCTIONS, STATIC_TOOLS } from '../../src/kernel/mcp-server.mjs';
 import { createInterrupt, issueAuthority, listActiveApprovals, resolveInterruptWithApproval } from '../../src/kernel/policy.mjs';
 import { createRule, deleteExplicitAsset, evaluateRules, listExplicitAssets, registerExplicitAsset } from '../../src/kernel/rules.mjs';
@@ -22,6 +23,7 @@ import { registerGitSandboxCapabilities } from '../../src/capabilities/git-sandb
 import { registerVerifyGatesCapabilities } from '../../src/capabilities/verify-gates/index.mjs';
 import { mapObservedTool, matchesWritableGlobs } from '../../src/guard/shared-gate.mjs';
 import { createWorkbenchServer } from '../../src/workbench/server.mjs';
+import { buildSpecFromBlocks } from '../../src/workbench/ui/views/view-builder.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BIN_PATH = path.join(ROOT, 'bin', 'pf.mjs');
@@ -927,6 +929,58 @@ describe('Wave 9.1 Fixes + Wave 9.2 Skill Delivery, Per-Run Templates & Prefligh
       assert.equal(unorientedBlock.status, 2);
       assert.ok(unorientedBlock.stderr.includes('pf_orient'), unorientedBlock.stderr);
       assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: unorientedRepo, tool_name: 'shell', tool_input: { command: 'echo hi' } }).status, 2);
+      // Payload-shape guard catches arbitrary host write/shell tools while leaving non-FS tools exempt
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: unorientedRepo, tool_name: 'replace_file_content', tool_input: { TargetFile: path.join(unorientedRepo, 'src', 'a.mjs'), ReplacementContent: 'export const a = 1;' } }).status, 2);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: unorientedRepo, tool_name: 'run_shell', tool_input: { CommandLine: 'git commit --no-verify -m x' } }).status, 2);
+      assert.equal(runGuardCli(pfHome, 'pre-tool', { cwd: unorientedRepo, tool_name: 'post_note', tool_input: { channel: 'dev', content: 'hi' } }).status, 0);
+
+      // Kernel NODE_SCHEMA_FIELDS <-> Workbench Builder round-trip preserves requireDistinctSession
+      assert.equal(NODE_SCHEMA_FIELDS.includes('requireDistinctSession'), true);
+      const builtSpec = buildSpecFromBlocks({ builderTemplateId: 'rt-sod', builderLane: 'integrate', builderBlocks: [{ nodeId: 'rev_sod', capabilityId: 'pf.review.gate', role: 'reviewer', sandboxMode: 'read-only', emits: ['pf.review.approved'], requireDistinctSession: true }] });
+      assert.equal(builtSpec.nodes.rev_sod.requireDistinctSession, true);
+
+      // Configured integrate workflow auto-infers integrate lane on pf_orient even if default_lane=draft; reviewer role joins active run without duplicate
+      const wfLaneRepo = makeTempDir('pf-w10-wflane-');
+      initGitRepo(wfLaneRepo);
+      attachWorkspaceRoot(store, { rootRealpath: fs.realpathSync(wfLaneRepo), gitCommonDirRealpath: fs.realpathSync(path.join(wfLaneRepo, '.git')), isGitRepo: true, name: 'wflane', defaultLane: 'draft', config: { workflowId: 'w10-hard-wf' } });
+      const oImplWf = await callMcp(mcp, 'pf_orient', { workspacePath: wfLaneRepo, sessionKey: 'impl-wf-sess', role: 'coordinator' });
+      assert.equal(oImplWf.result.isError, undefined, JSON.stringify(oImplWf.result));
+      assert.equal(oImplWf.result.structuredContent.lane, 'integrate');
+      const oRevJoin = await callMcp(mcp, 'pf_orient', { workspacePath: wfLaneRepo, sessionKey: 'rev-auto-sess', role: 'reviewer' });
+      assert.equal(oRevJoin.result.isError, undefined, JSON.stringify(oRevJoin.result));
+      assert.equal(oRevJoin.result.structuredContent.runId, oImplWf.result.structuredContent.runId);
+
+      // Custom workflow without hygiene node derives Phase A prerequisites from spec instead of hardcoding hygiene/secrets
+      const customSodWf = {
+        id: 'w10-nohyg-sod', version: '8.0.0', lane: 'integrate',
+        nodes: {
+          orient: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'coordinator', emits: ['pf.integrate.oriented'] },
+          edit: { kind: 'atomic', capabilityId: 'pf.workspace.edit', order: 20, role: 'implementer', sandboxMode: 'sandbox-write', dependsOn: ['orient'], emits: ['pf.impl.edited'] },
+          verify_test: { kind: 'atomic', capabilityId: 'pf.verify.run', order: 30, role: 'implementer', dependsOn: ['edit'], input: { slot: 'slot:test' }, emits: ['pf.verify.code_ok'] },
+          review: { kind: 'atomic', capabilityId: 'pf.review.gate', order: 40, role: 'reviewer', dependsOn: ['verify_test'], requireDistinctSession: true, emits: ['pf.review.approved'] },
+        },
+        invariants: [
+          { id: 'inv_c', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false },
+          { id: 'inv_r', factType: 'pf.review.approved', capabilityId: 'pf.review.gate', waivable: false },
+        ],
+      };
+      fs.writeFileSync(path.join(pfHome, 'workflows', 'w10-nohyg-sod.loop.json'), JSON.stringify(customSodWf, null, 2), 'utf8');
+      const noHygRepo = makeTempDir('pf-w10-nohyg-');
+      initGitRepo(noHygRepo);
+      attachWorkspaceRoot(store, { rootRealpath: fs.realpathSync(noHygRepo), gitCommonDirRealpath: fs.realpathSync(path.join(noHygRepo, '.git')), isGitRepo: true, name: 'nohyg', config: { workflowId: 'w10-nohyg-sod', slots: { test: `${process.execPath} -e process.exit(0)` } } });
+      const oNh = await mcp({ jsonrpc: '2.0', id: 97, method: 'tools/call', _pfMeta: { envSessionId: 'nh-impl' }, params: { name: 'pf_orient', arguments: { workspacePath: noHygRepo, role: 'coordinator' } } });
+      const nhRunId = oNh.result.structuredContent.runId;
+      await mcp({ jsonrpc: '2.0', id: 98, method: 'tools/call', _pfMeta: { envSessionId: 'nh-impl' }, params: { name: 'pf_run', arguments: { runId: nhRunId, capabilityId: 'pf.git.snapshot', role: 'coordinator' } } });
+      await mcp({ jsonrpc: '2.0', id: 99, method: 'tools/call', _pfMeta: { envSessionId: 'nh-impl' }, params: { name: 'pf_run', arguments: { runId: nhRunId, capabilityId: 'pf.workspace.edit', role: 'implementer', input: { targetPaths: ['src/app.mjs'] } } } });
+      const preTestRev = await mcp({ jsonrpc: '2.0', id: 100, method: 'tools/call', _pfMeta: { envSessionId: 'nh-rev' }, params: { name: 'pf_run', arguments: { runId: nhRunId, capabilityId: 'pf.review.gate', role: 'reviewer', input: { actor: 'reviewer-2', reviewVerdict: { verdict: 'approved', findings: [] } } } } });
+      assert.equal(preTestRev.result.structuredContent.failureCode, 'PF_E_PHASE_A_INCOMPLETE');
+      await mcp({ jsonrpc: '2.0', id: 101, method: 'tools/call', _pfMeta: { envSessionId: 'nh-impl' }, params: { name: 'pf_run', arguments: { runId: nhRunId, capabilityId: 'pf.verify.run', role: 'implementer', input: { slot: 'slot:test' } } } });
+      const sameNhRev = await mcp({ jsonrpc: '2.0', id: 102, method: 'tools/call', _pfMeta: { envSessionId: 'nh-impl' }, params: { name: 'pf_run', arguments: { runId: nhRunId, capabilityId: 'pf.review.gate', role: 'reviewer', input: { actor: 'reviewer-2', reviewVerdict: { verdict: 'approved', findings: [] } } } } });
+      assert.equal(sameNhRev.result.isError, true);
+      assert.ok(sameNhRev.result.content[0].text.includes('PF_E_SOD_SAME_SESSION'));
+      const okNhRev = await mcp({ jsonrpc: '2.0', id: 103, method: 'tools/call', _pfMeta: { envSessionId: 'nh-rev' }, params: { name: 'pf_run', arguments: { runId: nhRunId, capabilityId: 'pf.review.gate', role: 'reviewer', input: { actor: 'reviewer-2', reviewVerdict: { verdict: 'approved', findings: [] } } } } });
+      assert.equal(okNhRev.result.structuredContent.verdict, 'verified');
+      assert.equal(store.db.prepare('SELECT status FROM runs WHERE run_id = ?').get(nhRunId).status, 'completed');
 
       assert.equal(matchesWritableGlobs('.gitignore', ['**/*'], repo), true);
       assert.equal(mapObservedTool('generic', 'read', { file_path: '../outside.js' }, repo).relPath, undefined);

@@ -8,26 +8,18 @@ import path from 'node:path';
 import { computeBrokerEndpoint, ensureBrokerConnected, tryConnectAndPing } from '../kernel/broker.mjs';
 import { applyMergePatch } from '../kernel/graph.mjs';
 import { buildSanitizedEnv } from '../kernel/sandbox-contract.mjs';
-import { closeStore, normalizeRow, openStore, resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
-import { listExplicitAssets, listRules } from '../kernel/rules.mjs';
+import { closeStore, openStore, resolvePfHome, sha256Hex, writeJsonAtomic } from '../kernel/store.mjs';
+import { exportWorkspaceConfig } from '../kernel/rules.mjs';
+import { resolveFactoryWorkflowPath } from '../kernel/workflows.mjs';
 import { adoptDirtyIntoWorktree, createFullWorktree } from '../capabilities/git-sandbox/index.mjs';
 
 const STATIC_MANIFEST_TABLE = Object.freeze([
-  { file: 'package.json', ecosystem: 'node', json: true },
-  { file: 'deno.json', ecosystem: 'deno', json: true },
-  { file: 'composer.json', ecosystem: 'php', json: true },
-  { file: 'Cargo.toml', ecosystem: 'rust', json: false },
-  { file: 'pyproject.toml', ecosystem: 'python', json: false },
-  { file: 'go.mod', ecosystem: 'go', json: false },
-  { file: 'Makefile', ecosystem: 'make', json: false },
-  { file: 'pom.xml', ecosystem: 'java', json: false },
-  { file: 'build.gradle', ecosystem: 'java', json: false },
-  { file: 'Gemfile', ecosystem: 'ruby', json: false },
-  { file: 'Package.swift', ecosystem: 'swift', json: false },
-  { file: 'mix.exs', ecosystem: 'elixir', json: false },
-  { file: 'pubspec.yaml', ecosystem: 'dart', json: false },
-  { file: 'CMakeLists.txt', ecosystem: 'cpp', json: false },
-]);
+  ['package.json', 'node', true], ['deno.json', 'deno', true], ['composer.json', 'php', true],
+  ['Cargo.toml', 'rust', false], ['pyproject.toml', 'python', false], ['go.mod', 'go', false],
+  ['Makefile', 'make', false], ['pom.xml', 'java', false], ['build.gradle', 'java', false],
+  ['Gemfile', 'ruby', false], ['Package.swift', 'swift', false], ['mix.exs', 'elixir', false],
+  ['pubspec.yaml', 'dart', false], ['CMakeLists.txt', 'cpp', false],
+].map(([file, ecosystem, json]) => ({ file, ecosystem, json })));
 
 function parseArgs(argv) {
   const positionals = [];
@@ -189,26 +181,16 @@ async function cmdDetach(positionals, flags, ctx) {
 
 async function cmdInitMcp(flags) {
   const mcpConfig = {
-    mcpServers: {
-      'project-forge': {
-        command: 'pf',
-        args: ['mcp'],
-      },
-    },
+    mcpServers: { 'project-forge': { command: 'pf', args: ['mcp'] } },
     optionalCommandHooks: {
       preTool: { command: 'pf guard --event pre-tool', onFailure: 'block' },
       postTool: { command: 'pf guard --event post-tool' },
       stop: { command: 'pf guard --event stop', onFailure: 'block' },
     },
   };
-  if (flags.print === true || flags.json === true) {
-    process.stdout.write(JSON.stringify(mcpConfig, null, 2) + '\n');
-    return 0;
-  }
-  process.stdout.write(
-    '# Standard host-neutral MCP configuration (copy into your MCP client config; pf never mutates host files):\n' +
-    JSON.stringify(mcpConfig, null, 2) + '\n'
-  );
+  const jsonText = JSON.stringify(mcpConfig, null, 2) + '\n';
+  if (flags.print === true || flags.json === true) { process.stdout.write(jsonText); return 0; }
+  process.stdout.write('# Standard host-neutral MCP configuration (copy into your MCP client config; pf never mutates host files):\n' + jsonText);
   return 0;
 }
 
@@ -218,36 +200,15 @@ async function cmdExportConfig(positionals, flags, ctx) {
     throw new Error(`Target directory does not exist: ${targetDir}`);
   }
   const rootRealpath = fs.realpathSync(targetDir);
-  const outPath = typeof flags.out === 'string'
-    ? path.resolve(flags.out)
-    : path.join(rootRealpath, '.project-forge.json');
+  const outPath = typeof flags.out === 'string' ? path.resolve(flags.out) : path.join(rootRealpath, '.project-forge.json');
   const store = await openStore(ctx.pfHome);
   try {
-    const rootRow = normalizeRow(
-      store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath)
-    );
-    if (!rootRow) {
+    const exported = exportWorkspaceConfig(store, rootRealpath);
+    if (!exported) {
       output({ ok: false, code: 'PF_E_WORKSPACE_NOT_ATTACHED', rootRealpath }, Boolean(flags.json), 'Workspace is not attached; run `pf attach` first.');
       return 1;
     }
-    const ws = normalizeRow(store.db.prepare('SELECT workspace_id, name, mode, default_lane FROM workspaces WHERE workspace_id = ?').get(rootRow.workspace_id));
-    const rules = listRules(store, { workspaceId: rootRow.workspace_id, scope: 'workspace' });
-    const assets = listExplicitAssets(store, { workspaceId: rootRow.workspace_id });
-    const exported = {
-      schemaVersion: 1,
-      exportedAt: new Date().toISOString(),
-      workspace: { name: ws?.name || path.basename(rootRealpath), mode: ws?.mode || 'solo', defaultLane: ws?.default_lane || 'draft' },
-      rules: rules.map((r) => ({
-        kind: r.kind, title: r.title, description: r.description, target: r.target,
-        requirement: r.requirement, outcome: r.outcome, sourceQuote: r.sourceQuote, enabled: r.enabled,
-      })),
-      assets: assets.map((a) => ({
-        kind: a.kind, title: a.title, description: a.description, target: a.target, metadata: a.metadata,
-      })),
-    };
-    if (flags['dry-run'] !== true) {
-      writeJsonAtomic(outPath, exported);
-    }
+    if (flags['dry-run'] !== true) writeJsonAtomic(outPath, exported);
     output({ ok: true, outPath, dryRun: Boolean(flags['dry-run']), rulesCount: exported.rules.length, assetsCount: exported.assets.length }, Boolean(flags.json), `Exported .project-forge.json to ${outPath}`);
     return 0;
   } finally {
@@ -350,19 +311,12 @@ async function cmdApprove(positionals, flags, ctx) {
   }
 }
 
-function findFactoryWorkflowPath(pkgRoot, workflowId) {
-  const nested = path.join(pkgRoot, 'src', 'defaults', 'workflows', `${workflowId}.json`);
-  if (fs.existsSync(nested)) return nested;
-  const flat = path.join(pkgRoot, 'src', 'defaults', `${workflowId}.json`);
-  return fs.existsSync(flat) ? flat : nested;
-}
-
 async function cmdDiff(positionals, flags, ctx) {
   const workflowId = positionals[1] || 'integrate-feature';
-  const factoryPath = findFactoryWorkflowPath(ctx.pkgRoot, workflowId);
+  const factoryPath = resolveFactoryWorkflowPath(path.join(ctx.pkgRoot, 'src', 'defaults'), workflowId);
   const overridePath = path.join(ctx.pfHome, 'overrides', `${workflowId}.patch.json`);
 
-  const hasFactory = fs.existsSync(factoryPath);
+  const hasFactory = Boolean(factoryPath && fs.existsSync(factoryPath));
   const hasOverride = fs.existsSync(overridePath);
   const factoryText = hasFactory ? fs.readFileSync(factoryPath, 'utf8') : null;
   const factorySha = factoryText ? sha256Hex(factoryText) : null;
@@ -437,13 +391,13 @@ async function cmdExportSkill(positionals, flags, ctx) {
     throw new Error('Usage: pf export-skill <id> --out <dir>');
   }
   fs.mkdirSync(outDir, { recursive: true });
-  const factoryWf = findFactoryWorkflowPath(ctx.pkgRoot, id);
+  const factoryWf = resolveFactoryWorkflowPath(path.join(ctx.pkgRoot, 'src', 'defaults'), id);
   const overrideWf = path.join(ctx.pfHome, 'overrides', `${id}.patch.json`);
   const userGuide = path.join(ctx.pfHome, 'templates', `${id}.md`);
   const factoryGuide = path.join(ctx.pkgRoot, 'src', 'defaults', 'guides', `${id}.md`);
 
   const exported = [];
-  if (fs.existsSync(factoryWf)) {
+  if (factoryWf && fs.existsSync(factoryWf)) {
     let spec = JSON.parse(fs.readFileSync(factoryWf, 'utf8'));
     if (fs.existsSync(overrideWf)) {
       spec = applyMergePatch(spec, JSON.parse(fs.readFileSync(overrideWf, 'utf8')));

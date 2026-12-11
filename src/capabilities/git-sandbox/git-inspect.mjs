@@ -10,6 +10,24 @@ export function compareLex(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+export function matchesPatternList(relPath, patterns) {
+  if (!Array.isArray(patterns) || patterns.length === 0) return false;
+  const norm = toPosixPath(relPath);
+  for (const raw of patterns) {
+    if (typeof raw !== 'string' || raw.length === 0) continue;
+    const pat = toPosixPath(raw);
+    if (norm === pat || path.posix.matchesGlob(norm, pat)) return true;
+    if (pat.endsWith('/') && path.posix.matchesGlob(norm, `${pat}**`)) return true;
+    if (!pat.includes('*') && !pat.includes('?') && norm.startsWith(`${pat}/`)) return true;
+  }
+  return false;
+}
+
+export function isPathInside(rootDir, targetPath) {
+  const rel = path.relative(rootDir, targetPath);
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel);
+}
+
 export function splitNul(text) {
   if (!text) return [];
   const raw = text.split('\0');

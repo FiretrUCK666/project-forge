@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { putBlob } from '../../kernel/facts.mjs';
+import { formatSkillInlineOrSpill } from '../../kernel/mcp-server.mjs';
 import { runExecBounded } from '../git-sandbox/index.mjs';
 
 export const SKILL_INLINE_BUDGET_BYTES = 3072;
@@ -185,36 +186,27 @@ export async function readSkillContent(skill, { gitExec = null } = {}) {
   return { bytes, sha256: sha256Buf(bytes) };
 }
 
-function sliceUtf8Boundary(buf, maxBytes) {
-  if (buf.byteLength <= maxBytes) return buf;
-  let end = maxBytes;
-  while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1;
-  return buf.subarray(0, end);
-}
-
-function persistSkillBlob(blobStore, buf) {
-  if (blobStore && typeof blobStore.putBlob === 'function') {
-    const res = blobStore.putBlob(buf, 'text/markdown');
-    return res?.blobSha256 || res?.sha256 || sha256Buf(buf);
-  }
-  if (blobStore && typeof blobStore.pfHome === 'string' && typeof blobStore.workspaceId === 'string') {
-    return putBlob(blobStore.pfHome, blobStore.workspaceId, buf, 'text/markdown').blobSha256;
-  }
-  return sha256Buf(buf);
-}
-
 export function prepareSkillPayload(skill, contentBytes, blobStore, { inlineBudgetBytes = SKILL_INLINE_BUDGET_BYTES, spillPreviewBytes = SKILL_SPILL_PREVIEW_BYTES } = {}) {
   const buf = Buffer.isBuffer(contentBytes) ? contentBytes : Buffer.from(String(contentBytes ?? ''), 'utf8');
   const sha256 = sha256Buf(buf);
   const base = { skillId: skill?.skillId || 'unknown', source: skill?.source || 'global', trustLevel: skill?.trustLevel || 'advisory', sha256, totalBytes: buf.byteLength };
-  if (buf.byteLength <= inlineBudgetBytes) return { ...base, text: buf.toString('utf8'), truncated: false };
-
-  const blobSha256 = persistSkillBlob(blobStore, buf);
-  const safePreviewLimit = Math.max(64, Math.min(spillPreviewBytes, buf.byteLength));
-  const utf8Slice = sliceUtf8Boundary(buf, safePreviewLimit);
-  const lastNl = utf8Slice.lastIndexOf(0x0a);
-  const cutBuf = lastNl > 256 ? utf8Slice.subarray(0, lastNl) : (lastNl > 0 && safePreviewLimit <= 256 ? utf8Slice.subarray(0, lastNl) : utf8Slice);
-  return { ...base, text: cutBuf.toString('utf8'), truncated: true, artifactRef: blobSha256, artifactMeta: { mediaType: 'text/markdown', bytes: buf.byteLength } };
+  const putBlobFn = (b) => {
+    if (blobStore && typeof blobStore.putBlob === 'function') {
+      const res = blobStore.putBlob(b, 'text/markdown');
+      return res?.blobSha256 || res?.sha256 || sha256Buf(b);
+    }
+    if (blobStore && typeof blobStore.pfHome === 'string' && typeof blobStore.workspaceId === 'string') {
+      return putBlob(blobStore.pfHome, blobStore.workspaceId, b, 'text/markdown').blobSha256;
+    }
+    return sha256Buf(b);
+  };
+  const formatted = formatSkillInlineOrSpill(blobStore?.pfHome || '', blobStore?.workspaceId || '', buf, {
+    inlineBudgetBytes,
+    previewBytes: spillPreviewBytes,
+    mediaType: 'text/markdown',
+    putBlobFn,
+  });
+  return { ...base, ...formatted };
 }
 
 export function prepareSkillBundlePayloads(items, blobStore, { inlineBudgetBytes = SKILL_INLINE_BUDGET_BYTES, spillPreviewBytes = SKILL_SPILL_PREVIEW_BYTES } = {}) {

@@ -306,3 +306,23 @@ export function evaluateRulesShadow({ store = null, workspaceId = null, runId = 
   ];
   return { verdict, ruleTrace, impact, missingRequirements };
 }
+
+export function exportWorkspaceConfig(store, rootRealpath) {
+  const rootRow = normalizeRow(store.db.prepare('SELECT workspace_id FROM workspace_roots WHERE root_realpath = ?').get(rootRealpath));
+  if (!rootRow) return null;
+  const ws = normalizeRow(store.db.prepare('SELECT workspace_id, name, mode, default_lane, config_json FROM workspaces WHERE workspace_id = ?').get(rootRow.workspace_id));
+  let cfg = {};
+  try { cfg = JSON.parse(ws?.config_json || '{}') || {}; } catch {}
+  const rules = listRules(store, { workspaceId: rootRow.workspace_id, scope: 'workspace' });
+  const assets = listExplicitAssets(store, { workspaceId: rootRow.workspace_id });
+  const workspace = { name: ws?.name || path.basename(rootRealpath), mode: ws?.mode || 'solo', defaultLane: ws?.default_lane || 'draft' };
+  if (typeof cfg.workflowId === 'string' && cfg.workflowId) workspace.workflowId = cfg.workflowId;
+  if (isPlainObj(cfg.slots) && Object.keys(cfg.slots).length > 0) workspace.slots = cfg.slots;
+  return {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    workspace,
+    rules: rules.map((r) => ({ kind: r.kind, title: r.title, description: r.description, target: r.target, requirement: r.requirement, outcome: r.outcome, sourceQuote: r.sourceQuote, enabled: r.enabled })),
+    assets: assets.map((a) => ({ kind: a.kind, title: a.title, description: a.description, target: a.target, metadata: a.metadata })),
+  };
+}

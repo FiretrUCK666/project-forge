@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runExecBounded } from '../git-sandbox/index.mjs';
+import { compareLex, runExecBounded, toPosixPath } from '../git-sandbox/index.mjs';
 import { scanFilesFromDisk, scanSecrets } from './secrets.mjs';
 
 export const BIDI_CODEPOINTS = Object.freeze([0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c]);
@@ -23,18 +23,10 @@ export const LIFECYCLE_SCRIPT_KEYS = Object.freeze([
 
 const MAX_BIDI_SCAN_BYTES = 2 * 1024 * 1024;
 
-function toPosix(p) {
-  return String(p ?? '').replaceAll('\\', '/');
-}
-
 function normalizeRelPath(p) {
-  let s = toPosix(p).trim();
+  let s = toPosixPath(p).trim();
   while (s.startsWith('./')) s = s.slice(2);
   return s;
-}
-
-function compareLex(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 export function scanBidiCodepoints(text, filePath = '') {

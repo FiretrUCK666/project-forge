@@ -16,9 +16,11 @@ import {
   compareLex,
   getCurrentBranch,
   getRepoSnapshot,
+  isPathInside,
   listBaseRefFiles,
   listChangedFilesSinceBase,
   listGitRemotes,
+  matchesPatternList,
   parsePorcelainV2Z,
   resolveGitCommonDir,
   runGit,
@@ -36,33 +38,15 @@ export * from './concurrency-radar.mjs';
 export * from './dep-guard.mjs';
 
 export {
-  buildPushGuardEnv, buildSanitizedExecEnv, createFullWorktree, getCurrentBranch, getRepoSnapshot,
-  killProcessTree, listBaseRefFiles, listChangedFilesSinceBase, listGitRemotes, MAX_HEAD_BYTES,
-  MAX_TAIL_BYTES, parsePorcelainV2Z, PUSH_GUARD_DISABLED_URL, removeWorktreeSafely,
-  resolveGitCommonDir, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS,
+  buildPushGuardEnv, buildSanitizedExecEnv, compareLex, createFullWorktree, getCurrentBranch, getRepoSnapshot,
+  isPathInside, killProcessTree, listBaseRefFiles, listChangedFilesSinceBase, listGitRemotes, matchesPatternList,
+  MAX_HEAD_BYTES, MAX_TAIL_BYTES, parsePorcelainV2Z, PUSH_GUARD_DISABLED_URL, removeWorktreeSafely,
+  resolveGitCommonDir, runExecBounded, SAFE_ENV_ALLOWLIST, STRIPPED_ENV_KEYS, toPosixPath,
 };
 
-export const DEFAULT_NON_CODE_GLOBS = Object.freeze([
-  '**/*.md',
-  'docs/**',
-  'LICENSE*',
-]);
-
-export const DEFAULT_PROTECTED_BRANCHES = Object.freeze([
-  'main',
-  'master',
-]);
-
-function matchesAnyGlob(relPath, globs) {
-  const norm = toPosixPath(relPath);
-  for (const raw of globs) {
-    if (typeof raw !== 'string' || raw.length === 0) continue;
-    const g = toPosixPath(raw);
-    if (path.posix.matchesGlob(norm, g)) return true;
-    if (g.endsWith('/') && path.posix.matchesGlob(norm, `${g}**`)) return true;
-  }
-  return false;
-}
+export const DEFAULT_NON_CODE_GLOBS = Object.freeze(['**/*.md', 'docs/**', 'LICENSE*']);
+export const DEFAULT_PROTECTED_BRANCHES = Object.freeze(['main', 'master']);
+const matchesAnyGlob = matchesPatternList;
 
 export async function computeScopeDigest({
   rootDir,

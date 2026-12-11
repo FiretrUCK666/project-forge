@@ -244,30 +244,16 @@ export function createLocalForgeDriver({ localTaskStore = null, mode = 'git-only
     },
     async getItem(ref) {
       const item = await need('getItem').getItem(ref);
-      if (!item) {
-        const err = new Error(`Local item not found: ${String(ref)}`);
-        err.code = 'PF_E_LOCAL_ITEM_NOT_FOUND';
-        throw err;
-      }
+      if (!item) { const err = new Error(`Local item not found: ${String(ref)}`); err.code = 'PF_E_LOCAL_ITEM_NOT_FOUND'; throw err; }
       return item;
     },
-    async postWorkpad(itemRef, marker, markdown) {
-      return need('postWorkpad').upsertComment(itemRef, marker, embedWorkpadMarker(marker, markdown));
-    },
-    async openPR(params) {
-      return need('openPR').createLocalPR(params);
-    },
+    async postWorkpad(itemRef, marker, markdown) { return need('postWorkpad').upsertComment(itemRef, marker, embedWorkpadMarker(marker, markdown)); },
+    async openPR(params) { return need('openPR').createLocalPR(params); },
     async getPRStatus(prRef) {
       const pr = await need('getPRStatus').getLocalPR(prRef);
-      if (!pr) {
-        const err = new Error(`Local PR not found: ${String(prRef)}`);
-        err.code = 'PF_E_LOCAL_PR_NOT_FOUND';
-        throw err;
-      }
+      if (!pr) { const err = new Error(`Local PR not found: ${String(prRef)}`); err.code = 'PF_E_LOCAL_PR_NOT_FOUND'; throw err; }
       return pr;
     },
-    async mergePR(prRef, opts = {}) {
-      return need('mergePR').markMergedAndCloseItem(prRef, opts);
-    },
+    async mergePR(prRef, opts = {}) { return need('mergePR').markMergedAndCloseItem(prRef, opts); },
   });
 }

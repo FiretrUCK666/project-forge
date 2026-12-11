@@ -1,38 +1,19 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 
-function isDigit(code) {
-  return code >= 48 && code <= 57;
-}
-
-function isHex(code) {
-  return (code >= 48 && code <= 57)
-    || (code >= 65 && code <= 70)
-    || (code >= 97 && code <= 102);
-}
-
-function isIdentChar(code) {
-  return (code >= 48 && code <= 57)
-    || (code >= 65 && code <= 90)
-    || (code >= 97 && code <= 122)
-    || code === 95;
-}
-
-function isDigitsRange(str, start, count) {
+const isDigit = (code) => code >= 48 && code <= 57;
+const isHex = (code) => (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+const isIdentChar = (code) => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+const isDigitsRange = (str, start, count) => {
   if (start < 0 || start + count > str.length) return false;
-  for (let i = 0; i < count; i += 1) {
-    if (!isDigit(str.charCodeAt(start + i))) return false;
-  }
+  for (let i = 0; i < count; i += 1) if (!isDigit(str.charCodeAt(start + i))) return false;
   return true;
-}
-
-function isHexRange(str, start, count) {
+};
+const isHexRange = (str, start, count) => {
   if (start < 0 || start + count > str.length) return false;
-  for (let i = 0; i < count; i += 1) {
-    if (!isHex(str.charCodeAt(start + i))) return false;
-  }
+  for (let i = 0; i < count; i += 1) if (!isHex(str.charCodeAt(start + i))) return false;
   return true;
-}
+};
 
 // 1. ANSI escape sequences (CSI and OSC)
 export function stripAnsi(text) {
@@ -171,44 +152,23 @@ const PID_PORT_TOKENS = Object.freeze([
 export function normalizePidAndPort(text) {
   const lower = text.toLowerCase();
   let out = '';
-  let i = 0;
-  const len = text.length;
-
-  while (i < len) {
+  for (let i = 0, len = text.length; i < len; ) {
     let matched = false;
     for (const token of PID_PORT_TOKENS) {
-      const plen = token.prefix.length;
-      if (
-        lower.startsWith(token.prefix, i)
-        && (!token.boundary || i === 0 || !isIdentChar(text.charCodeAt(i - 1)))
-      ) {
-        let j = i + plen;
+      if (lower.startsWith(token.prefix, i) && (!token.boundary || i === 0 || !isIdentChar(text.charCodeAt(i - 1)))) {
+        let j = i + token.prefix.length;
         while (j < len && text[j] === ' ') j += 1;
         const digitStart = j;
         while (j < len && isDigit(text.charCodeAt(j))) j += 1;
-        if (j > digitStart) {
-          out += token.replacement;
-          i = j;
-          matched = true;
-          break;
-        }
+        if (j > digitStart) { out += token.replacement; i = j; matched = true; break; }
       }
     }
-    if (!matched) {
-      out += text[i];
-      i += 1;
-    }
+    if (!matched) { out += text[i]; i += 1; }
   }
-
   return out;
 }
 
-// 5. Temporary directory paths
-function isPathTerminator(code) {
-  return code === 32 || code === 9 || code === 10 || code === 13
-    || code === 34 || code === 39 || code === 41 || code === 44
-    || code === 58 || code === 59 || code === 62 || code === 93;
-}
+const isPathTerminator = (c) => c === 32 || c === 9 || c === 10 || c === 13 || c === 34 || c === 39 || c === 41 || c === 44 || c === 58 || c === 59 || c === 62 || c === 93;
 
 export function normalizeTempPaths(text) {
   const sysTmp = os.tmpdir();
@@ -216,50 +176,27 @@ export function normalizeTempPaths(text) {
   const prefixes = [
     sysTmp.endsWith('\\') || sysTmp.endsWith('/') ? sysTmp : `${sysTmp}\\`,
     sysTmpFwd.endsWith('/') ? sysTmpFwd : `${sysTmpFwd}/`,
-    'C:\\Windows\\Temp\\',
-    'C:/Windows/Temp/',
-    '/private/var/folders/',
-    '/var/folders/',
-    '/private/tmp/',
-    '/tmp/',
+    'C:\\Windows\\Temp\\', 'C:/Windows/Temp/', '/private/var/folders/', '/var/folders/', '/private/tmp/', '/tmp/',
   ];
-
   const uniqueLower = [];
   const seen = new Set();
   for (const p of prefixes) {
     if (!p) continue;
     const lp = p.toLowerCase();
-    if (seen.has(lp)) continue;
-    seen.add(lp);
-    uniqueLower.push(lp);
+    if (!seen.has(lp)) { seen.add(lp); uniqueLower.push(lp); }
   }
-
   const lower = text.toLowerCase();
   let out = '';
-  let i = 0;
-  const len = text.length;
-
-  while (i < len) {
+  for (let i = 0, len = text.length; i < len; ) {
     let matchedLen = 0;
-    for (const p of uniqueLower) {
-      if (lower.startsWith(p, i)) {
-        matchedLen = p.length;
-        break;
-      }
-    }
+    for (const p of uniqueLower) if (lower.startsWith(p, i)) { matchedLen = p.length; break; }
     if (matchedLen > 0) {
       let j = i + matchedLen;
-      while (j < len && !isPathTerminator(text.charCodeAt(j))) {
-        j += 1;
-      }
-      out += '<TMP>';
-      i = j;
-      continue;
+      while (j < len && !isPathTerminator(text.charCodeAt(j))) j += 1;
+      out += '<TMP>'; i = j; continue;
     }
-    out += text[i];
-    i += 1;
+    out += text[i]; i += 1;
   }
-
   return out;
 }
 

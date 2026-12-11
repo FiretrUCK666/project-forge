@@ -5,41 +5,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getRepoSnapshot, listBaseRefFiles, runExecBounded } from '../git-sandbox/index.mjs';
+import { compareLex, getRepoSnapshot, isPathInside, listBaseRefFiles, matchesPatternList, runExecBounded, toPosixPath } from '../git-sandbox/index.mjs';
 
-const DEFAULT_TEST_GLOBS = Object.freeze([
+export const DEFAULT_TEST_FILE_GLOBS = Object.freeze([
   '**/*.test.*', '**/*.spec.*', '**/*_test.*', '**/test_*.*',
-  'test/**', 'tests/**', '__tests__/**', 'spec/**',
-  '**/__tests__/**', '**/tests/**', '**/test/**',
+  'test/**', 'tests/**', '__tests__/**', 'spec/**', '**/__tests__/**', '**/tests/**', '**/test/**',
 ]);
-const NON_TEST_DOC_GLOBS = Object.freeze(['**/*.md', '**/*.txt', '**/.gitkeep']);
-
-function toPosix(p) {
-  return String(p ?? '').replaceAll('\\', '/');
-}
-
-function compareLex(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function matchesAny(relPath, patterns) {
-  const norm = toPosix(relPath);
-  for (const pat of patterns) {
-    if (typeof pat !== 'string' || pat.length === 0) continue;
-    const p = toPosix(pat);
-    if (norm === p || path.posix.matchesGlob(norm, p)) return true;
-  }
-  return false;
-}
-
-function isTestPath(relPath, globs) {
-  return !matchesAny(relPath, NON_TEST_DOC_GLOBS) && matchesAny(relPath, globs);
-}
-
-function isPathInside(rootDir, targetPath) {
-  const rel = path.relative(rootDir, targetPath);
-  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel);
-}
+export const NON_TEST_DOC_GLOBS = Object.freeze(['**/*.md', '**/*.txt', '**/.gitkeep']);
+export const isAutomatedTestPath = (relPath, globs = DEFAULT_TEST_FILE_GLOBS) => !matchesPatternList(relPath, NON_TEST_DOC_GLOBS) && matchesPatternList(relPath, globs);
 
 export async function hasAutomatedTests(repoRootOrOpts, baseRefOidArg, optsArg = {}) {
   const opts = typeof repoRootOrOpts === 'object' && repoRootOrOpts !== null
@@ -47,54 +20,36 @@ export async function hasAutomatedTests(repoRootOrOpts, baseRefOidArg, optsArg =
     : { repoRoot: repoRootOrOpts, baseRefOid: baseRefOidArg, ...optsArg };
   const rootDir = opts.repoRoot || opts.rootDir;
   const baseRefOid = opts.baseRefOid;
-  const testGlobs = Array.isArray(opts.testGlobs) ? opts.testGlobs : DEFAULT_TEST_GLOBS;
+  const testGlobs = Array.isArray(opts.testGlobs) ? opts.testGlobs : DEFAULT_TEST_FILE_GLOBS;
 
   let files = [];
+  let error = null;
   if (typeof opts.gitExec === 'function') {
     const r = await opts.gitExec(['ls-tree', '-r', '--name-only', '-z', baseRefOid], { cwd: rootDir });
-    if (r?.exitCode === 0 && r.stdout) {
-      files = String(r.stdout).split('\0').filter(Boolean).map(toPosix).sort(compareLex);
-    }
+    if (r?.exitCode === 0 && r.stdout) files = String(r.stdout).split('\0').filter(Boolean).map(toPosixPath).sort(compareLex);
   } else {
     const listed = await listBaseRefFiles(rootDir, baseRefOid);
     files = listed.ok ? listed.files : [];
+    error = listed.error ?? null;
   }
-  const baselineTestPaths = files.filter((p) => isTestPath(p, testGlobs));
-  return {
-    hasTests: baselineTestPaths.length > 0,
-    baseRefOid: baseRefOid ?? null,
-    baselineTestPaths,
-    baselineTestCount: baselineTestPaths.length,
-  };
+  const baselineTestPaths = files.filter((p) => isAutomatedTestPath(p, testGlobs));
+  return { hasTests: baselineTestPaths.length > 0, baseRefOid: baseRefOid ?? null, baselineTestPaths, baselineTestCount: baselineTestPaths.length, error };
 }
 
-async function listCurrentTestFiles(cwd, testGlobs) {
-  const snap = await getRepoSnapshot(cwd);
+export async function listCurrentTestFiles(rootDir, testGlobs = DEFAULT_TEST_FILE_GLOBS, { requireNonEmpty = true } = {}) {
+  const snap = await getRepoSnapshot(rootDir);
+  const cwd = snap.toplevelRealpath ?? snap.rootRealpath ?? rootDir;
   const res = await runExecBounded({ command: 'git', args: ['ls-files', '-z'], cwd, timeoutMs: 15_000 });
   const set = new Set();
-  if (res.exitCode === 0 && res.stdout) {
-    for (const rel of res.stdout.split('\0')) {
-      if (!rel) continue;
-      const norm = toPosix(rel);
-      const full = path.resolve(cwd, norm);
-      try {
-        const st = fs.statSync(full);
-        if (st.isFile() && st.size > 0) set.add(norm);
-      } catch {
-        // deleted on disk
-      }
-    }
-  }
-  for (const rel of snap.untrackedFiles) {
-    const full = path.resolve(cwd, rel);
+  const addIfPresent = (rel) => {
     try {
-      const st = fs.statSync(full);
-      if (st.isFile() && st.size > 0) set.add(rel);
-    } catch {
-      // ignore
-    }
-  }
-  return [...set].filter((p) => isTestPath(p, testGlobs)).sort(compareLex);
+      const st = fs.statSync(path.resolve(cwd, rel));
+      if (st.isFile() && (!requireNonEmpty || st.size > 0)) set.add(rel);
+    } catch {}
+  };
+  if (res.exitCode === 0 && res.stdout) for (const rel of res.stdout.split('\0')) if (rel) addIfPresent(toPosixPath(rel));
+  for (const rel of snap.untrackedFiles) addIfPresent(rel);
+  return [...set].filter((p) => isAutomatedTestPath(p, testGlobs)).sort(compareLex);
 }
 
 async function execTestCap(testCap, cwd, sandboxExec) {
@@ -132,7 +87,7 @@ export async function runFaultInjection(opts = {}) {
     mutationPlan,
     gitExec = null,
     sandboxExec = null,
-    testGlobs = DEFAULT_TEST_GLOBS,
+    testGlobs = DEFAULT_TEST_FILE_GLOBS,
   } = opts;
 
   if (lane !== 'integrate' || riskTier !== 'high') {
@@ -234,7 +189,7 @@ export async function runFaultInjection(opts = {}) {
       baseRefOid,
       treeRestored,
       canItFailWitness: {
-        mutatedTarget: toPosix(mutationPlan.targetPath),
+        mutatedTarget: toPosixPath(mutationPlan.targetPath),
         failExitCode: 0,
         restoredExitCode: null,
         verified: false,

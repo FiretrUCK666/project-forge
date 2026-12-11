@@ -35,6 +35,7 @@ import {
   validateProposal,
 } from './policy.mjs';
 import { createDraftProposal, resolveEffectiveRules } from './rules.mjs';
+import { loadWorkflowSpec } from './workflows.mjs';
 
 export const SERVER_INSTRUCTIONS =
   'Before editing or executing tasks, call pf_orient to fetch your run ticket, active step guide, and capability lease. Stay strictly inside minimal change boundaries and active node permissions. Run registered capabilities via pf_run to produce verifiable facts. When blocked or failing, call pf_plan to inspect the shortest compliant path; never bypass gates. Use pf_propose only for typed escalations, waivers, or draft registrations, and pf_artifact to page spilled blobs.';
@@ -155,18 +156,20 @@ export function formatSkillInlineOrSpill(pfHome, workspaceId, rawText, opts = {}
   const inlineBudgetBytes = Math.max(128, Number(opts.inlineBudgetBytes ?? DEFAULT_INLINE_BUDGET));
   const previewBytes = Math.max(64, Math.min(inlineBudgetBytes, Number(opts.previewBytes ?? DEFAULT_PREVIEW_BYTES)));
   const mediaType = typeof opts.mediaType === 'string' && opts.mediaType.length > 0 ? opts.mediaType : 'text/markdown';
-  const buf = Buffer.from(String(rawText ?? ''), 'utf8');
+  const buf = Buffer.isBuffer(rawText) ? rawText : Buffer.from(String(rawText ?? ''), 'utf8');
 
   if (buf.byteLength <= inlineBudgetBytes) return { text: buf.toString('utf8'), truncated: false };
 
-  const blob = putBlob(pfHome, workspaceId, buf, mediaType);
+  const artifactRef = typeof opts.putBlobFn === 'function'
+    ? opts.putBlobFn(buf, mediaType)
+    : putBlob(pfHome, workspaceId, buf, mediaType).blobSha256;
   const windowBuf = buf.subarray(0, Math.min(previewBytes, buf.byteLength));
   const lastNewline = windowBuf.lastIndexOf(0x0a);
   const cutBuf = lastNewline > 0 ? windowBuf.subarray(0, lastNewline) : sliceUtf8Safe(windowBuf, previewBytes);
   return {
     text: cutBuf.toString('utf8'),
     truncated: true,
-    artifactRef: blob.blobSha256,
+    artifactRef,
     artifactMeta: { mediaType, bytes: buf.byteLength },
   };
 }
@@ -241,68 +244,10 @@ function toolError(code, message, remediation = '') {
   return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message, remediation }) }] };
 }
 
-function defaultSpecForLane(lane) {
-  if (lane === 'integrate') {
-    return {
-      id: 'integrate-feature',
-      version: '1.0.0',
-      lane: 'integrate',
-      nodes: {
-        orient_integrate: { capabilityId: 'pf.orient', order: 10, sandboxMode: 'read-only', emits: ['orient.done'] },
-        edit_impl: { capabilityId: 'pf.edit', dependsOn: ['orient_integrate'], order: 20, sandboxMode: 'sandbox-write', writableGlobs: ['**/*'], emits: ['impl.completed'] },
-        hygiene_and_secret_gate: { capabilityId: 'verify.hygiene', dependsOn: ['edit_impl'], order: 30, sandboxMode: 'read-only', emits: ['hygiene.passed'] },
-        verify_code: { capabilityId: 'verify.code', dependsOn: ['hygiene_and_secret_gate'], order: 40, sandboxMode: 'read-only', emits: ['verify.passed'] },
-        land_integrate: { capabilityId: 'git.land', dependsOn: ['verify_code'], order: 50, sandboxMode: 'external-oneway', emits: ['land.completed'] },
-      },
-      invariants: [
-        { id: 'inv_hygiene', factType: 'hygiene.passed', capabilityId: 'verify.hygiene', waivable: false },
-        { id: 'inv_verify', factType: 'verify.passed', capabilityId: 'verify.code', waivable: false },
-      ],
-    };
-  }
-  return {
-    id: 'draft-quick',
-    version: '1.0.0',
-    lane: 'draft',
-    nodes: {
-      orient_draft: { capabilityId: 'pf.orient', order: 10, sandboxMode: 'read-only', emits: ['orient.done'] },
-      edit_draft: { capabilityId: 'pf.edit', dependsOn: ['orient_draft'], order: 20, sandboxMode: 'sandbox-write', writableGlobs: ['**/*'], emits: ['draft.edited'] },
-      secret_and_push_guard: { capabilityId: 'verify.secrets', dependsOn: ['edit_draft'], order: 30, sandboxMode: 'read-only', emits: ['secrets.clean'] },
-    },
-    invariants: [{ id: 'inv_secrets', factType: 'secrets.clean', capabilityId: 'verify.secrets', waivable: false }],
-  };
-}
-
-function loadWorkflowSpec(ctx, run) {
-  const workflowId = run.workflow_id || (run.lane === 'integrate' ? 'integrate-feature' : 'draft-quick');
-  let baseSpec = null;
-  if (ctx.defaultsDir) {
-    const candidates = [
-      path.join(ctx.defaultsDir, 'workflows', `${workflowId}.json`),
-      path.join(ctx.defaultsDir, `${workflowId}.json`),
-    ];
-    for (let i = 0; i < candidates.length; i += 1) {
-      if (!fs.existsSync(candidates[i])) continue;
-      try {
-        baseSpec = JSON.parse(fs.readFileSync(candidates[i], 'utf8'));
-        break;
-      } catch {
-        baseSpec = null;
-      }
-    }
-  }
-  if (!baseSpec) baseSpec = defaultSpecForLane(run.lane);
-  const userPatchPath = path.join(ctx.pfHome, 'overrides', `${workflowId}.patch.json`);
-  if (fs.existsSync(userPatchPath)) {
-    try {
-      baseSpec = applyMergePatch(baseSpec, JSON.parse(fs.readFileSync(userPatchPath, 'utf8')));
-    } catch {
-      // Ignore unreadable override file.
-    }
-  }
-  const runOverride = JSON.parse(run.graph_override_json || '{}');
-  return Object.keys(runOverride).length > 0 ? applyMergePatch(baseSpec, runOverride) : baseSpec;
-}
+const specForRun = (ctx, run) => loadWorkflowSpec({
+  pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir,
+  workflowId: run.workflow_id, lane: run.lane, graphOverrideJson: run.graph_override_json,
+});
 
 function loadStepGuideText(ctx, spec, activeNodeIds) {
   if (typeof ctx.resolveStepGuide === 'function') {
@@ -517,7 +462,7 @@ export function createMcpHandler(ctx) {
     const found = findOrCreateRun(store, args, meta);
     if (found.error) return toolError(...found.error);
     const { run } = found;
-    const spec = loadWorkflowSpec(ctx, run);
+    const spec = specForRun(ctx, run);
     const facts = listRunFacts(store, run.run_id);
     const currentEpoch = buildCurrentEpoch(store, run);
     // Derive postHookOnline strictly from server-side runs.last_post_hook_at (never trust AI input!).
@@ -633,7 +578,7 @@ export function createMcpHandler(ctx) {
     if (!cap) return toolError('PF_E_UNKNOWN_CAPABILITY', `Capability not registered: ${args.capabilityId}`, 'Inspect available steps with pf_plan.');
 
     const role = args.role || 'solo';
-    const spec = loadWorkflowSpec(ctx, run);
+    const spec = specForRun(ctx, run);
     const facts = listRunFacts(store, run.run_id);
     const currentEpoch = buildCurrentEpoch(store, run);
     const lease = projectCapabilityLease({ run, spec, facts, role, hostCapabilities: { hasPostToolHook: false }, currentEpoch });
@@ -827,7 +772,7 @@ export function createMcpHandler(ctx) {
     const found = findOrCreateRun(store, { runId: args.runId });
     if (found.error) return toolError(...found.error);
     const { run } = found;
-    const spec = loadWorkflowSpec(ctx, run);
+    const spec = specForRun(ctx, run);
     const currentEpoch = buildCurrentEpoch(store, run);
     const allowedScopes = run.lane === 'integrate' ? ['exclude-non-code', 'transitive-cone'] : ['exclude-non-code', 'transitive-cone', 'narrow-glob'];
     const satisfied = new Set(
@@ -860,7 +805,7 @@ export function createMcpHandler(ctx) {
         return toolError(err?.code || 'PF_E_INVALID_PROPOSAL', err instanceof Error ? err.message : String(err), 'Provide valid registration proposal fields.');
       }
     }
-    const decision = validateProposal(store, run, loadWorkflowSpec(ctx, run), args, registry);
+    const decision = validateProposal(store, run, specForRun(ctx, run), args, registry);
     if (!decision.accepted && !decision.interrupt) {
       return toolError(decision.code || 'PF_E_PROPOSAL_REJECTED', decision.reason || 'Proposal rejected', 'Adjust proposal to comply with workflow invariants.');
     }

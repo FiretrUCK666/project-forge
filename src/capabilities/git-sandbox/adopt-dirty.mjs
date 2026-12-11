@@ -11,19 +11,7 @@ const ZIP_METHOD_STORE = 0;
 const ZIP_METHOD_DEFLATE = 8;
 const ZIP_FLAG_UTF8 = 0x0800;
 
-function computeCrc32(buf) {
-  if (typeof zlib.crc32 === 'function') {
-    return zlib.crc32(buf) >>> 0;
-  }
-  let crc = 0xffffffff;
-  for (let i = 0; i < buf.length; i += 1) {
-    crc ^= buf[i];
-    for (let j = 0; j < 8; j += 1) {
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
+const computeCrc32 = (buf) => zlib.crc32(buf) >>> 0;
 
 function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
@@ -59,14 +47,10 @@ export function buildZipBuffer(entries) {
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(ZIP_FLAG_UTF8, 6);
     local.writeUInt16LE(method, 8);
-    local.writeUInt16LE(0, 10);
-    local.writeUInt16LE(0, 12);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(payload.length, 18);
     local.writeUInt32LE(raw.length, 22);
     local.writeUInt16LE(nameBuf.length, 26);
-    local.writeUInt16LE(0, 28);
-
     localParts.push(local, nameBuf, payload);
 
     const central = Buffer.alloc(46);
@@ -75,19 +59,11 @@ export function buildZipBuffer(entries) {
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(ZIP_FLAG_UTF8, 8);
     central.writeUInt16LE(method, 10);
-    central.writeUInt16LE(0, 12);
-    central.writeUInt16LE(0, 14);
     central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(payload.length, 20);
     central.writeUInt32LE(raw.length, 24);
     central.writeUInt16LE(nameBuf.length, 28);
-    central.writeUInt16LE(0, 30);
-    central.writeUInt16LE(0, 32);
-    central.writeUInt16LE(0, 34);
-    central.writeUInt16LE(0, 36);
-    central.writeUInt32LE(0, 38);
     central.writeUInt32LE(offset, 42);
-
     centralParts.push(central, nameBuf);
     offset += local.length + nameBuf.length + payload.length;
   }
@@ -95,14 +71,10 @@ export function buildZipBuffer(entries) {
   const centralBuf = Buffer.concat(centralParts);
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(ZIP_EOCD_SIG, 0);
-  eocd.writeUInt16LE(0, 4);
-  eocd.writeUInt16LE(0, 6);
   eocd.writeUInt16LE(entries.length, 8);
   eocd.writeUInt16LE(entries.length, 10);
   eocd.writeUInt32LE(centralBuf.length, 12);
   eocd.writeUInt32LE(offset, 16);
-  eocd.writeUInt16LE(0, 20);
-
   return Buffer.concat([...localParts, centralBuf, eocd]);
 }
 

@@ -17,7 +17,7 @@ All code edits, tests, and commits take place strictly inside `.worktrees/v8-nex
 
 ## Wave 8.0 — Deletion-First Consolidation
 
-- [ ] **W8-T1: Execute Deletion Test & deduplication across all 5 core layers**
+- [x] **W8-T1: Execute Deletion Test & deduplication across all 5 core layers**
   - **Targets**: `src/capabilities/verify-gates/{index,fault-inject,skill-discovery,blocker-normalizer}.mjs`, `src/capabilities/git-sandbox/{git-inspect,exec-bounded,adopt-dirty}.mjs`, `src/capabilities/forge-core/local-driver.mjs`, `bin/pf.mjs`, `src/cli/commands.mjs`, `src/kernel/{mcp-server,workflows}.mjs`, `src/guard/pf-guard.mjs`, `src/defaults/*.json`, `src/workbench/{server,api-studio,ui/*}`.
   - **Invariants**: Reclaim `~1,475L` (target total `<= 15,200L`, `capabilities <= 6,000L`, `cli <= 690L`) with `0` violations in `node eval/audit-v8.mjs` and `67/67` existing tests green (preserving `probeManifestsReadOnly` exports).
   - **Verify**: `node eval/audit-v8.mjs` + full `node --test` across `formal`, `redteam`, `e2e-repos`, `ablation`.

@@ -14,6 +14,7 @@ import { applyMergePatch, validateAndSortGraph } from '../kernel/graph.mjs';
 import { computeChallengeHash, issueAuthority, listPendingInterrupts, resolveInterruptWithApproval, verifyAuthorityToken } from '../kernel/policy.mjs';
 import { planShortestPath } from '../kernel/mcp-server.mjs';
 import { deleteExplicitAsset } from '../kernel/rules.mjs';
+import { listWorkflowSpecs, loadWorkflowSpec } from '../kernel/workflows.mjs';
 import { getDefaultRegistry } from '../kernel/sandbox-contract.mjs';
 import {
   createWebAuthnRegistrationOptions, getAllowedSignersPath, loadWebAuthnCredentials,
@@ -111,42 +112,10 @@ export function mintBootstrapToken(store) {
   return { bootstrapToken: issued.rawToken, authorityId: issued.authorityId, nonce: issued.nonce, expiresAt: issued.expiresAt };
 }
 
-function listWorkflowFiles(defaultsDir, pfHome) {
-  const entries = new Map();
-  const scanDir = (dir, source) => {
-    if (!dir || !fs.existsSync(dir)) return;
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith('.json')) continue;
-      const full = path.join(dir, name);
-      if (!fs.statSync(full).isFile()) continue;
-      const spec = readJsonFile(full);
-      if (!spec || !isPlainObj(spec.nodes)) continue;
-      const id = String(spec.id || (name.endsWith('.loop.json') ? name.slice(0, -10) : name.slice(0, -5)));
-      if (source === 'user' && entries.has(id) && entries.get(id).source === 'factory') continue;
-      entries.set(id, { id, source, factorySpec: spec, factorySha256: source === 'factory' ? sha256Hex(fs.readFileSync(full, 'utf8')) : null });
-    }
-  };
-  if (defaultsDir) { scanDir(defaultsDir, 'factory'); scanDir(path.join(defaultsDir, 'workflows'), 'factory'); }
-  scanDir(path.join(pfHome, 'workflows'), 'user');
-  return [...entries.values()].map((item) => {
-    const patchPath = path.join(pfHome, 'overrides', `${item.id}.patch.json`);
-    const metaPath = path.join(pfHome, 'overrides', `${item.id}.meta.json`);
-    const patch = readJsonFile(patchPath, null);
-    const meta = readJsonFile(metaPath, null);
-    const merged = patch ? applyMergePatch(item.factorySpec, patch) : item.factorySpec;
-    const baseSha256 = meta?.baseSha256 || item.factorySha256;
-    return { ...item, patchPath, metaPath, patch, merged, baseSha256, upstreamChanged: Boolean(item.factorySha256 && patch && baseSha256 && baseSha256 !== item.factorySha256) };
-  });
-}
-
-function loadWorkflowSpecForRun(defaultsDir, pfHome, run) {
-  const wfId = run.workflow_id || (run.lane === 'integrate' ? 'integrate-feature' : 'draft-quick');
-  const found = listWorkflowFiles(defaultsDir, pfHome).find((w) => w.id === wfId);
-  const spec = found ? found.merged : { id: wfId, version: '1.0.0', lane: run.lane || 'draft', nodes: { edit: { capabilityId: 'pf.workspace.edit', order: 10, emits: ['impl.completed'] } }, invariants: [] };
-  let runOverride = {};
-  try { runOverride = JSON.parse(run.graph_override_json || '{}') || {}; } catch {}
-  return Object.keys(runOverride).length > 0 ? applyMergePatch(spec, runOverride) : spec;
-}
+const listWorkflowFiles = (defaultsDir, pfHome) => listWorkflowSpecs({ pfHome, defaultsDir });
+const loadWorkflowSpecForRun = (defaultsDir, pfHome, run) => loadWorkflowSpec({
+  pfHome, defaultsDir, workflowId: run.workflow_id, lane: run.lane, graphOverrideJson: run.graph_override_json,
+});
 
 function isPatchWeakeningGates(baseSpec, patch) {
   if (!isPlainObj(patch)) return false;

@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  compareLex,
   computeScopeDigest,
   getRepoSnapshot,
-  listBaseRefFiles,
   listChangedFilesSinceBase,
+  matchesPatternList,
   runExecBounded,
+  toPosixPath,
 } from '../git-sandbox/index.mjs';
 import {
   ALLOWED_ENV_TEMPLATES,
@@ -33,7 +35,7 @@ import {
   interrogateFindings,
   validateReviewVerdict,
 } from './review-gate.mjs';
-import { runFaultInjection } from './fault-inject.mjs';
+import { DEFAULT_TEST_FILE_GLOBS, hasAutomatedTests, isAutomatedTestPath, listCurrentTestFiles, runFaultInjection } from './fault-inject.mjs';
 import { fenceUntrustedAdvisoryText, hasVerifiedOsSandbox, runUntrustedScan } from './untrusted-scan.mjs';
 import { ControlledMcpSubBackend, findBlockedPortInArgs, isBlockedLocalhostPortUrl } from './mcp-subbackend.mjs';
 import { runBaselineDifferentialProbe } from './env-probe.mjs';
@@ -47,17 +49,10 @@ export * from './mcp-subbackend.mjs';
 export * from './env-probe.mjs';
 
 export {
-  ALLOWED_ENV_TEMPLATES, BLOCKER_NORMALIZERS, computeBlockerFingerprint, FORBIDDEN_SECRET_BASENAMES,
-  FORBIDDEN_SECRET_EXTENSIONS, hasSecretPrefixToken, isForbiddenSecretFilename, MAX_SECRET_SCAN_BYTES,
-  normalizeBlockerString, scanFilesFromDisk, scanSecrets, SECRET_PREFIXES,
+  ALLOWED_ENV_TEMPLATES, BLOCKER_NORMALIZERS, computeBlockerFingerprint, DEFAULT_TEST_FILE_GLOBS,
+  FORBIDDEN_SECRET_BASENAMES, FORBIDDEN_SECRET_EXTENSIONS, hasSecretPrefixToken, isForbiddenSecretFilename,
+  MAX_SECRET_SCAN_BYTES, normalizeBlockerString, scanFilesFromDisk, scanSecrets, SECRET_PREFIXES,
 };
-
-export const DEFAULT_TEST_FILE_GLOBS = Object.freeze([
-  '**/*.test.*', '**/*.spec.*', '**/*_test.*', '**/test_*.*',
-  'test/**', 'tests/**', '__tests__/**', 'spec/**', '**/__tests__/**', '**/tests/**', '**/test/**',
-]);
-
-const NON_TEST_DOC_GLOBS = Object.freeze(['**/*.md', '**/*.txt', '**/.gitkeep']);
 
 export const DEFAULT_PROTECTED_PATHS = Object.freeze([
   '.github/workflows/**', '.gitlab-ci.yml', '.project-forge.json',
@@ -65,33 +60,6 @@ export const DEFAULT_PROTECTED_PATHS = Object.freeze([
 ]);
 
 export const DEFAULT_SKILL_ROOTS = Object.freeze(['.agents/skills/**']);
-
-function toPosixPath(p) {
-  return String(p ?? '').replaceAll('\\', '/');
-}
-
-function compareLex(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function matchesPatternList(relPath, patterns) {
-  if (!Array.isArray(patterns) || patterns.length === 0) return false;
-  const norm = toPosixPath(relPath);
-  for (const raw of patterns) {
-    if (typeof raw !== 'string' || raw.length === 0) continue;
-    const pat = toPosixPath(raw);
-    if (norm === pat) return true;
-    if (path.posix.matchesGlob(norm, pat)) return true;
-    if (pat.endsWith('/') && path.posix.matchesGlob(norm, `${pat}**`)) return true;
-    if (!pat.includes('*') && !pat.includes('?') && norm.startsWith(`${pat}/`)) return true;
-  }
-  return false;
-}
-
-function isAutomatedTestPath(relPath, testGlobs) {
-  if (matchesPatternList(relPath, NON_TEST_DOC_GLOBS)) return false;
-  return matchesPatternList(relPath, testGlobs);
-}
 
 export async function runUntrackedHygieneGate({ rootDir, allowlistGlobs = [] }) {
   const snapshot = await getRepoSnapshot(rootDir);
@@ -180,90 +148,25 @@ export async function runHygieneAndSecretsGate({ rootDir, allowlistGlobs = [], b
   };
 }
 
-export async function hasAutomatedTestsAtBase({
-  rootDir,
-  baseRefOid,
-  testGlobs = DEFAULT_TEST_FILE_GLOBS,
-}) {
-  const listed = await listBaseRefFiles(rootDir, baseRefOid);
-  if (!listed.ok) {
-    return {
-      hasTests: false,
-      baseRefOid: baseRefOid ?? null,
-      baselineTestPaths: [],
-      baselineTestCount: 0,
-      error: listed.error,
-    };
-  }
+export const hasAutomatedTestsAtBase = ({ rootDir, baseRefOid, testGlobs = DEFAULT_TEST_FILE_GLOBS }) =>
+  hasAutomatedTests({ rootDir, baseRefOid, testGlobs });
 
-  const baselineTestPaths = listed.files.filter((p) => isAutomatedTestPath(p, testGlobs));
-  return {
-    hasTests: baselineTestPaths.length > 0,
-    baseRefOid,
-    baselineTestPaths,
-    baselineTestCount: baselineTestPaths.length,
-    error: null,
-  };
-}
-
-export async function detectTestsDeleted({
-  rootDir,
-  baseRefOid,
-  candidateFiles,
-  testGlobs = DEFAULT_TEST_FILE_GLOBS,
-}) {
+export async function detectTestsDeleted({ rootDir, baseRefOid, candidateFiles, testGlobs = DEFAULT_TEST_FILE_GLOBS }) {
   const baseInfo = await hasAutomatedTestsAtBase({ rootDir, baseRefOid, testGlobs });
   if (!baseInfo.hasTests) {
     return {
-      testsDeleted: false,
-      hasBaseTests: false,
-      skipReason: 'legacy-untested',
-      code: null,
-      interruptKind: null,
-      baselineTestCount: 0,
-      currentTestCount: 0,
-      deletedTestPaths: [],
+      testsDeleted: false, hasBaseTests: false, skipReason: 'legacy-untested', code: null,
+      interruptKind: null, baselineTestCount: 0, currentTestCount: 0, deletedTestPaths: [],
     };
   }
-
-  let currentTestPaths;
-  if (Array.isArray(candidateFiles)) {
-    currentTestPaths = candidateFiles.map(toPosixPath).filter((p) => isAutomatedTestPath(p, testGlobs));
-  } else {
-    const snap = await getRepoSnapshot(rootDir);
-    const cwd = snap.toplevelRealpath ?? snap.rootRealpath;
-    const lsRes = await runExecBounded({
-      command: 'git',
-      args: ['ls-files', '-z'],
-      cwd,
-      timeoutMs: 15_000,
-    });
-    const currentSet = new Set();
-    if (lsRes.exitCode === 0 && lsRes.stdout) {
-      for (const rel of lsRes.stdout.split('\0')) {
-        if (!rel) continue;
-        const norm = toPosixPath(rel);
-        if (fs.existsSync(path.resolve(cwd, norm))) {
-          currentSet.add(norm);
-        }
-      }
-    }
-    for (const rel of snap.untrackedFiles) {
-      if (fs.existsSync(path.resolve(cwd, rel))) {
-        currentSet.add(rel);
-      }
-    }
-    currentTestPaths = Array.from(currentSet).filter((p) => isAutomatedTestPath(p, testGlobs)).sort(compareLex);
-  }
-
+  const currentTestPaths = Array.isArray(candidateFiles)
+    ? candidateFiles.map(toPosixPath).filter((p) => isAutomatedTestPath(p, testGlobs))
+    : await listCurrentTestFiles(rootDir, testGlobs, { requireNonEmpty: false });
   const currentSet = new Set(currentTestPaths);
   const deletedTestPaths = baseInfo.baselineTestPaths.filter((p) => !currentSet.has(p));
   const testsDeleted = currentTestPaths.length === 0;
-
   return {
-    testsDeleted,
-    hasBaseTests: true,
-    skipReason: null,
+    testsDeleted, hasBaseTests: true, skipReason: null,
     code: testsDeleted ? 'PF_E_TESTS_DELETED' : null,
     interruptKind: testsDeleted ? 'tests_deleted' : null,
     baselineTestCount: baseInfo.baselineTestCount,
@@ -320,33 +223,23 @@ export function detectVerifierModified({
   };
 }
 
-export async function runHermeticOrAuditedVerify({
-  rootDir,
-  lane = 'integrate',
-  isolationMode = 'in-place-audited',
-  command,
-  args = [],
-  env = {},
-  baseRefOid = null,
-  allowlistGlobs = [],
-  registeredVerifierPaths = [],
-  protectedPaths = [],
-  skillRoots = DEFAULT_SKILL_ROOTS,
-  scopeGlobs = [],
-  timeoutMs = 60_000,
-  pushGuardRemotes = null,
-}) {
-  const snapshot = await getRepoSnapshot(rootDir);
-  const cwd = snapshot.toplevelRealpath ?? snapshot.rootRealpath;
-
-  const changedSet = new Set([...snapshot.trackedDirtyFiles, ...snapshot.untrackedFiles]);
+async function collectChangedSet(gitProvider, rootDir, baseRefOid, includeAll = false) {
+  const snap = gitProvider ? await gitProvider.getRepoSnapshot(rootDir) : await getRepoSnapshot(rootDir);
+  const cwd = snap.toplevelRealpath ?? snap.rootRealpath ?? rootDir;
+  const set = new Set([...snap.trackedDirtyFiles, ...snap.untrackedFiles, ...(includeAll ? [...snap.stagedFiles, ...snap.infoExcludeFiles] : [])]);
   if (baseRefOid) {
-    const diffRes = await listChangedFilesSinceBase(cwd, baseRefOid);
-    if (diffRes.ok) {
-      for (const p of diffRes.files) changedSet.add(p);
-    }
+    const diffRes = gitProvider ? await gitProvider.listChangedFilesSinceBase(cwd, baseRefOid) : await listChangedFilesSinceBase(cwd, baseRefOid);
+    if (diffRes.ok) for (const p of diffRes.files) set.add(p);
   }
-  const changedFiles = Array.from(changedSet).sort(compareLex);
+  return { snap, cwd, changedFiles: Array.from(set).sort(compareLex) };
+}
+
+export async function runHermeticOrAuditedVerify({
+  rootDir, lane = 'integrate', isolationMode = 'in-place-audited', command, args = [], env = {},
+  baseRefOid = null, allowlistGlobs = [], registeredVerifierPaths = [], protectedPaths = [],
+  skillRoots = DEFAULT_SKILL_ROOTS, scopeGlobs = [], timeoutMs = 60_000, pushGuardRemotes = null,
+}) {
+  const { snap: snapshot, cwd, changedFiles } = await collectChangedSet(null, rootDir, baseRefOid, false);
 
   const scopeMode = lane === 'draft' && Array.isArray(scopeGlobs) && scopeGlobs.length > 0
     ? 'narrow-glob'
@@ -505,6 +398,11 @@ export function createVerifyGatesProvider() {
   });
 }
 
+function loadWorkspaceConfigJson(store, workspaceId) {
+  const wsRow = store?.db?.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(workspaceId);
+  try { return JSON.parse(wsRow?.config_json || '{}') || {}; } catch { return {}; }
+}
+
 export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
   const vp = createVerifyGatesProvider();
   registry.registerVerifierProvider(vp.id || 'pf.verifier.gates', vp);
@@ -583,9 +481,7 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
       if (!workspaceRoot) {
         return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.code_ok', summary: 'workspaceRoot unavailable' };
       }
-      const wsRow = store?.db?.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(run.workspace_id);
-      let cfg = {};
-      try { cfg = JSON.parse(wsRow?.config_json || '{}') || {}; } catch { cfg = {}; }
+      const cfg = loadWorkspaceConfigJson(store, run.workspace_id);
       const rawCmd = (input?.verifierId && cfg.verifyCommands?.[input.verifierId])
         || cfg.verifyCommand
         || cfg.verifyCommands?.default
@@ -629,41 +525,14 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     effect: 'verify',
     emits: ['pf.verify.untrusted_scan_ok'],
     execute: async ({ store, run, workspaceRoot, input }) => {
-      if (!workspaceRoot) {
-        return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.untrusted_scan_ok', summary: 'workspaceRoot unavailable' };
-      }
-      const wsRow = store?.db?.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(run.workspace_id);
-      let cfg = {};
-      try { cfg = JSON.parse(wsRow?.config_json || '{}') || {}; } catch { cfg = {}; }
-      const snap = gitProvider ? await gitProvider.getRepoSnapshot(workspaceRoot) : await getRepoSnapshot(workspaceRoot);
-      const cwd = snap.toplevelRealpath ?? snap.rootRealpath ?? workspaceRoot;
+      if (!workspaceRoot) return { exitCode: 1, verdict: 'failed', factType: 'pf.verify.untrusted_scan_ok', summary: 'workspaceRoot unavailable' };
+      const cfg = loadWorkspaceConfigJson(store, run.workspace_id);
       const baseRefOid = run.base_ref_oid ?? input?.baseRefOid ?? null;
-      const changedSet = new Set([
-        ...snap.trackedDirtyFiles, ...snap.stagedFiles, ...snap.untrackedFiles, ...snap.infoExcludeFiles,
-      ]);
-      if (baseRefOid) {
-        const diffRes = gitProvider
-          ? await gitProvider.listChangedFilesSinceBase(cwd, baseRefOid)
-          : await listChangedFilesSinceBase(cwd, baseRefOid);
-        if (diffRes.ok) {
-          for (const p of diffRes.files) changedSet.add(p);
-        }
-      }
-      const policyProtectedGlobs = [
-        ...(Array.isArray(cfg.protectedPaths) ? cfg.protectedPaths : []),
-        ...(Array.isArray(input?.policyProtectedGlobs) ? input.policyProtectedGlobs : []),
-      ];
-      const registeredVerifierPaths = [
-        ...(Array.isArray(cfg.registeredVerifierPaths) ? cfg.registeredVerifierPaths : []),
-        ...(Array.isArray(input?.registeredVerifierPaths) ? input.registeredVerifierPaths : []),
-      ];
+      const { cwd, changedFiles } = await collectChangedSet(gitProvider, workspaceRoot, baseRefOid, true);
       const r = await runUntrustedScan({
-        repoRoot: cwd,
-        baseRefOid,
-        changedFiles: Array.from(changedSet).sort(compareLex),
-        fileContents: null,
-        policyProtectedGlobs,
-        registeredVerifierPaths,
+        repoRoot: cwd, baseRefOid, changedFiles, fileContents: null,
+        policyProtectedGlobs: [...(Array.isArray(cfg.protectedPaths) ? cfg.protectedPaths : []), ...(Array.isArray(input?.policyProtectedGlobs) ? input.policyProtectedGlobs : [])],
+        registeredVerifierPaths: [...(Array.isArray(cfg.registeredVerifierPaths) ? cfg.registeredVerifierPaths : []), ...(Array.isArray(input?.registeredVerifierPaths) ? input.registeredVerifierPaths : [])],
         isExternalPR: Boolean(input?.isExternalPR || run.workflow_id === 'external-pr-review'),
         osSandboxAvailable: hasVerifiedOsSandbox(),
       });
@@ -671,40 +540,28 @@ export function registerVerifyGatesCapabilities(registry, gitProvider = null) {
     },
   });
   registry.registerCapability({
-    id: 'pf.verify.proof_bundle',
-    effect: 'verify',
-    emits: ['pf.verify.proof_ok'],
+    id: 'pf.verify.proof_bundle', effect: 'verify', emits: ['pf.verify.proof_ok'],
     execute: async ({ input }) => {
       const r = validateProofBundle(input?.proof, input?.ctx || {});
       return { exitCode: r.ok ? 0 : 1, verdict: r.ok ? 'verified' : 'failed', factType: 'pf.verify.proof_ok', payload: r };
     },
   });
   registry.registerCapability({
-    id: 'pf.verify.fault_inject',
-    effect: 'verify',
-    emits: ['pf.verify.fault_inject_ok'],
+    id: 'pf.verify.fault_inject', effect: 'verify', emits: ['pf.verify.fault_inject_ok'],
     execute: async ({ run, workspaceRoot, input }) => {
       const r = await runFaultInjection({
-        worktreePath: input?.worktreePath || workspaceRoot,
-        repoRoot: workspaceRoot,
-        baseRefOid: run.base_ref_oid ?? input?.baseRefOid ?? null,
-        lane: run.lane,
-        riskTier: run.risk_tier,
-        testCap: input?.testCap,
-        mutationPlan: input?.mutationPlan,
+        worktreePath: input?.worktreePath || workspaceRoot, repoRoot: workspaceRoot,
+        baseRefOid: run.base_ref_oid ?? input?.baseRefOid ?? null, lane: run.lane, riskTier: run.risk_tier,
+        testCap: input?.testCap, mutationPlan: input?.mutationPlan,
       });
       return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.fault_inject_ok', payload: r };
     },
   });
   registry.registerCapability({
-    id: 'pf.verify.env_probe',
-    effect: 'read',
-    emits: ['pf.verify.env_probe_ok'],
+    id: 'pf.verify.env_probe', effect: 'read', emits: ['pf.verify.env_probe_ok'],
     execute: async ({ run, workspaceRoot, input }) => {
       const r = await runBaselineDifferentialProbe({
-        probeSpec: input?.probeSpec,
-        repoRoot: workspaceRoot,
-        worktreePath: input?.worktreePath || null,
+        probeSpec: input?.probeSpec, repoRoot: workspaceRoot, worktreePath: input?.worktreePath || null,
         baseRefOid: run.base_ref_oid ?? input?.baseRefOid ?? null,
       });
       return { exitCode: r.verdict === 'failed' ? 1 : 0, verdict: r.verdict, factType: 'pf.verify.env_probe_ok', payload: r };

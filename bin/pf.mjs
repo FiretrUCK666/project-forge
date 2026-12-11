@@ -26,35 +26,17 @@ const DEFAULTS_DIR = path.join(PKG_ROOT, 'src', 'defaults');
 
 async function loadOptionalCapabilities(registry, ctx = {}) {
   let gitProvider = null;
-  const gitPath = path.join(PKG_ROOT, 'src', 'capabilities', 'git-sandbox', 'index.mjs');
-  if (fs.existsSync(gitPath)) {
+  const mods = [
+    ['git-sandbox', 'registerGitSandboxCapabilities', (m, fn) => { gitProvider = fn(registry); }],
+    ['verify-gates', 'registerVerifyGatesCapabilities', (_m, fn) => fn(registry, gitProvider)],
+    ['forge-core', 'registerForgeCoreCapabilities', (_m, fn) => fn(registry, ctx)],
+  ];
+  for (const [dir, fnName, invoke] of mods) {
+    const p = path.join(PKG_ROOT, 'src', 'capabilities', dir, 'index.mjs');
+    if (!fs.existsSync(p)) continue;
     try {
-      const mod = await import(pathToFileURL(gitPath).href);
-      if (typeof mod.registerGitSandboxCapabilities === 'function') {
-        gitProvider = mod.registerGitSandboxCapabilities(registry);
-      }
-    } catch {
-      // Optional capability may be absent during standalone kernel checks.
-    }
-  }
-  const verifyPath = path.join(PKG_ROOT, 'src', 'capabilities', 'verify-gates', 'index.mjs');
-  if (fs.existsSync(verifyPath)) {
-    try {
-      const mod = await import(pathToFileURL(verifyPath).href);
-      if (typeof mod.registerVerifyGatesCapabilities === 'function') {
-        mod.registerVerifyGatesCapabilities(registry, gitProvider);
-      }
-    } catch {
-      // Optional capability may be absent during standalone kernel checks.
-    }
-  }
-  const forgePath = path.join(PKG_ROOT, 'src', 'capabilities', 'forge-core', 'index.mjs');
-  if (fs.existsSync(forgePath)) {
-    try {
-      const mod = await import(pathToFileURL(forgePath).href);
-      if (typeof mod.registerForgeCoreCapabilities === 'function') {
-        mod.registerForgeCoreCapabilities(registry, ctx);
-      }
+      const mod = await import(pathToFileURL(p).href);
+      if (typeof mod[fnName] === 'function') invoke(mod, mod[fnName]);
     } catch {
       // Optional capability may be absent during standalone kernel checks.
     }

@@ -1,45 +1,23 @@
 import path from 'node:path';
-import { compareLex, parsePorcelainV2Z, runGit, safeRealpath, splitLines, toPosixPath } from './git-inspect.mjs';
+import { compareLex, matchesPatternList, parsePorcelainV2Z, runGit, safeRealpath, toPosixPath } from './git-inspect.mjs';
 
 function parseWorktreeListPorcelain(stdout) {
   const blocks = [];
   let current = null;
-  const lines = String(stdout ?? '').split('\n');
-
-  for (const rawLine of lines) {
+  for (const rawLine of String(stdout ?? '').split('\n')) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (line.length === 0) {
-      if (current) {
-        blocks.push(current);
-        current = null;
-      }
-      continue;
-    }
-
+    if (line.length === 0) { if (current) { blocks.push(current); current = null; } continue; }
     if (line.startsWith('worktree ')) {
       if (current) blocks.push(current);
-      current = {
-        path: safeRealpath(line.slice('worktree '.length).trim()),
-        head: null,
-        branch: null,
-        detached: false,
-        bare: false,
-      };
+      current = { path: safeRealpath(line.slice(9).trim()), head: null, branch: null, detached: false, bare: false };
       continue;
     }
-
     if (!current) continue;
-    if (line.startsWith('HEAD ')) {
-      current.head = line.slice('HEAD '.length).trim();
-    } else if (line.startsWith('branch ')) {
-      current.branch = line.slice('branch '.length).trim();
-    } else if (line === 'detached') {
-      current.detached = true;
-    } else if (line === 'bare') {
-      current.bare = true;
-    }
+    if (line.startsWith('HEAD ')) current.head = line.slice(5).trim();
+    else if (line.startsWith('branch ')) current.branch = line.slice(7).trim();
+    else if (line === 'detached') current.detached = true;
+    else if (line === 'bare') current.bare = true;
   }
-
   if (current) blocks.push(current);
   return blocks;
 }
@@ -80,10 +58,7 @@ function globsMayOverlap(a, b) {
 }
 
 function pathMatchesGlob(relPath, glob) {
-  if (relPath === glob) return true;
-  if (path.posix.matchesGlob(relPath, glob)) return true;
-  if (glob.endsWith('/') && path.posix.matchesGlob(relPath, `${glob}**`)) return true;
-  return false;
+  return matchesPatternList(relPath, [glob]);
 }
 
 function findScopeIntersection(scopeA, scopeB) {

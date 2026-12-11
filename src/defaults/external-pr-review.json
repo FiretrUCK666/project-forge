@@ -4,162 +4,55 @@
   "lane": "integrate",
   "nodes": {
     "orient_external_pr": {
-      "kind": "atomic",
-      "capabilityId": "pf.git.snapshot",
-      "order": 10,
-      "role": "coordinator",
-      "sandboxMode": "read-only",
-      "writableGlobs": [],
-      "dependsOn": [],
-      "emits": [
-        "pf.external_pr.oriented"
-      ]
+      "kind": "atomic", "capabilityId": "pf.git.snapshot", "order": 10, "role": "coordinator",
+      "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": [], "emits": ["pf.external_pr.oriented"]
     },
     "untrusted_static_scan": {
-      "kind": "atomic",
-      "capabilityId": "pf.verify.untrusted_scan",
-      "order": 20,
-      "role": "reviewer",
-      "sandboxMode": "read-only",
-      "writableGlobs": [],
-      "dependsOn": [
-        "orient_external_pr"
-      ],
-      "requiredFacts": [
-        {
-          "fact": "pf.external_pr.oriented",
-          "tier": "universal"
-        }
-      ],
-      "emits": [
-        "pf.verify.untrusted_scan_ok"
-      ]
+      "kind": "atomic", "capabilityId": "pf.verify.untrusted_scan", "order": 20, "role": "reviewer",
+      "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["orient_external_pr"],
+      "requiredFacts": [{ "fact": "pf.external_pr.oriented", "tier": "universal" }],
+      "emits": ["pf.verify.untrusted_scan_ok"]
     },
     "sandboxed_or_ci_verify": {
-      "kind": "atomic",
-      "capabilityId": "pf.verify.external_check",
-      "order": 30,
-      "role": "reviewer",
-      "sandboxMode": "read-only",
-      "writableGlobs": [],
-      "dependsOn": [
-        "untrusted_static_scan"
-      ],
+      "kind": "atomic", "capabilityId": "pf.verify.external_check", "order": 30, "role": "reviewer",
+      "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["untrusted_static_scan"],
       "when": {
         "op": "all",
         "args": [
-          {
-            "op": "hasFact",
-            "factType": "pf.verify.untrusted_scan_ok",
-            "verdict": "verified"
-          },
-          {
-            "op": "eq",
-            "field": "isExternalPR",
-            "value": true
-          }
+          { "op": "hasFact", "factType": "pf.verify.untrusted_scan_ok", "verdict": "verified" },
+          { "op": "eq", "field": "isExternalPR", "value": true }
         ]
       },
-      "requiredFacts": [
-        {
-          "fact": "pf.verify.untrusted_scan_ok",
-          "tier": "universal"
-        }
-      ],
-      "emits": [
-        "pf.verify.external_check_ok"
-      ]
+      "requiredFacts": [{ "fact": "pf.verify.untrusted_scan_ok", "tier": "universal" }],
+      "emits": ["pf.verify.external_check_ok"]
     },
     "review_behavior_b1": {
-      "kind": "atomic",
-      "capabilityId": "pf.review.behavior",
-      "order": 40,
-      "role": "reviewer",
-      "sandboxMode": "read-only",
-      "writableGlobs": [],
-      "dependsOn": [
-        "untrusted_static_scan",
-        "sandboxed_or_ci_verify"
-      ],
-      "requiredFacts": [
-        {
-          "fact": "pf.verify.untrusted_scan_ok",
-          "tier": "universal"
-        }
-      ],
-      "emits": [
-        "pf.review.behavior"
-      ]
+      "kind": "atomic", "capabilityId": "pf.review.behavior", "order": 40, "role": "reviewer",
+      "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["untrusted_static_scan", "sandboxed_or_ci_verify"],
+      "requiredFacts": [{ "fact": "pf.verify.untrusted_scan_ok", "tier": "universal" }],
+      "emits": ["pf.review.behavior"]
     },
     "review_structure_b2": {
-      "kind": "atomic",
-      "capabilityId": "pf.review.structure",
-      "order": 50,
-      "role": "reviewer",
-      "sandboxMode": "read-only",
-      "writableGlobs": [],
-      "dependsOn": [
-        "review_behavior_b1"
-      ],
-      "rejectTo": "review_behavior_b1",
-      "maxRetries": 3,
-      "requiredFacts": [
-        {
-          "fact": "pf.review.behavior",
-          "tier": "universal"
-        }
-      ],
-      "emits": [
-        "pf.review.structure"
-      ]
+      "kind": "atomic", "capabilityId": "pf.review.structure", "order": 50, "role": "reviewer",
+      "sandboxMode": "read-only", "writableGlobs": [], "dependsOn": ["review_behavior_b1"],
+      "rejectTo": "review_behavior_b1", "maxRetries": 3,
+      "requiredFacts": [{ "fact": "pf.review.behavior", "tier": "universal" }],
+      "emits": ["pf.review.structure"]
     },
     "maintainer_decision": {
-      "kind": "atomic",
-      "capabilityId": "pf.review.maintainer_decision",
-      "order": 60,
-      "role": "coordinator",
-      "sandboxMode": "external-oneway",
-      "writableGlobs": [],
-      "dependsOn": [
-        "review_structure_b2"
-      ],
+      "kind": "atomic", "capabilityId": "pf.review.maintainer_decision", "order": 60, "role": "coordinator",
+      "sandboxMode": "external-oneway", "writableGlobs": [], "dependsOn": ["review_structure_b2"],
       "requiredFacts": [
-        {
-          "fact": "pf.verify.untrusted_scan_ok",
-          "tier": "universal"
-        },
-        {
-          "fact": "pf.review.behavior",
-          "tier": "universal"
-        },
-        {
-          "fact": "pf.review.structure",
-          "tier": "universal"
-        }
+        { "fact": "pf.verify.untrusted_scan_ok", "tier": "universal" },
+        { "fact": "pf.review.behavior", "tier": "universal" },
+        { "fact": "pf.review.structure", "tier": "universal" }
       ],
-      "emits": [
-        "pf.external_pr.decided"
-      ]
+      "emits": ["pf.external_pr.decided"]
     }
   },
   "invariants": [
-    {
-      "id": "untrusted_static_scan",
-      "factType": "pf.verify.untrusted_scan_ok",
-      "capabilityId": "pf.verify.untrusted_scan",
-      "waivable": false
-    },
-    {
-      "id": "review_behavior",
-      "factType": "pf.review.behavior",
-      "capabilityId": "pf.review.behavior",
-      "waivable": false
-    },
-    {
-      "id": "review_structure",
-      "factType": "pf.review.structure",
-      "capabilityId": "pf.review.structure",
-      "waivable": false
-    }
+    { "id": "untrusted_static_scan", "factType": "pf.verify.untrusted_scan_ok", "capabilityId": "pf.verify.untrusted_scan", "waivable": false },
+    { "id": "review_behavior", "factType": "pf.review.behavior", "capabilityId": "pf.review.behavior", "waivable": false },
+    { "id": "review_structure", "factType": "pf.review.structure", "capabilityId": "pf.review.structure", "waivable": false }
   ]
 }

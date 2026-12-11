@@ -37,13 +37,16 @@ export function applySessionBinding(frozenSnap, sessionKey, role, nowIso = new D
   if (existing?.role === 'reviewer' && (role === 'implementer' || role === 'coordinator')) {
     return { ok: false, error: ['PF_E_ROLE_REBIND_DENIED', 'Session bound as reviewer cannot rebind to implementer/coordinator', 'Start a new run or bind an independent implementer session.'] };
   }
+  if (existing?.role === 'implementer' && role === 'reviewer') {
+    return { ok: false, error: ['PF_E_ROLE_REBIND_DENIED', 'Session bound as implementer cannot rebind to reviewer', 'Delegate review to an independent reviewer session.'] };
+  }
   if (existing?.role === role) return { ok: true, frozenSnap: snap, changed: false };
   return { ok: true, frozenSnap: { ...snap, sessionBindings: { ...bindings, [sk]: { role, boundAt: existing?.boundAt || nowIso } } }, changed: true };
 }
 
 export function requiresCoordinatorIsolation(spec, frozenSnap) {
   if (spec?.strictRoleIsolation === true) return true;
-  if (Object.values(spec?.nodes || {}).some((n) => n?.requireDistinctSession === true)) return true;
+  if (Object.values(spec?.nodes || {}).some((n) => n?.requireDistinctSession === true && (n?.sandboxMode === 'sandbox-write' || n?.role === 'implementer'))) return true;
   return isPlainObj(frozenSnap?.sessionBindings) && Object.values(frozenSnap.sessionBindings).some((b) => b?.role === 'implementer');
 }
 

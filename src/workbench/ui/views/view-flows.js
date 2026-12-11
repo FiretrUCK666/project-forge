@@ -152,7 +152,10 @@ export function renderFlowsView(state, actions) {
         fld(lang === 'zh' ? '节点 ID (nodeId)' : 'Node ID', h('input', { type: 'text', class: 'mono', value: selBlk.nodeId || '', dataset: { focusKey: `node-id-${selIdx}` }, onChange: (e) => actions.renameBuilderNodeId(selIdx, e.target.value) })),
         fld(lang === 'zh' ? '步骤标题 (title)' : 'Title', h('input', { type: 'text', value: selBlk.customTitle || '', dataset: { focusKey: `node-title-${selIdx}` }, placeholder: resolveMeta(selBlk.nodeId, lang).title, onInput: (e) => actions.updateBuilderBlockTitle(selIdx, e.target.value) }))
       ),
-      fld(lang === 'zh' ? '执行能力 (capabilityId)' : 'Capability', renderCapSelect(selBlk, selIdx, state, actions)),
+      h('div', { class: 'form-2col' },
+        fld(lang === 'zh' ? '执行能力 (capabilityId)' : 'Capability', renderCapSelect(selBlk, selIdx, state, actions)),
+        fld(lang === 'zh' ? '节点类型 (kind)' : 'Node Kind', h('select', { value: selBlk.kind || 'atomic', onChange: (e) => actions.updateBuilderBlock(selIdx, { kind: e.target.value }, true) }, ...selOpts([['atomic', 'atomic'], ['subgraph', 'subgraph']], selBlk.kind || 'atomic')))
+      ),
       h('div', { class: 'form-2col' },
         fld(lang === 'zh' ? '执行角色 (role)' : 'Role', h('select', { value: selBlk.role || 'implementer', onChange: (e) => actions.updateBuilderBlock(selIdx, { role: e.target.value }, true) }, ...['coordinator', 'implementer', 'reviewer', 'solo'].map((r) => h('option', { value: r, selected: selBlk.role === r }, `${roleLabel(r, lang)} (${r})`)))),
         fld(lang === 'zh' ? '沙盒隔离 (sandboxMode)' : 'Sandbox Mode', h('select', { value: selBlk.sandboxMode || 'read-only', onChange: (e) => actions.updateBuilderBlock(selIdx, { sandboxMode: e.target.value }, true) }, ...['read-only', 'sandbox-write', 'external-oneway'].map((m) => h('option', { value: m, selected: selBlk.sandboxMode === m }, m))))

@@ -457,7 +457,9 @@ export function validateProposal(store, run, spec, proposal, registry) {
     }
     const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
     const childSnap = parseJson(run.frozen_snapshot_json, {});
-    if (isPlainObject(childSnap)) delete childSnap.sessionBindings;
+    if (isPlainObject(childSnap)) {
+      for (const k of ['sessionBindings', 'orientDelivered', 'artifactReadRanges', 'lastHostWriteAt', 'lastCheckAt']) delete childSnap[k];
+    }
     withImmediateTx(store, () => {
       const now = new Date().toISOString();
       store.db

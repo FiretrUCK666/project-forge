@@ -1,4 +1,4 @@
-// Entry point for Zero-Build 3-Workspace Workbench UI (#run, #builder, #templates).
+// Entry point for Zero-Build 4-Workspace Workbench UI (#run, #rules, #flows, #workspace).
 // Preserves { h, formatTraceLine, foldCompletedTurn, shouldPierceCollapse } exports.
 import { clearAndAppend, h } from './core/dom.js';
 import { tr } from './core/i18n.js';
@@ -73,7 +73,7 @@ function specToBuilderBlocks(spec) {
     const capId = String(n?.capabilityId || 'pf.verify.run'), cap = findCap(capId), inp = n?.input && typeof n.input === 'object' ? { ...n.input } : {};
     const slot = inp.slot || (capId === 'pf.verify.run' ? 'slot:test' : ''); delete inp.slot;
     return {
-      nodeId, customTitle: n?.title || '', type: cap.type || cap.group || 'verify', capabilityId: capId, role: n?.role || cap.role || 'solo', sandboxMode: n?.sandboxMode || cap.sandboxMode || 'read-only',
+      nodeId, kind: n?.kind || 'atomic', order: n?.order ?? undefined, customTitle: n?.title || '', type: cap.type || cap.group || 'verify', capabilityId: capId, role: n?.role || cap.role || 'solo', sandboxMode: n?.sandboxMode || cap.sandboxMode || 'read-only',
       emits: Array.isArray(n?.emits) ? [...n.emits] : [...(cap.emits || [])], rejectTo: n?.rejectTo || '', maxRetries: n?.maxRetries ?? 3, slot, skillId: n?.skillId || '',
       docRefs: Array.isArray(n?.docRefs) ? [...n.docRefs] : [], when: n?.when ?? null, inputExtra: Object.keys(inp).length > 0 ? inp : null, outputs: n?.outputs ?? null, onFail: n?.onFail ?? null,
       writableGlobs: Array.isArray(n?.writableGlobs) ? [...n.writableGlobs] : null, requiredFacts: Array.isArray(n?.requiredFacts) ? [...n.requiredFacts] : null,
@@ -92,7 +92,7 @@ function makeBlockFromType(capOrId, blocks) {
   const cap = typeof capOrId === 'object' && capOrId ? capOrId : (state.capabilities.find((c) => c.id === capOrId || c.group === capOrId) || { id: 'pf.verify.run', group: 'verify', role: 'implementer', sandboxMode: 'read-only', emits: ['pf.verify.code_ok'], supportsSlot: true });
   const base = String(cap.group || 'step'); let n = blocks.length + 1; while (blocks.some((b) => b.nodeId === `${base}_step_${n}`)) n += 1;
   return {
-    nodeId: `${base}_step_${n}`, customTitle: resolveMeta(cap.id, state.lang).title || cap.id, type: cap.group || 'verify', capabilityId: cap.id, role: cap.defaultRole || cap.role || 'solo',
+    nodeId: `${base}_step_${n}`, kind: 'atomic', order: undefined, customTitle: resolveMeta(cap.id, state.lang).title || cap.id, type: cap.group || 'verify', capabilityId: cap.id, role: cap.defaultRole || cap.role || 'solo',
     sandboxMode: cap.defaultSandbox || cap.sandboxMode || 'read-only', emits: [...(cap.emits || [])], rejectTo: '', maxRetries: 3, slot: cap.supportsSlot ? 'slot:test' : '',
     skillId: '', docRefs: [], when: null, inputExtra: null, outputs: null, onFail: null, writableGlobs: null, requiredFacts: null, dependsOn: null, requireDistinctSession: false, extra: {},
   };

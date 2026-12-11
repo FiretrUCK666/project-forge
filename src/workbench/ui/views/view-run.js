@@ -39,7 +39,8 @@ function renderTruthKv(obj) {
 
 function renderInterrupts(interrupts, state, actions) {
   if (interrupts.length === 0) return null;
-  const lang = state.lang, needHw = Boolean(state.snapshot?.hardwareAuth?.required);
+  const lang = state.lang, hw = state.snapshot?.hardwareAuth;
+  const needHw = Boolean(hw?.required || (hw?.webauthnRegistered && Number(hw?.credentialCount || 0) > 0));
   return h('section', { class: 'module-card' },
     h('div', { class: 'module-head' }, h('h2', { class: 'module-title' }, lang === 'zh' ? '人工裁决收件箱 (Human Inbox)' : 'Human Inbox'), h('span', { class: 'pill pill-warn' }, String(interrupts.length))),
     ...interrupts.map((intr) => h('div', { class: 'card-soft stack' },
@@ -61,15 +62,15 @@ function renderInterrupts(interrupts, state, actions) {
 
 export function renderRunView(state, actions) {
   const lang = state.lang, snap = state.snapshot, run = snap?.activeRun || null, focus = snap?.focus || null;
-  const interrupts = snap?.interrupts || [], proposals = (state.proposals || []).filter((p) => p.status === 'pending');
+  const interrupts = snap?.interrupts || [], proposals = (state.proposals || []).filter((p) => !p.status || p.status === 'draft' || p.status === 'pending');
   const propBox = proposals.length > 0 ? h('section', { class: 'module-card' },
     h('div', { class: 'module-head' }, h('h2', { class: 'module-title' }, lang === 'zh' ? '待审提案 (Proposals)' : 'Pending Proposals'), h('span', { class: 'pill pill-accent' }, String(proposals.length))),
     ...proposals.map((p) => renderProposalCard(p, state, actions))
   ) : null;
   if (!run || !focus) return h('div', { class: 'col-stack' }, renderOnboarding(state, actions), renderInterrupts(interrupts, state, actions), propBox);
 
-  const deadEnds = focus.deadEnds || [], facts = focus.facts || [];
-  const nodes = (focus.nodes || []).map((n) => ({ ...n, title: resolveMeta(n.id, lang, { title: n.title }).title }));
+  const deadEnds = focus.deadEnds || [], facts = snap.facts || [];
+  const nodes = (focus.steps || []).map((n) => ({ ...n, id: n.nodeId || n.id, title: resolveMeta(n.nodeId || n.id, lang, { title: n.title }).title }));
   const headerCard = h('section', { class: 'module-card' },
     h('div', { class: 'module-head' },
       h('div', { class: 'row' },
@@ -108,8 +109,8 @@ export function renderRunView(state, actions) {
       facts.length === 0 ? h('div', { class: 'empty-box' }, lang === 'zh' ? '尚无产出事实验证。' : 'No facts recorded yet.')
         : h('div', { class: 'stack' }, ...facts.slice(-14).reverse().map((f) => h('div', { class: 'ledger-row' },
           h('div', { class: 'stack', style: { gap: '2px' } },
-            h('div', { class: 'row' }, h('strong', null, resolveMeta(f.type, lang).title), h('span', { class: 'inline-token' }, resolveMeta(f.producerKind || 'kernel-exec', lang).title)),
-            h('span', { class: 'tech-id' }, `${f.subject || f.type} · ${roleLabel(f.role, lang)}`)
+            h('div', { class: 'row' }, h('strong', null, resolveMeta(f.type, lang).title), h('span', { class: 'inline-token' }, resolveMeta(f.proof?.kind || f.producerKind || 'kernel-exec', lang).title)),
+            h('span', { class: 'tech-id' }, `${f.subject || f.type} · ${roleLabel(f.proof?.actor || f.role || 'solo', lang)}`)
           ),
           h('div', { class: 'row' }, statusPill(f.verdict, lang), h('button', { class: 'btn btn-sm', onClick: () => actions.inspectWhy(run.run_id, f.type) }, lang === 'zh' ? '溯源' : 'Why'))
         )))

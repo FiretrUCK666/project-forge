@@ -142,8 +142,11 @@ export function createMcpHandler(ctx) {
     const allowedScopes = getAllowedScopeModesForLane(run.lane), editCounts = parseJson(run.edit_counts_json, {});
     const targetPaths = Array.isArray(args.targetPaths) ? args.targetPaths : [];
     const changedPaths = [...new Set([...targetPaths, ...Object.keys(editCounts), ...Object.keys(currentEpoch.scopeDigests || {})])];
+    const preFrozen = parseJson(run.frozen_snapshot_json, {});
+    const orientReqSk = String(args.sessionKey || meta?.mcpMetaSessionId || meta?.envSessionId || '');
+    const orientRole = (orientReqSk && preFrozen?.sessionBindings?.[orientReqSk]?.role) || args.role || 'solo';
     const lease = projectCapabilityLease({
-      run, spec, facts, role: args.role || 'solo',
+      run, spec, facts, role: orientRole,
       hostCapabilities: { hasPostToolHook: postHookOnline }, currentEpoch, changedPaths,
     });
     const stepGuide = formatSkillInlineOrSpill(pfHome, run.workspace_id, loadStepGuideText(ctx, spec, lease.activeNodeIds));

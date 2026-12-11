@@ -11,7 +11,7 @@ import { checkBaseRefPinning, checkDominatorInvariant, checkSeparationOfDuties, 
 import { evaluateRules, resolveEffectiveRules } from './rules.mjs';
 import { loadWorkflowSpec, workflowExists } from './workflows.mjs';
 import { probeWorkspaceDir, resolveAttachedWorkspaceId, runGitReadOnly } from './workspace-probe.mjs';
-import { applySessionBinding, findActiveRunBySession } from './session-guard.mjs';
+import { applySessionBinding, findActiveRunBySession, requiresCoordinatorIsolation } from './session-guard.mjs';
 const POST_HOOK_TTL_MS = 10 * 60 * 1000;
 
 export function toolOk(payload) { return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload }; }
@@ -315,8 +315,21 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   } else if (Number(run.stagnation_count) >= 2 && Number(run.hypothesis_reset_used) === 0) {
     return toolError('PF_E_HYPOTHESIS_REQUIRED', 'Stagnation hard brake: repeated identical failures require a root-cause hypothesis', 'Pass `hypothesis` (>=10 chars) to pf_run to consume your single hypothesis reset.');
   }
-  const role = args.role || 'solo';
+  const callerSessionKey = resolveEffectiveSessionKey(args, meta);
   const spec = specForRun(ctx, run);
+  const preSnap = parseJson(run.frozen_snapshot_json, {});
+  const boundRole = callerSessionKey ? (preSnap?.sessionBindings?.[callerSessionKey]?.role ?? null) : null;
+  if (boundRole && args.role) {
+    if (boundRole === 'reviewer' && (args.role === 'implementer' || args.role === 'coordinator')) {
+      return toolError('PF_E_ROLE_REBIND_DENIED', 'Session bound as reviewer cannot execute as implementer/coordinator', 'Start an independent implementer session.');
+    }
+    if (boundRole === 'implementer' && args.role === 'reviewer') {
+      return toolError('PF_E_ROLE_REBIND_DENIED', 'Session bound as implementer cannot execute as reviewer', 'Delegate verification/review to an independent session.');
+    }
+  }
+  const role = boundRole === 'reviewer'
+    ? 'reviewer'
+    : (boundRole === 'coordinator' && requiresCoordinatorIsolation(spec, preSnap) ? 'coordinator' : (args.role || boundRole || 'solo'));
   const facts = listRunFacts(store, run.run_id);
   const workspaceRoot = resolveEffectiveRoot(store, run);
   const currentEpoch = await buildCurrentEpoch(store, run, registry, workspaceRoot, spec);
@@ -326,7 +339,6 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   const cap = registry ? registry.getCapability(args.capabilityId) : null;
   if (!cap) return toolError('PF_E_UNKNOWN_CAPABILITY', `Capability not registered: ${args.capabilityId}`, 'Inspect available steps with pf_plan.');
   const postHookOnline = derivePostHookOnline(run);
-  const callerSessionKey = resolveEffectiveSessionKey(args, meta);
   const editCounts = parseJson(run.edit_counts_json, {});
   const rawPaths = Array.isArray(args.input?.targetPaths) ? args.input.targetPaths : (args.input?.path ? [args.input.path] : (Array.isArray(args.input?.paths) ? args.input.paths : []));
   const leaseChangedPaths = [...new Set([...rawPaths, ...Object.keys(editCounts), ...Object.keys(currentEpoch.scopeDigests || {})])];
@@ -367,8 +379,15 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
   const { frozenSnap, rules: effRules } = getEffectiveSnapshotRules(store, run);
   const nodeRetries = parseJson(run.node_retries_json, {});
   if (activeNode?.requireDistinctSession === true) {
-    const priorDiffFacts = facts.filter((f) => f && f.verdict === 'verified' && f.proof?.sessionKey && f.proof?.actor && f.proof.actor !== role);
-    if (priorDiffFacts.length > 0 && (!callerSessionKey || priorDiffFacts.some((f) => f.proof.sessionKey === callerSessionKey))) {
+    const nodeRole = activeNode.role || role;
+    const execFacts = facts.filter((f) => {
+      if (!f || f.verdict !== 'verified') return false;
+      const fCap = f.proof?.capabilityId || '';
+      if (!fCap || fCap === 'pf.doc.inline_push' || fCap === 'pf.skill.inline_push' || fCap === 'pf_artifact') return false;
+      const srcRole = spec.nodes?.[f.subject]?.role || f.proof?.actor || null;
+      return Boolean(srcRole && srcRole !== nodeRole);
+    });
+    if (execFacts.length > 0 && (!callerSessionKey || execFacts.some((f) => !f.proof?.sessionKey || f.proof.sessionKey === callerSessionKey))) {
       return toolError('PF_E_SOD_SAME_SESSION', 'This node requires a distinct subagent sessionKey from prior role execution', 'Delegate execution to an independent subagent session.');
     }
   }
@@ -480,15 +499,16 @@ export async function executeCapabilityRun(ctx, args = {}, meta = {}) {
     policyRefOid: epoch.policyRefOid, treeDigests: execRes?.treeDigests || {}, policyDigest: epoch.policyDigest,
     envFingerprint: execRes?.envFingerprint || process.platform, rewindEpoch: currentEpoch.rewindEpoch,
   });
+  const checkedAt = new Date().toISOString();
   withImmediateTx(store, () => {
     if (emitted.verdict === 'verified' && (cap.effect === 'verify' || cap.id.startsWith('pf.verify.'))) {
       const nextCheckAt = { ...(isPlainObj(frozenSnap.lastCheckAt) ? frozenSnap.lastCheckAt : {}) };
-      nextCheckAt[cap.id] = emitted.createdAt;
-      if (mergedInput.slot) nextCheckAt[String(mergedInput.slot).startsWith('slot:') ? mergedInput.slot : `slot:${mergedInput.slot}`] = emitted.createdAt;
-      for (const e of emittedList) nextCheckAt[e.type] = emitted.createdAt;
+      nextCheckAt[cap.id] = checkedAt;
+      if (mergedInput.slot) nextCheckAt[String(mergedInput.slot).startsWith('slot:') ? mergedInput.slot : `slot:${mergedInput.slot}`] = checkedAt;
+      for (const e of emittedList) nextCheckAt[e.type] = checkedAt;
       const updatedSnap = { ...frozenSnap, lastCheckAt: nextCheckAt };
       store.db.prepare('UPDATE runs SET frozen_snapshot_json = ?, updated_at = ? WHERE run_id = ?')
-        .run(canonicalJson(updatedSnap), emitted.createdAt, run.run_id);
+        .run(canonicalJson(updatedSnap), checkedAt, run.run_id);
     }
     store.db.prepare('INSERT OR REPLACE INTO step_receipts(step_key, run_id, node_id, fact_id, verdict, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(stepKey, run.run_id, nodeId, emitted.factId, emitted.verdict, emitted.createdAt);

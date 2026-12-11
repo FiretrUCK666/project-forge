@@ -71,6 +71,9 @@ describe('Wave 13 Deterministic Governance & Workbench Contracts', () => {
     const rGitCommit = await runGuardEvent('pre-tool', { cwd: repoDir, tool_name: 'shell', tool_input: { command: 'git commit -m test' } }, { pfHome, defaultsDir: DEFAULTS_DIR });
     assert.equal(rGitCommit.exitCode, 2);
     assert.equal(rGitCommit.code, 'PF_E_RUN_NOT_ORIENTED');
+    const rChained = await runGuardEvent('pre-tool', { cwd: repoDir, tool_name: 'shell', tool_input: { command: 'git status && git commit -m chain-bypass' } }, { pfHome, defaultsDir: DEFAULTS_DIR });
+    assert.equal(rChained.exitCode, 2);
+    assert.equal(rChained.code, 'PF_E_RUN_NOT_ORIENTED');
   });
 
   test('W13-2: Multi-session binding, PF_E_ROLE_REBIND_DENIED, coordinator isolation, and generalized SoD', async () => {
@@ -121,6 +124,13 @@ describe('Wave 13 Deterministic Governance & Workbench Contracts', () => {
       const sodSame = await callMcp(mcp, 'pf_run', { runId, capabilityId: 'pf.verify.run', sessionKey: 'impl-s', input: { slot: 'slot:test' } });
       assert.equal(sodSame.result.isError, true);
       assert.equal(JSON.parse(sodSame.result.content[0].text).code, 'PF_E_SOD_SAME_SESSION');
+      // Role-override spoof cannot bypass SoD or rebind implementer -> reviewer
+      const sodSpoofRole = await callMcp(mcp, 'pf_run', { runId, capabilityId: 'pf.verify.run', sessionKey: 'impl-s', role: 'implementer', input: { slot: 'slot:test' } });
+      assert.equal(sodSpoofRole.result.isError, true);
+      assert.equal(JSON.parse(sodSpoofRole.result.content[0].text).code, 'PF_E_SOD_SAME_SESSION');
+      const implToRev = await callMcp(mcp, 'pf_orient', { runId, sessionKey: 'impl-s', role: 'reviewer' });
+      assert.equal(implToRev.result.isError, true);
+      assert.equal(JSON.parse(implToRev.result.content[0].text).code, 'PF_E_ROLE_REBIND_DENIED');
 
       // Reviewer joins run cleanly; cannot rebind back to implementer; passes check
       const oRev = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'rev-s', role: 'reviewer' });
@@ -184,6 +194,12 @@ describe('Wave 13 Deterministic Governance & Workbench Contracts', () => {
       const staleCommit = await runGuardEvent('pre-tool', { cwd: repoDir, session_id: 'chain-s', tool_name: 'shell', tool_input: { command: 'git commit -m stale' } }, { pfHome, defaultsDir: DEFAULTS_DIR });
       assert.equal(staleCommit.exitCode, 2);
       assert.equal(staleCommit.code, 'PF_E_STALE_CHECK');
+
+      // Re-running pf.verify.run after host write (even on same step/content hash) stamps fresh lastCheckAt and unblocks commit
+      await new Promise((r) => setTimeout(r, 15));
+      await callMcp(mcp, 'pf_run', { runId: sc.runId, capabilityId: 'pf.verify.run', sessionKey: 'chain-s', input: { slot: 'slot:test' } });
+      const freshCommit = await runGuardEvent('pre-tool', { cwd: repoDir, session_id: 'chain-s', tool_name: 'shell', tool_input: { command: 'git commit -m fresh' } }, { pfHome, defaultsDir: DEFAULTS_DIR });
+      assert.equal(freshCommit.exitCode, 0);
     } finally {
       if (prevSkillDirs === undefined) delete process.env.PF_SKILL_DIRS;
       else process.env.PF_SKILL_DIRS = prevSkillDirs;
@@ -289,6 +305,9 @@ describe('Wave 13 Deterministic Governance & Workbench Contracts', () => {
     const promoted = await (await fetch(`${base}/api/runs/${started.runId}/promote`, { method: 'POST', headers: hdr, body: JSON.stringify({ isolationMode: 'in-place-audited' }) })).json();
     assert.equal(promoted.ok, true);
     assert.equal(promoted.lane, 'integrate');
+    // Unknown workspaceId fails 404 cleanly instead of falling back to another workspace
+    const missingWsStart = await fetch(`${base}/api/runs/start`, { method: 'POST', headers: hdr, body: JSON.stringify({ workspaceId: 'ws_nonexistent_999' }) });
+    assert.equal(missingWsStart.status, 404);
 
     const authRes = await (await fetch(`${base}/api/authorities?workspaceId=${ws.workspaceId}`, { headers: hdr })).json();
     assert.equal(authRes.authorities.length, 1);

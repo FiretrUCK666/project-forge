@@ -14,6 +14,7 @@ import {
 } from './store.mjs';
 import { emitFact, isFactSatisfyingInvariant, listRunFacts } from './facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease } from './graph.mjs';
+import { resolveEffectiveRules } from './rules.mjs';
 import { listPendingInterrupts, resolveInterruptWithApproval } from './policy.mjs';
 import { loadWorkflowSpec, workflowExists } from './workflows.mjs';
 import {
@@ -69,7 +70,11 @@ export function createBrokerRpcHandlers(ctx) {
         const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
         const now = new Date().toISOString();
         const promotedSession = typeof params?.sessionKey === 'string' && params.sessionKey.trim() ? params.sessionKey.trim() : (prev?.session_key ?? null);
-        const initSnap = promotedSession ? canonicalJson({ frozenAt: now, rules: [], spilledDocs: {}, sessionBindings: { [promotedSession]: { role: 'coordinator', boundAt: now } } }) : '{}';
+        const effRules = resolveEffectiveRules(store, { workspaceId });
+        const initSnap = canonicalJson({
+          frozenAt: now, rules: effRules, spilledDocs: {},
+          ...(promotedSession ? { sessionBindings: { [promotedSession]: { role: 'coordinator', boundAt: now } } } : {}),
+        });
         store.db
           .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, session_key, graph_override_json, frozen_snapshot_json, worktree_path, created_at, updated_at) VALUES (?, ?, ?, \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(newRunId, workspaceId, workflowId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, promotedSession, graphOverrideJson, initSnap, params?.worktreePath ?? null, now, now);

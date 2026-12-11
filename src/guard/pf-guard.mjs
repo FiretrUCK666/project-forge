@@ -14,7 +14,7 @@ import { evaluateRules, resolveEffectiveRules } from '../kernel/rules.mjs';
 import { findActiveRunBySession, requiresCoordinatorIsolation } from '../kernel/session-guard.mjs';
 import { canonicalJson, normalizeRow } from '../kernel/store.mjs';
 import { loadWorkflowSpec } from '../kernel/workflows.mjs';
-import { extractNormalizedToolCall, fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs } from './shared-gate.mjs';
+import { extractNormalizedToolCall, fastWorkspaceGate, isBypassGitCommand, mapObservedTool, matchesWritableGlobs, tokenizeCommandLine } from './shared-gate.mjs';
 const SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd', 'shell', 'exec', 'terminal', 'run_command']);
 const WRITE_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'write_file', 'edit_file', 'patch', 'apply_patch']);
 const SHELL_INPUT_KEYS = Object.freeze(['command', 'cmd', 'CommandLine', 'command_line']);
@@ -87,32 +87,62 @@ const LAND_GIT_SUBS = new Set(['commit', 'push', 'tag']);
 const MUTATING_GIT_SUBS = new Set(['commit', 'push', 'tag', 'reset', 'checkout', 'switch', 'merge', 'rebase', 'cherry-pick', 'clean', 'rm', 'mv', 'revert', 'am', 'apply']);
 const READONLY_GIT_SUBS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'branch', 'remote', 'ls-files', 'describe']);
 
-function classifyShellCommand(shellCmd) {
-  const toks = tokenizeArgs(shellCmd).filter((t) => {
-    const eq = t.indexOf('=');
-    return !(eq > 0 && !t.startsWith('-') && !t.includes('/'));
-  });
-  if (toks.length === 0) return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false };
-  const cmd = path.posix.basename(toPosix(toks[0])).toLowerCase();
+const SHELL_SEPS = new Set([';', '\n', '&', '&&', '|', '||']);
+const SHELL_WRAPPERS = new Set(['sh', 'bash', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd', 'cmd.exe', 'pwsh.exe', 'powershell.exe']);
+
+function classifyShellSegment(seg, depth = 0) {
+  const toks = seg.filter((t) => { const eq = t.indexOf('='); return !(eq > 0 && !t.startsWith('-') && !t.includes('/')); });
+  if (toks.length === 0) return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false, hasCmd: false };
+  let start = 0;
+  if (path.posix.basename(toPosix(toks[0])).toLowerCase() === 'env') {
+    start = 1;
+    while (start < toks.length && (toks[start].startsWith('-') || toks[start].includes('='))) start += 1;
+    if (start >= toks.length) return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false, hasCmd: false };
+  }
+  const cmd = path.posix.basename(toPosix(toks[start])).toLowerCase();
+  if (depth < 3 && SHELL_WRAPPERS.has(cmd)) {
+    for (let i = start + 1; i < toks.length - 1; i += 1) {
+      const f = toks[i].toLowerCase();
+      if (f === '-c' || f === '-lc' || f === '-command' || f === '/c') return classifyShellCommand(toks[i + 1], depth + 1);
+    }
+  }
   if (cmd === 'git' || cmd === 'git.exe') {
     let sub = '';
-    for (let i = 1; i < toks.length; i += 1) {
+    for (let i = start + 1; i < toks.length; i += 1) {
       const a = toks[i];
-      if (a === '-C' || a === '--git-dir' || a === '--work-tree' || a === '-c' || a === '--namespace') { i += 1; continue; }
+      if (a === '-C' || a === '--git-dir' || a === '--work-tree' || a === '-c' || a === '--namespace' || a === '--config-env') { i += 1; continue; }
       if (a.startsWith('-')) continue;
       sub = a.toLowerCase();
       break;
     }
-    return {
-      isLand: LAND_GIT_SUBS.has(sub),
-      isMutatingVcs: MUTATING_GIT_SUBS.has(sub),
-      isReadOnlyGit: READONLY_GIT_SUBS.has(sub),
-    };
+    return { isLand: LAND_GIT_SUBS.has(sub), isMutatingVcs: MUTATING_GIT_SUBS.has(sub), isReadOnlyGit: READONLY_GIT_SUBS.has(sub), hasCmd: true };
   }
-  if (cmd === 'gh' && toks[1] === 'pr' && (toks[2] === 'create' || toks[2] === 'merge')) {
-    return { isLand: true, isMutatingVcs: true, isReadOnlyGit: false };
+  if ((cmd === 'gh' || cmd === 'gh.exe') && toks[start + 1] === 'pr' && (toks[start + 2] === 'create' || toks[start + 2] === 'merge')) {
+    return { isLand: true, isMutatingVcs: true, isReadOnlyGit: false, hasCmd: true };
   }
-  return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false };
+  return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false, hasCmd: true };
+}
+
+function classifyShellCommand(shellCmd, depth = 0) {
+  const allToks = tokenizeCommandLine(shellCmd);
+  if (allToks.length === 0) return { isLand: false, isMutatingVcs: false, isReadOnlyGit: false };
+  let isLand = false, isMutatingVcs = false, segCount = 0, readOnlySegs = 0, cur = [];
+  const flush = () => {
+    if (cur.length === 0) return;
+    const res = classifyShellSegment(cur, depth);
+    cur = [];
+    if (!res.hasCmd) return;
+    segCount += 1;
+    if (res.isLand) isLand = true;
+    if (res.isMutatingVcs) isMutatingVcs = true;
+    if (res.isReadOnlyGit && !res.isMutatingVcs && !res.isLand) readOnlySegs += 1;
+  };
+  for (const tok of allToks) {
+    if (SHELL_SEPS.has(tok)) flush();
+    else cur.push(tok);
+  }
+  flush();
+  return { isLand, isMutatingVcs, isReadOnlyGit: segCount > 0 && readOnlySegs === segCount };
 }
 
 function hydrateFacts(db, run) {

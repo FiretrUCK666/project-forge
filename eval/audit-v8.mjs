@@ -544,6 +544,17 @@ function extractSqlTableNames(storeSource) {
   return tables;
 }
 
+function hasIdentifierToken(src, tok) {
+  let pos = 0;
+  while ((pos = src.indexOf(tok, pos)) !== -1) {
+    const prev = pos > 0 ? src[pos - 1] : '';
+    const next = pos + tok.length < src.length ? src[pos + tok.length] : '';
+    if (!isWordChar(prev) && !isWordChar(next)) return true;
+    pos += tok.length;
+  }
+  return false;
+}
+
 function extractDeclaredTableCounts(tddText) {
   const lower = tddText.toLowerCase();
   const counts = [];
@@ -991,10 +1002,10 @@ for (const cap of exposedCapabilities) {
   }
 }
 
-// 11. Gate G: Kernel NODE_SCHEMA_FIELDS <-> Workbench Flows/i18n parity.
+// 11. Gate G: Kernel NODE_SCHEMA_FIELDS <-> Workbench Flows/i18n parity (whole-identifier match, zero substring bypass).
 const { NODE_SCHEMA_FIELDS } = await import(pathToFileURL(path.join(ROOT, 'src', 'kernel', 'graph.mjs')).href);
-const missingNodeInApp = NODE_SCHEMA_FIELDS.filter((f) => !wbAppSource.includes(`'${f}'`) && !wbAppSource.includes(`${f}:`));
-const missingNodeInFlows = NODE_SCHEMA_FIELDS.filter((f) => !wbFlowsSource.includes(f));
+const missingNodeInApp = NODE_SCHEMA_FIELDS.filter((f) => !hasIdentifierToken(wbAppSource, f));
+const missingNodeInFlows = NODE_SCHEMA_FIELDS.filter((f) => !hasIdentifierToken(wbFlowsSource, f));
 const missingNodeInI18n = NODE_SCHEMA_FIELDS.filter((f) => !wbI18nSource.includes(`'field:${f}'`));
 const nodeParityOk = missingNodeInApp.length === 0 && missingNodeInFlows.length === 0 && missingNodeInI18n.length === 0;
 if (!nodeParityOk) {

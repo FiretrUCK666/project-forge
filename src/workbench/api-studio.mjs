@@ -1,5 +1,5 @@
-// Workbench Studio API router: state, causal graph, shadow dry-run explain,
-// 7-primitive rules CRUD, draft proposals, explicit asset import & probe, audit & why.
+// Workbench Studio API router: state, shadow dry-run explain, guard probe,
+// 7-primitive rules CRUD, draft proposals, explicit asset import & probe, authorities & why.
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertSafeSlotCmd, compareLex, isPlainObj, isSafeId, makeErr, parseJson, readJsonSafe, sha256Hex, toPosix } from '../kernel/primitives.mjs';
@@ -416,7 +416,8 @@ export function createStudioApiRouter(ctx) {
       let wsPath = typeof body.workspacePath === 'string' ? body.workspacePath.trim() : '';
       if (!wsPath && body.workspaceId) {
         const ws = normalizeRow(store.db.prepare('SELECT root_realpath FROM workspace_roots WHERE workspace_id = ? LIMIT 1').get(body.workspaceId));
-        wsPath = ws?.root_realpath || '';
+        if (!ws?.root_realpath) return sendJson(res, 404, { error: 'WORKSPACE_NOT_FOUND', message: `Workspace not found: ${body.workspaceId}` });
+        wsPath = ws.root_realpath;
       }
       const started = findOrCreateRun(store, {
         workspacePath: wsPath || undefined, workflowId: body.workflowId || undefined, lane: body.lane || undefined,

@@ -2,7 +2,7 @@
 // guard post-tool/stop-check hooks, run status, and interrupt resolution.
 
 import crypto from 'node:crypto';
-import { parseJson } from './primitives.mjs';
+import { isPlainObj, parseJson } from './primitives.mjs';
 import {
   appendRunEvent,
   attachWorkspaceRoot,
@@ -15,6 +15,7 @@ import {
 import { emitFact, isFactSatisfyingInvariant, listRunFacts } from './facts.mjs';
 import { getAllowedScopeModesForLane, projectCapabilityLease } from './graph.mjs';
 import { listPendingInterrupts, resolveInterruptWithApproval } from './policy.mjs';
+import { loadWorkflowSpec } from './workflows.mjs';
 import {
   buildCurrentEpoch,
   derivePostHookOnline,
@@ -42,8 +43,9 @@ export function createBrokerRpcHandlers(ctx) {
         let workspaceId = params?.workspaceId || null;
         const parentRunId = params?.runId || null;
         let riskTier = 'standard';
+        let prev = null;
         if (parentRunId) {
-          const prev = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(parentRunId));
+          prev = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(parentRunId));
           if (!prev) throw new Error(`Run not found: ${parentRunId}`);
           workspaceId = prev.workspace_id;
           riskTier = prev.peak_risk_tier || prev.risk_tier || 'standard';
@@ -53,13 +55,21 @@ export function createBrokerRpcHandlers(ctx) {
           workspaceId = rootRow.workspace_id;
         }
         if (!workspaceId) throw new Error('workspaceId, runId, or rootRealpath is required');
+        const wsRow = normalizeRow(store.db.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(workspaceId));
+        const wsCfg = parseJson(wsRow?.config_json, {});
+        const canUseIntWf = (id) => id && id !== 'draft-quick' && loadWorkflowSpec({ pfHome: resolvedPfHome, defaultsDir: ctx.defaultsDir, workflowId: id, lane: 'integrate' })?.lane !== 'draft';
+        let workflowId = typeof params?.workflowId === 'string' && params.workflowId.trim() ? params.workflowId.trim() : '';
+        if (!workflowId) workflowId = canUseIntWf(prev?.workflow_id) ? prev.workflow_id : (canUseIntWf(wsCfg.workflowId) ? wsCfg.workflowId.trim() : 'integrate-feature');
+        const graphOverrideJson = isPlainObj(params?.graphOverride)
+          ? canonicalJson(params.graphOverride)
+          : (prev?.graph_override_json && prev.graph_override_json !== '{}' && workflowId === prev.workflow_id ? prev.graph_override_json : '{}');
         const newRunId = `run_${crypto.randomBytes(10).toString('hex')}`;
         const now = new Date().toISOString();
         store.db
-          .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, worktree_path, created_at, updated_at) VALUES (?, ?, \'integrate-feature\', \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?)')
-          .run(newRunId, workspaceId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, params?.worktreePath ?? null, now, now);
-        appendRunEvent(store, newRunId, 'run_promoted', { workspaceId, parentRunId, lane: 'integrate', isolationMode, baseRefOid, worktreePath: params?.worktreePath ?? null });
-        return { runId: newRunId, workspaceId, lane: 'integrate', isolationMode, baseRefOid, parentRunId, worktreePath: params?.worktreePath ?? null };
+          .prepare('INSERT INTO runs(run_id, workspace_id, workflow_id, lane, isolation_mode, risk_tier, peak_risk_tier, status, claim_epoch, base_ref_oid, parent_run_id, graph_override_json, worktree_path, created_at, updated_at) VALUES (?, ?, ?, \'integrate\', ?, ?, ?, \'active\', 1, ?, ?, ?, ?, ?, ?)')
+          .run(newRunId, workspaceId, workflowId, isolationMode, riskTier, riskTier, baseRefOid, parentRunId, graphOverrideJson, params?.worktreePath ?? null, now, now);
+        appendRunEvent(store, newRunId, 'run_promoted', { workspaceId, parentRunId, workflowId, lane: 'integrate', isolationMode, baseRefOid, worktreePath: params?.worktreePath ?? null });
+        return { runId: newRunId, workspaceId, workflowId, lane: 'integrate', isolationMode, baseRefOid, parentRunId, worktreePath: params?.worktreePath ?? null };
       });
     },
     'run/abort': async (params) => {

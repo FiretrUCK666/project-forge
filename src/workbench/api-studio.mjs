@@ -3,10 +3,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPlainObj, parseJson, toPosix } from '../kernel/primitives.mjs';
+import { assertSafeSlotCmd, compareLex, isPlainObj, isSafeId, makeErr, parseJson, sha256Hex, toPosix } from '../kernel/primitives.mjs';
 import { appendRunEvent, normalizeRow, verifyRunEventChain, withImmediateTx } from '../kernel/store.mjs';
 import { listRunFacts } from '../kernel/facts.mjs';
 import { listPendingInterrupts } from '../kernel/policy.mjs';
+import { parseSkillFrontmatter } from '../kernel/doc-delivery.mjs';
 import { deriveEnforcementGrade, planShortestPath } from '../kernel/mcp-server.mjs';
 import {
   approveDraftProposal, createDraftProposal, createRule, deleteRule,
@@ -15,69 +16,131 @@ import {
 } from '../kernel/rules.mjs';
 import { buildCausalGraph, enrichRuns } from './projections.mjs';
 import { createOverridesRouter } from './api-overrides.mjs';
+import { runWorkspacePreflight } from './preflight.mjs';
 
-function extractDocMeta(rawText, fallbackTitle) {
-  let title = fallbackTitle;
-  let summary = '';
-  for (const line of String(rawText ?? '').split('\n')) {
-    const t = line.trim();
-    if (!t) continue;
-    if (t.startsWith('# ') && title === fallbackTitle) { title = t.slice(2).trim() || fallbackTitle; continue; }
-    if (!t.startsWith('#') && !t.startsWith('---') && !summary) { summary = t.slice(0, 140); break; }
+function listCompanionFiles(dir, baseDir = dir, depth = 0, out = []) {
+  if (depth > 2) return out;
+  let entries;
+  try { entries = fs.readdirSync(baseDir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries.sort((a, b) => compareLex(a.name, b.name))) {
+    if (e.name === '.git' || e.name === 'node_modules') continue;
+    const full = path.join(baseDir, e.name);
+    if (e.isDirectory()) listCompanionFiles(dir, full, depth + 1, out);
+    else { const rel = toPosix(path.relative(dir, full)); if (rel !== 'SKILL.md') out.push(rel); }
   }
-  return { title, summary };
+  return out;
 }
 
-function resolveImportAssetPayload(body) {
-  const kind = String(body.kind ?? '').trim();
-  const target = String(body.target ?? body.path ?? body.command ?? '').trim();
-  let title = String(body.title ?? '').trim();
-  let description = String(body.description ?? '').trim();
-  const metadata = isPlainObj(body.metadata) ? { ...body.metadata } : {};
+function checkSkillScriptBindings(skillDir, fm) {
+  const meta = isPlainObj(fm?.frontmatter?.metadata) ? fm.frontmatter.metadata : {};
+  const decls = [meta.script, ...(Array.isArray(meta.extra_routes) ? meta.extra_routes.map((r) => r?.script) : [])].filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+  const exts = ['.mjs', '.js', '.cjs', '.py', '.sh'], tokens = new Set();
+  for (const d of decls) for (const raw of d.replaceAll('`', ' ').replaceAll('"', ' ').replaceAll("'", ' ').replaceAll(',', ' ').split(' ')) {
+    const tok = toPosix(raw.trim());
+    if (tok && exts.some((ex) => tok.endsWith(ex))) tokens.add(tok);
+  }
+  const resolved = [], missing = [];
+  for (const tok of [...tokens].sort(compareLex)) {
+    const sIdx = tok.indexOf('scripts/'), rel = sIdx !== -1 ? tok.slice(sIdx) : `scripts/${path.posix.basename(tok)}`;
+    if (fs.existsSync(path.join(skillDir, rel))) resolved.push(rel);
+    else if (fs.existsSync(path.join(skillDir, path.posix.basename(tok)))) resolved.push(path.posix.basename(tok));
+    else missing.push(rel);
+  }
+  return { declaredScripts: decls, resolved, missing, bindingsValid: missing.length === 0 };
+}
 
-  if (kind === 'skill' || kind === 'doc') {
+function buildMdAsset(kind, fileOrContent, targetPath, fallback, opts = {}) {
+  const isBuf = Buffer.isBuffer(fileOrContent), buf = isBuf ? fileOrContent : Buffer.from(String(fileOrContent), 'utf8');
+  const fm = parseSkillFrontmatter(buf, fallback);
+  const meta = { ...opts.extraMeta, sha256: sha256Hex(buf), bytes: buf.byteLength, frontmatter: fm.frontmatter };
+  if (opts.isInline) meta.content = buf.toString('utf8');
+  if (kind === 'skill') {
+    const skillId = isSafeId(opts.skillId) ? opts.skillId : (isSafeId(fm.name) ? fm.name : fallback);
+    Object.assign(meta, { skillId, name: fm.name, ...(opts.skillMdPath ? { skillMdPath: opts.skillMdPath, companionFiles: listCompanionFiles(path.dirname(opts.skillMdPath)), scriptBindings: checkSkillScriptBindings(path.dirname(opts.skillMdPath), fm) } : {}) });
+    return { kind, title: opts.title || fm.title || skillId, description: opts.description || fm.description || '', target: targetPath, metadata: meta };
+  }
+  if (opts.docPath) meta.docPath = toPosix(opts.docPath);
+  return { kind: 'doc', title: opts.title || fm.title || fallback, description: opts.description || fm.description || '', target: targetPath, metadata: meta };
+}
+
+function resolveImportAssets(body) {
+  const kind = String(body.kind ?? '').trim(), target = String(body.target ?? body.path ?? body.command ?? '').trim();
+  const titleIn = String(body.title ?? '').trim(), descIn = String(body.description ?? '').trim();
+  const extraMeta = isPlainObj(body.metadata) ? { ...body.metadata } : {};
+  if ((kind === 'skill' || kind === 'doc' || !kind || kind === 'skills' || kind === 'directory' || kind === 'auto') && target) {
     const abs = path.resolve(target);
-    const mdPath = kind === 'skill' && fs.existsSync(abs) && fs.statSync(abs).isDirectory() ? path.join(abs, 'SKILL.md') : abs;
-    if (fs.existsSync(mdPath) && fs.statSync(mdPath).isFile()) {
-      const info = extractDocMeta(fs.readFileSync(mdPath, 'utf8'), kind === 'skill' ? path.basename(path.dirname(mdPath)) : path.basename(abs));
-      if (!title) title = info.title;
-      if (!description) description = info.summary;
-      if (kind === 'skill') metadata.skillMdPath = mdPath;
-      metadata.bytes = fs.statSync(mdPath).size;
-    } else if (!title) title = path.basename(target) || (kind === 'skill' ? 'Skill' : 'Document');
+    if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
+      const rootMd = path.join(abs, 'SKILL.md');
+      if (kind !== 'doc' && fs.existsSync(rootMd) && fs.statSync(rootMd).isFile()) {
+        return { batch: false, items: [buildMdAsset('skill', fs.readFileSync(rootMd), abs, path.basename(abs), { title: titleIn, description: descIn, skillId: body.skillId, skillMdPath: rootMd, extraMeta })], skipped: [] };
+      }
+      const items = [], skipped = [];
+      if (kind !== 'doc') {
+        for (const ent of fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => compareLex(a.name, b.name))) {
+          if (!ent.isDirectory() || !isSafeId(ent.name) || ent.name === 'node_modules' || ent.name.startsWith('.')) continue;
+          const subDir = path.join(abs, ent.name), mdPath = path.join(subDir, 'SKILL.md');
+          if (fs.existsSync(mdPath) && fs.statSync(mdPath).isFile()) items.push(buildMdAsset('skill', fs.readFileSync(mdPath), subDir, ent.name, { skillMdPath: mdPath, extraMeta }));
+          else skipped.push(ent.name);
+        }
+      }
+      if (kind === 'doc' || body.includeDocs === true) {
+        for (const rel of listCompanionFiles(abs)) if (rel.toLowerCase().endsWith('.md')) items.push(buildMdAsset('doc', fs.readFileSync(path.join(abs, rel)), path.join(abs, rel), rel, { docPath: rel, extraMeta }));
+      }
+      return { batch: true, items, skipped };
+    }
+  }
+  const metadata = { ...extraMeta };
+  let title = titleIn, description = descIn;
+  if (kind === 'skill' || kind === 'doc') {
+    const abs = target ? path.resolve(target) : '';
+    if (abs && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      const fb = kind === 'skill' ? path.basename(path.dirname(abs)) : path.basename(abs);
+      return { batch: false, items: [buildMdAsset(kind, fs.readFileSync(abs), target, fb, { title, description, skillId: body.skillId, skillMdPath: kind === 'skill' ? abs : null, extraMeta })], skipped: [] };
+    }
+    if (typeof body.content === 'string') {
+      return { batch: false, items: [buildMdAsset(kind, body.content, target, title || target || 'inline', { title, description, skillId: body.skillId, isInline: true, extraMeta })], skipped: [] };
+    }
+    if (!title) title = path.basename(target) || (kind === 'skill' ? 'Skill' : 'Document');
   } else if (kind === 'script') {
     const pkgPath = body.packageJsonPath ? path.resolve(body.packageJsonPath) : (target.endsWith('package.json') ? path.resolve(target) : null);
-    if (pkgPath && fs.existsSync(pkgPath) && body.scriptName) {
-      try {
-        const cmd = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))?.scripts?.[body.scriptName];
-        if (typeof cmd === 'string') {
-          Object.assign(metadata, { command: cmd, scriptName: body.scriptName, packageJsonPath: pkgPath });
-          if (!title) title = body.scriptName;
-          if (!description) description = `执行脚本: ${cmd}`;
-        }
-      } catch {}
-    }
+    if (pkgPath && body.scriptName) {
+      if (!fs.existsSync(pkgPath)) throw makeErr('PF_E_SCRIPT_BINDING', `package.json not found: ${pkgPath}`);
+      const cmd = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))?.scripts?.[body.scriptName];
+      if (typeof cmd !== 'string' || !cmd.trim()) throw makeErr('PF_E_SCRIPT_BINDING', `Script "${body.scriptName}" not found in ${pkgPath}`);
+      assertSafeSlotCmd(cmd);
+      Object.assign(metadata, { command: cmd, scriptName: body.scriptName, packageJsonPath: pkgPath, bindingValid: true });
+      if (!title) title = body.scriptName;
+      if (!description) description = `执行脚本: ${cmd}`;
+    } else if (target) assertSafeSlotCmd(target);
     if (!title) title = body.scriptName || target || 'Script';
   } else if (kind === 'mcp') {
     if (!title) title = body.serverName || body.id || target || 'MCP Server';
     if (!description) description = `已登记外部 MCP 服务 (${target})`;
   }
-  return { kind, title, description, target: metadata.command || target, metadata };
+  return { batch: false, items: [{ kind, title, description, target: metadata.command || target, metadata }], skipped: [] };
 }
 
 function probeAssetOnDisk(asset) {
   const checkedAt = new Date().toISOString();
   if (!asset) return { ok: false, summary: '资产不存在', checkedAt };
   if (asset.kind === 'skill' || asset.kind === 'doc') {
+    if (typeof asset.metadata?.content === 'string') return { ok: true, summary: `内联内容 (${asset.metadata.content.length} chars)`, checkedAt };
     const checkPath = asset.metadata?.skillMdPath || asset.target;
     if (!checkPath || !fs.existsSync(checkPath)) return { ok: false, summary: `未找到文件: ${checkPath}`, checkedAt };
     const mdTarget = fs.statSync(checkPath).isDirectory() ? path.join(checkPath, 'SKILL.md') : checkPath;
     if (!fs.existsSync(mdTarget)) return { ok: false, summary: `目录中缺少 SKILL.md: ${checkPath}`, checkedAt };
-    const size = fs.statSync(mdTarget).size;
-    return { ok: true, summary: `文件可读 (${size} B)`, bytes: size, checkedAt };
+    const buf = fs.readFileSync(mdTarget), curSha = sha256Hex(buf), drifted = Boolean(asset.metadata?.sha256 && asset.metadata.sha256 !== curSha);
+    if (asset.kind === 'skill') {
+      const sb = checkSkillScriptBindings(path.dirname(mdTarget), parseSkillFrontmatter(buf, asset.metadata?.skillId || asset.title));
+      return { ok: sb.bindingsValid, summary: `文件可读 (${buf.byteLength} B${drifted ? ', 已变更' : ''})`, bytes: buf.byteLength, sha256: curSha, drifted, scriptBindings: sb, checkedAt };
+    }
+    return { ok: true, summary: `文件可读 (${buf.byteLength} B)`, bytes: buf.byteLength, sha256: curSha, drifted, checkedAt };
   }
   if (asset.kind === 'script') {
-    if (asset.metadata?.packageJsonPath && fs.existsSync(asset.metadata.packageJsonPath)) return { ok: true, summary: `已绑定 package.json 脚本: ${asset.metadata.scriptName || asset.title}`, checkedAt };
+    if (asset.metadata?.packageJsonPath && fs.existsSync(asset.metadata.packageJsonPath)) {
+      const cmd = JSON.parse(fs.readFileSync(asset.metadata.packageJsonPath, 'utf8'))?.scripts?.[asset.metadata.scriptName];
+      return { ok: Boolean(cmd), summary: cmd ? `已绑定 package.json 脚本: ${asset.metadata.scriptName}` : `package.json 缺少脚本: ${asset.metadata.scriptName}`, checkedAt };
+    }
     return { ok: Boolean(asset.target), summary: asset.target ? `命令已就绪: ${asset.target}` : '缺少可执行命令', checkedAt };
   }
   if (asset.kind === 'mcp') return { ok: Boolean(asset.target), summary: asset.target ? `MCP 入口已配置: ${asset.target}` : '缺少 MCP 启动命令', checkedAt };
@@ -90,31 +153,21 @@ export function createStudioApiRouter(ctx) {
 
   return async function handleStudioApi({ method, pathname, urlObj, parts, body, res }) {
     if (method === 'GET' && pathname === '/api/state') {
-      const wsFilter = urlObj.searchParams.get('workspaceId') || null;
-      const reqRunId = urlObj.searchParams.get('runId') || null;
+      const wsFilter = urlObj.searchParams.get('workspaceId') || null, reqRunId = urlObj.searchParams.get('runId') || null;
       const workspaces = store.db.prepare('SELECT w.workspace_id, w.name, w.mode, w.maturity_level, w.default_lane, w.config_json, r.root_realpath FROM workspaces w LEFT JOIN workspace_roots r ON r.workspace_id = w.workspace_id ORDER BY w.updated_at DESC').all().map((w) => {
-        const n = normalizeRow(w);
-        const cfg = parseJson(n.config_json, {});
+        const n = normalizeRow(w), cfg = parseJson(n.config_json, {});
         return { ...n, workflowId: cfg.workflowId || null, slots: cfg.slots || {} };
       });
-      const rawRuns = (wsFilter
-        ? store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 30').all(wsFilter)
-        : store.db.prepare('SELECT * FROM runs ORDER BY updated_at DESC LIMIT 30').all()).map(normalizeRow);
+      const rawRuns = (wsFilter ? store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 30').all(wsFilter) : store.db.prepare('SELECT * FROM runs ORDER BY updated_at DESC LIMIT 30').all()).map(normalizeRow);
       const runs = enrichRuns(rawRuns, new Map(workspaces.map((w) => [w.workspace_id, w.name])));
       const activeRun = (reqRunId && runs.find((r) => r.run_id === reqRunId)) || runs.find((r) => r.status === 'awaiting_human' || r.status === 'active') || runs[0] || null;
-      const activeWsId = wsFilter || activeRun?.workspace_id || workspaces[0]?.workspace_id || undefined;
-      const hw = probeHardwareAuthStatus(pfHome);
+      const activeWsId = wsFilter || activeRun?.workspace_id || workspaces[0]?.workspace_id || undefined, hw = probeHardwareAuthStatus(pfHome);
       return sendJson(res, 200, {
         workspaces, runs, activeRunId: activeRun?.run_id ?? null, activeRun, focus: ctx.buildFocusProjection(activeRun),
-        parallelRunsCount: activeRun?.parallelRunsCount ?? 0,
-        postHookOnline: Boolean(activeRun?.postHookOnline),
-        enforcementGrade: activeRun?.enforcementGrade ?? 'mcp_advisory',
-        facts: activeRun ? listRunFacts(store, activeRun.run_id) : [],
-        interrupts: listPendingInterrupts(store, wsFilter ? { workspaceId: wsFilter } : {}),
-        draftProposals: listDraftProposals(store, { status: 'draft', workspaceId: activeWsId }),
-        rules: listRules(store, { workspaceId: activeWsId }),
-        assets: listExplicitAssets(store, { workspaceId: activeWsId }),
-        workflows: ctx.listWorkflowFiles().map((w) => ({ id: w.id, source: w.source, hasOverride: Boolean(w.patch), upstreamChanged: w.upstreamChanged, spec: w.merged })),
+        parallelRunsCount: activeRun?.parallelRunsCount ?? 0, postHookOnline: Boolean(activeRun?.postHookOnline), enforcementGrade: activeRun?.enforcementGrade ?? 'mcp_advisory',
+        facts: activeRun ? listRunFacts(store, activeRun.run_id) : [], interrupts: listPendingInterrupts(store, wsFilter ? { workspaceId: wsFilter } : {}),
+        draftProposals: listDraftProposals(store, { status: 'draft', workspaceId: activeWsId }), rules: listRules(store, { workspaceId: activeWsId }),
+        assets: listExplicitAssets(store, { workspaceId: activeWsId }), workflows: ctx.listWorkflowFiles().map((w) => ({ id: w.id, source: w.source, hasOverride: Boolean(w.patch), upstreamChanged: w.upstreamChanged, spec: w.merged })),
         hardwareAuth: hw, hardwareStatus: hw, sseConnected: true,
       });
     }
@@ -203,18 +256,47 @@ export function createStudioApiRouter(ctx) {
     }
     if (method === 'POST' && pathname === '/api/assets/import') {
       try {
-        const parsed = resolveImportAssetPayload(body);
+        const resolved = resolveImportAssets(body);
+        if (resolved.items.length === 0) return sendJson(res, 400, { error: 'NO_ASSETS_FOUND', message: 'No skills or docs found in target directory' });
+        const scope = body.scope || 'workspace';
+        const workspaceId = body.workspaceId ?? null;
         if (body.direct === true) {
-          const proof = await verifyHumanAuthProof(body, { action: 'asset_import', targetId: parsed.title });
+          const proof = await verifyHumanAuthProof(body, { action: 'asset_import', targetId: resolved.batch ? String(body.path || body.target || 'batch') : resolved.items[0].title });
           if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
-          const asset = registerExplicitAsset(store, { ...parsed, scope: body.scope || 'workspace', workspaceId: body.workspaceId ?? null });
-          publishEvent('asset', { action: 'imported', assetId: asset.assetId });
-          return sendJson(res, 200, { ok: true, mode: 'saved', asset });
+          const saved = [];
+          for (const item of resolved.items) {
+            const asset = registerExplicitAsset(store, { ...item, scope, workspaceId });
+            if (item.kind === 'skill' && (body.copyToPfHome === true || scope === 'global') && item.metadata?.skillMdPath && fs.existsSync(item.metadata.skillMdPath)) {
+              const destDir = path.join(pfHome, 'skills', item.metadata.skillId || asset.title);
+              fs.mkdirSync(destDir, { recursive: true });
+              fs.copyFileSync(item.metadata.skillMdPath, path.join(destDir, 'SKILL.md'));
+            }
+            saved.push(asset);
+            publishEvent('asset', { action: 'imported', assetId: asset.assetId });
+          }
+          if (!resolved.batch && saved.length === 1) return sendJson(res, 200, { ok: true, mode: 'saved', asset: saved[0] });
+          return sendJson(res, 200, { ok: true, mode: 'saved', count: saved.length, assets: saved, asset: saved[0] || null, skipped: resolved.skipped });
         }
-        const proposal = createDraftProposal(store, { kind: 'asset', scope: body.scope || 'workspace', workspaceId: body.workspaceId ?? null, runId: body.runId ?? null, title: parsed.title, description: parsed.description, payload: parsed, sourceQuote: String(body.sourceQuote || `显式导入 ${parsed.kind}: ${parsed.target}`) });
+        if (!resolved.batch && resolved.items.length === 1) {
+          const single = resolved.items[0];
+          const proposal = createDraftProposal(store, { kind: 'asset', scope, workspaceId, runId: body.runId ?? null, title: single.title, description: single.description, payload: single, sourceQuote: String(body.sourceQuote || `显式导入 ${single.kind}: ${single.target}`) });
+          publishEvent('proposal', { action: 'created', proposalId: proposal.proposalId });
+          return sendJson(res, 200, { ok: true, mode: 'draft', proposal });
+        }
+        const proposal = createDraftProposal(store, {
+          kind: 'team_config', scope, workspaceId, runId: body.runId ?? null,
+          title: `批量导入资产 (${resolved.items.length})`,
+          description: resolved.items.map((x) => `${x.kind}:${x.metadata?.skillId || x.title}`).join(', ').slice(0, 240),
+          payload: { assets: resolved.items.map((it) => ({ ...it, scope })) },
+          sourceQuote: String(body.sourceQuote || `批量导入目录: ${body.path || body.target || ''}`),
+        });
         publishEvent('proposal', { action: 'created', proposalId: proposal.proposalId });
-        return sendJson(res, 200, { ok: true, mode: 'draft', proposal });
+        return sendJson(res, 200, { ok: true, mode: 'draft', count: resolved.items.length, proposal, items: resolved.items, skipped: resolved.skipped });
       } catch (err) { return sendJson(res, 400, { error: err?.code || 'ASSET_IMPORT_FAILED', message: err.message }); }
+    }
+    if (method === 'POST' && parts.length === 4 && parts[1] === 'workspaces' && parts[3] === 'preflight') {
+      const pre = runWorkspacePreflight({ store, pfHome, defaultsDir: ctx.defaultsDir, registry, workspaceId: parts[2], body, hardwareStatus: probeHardwareAuthStatus(pfHome) });
+      return sendJson(res, pre.status, pre.body);
     }
     if (method === 'POST' && parts.length === 4 && parts[1] === 'assets' && parts[3] === 'probe') {
       const asset = getExplicitAsset(store, parts[2]);

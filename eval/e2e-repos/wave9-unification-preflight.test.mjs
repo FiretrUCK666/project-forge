@@ -1,0 +1,565 @@
+// Wave 9 End-to-End Unification, Cross-Host Skill Delivery, Per-Run Templates & Preflight Suite.
+// Covers all 6 Wave 9.1 runtime bugfixes plus all Wave 9.2 capabilities with zero mocks.
+
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { attachWorkspaceRoot, closeStore, normalizeRow, openStore } from '../../src/kernel/store.mjs';
+import { ensureBrokerConnected, tryBrokerCall } from '../../src/kernel/broker.mjs';
+import { parseSkillFrontmatter, resolvePortableSkill } from '../../src/kernel/doc-delivery.mjs';
+import { createMcpHandler, STATIC_TOOLS } from '../../src/kernel/mcp-server.mjs';
+import { createInterrupt, issueAuthority, listActiveApprovals, resolveInterruptWithApproval } from '../../src/kernel/policy.mjs';
+import { createRule, deleteExplicitAsset, evaluateRules, listExplicitAssets, registerExplicitAsset } from '../../src/kernel/rules.mjs';
+import { createCapabilityRegistry } from '../../src/kernel/sandbox-contract.mjs';
+import { registerGitSandboxCapabilities } from '../../src/capabilities/git-sandbox/index.mjs';
+import { registerVerifyGatesCapabilities } from '../../src/capabilities/verify-gates/index.mjs';
+import { createWorkbenchServer } from '../../src/workbench/server.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const BIN_PATH = path.join(ROOT, 'bin', 'pf.mjs');
+const DEFAULTS_DIR = path.join(ROOT, 'src', 'defaults');
+const V7_KIT_SKILLS = path.resolve(ROOT, '..', '..', 'kit', 'skills');
+
+const cleanupDirs = [];
+const cleanupBrokers = [];
+
+function makeTempDir(prefix) {
+  const base = process.platform === 'win32' && fs.existsSync('C:\\Windows\\Temp\\opencode')
+    ? 'C:\\Windows\\Temp\\opencode'
+    : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, prefix));
+  cleanupDirs.push(dir);
+  return dir;
+}
+
+function initGitRepo(repoDir) {
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.email', 'w9@example.com'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.name', 'Wave9 Tester'], { cwd: repoDir, stdio: 'pipe' });
+  fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(repoDir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export const x = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(repoDir, 'docs', 'GUIDE.md'), '# Guide\nRead carefully.\n', 'utf8');
+  execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['commit', '-m', 'chore: init'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['checkout', '-b', 'feat/w9'], { cwd: repoDir, stdio: 'pipe' });
+}
+
+function runPf(pfHome, args, cwd = ROOT) {
+  return execFileSync(process.execPath, [BIN_PATH, ...args], {
+    cwd, env: { ...process.env, PF_HOME: pfHome, PF_BROKER_IDLE_MS: '60000' }, encoding: 'utf8', timeout: 20_000,
+  });
+}
+
+function runGuardCli(pfHome, eventName, stdinPayload) {
+  return spawnSync(process.execPath, [BIN_PATH, 'guard', '--event', eventName], {
+    input: JSON.stringify(stdinPayload),
+    env: { ...process.env, PF_HOME: pfHome, PF_BROKER_IDLE_MS: '60000' },
+    encoding: 'utf8', timeout: 10_000, windowsHide: true,
+  });
+}
+
+function rawHttpRequest({ port, method = 'GET', path: reqPath = '/', headers = {}, body = null }) {
+  return new Promise((resolve, reject) => {
+    const payload = body !== null && body !== undefined ? (typeof body === 'string' ? body : JSON.stringify(body)) : null;
+    const reqHeaders = { ...headers };
+    if (payload !== null && !Object.hasOwn(reqHeaders, 'Content-Length')) reqHeaders['Content-Length'] = Buffer.byteLength(payload, 'utf8');
+    if (payload !== null && !Object.hasOwn(reqHeaders, 'Content-Type')) reqHeaders['Content-Type'] = 'application/json';
+    const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers: reqHeaders }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+        resolve({ status: res.statusCode, headers: res.headers, text, json });
+      });
+    });
+    req.on('error', reject);
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+async function startAuthedWorkbench(store, pfHome, registry) {
+  const srv = createWorkbenchServer({ store, pfHome, defaultsDir: DEFAULTS_DIR, registry, port: 0 });
+  const { port } = await srv.start();
+  const boot = srv.mintBootstrapToken();
+  const ex = await rawHttpRequest({
+    port, method: 'POST', path: '/api/auth/exchange',
+    headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}` },
+    body: { token: boot.bootstrapToken },
+  });
+  assert.equal(ex.status, 200);
+  const auth = { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, Authorization: `Bearer ${ex.json.sessionToken}` };
+  return { srv, port, auth, unlockCode: ex.json.unlockCode };
+}
+
+async function callMcp(handler, name, args) {
+  return handler({ jsonrpc: '2.0', id: Math.random(), method: 'tools/call', params: { name, arguments: args } });
+}
+
+after(async () => {
+  for (const h of cleanupBrokers) {
+    try { await tryBrokerCall(h, 'broker/shutdown', {}, 400); } catch {}
+  }
+  await new Promise((r) => setTimeout(r, 120));
+  for (const d of cleanupDirs) {
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+  }
+});
+
+describe('Wave 9.1 Fixes + Wave 9.2 Skill Delivery, Per-Run Templates & Preflight E2E', () => {
+  test('W9-1: All 6 Wave 9.1 runtime bugfixes end-to-end', async () => {
+    const pfHome = makeTempDir('pf-w9-1-home-');
+    const repoDir = makeTempDir('pf-w9-1-repo-');
+    cleanupBrokers.push(pfHome);
+    initGitRepo(repoDir);
+
+    // 1. Live broker RPC guard/post-tool + guard/stop-check via pf guard CLI
+    const client = await ensureBrokerConnected(pfHome, BIN_PATH);
+    let wsId;
+    let runId;
+    try {
+      const att = await client.call('workspace/attach', { rootRealpath: fs.realpathSync(repoDir), name: 'w9-1', defaultLane: 'integrate', isGitRepo: true });
+      wsId = att.workspaceId;
+      const o = await client.call('run/orient', { workspacePath: repoDir, sessionKey: 'w9-s1', role: 'coordinator' });
+      runId = o.structuredContent.runId;
+    } finally {
+      await client.close();
+    }
+
+    const postRes = runGuardCli(pfHome, 'post-tool', {
+      cwd: repoDir, session_id: 'w9-s1', tool_name: 'Read',
+      tool_input: { file_path: path.join(repoDir, 'docs', 'GUIDE.md') },
+    });
+    assert.equal(postRes.status, 0);
+
+    const stopBlocked = runGuardCli(pfHome, 'stop', { cwd: repoDir, session_id: 'w9-s1' });
+    assert.equal(stopBlocked.status, 2);
+
+    // Verify broker guard/post-tool emitted observed:read & last_post_hook_at
+    const store = await openStore(pfHome);
+    try {
+      const runRow = normalizeRow(store.db.prepare('SELECT last_post_hook_at, files_read_json FROM runs WHERE run_id = ?').get(runId));
+      assert.ok(runRow.last_post_hook_at);
+      assert.ok(JSON.parse(runRow.files_read_json).includes('docs/GUIDE.md'));
+
+      // 2. listActiveApprovals includes parsed scope (allowing split_drop_failing approval matching)
+      const intr = createInterrupt(store, {
+        workspaceId: wsId, runId, kind: 'split_drop_failing', dedupKey: 'split:w9',
+        challengeTuple: { runId, action: 'split_run', droppedFailing: ['src/bad.mjs'] },
+        machineTruth: { droppedFailing: ['src/bad.mjs'] }, aiClaim: { reason: 'split' },
+      });
+      resolveInterruptWithApproval(store, intr.shortCode, { approved: true, actor: 'human-lead', reason: 'ok' });
+      const activeApps = listActiveApprovals(store, runId);
+      assert.equal(activeApps.length, 1);
+      assert.equal(activeApps[0].scope.kind, 'split_drop_failing');
+      assert.deepEqual(activeApps[0].scope.challengeTuple.droppedFailing, ['src/bad.mjs']);
+
+      // 3. Partial override preserves base factory nodes in pf-guard & workbench sequential patches
+      const reg = createCapabilityRegistry();
+      const gp = registerGitSandboxCapabilities(reg);
+      registerVerifyGatesCapabilities(reg, gp);
+      const wb = await startAuthedWorkbench(store, pfHome, reg);
+      try {
+        const p1 = await rawHttpRequest({
+          port: wb.port, method: 'POST', path: '/api/overrides/integrate-feature', headers: wb.auth,
+          body: { patch: { nodes: { orient_integrate: { description: 'Step 1 custom' } } } },
+        });
+        assert.equal(p1.status, 200);
+        const p2 = await rawHttpRequest({
+          port: wb.port, method: 'POST', path: '/api/overrides/integrate-feature', headers: wb.auth,
+          body: { patch: { nodes: { edit_impl: { description: 'Step 2 custom' } } } },
+        });
+        assert.equal(p2.status, 200);
+        assert.equal(p2.json.merged.nodes.orient_integrate.description, 'Step 1 custom');
+        assert.equal(p2.json.merged.nodes.edit_impl.description, 'Step 2 custom');
+        assert.ok(p2.json.merged.nodes.verify_code, 'Base node verify_code must be preserved');
+      } finally {
+        await wb.srv.stop();
+      }
+
+      // pf-guard must still enforce unoriented edit against integrate-feature base graph with partial override
+      const preGuardBlocked = runGuardCli(pfHome, 'pre-tool', {
+        cwd: repoDir, session_id: 'w9-s1', tool_name: 'Edit',
+        tool_input: { file_path: path.join(repoDir, 'src', 'app.mjs') },
+      });
+      assert.equal(preGuardBlocked.status, 2);
+
+      // 4. checkRunSatisfied honors n.when + 5. pf_run node.input merge + 6. explicit unbound slot -> PF_E_SLOT_UNBOUND
+      fs.mkdirSync(path.join(pfHome, 'workflows'), { recursive: true });
+      const whenSlotSpec = {
+        id: 'w9-when-slot', version: '8.0.0', lane: 'draft',
+        nodes: {
+          orient: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'solo', sandboxMode: 'read-only', emits: ['pf.draft.oriented'] },
+          lint_check: {
+            kind: 'atomic', capabilityId: 'pf.verify.run', order: 20, role: 'solo', sandboxMode: 'read-only',
+            dependsOn: ['orient'], input: { slot: 'slot:lint' }, emits: ['pf.verify.code_ok'],
+          },
+          high_risk_only: {
+            kind: 'atomic', capabilityId: 'pf.verify.hygiene_and_secrets', order: 30, role: 'solo', sandboxMode: 'read-only',
+            dependsOn: ['lint_check'], when: { op: 'eq', field: 'riskTier', value: 'high' }, emits: ['pf.verify.hygiene_ok'],
+          },
+        },
+        invariants: [{ id: 'inv_code', factType: 'pf.verify.code_ok', capabilityId: 'pf.verify.run', waivable: false }],
+      };
+      fs.writeFileSync(path.join(pfHome, 'workflows', 'w9-when-slot.loop.json'), JSON.stringify(whenSlotSpec, null, 2), 'utf8');
+      store.db.prepare('UPDATE workspaces SET config_json = ? WHERE workspace_id = ?')
+        .run(JSON.stringify({ slots: { test: `${process.execPath} -e process.exit(0)` } }), wsId);
+
+      const mcp = createMcpHandler({ store, pfHome, registry: reg, defaultsDir: DEFAULTS_DIR });
+      const ow = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'w9-when', workflowId: 'w9-when-slot', lane: 'draft', role: 'solo' });
+      const wRunId = ow.result.structuredContent.runId;
+      await callMcp(mcp, 'pf_run', { runId: wRunId, capabilityId: 'pf.git.snapshot', role: 'solo' });
+
+      // Explicit unbound slot:lint MUST fail with PF_E_SLOT_UNBOUND even though slots.test is bound!
+      const unboundRes = await callMcp(mcp, 'pf_run', { runId: wRunId, capabilityId: 'pf.verify.run', nodeId: 'lint_check', role: 'solo' });
+      assert.equal(unboundRes.result.structuredContent.verdict, 'failed');
+      const factsAfterFail = store.db.prepare('SELECT payload_json FROM facts WHERE run_id = ? AND verdict = ? ORDER BY created_at DESC LIMIT 1').get(wRunId, 'failed');
+      assert.equal(JSON.parse(factsAfterFail.payload_json).code, 'PF_E_SLOT_UNBOUND');
+
+      // Bind slots.lint -> pf_run merges node.input.slot automatically & checkRunSatisfied skips false n.when -> completed!
+      store.db.prepare('UPDATE workspaces SET config_json = ? WHERE workspace_id = ?')
+        .run(JSON.stringify({ slots: { test: `${process.execPath} -e process.exit(0)`, lint: `${process.execPath} -e process.exit(0)` } }), wsId);
+      const boundRes = await callMcp(mcp, 'pf_run', { runId: wRunId, capabilityId: 'pf.verify.run', role: 'solo' });
+      assert.equal(boundRes.result.structuredContent.verdict, 'verified');
+      const doneRow = normalizeRow(store.db.prepare('SELECT status FROM runs WHERE run_id = ?').get(wRunId));
+      assert.equal(doneRow.status, 'completed');
+    } finally {
+      closeStore(store, { checkpoint: false });
+    }
+  });
+
+  test('W9-2A: YAML --- frontmatter parser + POST /api/assets/import bulk (v7 kit/skills) & single skill idempotency', async () => {
+    const crlfSkill = '---\r\nname: sample-crlf\r\ndescription: |\r\n  Line one\r\n  Line two\r\nmetadata:\r\n  script: "node .agents/skills/sample-crlf/scripts/run.mjs"\r\n  order: 15\r\n---\r\n\r\n# Sample CRLF Skill\r\n\r\nBody text.\r\n';
+    const parsedCrlf = parseSkillFrontmatter(crlfSkill, 'fallback');
+    assert.equal(parsedCrlf.hasFrontmatter, true);
+    assert.equal(parsedCrlf.name, 'sample-crlf');
+    assert.equal(parsedCrlf.title, 'Sample CRLF Skill');
+    assert.equal(parsedCrlf.description, 'Line one\nLine two');
+    assert.equal(parsedCrlf.frontmatter.metadata.order, 15);
+    assert.ok(parsedCrlf.body.startsWith('# Sample CRLF Skill'));
+
+    const pfHome = makeTempDir('pf-w9-2a-home-');
+    const repoDir = makeTempDir('pf-w9-2a-repo-');
+    const singleSkillDir = makeTempDir('pf-w9-single-skill-');
+    const skillSub = path.join(singleSkillDir, 'custom-crlf');
+    fs.mkdirSync(path.join(skillSub, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(skillSub, 'SKILL.md'), crlfSkill.replaceAll('sample-crlf', 'custom-crlf'), 'utf8');
+    fs.writeFileSync(path.join(skillSub, 'scripts', 'run.mjs'), 'console.log("ok");\n', 'utf8');
+
+    const store = await openStore(pfHome);
+    const ws = attachWorkspaceRoot(store, { rootRealpath: fs.realpathSync(repoDir), name: 'import-ws', isGitRepo: false });
+    const reg = createCapabilityRegistry();
+    const wb = await startAuthedWorkbench(store, pfHome, reg);
+    try {
+      // 1. Single skill directory import with CRLF + script binding check
+      const hum1 = issueAuthority(store, { kind: 'policy_edit', workspaceId: ws.workspaceId, issuedBy: 'human-cli', ttlMs: 60_000 });
+      const impSingle = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: '/api/assets/import', headers: wb.auth,
+        body: { direct: true, authorityToken: hum1.rawToken, kind: 'skill', path: skillSub, workspaceId: ws.workspaceId },
+      });
+      assert.equal(impSingle.status, 200);
+      assert.equal(impSingle.json.mode, 'saved');
+      assert.equal(impSingle.json.asset.metadata.skillId, 'custom-crlf');
+      assert.equal(impSingle.json.asset.metadata.scriptBindings.bindingsValid, true);
+      const probeSingle = await rawHttpRequest({ port: wb.port, method: 'POST', path: `/api/assets/${impSingle.json.asset.assetId}/probe`, headers: wb.auth, body: {} });
+      assert.equal(probeSingle.status, 200);
+      assert.equal(probeSingle.json.ok, true);
+      assert.equal(probeSingle.json.drifted, false);
+
+      // 2. Bulk parent directory import (real v7 kit/skills with all 8 skills if present)
+      assert.equal(fs.existsSync(V7_KIT_SKILLS), true, 'Expected v7 kit/skills directory in parent checkout');
+      const draftBulk = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: '/api/assets/import', headers: wb.auth,
+        body: { kind: 'skill', path: V7_KIT_SKILLS, workspaceId: ws.workspaceId },
+      });
+      assert.equal(draftBulk.status, 200);
+      assert.equal(draftBulk.json.mode, 'draft');
+      assert.equal(draftBulk.json.count, 8);
+      const hum2 = issueAuthority(store, { kind: 'policy_edit', workspaceId: ws.workspaceId, issuedBy: 'human-cli', ttlMs: 60_000 });
+      const appBulk = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: `/api/proposals/${draftBulk.json.proposal.proposalId}/approve`,
+        headers: wb.auth, body: { authorityToken: hum2.rawToken, workspaceId: ws.workspaceId },
+      });
+      assert.equal(appBulk.status, 200);
+      assert.equal(appBulk.json.createdAssets.length, 8);
+
+      // Re-import directly -> strictly idempotent (still 8 kit skills + 1 single = 9 total, same assetIds!)
+      const hum3 = issueAuthority(store, { kind: 'policy_edit', workspaceId: ws.workspaceId, issuedBy: 'human-cli', ttlMs: 60_000 });
+      const directBulk = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: '/api/assets/import', headers: wb.auth,
+        body: { direct: true, authorityToken: hum3.rawToken, kind: 'skill', path: V7_KIT_SKILLS, workspaceId: ws.workspaceId, copyToPfHome: true },
+      });
+      assert.equal(directBulk.status, 200);
+      assert.equal(directBulk.json.count, 8);
+      for (const a of directBulk.json.assets) {
+        assert.equal(a.metadata.scriptBindings.bindingsValid, true, `Expected valid script binding for ${a.metadata.skillId}`);
+        assert.ok(a.metadata.sha256 && a.metadata.sha256.length === 64);
+      }
+      const allSkills = listExplicitAssets(store, { kind: 'skill', workspaceId: ws.workspaceId });
+      assert.equal(allSkills.length, 9);
+      assert.equal(fs.existsSync(path.join(pfHome, 'skills', 'dev-explore', 'SKILL.md')), true);
+    } finally {
+      await wb.srv.stop();
+      closeStore(store, { checkpoint: false });
+    }
+  });
+
+  test('W9-2B: Unified pf_orient + pf_artifact inline & spill skill.loaded + require_skill @sha + STATIC_TOOLS schema', async () => {
+    assert.equal(STATIC_TOOLS.length, 5);
+    assert.ok(STATIC_TOOLS[0].inputSchema.properties.workflowId);
+    assert.ok(STATIC_TOOLS[0].inputSchema.properties.forceNewRun);
+    assert.ok(STATIC_TOOLS[0].inputSchema.properties.activeSkills);
+    assert.ok(STATIC_TOOLS[0].inputSchema.properties.targetPaths);
+    assert.ok(STATIC_TOOLS[3].inputSchema.properties.action.enum.includes('abort_run'));
+
+    const pfHome = makeTempDir('pf-w9-2b-home-');
+    const repoDir = makeTempDir('pf-w9-2b-repo-');
+    initGitRepo(repoDir);
+
+    // Tiered skill precedence test: explicit_asset -> PF_HOME/skills -> .agents/skills
+    const wsTierDir = path.join(repoDir, '.agents', 'skills', 'tiered-sk');
+    fs.mkdirSync(wsTierDir, { recursive: true });
+    fs.writeFileSync(path.join(wsTierDir, 'SKILL.md'), '---\nname: tiered-sk\n---\n# Workspace Tier\n', 'utf8');
+    const pfTierDir = path.join(pfHome, 'skills', 'tiered-sk');
+    fs.mkdirSync(pfTierDir, { recursive: true });
+    fs.writeFileSync(path.join(pfTierDir, 'SKILL.md'), '---\nname: tiered-sk\n---\n# PF_HOME Tier\n', 'utf8');
+
+    // Inline skill (<3KB) in PF_HOME & Spilled skill (>3KB) in workspace .agents/skills
+    fs.mkdirSync(path.join(pfHome, 'skills', 'inline-sk'), { recursive: true });
+    const inlineBody = '---\nname: inline-sk\ndescription: Small skill\n---\n# Inline Skill\nShort guide.\n';
+    fs.writeFileSync(path.join(pfHome, 'skills', 'inline-sk', 'SKILL.md'), inlineBody, 'utf8');
+    const inlineSha = crypto.createHash('sha256').update(inlineBody, 'utf8').digest('hex');
+
+    fs.mkdirSync(path.join(repoDir, '.agents', 'skills', 'big-sk'), { recursive: true });
+    const bigBody = '---\nname: big-sk\ndescription: Large spilled skill\n---\n# Big Spilled Skill\n' + 'Strict verification rule line.\n'.repeat(160);
+    assert.ok(Buffer.byteLength(bigBody, 'utf8') > 3072);
+    fs.writeFileSync(path.join(repoDir, '.agents', 'skills', 'big-sk', 'SKILL.md'), bigBody, 'utf8');
+    const bigSha = crypto.createHash('sha256').update(bigBody, 'utf8').digest('hex');
+
+    const store = await openStore(pfHome);
+    try {
+      const ws = attachWorkspaceRoot(store, { rootRealpath: fs.realpathSync(repoDir), isGitRepo: true, defaultLane: 'draft' });
+
+      // Check resolution precedence: explicit_asset -> PF_HOME/skills -> .agents/skills
+      const expAst = registerExplicitAsset(store, { kind: 'skill', scope: 'workspace', workspaceId: ws.workspaceId, title: 'tiered-sk', target: 'tiered-sk', metadata: { skillId: 'tiered-sk', content: '---\nname: tiered-sk\n---\n# Explicit Tier\n' } });
+      assert.equal(resolvePortableSkill(store, pfHome, repoDir, 'tiered-sk', ws.workspaceId).source, 'explicit_asset');
+      deleteExplicitAsset(store, expAst.assetId);
+      assert.equal(resolvePortableSkill(store, pfHome, repoDir, 'tiered-sk', ws.workspaceId).source, 'pf_home');
+      fs.rmSync(pfTierDir, { recursive: true, force: true });
+      assert.equal(resolvePortableSkill(store, pfHome, repoDir, 'tiered-sk', ws.workspaceId).source, 'workspace');
+
+      // Also verify node.skillId + args.activeSkills deliver skills via pf_orient
+      fs.mkdirSync(path.join(pfHome, 'workflows'), { recursive: true });
+      fs.writeFileSync(path.join(pfHome, 'workflows', 'skill-node-wf.loop.json'), JSON.stringify({
+        id: 'skill-node-wf', version: '8.0.0', lane: 'draft',
+        nodes: { step1: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'solo', skillId: 'tiered-sk', emits: ['pf.draft.oriented'] } },
+        invariants: [],
+      }), 'utf8');
+
+      // Add require_skill rules with @sha pinning
+      createRule(store, { scope: 'workspace', workspaceId: ws.workspaceId, kind: 'require_skill', target: 'src/**', requirement: `inline-sk@${inlineSha}`, outcome: 'deny', title: 'Require inline-sk' });
+      createRule(store, { scope: 'workspace', workspaceId: ws.workspaceId, kind: 'require_skill', target: 'src/**', requirement: `big-sk@${bigSha}`, outcome: 'deny', title: 'Require big-sk' });
+
+      const reg = createCapabilityRegistry();
+      const gp = registerGitSandboxCapabilities(reg);
+      registerVerifyGatesCapabilities(reg, gp);
+      const mcp = createMcpHandler({ store, pfHome, registry: reg, defaultsDir: DEFAULTS_DIR });
+
+      // First pf_orient delivers inline-sk immediately (emits skill.loaded:inline-sk@sha) and spills big-sk
+      const o1 = await callMcp(mcp, 'pf_orient', { workspacePath: repoDir, sessionKey: 'sk1', role: 'solo', workflowId: 'skill-node-wf', targetPaths: ['src/app.mjs'] });
+      const d1 = o1.result.structuredContent;
+      assert.ok(d1.pushedSkills.some((s) => s.skillId === 'tiered-sk' && s.deliveryStatus === 'inline_delivered'));
+      const inEntry = d1.pushedSkills.find((s) => s.skillId === 'inline-sk');
+      const bigEntry = d1.pushedSkills.find((s) => s.skillId === 'big-sk');
+      assert.equal(inEntry.deliveryStatus, 'inline_delivered');
+      assert.equal(bigEntry.deliveryStatus, 'spilled_receipt_required');
+      assert.ok(d1.validFacts.some((f) => f.type === `skill.loaded:inline-sk@${inlineSha}`));
+      assert.equal(d1.missingRuleRequirements.length, 1);
+      assert.equal(d1.missingRuleRequirements[0].requirement, `big-sk@${bigSha}`);
+
+      // Guard blocks src/app.mjs edit until big-sk spilled artifact is read
+      const blockedGuard = runGuardCli(pfHome, 'pre-tool', { cwd: repoDir, session_id: 'sk1', tool_name: 'Edit', tool_input: { file_path: path.join(repoDir, 'src', 'app.mjs') } });
+      assert.equal(blockedGuard.status, 2);
+
+      // pf_artifact on spilled big-sk emits skill.loaded:big-sk@sha & unblocks guard!
+      const art = await callMcp(mcp, 'pf_artifact', { runId: d1.runId, artifactRef: bigEntry.artifactRef, mode: 'head', limit: 512 });
+      assert.equal(art.result.isError, undefined);
+      assert.ok(art.result.structuredContent.skillReceipt);
+      assert.equal(art.result.structuredContent.skillReceipt.type, `skill.loaded:big-sk@${bigSha}`);
+
+      const unblockedGuard = runGuardCli(pfHome, 'pre-tool', { cwd: repoDir, session_id: 'sk1', tool_name: 'Edit', tool_input: { file_path: path.join(repoDir, 'src', 'app.mjs') } });
+      assert.equal(unblockedGuard.status, 0);
+
+      // Verify rules.mjs handles skill.loaded:@<sha256> and rejects mismatched @sha
+      const evAtSha = evaluateRules({
+        store, workspaceId: ws.workspaceId, runId: d1.runId, action: 'edit', targetPaths: ['src/app.mjs'],
+        facts: [
+          { type: `skill.loaded:@${inlineSha}`, subject: 'inline-sk', verdict: 'verified' },
+          { type: `skill.loaded:@${bigSha}`, subject: 'big-sk', verdict: 'verified' },
+        ],
+      });
+      assert.equal(evAtSha.verdict, 'allow');
+
+      const evBadSha = evaluateRules({
+        store, workspaceId: ws.workspaceId, runId: d1.runId, action: 'edit', targetPaths: ['src/app.mjs'],
+        facts: [{ type: 'skill.loaded:inline-sk@00000000deadbeef', subject: 'inline-sk', verdict: 'verified' }],
+      });
+      assert.equal(evBadSha.verdict, 'deny');
+    } finally {
+      closeStore(store, { checkpoint: false });
+    }
+  });
+
+  test('W9-2C: Per-session template switching, CLI orient flags, PATCH/PUT run overrides & <15ms preflight', async () => {
+    const pfHome = makeTempDir('pf-w9-2c-home-');
+    const repoDir = makeTempDir('pf-w9-2c-repo-');
+    cleanupBrokers.push(pfHome);
+    initGitRepo(repoDir);
+
+    fs.mkdirSync(path.join(pfHome, 'workflows'), { recursive: true });
+    const tplAlpha = {
+      id: 'tpl-alpha', version: '8.0.0', lane: 'draft',
+      nodes: {
+        orient: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'solo', sandboxMode: 'read-only', skillId: 'alpha-skill', docRefs: ['docs/ALPHA.md'], emits: ['pf.draft.oriented'] },
+        lint_step: { kind: 'atomic', capabilityId: 'pf.verify.run', order: 20, role: 'solo', sandboxMode: 'read-only', dependsOn: ['orient'], input: { slot: 'slot:lint' }, emits: ['pf.verify.code_ok'] },
+      },
+      invariants: [],
+    };
+    const tplBeta = {
+      id: 'tpl-beta', version: '8.0.0', lane: 'draft',
+      nodes: {
+        orient: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'solo', sandboxMode: 'read-only', docRefs: ['docs/GUIDE.md'], emits: ['pf.draft.oriented'] },
+      },
+      invariants: [],
+    };
+    fs.writeFileSync(path.join(pfHome, 'workflows', 'tpl-alpha.loop.json'), JSON.stringify(tplAlpha, null, 2), 'utf8');
+    fs.writeFileSync(path.join(pfHome, 'workflows', 'tpl-beta.loop.json'), JSON.stringify(tplBeta, null, 2), 'utf8');
+
+    const att = JSON.parse(runPf(pfHome, ['attach', repoDir, '--non-interactive', '--json']));
+    assert.equal(att.attached, true);
+
+    // CLI pf orient --workflow --lane --new-run --session
+    const cli1 = JSON.parse(runPf(pfHome, ['orient', repoDir, '--workflow', 'tpl-alpha', '--lane', 'draft', '--session', 'cli-s1', '--json']));
+    const cli2 = JSON.parse(runPf(pfHome, ['orient', repoDir, '--workflow', 'tpl-beta', '--lane', 'draft', '--session', 'cli-s1', '--new-run', '--json']));
+    assert.equal(cli1.workflowId, 'tpl-alpha');
+    assert.equal(cli2.workflowId, 'tpl-beta');
+    assert.notEqual(cli1.runId, cli2.runId);
+
+    // Shutdown broker before opening store directly for Workbench tests, or test Workbench APIs cleanly
+    await tryBrokerCall(pfHome, 'broker/shutdown', {}, 400);
+    await new Promise((r) => setTimeout(r, 120));
+
+    const store = await openStore(pfHome);
+    const reg = createCapabilityRegistry();
+    const gp = registerGitSandboxCapabilities(reg);
+    registerVerifyGatesCapabilities(reg, gp);
+    const wb = await startAuthedWorkbench(store, pfHome, reg);
+    try {
+      // Workspace default remains unset/draft-quick while run switches via PATCH /api/runs/:runId/workflow
+      const swRes = await rawHttpRequest({
+        port: wb.port, method: 'PATCH', path: `/api/runs/${cli1.runId}/workflow`, headers: wb.auth,
+        body: { workflowId: 'tpl-beta' },
+      });
+      assert.equal(swRes.status, 200);
+      assert.equal(swRes.json.workflowId, 'tpl-beta');
+      const wsCfgAfter = JSON.parse(normalizeRow(store.db.prepare('SELECT config_json FROM workspaces WHERE workspace_id = ?').get(att.workspaceId)).config_json);
+      assert.equal(wsCfgAfter.workflowId, undefined);
+
+      // PUT /api/runs/:runId/override supports merge-patch AND lossless full custom spec replacement
+      const ovPatch = await rawHttpRequest({
+        port: wb.port, method: 'PUT', path: `/api/runs/${cli1.runId}/override`, headers: wb.auth,
+        body: { patch: { nodes: { extra_node: { kind: 'atomic', capabilityId: 'pf.verify.hygiene_and_secrets', order: 20, role: 'solo', dependsOn: ['orient'], emits: ['pf.verify.hygiene_ok'] } } } },
+      });
+      assert.equal(ovPatch.status, 200);
+      assert.ok(ovPatch.json.spec.nodes.orient && ovPatch.json.spec.nodes.extra_node);
+
+      const fullSpec = {
+        id: 'tpl-beta', version: '8.0.1', lane: 'draft',
+        nodes: { custom_only: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'solo', emits: ['pf.draft.oriented'] } },
+        invariants: [],
+      };
+      // Dropping base node 'orient' without human auth returns 403 HUMAN_AUTH_REQUIRED
+      const ovDeny = await rawHttpRequest({
+        port: wb.port, method: 'PUT', path: `/api/runs/${cli1.runId}/override`, headers: wb.auth,
+        body: { mode: 'replace', spec: fullSpec },
+      });
+      assert.equal(ovDeny.status, 403);
+      assert.equal(ovDeny.json.error, 'HUMAN_AUTH_REQUIRED');
+
+      // With human unlock authorityToken, lossless full custom spec replacement succeeds
+      const unlockRes = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: '/api/auth/unlock', headers: wb.auth,
+        body: { unlockCode: wb.unlockCode },
+      });
+      assert.equal(unlockRes.status, 200);
+      const ovReplace = await rawHttpRequest({
+        port: wb.port, method: 'PUT', path: `/api/runs/${cli1.runId}/override`, headers: wb.auth,
+        body: { mode: 'replace', spec: fullSpec, authorityToken: unlockRes.json.authorityToken },
+      });
+      assert.equal(ovReplace.status, 200);
+      assert.deepEqual(Object.keys(ovReplace.json.spec.nodes), ['custom_only']);
+      const focusAfter = await rawHttpRequest({ port: wb.port, method: 'GET', path: `/api/runs/${cli1.runId}/focus`, headers: wb.auth });
+      assert.deepEqual(focusAfter.json.steps.map((s) => s.nodeId), ['custom_only']);
+
+      // <15ms Workspace Preflight: detects missing slot, skill & doc cleanly, then passes when resolved!
+      const preFail = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: `/api/workspaces/${att.workspaceId}/preflight`, headers: wb.auth,
+        body: { workflowId: 'tpl-alpha' },
+      });
+      assert.equal(preFail.status, 200);
+      assert.equal(preFail.json.ok, false);
+      assert.ok(preFail.json.elapsedMs < 15, `Preflight took ${preFail.json.elapsedMs}ms (expected <15ms)`);
+      assert.deepEqual(preFail.json.missingSlots, ['lint']);
+      assert.deepEqual(preFail.json.missingSkills, ['alpha-skill']);
+      assert.deepEqual(preFail.json.missingDocs, ['docs/ALPHA.md']);
+
+      // Verify non-weakening full spec replacement succeeds without human auth
+      const nonWeakSpec = {
+        id: 'tpl-beta', version: '8.0.2', lane: 'draft',
+        nodes: {
+          orient: { kind: 'atomic', capabilityId: 'pf.git.snapshot', order: 10, role: 'solo', emits: ['pf.draft.oriented'] },
+          added_check: { kind: 'atomic', capabilityId: 'pf.verify.hygiene_and_secrets', order: 20, role: 'solo', dependsOn: ['orient'], emits: ['pf.verify.hygiene_ok'] },
+        },
+        invariants: [],
+      };
+      const ovNonWeak = await rawHttpRequest({
+        port: wb.port, method: 'PUT', path: `/api/runs/${cli2.runId}/override`, headers: wb.auth,
+        body: { mode: 'replace', spec: nonWeakSpec },
+      });
+      assert.equal(ovNonWeak.status, 200);
+      assert.equal(ovNonWeak.json.weakening, false);
+
+      // Resolve slot, skill, and doc -> preflight passes in <15ms!
+      await rawHttpRequest({ port: wb.port, method: 'PUT', path: `/api/workspaces/${att.workspaceId}/config`, headers: wb.auth, body: { slots: { lint: `${process.execPath} -e process.exit(0)` } } });
+      fs.mkdirSync(path.join(pfHome, 'skills', 'alpha-skill'), { recursive: true });
+      fs.writeFileSync(path.join(pfHome, 'skills', 'alpha-skill', 'SKILL.md'), '---\nname: alpha-skill\n---\n# Alpha\n', 'utf8');
+      fs.writeFileSync(path.join(repoDir, 'docs', 'ALPHA.md'), '# Alpha Doc\n', 'utf8');
+
+      const prePass = await rawHttpRequest({
+        port: wb.port, method: 'POST', path: `/api/workspaces/${att.workspaceId}/preflight`, headers: wb.auth,
+        body: { workflowId: 'tpl-alpha' },
+      });
+      assert.equal(prePass.status, 200);
+      assert.equal(prePass.json.ok, true);
+      assert.ok(prePass.json.elapsedMs < 15, `Preflight took ${prePass.json.elapsedMs}ms (expected <15ms)`);
+      assert.deepEqual(prePass.json.missingSlots, []);
+      assert.deepEqual(prePass.json.missingSkills, []);
+      assert.deepEqual(prePass.json.missingDocs, []);
+      assert.deepEqual(prePass.json.items, []);
+    } finally {
+      await wb.srv.stop();
+      closeStore(store, { checkpoint: false });
+    }
+  });
+});

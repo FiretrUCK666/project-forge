@@ -267,7 +267,10 @@ async function cmdPromote(positionals, flags, ctx) {
 
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
-    const res = await client.call('run/promote', { runId, rootRealpath, isolationMode, baseRefOid, worktreePath });
+    const res = await client.call('run/promote', {
+      runId, rootRealpath, isolationMode, baseRefOid, worktreePath,
+      ...(typeof flags.workflow === 'string' && flags.workflow.trim() ? { workflowId: flags.workflow.trim() } : {}),
+    });
     output(
       { ok: true, ...res, dirtyTree: isDirty, worktreePath, adopt: adoptResult },
       Boolean(flags.json),
@@ -434,10 +437,15 @@ async function cmdOrient(positionals, flags, ctx) {
   const workspacePath = path.resolve(positionals[1] || process.cwd());
   const client = await ensureBrokerConnected(ctx.pfHome, ctx.binPath);
   try {
-    const res = await client.call('run/orient', {
+    const req = {
       workspacePath,
       role: typeof flags.role === 'string' ? flags.role : 'solo',
-    });
+    };
+    if (typeof flags.workflow === 'string' && flags.workflow.trim()) req.workflowId = flags.workflow.trim();
+    if (flags.lane === 'draft' || flags.lane === 'integrate') req.lane = flags.lane;
+    if (flags['new-run'] === true || flags.new === true) req.forceNewRun = true;
+    if (typeof flags.session === 'string' && flags.session.trim()) req.sessionKey = flags.session.trim();
+    const res = await client.call('run/orient', req);
     const payload = res?.structuredContent || res;
     output(payload, Boolean(flags.json), JSON.stringify(payload, null, 2));
     return res?.isError ? 1 : 0;

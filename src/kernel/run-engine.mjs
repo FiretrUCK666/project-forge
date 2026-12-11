@@ -111,7 +111,7 @@ function resolveEffectiveSessionKey(args = {}, meta = {}) {
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
 }
 
-export function findOrCreateRun(store, args, meta = {}) {
+export function findOrCreateRun(store, args, meta = {}, ctx = null) {
   if (args.runId) {
     const row = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(args.runId));
     if (!row) return { error: ['PF_E_RUN_NOT_FOUND', `Run not found: ${args.runId}`, 'Call pf_orient with workspacePath to start a run.'] };
@@ -129,18 +129,35 @@ export function findOrCreateRun(store, args, meta = {}) {
   if (!wsRow) return { error: ['PF_E_WORKSPACE_NOT_ATTACHED', 'No attached workspace matches the request', 'Run `pf attach` first.'] };
 
   const sessionKey = resolveEffectiveSessionKey(args, meta);
-  const activeRun = sessionKey
-    ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, sessionKey, 'active', 'awaiting_human'))
-    : normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key IS NULL AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
-  if (activeRun) return { run: activeRun, workspace: wsRow };
+  const reqWf = typeof args.workflowId === 'string' && args.workflowId.trim() ? args.workflowId.trim() : null;
+  const reqLane = args.lane === 'integrate' || args.lane === 'draft' ? args.lane : null;
+  if (args.forceNewRun !== true) {
+    const activeRun = sessionKey
+      ? normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key = ? AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, sessionKey, 'active', 'awaiting_human'))
+      : normalizeRow(store.db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND session_key IS NULL AND status IN (?, ?) ORDER BY updated_at DESC LIMIT 1').get(wsRow.workspace_id, 'active', 'awaiting_human'));
+    if (activeRun && (!reqLane || reqLane === activeRun.lane)) {
+      if (reqWf && reqWf !== activeRun.workflow_id) {
+        withImmediateTx(store, () => {
+          store.db.prepare('UPDATE runs SET workflow_id = ?, updated_at = ? WHERE run_id = ?').run(reqWf, new Date().toISOString(), activeRun.run_id);
+          appendRunEvent(store, activeRun.run_id, 'run_workflow_switched', { from: activeRun.workflow_id, to: reqWf });
+        });
+        return { run: normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(activeRun.run_id)), workspace: wsRow };
+      }
+      return { run: activeRun, workspace: wsRow };
+    }
+  }
 
   const runId = `run_${crypto.randomBytes(10).toString('hex')}`;
-  const lane = wsRow.default_lane || 'draft';
+  let lane = reqLane;
+  if (!lane && reqWf && ctx) {
+    const probed = loadWorkflowSpec({ pfHome: ctx.pfHome, defaultsDir: ctx.defaultsDir, workflowId: reqWf, lane: wsRow.default_lane || 'draft' });
+    if (probed?.lane === 'integrate' || probed?.lane === 'draft') lane = probed.lane;
+  }
+  if (!lane) lane = wsRow.default_lane || 'draft';
   const isolationMode = lane === 'integrate' ? 'in-place-audited' : 'in-place-draft';
   const wsCfg = parseJson(wsRow.config_json, {});
-  const workflowId = (typeof args.workflowId === 'string' && args.workflowId.trim())
-    ? args.workflowId.trim()
-    : (typeof wsCfg.workflowId === 'string' && wsCfg.workflowId.trim() ? wsCfg.workflowId.trim() : (lane === 'integrate' ? 'integrate-feature' : 'draft-quick'));
+  const workflowId = reqWf
+    || (typeof wsCfg.workflowId === 'string' && wsCfg.workflowId.trim() ? wsCfg.workflowId.trim() : (lane === 'integrate' ? 'integrate-feature' : 'draft-quick'));
   const now = new Date().toISOString();
   const frozenSnapshot = {
     frozenAt: now,
@@ -340,7 +357,7 @@ export async function executeCapabilityRun(ctx, args = {}) {
     }
   }
 
-  const nodeId = args.nodeId || lease.activeNodeIds[0] || cap.id;
+  const nodeId = args.nodeId || lease.activeNodeIds.find((id) => spec.nodes?.[id]?.capabilityId === cap.id) || lease.activeNodeIds[0] || cap.id;
   const activeNode = spec.nodes?.[nodeId] || null;
   const mergedInput = {
     ...(isPlainObj(activeNode?.input) ? activeNode.input : {}),

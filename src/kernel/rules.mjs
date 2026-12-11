@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertSafeSlotCmd, isPlainObj, makeErr, parseJson, toPosix } from './primitives.mjs';
+import { assertSafeSlotCmd, isPlainObj, makeErr, parseJson, sha256Hex, toPosix } from './primitives.mjs';
 import { canonicalJson, normalizeRow, updateWorkspaceConfig, withImmediateTx } from './store.mjs';
 
 export { assertSafeSlotCmd };
@@ -147,7 +147,11 @@ export function registerExplicitAsset(store, input) {
   const title = String(input.title ?? '').trim();
   const target = String(input.target ?? '').trim();
   if (!ASSET_SET.has(kind) || !SCOPE_SET.has(scope) || !title || !target) throw makeErr('PF_E_INVALID_ASSET', 'Invalid asset kind, scope, title, or target');
-  const assetId = typeof input.assetId === 'string' && input.assetId.trim() ? input.assetId.trim() : `ast_${crypto.randomBytes(8).toString('hex')}`;
+  const wsKey = scope === 'global' ? '' : String(input.workspaceId ?? '');
+  const idHint = (isPlainObj(input.metadata) && (input.metadata.skillId || input.metadata.docPath)) || `${target}::${title}`;
+  const assetId = typeof input.assetId === 'string' && input.assetId.trim()
+    ? input.assetId.trim()
+    : `ast_${sha256Hex(`${kind}:${scope}:${wsKey}:${idHint}`).slice(0, 16)}`;
   withImmediateTx(store, () => {
     store.db.prepare('INSERT OR REPLACE INTO explicit_assets(asset_id, kind, scope, workspace_id, title, description, target, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(assetId, kind, scope, scope === 'global' ? null : (input.workspaceId ?? null), title, String(input.description ?? ''), target, canonicalJson(isPlainObj(input.metadata) ? input.metadata : {}), new Date().toISOString());
@@ -217,7 +221,7 @@ export function approveDraftProposal(store, proposalId, opts = {}) {
       createdAssets.push(registerExplicitAsset(store, { ...prop.payload, title: prop.payload.title || prop.title, description: prop.payload.description ?? prop.description, scope, workspaceId }));
     } else if (prop.kind === 'team_config') {
       for (const r of Array.isArray(prop.payload.rules) ? prop.payload.rules : []) createdRules.push(createRule(store, { ...r, scope: 'workspace', workspaceId, origin: 'team' }));
-      for (const a of Array.isArray(prop.payload.assets) ? prop.payload.assets : []) createdAssets.push(registerExplicitAsset(store, { ...a, scope: 'workspace', workspaceId }));
+      for (const a of Array.isArray(prop.payload.assets) ? prop.payload.assets : []) createdAssets.push(registerExplicitAsset(store, { ...a, scope: a.scope || scope, workspaceId }));
       const wsCfgIn = prop.payload.workspace;
       if (workspaceId && isPlainObj(wsCfgIn) && (wsCfgIn.workflowId || isPlainObj(wsCfgIn.slots))) {
         updateWorkspaceConfig(store, workspaceId, ({ config }) => {
@@ -277,12 +281,36 @@ function hasCheckEvidence(facts, reqCheck) {
   return facts.some((f) => f && f.verdict === 'verified' && (f.type === clean || f.subject === clean || f.payload?.command === clean || f.payload?.check === clean || f.payload?.script === clean));
 }
 
+function hasSkillEvidence(facts, activeSkills, reqSkill) {
+  const raw = String(reqSkill ?? '').trim();
+  if (!raw) return true;
+  const at = raw.indexOf('@');
+  const reqId = (at === -1 ? raw : raw.slice(0, at)).trim();
+  const reqSha = at === -1 ? '' : raw.slice(at + 1).trim().toLowerCase();
+  const matchSha = (sha) => Boolean(sha) && (sha === reqSha || (reqSha.length >= 8 && sha.startsWith(reqSha)));
+  for (const s of Array.isArray(activeSkills) ? activeSkills : []) {
+    const sv = String(s ?? '').trim();
+    if (!sv) continue;
+    const sat = sv.indexOf('@');
+    const sId = (sat === -1 ? sv : sv.slice(0, sat)).trim();
+    const sSha = sat === -1 ? '' : sv.slice(sat + 1).trim().toLowerCase();
+    if (reqSha ? (reqId ? sId === reqId : true) && matchSha(sSha) : sId === reqId) return true;
+  }
+  return facts.some((f) => {
+    if (!f || f.verdict !== 'verified' || typeof f.type !== 'string' || !f.type.startsWith('skill.loaded:')) return false;
+    const rest = f.type.slice(13);
+    const fat = rest.indexOf('@');
+    const fId = (fat === -1 ? rest : rest.slice(0, fat)).trim() || String(f.subject || f.payload?.skillId || '').trim();
+    const fSha = ((fat === -1 ? '' : rest.slice(fat + 1)) || f.payload?.sha256 || '').trim().toLowerCase();
+    if (reqId && fId !== reqId) return false;
+    return reqSha ? matchSha(fSha) : true;
+  });
+}
+
 export function evaluateRules({ store = null, workspaceId = null, runId = null, action = 'edit', targetPaths = [], facts = [], changedFilesCount = 0, retryCount = 0, activeSkills = [], enforcementGrade = 'mcp_advisory', frozenSnapshot = null } = {}) {
   const rules = resolveEffectiveRules(store, { workspaceId, runId, frozenSnapshot });
   const paths = Array.isArray(targetPaths) ? targetPaths.filter(Boolean).map(toPosix) : [];
   const factList = Array.isArray(facts) ? facts : [];
-  const skillSet = new Set(Array.isArray(activeSkills) ? activeSkills : []);
-  for (const f of factList) if (f?.verdict === 'verified' && typeof f.type === 'string' && f.type.startsWith('skill.loaded:')) skillSet.add(f.type.slice(13));
 
   let verdict = 'allow';
   const raise = (v) => { if ((VERDICT_RANK[v] ?? 0) > (VERDICT_RANK[verdict] ?? 0)) verdict = v; };
@@ -303,9 +331,10 @@ export function evaluateRules({ store = null, workspaceId = null, runId = null, 
     } else if (r.kind === 'require_check' && hit && !hasCheckEvidence(factList, r.requirement)) {
       fired = true; message = `尚未通过必跑检查「${r.requirement}」`;
       missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, actionHint: `执行已登记检查 ${r.requirement}` });
-    } else if (r.kind === 'require_skill' && hit && r.requirement && !skillSet.has(r.requirement)) {
-      fired = true; message = `尚未激活所需技能「${r.requirement}」`;
-      missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: r.requirement, title: r.title, actionHint: `激活技能 ${r.requirement}` });
+    } else if (r.kind === 'require_skill' && hit && (r.requirement || r.args?.skillId || r.skillId) && !hasSkillEvidence(factList, activeSkills, r.requirement || r.args?.skillId || r.skillId)) {
+      const reqSkill = r.requirement || r.args?.skillId || r.skillId;
+      fired = true; message = `尚未激活所需技能「${reqSkill}」`;
+      missingRequirements.push({ ruleId: r.ruleId, kind: r.kind, requirement: reqSkill, title: r.title, actionHint: `激活技能 ${reqSkill}` });
     } else if (r.kind === 'require_approval') {
       const limit = parseIntThreshold(r.requirement, 0);
       const overFiles = limit > 0 && Number(changedFilesCount) > limit;

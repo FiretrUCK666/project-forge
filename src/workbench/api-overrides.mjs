@@ -4,9 +4,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertSafeSlotCmd, isPlainObj, isSafeId, parseJson, readJsonSafe } from '../kernel/primitives.mjs';
-import { canonicalJson, normalizeRow, updateWorkspaceConfig, writeJsonAtomic } from '../kernel/store.mjs';
-import { applyMergePatch, validateAndSortGraph } from '../kernel/graph.mjs';
-import { deleteExplicitAsset, importWorkspaceConfig } from '../kernel/rules.mjs';
+import { appendRunEvent, canonicalJson, normalizeRow, updateWorkspaceConfig, withImmediateTx, writeJsonAtomic } from '../kernel/store.mjs';
+import { applyMergePatch, makeMergePatch, validateAndSortGraph } from '../kernel/graph.mjs';
+import { deleteExplicitAsset, getExplicitAsset, importWorkspaceConfig } from '../kernel/rules.mjs';
+import { loadWorkflowSpec } from '../kernel/workflows.mjs';
 
 function mergePatchPreserveNulls(base, patch) {
   if (!isPlainObj(patch)) return patch;
@@ -101,7 +102,9 @@ export function createOverridesRouter(ctx) {
     if ((method === 'DELETE' && parts.length === 3 && parts[1] === 'assets') || (method === 'DELETE' && parts.length === 5 && parts[1] === 'studio' && parts[2] === 'assets')) {
       const assetId = parts[1] === 'assets' ? parts[2] : parts[4];
       if (!isSafeId(assetId)) return sendJson(res, 400, { error: 'INVALID_ASSET_ID' });
-      const referencedBy = ctx.findReferencingLoops(assetId);
+      const asset = getExplicitAsset(store, assetId);
+      const altId = asset?.metadata?.skillId || null;
+      const referencedBy = [...new Set([...ctx.findReferencingLoops(assetId), ...(altId && altId !== assetId ? ctx.findReferencingLoops(altId) : [])])];
       if (referencedBy.length > 0) return sendJson(res, 409, { error: 'ASSET_IN_USE', assetId, referencedBy, message: `Asset "${assetId}" is referenced by active loops: ${referencedBy.join(', ')}` });
       deleteExplicitAsset(store, assetId);
       for (const p of [path.join(pfHome, 'workflows', `${assetId}.loop.json`), path.join(pfHome, 'workflows', `${assetId}.json`), path.join(pfHome, 'overrides', `${assetId}.patch.json`), path.join(pfHome, 'overrides', `${assetId}.meta.json`), path.join(pfHome, 'sidecars', `${assetId}.pf.json`), path.join(pfHome, 'skills', assetId)]) {
@@ -109,6 +112,76 @@ export function createOverridesRouter(ctx) {
       }
       publishEvent('workspace', { kind: 'asset_deleted', assetId });
       return sendJson(res, 200, { ok: true, deleted: assetId });
+    }
+
+    if (method === 'PATCH' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'workflow') {
+      const runId = parts[2];
+      const run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId));
+      if (!run) return sendJson(res, 404, { error: 'RUN_NOT_FOUND' });
+      const workflowId = String(body.workflowId ?? '').trim();
+      if (!isSafeId(workflowId)) return sendJson(res, 400, { error: 'INVALID_WORKFLOW_ID' });
+      const wf = ctx.listWorkflowFiles().find((w) => w.id === workflowId);
+      if (!wf) return sendJson(res, 404, { error: 'TEMPLATE_NOT_FOUND', message: `Workflow not found: ${workflowId}` });
+      const ws = normalizeRow(store.db.prepare('SELECT mode FROM workspaces WHERE workspace_id = ?').get(run.workspace_id));
+      const nextLane = body.lane === 'draft' || body.lane === 'integrate' ? body.lane : run.lane;
+      if (ws?.mode === 'team' && run.lane === 'integrate' && (nextLane === 'draft' || wf.merged?.lane === 'draft')) {
+        return sendJson(res, 403, { error: 'LAYER1_LOCKED', message: 'Cannot switch team integrate run to a draft workflow' });
+      }
+      const nextIsolation = nextLane === 'integrate' ? (run.isolation_mode === 'hermetic-worktree' ? 'hermetic-worktree' : 'in-place-audited') : 'in-place-draft';
+      const nextOverride = body.resetOverride === true ? '{}' : (isPlainObj(body.graphOverride) ? canonicalJson(body.graphOverride) : (run.graph_override_json || '{}'));
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET workflow_id = ?, lane = ?, isolation_mode = ?, graph_override_json = ?, updated_at = ? WHERE run_id = ?')
+          .run(workflowId, nextLane, nextIsolation, nextOverride, new Date().toISOString(), runId);
+        appendRunEvent(store, runId, 'run_workflow_switched', { from: run.workflow_id, to: workflowId, lane: nextLane, resetOverride: body.resetOverride === true });
+      });
+      const updated = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId));
+      const spec = ctx.loadWorkflowSpecForRun(updated);
+      publishEvent('run', { runId, workflowId, lane: nextLane });
+      return sendJson(res, 200, { ok: true, runId, workflowId, lane: nextLane, spec });
+    }
+
+    if (method === 'PUT' && parts.length === 4 && parts[1] === 'runs' && parts[3] === 'override') {
+      const runId = parts[2], run = normalizeRow(store.db.prepare('SELECT * FROM runs WHERE run_id = ?').get(runId));
+      if (!run) return sendJson(res, 404, { error: 'RUN_NOT_FOUND' });
+      const baseSpec = loadWorkflowSpec({ pfHome, defaultsDir: ctx.defaultsDir, workflowId: run.workflow_id, lane: run.lane });
+      const isFullSpec = isPlainObj(body.spec) || (body.mode === 'replace' && isPlainObj(body.nodes));
+      let storedOverride, mergedSpec, weakening = false;
+      try {
+        if (isFullSpec) {
+          const customSpec = isPlainObj(body.spec) ? { ...body.spec } : { ...body };
+          for (const k of ['mode', 'authorityToken', 'webauthn', 'ssh']) delete customSpec[k];
+          if (!customSpec.id) customSpec.id = run.workflow_id;
+          validateAndSortGraph(customSpec);
+          weakening = isPatchWeakeningGates(baseSpec, makeMergePatch(baseSpec, customSpec));
+          storedOverride = { ...customSpec, _replace: true };
+          mergedSpec = customSpec;
+        } else {
+          const skip = new Set(['replace', 'mode', 'authorityToken', 'webauthn', 'ssh', 'workspaceId']);
+          const incoming = isPlainObj(body.patch) ? body.patch : Object.fromEntries(Object.entries(body).filter(([k]) => !skip.has(k)));
+          const prev = body.replace === true ? {} : parseJson(run.graph_override_json, {});
+          if (prev._replace === true && isPlainObj(prev.nodes)) {
+            const prevClean = { ...prev }; delete prevClean._replace;
+            mergedSpec = applyMergePatch(prevClean, incoming); validateAndSortGraph(mergedSpec);
+            weakening = isPatchWeakeningGates(baseSpec, makeMergePatch(baseSpec, mergedSpec));
+            storedOverride = { ...mergedSpec, _replace: true };
+          } else {
+            storedOverride = mergePatchPreserveNulls(prev, incoming);
+            weakening = isPatchWeakeningGates(baseSpec, storedOverride);
+            mergedSpec = applyMergePatch(baseSpec, storedOverride); validateAndSortGraph(mergedSpec);
+          }
+        }
+      } catch (err) { return sendJson(res, 400, { error: err?.code || 'INVALID_PATCH', message: err.message }); }
+      if (weakening) {
+        if (hasAnyTeamWorkspace()) return sendJson(res, 403, { error: 'LAYER1_LOCKED', message: 'Cannot weaken Layer 1 rules while a team workspace is attached' });
+        const proof = await verifyHumanAuthProof(body, { action: 'run_override', targetId: runId, payload: storedOverride });
+        if (!proof.ok) return sendJson(res, 403, { error: 'HUMAN_AUTH_REQUIRED', message: proof.error });
+      }
+      withImmediateTx(store, () => {
+        store.db.prepare('UPDATE runs SET graph_override_json = ?, updated_at = ? WHERE run_id = ?').run(canonicalJson(storedOverride), new Date().toISOString(), runId);
+        appendRunEvent(store, runId, 'run_override_updated', { mode: isFullSpec ? 'replace' : 'merge-patch', weakening });
+      });
+      publishEvent('run', { runId, workflowId: run.workflow_id, overrideUpdated: true });
+      return sendJson(res, 200, { ok: true, runId, workflowId: run.workflow_id, mode: isFullSpec ? 'replace' : 'merge-patch', weakening, spec: mergedSpec, graphOverride: storedOverride });
     }
 
     if (method === 'PATCH' && pathname === '/api/policy/gates') {

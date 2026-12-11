@@ -98,15 +98,19 @@ export function loadWorkflowSpec({ pfHome, defaultsDir, workflowId, lane = 'draf
     const patch = readJsonSafe(path.join(pfHome, 'overrides', `${wfId}.patch.json`), null);
     if (patch) baseSpec = applyMergePatch(baseSpec, patch);
   }
-  if (typeof graphOverrideJson === 'string' && graphOverrideJson.trim().length > 0 && graphOverrideJson.trim() !== '{}') {
-    try {
-      const runOverride = JSON.parse(graphOverrideJson);
-      if (isPlainObj(runOverride) && Object.keys(runOverride).length > 0) return applyMergePatch(baseSpec, runOverride);
-    } catch {
-      // Ignore malformed run override JSON.
+  const applyRunOverride = (runOverride) => {
+    if (!isPlainObj(runOverride) || Object.keys(runOverride).length === 0) return baseSpec;
+    if (runOverride._replace === true && isPlainObj(runOverride.nodes)) {
+      const clean = { ...runOverride };
+      delete clean._replace;
+      return clean;
     }
+    return applyMergePatch(baseSpec, runOverride);
+  };
+  if (typeof graphOverrideJson === 'string' && graphOverrideJson.trim().length > 0 && graphOverrideJson.trim() !== '{}') {
+    try { return applyRunOverride(JSON.parse(graphOverrideJson)); } catch {}
   } else if (isPlainObj(graphOverrideJson) && Object.keys(graphOverrideJson).length > 0) {
-    return applyMergePatch(baseSpec, graphOverrideJson);
+    return applyRunOverride(graphOverrideJson);
   }
   return baseSpec;
 }

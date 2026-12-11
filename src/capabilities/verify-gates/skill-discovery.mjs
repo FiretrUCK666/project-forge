@@ -6,25 +6,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { compareLex, isPlainObject, isSafeId as isSafeSkillId, sha256Hex as sha256Buf } from '../../kernel/primitives.mjs';
 import { putBlob } from '../../kernel/facts.mjs';
+import { extractMarkdownTitle, parseSkillFrontmatter } from '../../kernel/doc-delivery.mjs';
 import { formatSkillInlineOrSpill } from '../../kernel/mcp-server.mjs';
 import { runExecBounded } from '../git-sandbox/index.mjs';
+
+export { extractMarkdownTitle, parseSkillFrontmatter };
 
 export const SKILL_INLINE_BUDGET_BYTES = 3072;
 export const SKILL_SPILL_PREVIEW_BYTES = 2048;
 
 const VALID_EFFECT_CLASSES = new Set(['read', 'sandbox-write', 'external-oneway']);
-
-export function extractMarkdownTitle(rawText, fallbackId = '') {
-  const str = Buffer.isBuffer(rawText) ? rawText.toString('utf8') : String(rawText ?? '');
-  const nl = str.indexOf('\n');
-  let firstLine = nl === -1 ? str : str.slice(0, nl);
-  if (firstLine.endsWith('\r')) firstLine = firstLine.slice(0, -1);
-  if (firstLine.startsWith('# ')) {
-    const title = firstLine.slice(2).trim();
-    if (title.length > 0) return title;
-  }
-  return fallbackId;
-}
 
 export function parseSidecarSpec(rawText) {
   let parsed;
@@ -122,9 +113,11 @@ export async function discoverSkills(opts = {}) {
           if (pfRes.exitCode === 0) localSpec = parseSidecarSpec(pfRes.bytes.toString('utf8'));
         }
         const trust = classifySkillTrust(localSpec, loadSidecarBinding(sidecarsDir, skillId));
+        const fm = parseSkillFrontmatter(mdRes.bytes, skillId);
         discovered.push({
           uri, skillId, source: 'repo', repoRoot, baseRefOid, gitPath: rel,
-          title: extractMarkdownTitle(mdRes.bytes, skillId), sha256: sha256Buf(mdRes.bytes), bytes: mdRes.bytes.byteLength,
+          name: fm.name, title: fm.title, description: fm.description, frontmatter: fm.frontmatter,
+          sha256: sha256Buf(mdRes.bytes), bytes: mdRes.bytes.byteLength,
           trustLevel: trust.trustLevel, emitsFactVerdict: trust.emitsFactVerdict, sidecar: trust.effectiveSpec,
         });
       }
@@ -153,9 +146,11 @@ export async function discoverSkills(opts = {}) {
         try { localSpec = parseSidecarSpec(fs.readFileSync(localPfPath, 'utf8')); } catch { localSpec = null; }
       }
       const trust = classifySkillTrust(localSpec, loadSidecarBinding(sidecarsDir, skillId));
+      const fm = parseSkillFrontmatter(bytes, skillId);
       discovered.push({
         uri, skillId, source: 'global', skillMdPath, rootDir: dir,
-        title: extractMarkdownTitle(bytes, skillId), sha256: sha256Buf(bytes), bytes: bytes.byteLength,
+        name: fm.name, title: fm.title, description: fm.description, frontmatter: fm.frontmatter,
+        sha256: sha256Buf(bytes), bytes: bytes.byteLength,
         trustLevel: trust.trustLevel, emitsFactVerdict: trust.emitsFactVerdict, sidecar: trust.effectiveSpec,
       });
     }

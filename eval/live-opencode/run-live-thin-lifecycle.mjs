@@ -4,183 +4,26 @@
 // subdirectory-rooted bugfix under pf guard using opencode-ctl.mjs + opencode/muse-ember-1.1-free#max.
 // Strictly isolated in OS temp; zero host config or parent repo mutation; zero emoji.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { tryBrokerCall } from '../../src/kernel/broker.mjs';
 import { approveDraftProposal, listDraftProposals, listRules } from '../../src/kernel/rules.mjs';
 import { closeStore, openStore, verifyRunEventChain } from '../../src/kernel/store.mjs';
+import {
+  BIN_PATH,
+  MODEL,
+  ROOT,
+  initGit,
+  installHookPlugin,
+  makeTempRoot,
+  readHookLog,
+  runCmd,
+  runOpenCodeSession,
+  sleep,
+} from './lib/harness.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, '..', '..');
-const BIN_PATH = path.join(ROOT, 'bin', 'pf.mjs');
-const CTL_PATH = process.env.OPENCODE_CTL_PATH || path.join(
-  os.homedir(), '.gemini', 'config', 'plugins', 'opencode-cli', 'skills', 'opencode-cli', 'scripts', 'opencode-ctl.mjs'
-);
-const MODEL = process.env.PF_LIVE_MODEL || 'opencode/muse-ember-1.1-free#max';
 const REPORT_PATH = path.join(ROOT, 'docs', 'v8-research', 'eval-reports', 'wave10-live-thin-lifecycle-report.md');
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function makeTempRoot() {
-  const base = process.platform === 'win32' && fs.existsSync('C:\\Windows\\Temp\\opencode')
-    ? 'C:\\Windows\\Temp\\opencode'
-    : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  return fs.mkdtempSync(path.join(base, 'pf-w10-live-'));
-}
-
-function runCmd(cmd, args, opts = {}) {
-  const res = spawnSync(cmd, args, {
-    cwd: opts.cwd || ROOT,
-    env: opts.env || process.env,
-    encoding: 'utf8',
-    shell: false,
-    windowsHide: true,
-    timeout: opts.timeout || 180_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  return {
-    status: res.status ?? -1,
-    stdout: String(res.stdout || ''),
-    stderr: String(res.stderr || ''),
-    error: res.error ? res.error.message : null,
-  };
-}
-
-function parseJsonTail(raw) {
-  const trimmed = String(raw || '').trim();
-  const idx = trimmed.indexOf('{');
-  if (idx === -1) return null;
-  try { return JSON.parse(trimmed.slice(idx)); } catch {}
-  const lastIdx = trimmed.lastIndexOf('\n{');
-  if (lastIdx !== -1) {
-    try { return JSON.parse(trimmed.slice(lastIdx + 1)); } catch {}
-  }
-  return null;
-}
-
-function initGit(repoDir) {
-  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' });
-  execFileSync('git', ['config', 'user.email', 'eval@project-forge.local'], { cwd: repoDir, stdio: 'pipe' });
-  execFileSync('git', ['config', 'user.name', 'PF Live Eval'], { cwd: repoDir, stdio: 'pipe' });
-  execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'pipe' });
-  execFileSync('git', ['commit', '-m', 'chore: init'], { cwd: repoDir, stdio: 'pipe' });
-}
-
-function installHookPlugin(repoDir, pfHome, hookLogPath) {
-  const plugDir = path.join(repoDir, '.opencode', 'plugin');
-  fs.mkdirSync(plugDir, { recursive: true });
-  const nodeEsc = process.execPath.replaceAll('\\', '\\\\');
-  const binEsc = BIN_PATH.replaceAll('\\', '\\\\');
-  const pfHomeEsc = pfHome.replaceAll('\\', '\\\\');
-  const dirEsc = repoDir.replaceAll('\\', '\\\\');
-  const logEsc = hookLogPath.replaceAll('\\', '\\\\');
-  const code = `import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
-function runPfGuard(ev, payload) {
-  return spawnSync('${nodeEsc}', ['${binEsc}', 'guard', '--event', ev], {
-    input: JSON.stringify(payload), encoding: 'utf8',
-    env: { ...process.env, PF_HOME: '${pfHomeEsc}' }, windowsHide: true, timeout: 8000,
-  });
-}
-export default {
-  id: 'pf-guard-bridge',
-  setup: async (ctx) => {
-    const dir = ctx?.location?.directory || '${dirEsc}';
-    ctx.tool.hook('execute.before', async (payload) => {
-      const res = runPfGuard('pre-tool', { cwd: dir, tool_name: payload?.tool, tool_input: payload?.input ?? {}, session_id: payload?.sessionID });
-      fs.appendFileSync('${logEsc}', JSON.stringify({ phase: 'before', tool: payload?.tool, status: res.status, stderr: (res.stderr || '').trim() }) + '\\n');
-      if (res.status === 2) throw new Error((res.stderr || '').trim() || 'Blocked by project-forge guard');
-    });
-    ctx.tool.hook('execute.after', async (payload) => {
-      const res = runPfGuard('post-tool', { cwd: dir, tool_name: payload?.tool, tool_input: payload?.input ?? {}, session_id: payload?.sessionID });
-      fs.appendFileSync('${logEsc}', JSON.stringify({ phase: 'after', tool: payload?.tool, status: res.status }) + '\\n');
-    });
-    return {};
-  },
-};
-`;
-  fs.writeFileSync(path.join(plugDir, 'pf-guard.js'), code, 'utf8');
-}
-
-function summarizeExport(exportDir) {
-  if (!fs.existsSync(exportDir)) return { toolCalls: [], toolErrors: [] };
-  const toolCalls = [], toolErrors = [];
-  for (const f of fs.readdirSync(exportDir).filter((x) => x.endsWith('.json'))) {
-    try {
-      const data = JSON.parse(fs.readFileSync(path.join(exportDir, f), 'utf8'));
-      const msgs = Array.isArray(data?.messages) ? data.messages : (Array.isArray(data) ? data : []);
-      for (const m of msgs) {
-        for (const p of Array.isArray(m?.parts) ? m.parts : []) {
-          if (p?.type === 'tool' || p?.tool) {
-            const name = p.tool || p.name || 'unknown';
-            const status = p.state?.status || p.status || '';
-            toolCalls.push(`${name}:${status}`);
-            if (p.state?.error || status === 'error') toolErrors.push({ tool: name, error: String(p.state?.error || p.error || '').slice(0, 220) });
-          }
-        }
-      }
-    } catch {}
-  }
-  return { toolCalls, toolErrors };
-}
-
-async function runOpenCodeSession({ pfHome, serverName, serveDir, prompt, turns = null, onBetweenTurns = null, exportDir }) {
-  const ocEnv = {
-    ...process.env,
-    PF_HOME: pfHome,
-    OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      $schema: 'https://opencode.ai/config.json',
-      mcp: {
-        'project-forge': {
-          type: 'local',
-          command: [process.execPath, BIN_PATH, 'mcp'],
-          environment: { PF_HOME: pfHome },
-          enabled: true,
-        },
-      },
-    }),
-  };
-  const turnList = Array.isArray(turns) && turns.length > 0 ? turns : [prompt];
-  let runJson = null;
-  let lastRes = null;
-  let sessionId = null;
-  const started = runCmd(process.execPath, [CTL_PATH, 'serve', 'start', '--name', serverName, '--dir', serveDir, '--json'], { env: ocEnv, timeout: 30_000 });
-  if (started.status !== 0) throw new Error(`serve start failed: ${started.stderr || started.stdout}`);
-  try {
-    for (let t = 0; t < turnList.length; t += 1) {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const args = [CTL_PATH, 'run', '--server-name', serverName, '--dir', serveDir, '--model', MODEL, '--retries', '1', '--prompt', turnList[t], '--json'];
-        if (sessionId) args.push('--session', sessionId);
-        const res = runCmd(process.execPath, args, { env: ocEnv, timeout: 180_000 });
-        lastRes = res;
-        runJson = parseJsonTail(res.stdout);
-        if (runJson?.sessionId) sessionId = runJson.sessionId;
-        const errBlob = `${res.stderr}\n${JSON.stringify(runJson?.errors || [])}`.toLowerCase();
-        if (runJson && res.status === 0 && !errBlob.includes('rate limit') && !errBlob.includes('429')) break;
-        if (attempt < 2) await sleep(3000 * (attempt + 1));
-      }
-      if (t + 1 < turnList.length && typeof onBetweenTurns === 'function') {
-        await onBetweenTurns({ turnIdx: t, runJson, sessionId, serverName });
-      }
-    }
-    if (sessionId) {
-      fs.mkdirSync(exportDir, { recursive: true });
-      runCmd(process.execPath, [CTL_PATH, 'sessions', 'export', '--server-name', serverName, '--session', sessionId, '--tree', '--sanitize', '--out-dir', exportDir, '--json'], { env: ocEnv, timeout: 30_000 });
-    }
-  } finally {
-    runCmd(process.execPath, [CTL_PATH, 'serve', 'stop', '--name', serverName, '--force', '--json'], { env: ocEnv, timeout: 15_000 });
-  }
-  return {
-    runJson,
-    runStatus: lastRes?.status ?? -1,
-    runStderr: String(lastRes?.stderr || '').slice(0, 400),
-    transcript: summarizeExport(exportDir),
-  };
-}
 
 async function runScenarioA(tempRoot, activePfHomes) {
   const armDir = path.join(tempRoot, 'scenario-a');
@@ -276,7 +119,7 @@ async function runScenarioB(tempRoot, activePfHomes) {
   activePfHomes.delete(pfHome);
 
   const testRun = runCmd(process.execPath, ['--test', path.join(repoDir, 'calc.test.mjs')], { cwd: repoDir, timeout: 15_000 });
-  const hookEntries = fs.existsSync(hookLogPath) ? fs.readFileSync(hookLogPath, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
+  const hookEntries = readHookLog(hookLogPath);
   const store = await openStore(pfHome);
   try {
     const wsRows = store.db.prepare('SELECT * FROM workspaces').all();
@@ -362,7 +205,7 @@ async function runScenarioC(tempRoot, activePfHomes) {
   activePfHomes.delete(pfHome);
 
   const testRun = runCmd(process.execPath, ['--test', path.join(repoDir, 'math.test.mjs')], { cwd: repoDir, timeout: 15_000 });
-  const hookEntries = fs.existsSync(hookLogPath) ? fs.readFileSync(hookLogPath, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
+  const hookEntries = readHookLog(hookLogPath);
   const store = await openStore(pfHome);
   try {
     const runs = store.db.prepare('SELECT run_id, status FROM runs').all();
@@ -602,7 +445,7 @@ async function runScenarioF(tempRoot, activePfHomes) {
 }
 
 async function main() {
-  const tempRoot = makeTempRoot();
+  const tempRoot = makeTempRoot('pf-w10-live-');
   const activePfHomes = new Set();
   const onlyArgIdx = process.argv.indexOf('--only');
   const onlySet = process.argv.includes('--only-c')

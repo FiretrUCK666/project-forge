@@ -112,9 +112,10 @@ export default {
   fs.writeFileSync(path.join(plugDir, 'pf-guard.js'), code, 'utf8');
 }
 
-export function buildOcEnv(pfHome, { withMcp = true } = {}) {
+export function buildOcEnv(pfHome, { withMcp = true, disableGlobalGuard = false } = {}) {
   const env = { ...process.env };
   if (pfHome) env.PF_HOME = pfHome;
+  if (disableGlobalGuard) env.PF_OPENCODE_GLOBAL_GUARD = 'off';
   if (!withMcp) {
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
       $schema: 'https://opencode.ai/config.json',
@@ -383,26 +384,33 @@ export async function runOpenCodeSession({
   onBetweenTurns = null,
   exportDir,
   withMcp = true,
+  disableGlobalGuard = false,
+  turnTimeoutMs = 360_000,
   deleteOnFinish = false,
   sanitizeExport = false,
   model = MODEL,
 }) {
-  const ocEnv = buildOcEnv(pfHome, { withMcp });
+  const ocEnv = buildOcEnv(pfHome, { withMcp, disableGlobalGuard });
   const turnList = Array.isArray(turns) && turns.length > 0 ? turns : [prompt];
   let runJson = null;
   let lastRes = null;
   let sessionId = null;
   let retryCount = 0;
   let deleteResult = null;
+  const turnResults = [];
   const started = runCmd(process.execPath, [CTL_PATH, 'serve', 'start', '--name', serverName, '--dir', serveDir, '--json'], { env: ocEnv, timeout: 30_000 });
   if (started.status !== 0) throw new Error(`serve start failed: ${started.stderr || started.stdout}`);
   try {
     for (let t = 0; t < turnList.length; t += 1) {
+      const turnT0 = Date.now();
+      let turnRetries = 0;
+      let turnRes = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const args = [CTL_PATH, 'run', '--server-name', serverName, '--dir', serveDir, '--model', model, '--retries', '1', '--prompt', turnList[t], '--json'];
         if (sessionId) args.push('--session', sessionId);
-        const res = runCmd(process.execPath, args, { env: ocEnv, timeout: 300_000 });
+        const res = runCmd(process.execPath, args, { env: ocEnv, timeout: turnTimeoutMs });
         lastRes = res;
+        turnRes = res;
         runJson = parseJsonTail(res.stdout);
         if (runJson?.sessionId) sessionId = runJson.sessionId;
         const errBlob = `${res.stderr}\n${JSON.stringify(runJson?.errors || [])}`.toLowerCase();
@@ -411,14 +419,21 @@ export async function runOpenCodeSession({
         const shouldRetry = isRateLimit ? attempt < 2 : (attempt < 1 && res.status !== 0 && !runJson);
         if (!shouldRetry) break;
         retryCount += 1;
+        turnRetries += 1;
         await sleep(3000 * (attempt + 1));
       }
+      turnResults.push({
+        turnIdx: t,
+        status: turnRes?.status ?? -1,
+        retryCount: turnRetries,
+        wallMs: Date.now() - turnT0,
+      });
       if (t + 1 < turnList.length && typeof onBetweenTurns === 'function') {
         await onBetweenTurns({ turnIdx: t, runJson, sessionId, serverName, env: ocEnv });
       }
     }
     if (!sessionId) {
-      const listRes = runCmd(process.execPath, [CTL_PATH, 'sessions', 'list', '--server-name', serverName, '--json'], { env: ocEnv, timeout: 15_000 });
+      const listRes = runCmd(process.execPath, [CTL_PATH, 'sessions', 'list', '--server-name', serverName, '--dir', serveDir, '--json'], { env: ocEnv, timeout: 15_000 });
       const listJson = parseJsonTail(listRes.stdout);
       const list = Array.isArray(listJson?.sessions) ? listJson.sessions : (Array.isArray(listJson) ? listJson : []);
       const roots = list.filter((s) => s?.id && !s.parentID && !s.parentId);
@@ -444,6 +459,7 @@ export async function runOpenCodeSession({
     runStatus: lastRes?.status ?? -1,
     runStderr: String(lastRes?.stderr || '').slice(0, 400),
     retryCount,
+    turnResults,
     deleted: Boolean(deleteResult?.ok),
     transcript: exportDir ? summarizeExport(exportDir) : { toolCalls: [], toolErrors: [] },
   };
